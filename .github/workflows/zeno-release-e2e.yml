@@ -444,6 +444,10 @@ jobs:
           digest-mismatch: error
           artifact-ids: ${{ needs.tools.outputs.wrapper_id }}
           path: ${{ env.VALIDITY_WORK }}
+      - name: Prepare the pinned Groth16 circuit
+        timeout-minutes: 47
+        shell: bash
+        run: bash research/zeno-validity-devnet/prove.sh groth16-prepare "$VALIDITY_WORK"
       - name: Generate and verify the Groth16 proof for the same journal
         id: groth16
         shell: bash

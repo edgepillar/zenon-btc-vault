@@ -31,6 +31,17 @@ save_digest() {
   printf 'sha256=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 }
 
+prepare_groth16_circuit() {
+  timeout --kill-after=15s 45m python3 -B "$research/zeno-settlement-proof/install-circuit.py" circuit
+  python3 -B "$research/zeno-settlement-proof/set-fft-cache.py" circuit/groth16_pk.bin
+  touch circuit/.prepared
+}
+
+if [[ "$stage" == groth16-prepare ]]; then
+  prepare_groth16_circuit
+  exit 0
+fi
+
 [[ "$JOURNAL" =~ ^[0-9a-f]{64}$ ]]
 case "$stage" in
   core)
@@ -70,14 +81,40 @@ case "$stage" in
     check_digest "$INPUT_SHA256" outer.bin
     use_prover "$WRAPPER_SHA256" validity-wrapper
     timeout 90s ./validity-wrapper guest-key | grep -Fxq "SETTLEMENT_GUEST_KEY $GUEST_KEY"
-    timeout --kill-after=15s 45m python3 -B "$research/zeno-settlement-proof/install-circuit.py" circuit
+    if [[ ! -f circuit/.prepared ]]; then
+      prepare_groth16_circuit
+    fi
     reserve_spill 42
-    python3 -B "$research/zeno-settlement-proof/set-fft-cache.py" circuit/groth16_pk.bin
     mkdir tmp
     export TMPDIR="$work/tmp"
     ulimit -f 2097152
-    /usr/bin/time -f 'VALIDITY_GROTH16_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
+    groth16_command=(
+      /usr/bin/time -f 'VALIDITY_GROTH16_SECONDS %e MAX_RSS_KIB %M EXIT %x'
       timeout --kill-after=30s 150m nice -n 8 ./validity-wrapper groth16 "$JOURNAL" outer.bin circuit fixture.json
+    )
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      grep -qw memory /sys/fs/cgroup/cgroup.controllers
+      grep -qw cpu /sys/fs/cgroup/cgroup.controllers
+      memory_kib="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
+      # Keep physical memory available to the runner while allowing prover swap.
+      memory_high_kib="$((memory_kib - 2 * 1024 * 1024))"
+      memory_max_kib="$((memory_kib - 1536 * 1024))"
+      test "$memory_high_kib" -gt 0
+      printf 'VALIDITY_GROTH16_RUNNER_KIB total=%s high=%s max=%s\n' \
+        "$memory_kib" "$memory_high_kib" "$memory_max_kib"
+      sudo -n systemd-run --wait --pipe --collect --same-dir \
+        --uid="$(id -u)" --gid="$(id -g)" \
+        --property="MemoryHigh=${memory_high_kib}K" \
+        --property="MemoryMax=${memory_max_kib}K" \
+        --property=CPUQuota=300% --property=RuntimeMaxSec=151min \
+        --property=UMask=0077 --property=LimitFSIZE=2147483648 \
+        --setenv="TMPDIR=$TMPDIR" --setenv=GOMAXPROCS=3 --setenv=RAYON_NUM_THREADS=3 \
+        --setenv="GOGC=${GOGC:-60}" --setenv="RUST_LOG=${RUST_LOG:-info}" \
+        --setenv="ZKM_IMM_WRAP_VK=${ZKM_IMM_WRAP_VK:-false}" \
+        "${groth16_command[@]}"
+    else
+      "${groth16_command[@]}"
+    fi
     test "$(stat -c%s fixture.json)" -le 8192
     jq -e --arg journal "$JOURNAL" --arg key "$GUEST_KEY" \
       '.journal == $journal and .guestKey == $key and (.proof | test("^[a-f0-9]{512}$"))' fixture.json >/dev/null
