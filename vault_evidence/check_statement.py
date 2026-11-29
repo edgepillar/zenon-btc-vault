@@ -30,8 +30,7 @@ def input_record(item, ordinal):
     ))
 
 
-def main(proposal, native_log):
-    witness = json.loads(Path(proposal).read_bytes())
+def reconstruct_statement(witness):
     commitment = base64.b64decode(witness["commitment"], validate=True)
     domain, batch = struct.unpack_from(">IQ", commitment, 18)
     ordinal = witness["firstOrdinal"]
@@ -47,11 +46,16 @@ def main(proposal, native_log):
         end = hashlib.sha256(b"zeno-devnet-validity-call-v1\0" + end + input_record(item, ordinal + i)).digest()
     public = (b"zeno-devnet-validity-proposal-v1\0" + struct.pack(">QQI", CHAIN_ID, ordinal, 3) +
               start + end + struct.pack(">Q", len(commitment)) + commitment)
-    journal = hashlib.sha256(public).hexdigest()
+    return hashlib.sha256(public).hexdigest(), end.hex()
+
+
+def main(proposal, native_log):
+    witness = json.loads(Path(proposal).read_bytes())
+    journal, end = reconstruct_statement(witness)
     lines = Path(native_log).read_text(encoding="ascii").splitlines()
-    if lines.count(f"PROPOSAL_JOURNAL {journal}") != 1 or lines.count(f"PROPOSAL_CHAIN_END {end.hex()}") != 1:
+    if lines.count(f"PROPOSAL_JOURNAL {journal}") != 1 or lines.count(f"PROPOSAL_CHAIN_END {end}") != 1:
         raise ValueError("The independent statement differs from the native replay")
-    print(f"PROPOSAL_VECTOR_VERIFIED {journal} {end.hex()}")
+    print(f"PROPOSAL_VECTOR_VERIFIED {journal} {end}")
 
 
 if __name__ == "__main__":

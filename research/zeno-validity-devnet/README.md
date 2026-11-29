@@ -195,6 +195,11 @@ at both checkpoints.
 The run covers proposal capture and resumed-node verification. Batch proving,
 Settlement submission and Bitcoin payout belong to the full release workflow.
 
+The manual **Zeno evidence and Settlement checks** workflow accepts
+`replay_taproot_capture` to verify this active archive. It checks the original
+run, the archive and member digests, the contract state paths and the proposal
+journal. The replay reads the archive without extracting it to the workspace.
+
 ### Verified run
 
 The [successful workflow](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518)
