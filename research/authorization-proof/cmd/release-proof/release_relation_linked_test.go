@@ -710,7 +710,8 @@ func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instan
 	}
 	formTime := time.Since(started)
 	started = time.Now()
-	weights, err := praxis.BuildWeights(form, *new(bw6fr.Element).SetUint64(5))
+	c0 := *new(bw6fr.Element).SetUint64(5)
+	weights, err := praxis.BuildWeights(form, c0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,4 +728,40 @@ func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instan
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_WEIGHTS witness_bits=%d ring_degree=%d rows=%d columns=%d forms=%d form_ms=%d weights_ms=%d ties=3 nonzero_key_weight=true sha256=%x",
 		witnessBits, degree, rows, (witnessBits+degree-1)/degree, len(form), formTime.Milliseconds(), weightsTime.Milliseconds(), hash.Sum(nil))
+	points, err := praxis.TieEvaluationPoints(c0, len(form), *new(bw6fr.Element).SetUint64(7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	started = time.Now()
+	var selected [3]bw6fr.Element
+	coordinates := 0
+	err = matrix.EvaluateColumns(witnessBits, points, func(i int, values [3]bw6fr.Element) error {
+		if i != coordinates || i > witnessBits {
+			return errors.New("unexpected Praxis form coordinate")
+		}
+		coordinates++
+		if i == 0 || packed[(i-1)/8]&(1<<((i-1)%8)) != 0 {
+			for j := range values {
+				selected[j].Add(&selected[j], &values[j])
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	if coordinates != witnessBits+1 {
+		t.Fatal("the Praxis form columns must cover the full witness")
+	}
+	for i, point := range points {
+		var direct bw6fr.Element
+		for j := len(form) - 1; j >= 0; j-- {
+			direct.Mul(&direct, &point).Add(&direct, &form[j])
+		}
+		if selected[i] != direct {
+			t.Fatalf("Praxis form evaluations must match the witness form at argument %d", i)
+		}
+	}
+	t.Logf("WIDE_RELEASE_PRAXIS_COLUMNS coordinates=%d points=3 evaluated_ms=%d direct_evaluation=matched", coordinates, elapsed.Milliseconds())
 }

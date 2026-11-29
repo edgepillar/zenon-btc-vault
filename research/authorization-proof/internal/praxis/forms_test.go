@@ -66,6 +66,35 @@ func TestSeededFormMatchesNegacyclicProducts(t *testing.T) {
 	if !slices.Equal(form, want) {
 		t.Fatal("seeded forms differ from direct products in the coefficient basis")
 	}
+	points := [3]fr.Element{{}, root, *new(fr.Element).SetUint64(19)}
+	var selected [3]fr.Element
+	coordinates := 0
+	if err := matrix.EvaluateColumns(witnessBits, points, func(i int, value [3]fr.Element) error {
+		if i != coordinates || i > witnessBits {
+			t.Fatalf("unexpected form coordinate %d", i)
+		}
+		coordinates++
+		if i == 0 || packed[(i-1)/8]&(1<<((i-1)%8)) != 0 {
+			for j := range value {
+				selected[j].Add(&selected[j], &value[j])
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if coordinates != witnessBits+1 {
+		t.Fatal("form evaluation did not visit the whole Boolean width")
+	}
+	for i, point := range points {
+		var direct fr.Element
+		for j := len(want) - 1; j >= 0; j-- {
+			direct.Mul(&direct, &point).Add(&direct, &want[j])
+		}
+		if direct != selected[i] {
+			t.Fatalf("the form columns differ from direct evaluation at point %d", i)
+		}
+	}
 	if _, err := matrix.WitnessForm([]byte{0x56, 3}, witnessBits); err == nil {
 		t.Fatal("the seeded forms must reject nonzero witness padding")
 	}
