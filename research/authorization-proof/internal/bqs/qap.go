@@ -8,6 +8,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
+	"github.com/consensys/gnark/constraint"
 )
 
 // A product FFT uses two additional field vectors of the base domain size.
@@ -15,7 +16,7 @@ import (
 const maxQAPDomain = 1 << 25
 
 func (s *RowMeasurement) rankOneDomain() (domain, constraintPoints int, err error) {
-	cosets := 1 << bits.Len(uint(s.source.GetNbConstraints()-1))
+	cosets := 1 << bits.Len(uint(max(1, s.constraints)-1))
 	constraintPoints = 2 * cosets
 	minimumPoints := constraintPoints + s.WitnessBits() + 2
 	if minimumPoints > maxQAPDomain {
@@ -43,7 +44,7 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 	if err := s.RequireNoExternalCommitments(); err != nil {
 		return nil, err
 	}
-	rows := s.source.GetNbConstraints()
+	rows := s.constraints
 	domainSize, constraintPoints, err := s.rankOneDomain()
 	if err != nil {
 		return nil, err
@@ -61,12 +62,7 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 	// at every row point is D/M.
 	var z0 fr.Element
 	z0.SetUint64(uint64(domainSize / constraintPoints))
-	iter := s.source.GetR1CIterator()
-	rowIndex := 0
-	for row := iter.Next(); row != nil; row = iter.Next() {
-		if rowIndex >= rows {
-			return nil, errors.New("R1CS iterator exposed too many rows")
-		}
+	if err := s.walkRows(func(rowIndex int, row *constraint.R1C) error {
 		i := 2 * rowIndex
 		left := s.linear(row.L, values)
 		right := s.linear(row.R, values)
@@ -77,10 +73,9 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 		qap.B[i+1].Neg(&out)
 		qap.Remainder[i].Mul(&left, &right)
 		qap.Remainder[i+1].Neg(&out)
-		rowIndex++
-	}
-	if rowIndex != rows {
-		return nil, errors.New("R1CS iterator did not expose every equation")
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	for i := 2*rows + 1; i < constraintPoints; i += 2 {
 		// The output point of a padded zero equation still has A=Z0*w0.

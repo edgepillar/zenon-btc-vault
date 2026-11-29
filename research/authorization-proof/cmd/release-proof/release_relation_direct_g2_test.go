@@ -104,6 +104,23 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	points, domain, limit = booleanRowDomain(derived.WitnessBits(), cs.GetNbConstraints())
 	t.Logf("DIRECT_G2_BOOLEAN_DERIVED witness_bits=%d packed_bytes=%d derived_one_bit_wires=%d qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t changed_coordinate_row=%d",
 		derived.WitnessBits(), len(compact), (narrowed.WitnessBits()-derived.WitnessBits())/(fr.Bits-1), points, domain, limit, domain <= limit, changedRow.Index)
+	filtered, err := derived.WithoutRedundantBooleanRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filtered.Constraints() >= derived.Constraints() || filtered.WitnessBits() != derived.WitnessBits() {
+		t.Fatal("omitting G2 Boolean rows must preserve the bit layout and shrink the system")
+	}
+	if err := filtered.CheckRows(compact); err != nil {
+		t.Fatal(err)
+	}
+	compact[0] ^= 1
+	if err := filtered.CheckRows(compact); !errors.As(err, &changedRow) {
+		t.Fatalf("omitting redundant rows must preserve the changed-bit rejection: %v", err)
+	}
+	compact[0] ^= 1
+	t.Logf("DIRECT_G2_COMPACT source_rows=%d retained_rows=%d witness_bits=%d changed_coordinate=rejected",
+		derived.Constraints(), filtered.Constraints(), filtered.WitnessBits())
 
 	var seed bn254.E2
 	seed.A0.SetUint64(7)
@@ -138,15 +155,15 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	t.Logf("DIRECT_G2 constraints=%d witness_bits=%d external_commitments=0 real_proof_point=true wrong_subgroup_row=%d off_curve=rejected infinity=rejected",
 		cs.GetNbConstraints(), rows.WitnessBits(), subgroupRow)
 	t.Run("rank-one QAP", func(t *testing.T) {
-		qap, err := derived.BuildRankOneQAP(compact)
+		qap, err := filtered.BuildRankOneQAP(compact)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, point := range []uint64{5, 7} {
 			checkQAPIdentities(t, qap, point)
 		}
-		checkFactorEvaluations(t, derived, qap, compact, 5)
+		checkFactorEvaluations(t, filtered, qap, compact, 5)
 		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified factors=verified",
-			derived.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+			filtered.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
 	})
 }

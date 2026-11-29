@@ -22,11 +22,13 @@ const maxWitnessBits = 1 << 30
 // This preserves satisfaction of the rows. The Groth16 backend can impose
 // additional obligations, including its commitment transcript.
 type RowMeasurement struct {
-	source      *bn254cs.R1CS
-	fixed       []fr.Element
-	wires       int
-	bits        int
-	booleanWire []bool
+	source          *bn254cs.R1CS
+	fixed           []fr.Element
+	wires           int
+	bits            int
+	constraints     int
+	booleanWire     []bool
+	omitBooleanRows bool
 }
 
 func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
@@ -41,16 +43,22 @@ func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasureme
 		return nil, errors.New("Boolean witness exceeds the prototype limit")
 	}
 	return &RowMeasurement{
-		source: source,
-		fixed:  append([]fr.Element(nil), public...),
-		wires:  len(public) + private,
-		bits:   private * fr.Bits,
+		source:      source,
+		fixed:       append([]fr.Element(nil), public...),
+		wires:       len(public) + private,
+		bits:        private * fr.Bits,
+		constraints: source.GetNbConstraints(),
 	}, nil
 }
 
 // WitnessBits excludes the implicit coordinate w0.
 func (s *RowMeasurement) WitnessBits() int {
 	return s.bits
+}
+
+// Constraints counts the equations in the Boolean quadratic system.
+func (s *RowMeasurement) Constraints() int {
+	return s.constraints
 }
 
 // WithExplicitBooleanWidths replaces a field word with one bit only when a
@@ -65,13 +73,7 @@ func (s *RowMeasurement) WithExplicitBooleanWidths() (*RowMeasurement, error) {
 	count := 0
 	for row := iter.Next(); row != nil; row = iter.Next() {
 		count++
-		if len(row.O) > 1 || (len(row.O) == 1 && row.O[0].CoeffID() != constraint.CoeffIdZero) {
-			continue
-		}
-		wire, ok := explicitBooleanWire(row.L, row.R)
-		if !ok {
-			wire, ok = explicitBooleanWire(row.R, row.L)
-		}
+		wire, ok := explicitBooleanRow(row)
 		if ok && wire >= len(s.fixed) && wire < s.wires {
 			index := wire - len(s.fixed)
 			if !narrowed.booleanWire[index] {
@@ -86,6 +88,16 @@ func (s *RowMeasurement) WithExplicitBooleanWidths() (*RowMeasurement, error) {
 	return &narrowed, nil
 }
 
+func explicitBooleanRow(row *constraint.R1C) (int, bool) {
+	if len(row.O) > 1 || (len(row.O) == 1 && row.O[0].CoeffID() != constraint.CoeffIdZero) {
+		return 0, false
+	}
+	if wire, ok := explicitBooleanWire(row.L, row.R); ok {
+		return wire, true
+	}
+	return explicitBooleanWire(row.R, row.L)
+}
+
 func explicitBooleanWire(variable, complement constraint.LinearExpression) (int, bool) {
 	if len(variable) != 1 || len(complement) != 2 || variable[0].IsConstant() || variable[0].CoeffID() != constraint.CoeffIdOne {
 		return 0, false
@@ -98,6 +110,65 @@ func explicitBooleanWire(variable, complement constraint.LinearExpression) (int,
 	ok := one.CoeffID() == constraint.CoeffIdOne && (one.IsConstant() || one.WireID() == 0) &&
 		!minus.IsConstant() && minus.WireID() == wire && minus.CoeffID() == constraint.CoeffIdMinusOne
 	return wire, ok
+}
+
+// WithoutRedundantBooleanRows omits x*(1-x)=0 only for a wire whose layout
+// contains a single bit. Praxis enforces the Booleanity of that coordinate
+// at its own evaluation point. The remaining row equations stay intact.
+func (s *RowMeasurement) WithoutRedundantBooleanRows() (*RowMeasurement, error) {
+	layout := s
+	if layout.booleanWire == nil {
+		var err error
+		layout, err = s.WithExplicitBooleanWidths()
+		if err != nil {
+			return nil, err
+		}
+	}
+	filtered := *layout
+	filtered.omitBooleanRows = true
+	iter := s.source.GetR1CIterator()
+	count, remaining := 0, 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		count++
+		if !filtered.omitsRow(row) {
+			remaining++
+		}
+	}
+	if count != s.source.GetNbConstraints() {
+		return nil, errors.New("R1CS iterator did not expose every equation")
+	}
+	filtered.constraints = remaining
+	return &filtered, nil
+}
+
+func (s *RowMeasurement) omitsRow(row *constraint.R1C) bool {
+	if !s.omitBooleanRows {
+		return false
+	}
+	wire, ok := explicitBooleanRow(row)
+	return ok && wire >= len(s.fixed) && wire < s.wires && s.booleanWire[wire-len(s.fixed)]
+}
+
+func (s *RowMeasurement) walkRows(visit func(int, *constraint.R1C) error) error {
+	iter := s.source.GetR1CIterator()
+	count, retained := 0, 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		count++
+		if s.omitsRow(row) {
+			continue
+		}
+		if retained >= s.constraints {
+			return errors.New("R1CS iterator exposed too many retained equations")
+		}
+		if err := visit(retained, row); err != nil {
+			return err
+		}
+		retained++
+	}
+	if count != s.source.GetNbConstraints() || retained != s.constraints {
+		return errors.New("R1CS iterator did not expose every retained equation")
+	}
+	return nil
 }
 
 // RequireNoExternalCommitments rejects a source with commitment checks delegated
@@ -160,22 +231,16 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 	if err != nil {
 		return err
 	}
-	iter := s.source.GetR1CIterator()
-	count := 0
-	for row := iter.Next(); row != nil; row = iter.Next() {
+	return s.walkRows(func(index int, row *constraint.R1C) error {
 		left := s.linear(row.L, values)
 		right := s.linear(row.R, values)
 		out := s.linear(row.O, values)
 		left.Mul(&left, &right)
 		if left != out {
-			return &RejectedRow{Index: count}
+			return &RejectedRow{Index: index}
 		}
-		count++
-	}
-	if count != s.source.GetNbConstraints() {
-		return errors.New("R1CS iterator did not expose every equation")
-	}
-	return nil
+		return nil
+	})
 }
 
 func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {

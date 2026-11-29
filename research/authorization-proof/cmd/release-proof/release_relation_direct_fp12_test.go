@@ -66,6 +66,10 @@ func TestRetainedReleaseProofDirectFp12(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	narrowed, err = narrowed.WithoutRedundantBooleanRows()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	solve := func(t *testing.T, result bn254.E12) (any, error) {
 		t.Helper()

@@ -31,13 +31,8 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	a, b := make(fr.Vector, s.wires), make(fr.Vector, s.wires)
 	z0 := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
-	iter := s.source.GetR1CIterator()
-	rows := s.source.GetNbConstraints()
-	i := 0
-	for row := iter.Next(); row != nil; row = iter.Next() {
-		if i >= rows {
-			return errors.New("R1CS iterator exposed too many rows")
-		}
+	rows := s.constraints
+	if err := s.walkRows(func(_ int, row *constraint.R1C) error {
 		even, odd := weights.next(), weights.next()
 		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
 		var scaled fr.Element
@@ -48,12 +43,11 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 		a[0].Add(&a[0], &scaled)
 		scaled.Neg(&odd)
 		s.accumulateFactor(b, row.O, &scaled)
-		i++
+		return nil
+	}); err != nil {
+		return err
 	}
-	if i != rows {
-		return errors.New("R1CS iterator did not expose every equation")
-	}
-	for i = 2 * rows; i < constraintPoints; i += 2 {
+	for i := 2 * rows; i < constraintPoints; i += 2 {
 		even, odd := weights.next(), weights.next()
 		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
 		var scaled fr.Element
