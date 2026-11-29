@@ -99,7 +99,7 @@ func compress(api frontend.API, state *[8]word, block []Byte) {
 		big0 := xor3(api, rotate(a, 2), rotate(a, 13), rotate(a, 22))
 		var choose, majority word
 		for j := range choose {
-			choose[j] = api.Select(e[j], f[j], g[j])
+			choose[j] = api.Xor(g[j], api.And(e[j], api.Xor(f[j], g[j])))
 			majority[j] = api.Xor(api.And(a[j], b[j]), api.And(api.Xor(a[j], b[j]), c[j]))
 		}
 		temp := add(api, h, big1, choose, constantWord(step), schedule[i])

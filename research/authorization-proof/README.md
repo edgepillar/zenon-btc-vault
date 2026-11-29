@@ -276,6 +276,18 @@ with a changed Momentum hash. The retained proof archive SHA-256 is
 [Accepted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/job/141398280195) ·
 [Accepted release proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15319949445)
 
+The later signed Taproot run `46274692132` accepted the same-run Proof A
+in devnet Settlement and confirmed a 1,000,000-satoshi regtest payout.
+The independent `release-accepted-input` replay selected attempt one at
+`a6045c24b93811b10a860ecf72d0539a1ef0a7d1`. It verified the eligible
+Momentum 158 path, replayed 31 signed headers and six state proofs at
+the Momentum 188 cut, and matched the recorded payout to the selected
+Bitcoin target. The retained witness archive SHA-256 is
+`254e57693bfff20d862d5aa01ef04b0ce0f0e43fcb2830b02726fc3a1821a8ac`.
+[Signed Taproot source run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46274692132/job/141385650421) ·
+[Independent replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294965546/job/141446749193) ·
+[Signed acceptance witness](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294965546/artifacts/15323831135)
+
 ### Native checkpoint proof before payout
 
 The `proof-gated` end-to-end mode collects the signed native checkpoint

@@ -216,8 +216,7 @@ derives further bit widths by evaluating every Boolean input to selected
 small rows. With all original equations present, the retained assignment
 uses 13,028,944 bits and requires 18,111,744 Praxis evaluation points. The
 Boolean slack equations reduced the measured assignment from 229,403,232
-bits. The required FFT domain now has order 2^25. Full-size G2
-interpolation and its memory use remain unmeasured.
+bits. The required FFT domain has order 2^25.
 [Original G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293419432/job/141441915948) ·
 [G2 measurement with Boolean slack](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
 
@@ -245,9 +244,27 @@ polynomial construction for the G1 component.
 The same construction passed for the retained target-field multiplication.
 It used 1,028,620 input coordinates and a padded FFT domain of 2,097,152
 points. Both polynomial identities held, and a changed witness bit was
-rejected. The full Proof B QAP and the Praxis encryption and decryption
-experiment remain open.
+rejected.
 [Target-field QAP job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294181963/job/141444297090)
+
+The retained G2 subgroup circuit also passed on its full padded domain of
+33,554,432 points. The quotient construction computes the product modulo
+`X^D + 1` over a shifted domain of size `D`. On the original domain the
+product is `Z0*R + L_rho`. The two reductions give the key quotient and
+thus the other quotient. This uses two additional length-`D` field vectors
+for the product transform. The hosted process took 41.88 seconds and
+peaked at 6.51 GiB RSS across the G2 checks and interpolation.
+[Full-size G2 QAP measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294679638/job/141445852749)
+
+Statement-side factor evaluation streams `A_i(t)` and `B_i(t)` from the
+fixed relation using batches of Lagrange weights. The evaluation uses the
+public instance, constraint coefficients and evaluation point. For the
+retained G2 witness, the streamed factors combined under the witness bits
+matched independent evaluation of the interpolated witness polynomials.
+The G2 measurement with factor checks took 55.27 seconds and peaked at
+7.31 GiB RSS. The full Proof B QAP and Praxis encryption and decryption
+remain open.
+[Streamed factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294923470/job/141446616977)
 
 ### Published parameter profiles
 
