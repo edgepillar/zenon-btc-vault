@@ -3,6 +3,7 @@ package bqs
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"slices"
 
 	fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
@@ -25,7 +26,8 @@ type WideLinkedBlock struct {
 
 type wideStage struct {
 	WideLinkedBlock
-	boolean []bool
+	boolean  []bool
+	products *productSubstitution
 }
 
 // WideLinkedSystem uses a single Boolean representation of each shared
@@ -34,13 +36,14 @@ type WideLinkedSystem struct {
 	stages      []wideStage
 	sharedWires int
 	bits, rows  int
+	coset       int
 }
 
 func NewWideLinkedSystem(sharedWires int, blocks []WideLinkedBlock) (*WideLinkedSystem, error) {
 	if sharedWires < 0 || sharedWires > maxWitnessBits/fr.Bits || len(blocks) == 0 {
 		return nil, errors.New("invalid wider Boolean system dimensions")
 	}
-	system := &WideLinkedSystem{sharedWires: sharedWires, bits: sharedWires * fr.Bits}
+	system := &WideLinkedSystem{sharedWires: sharedWires, bits: sharedWires * fr.Bits, coset: 2}
 	used := make([]bool, sharedWires)
 	type layout struct {
 		boolean []bool
@@ -82,7 +85,7 @@ func NewWideLinkedSystem(sharedWires int, blocks []WideLinkedBlock) (*WideLinked
 			return nil, errors.New("wider Boolean witness exceeds the prototype limit")
 		}
 		block.Inputs = slices.Clone(block.Inputs)
-		system.stages = append(system.stages, wideStage{block, wireLayout.boolean})
+		system.stages = append(system.stages, wideStage{WideLinkedBlock: block, boolean: wireLayout.boolean})
 		system.bits += wireLayout.bits
 		system.rows += source.GetNbConstraints()
 	}
@@ -94,6 +97,73 @@ func NewWideLinkedSystem(sharedWires int, blocks []WideLinkedBlock) (*WideLinked
 
 func (s *WideLinkedSystem) WitnessBits() int { return s.bits }
 func (s *WideLinkedSystem) Constraints() int { return s.rows }
+func (s *WideLinkedSystem) CosetSize() int   { return s.coset }
+
+// SubstituteProducts removes private field words defined by a single
+// product when each remaining use keeps the equation quadratic.
+func (s *WideLinkedSystem) SubstituteProducts(maxTerms int) (*WideLinkedSystem, error) {
+	if maxTerms < 2 || maxTerms > maxWitnessBits || len(s.stages) == 0 || s.stages[0].products != nil {
+		return nil, errors.New("invalid wider product substitution")
+	}
+	result := *s
+	result.stages = slices.Clone(s.stages)
+	result.coset = 1 << bits.Len(uint(maxTerms-1))
+	plans := make(map[*bw6cs.R1CS]*productSubstitution)
+	for i := range result.stages {
+		stage := &result.stages[i]
+		plan, found := plans[stage.Source]
+		if !found {
+			first := len(stage.Inputs) + 1
+			var err error
+			plan, err = planProductSubstitution(stage.Source.GetNbConstraints(), maxTerms, stage.walkRows,
+				func(wire int) bool {
+					return wire >= first && wire-first < len(stage.boolean) && !stage.boolean[wire-first]
+				},
+				func(form constraint.LinearExpression) bool { return fixedLinearForm(form, 1) })
+			if err != nil {
+				return nil, fmt.Errorf("wider block %d: %w", i, err)
+			}
+			plans[stage.Source] = plan
+		}
+		stage.products = plan
+		result.bits -= fr.Bits * len(plan.definitions)
+		result.rows -= len(plan.definitions)
+	}
+	return &result, nil
+}
+
+func (s wideStage) walkRows(visit func(int, *constraint.R1C) error) error {
+	iter := s.Source.GetR1CIterator()
+	count := 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		if err := visit(count, row); err != nil {
+			return err
+		}
+		count++
+	}
+	if count != s.Source.GetNbConstraints() {
+		return errors.New("the wider R1CS iterator did not expose every row")
+	}
+	return nil
+}
+
+func (s wideStage) productWires() map[int]productFactors {
+	if s.products == nil {
+		return nil
+	}
+	return s.products.definitions
+}
+
+func (s wideStage) product(factors productFactors, values fr.Vector) fr.Element {
+	left := s.linear(factors.left, values)
+	right := s.linear(factors.right, values)
+	left.Mul(&left, &right)
+	return left
+}
+
+func (s wideStage) linear(form constraint.LinearExpression, values fr.Vector) fr.Element {
+	return linearValue[fr.Element, *fr.Element](s.Source.Coefficients, form, values)
+}
 
 func (s wideStage) inputs(shared fr.Vector) fr.Vector {
 	values := make(fr.Vector, len(s.Inputs)+1)
@@ -141,6 +211,7 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 		if !ok || len(solved.W) != len(fixed)+len(stage.boolean) || !slices.Equal(solved.W[:len(fixed)], fixed) {
 			return nil, fmt.Errorf("wider block %d differs from its input bindings", i)
 		}
+		products := stage.productWires()
 		for j, value := range solved.W[len(fixed):] {
 			if stage.boolean[j] {
 				if value.IsOne() {
@@ -149,6 +220,12 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 					return nil, fmt.Errorf("wider block %d column %d is not Boolean", i, j)
 				}
 				position++
+				continue
+			}
+			if factors, ok := products[len(fixed)+j]; ok {
+				if stage.product(factors, solved.W) != value {
+					return nil, fmt.Errorf("wider block %d column %d differs from its defining product", i, j)
+				}
 				continue
 			}
 			word := value.Bytes()
@@ -177,12 +254,14 @@ func (s *WideLinkedSystem) CheckRows(packed []byte) error {
 	for _, stage := range s.stages {
 		values := stage.inputs(shared)
 		values = slices.Grow(values, len(stage.boolean))
-		for _, single := range stage.boolean {
+		first := len(values)
+		products := stage.productWires()
+		for j, single := range stage.boolean {
 			var value fr.Element
 			if single {
 				value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
 				position++
-			} else {
+			} else if _, substituted := products[first+j]; !substituted {
 				var word [fr.Bytes]byte
 				unpackBinaryWord(packed, position, fr.Bits, word[:])
 				value.SetBytes(word[:])
@@ -190,16 +269,25 @@ func (s *WideLinkedSystem) CheckRows(packed []byte) error {
 			}
 			values = append(values, value)
 		}
-		iter := stage.Source.GetR1CIterator()
-		for row := iter.Next(); row != nil; row = iter.Next() {
-			left := linearValue[fr.Element, *fr.Element](stage.Source.Coefficients, row.L, values)
-			right := linearValue[fr.Element, *fr.Element](stage.Source.Coefficients, row.R, values)
-			out := linearValue[fr.Element, *fr.Element](stage.Source.Coefficients, row.O, values)
+		for wire, factors := range products {
+			values[wire] = stage.product(factors, values)
+		}
+		err := stage.walkRows(func(i int, row *constraint.R1C) error {
+			if stage.products != nil && stage.products.omit[i] {
+				return nil
+			}
+			left := stage.linear(row.L, values)
+			right := stage.linear(row.R, values)
+			out := stage.linear(row.O, values)
 			left.Mul(&left, &right)
 			if left != out {
 				return &RejectedRow{Index: index}
 			}
 			index++
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	if index != s.rows || position != s.bits {

@@ -566,6 +566,30 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		t.Fatal(err)
 	}
 	checkTime := time.Since(started)
+	baseRows, baseBits := system.Constraints(), system.WitnessBits()
+	t.Logf("WIDE_RELEASE_BOOLEAN rows_checked=%d witness_bits=%d witness_bytes=%d shared_bits=%d sha256=%x pack_ms=%d check_ms=%d",
+		baseRows, baseBits, len(packed), len(shared)*bw6fr.Bits, sha256.Sum256(packed), packTime.Milliseconds(), checkTime.Milliseconds())
+	const productBudget = 128
+	started = time.Now()
+	system, err = system.SubstituteProducts(productBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system.WitnessBits() >= baseBits || system.Constraints() >= baseRows {
+		t.Fatal("the wider reduction did not remove any product wires")
+	}
+	substituteTime := time.Since(started)
+	started = time.Now()
+	packed, err = system.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packTime = time.Since(started)
+	started = time.Now()
+	if err := system.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+	checkTime = time.Since(started)
 	var row *bqs.RejectedRow
 	wire, ok := link.wires["transcript.challenge"]
 	if !ok || indices[wire] < 0 {
@@ -578,12 +602,16 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	}
 	packed[position/8] ^= 1 << (position % 8)
 	alternate, _, _ := build(changed)
+	alternate, err = alternate.SubstituteProducts(productBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := alternate.CheckRows(packed); !errors.As(err, &row) {
 		t.Fatalf("the packed wider relation must reject a changed instance: %v", err)
 	}
 	if err := system.CheckRows(packed[:len(packed)-1]); err == nil {
 		t.Fatal("the packed wider relation must reject a truncated witness")
 	}
-	t.Logf("WIDE_RELEASE_BOOLEAN rows_checked=%d witness_bits=%d witness_bytes=%d shared_bits=%d sha256=%x pack_ms=%d check_ms=%d changed_challenge=rejected changed_instance=rejected truncated=rejected",
-		system.Constraints(), system.WitnessBits(), len(packed), len(shared)*bw6fr.Bits, sha256.Sum256(packed), packTime.Milliseconds(), checkTime.Milliseconds())
+	t.Logf("WIDE_RELEASE_QUADRATIC coset=%d substituted=%d rows_checked=%d witness_bits=%d witness_bytes=%d sha256=%x substitute_ms=%d pack_ms=%d check_ms=%d changed_challenge=rejected changed_instance=rejected truncated=rejected",
+		system.CosetSize(), baseRows-system.Constraints(), system.Constraints(), system.WitnessBits(), len(packed), sha256.Sum256(packed), substituteTime.Milliseconds(), packTime.Milliseconds(), checkTime.Milliseconds())
 }

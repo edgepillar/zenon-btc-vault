@@ -119,17 +119,25 @@ func (s linkedStage) productWires() map[int]productFactors {
 }
 
 func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*productSubstitution, error) {
+	return planProductSubstitution(s.constraints, maxTerms, s.walkRows, func(wire int) bool {
+		if wire < firstInternal || s.wireWidth(wire) != fr.Bits {
+			return false
+		}
+		_, aliased := s.aliases[wire]
+		return !aliased
+	}, s.fixedForm)
+}
+
+func planProductSubstitution(constraints, maxTerms int, walk func(func(int, *constraint.R1C) error) error,
+	mayReplace func(int) bool, isFixed func(constraint.LinearExpression) bool) (*productSubstitution, error) {
 	var candidates []productCandidate
 	byWire := make(map[int]int)
-	if err := s.walkRows(func(index int, row *constraint.R1C) error {
+	if err := walk(func(index int, row *constraint.R1C) error {
 		if len(row.O) != 1 || row.O[0].CoeffID() != constraint.CoeffIdOne || row.O[0].IsConstant() {
 			return nil
 		}
 		wire := row.O[0].WireID()
-		if wire < firstInternal || s.wireWidth(wire) != fr.Bits || s.fixedForm(row.L) || s.fixedForm(row.R) {
-			return nil
-		}
-		if _, aliased := s.aliases[wire]; aliased {
+		if !mayReplace(wire) || isFixed(row.L) || isFixed(row.R) {
 			return nil
 		}
 		if _, seen := byWire[wire]; !seen {
@@ -140,7 +148,7 @@ func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*produ
 	}); err != nil {
 		return nil, err
 	}
-	if err := s.walkRows(func(index int, row *constraint.R1C) error {
+	if err := walk(func(index int, row *constraint.R1C) error {
 		for side, form := range [...]constraint.LinearExpression{row.L, row.R, row.O} {
 			for _, term := range form {
 				candidateIndex, ok := byWire[term.WireID()]
@@ -151,7 +159,7 @@ func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*produ
 				if candidate.blocked || (index == candidate.row && side == 2) {
 					continue
 				}
-				nonlinear := (side == 0 && !s.fixedForm(row.R)) || (side == 1 && !s.fixedForm(row.L))
+				nonlinear := (side == 0 && !isFixed(row.R)) || (side == 1 && !isFixed(row.L))
 				if nonlinear {
 					candidate.blocked = true
 					candidate.uses = nil
@@ -169,8 +177,8 @@ func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*produ
 	}); err != nil {
 		return nil, err
 	}
-	result := &productSubstitution{definitions: make(map[int]productFactors), omit: make([]bool, s.constraints)}
-	added := make([]int, s.constraints)
+	result := &productSubstitution{definitions: make(map[int]productFactors), omit: make([]bool, constraints)}
+	added := make([]int, constraints)
 	for _, candidate := range candidates {
 		if candidate.blocked || slices.ContainsFunc(candidate.uses, func(u productUse) bool {
 			return 2+added[u.row]+u.terms > maxTerms
@@ -182,7 +190,7 @@ func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*produ
 		}
 		result.omit[candidate.row] = true
 	}
-	if err := s.walkRows(func(index int, row *constraint.R1C) error {
+	if err := walk(func(index int, row *constraint.R1C) error {
 		if result.omit[index] {
 			result.definitions[row.O[0].WireID()] = productFactors{left: slices.Clone(row.L), right: slices.Clone(row.R)}
 		}
@@ -194,8 +202,12 @@ func (s *RowMeasurement) substituteProducts(firstInternal, maxTerms int) (*produ
 }
 
 func (s *RowMeasurement) fixedForm(form constraint.LinearExpression) bool {
+	return fixedLinearForm(form, len(s.fixed))
+}
+
+func fixedLinearForm(form constraint.LinearExpression, firstPrivate int) bool {
 	for _, term := range form {
-		if !term.IsConstant() && term.WireID() >= len(s.fixed) && term.CoeffID() != constraint.CoeffIdZero {
+		if !term.IsConstant() && term.WireID() >= firstPrivate && term.CoeffID() != constraint.CoeffIdZero {
 			return false
 		}
 	}
