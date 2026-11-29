@@ -296,7 +296,10 @@ func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]by
 		system.Templates(), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
 	if os.Getenv("RELEASE_RELATION_PROFILE") == "signed-taproot" {
 		t.Run("full rank-one evaluation", func(t *testing.T) {
-			checkLinkedQAPPoint(t, system, packed)
+			direct := checkLinkedQAPPoint(t, system, packed)
+			if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
+				checkFullLinkedKeyQuotient(t, system, packed, direct)
+			}
 		})
 	}
 }

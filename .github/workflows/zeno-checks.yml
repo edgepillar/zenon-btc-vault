@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -349,9 +349,9 @@ jobs:
           retention-days: 90
 
   release-relation:
-    if: inputs.sprint_b == 'release-relation'
+    if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap'
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: ${{ inputs.sprint_b == 'release-qap' && 55 || 16 }}
     strategy:
       fail-fast: false
       matrix:
@@ -377,6 +377,7 @@ jobs:
       contents: read
     env:
       RELEASE_RELATION_PROFILE: ${{ matrix.profile }}
+      RELEASE_RELATION_FULL_QAP: ${{ inputs.sprint_b == 'release-qap' && matrix.profile == 'signed-taproot' }}
       RELATION_RUN: ${{ matrix.run }}
       RELATION_JOB: ${{ matrix.job }}
       RELATION_PROOF_STEP: ${{ matrix.proof_step }}
@@ -437,13 +438,20 @@ jobs:
       - name: Check the Groth16 verifier and measure its Boolean reduction
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: 11
+        timeout-minutes: ${{ inputs.sprint_b == 'release-qap' && 45 || 11 }}
         run: |
           umask 077
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
+          test_timeout=10m
+          if [[ "$RELEASE_RELATION_FULL_QAP" == true ]]; then
+            timeout --kill-after=5s 4m go test -mod=readonly -count=1 -v \
+              -run '^TestLinkedQAPEvaluation$' ./cmd/release-proof
+            test_timeout=42m
+            export GOMEMLIMIT=11GiB
+          fi
           format='LINKED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=5s 10m /usr/bin/time -f "$format" go test -mod=readonly -count=1 -v \
+          timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" go test -mod=readonly -count=1 -v \
             -run '^(TestPreparedSetupKeys|TestLinkedQAPEvaluation|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked))$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation

@@ -163,7 +163,7 @@ func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 	}
 	return &lagrangeCursor{
 		point: point, generator: g, prefactor: prefactor, width: bits.Len(uint(size - 1)),
-		blockRoots: blockRoots, denominators: make(fr.Vector, block),
+		blockRoots: blockRoots, denominators: make(fr.Vector, block), weights: make(fr.Vector, block),
 	}, nil
 }
 
@@ -181,7 +181,7 @@ func (c *lagrangeCursor) next() fr.Element {
 			domainPoint.Mul(&root, &delta)
 			c.denominators[i].Sub(&c.point, &domainPoint)
 		}
-		c.weights = fr.BatchInvert(c.denominators)
+		invertNonzeroBatch(c.denominators, c.weights)
 		delta.Mul(&delta, &c.prefactor)
 		for i, root := range c.blockRoots {
 			domainPoint.Mul(&root, &delta)
@@ -190,4 +190,19 @@ func (c *lagrangeCursor) next() fr.Element {
 	}
 	c.index++
 	return c.weights[offset]
+}
+
+// The disjoint interpolation domains ensure that each denominator is
+// nonzero. Reuse the destination vector for the prefix products.
+func invertNonzeroBatch(values, inverses fr.Vector) {
+	product := fr.One()
+	for i := range values {
+		inverses[i] = product
+		product.Mul(&product, &values[i])
+	}
+	product.Inverse(&product)
+	for i := len(values) - 1; i >= 0; i-- {
+		inverses[i].Mul(&inverses[i], &product)
+		product.Mul(&product, &values[i])
+	}
 }

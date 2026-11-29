@@ -127,6 +127,10 @@ type RankOneRowPolynomials struct {
 // after independently checking every row against the packed witness.
 func (s *LinkedSystem) BuildRankOneRowPolynomials(packed []byte) (RankOneRowPolynomials, error) {
 	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
+	return s.buildRankOneRowPolynomials(packed, size, constraintPoints, nil)
+}
+
+func (s *LinkedSystem) buildRankOneRowPolynomials(packed []byte, size, constraintPoints int, rightValues fr.Vector) (RankOneRowPolynomials, error) {
 	if constraintPoints > maxQAPDomain {
 		return RankOneRowPolynomials{}, errors.New("rank-one row polynomials exceed the polynomial prototype limit")
 	}
@@ -138,6 +142,9 @@ func (s *LinkedSystem) BuildRankOneRowPolynomials(packed []byte) (RankOneRowPoly
 		even, odd := 2*row, 2*row+1
 		result.Remainder[even] = out
 		result.Remainder[odd].Neg(&out)
+		if rightValues != nil {
+			rightValues[even], rightValues[odd] = right, result.Remainder[odd]
+		}
 		result.Difference[even].Sub(&one, &right).Mul(&result.Difference[even], &inverseScale).Add(&result.Difference[even], &left)
 		result.Difference[odd].Add(&one, &out).Mul(&result.Difference[odd], &inverseScale).Add(&result.Difference[odd], &one)
 		return nil

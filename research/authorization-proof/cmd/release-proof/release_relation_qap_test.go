@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"math/bits"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,14 +56,9 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 	if len(rowPolynomials.Remainder) != constraintPoints || evalQAPPolynomial(rowPolynomials.Remainder, point) != direct.Remainder {
 		t.Fatal("the linked QAP remainder differs from its direct evaluation")
 	}
-	root, err := fft.Generator(uint64(domain))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exponent := bits.Reverse64(uint64(constraintPoints+1)) >> (64 - bits.Len(uint(domain-1)))
 	one := fr.One()
-	var rho, za, zr, scale, atRho, scratch fr.Element
-	rho.Exp(root, new(big.Int).SetUint64(exponent))
+	rho := linkedQAPRho(t, domain, constraintPoints)
+	var za, zr, scale, atRho, scratch fr.Element
 	za.Exp(*point, big.NewInt(int64(domain))).Sub(&za, &one)
 	zr.Exp(*point, big.NewInt(int64(constraintPoints))).Sub(&zr, &one)
 	scale.Div(&za, &zr)
@@ -76,6 +72,43 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 	t.Logf("LINKED_QAP_EVALUATION domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d row_polynomials_ms=%d matched=true",
 		domain, constraintPoints, seen, directTime.Milliseconds(), factorsTime.Milliseconds(), rowTime.Milliseconds())
 	return direct
+}
+
+func linkedQAPRho(t *testing.T, domain, constraintPoints int) (rho fr.Element) {
+	t.Helper()
+	root, err := fft.Generator(uint64(domain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exponent := bits.Reverse64(uint64(constraintPoints+1)) >> (64 - bits.Len(uint(domain-1)))
+	rho.Exp(root, new(big.Int).SetUint64(exponent))
+	return rho
+}
+
+func checkFullLinkedKeyQuotient(t *testing.T, system *bqs.LinkedSystem, packed []byte, direct bqs.RankOneEvaluation) {
+	t.Helper()
+	domain, constraintPoints := bqs.RankOneDomainSize(system.Constraints(), system.WitnessBits())
+	if domain != 1<<28 {
+		t.Fatalf("the retained release quotient changed its full domain to %d points", domain)
+	}
+	started := time.Now()
+	key, err := system.BuildRankOneKeyQuotient(packed, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interpolationTime := time.Since(started)
+	point := new(fr.Element).SetUint64(5)
+	value := evalQAPPolynomial(key, point)
+	rho := linkedQAPRho(t, domain, constraintPoints)
+	var other, inverseSize, otherConstant fr.Element
+	inverseSize.SetUint64(uint64(domain)).Inverse(&inverseSize)
+	otherConstant.Mul(&rho, &inverseSize)
+	other.Sub(point, &rho).Mul(&other, &value).Add(&other, &otherConstant)
+	if len(key) != domain || value != direct.KeyQuotient || other != direct.OtherQuotient {
+		t.Fatal("the full linked quotient coefficients differ from the direct evaluations")
+	}
+	t.Logf("LINKED_QAP_KEY_QUOTIENT domain=%d coefficient_slots=%d row_points=%d interpolation_ms=%d evaluation_point=5 matched=true",
+		domain, len(key), constraintPoints, interpolationTime.Milliseconds())
 }
 
 func TestLinkedQAPEvaluation(t *testing.T) {
@@ -117,6 +150,13 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 	}
 	if direct != want {
 		t.Fatal("the linked point evaluations differ from dense QAP interpolation")
+	}
+	key, err := system.BuildRankOneKeyQuotient(packed, len(qap.A))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(key, qap.KeyQuotient) {
+		t.Fatal("the single-vector quotient differs from the dense quotient coefficients")
 	}
 }
 
