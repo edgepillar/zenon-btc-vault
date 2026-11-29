@@ -519,6 +519,21 @@ fits `2^26` evaluation points with 31,090,221 witness bits and 234,718
 rows. The 256-point layout uses 30,044,757 bits and `2^27` points.
 [Signed Taproot row measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46310903973/job/141496821959)
 
+At `facc83346a4943a797981e54e33a2e13f38e752f`, the 128-point layout
+passed the complete QAP evaluation and key quotient check at `t = 5`.
+Interpolating all 67,108,864 coefficient slots took 61.189 seconds.
+The job also checked the unsubstituted `2^28` domain and measured
+11,549,028 KiB peak RSS for the combined proof relation process.
+[128-point QAP qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46311254241/job/141497927161)
+
+At `02fba43cf9711204d0d5b4c15c63de95dd02360c`, the fixed G1 table is
+compiled into the circuit as constants and excluded from the witness
+schema. The 128-point layout passed with 29,009,453 bits, 226,526 rows
+and a `2^26` domain. The 256-point layout used 27,963,989 bits and
+222,410 rows. The signed Taproot proof relation process used 2,728,940 KiB
+peak RSS, and the archived P2WPKH profile also passed.
+[Fixed G1 table qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46311766358)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -532,14 +547,16 @@ rows. The 256-point layout uses 30,044,757 bits and `2^27` points.
 [January 2026 BABE evaluation](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf) ·
 [Babylon protocol architecture](https://docs.babylonlabs.io/trustless-bitcoin-vault/technical-details/protocol-architecture/)
 
-Applying the paper's 192 left and 12 right leg counts to the current
-linked relation gives 385 G1 and 144 G2 elements per coordinate in the
-coordinate-dependent part of Proposition 5.7. With 32-byte G1 and 64-byte
-G2 encodings, those factors alone would occupy 5,201,612,089,792 bytes for the
-241,531,021 witness coordinates and the constant coordinate. Padding
-and auxiliary records increase the count. This is a size projection for
-the published leg counts. Admissibility and security parameters for the
-linked relation remain open.
+The paper's 192 left and 12 right legs give 385 G1 and 144 G2 elements
+per coordinate in the coordinate-dependent part of Proposition 5.7.
+At 32 bytes per G1 element and 64 per G2 element, each coordinate takes
+21,536 bytes. The original rank-one layout projected 5,201,612,089,792
+bytes for 241,531,021 witness bits and the constant coordinate. At
+`03ee02b81f74f99d18b06c12e0237e1976c52feb`, the 128-point layout projects
+669,559,020,992 bytes before Boolean padding and 722,628,226,016 bytes
+with the padded coordinates of the full FFT domain. These estimates
+cover the coordinate-dependent factors at the paper's leg counts.
+Admissibility and security parameters for the linked relation remain open.
 [Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
 
 For the measured linked relation, Praxis v1 also gives a necessary

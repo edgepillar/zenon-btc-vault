@@ -99,8 +99,9 @@ func compress(api frontend.API, state *[8]word, block []Byte) {
 		big0 := xor3(api, rotate(a, 2), rotate(a, 13), rotate(a, 22))
 		var choose, majority word
 		for j := range choose {
-			choose[j] = api.Select(e[j], f[j], g[j])
-			majority[j] = api.Xor(api.And(a[j], b[j]), api.And(api.Xor(a[j], b[j]), c[j]))
+			// The two terms of choose are disjoint Boolean products.
+			choose[j] = api.Add(api.And(e[j], f[j]), api.And(api.Sub(1, e[j]), g[j]))
+			majority[j] = api.ToBinary(api.Add(a[j], b[j], c[j]), 2)[1]
 		}
 		temp := add(api, h, big1, choose, constantWord(step), schedule[i])
 		a, b, c, d, e, f, g, h = add(api, temp, big0, majority), a, b, c, add(api, d, temp), e, f, g
@@ -129,7 +130,16 @@ func shift(in word, offset int) (out word) {
 
 func xor3(api frontend.API, a, b, c word) (out word) {
 	for i := range out {
-		out[i] = api.Xor(api.Xor(a[i], b[i]), c[i])
+		// The parity of a sum in [0, 3] is its low Boolean digit.
+		out[i] = api.ToBinary(api.Add(a[i], b[i], c[i]), 2)[0]
+	}
+	return out
+}
+
+// XorByte computes the parity of each pair of already constrained input bits.
+func XorByte(api frontend.API, a, b Byte) (out Byte) {
+	for i := range out {
+		out[i] = api.ToBinary(api.Add(a[i], b[i]), 2)[0]
 	}
 	return out
 }

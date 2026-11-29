@@ -60,9 +60,7 @@ func directCommitmentChallenge(api frontend.API, raw []bitsha256.Byte) frontend.
 	b1 := bitsha256.Sum(api, slices.Concat(b0[:], constantOctets([]byte{1}), dst))
 	var mixed [32]bitsha256.Byte
 	for i := range mixed {
-		for j := range mixed[i] {
-			mixed[i][j] = api.Xor(b0[i][j], b1[i][j])
-		}
+		mixed[i] = bitsha256.XorByte(api, b0[i], b1[i])
 	}
 	b2 := bitsha256.Sum(api, slices.Concat(mixed[:], constantOctets([]byte{2}), dst))
 	var result frontend.Variable = 0
