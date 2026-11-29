@@ -174,14 +174,26 @@ reduction. The paper also defines a construction with arbitrary admissible
 points. It has a distinct cost.
 [Praxis v1, Section 4.4](https://arxiv.org/pdf/2611.28552v1#page=26)
 
-The emulated field and lookup gadgets also depend on a challenge supplied
-by gnark's Groth16 backend. The row reduction represents that challenge as
-an assignment wire. A standalone release predicate must constrain the
-challenge and its binding to committed values, or use arithmetic with
-direct checks. The row test therefore measures a circuit component.
-Encryption and decryption remain open.
+The emulated field and lookup gadgets depend on one challenge supplied by
+gnark's Groth16 backend for a commitment to 1,463,666 private wires. The
+row reduction represents that challenge as an assignment wire. A standalone
+release predicate must constrain the challenge and its binding to committed
+values, or use arithmetic with direct checks. The measurement rejects this
+constraint system for standalone use. Encryption and decryption remain open.
 [Pinned emulated field checks](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/math/emulated/field_mul.go#L369-L417) ·
-[Pinned lookup checks](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/internal/logderivarg/logderivarg.go#L103-L116)
+[Pinned lookup checks](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/internal/logderivarg/logderivarg.go#L103-L116) ·
+[Commitment count and rejection job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46291271884/job/141435202704)
+
+### Direct BN254 base-field arithmetic
+
+The first direct multiplication circuit checks canonical encodings and
+seven bounded integer equations for the product, quotient and carries.
+It used 2,231 rank-one constraints and zero backend commitments. The
+hosted test used two coordinates of the retained Proof B, evaluated the
+resulting rows independently, and rejected a changed product and a
+noncanonical representative. Extending this arithmetic to the full
+Groth16 verifier requires group, pairing and transcript checks.
+[Multiplication circuit job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46291523478/job/141435980067)
 
 ### Published parameter profiles
 
