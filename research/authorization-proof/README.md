@@ -137,6 +137,8 @@ The `release-proof` command has these entry points.
 release-proof benchmark direct|segments <acceptance.json>
 release-proof prove <archived-fixture-dir> <bundle> [<taproot-registration-dir> [<key-output>]]
 release-proof select-taproot <archived-fixture-dir> <target-hex> <signed-sha256>
+release-proof select-accepted <audited-input> <input-sha256>
+release-proof prove-accepted <audited-input> <input-sha256> <bundle> <key-output>
 release-proof verify <bundle> <bundle-sha256> <verifying-key-sha256> <instance>
 ```
 
@@ -229,3 +231,32 @@ setup and verification controls.
 
 [Proof bundle](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15316035599) ·
 [Regtest release receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15314959753)
+
+### Accepted Settlement replay
+
+The `release-accepted-input` mode selects one completed devnet and regtest
+workflow attempt by run ID and source SHA. It verifies the original archive
+digests and their manifests, reconstructs the accepted execution journal,
+verifies Proof A against the pinned Groth16 key, and checks the eligible
+Settlement entry and the recorded Bitcoin authorization. Its input retains
+the actual eligibility membership path and the matching contract paths.
+`release-accepted` also produces and verifies a BN254 proof for that input.
+
+The signed checkpoint profile replays 31 Momentum signatures and checks
+both nodes' three Settlement paths at the cut. The archived P2WPKH run
+`46115346873` retains header summaries and both observed frontiers.
+Replay checks their linkage and attributes the live checkpoint
+observations to the original jobs.
+[Archived source run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873) ·
+[Replay inputs and jobs](../../.github/workflows/zeno-checks.yml)
+
+The replay uses the `zenon-btc-vault/accepted-release-replay\x00\x01`
+domain. Its instance includes the digest of the chain, genesis, eligible
+height, Momentum hash and Settlement root immediately before the Bitcoin
+target. The prover checks that changing only the eligible Momentum hash
+invalidates the proof under the newly selected instance. The audit
+selects this instance after the source run and records the historical
+regtest payout. The original registration profile fixes its instance
+before the future checkpoint. The replay still uses the public test
+roster and ephemeral setup. Native checkpoint replay and Proof A verification
+run outside the release circuit.

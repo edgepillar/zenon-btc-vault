@@ -133,13 +133,15 @@ type settlementCapture struct {
 		Height uint64
 		Hash   string
 		Root   string
-		Batch  struct {
-			Key     string
-			TreeKey string
-			Value   []byte
-			Proof   []byte
-		}
+		Batch  settlementLeaf
 	}
+}
+
+type settlementLeaf struct {
+	Key     string
+	TreeKey string
+	Value   []byte
+	Proof   []byte
 }
 
 func batchKey(domain uint32, batch uint64) []byte {
@@ -163,17 +165,20 @@ func loadSettlement(path string) (settlementCapture, membership, error) {
 		capture.Genesis != sourceGenesis || capture.Eligible.Height != 149 {
 		return capture, membership{}, errors.New("unexpected Settlement capture profile")
 	}
-	key := batchKey(capture.Domain, capture.Batch)
-	leaf := capture.Eligible.Batch
-	fullKey, err := hex.DecodeString(settlementPrefix + hex.EncodeToString(key))
-	if err != nil || leaf.Key != hex.EncodeToString(key) || leaf.TreeKey != hex.EncodeToString(fullKey) ||
-		len(leaf.Value) != batchEntrySize {
-		return capture, membership{}, errors.New("unexpected Settlement storage key or entry size")
-	}
 	root, err := decodeDigest(capture.Eligible.Root)
 	if err != nil {
 		return capture, membership{}, err
 	}
-	member, err := decodeMembership(sha3.Sum256(fullKey), root, leaf.Value, leaf.Proof)
+	member, err := decodeSettlementLeaf(capture.Eligible.Batch, root)
 	return capture, member, err
+}
+
+func decodeSettlementLeaf(leaf settlementLeaf, root digest) (membership, error) {
+	key := batchKey(1, 4)
+	fullKey, err := hex.DecodeString(settlementPrefix + hex.EncodeToString(key))
+	if err != nil || leaf.Key != hex.EncodeToString(key) || leaf.TreeKey != hex.EncodeToString(fullKey) ||
+		len(leaf.Value) != batchEntrySize {
+		return membership{}, errors.New("unexpected Settlement storage key or entry size")
+	}
+	return decodeMembership(sha3.Sum256(fullKey), root, leaf.Value, leaf.Proof)
 }

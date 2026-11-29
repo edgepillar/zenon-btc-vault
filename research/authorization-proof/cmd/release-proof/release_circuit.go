@@ -13,21 +13,22 @@ import (
 )
 
 type releaseCircuit struct {
-	Instance     [2]frontend.Variable `gnark:",public"`
-	Contract     [32]frontend.Variable
-	Taproot      frontend.Variable
-	Target       [taprootTargetSize]frontend.Variable
-	SignedDigest [32]frontend.Variable
-	Height       [8]frontend.Variable
-	BlockHash    [32]frontend.Variable
-	StateRoot    [32]frontend.Variable
-	BatchEntry   [batchEntrySize]frontend.Variable
-	Signers      [quorumSize]frontend.Variable
-	Signatures   [quorumSize]eddsa.Signature
-	PathsProof   pathsProof
-	PathsKey     pathsKey                    `gnark:"-"`
-	Roster       [rosterSize]eddsa.PublicKey `gnark:"-"`
-	RosterDigest digest                      `gnark:"-"`
+	Instance       [2]frontend.Variable `gnark:",public"`
+	Contract       [32]frontend.Variable
+	Taproot        frontend.Variable
+	Target         [taprootTargetSize]frontend.Variable
+	SignedDigest   [32]frontend.Variable
+	Height         [8]frontend.Variable
+	BlockHash      [32]frontend.Variable
+	StateRoot      [32]frontend.Variable
+	BatchEntry     [batchEntrySize]frontend.Variable
+	Signers        [quorumSize]frontend.Variable
+	Signatures     [quorumSize]eddsa.Signature
+	PathsProof     pathsProof
+	PathsKey       pathsKey                    `gnark:"-"`
+	Roster         [rosterSize]eddsa.PublicKey `gnark:"-"`
+	RosterDigest   digest                      `gnark:"-"`
+	BindCheckpoint bool                        `gnark:"-"`
 }
 
 func (s smtCircuit) selectTargetHash(taproot frontend.Variable, target []uints.U8, prefix, suffix []uints.U8) []uints.U8 {
@@ -54,7 +55,8 @@ func (c *releaseCircuit) Define(api frontend.API) error {
 	}
 	constant := uints.NewU8Array
 	height, hash, state := s.bytes(c.Height[:]), s.bytes(c.BlockHash[:]), s.bytes(c.StateRoot[:])
-	if err := assertCheckpoint(s, height, hash, state, c.Roster, c.Signers, c.Signatures); err != nil {
+	pointDigest, err := assertCheckpoint(s, height, hash, state, c.Roster, c.Signers, c.Signatures)
+	if err != nil {
 		return err
 	}
 
@@ -113,13 +115,20 @@ func (c *releaseCircuit) Define(api frontend.API) error {
 		return err
 	}
 
-	instancePrefix := constant(append([]byte(releaseDomain), sourceContext...))
+	domain := releaseDomain
+	if c.BindCheckpoint {
+		domain = replayReleaseDomain
+	}
+	instancePrefix := constant(append([]byte(domain), sourceContext...))
 	instancePrefix = append(instancePrefix, constant(fixedHex(sourceGenesis))...)
 	instancePrefix = append(instancePrefix, constant(fixedHex(settlementPrefix))...)
 	instancePrefix = append(instancePrefix, constant(binary.BigEndian.AppendUint64(nil, 4))...)
 	instancePrefix = append(instancePrefix, contract...)
 	instancePrefix = append(instancePrefix, constant(fixedHex(moduleHex))...)
 	instancePrefix = append(instancePrefix, constant(c.RosterDigest[:])...)
+	if c.BindCheckpoint {
+		instancePrefix = append(instancePrefix, pointDigest...)
+	}
 	s.bind(s.selectTargetHash(c.Taproot, target, instancePrefix, signed), c.Instance)
 	return nil
 }

@@ -10,12 +10,20 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
         type: boolean
         default: false
+      accepted_release_run:
+        description: Completed devnet and regtest source run ID
+        type: string
+        default: '46115346873'
+      accepted_release_sha:
+        description: Exact source revision of the completed run
+        type: string
+        default: e897ff850c35bddc57e8e094db10f45b7ab9dbdf
 
 permissions:
   contents: read
@@ -181,6 +189,99 @@ jobs:
         with:
           name: taproot-proof-release-receipt
           path: ${{ env.RELEASE_WORK }}/taproot-proof-release.json
+          if-no-files-found: error
+          retention-days: 90
+
+  accepted-release:
+    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GOMAXPROCS: '4'
+      GOMEMLIMIT: 10GiB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Select and verify archives from the completed source attempt
+        shell: bash
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.accepted_release_run }}
+          SOURCE_SHA: ${{ inputs.accepted_release_sha }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/accepted-release.XXXXXX")"
+          printf 'ACCEPTED_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          bash .github/scripts/fetch-accepted-release.sh "$work"
+
+      - name: Reverify execution, Settlement and the recorded Bitcoin target
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache"
+          timeout --kill-after=5s 6m bash research/zeno-release-audit/build-checker.sh "$work"
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$work/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+          python3 -B -m vault_evidence.native_release audit "$work" \
+            "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures" > "$work/audit.json"
+          (
+            cd research/authorization-proof
+            timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          input_sha="$(jq -er '.inputSha256 | select(test("^[0-9a-f]{64}$"))' "$work/audit.json")"
+          instance="$("$work/release-proof" select-accepted "$work/accepted-release-input.json" "$input_sha")"
+          [[ "$instance" =~ ^[0-9a-f]{64}$ ]]
+          {
+            printf 'ACCEPTED_INPUT_SHA=%s\n' "$input_sha"
+            printf 'ACCEPTED_INSTANCE=%s\n' "$instance"
+          } >> "$GITHUB_ENV"
+          jq --arg instance "$instance" '. + {publicInstance: $instance}' "$work/audit.json" > "$work/accepted-release-audit.json"
+          printf '## Accepted release replay\n\n' >> "$GITHUB_STEP_SUMMARY"
+          jq -r '"- Source \(.source.runId) attempt \(.source.runAttempt) at \(.source.headSha)\n- Settlement eligible at Momentum \(.checkpoint.height) with cut \(.cut.height)\n- Replayed \(.headerSignaturesReplayed) header signatures and \(.cutStatePathsReplayed) cut paths\n- Recorded \(.recordedPayoutSats)-satoshi regtest payout\n- Selected instance \(.publicInstance)"' \
+            "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: accepted-release-witness
+          path: |
+            ${{ env.ACCEPTED_WORK }}/accepted-release-input.json
+            ${{ env.ACCEPTED_WORK }}/accepted-release-audit.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Prove and verify the selected accepted checkpoint
+        if: inputs.sprint_b == 'release-accepted'
+        shell: bash
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          bundle="$work/accepted-release-proof.json"
+          format='ACCEPTED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 120m /usr/bin/time -f "$format" \
+            "$work/release-proof" prove-accepted "$work/accepted-release-input.json" "$ACCEPTED_INPUT_SHA" \
+            "$bundle" "$work/release-key.bin"
+          bundle_sha="$(sha256sum < "$bundle" | cut -d ' ' -f 1)"
+          key_sha="$(sha256sum < "$work/release-key.bin" | cut -d ' ' -f 1)"
+          timeout 30s "$work/release-proof" verify "$bundle" "$bundle_sha" "$key_sha" "$ACCEPTED_INSTANCE"
+          printf 'ACCEPTED_RELEASE_VERIFIED instance=%s bundle_sha256=%s key_sha256=%s\n' \
+            "$ACCEPTED_INSTANCE" "$bundle_sha" "$key_sha" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-accepted'
+        with:
+          name: accepted-release-proof
+          path: ${{ env.ACCEPTED_WORK }}/accepted-release-proof.json
           if-no-files-found: error
           retention-days: 90
 

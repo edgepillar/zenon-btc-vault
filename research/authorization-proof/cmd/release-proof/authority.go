@@ -73,17 +73,17 @@ func (r authorityRoster) sign(c checkpoint, selected [quorumSize]int) ([quorumSi
 }
 
 func assertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8, roster [rosterSize]eddsa.PublicKey,
-	indices [quorumSize]frontend.Variable, signatures [quorumSize]eddsa.Signature) error {
+	indices [quorumSize]frontend.Variable, signatures [quorumSize]eddsa.Signature) ([]uints.U8, error) {
 	constant := uints.NewU8Array
 	hash := s.sum(constant([]byte(checkpointDomain)), constant(sourceContext[:8]), constant(fixedHex(sourceGenesis)),
 		height, blockHash, root)
 	curve, err := gadgetEdwards.NewEdCurve(s.api, twistededwards.BN254)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	h, err := gadgetMiMC.NewMiMC(s.api)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	halves := s.limbs(hash)
 	h.Write(halves[:]...)
@@ -101,9 +101,9 @@ func assertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8, roster [
 		s.api.AssertIsEqual(selected, 1)
 		pk := eddsa.PublicKey{A: gadgetEdwards.Point{X: x, Y: y}}
 		if err := eddsa.Verify(curve, signatures[i], message, pk, &h); err != nil {
-			return err
+			return nil, err
 		}
 		h.Reset()
 	}
-	return nil
+	return hash, nil
 }

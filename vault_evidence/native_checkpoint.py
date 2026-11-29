@@ -62,7 +62,7 @@ def checkpoint_summary(header):
     return {field: header[field] for field in ("height", "hash", "previousHash", "stateRoot", "producer")}
 
 
-def validate_view(view, eligible):
+def validate_segment(view, eligible):
     require(view["chainId"] == 69 and view["genesis"] == GENESIS, "Unexpected devnet network")
     height = eligible["height"]
     require(SUCCESSORS <= view["frontierHeight"] - height <= MAX_REPLAY_LAG,
@@ -76,13 +76,19 @@ def validate_view(view, eligible):
         digest32(header["hash"])
         digest32(header["previousHash"])
         digest32(header["stateRoot"])
-        key = b64(header["publicKey"])
-        require(len(key) == 32 and zenon_address_bytes(header["producer"]) == b"\x00" + sha3_256(key).digest()[:19],
-                "Native producer does not match its public key")
         if offset:
             require(header["previousHash"] == headers[offset - 1]["hash"], "Native segment is not linked")
     require(view["frontierHeight"] != headers[-1]["height"] or view["frontierHash"] == headers[-1]["hash"],
             "Native segment disagrees with the reported frontier")
+    return headers
+
+
+def validate_view(view, eligible):
+    headers = validate_segment(view, eligible)
+    for header in headers:
+        key = b64(header["publicKey"])
+        require(len(key) == 32 and zenon_address_bytes(header["producer"]) == b"\x00" + sha3_256(key).digest()[:19],
+                "Native producer does not match its public key")
     return headers
 
 
@@ -211,9 +217,7 @@ def check_signatures(verifier, headers):
     return subprocess.run([str(verifier)], input=payload, capture_output=True, timeout=10)
 
 
-def replay_checkpoint(work, verifier):
-    eligible = eligible_checkpoint(work)
-    record = read_json(work / "native-checkpoint.json", MAX_RECORD)
+def verify_checkpoint_record(record, eligible, verifier):
     require((record["schema"], record["nodeRevision"], record["requiredSuccessors"]) == (2, NODE_REVISION, SUCCESSORS),
             "Unexpected native checkpoint record")
     require(set(record["observedFrontiers"]) == set(record["cutState"]) == set(NODES), "Expected both node records")
@@ -241,9 +245,15 @@ def replay_checkpoint(work, verifier):
     else:
         raise RegtestError("The state proof control accepted a different batch")
 
-    result = {"schema": 1, "selected": selected, "cut": cut, "headerSignatures": len(headers),
-              "cutStatePaths": len(SETTLEMENT_KEYS) * len(NODES),
-              "controls": ["altered signature refused", "altered batch leaf refused"]}
+    return {"schema": 1, "selected": selected, "cut": cut, "headerSignatures": len(headers),
+            "cutStatePaths": len(SETTLEMENT_KEYS) * len(NODES),
+            "controls": ["altered signature refused", "altered batch leaf refused"]}
+
+
+def replay_checkpoint(work, verifier):
+    eligible = eligible_checkpoint(work)
+    record = read_json(work / "native-checkpoint.json", MAX_RECORD)
+    result = verify_checkpoint_record(record, eligible, verifier)
     write_private(work / "native-replay.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"Verified {result['headerSignatures']} Momentum signatures and {result['cutStatePaths']} cut state paths")
 

@@ -77,16 +77,21 @@ func controls(cs constraint.ConstraintSystem, c releaseCase, assignment *release
 	if err := assignCheckpoint(&early, point, roster, [quorumSize]int{0, 2}); err != nil {
 		return err
 	}
+	changed := c
+	changed.checkpoint = point
+	early.Instance = digestLimbs(releaseInstance(changed, roster.digest))
 	ineligible.BatchEntry[17*32-1] = 1
 	point = c.checkpoint
 	point.root[0] ^= 1
 	if err := assignCheckpoint(&wrongRoot, point, roster, [quorumSize]int{0, 2}); err != nil {
 		return err
 	}
+	changed.checkpoint = point
+	wrongRoot.Instance = digestLimbs(releaseInstance(changed, roster.digest))
 	if err := assignCheckpoint(&duplicate, c.checkpoint, roster, [quorumSize]int{0, 0}); err != nil {
 		return err
 	}
-	changed := c
+	changed = c
 	changed.target = bytes.Clone(c.target)
 	changed.target[len(changed.target)-1] ^= 1
 	assignBytes(wrongTarget.Target[:], changed.target)
@@ -127,6 +132,7 @@ func createReleaseProof(c releaseCase, keyOutput string) (releaseBundle, error) 
 	debug.FreeOSMemory()
 	shape := &releaseCircuit{
 		PathsProof: paths.placeholder, PathsKey: paths.key, Roster: roster.keys, RosterDigest: roster.digest,
+		BindCheckpoint: c.bindCheckpoint,
 	}
 	cs, err := compilePath(ecc.BN254, "release-bn254", shape)
 	if err != nil {
@@ -163,6 +169,14 @@ func createReleaseProof(c releaseCase, keyOutput string) (releaseBundle, error) 
 		return bundle, errors.New("the release proof verified for a different signed transaction digest")
 	}
 	fmt.Println("RELEASE_PROOF_REFUSED changed_signed_transaction_digest")
+	if c.bindCheckpoint {
+		changed = c
+		changed.checkpoint.hash[0] ^= 1
+		if err := verifyPublic(proof, vk, releaseInstance(changed, roster.digest)); err == nil {
+			return bundle, errors.New("the replay proof verified for a different accepted checkpoint")
+		}
+		fmt.Println("RELEASE_PROOF_REFUSED changed_accepted_checkpoint_hash")
+	}
 	var proofBytes bytes.Buffer
 	if _, err := proof.WriteTo(&proofBytes); err != nil {
 		return bundle, err
@@ -190,6 +204,10 @@ func writeReleaseProof(directory, output, registration, keyOutput string) error 
 		}
 		profile = "synthetic-checkpoint-taproot"
 	}
+	return writeProof(c, profile, output, keyOutput)
+}
+
+func writeProof(c releaseCase, profile, output, keyOutput string) error {
 	fmt.Printf("RELEASE_PROOF_FIXTURE profile=%s checkpoint_height=%d path_count=%d target_bytes=%d proof_a_reused_as_witness=false\n",
 		profile, c.checkpoint.height, len(c.paths), len(c.target))
 	bundle, err := createReleaseProof(c, keyOutput)

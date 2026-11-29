@@ -18,10 +18,18 @@ func run(args []string) error {
 		return writeReleaseProof(args[1], args[2], args[3], args[4])
 	case len(args) == 4 && args[0] == "select-taproot":
 		return printTaprootInstance(args[1], args[2], args[3])
+	case len(args) == 3 && args[0] == "select-accepted":
+		return printAcceptedInstance(args[1], args[2])
+	case len(args) == 5 && args[0] == "prove-accepted":
+		c, err := loadAcceptedRelease(args[1], args[2])
+		if err != nil {
+			return err
+		}
+		return writeProof(c, "accepted-checkpoint-replay", args[3], args[4])
 	case len(args) == 5 && args[0] == "verify":
 		return readReleaseProof(args[1], args[2], args[3], args[4])
 	default:
-		return errors.New("use benchmark direct|segments <capture>, prove <fixture> <output> [<taproot-registration> [<key-output>]], select-taproot <fixture> <target-hex> <signed-sha256>, or verify <bundle> <bundle-sha256> <key-sha256> <instance>")
+		return errors.New("use benchmark, prove, select-taproot, select-accepted, prove-accepted, or verify as documented")
 	}
 }
 

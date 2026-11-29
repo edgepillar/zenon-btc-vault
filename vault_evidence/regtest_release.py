@@ -95,6 +95,11 @@ def verify_contract(work, registration):
     target = encode_bitcoin_target(withdrawal, REGTEST_GENESIS)
     with (work / "target.hex").open("rb") as source:
         require(source.read(402) == target.hex().encode("ascii") + b"\n", "Selected Bitcoin target differs")
+    target_digest, proposal, pending, _ = verify_proposed_authorization(work, target)
+    return withdrawal, target, target_digest, proposal, pending
+
+
+def verify_proposed_authorization(work, target):
     pending = read_json(work / "pending.json", 8192)
     require((pending["schema"], pending["chainId"], pending["domain"], pending["batch"]) == (1, 69, 1, 4),
             "Pending proposal uses an unexpected profile")
@@ -113,7 +118,7 @@ def verify_contract(work, registration):
     for leaf, (key, value) in zip(evidence["proofs"], ((b"\x00\x02", MODULE), (b"\x00\x03", b"\x00"), (b"\x01", target_digest))):
         require(b64(leaf["value"]) == value, "Authorization state leaf differs")
         check_proof(sha3_256(contract + key).digest(), post_state, b64(leaf["proof"]), value)
-    return withdrawal, target, target_digest, proposal, pending
+    return target_digest, proposal, pending, evidence
 
 
 def verify_eligible_batch(work, proposal, pending):

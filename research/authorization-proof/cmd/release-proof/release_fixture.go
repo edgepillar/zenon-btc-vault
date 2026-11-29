@@ -19,6 +19,7 @@ const (
 	authorizationDomain = "zenon-btc-vault/contract-authorization\x00\x01"
 	checkpointDomain    = "zenon-btc-vault/test-checkpoint\x00\x01"
 	releaseDomain       = "zenon-btc-vault/release-proof\x00\x01"
+	replayReleaseDomain = "zenon-btc-vault/accepted-release-replay\x00\x01"
 	pathSetDomain       = "zenon-btc-vault/smt-path-set\x00\x01"
 	legacyTargetSize    = 100
 	taprootTargetSize   = 112
@@ -45,11 +46,18 @@ type checkpoint struct {
 }
 
 type releaseCase struct {
-	checkpoint checkpoint
-	contract   digest
-	target     []byte
-	signed     digest
-	paths      [pathCount]membership
+	checkpoint     checkpoint
+	bindCheckpoint bool
+	contract       digest
+	target         []byte
+	signed         digest
+	paths          [pathCount]membership
+}
+
+type contractAuthorization struct {
+	Contract  string
+	PostState string
+	Proofs    []struct{ Value, Proof []byte }
 }
 
 func authCommitment(contract digest, target []byte) digest {
@@ -64,11 +72,16 @@ func checkpointMessage(c checkpoint) digest {
 }
 
 func releaseInstance(c releaseCase, roster digest) digest {
-	return sha3.Sum256(bytes.Join([][]byte{
+	parts := [][]byte{
 		[]byte(releaseDomain), sourceContext, fixedHex(sourceGenesis), fixedHex(settlementPrefix),
 		binary.BigEndian.AppendUint64(nil, 4), c.contract[:], fixedHex(moduleHex), roster[:],
-		c.target, c.signed[:],
-	}, nil))
+	}
+	if c.bindCheckpoint {
+		parts[0] = []byte(replayReleaseDomain)
+		point := checkpointMessage(c.checkpoint)
+		parts = append(parts, point[:])
+	}
+	return sha3.Sum256(bytes.Join(append(parts, c.target, c.signed[:]), nil))
 }
 
 func pathsInstance(paths [pathCount]membership) digest {
@@ -145,37 +158,46 @@ func loadReleaseCase(directory string) (releaseCase, error) {
 		return c, err
 	}
 
-	var contract struct {
-		Contract  string
-		PostState string
-		Proofs    []struct{ Value, Proof []byte }
-	}
+	var contract contractAuthorization
 	raw, err = readPinned(filepath.Join(directory, "authorization.json"), authorizationSHA256, 16_384)
-	if err != nil || json.Unmarshal(raw, &contract) != nil || len(contract.Proofs) != len(contractKeys) {
+	if err != nil || json.Unmarshal(raw, &contract) != nil {
 		return c, errors.New("the archived authorization paths did not validate")
 	}
-	c.contract, err = decodeDigest(contract.Contract)
-	if err != nil {
+	if err := c.bindAuthorization(contract); err != nil {
 		return c, err
 	}
-	post := digest(settlement.value[128:160])
+	if receipt.AuthorizationCommitment != hex.EncodeToString(c.paths[3].value) {
+		return c, errors.New("the archived receipt differs from the Bitcoin authorization")
+	}
+	return c, nil
+}
+
+func (c *releaseCase) bindAuthorization(contract contractAuthorization) error {
+	if len(contract.Proofs) != len(contractKeys) {
+		return errors.New("expected the module, immutable flag and Bitcoin authorization paths")
+	}
+	id, err := decodeDigest(contract.Contract)
+	if err != nil {
+		return err
+	}
+	c.contract = id
+	post := digest(c.paths[0].value[128:160])
 	auth := authCommitment(c.contract, c.target)
-	if hex.EncodeToString(post[:]) != contract.PostState ||
-		hex.EncodeToString(auth[:]) != receipt.AuthorizationCommitment {
-		return c, errors.New("the contract snapshot differs from the recorded batch or Bitcoin target")
+	if hex.EncodeToString(post[:]) != contract.PostState {
+		return errors.New("the contract snapshot differs from the recorded batch")
 	}
 	values := [3][]byte{fixedHex(moduleHex), {0}, auth[:]}
 	for i, leaf := range contract.Proofs {
 		path := sha3.Sum256(append(bytes.Clone(c.contract[:]), []byte(contractKeys[i])...))
 		if !bytes.Equal(leaf.Value, values[i]) {
-			return c, errors.New("a contract leaf differs from the release policy")
+			return errors.New("a contract leaf differs from the release policy")
 		}
 		c.paths[i+1], err = decodeMembership(path, post, leaf.Value, leaf.Proof)
 		if err != nil {
-			return c, err
+			return err
 		}
 	}
-	return c, nil
+	return nil
 }
 
 func (m *membership) rehash() {
