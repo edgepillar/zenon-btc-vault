@@ -418,9 +418,19 @@ the test point. The difference polynomial gives `A - B` from the row
 subgroup and the distinguished point, so the quotient construction can
 reuse a single full-domain factor vector. Interpolating the two row
 polynomials took 7.534 seconds. The `release-qap` workflow mode exercises
-the full-size quotient under a bounded runtime. Ciphertext generation and
-decryption remain open.
+the full-size quotient under a bounded runtime.
 [Full row polynomial qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46304702971/job/141477279051)
+
+At `e27b23f119e4c52523f1af57af087f6d7dc5ee0b`, the signed Taproot relation
+produced the key quotient in one 268,435,456-element coefficient vector.
+Each coset shard combines evaluations of the row polynomials with the
+full-domain vector for `B`. The shift permits an in-place inverse FFT
+of the product reduction. The full key quotient and its affine
+transformation for the other quotient matched the direct evaluations at
+`t = 5`. Interpolation took 216.835 seconds, and the entire Linux test
+process peaked at 11,550,764 KiB RSS. Ciphertext generation and decryption
+remain open.
+[Full quotient qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46305021851/job/141478279372)
 
 ### Published parameter profiles
 

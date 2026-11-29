@@ -29,6 +29,7 @@ type linkedStage struct {
 	inputs   []LinkedInput
 	firstBit int
 	firstRow int
+	products *productSubstitution
 }
 
 // LinkedSystem reuses compiled blocks while assigning one Boolean coordinate
@@ -147,6 +148,12 @@ func (s *LinkedSystem) CheckRows(packed []byte) error {
 }
 
 func (s *LinkedSystem) visitSatisfiedRows(packed []byte, visit func(int, fr.Element, fr.Element, fr.Element) error) error {
+	return s.visitPackedStages(packed, func(stage linkedStage, values fr.Vector) error {
+		return stage.layout.visitSatisfiedRows(values, stage.firstRow, visit)
+	})
+}
+
+func (s *LinkedSystem) visitPackedStages(packed []byte, visit func(linkedStage, fr.Vector) error) error {
 	if err := checkPackedLength(packed, s.bits); err != nil {
 		return err
 	}
@@ -159,8 +166,8 @@ func (s *LinkedSystem) visitSatisfiedRows(packed []byte, visit func(int, fr.Elem
 			values = values[:stage.layout.wires]
 		}
 		stage.fillInputs(values, shared)
-		stage.layout.unpackSuffix(packed, stage.firstBit, len(stage.inputs)+1, values)
-		if err := stage.layout.visitSatisfiedRows(values, stage.firstRow, visit); err != nil {
+		stage.layout.unpackSuffix(packed, stage.firstBit, len(stage.inputs)+1, values, stage.productWires())
+		if err := visit(stage, values); err != nil {
 			return fmt.Errorf("linked block %d: %w", i, err)
 		}
 	}
@@ -202,5 +209,5 @@ func (s linkedStage) pack(packed []byte, shared fr.Vector) error {
 	if !ok || len(solution.W) != s.layout.wires || !slices.Equal(solution.W[:len(inputs)], inputs) {
 		return errors.New("resolved linked assignment differs from its input bindings")
 	}
-	return s.layout.packSuffix(packed, s.firstBit, len(inputs), solution.W)
+	return s.layout.packSuffix(packed, s.firstBit, len(inputs), solution.W, s.productWires())
 }

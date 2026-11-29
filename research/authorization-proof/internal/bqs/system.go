@@ -209,7 +209,7 @@ func (s *RowMeasurement) Pack(assignment fr.Vector) ([]byte, error) {
 		}
 	}
 	packed := make([]byte, (s.bits+7)/8)
-	if err := s.packSuffix(packed, 0, len(s.fixed), assignment); err != nil {
+	if err := s.packSuffix(packed, 0, len(s.fixed), assignment, nil); err != nil {
 		return nil, err
 	}
 	return packed, nil
@@ -222,12 +222,18 @@ func (s *RowMeasurement) wireWidth(wire int) int {
 	return fr.Bits
 }
 
-func (s *RowMeasurement) packSuffix(packed []byte, position, firstWire int, assignment fr.Vector) error {
+func (s *RowMeasurement) packSuffix(packed []byte, position, firstWire int, assignment fr.Vector, products map[int]productFactors) error {
 	for wire := firstWire; wire < s.wires; wire++ {
 		value := assignment[wire]
 		if expression, ok := s.aliases[wire]; ok {
 			if value != s.linear(expression, assignment) {
 				return fmt.Errorf("field wire %d differs from its bit expression", wire)
+			}
+			continue
+		}
+		if factors, ok := products[wire]; ok {
+			if value != factors.evaluate(s, assignment) {
+				return fmt.Errorf("field wire %d differs from its defining product", wire)
 			}
 			continue
 		}
@@ -278,13 +284,16 @@ func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
 	}
 	values := make(fr.Vector, s.wires)
 	copy(values, s.fixed)
-	s.unpackSuffix(packed, 0, len(s.fixed), values)
+	s.unpackSuffix(packed, 0, len(s.fixed), values, nil)
 	return values, nil
 }
 
-func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, values fr.Vector) {
+func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, values fr.Vector, products map[int]productFactors) {
 	for wire := firstWire; wire < s.wires; wire++ {
 		if _, ok := s.aliases[wire]; ok {
+			continue
+		}
+		if _, ok := products[wire]; ok {
 			continue
 		}
 		width := s.wireWidth(wire)

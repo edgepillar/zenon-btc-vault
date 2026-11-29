@@ -18,7 +18,13 @@ const maxQAPDomain = 1 << 25
 // RankOneDomainSize includes the padded row subgroup, one point per
 // Boolean coordinate and the two distinguished points.
 func RankOneDomainSize(rows, witnessBits int) (domain, constraintPoints int) {
-	constraintPoints = 2 << bits.Len(uint(max(1, rows)-1))
+	return QuadraticDomainSize(rows, witnessBits, 2)
+}
+
+// QuadraticDomainSize accounts for the coset of each row and the padding
+// needed for the row cosets to fill a subgroup.
+func QuadraticDomainSize(rows, witnessBits, cosetSize int) (domain, constraintPoints int) {
+	constraintPoints = cosetSize << bits.Len(uint(max(1, rows)-1))
 	minimumPoints := constraintPoints + witnessBits + 2
 	return 1 << bits.Len(uint(minimumPoints-1)), constraintPoints
 }
