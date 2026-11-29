@@ -16,13 +16,16 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-type directResidueStep struct {
-	Before, After, Root directfp.Fp12
-	Multiply            frontend.Variable `gnark:",public"`
+type directResidueSquare struct{ Before, After directfp.Fp12 }
+
+func (c *directResidueSquare) Define(api frontend.API) error {
+	return directfp.AssertResidueSquare(api, c.Before, c.After)
 }
 
-func (c *directResidueStep) Define(api frontend.API) error {
-	return directfp.AssertResidueStep(api, c.Before, c.After, c.Root, c.Multiply)
+type directResidueSquareMultiply struct{ Before, After, Root directfp.Fp12 }
+
+func (c *directResidueSquareMultiply) Define(api frontend.API) error {
+	return directfp.AssertResidueSquareMultiply(api, c.Before, c.After, c.Root)
 }
 
 type directResidueTerminal struct{ Miller, Root, Power directfp.Fp12 }
@@ -51,25 +54,34 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, li
 	}
 	var root bn254.E12
 	root.Exp(miller, rootExponent)
-	cs := compileDirectRelation(t, "release-"+kind+"-residue-step", &directResidueStep{})
+	square := compileDirectRelation(t, "release-"+kind+"-residue-square", &directResidueSquare{})
+	squareMultiply := compileDirectRelation(t, "release-"+kind+"-residue-square-multiply", &directResidueSquareMultiply{})
 	terminal := compileDirectRelation(t, "release-"+kind+"-residue-terminal", &directResidueTerminal{})
 	smallExponent := new(big.Int).Sub(p, r)
 	var accumulator bn254.E12
 	accumulator.SetOne()
-	step := directResidueStep{Root: directfp.ValueOfFp12(root)}
+	rootValue := directfp.ValueOfFp12(root)
 	rootWire := kind + ".residue.root"
 	beforePort := fixedReleasePort("Before")
+	multiplies := 0
 	for i := smallExponent.BitLen() - 1; i >= 0; i-- {
-		step.Before = directfp.ValueOfFp12(accumulator)
-		step.Multiply = smallExponent.Bit(i)
+		before := directfp.ValueOfFp12(accumulator)
 		accumulator.Square(&accumulator)
-		if smallExponent.Bit(i) != 0 {
-			accumulator.Mul(&accumulator, &root)
-		}
-		step.After = directfp.ValueOfFp12(accumulator)
 		nextWire := fmt.Sprintf("%s.residue.%d", kind, i)
-		if err := solveOrLinkReleaseStage(t, link, nextWire, cs, &step, beforePort, fixedReleasePort("Multiply"),
-			sharedReleasePort("Root", rootWire), sharedReleasePort("After", nextWire)); err != nil {
+		afterPort := sharedReleasePort("After", nextWire)
+		var err error
+		if smallExponent.Bit(i) != 0 {
+			multiplies++
+			accumulator.Mul(&accumulator, &root)
+			err = solveOrLinkReleaseStage(t, link, nextWire, squareMultiply, &directResidueSquareMultiply{
+				Before: before, After: directfp.ValueOfFp12(accumulator), Root: rootValue,
+			}, beforePort, afterPort, sharedReleasePort("Root", rootWire))
+		} else {
+			err = solveOrLinkReleaseStage(t, link, nextWire, square, &directResidueSquare{
+				Before: before, After: directfp.ValueOfFp12(accumulator),
+			}, beforePort, afterPort)
+		}
+		if err != nil {
 			t.Fatalf("residue step %d: %v", i, err)
 		}
 		beforePort = sharedReleasePort("Before", nextWire)
@@ -79,7 +91,7 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, li
 	if !combined.Mul(&miller, &accumulator).Equal(&image) {
 		t.Fatal("the residue trace differs from the native p-power relation")
 	}
-	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: step.Root, Power: step.After}
+	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: rootValue, Power: directfp.ValueOfFp12(accumulator)}
 	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-terminal", terminal, &finish,
 		sharedReleasePort("Miller", kind+".miller.result"), sharedReleasePort("Root", rootWire),
 		sharedReleasePort("Power", beforePort.shared)); err != nil {
@@ -98,9 +110,9 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, li
 	var unit bn254.E12
 	unit.SetOne()
 	zero := directfp.ValueOfFp12(bn254.E12{})
-	if err := solveDirectRelation(t, cs, &directResidueStep{Before: directfp.ValueOfFp12(unit), After: zero, Root: zero, Multiply: 1}); err == nil {
+	if err := solveDirectRelation(t, squareMultiply, &directResidueSquareMultiply{Before: directfp.ValueOfFp12(unit), After: zero, Root: zero}); err == nil {
 		t.Fatal("the residue step accepted a zero root")
 	}
-	t.Logf("DIRECT_%s_RESIDUE transitions=%d constraints_per_transition=%d terminal_constraints=%d external_commitments=0 zero_root=rejected changed_terminal=rejected",
-		strings.ToUpper(kind), smallExponent.BitLen(), cs.GetNbConstraints(), terminal.GetNbConstraints())
+	t.Logf("DIRECT_%s_RESIDUE square_only=%d square_multiply=%d square_constraints=%d square_multiply_constraints=%d terminal_constraints=%d external_commitments=0 zero_root=rejected changed_terminal=rejected",
+		strings.ToUpper(kind), smallExponent.BitLen()-multiplies, multiplies, square.GetNbConstraints(), squareMultiply.GetNbConstraints(), terminal.GetNbConstraints())
 }

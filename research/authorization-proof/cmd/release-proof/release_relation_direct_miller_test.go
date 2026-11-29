@@ -13,6 +13,7 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/backend/witness"
+	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend"
 
@@ -39,8 +40,8 @@ func (c *directMillerNormalization) Define(api frontend.API) error {
 
 type directMillerStep struct {
 	Before, After directfp.Fp12
-	Square        frontend.Variable        `gnark:",public"`
-	Lines         [][2]directfp.MillerLine `gnark:",public"`
+	Square        bool                  `gnark:"-"`
+	Lines         []directfp.MillerLine `gnark:",public"`
 	Scales        []directfp.MillerScale
 }
 
@@ -114,14 +115,17 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		t.Fatal("the normalization circuit accepted a changed inverse")
 	}
 
-	cs := compileDirectRelation(t, "release-"+kind+"-miller-transition", &directMillerStep{
-		Lines: make([][2]directfp.MillerLine, len(points)), Scales: make([]directfp.MillerScale, len(points)),
-	})
-	source, ok := cs.(*bn254cs.R1CS)
-	if !ok {
-		t.Fatal("expected a BN254 R1CS")
+	compileStep := func(name string, square bool, linesPerPair int) constraint.ConstraintSystem {
+		t.Helper()
+		return compileDirectRelation(t, "release-"+kind+"-miller-"+name, &directMillerStep{
+			Square: square,
+			Lines:  make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
+		})
 	}
-	solveStep := func(step *directMillerStep) (witness.Witness, any, error) {
+	double := compileStep("double", true, 1)
+	doubleAdd := compileStep("double-add", true, 2)
+	tail := compileStep("tail", false, 2)
+	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
 		t.Helper()
 		w, err := frontend.NewWitness(step, ecc.BN254.ScalarField())
 		if err != nil {
@@ -138,42 +142,40 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	stepCount := 0
 	beforePort := fixedReleasePort("Before")
 	for round := last - 1; round >= -1; round-- {
+		cs, lineCount := doubleAdd, 2
+		if round == -1 {
+			cs = tail
+		} else if bn254.LoopCounter[round] == 0 {
+			cs, lineCount = double, 1
+		}
 		step := directMillerStep{
-			Before: directfp.ValueOfFp12(accumulator), Square: 0,
-			Lines: make([][2]directfp.MillerLine, len(points)), Scales: normalization.Scales,
+			Before: directfp.ValueOfFp12(accumulator),
+			Lines:  make([]directfp.MillerLine, len(points)*lineCount), Scales: normalization.Scales,
 		}
 		if round >= 0 {
-			step.Square = 1
 			accumulator.Square(&accumulator)
 		}
 		resultWire := fmt.Sprintf("%s.miller.%d", kind, round)
 		if round == -1 {
 			resultWire = kind + ".miller.result"
 		}
-		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire), fixedReleasePort("Square")}
+		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire)}
 		for pair := range tables {
 			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
-			var lines [2]bn254.LineEvaluationAff
-			if round == -1 {
-				lines = [2]bn254.LineEvaluationAff{tables[pair][1][last], tables[pair][0][last]}
-			} else {
-				lines[0] = tables[pair][0][round]
-				if bn254.LoopCounter[round] != 0 {
-					lines[1] = tables[pair][1][round]
+			for i := range lineCount {
+				position, index := round, i
+				if round == -1 {
+					position, index = last, 1-i
 				}
-			}
-			for i, line := range lines {
-				field := fmt.Sprintf("Lines_%d_%d", pair, i)
+				line := tables[pair][index][position]
+				slot := pair*lineCount + i
+				field := fmt.Sprintf("Lines_%d", slot)
 				port := fixedReleasePort(field)
 				if kind == "groth16" && pair == 0 {
-					if round == -1 {
-						port = sharedReleasePort(field, variableLineWire(last, 1-i))
-					} else if i == 0 || bn254.LoopCounter[round] != 0 {
-						port = sharedReleasePort(field, variableLineWire(round, i))
-					}
+					port = sharedReleasePort(field, variableLineWire(position, index))
 				}
 				ports = append(ports, port)
-				step.Lines[pair][i] = directMillerLine(line)
+				step.Lines[slot] = directMillerLine(line)
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
 				c4.MulByElement(&line.R1, &scales[pair].yInverse)
@@ -185,12 +187,12 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			link.addStage(t, fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...)
 		}
 		if link == nil || round == -1 {
-			w, solved, err := solveStep(&step)
+			w, solved, err := solveStep(cs, &step)
 			if err != nil {
 				t.Fatalf("retained Miller accumulator transition %d: %v", round, err)
 			}
 			if round == -1 {
-				checkFinalMillerRows(t, source, w, solved.(*bn254cs.R1CSSolution).W)
+				checkFinalMillerRows(t, cs.(*bn254cs.R1CS), w, solved.(*bn254cs.R1CSSolution).W)
 				finalStep = step
 			}
 		}
@@ -214,13 +216,13 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	one.SetOne()
 	accumulator.C1.B2.A1.Add(&accumulator.C1.B2.A1, &one)
 	finalStep.After = directfp.ValueOfFp12(accumulator)
-	_, _, err = solveStep(&finalStep)
+	_, _, err = solveStep(tail, &finalStep)
 	var rejected *bn254cs.UnsatisfiedConstraintError
-	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-48 {
+	if !errors.As(err, &rejected) || rejected.CID < tail.GetNbConstraints()-48 {
 		t.Fatalf("final accumulator equality must refuse the changed value: %v", err)
 	}
-	t.Logf("DIRECT_%s_MILLER transitions=%d constraints_per_transition=%d normalization_constraints=%d external_commitments=0 changed_inverse=rejected changed_accumulator=rejected native_final_pairing=verified",
-		strings.ToUpper(kind), stepCount, cs.GetNbConstraints(), normalize.GetNbConstraints())
+	t.Logf("DIRECT_%s_MILLER transitions=%d double_constraints=%d double_add_constraints=%d tail_constraints=%d normalization_constraints=%d external_commitments=0 changed_inverse=rejected changed_accumulator=rejected native_final_pairing=verified",
+		strings.ToUpper(kind), stepCount, double.GetNbConstraints(), doubleAdd.GetNbConstraints(), tail.GetNbConstraints(), normalize.GetNbConstraints())
 }
 
 func checkFinalMillerRows(t *testing.T, cs *bn254cs.R1CS, w witness.Witness, assignment fr.Vector) {

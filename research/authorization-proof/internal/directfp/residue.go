@@ -8,10 +8,20 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-// AssertResidueStep checks a square-and-multiply step with a nonzero root.
-// The caller fixes the exponent bits, shares the same root, and links the
-// accumulator from one to the power checked by AssertResidueTerminal.
-func AssertResidueStep(api frontend.API, before, after, root Fp12, multiply frontend.Variable) error {
+// AssertResidueSquare checks the transition for a zero exponent bit.
+func AssertResidueSquare(api frontend.API, before, after Fp12) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	f := field{api}
+	f.assertCanonical12(before)
+	f.assertEqual12(f.square12(before), after)
+	return nil
+}
+
+// AssertResidueSquareMultiply checks the transition for a one exponent bit.
+// The caller links the accumulator and shares the root with the other steps.
+func AssertResidueSquareMultiply(api frontend.API, before, after, root Fp12) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -19,9 +29,7 @@ func AssertResidueStep(api frontend.API, before, after, root Fp12, multiply fron
 	f.assertCanonical12(before)
 	f.assertCanonical12(root)
 	f.assertNonzero12(root)
-	api.AssertIsBoolean(multiply)
-	squared := f.square12(before)
-	f.assertEqual12(f.select12(multiply, f.mul12(squared, root), squared), after)
+	f.assertEqual12(f.mul12(f.square12(before), root), after)
 	return nil
 }
 

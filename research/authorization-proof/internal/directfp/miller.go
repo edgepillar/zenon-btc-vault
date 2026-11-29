@@ -30,23 +30,24 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 // AssertMillerStep checks one accumulator transition for a pairing product.
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
-// A zero line contributes the multiplicative identity.
-func AssertMillerStep(api frontend.API, before, after Fp12, square frontend.Variable,
-	scales []MillerScale, lines [][2]MillerLine) error {
+// The fixed loop schedule selects squaring and one or two lines per pair.
+func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) == 0 || len(scales) != len(lines) {
-		return errors.New("Miller transition needs one scale per pair of line slots")
+	if len(scales) == 0 || (len(lines) != len(scales) && len(lines) != 2*len(scales)) {
+		return errors.New("Miller transition requires one or two lines per scale")
 	}
+	linesPerPair := len(lines) / len(scales)
 	f := field{api}
 	f.assertCanonical12(before)
-	api.AssertIsBoolean(square)
-	work := f.select12(square, f.square12(before), before)
-	for i, pair := range lines {
-		scale := scales[i]
+	work := before
+	if square {
+		work = f.square12(before)
+	}
+	for i, scale := range scales {
 		assertCanonical(api, scale.NegXOverY, scale.YInverse)
-		for _, line := range pair {
+		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
 			assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
 			c3 := f.mul2ByBase(line.R0, scale.NegXOverY)
 			c4 := f.mul2ByBase(line.R1, scale.YInverse)
@@ -55,20 +56,6 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square frontend.Vari
 	}
 	f.assertEqual12(work, after)
 	return nil
-}
-
-func (f field) select12(bit frontend.Variable, a, b Fp12) Fp12 {
-	choose := func(a, b Fp2) (selected Fp2) {
-		for i := range limbCount {
-			selected.A0[i] = f.api.Select(bit, a.A0[i], b.A0[i])
-			selected.A1[i] = f.api.Select(bit, a.A1[i], b.A1[i])
-		}
-		return selected
-	}
-	return Fp12{
-		Fp6{choose(a.C0.B0, b.C0.B0), choose(a.C0.B1, b.C0.B1), choose(a.C0.B2, b.C0.B2)},
-		Fp6{choose(a.C1.B0, b.C1.B0), choose(a.C1.B1, b.C1.B1), choose(a.C1.B2, b.C1.B2)},
-	}
 }
 
 func (f field) square12(a Fp12) Fp12 {
