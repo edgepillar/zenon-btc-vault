@@ -593,20 +593,7 @@ jobs:
           persist-credentials: false
       - name: Reserve circuit workspace and spill allocation
         shell: bash
-        run: |
-          umask 077
-          base="$RUNNER_TEMP"
-          free_bytes="$(df -PB1 "$base" | awk 'NR == 2 { print $4 }')"
-          if [[ -d /mnt && -w /mnt ]]; then
-            mounted="$(df -PB1 /mnt | awk 'NR == 2 { print $4 }')"
-            if [[ "$mounted" -gt "$free_bytes" ]]; then
-              base=/mnt
-              free_bytes="$mounted"
-            fi
-          fi
-          test "$free_bytes" -ge "$((42 * 1024 * 1024 * 1024))"
-          work="$(mktemp -d "$base/zeno-live-groth16.XXXXXX")"
-          printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+        run: bash research/zeno-validity-devnet/groth16-workspace.sh
       - name: Select the verified wrapper and outer proof from the interrupted run
         if: inputs.mode == 'wrapper-replay'
         shell: bash
@@ -753,6 +740,82 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: zeno-validity-release-groth16
+          path: |
+            ${{ env.VALIDITY_WORK }}/fixture.json
+            ${{ env.VALIDITY_WORK }}/fixture.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  groth16-retry:
+    needs: [tools, core, outer, groth16]
+    if: >-
+      ${{ !cancelled() && (inputs.mode == 'full' || inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated') &&
+      needs.tools.result == 'success' && needs.core.result == 'success' && needs.outer.result == 'success' && needs.groth16.result == 'failure' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+    env:
+      JOURNAL: ${{ needs.core.outputs.journal }}
+      INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
+      WRAPPER_SHA256: ${{ needs.tools.outputs.wrapper_sha256 }}
+      GOMAXPROCS: '4'
+      GOGC: '60'
+      RUST_LOG: info
+    steps:
+      - name: Confirm the runner communication failure on this attempt
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          root="repos/$GITHUB_REPOSITORY"
+          job="$(timeout 20s gh api "$root/actions/runs/$GITHUB_RUN_ID/attempts/1/jobs?per_page=20" | jq -er '
+            [.jobs[] | select(.name == "groth16" and .head_sha == env.GITHUB_SHA and .conclusion == "failure") | .id] |
+            if length == 1 then .[0] else empty end
+          ')"
+          for delay in 0 2 4; do
+            sleep "$delay"
+            if timeout 20s gh api "$root/check-runs/$job/annotations?per_page=20" | jq -e '
+              any(.[]; .annotation_level == "failure" and (.message | startswith("The hosted runner lost communication with the server.")))
+            ' >/dev/null; then
+              exit 0
+            fi
+          done
+          printf 'The preceding Groth16 job has no runner communication failure annotation.\n' >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reserve circuit workspace and spill allocation
+        shell: bash
+        run: bash research/zeno-validity-devnet/groth16-workspace.sh
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          artifact-ids: ${{ needs.outer.outputs.artifact_id }},${{ needs.tools.outputs.wrapper_id }}
+          merge-multiple: true
+          path: ${{ env.VALIDITY_WORK }}
+      - name: Prepare the pinned Groth16 circuit
+        timeout-minutes: 47
+        shell: bash
+        run: bash research/zeno-validity-devnet/prove.sh groth16-prepare "$VALIDITY_WORK"
+      - name: Generate and verify the Groth16 proof for the same journal
+        timeout-minutes: 65
+        shell: bash
+        run: |
+          bash research/zeno-validity-devnet/prove.sh groth16 "$VALIDITY_WORK"
+          (
+            cd "$VALIDITY_WORK"
+            sha256sum fixture.json > fixture.sha256
+          )
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: zeno-validity-release-groth16-retry
           path: |
             ${{ env.VALIDITY_WORK }}/fixture.json
             ${{ env.VALIDITY_WORK }}/fixture.sha256

@@ -394,11 +394,18 @@ artifact before submitting the batch to native Settlement.
 [Outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15329770998)
 
 GitHub reported that the Groth16 runner lost communication during proving.
-The devnet job exited while waiting for the same-run proof. It reached no
-Settlement submission, Proof B generation, or Bitcoin payout step. The
+The devnet job exited at its proof wait, before Settlement submission,
+Proof B generation, and Bitcoin payout. The
 `registered-proof-gated-46290258346` recovery profile binds the exact
 original journal and checks the retained proposal, outer proof, and wrapper
 archives. Its result applies to the interrupted journal as archived Proof A
 evidence.
 [Interrupted Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141494960428) ·
 [Devnet wait result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141434612883)
+
+The live workflow allows one Groth16 retry after GitHub reports a runner
+communication failure. The retry reads the same attempt's pinned outer
+proof and wrapper. The live devnet accepts an artifact only after its
+corresponding job succeeds and the artifact matches the original run and
+source revision. Submission still checks the Groth16 proof against the
+registered journal.
