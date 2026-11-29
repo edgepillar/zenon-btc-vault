@@ -13,6 +13,7 @@ import secrets
 import socket
 import subprocess
 import time
+from urllib.parse import quote
 
 from mock_release import RegisteredRelease, ReleaseRefused, Withdrawal
 
@@ -45,13 +46,16 @@ class BitcoinRPC:
         self.cookie = cookie
 
     def call(self, method, *params, wallet=False):
+        if wallet is True:
+            wallet = "funding"
+        endpoint = f"/wallet/{quote(wallet, safe='')}" if wallet else "/"
         auth = base64.b64encode(self.cookie.read_bytes().strip()).decode("ascii")
         body = json.dumps({"jsonrpc": "2.0", "id": "vault", "method": method, "params": params})
         connection = HTTPConnection("127.0.0.1", self.port, timeout=15)
         try:
             connection.request(
                 "POST",
-                "/wallet/funding" if wallet else "/",
+                endpoint,
                 body,
                 {"Authorization": "Basic " + auth, "Content-Type": "application/json"},
             )
@@ -144,14 +148,14 @@ def vault_address(rpc, descriptor):
     return address
 
 
-def fund_vault(rpc, address):
-    txid = rpc.call("sendtoaddress", address, bitcoin_amount(VAULT_SATS), wallet=True)
-    raw = rpc.call("gettransaction", txid, wallet=True)["hex"]
+def fund_vault(rpc, address, *, amount_sats=VAULT_SATS, wallet=True):
+    txid = rpc.call("sendtoaddress", address, bitcoin_amount(amount_sats), wallet=wallet)
+    raw = rpc.call("gettransaction", txid, wallet=wallet)["hex"]
     decoded = rpc.call("decoderawtransaction", raw)
     outputs = [output for output in decoded["vout"] if output["scriptPubKey"].get("address") == address]
     require(len(outputs) == 1, "Funding must create exactly one output at the vault address")
     output = outputs[0]
-    require(output["value"] * COIN == VAULT_SATS, "Unexpected vault funding amount")
+    require(output["value"] * COIN == amount_sats, "Unexpected vault funding amount")
     return {"txid": txid, "vout": output["n"]}
 
 

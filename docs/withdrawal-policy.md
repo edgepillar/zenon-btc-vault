@@ -1,6 +1,6 @@
 # Fixed-recipient vault withdrawal policy
 
-The fixture uses one confirmed P2WSH funding output and one predetermined Bitcoin recipient per withdrawal. Its mock release is a test interface for an exact authorized statement. The current Bitcoin checks run on a single Bitcoin Core 32.1 regtest node. Source-chain authorization and expiry enforcement are design requirements.
+The original fixture uses one confirmed P2WSH funding output and one predetermined Bitcoin recipient per withdrawal. Its mock release is a test interface for an exact authorized statement. Both Bitcoin fixtures run on a single Bitcoin Core 32.1 regtest node with peer networking disabled.
 
 ## Registration and publication
 
@@ -20,3 +20,33 @@ The source-side rule must account for already-issued authorizations and signed B
 ## Evidence required from the source chain
 
 Bind an authenticated source network and anchor, a domain and protocol version, the accepted batch and withdrawal identity, and the Bitcoin network, vault outpoint, funding policy, gross amount and recipient script. Verify both the batch record under the accepted state root and the withdrawal under the batch's outbox commitment. Record the finality rule and the trust inputs it uses. Test that an unexpected root, domain, withdrawal, or finality result refuses release. The mock exercises field matching only.
+
+## Taproot regtest profile
+
+The Taproot fixture aggregates the depositor and recipient keys with Bitcoin
+Core's `musig()` descriptor and PSBT signing rounds. Both wallets contribute
+one public nonce and one partial signature. A separate depositor refund key
+authorizes a single `older(6)` script leaf. The key-path release witness
+contains one Schnorr signature.
+[Bitcoin Core wallet tests](https://github.com/bitcoin/bitcoin/blob/f0de87f040621468b956f01f526a43a010310501/test/functional/wallet_musig.py)
+
+The release parent pays the entire confirmed vault amount to the fixed
+recipient and creates one zero-value P2A output at index 1. An unsubmitted
+block validates the registered parent and a fee child. At submission, a
+separate relayer spends both the anchor and its own confirmed fee coin in a
+version 3 child. The test checks standalone refusal, the TRUC child size bound,
+and the confirmed payout after the anchor is spent.
+[Bitcoin Core TRUC tests](https://github.com/bitcoin/bitcoin/blob/f0de87f040621468b956f01f526a43a010310501/test/functional/mempool_truc.py)
+
+For a deposit confirmed at height `h`, a valid refund can enter the block at
+`h + 6`. The synthetic release gate checks the original funding block, the
+current unspent output and the current tip. It stops authorizing a new release
+when the next block could include the refund. A prior release can still
+compete after that cutoff, which the fixture exercises in both arrival orders.
+[BIP 68](https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki) · [BIP 112](https://github.com/bitcoin/bips/blob/master/bip-0112.mediawiki)
+
+The fixture uses a synthetic outbox commitment and holds complete release
+signatures in process memory. Integrating a 32-byte adaptor secret requires
+review evidence for the exact Schnorr adaptor backend and its nonce handling.
+The native Zeno release experiment continues to use the original P2WSH
+registration and its retained evidence.
