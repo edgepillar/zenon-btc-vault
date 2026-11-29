@@ -451,6 +451,15 @@ estimated 2.13 TiB of coordinate-dependent factors at the paper's leg
 counts, before padding and auxiliary records.
 [Product substitution measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46306096871/job/141481649784)
 
+The full `release-qap` check at `670517ec9227f0726c425c5a90e18af6058f42a2`
+streamed all 117,440,511 factors of the 8-point layout. The combined
+factors, remainder and both quotients matched the independent packed
+witness evaluations at `t = 5`. Interpolating the complete 134,217,728-slot
+key quotient took 127.862 seconds. The rank-one control in the same job
+took 222.042 seconds for 268,435,456 coefficient slots. The full test process,
+including both layouts, peaked at 11,549,752 KiB RSS.
+[Full substituted QAP qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46307930598/job/141487469431)
+
 At `4b9b42de65236aa996b4dc1565c4e49b8ec7944d`, the base-field product
 checks use congruences modulo the BN254 scalar modulus and `2^256`.
 The integer product and its proposed quotient and remainder have a

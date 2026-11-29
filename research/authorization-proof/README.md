@@ -358,6 +358,17 @@ was accessed. These measurements cover preparation and key writing.
 [Uncompressed setup job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301014015/job/141465703381) ·
 [Registered verifier archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301014015/artifacts/15327970372)
 
+The same attempt then reused those keys against the archived Momentum 159
+Settlement path and produced a 196-byte Proof B. Its proof process took
+1,852.00 seconds at 11,615,656 KiB peak RSS. A separate process verified
+the saved proof under the registered instance and selected 560-byte
+verifying key. The proof controls refused an ineligible checkpoint and
+a duplicate checkpoint signer. They also refused changes to the root,
+contract, Bitcoin target and signed transaction digest. The proof archive
+SHA-256 is
+`d0fd7dfac6760ca1182a89627724d254ce690e8b38f48b9d07cd69a7871ee615`.
+[Registered archived Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301014015/artifacts/15328464908)
+
 Run `46290258346` at `cf1e47e94df34e6fe4b8133074523ab1408d116d`
 completed the registered key setup and uploaded its registration before
 entering the wait for the same-run Proof A. The archived registration,
