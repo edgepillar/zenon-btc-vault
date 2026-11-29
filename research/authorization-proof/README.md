@@ -383,3 +383,22 @@ compressed archive is bound by SHA-256
 This is the input to the outer proof stage in the same workflow.
 [Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141459123666) ·
 [Compressed proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15328208620)
+
+The outer job verified the same journal's BN254 outer proof in 1,709.42
+seconds at 14,782,444 KiB peak RSS. Artifact `15329770998` is bound to
+the same attempt at SHA-256
+`6e956b2cfe55279a60fef847e4c4f640f1c0e809079dcf29fc398ebd112c5649`.
+The registered devnet job waits for the Groth16 proof derived from this
+artifact before submitting the batch to native Settlement.
+[Outer proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141486478294) ·
+[Outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15329770998)
+
+GitHub reported that the Groth16 runner lost communication during proving.
+The devnet job exited while waiting for the same-run proof. It reached no
+Settlement submission, Proof B generation, or Bitcoin payout step. The
+`registered-proof-gated-46290258346` recovery profile binds the exact
+original journal and checks the retained proposal, outer proof, and wrapper
+archives. Its result applies to the interrupted journal as archived Proof A
+evidence.
+[Interrupted Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141494960428) ·
+[Devnet wait result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141434612883)

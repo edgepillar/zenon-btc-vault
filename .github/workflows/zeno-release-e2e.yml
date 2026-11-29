@@ -11,7 +11,7 @@ on:
       replay_source:
         description: Select the archived attempt for wrapper recovery
         type: choice
-        options: [consolidation, proof-gated-46287467338]
+        options: [consolidation, proof-gated-46287467338, registered-proof-gated-46290258346]
         default: consolidation
 
 permissions:
@@ -640,6 +640,19 @@ jobs:
               journal=99c040cc52a77ddb8494ffa03602c0ceec6a1a99d82375e6d88300c91d109fbb
               proof_digest=8a2dd38f5d6d30997f2ea134e2b1d1e4ad09d0c45a72bd1bc0d20268cff069b5
               wrapper_digest=200fd0cdf74a43833f13c1219f2baf58e2ea6972fcb7d9526dbc26d02553144f
+              ;;
+            registered-proof-gated-46290258346)
+              REPLAY_RUN=46290258346
+              REPLAY_HEAD=cf1e47e94df34e6fe4b8133074523ab1408d116d
+              event=workflow_dispatch
+              passed_jobs='[141432034638,141434612886,141459123666,141486478294]'
+              failed_job=141494960428
+              proposal=(15323072031 7639 2fcf6d565378e73a398e15a7614e1144118153c18eed12a81daddf27355a9194)
+              outer=(15329770998 353475 6e956b2cfe55279a60fef847e4c4f640f1c0e809079dcf29fc398ebd112c5649)
+              wrapper=(15322405887 91591786 4d3e1188a1a1b93ee5abcf7458311b2ea57c078c02548110e3583887e357c689)
+              journal=ad254ca1d359167273f00a13db60efb0d35cfdf615cfe92d9c14dd012d0c6d78
+              proof_digest=86a8e6a71908a424c61e42bfd7778f0624ba01f58e110ae2626630c8e4060f84
+              wrapper_digest=e544adbd34f61470146f864e7984294f2d4f3eb167aac7691c00b412b53510ce
               ;;
             *) echo 'Unknown wrapper recovery source' >&2; exit 1 ;;
           esac
