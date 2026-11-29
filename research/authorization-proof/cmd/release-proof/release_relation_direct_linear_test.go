@@ -7,6 +7,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
@@ -27,12 +28,12 @@ func (c *directScalarDigits) Define(api frontend.API) error {
 
 type directG1WindowStep struct {
 	Before, After directfp.G1Point
-	Table         [1 << directfp.G1WindowBits]directfp.G1Point
 	Digits        [directfp.G1WindowBits]frontend.Variable
+	table         [1 << directfp.G1WindowBits]directfp.G1Point
 }
 
 func (c *directG1WindowStep) Define(api frontend.API) error {
-	return directfp.AssertG1WindowAdd(api, c.Before, c.After, c.Table, c.Digits)
+	return directfp.AssertG1WindowAdd(api, c.Before, c.After, c.table, c.Digits)
 }
 
 type directG1Sum struct{ A, B, Result directfp.G1Point }
@@ -62,7 +63,6 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 	t.Helper()
 	digits := &directScalarDigits{Scalar: challenge, Digits: make([]frontend.Variable, fr.Bits)}
 	decompose := compileDirectRelation(t, "release-g1-challenge-digits", &directScalarDigits{Digits: make([]frontend.Variable, fr.Bits)})
-	window := compileDirectRelation(t, "release-g1-window", &directG1WindowStep{})
 	add := compileDirectRelation(t, "release-g1-input-addition", &directG1Sum{})
 
 	const digitWires = "transcript.challenge.digits"
@@ -80,6 +80,8 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 	beforeWire := "instance.point"
 	const size = directfp.G1WindowBits
 	var assignment directG1WindowStep
+	var window constraint.ConstraintSystem
+	windowRows := 0
 	for offset := 0; offset < fr.Bits; offset += size {
 		assignment.Before = directG1Point(accumulator)
 		var multiples [1 << size]bn254.G1Affine
@@ -87,10 +89,14 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 			if j != 0 {
 				multiples[j].Add(&multiples[j-1], &base)
 			}
-			assignment.Table[j] = directG1Point(multiples[j])
+			assignment.table[j] = directG1Point(multiples[j])
 		}
 		stage := fmt.Sprintf("challenge-window-%d", offset/size)
-		ports := []releasePort{sharedReleasePort("Before", beforeWire), fixedReleasePort("Table"), sharedReleasePort("After", stage)}
+		// The fixed key table is part of the circuit coefficients. The
+		// witness supplies the digits and the linked accumulator points.
+		window = compileDirectRelation(t, stage, &directG1WindowStep{table: assignment.table})
+		windowRows += window.GetNbConstraints()
+		ports := []releasePort{sharedReleasePort("Before", beforeWire), sharedReleasePort("After", stage)}
 		multiple := 0
 		for bit := range size {
 			index := offset + bit
@@ -143,6 +149,6 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 	if err := solveDirectRelation(t, add, &directG1Sum{A: directG1Point(commitment), B: directG1Point(neg), Result: identity}); err != nil {
 		t.Fatalf("addition with the inverse: %v", err)
 	}
-	t.Logf("DIRECT_GROTH16_LINEAR public_terms=2 challenge_windows=%d window_constraints=%d addition_constraints=%d backend_commitments=0 changed_result=rejected invalid_digit=rejected identity=verified",
-		(fr.Bits+size-1)/size, window.GetNbConstraints(), add.GetNbConstraints())
+	t.Logf("DIRECT_GROTH16_LINEAR public_terms=2 challenge_windows=%d total_window_constraints=%d addition_constraints=%d backend_commitments=0 changed_result=rejected invalid_digit=rejected identity=verified",
+		(fr.Bits+size-1)/size, windowRows, add.GetNbConstraints())
 }

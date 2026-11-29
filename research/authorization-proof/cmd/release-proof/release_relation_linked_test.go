@@ -334,7 +334,7 @@ func (r *linkedRelease) reportTemplateWitnessBits(t *testing.T, widths []int) {
 		templates[index].bits += widths[i]
 	}
 	slices.SortStableFunc(templates, func(a, b template) int { return b.bits - a.bits })
-	for _, group := range templates {
+	for _, group := range templates[:min(12, len(templates))] {
 		t.Logf("LINKED_TEMPLATE_BITS first_stage=%s blocks=%d private_bits=%d", group.firstStage, group.blocks, group.bits)
 	}
 }
