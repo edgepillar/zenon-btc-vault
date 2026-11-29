@@ -90,11 +90,16 @@ def prepare(work, bitcoind, *, taproot=False):
     print(f"RELEASE_REGTEST_REGISTERED {bitcoin['tip']} {sha256(bytes.fromhex(registered.signed_transaction)).hexdigest()}")
 
 
-def verify_contract(work, registration):
+def registered_target(work, registration):
     withdrawal = Withdrawal(**registration["withdrawal"])
     target = encode_bitcoin_target(withdrawal, REGTEST_GENESIS)
     with (work / "target.hex").open("rb") as source:
         require(source.read(402) == target.hex().encode("ascii") + b"\n", "Selected Bitcoin target differs")
+    return withdrawal, target
+
+
+def verify_contract(work, registration):
+    withdrawal, target = registered_target(work, registration)
     target_digest, proposal, pending, _ = verify_proposed_authorization(work, target)
     return withdrawal, target, target_digest, proposal, pending
 
@@ -200,10 +205,11 @@ def confirm_taproot_release(rpc, withdrawal, registration):
                            "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
 
 
-def release(work, bitcoind, registration, *, checkpoint_guard=None):
+def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=None):
     profile = registration.get("profile")
     require(profile is None or profile == TAPROOT_PROFILE, "Unknown Bitcoin release profile")
     require(profile is None or checkpoint_guard is not None, "The Taproot release requires a native checkpoint gate")
+    require(proof_guard is None or profile == TAPROOT_PROFILE, "The release proof requires the Taproot profile")
     withdrawal, target, commitment, proposal, pending = verify_contract(work, registration)
     accepted, eligible = verify_eligible_batch(work, proposal, pending)
     source = {"txid": withdrawal.txid, "vout": withdrawal.vout}
@@ -211,6 +217,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
     with start_regtest(bitcoind, work / "bitcoin", **resume) as rpc:
         require(rpc.call("getblockhash", 0) == registration["genesis"] == REGTEST_GENESIS, "The Bitcoin genesis differs")
         checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
+        proof = None if proof_guard is None else proof_guard(rpc, eligible)
+        require(proof_guard is None or proof is not None, "The release proof gate did not return its selection")
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
         signed = registration["signed"]
         if profile == TAPROOT_PROFILE:
@@ -245,6 +253,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
         }
         if checkpoint is not None:
             result["nativeCheckpoint"] = checkpoint
+        if proof is not None:
+            result["releaseProof"] = proof
     write_private(work / "release.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"VALIDITY_REGTEST_RELEASE {txid} {block} {withdrawal.amount_sats}")
 

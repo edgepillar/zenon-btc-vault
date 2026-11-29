@@ -96,6 +96,39 @@ def verify_receipt_target(receipt, profile):
     return target
 
 
+def verify_execution(directory, commitment, pending, verifier, key):
+    require(pending["genesis"] == GENESIS and commitment[:2] == b"\x00\x01" and commitment[291:] == bytes(16),
+            "Expected the canonical devnet execution")
+    accepted, eligible = verify_eligible_batch(directory, commitment, pending)
+    acceptance = read_json(directory / "acceptance.json")
+    witness = read_json(directory / "proposal.json", CAPTURE_LIMITS["proposal.json"])
+    journal, end = derive_journal(witness, pending, acceptance, commitment)
+    statement = read_json(directory / "statement.json", CAPTURE_LIMITS["statement.json"])
+    require(journal == statement["journal"] and end.hex() == statement["chainEnd"] == acceptance["chainEnd"],
+            "The journal or input anchor differs from the reconstructed proposal")
+    subprocess.run([str(verifier.resolve()), str(key.resolve()), journal],
+                   input=read_member(directory, "fixture.json", 8192), stdout=sys.stderr, check=True, timeout=30)
+    return accepted, eligible, journal, acceptance["proofSha256"]
+
+
+def replay_signed_checkpoint(directory, eligible, verifier):
+    checkpoint = read_json(directory / "native-checkpoint.json", MAX_RECORD)
+    replay = verify_checkpoint_record(checkpoint, eligible, verifier)
+    require(replay == read_json(directory / "native-replay.json", ARCHIVES["result"]["native-replay.json"]),
+            "The signed checkpoint replay differs from the source record")
+    return checkpoint, replay
+
+
+def encode_accepted_input(eligible, contract_paths, target, signed_digest):
+    proof_input = {
+        "schema": 1, "chainId": 69, "domain": 1, "batch": 4, "genesis": GENESIS,
+        "checkpoint": {field: eligible[field] for field in ("height", "hash", "root")},
+        "settlement": eligible["batch"], "authorization": contract_paths, "target": target.hex(),
+        "signedBytesSha256": signed_digest,
+    }
+    return (json.dumps(proof_input, separators=(",", ":")) + "\n").encode("ascii")
+
+
 def audit(directory, verifier, key, signature_verifier):
     source = read_json(directory / "source.json", 8192)
     profile = source["profile"]
@@ -115,25 +148,14 @@ def audit(directory, verifier, key, signature_verifier):
         require(read_member(directory, "target.hex", capture_limits["target.hex"]) == target.hex().encode("ascii") + b"\n",
                 "Captured target differs from the recorded receipt")
     authorization, commitment, pending, contract_paths = verify_proposed_authorization(directory, target)
-    require(pending["genesis"] == GENESIS and receipt["authorizationCommitment"] == authorization.hex() and
-            commitment[:2] == b"\x00\x01" and commitment[291:] == bytes(16),
+    require(receipt["authorizationCommitment"] == authorization.hex(),
             "The receipt does not bind the canonical devnet authorization")
-    accepted, eligible = verify_eligible_batch(directory, commitment, pending)
-    acceptance = read_json(directory / "acceptance.json")
-    witness = read_json(directory / "proposal.json", capture_limits["proposal.json"])
-    journal, end = derive_journal(witness, pending, acceptance, commitment)
-    statement = read_json(directory / "statement.json", capture_limits["statement.json"])
-    require(journal == statement["journal"] and end.hex() == statement["chainEnd"] == acceptance["chainEnd"],
-            "The journal or input anchor differs from the reconstructed proposal")
-    subprocess.run([str(verifier.resolve()), str(key.resolve()), journal],
-                   input=read_member(directory, "fixture.json", 8192), stdout=sys.stderr, check=True, timeout=30)
+    accepted, eligible, journal, proof_a = verify_execution(directory, commitment, pending, verifier, key)
 
-    checkpoint = read_json(directory / "native-checkpoint.json", MAX_RECORD)
     if profile == "signed":
-        replay = verify_checkpoint_record(checkpoint, eligible, signature_verifier)
-        require(replay == read_json(directory / "native-replay.json", ARCHIVES["result"]["native-replay.json"]),
-                "The signed checkpoint replay differs from the source record")
+        checkpoint, replay = replay_signed_checkpoint(directory, eligible, signature_verifier)
     else:
+        checkpoint = read_json(directory / "native-checkpoint.json", MAX_RECORD)
         verify_observed_checkpoint(checkpoint, eligible)
         replay = {"headerSignatures": 0, "cutStatePaths": 0}
 
@@ -145,16 +167,11 @@ def audit(directory, verifier, key, signature_verifier):
         "Release receipt does not match Settlement or the retained checkpoint")
     selected = {field: eligible[field] for field in ("height", "hash", "root")}
     bitcoin = receipt["bitcoin"]
-    proof_input = {
-        "schema": 1, "chainId": 69, "domain": 1, "batch": 4, "genesis": GENESIS, "checkpoint": selected,
-        "settlement": eligible["batch"], "authorization": contract_paths, "target": target.hex(),
-        "signedBytesSha256": bitcoin["signedBytesSha256"],
-    }
-    payload = (json.dumps(proof_input, separators=(",", ":")) + "\n").encode("ascii")
+    payload = encode_accepted_input(eligible, contract_paths, target, bitcoin["signedBytesSha256"])
     write_private(directory / "accepted-release-input.json", payload)
     return {
         "schema": 1, "source": source, "inputSha256": sha256(payload).hexdigest(), "journal": journal,
-        "proofASha256": acceptance["proofSha256"], "acceptedHeight": accepted["height"], "checkpoint": selected,
+        "proofASha256": proof_a, "acceptedHeight": accepted["height"], "checkpoint": selected,
         "cut": checkpoint["cut"], "headerSignaturesReplayed": replay["headerSignatures"],
         "cutStatePathsReplayed": replay["cutStatePaths"], "recordedRegtestTxid": bitcoin["txid"],
         "recordedPayoutSats": bitcoin["payoutSats"],

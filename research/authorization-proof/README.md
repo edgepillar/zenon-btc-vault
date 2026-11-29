@@ -272,3 +272,20 @@ with a changed Momentum hash. The retained proof archive SHA-256 is
 `1848daced352fc983b1d32613ae639a11c0e3995de185f8bbeb1e6c39928a447`.
 [Accepted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/job/141398280195) ·
 [Accepted release proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15319949445)
+
+### Native checkpoint proof before payout
+
+The `proof-gated` end-to-end mode collects the signed native checkpoint
+after Settlement accepts Proof A and then stops the isolated devnet. It
+checks Proof A and the native checkpoint offline, selects Proof B's
+instance from the real eligible path and the registered Bitcoin target,
+and checks that the payout entry point refuses a missing Proof B.
+
+A separate process verifies Proof B before the payout. Bitcoin Core
+checks the recorded regtest branch, unspent outpoint, refund window and
+registered signed transaction when confirming the sponsored payout.
+The receipt binds the proof, verifying key, accepted input and signed
+checkpoint by SHA-256. The workflow uploads the public evidence files.
+This test selects the instance after native eligibility and uses the
+test roster and ephemeral setup described above.
+[End-to-end workflow](../../.github/workflows/zeno-release-e2e.yml)

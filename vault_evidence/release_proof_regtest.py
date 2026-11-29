@@ -78,6 +78,13 @@ def artifact_digest(path, maximum):
     return sha256(data).hexdigest()
 
 
+def verify_selected_proof(tool, bundle, bundle_sha, key_sha, instance):
+    result = proof_command(tool, "verify", bundle, bundle_sha, key_sha, instance)
+    verified = f"RELEASE_PROOF_VERIFIED instance={instance} bundle_sha256={bundle_sha}"
+    require(result.returncode == 0 and verified in result.stdout.splitlines(),
+            "The exact registered Taproot proof did not verify")
+
+
 def verify_registered_proof(work, tool, fixture, selection):
     bundle = work / "release-proof.json"
     require(bundle.is_file(), MISSING_PROOF)
@@ -100,10 +107,7 @@ def verify_registered_proof(work, tool, fixture, selection):
         require(result.returncode == 1 and result.stderr.strip() == REJECTED_SELECTION,
                 f"The release verifier did not refuse the {name} control")
         print(f"TAPROOT_PROOF_RELEASE_REFUSED {name}")
-    result = proof_command(tool, "verify", bundle, bundle_sha, key_sha, instance)
-    verified = f"RELEASE_PROOF_VERIFIED instance={instance} bundle_sha256={bundle_sha}"
-    require(result.returncode == 0 and verified in result.stdout.splitlines(),
-            "The exact registered Taproot proof did not verify")
+    verify_selected_proof(tool, bundle, bundle_sha, key_sha, instance)
     return {"bundleSha256": bundle_sha, "verifyingKeySha256": key_sha, "instance": instance}
 
 
