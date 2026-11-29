@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-relation]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -193,15 +193,16 @@ jobs:
           retention-days: 90
 
   accepted-release:
-    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted'
+    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered'
     runs-on: ubuntu-24.04
-    timeout-minutes: 145
+    timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 170 || 145 }}
     permissions:
       actions: read
       contents: read
     env:
       GOMAXPROCS: '4'
       GOMEMLIMIT: 10GiB
+      REGISTERED_MODE: ${{ inputs.sprint_b == 'release-registered' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -210,6 +211,45 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
+      - name: Build the release proof program
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/accepted-release.XXXXXX")"
+          printf 'ACCEPTED_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache"
+          cd research/authorization-proof
+          timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          if [[ "$REGISTERED_MODE" == true ]]; then
+            timeout --kill-after=5s 60s go test -mod=readonly -count=1 -run '^TestPreparedSetupKeys$' ./cmd/release-proof
+          fi
+
+      - name: Prepare the verifying key before reading the source evidence
+        if: inputs.sprint_b == 'release-registered'
+        shell: bash
+        timeout-minutes: 115
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((24 * 1024 * 1024 * 1024))"
+          format='REGISTERED_SETUP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 110m /usr/bin/time -f "$format" "$work/release-proof" prepare-registered "$work/setup"
+          {
+            printf 'REGISTERED_SETUP_SHA=%s\n' "$(sha256sum < "$work/setup/setup.json" | cut -d ' ' -f 1)"
+            printf 'REGISTERED_KEY_SHA=%s\n' "$(sha256sum < "$work/setup/release-bn254.vk" | cut -d ' ' -f 1)"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-registered'
+        with:
+          name: registered-release-verifier
+          path: |
+            ${{ env.ACCEPTED_WORK }}/setup/setup.json
+            ${{ env.ACCEPTED_WORK }}/setup/release-bn254.vk
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Select and verify archives from the completed source attempt
         shell: bash
         timeout-minutes: 4
@@ -217,11 +257,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.accepted_release_run }}
           SOURCE_SHA: ${{ inputs.accepted_release_sha }}
+        run: bash .github/scripts/fetch-accepted-release.sh "$ACCEPTED_WORK"
+
+      - name: Select the registered public instance from the recorded payout
+        if: inputs.sprint_b == 'release-registered'
+        shell: bash
+        timeout-minutes: 2
         run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/accepted-release.XXXXXX")"
-          printf 'ACCEPTED_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          bash .github/scripts/fetch-accepted-release.sh "$work"
+          work="$ACCEPTED_WORK"
+          receipt="$work/release.json"
+          contract="$(jq -er '.zeno.contract' "$receipt")"
+          target="$(jq -er '.target' "$receipt")"
+          signed="$(jq -er '.bitcoin.signedBytesSha256' "$receipt")"
+          instance="$("$work/release-proof" select-registration "$contract" "$target" "$signed")"
+          [[ "$instance" =~ ^[0-9a-f]{64}$ ]]
+          printf 'REGISTERED_INSTANCE=%s\n' "$instance" >> "$GITHUB_ENV"
+          printf 'RELEASE_INSTANCE_REGISTERED instance=%s key_sha256=%s\n' "$instance" "$REGISTERED_KEY_SHA"
 
       - name: Reverify execution, Settlement and the recorded Bitcoin target
         shell: bash
@@ -235,18 +286,23 @@ jobs:
             research/zeno-native-checkpoint/verify-signatures.go
           python3 -B -m vault_evidence.native_release audit "$work" \
             "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures" > "$work/audit.json"
-          (
-            cd research/authorization-proof
-            timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
-          )
           input_sha="$(jq -er '.inputSha256 | select(test("^[0-9a-f]{64}$"))' "$work/audit.json")"
-          instance="$("$work/release-proof" select-accepted "$work/accepted-release-input.json" "$input_sha")"
+          if [[ "$REGISTERED_MODE" == true ]]; then
+            instance="$REGISTERED_INSTANCE"
+          else
+            instance="$("$work/release-proof" select-accepted "$work/accepted-release-input.json" "$input_sha")"
+          fi
           [[ "$instance" =~ ^[0-9a-f]{64}$ ]]
           {
             printf 'ACCEPTED_INPUT_SHA=%s\n' "$input_sha"
             printf 'ACCEPTED_INSTANCE=%s\n' "$instance"
           } >> "$GITHUB_ENV"
-          jq --arg instance "$instance" '. + {publicInstance: $instance}' "$work/audit.json" > "$work/accepted-release-audit.json"
+          jq --arg instance "$instance" '
+            . + {publicInstance: $instance} +
+            (if env.REGISTERED_MODE == "true" then
+              {setupSha256: env.REGISTERED_SETUP_SHA, verifyingKeySha256: env.REGISTERED_KEY_SHA}
+            else {} end)
+          ' "$work/audit.json" > "$work/accepted-release-audit.json"
           printf '## Accepted release replay\n\n' >> "$GITHUB_STEP_SUMMARY"
           jq -r '"- Source \(.source.runId) attempt \(.source.runAttempt) at \(.source.headSha)\n- Settlement eligible at Momentum \(.checkpoint.height) with cut \(.cut.height)\n- Replayed \(.headerSignaturesReplayed) header signatures and \(.cutStatePathsReplayed) cut paths\n- Recorded \(.recordedPayoutSats)-satoshi regtest payout\n- Selected instance \(.publicInstance)"' \
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -260,25 +316,32 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Prove and verify the selected accepted checkpoint
-        if: inputs.sprint_b == 'release-accepted'
+      - name: Prove and verify the selected release
+        if: inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered'
         shell: bash
         run: |
           umask 077
           work="$ACCEPTED_WORK"
           bundle="$work/accepted-release-proof.json"
           format='ACCEPTED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=10s 120m /usr/bin/time -f "$format" \
-            "$work/release-proof" prove-accepted "$work/accepted-release-input.json" "$ACCEPTED_INPUT_SHA" \
-            "$bundle" "$work/release-key.bin"
+          if [[ "$REGISTERED_MODE" == true ]]; then
+            key_sha="$REGISTERED_KEY_SHA"
+            timeout --kill-after=10s 48m /usr/bin/time -f "$format" \
+              "$work/release-proof" prove-registered "$work/setup" "$REGISTERED_SETUP_SHA" \
+              "$work/accepted-release-input.json" "$ACCEPTED_INPUT_SHA" "$REGISTERED_INSTANCE" "$bundle"
+          else
+            timeout --kill-after=10s 120m /usr/bin/time -f "$format" \
+              "$work/release-proof" prove-accepted "$work/accepted-release-input.json" "$ACCEPTED_INPUT_SHA" \
+              "$bundle" "$work/release-key.bin"
+            key_sha="$(sha256sum < "$work/release-key.bin" | cut -d ' ' -f 1)"
+          fi
           bundle_sha="$(sha256sum < "$bundle" | cut -d ' ' -f 1)"
-          key_sha="$(sha256sum < "$work/release-key.bin" | cut -d ' ' -f 1)"
           timeout 30s "$work/release-proof" verify "$bundle" "$bundle_sha" "$key_sha" "$ACCEPTED_INSTANCE"
           printf 'ACCEPTED_RELEASE_VERIFIED instance=%s bundle_sha256=%s key_sha256=%s\n' \
             "$ACCEPTED_INSTANCE" "$bundle_sha" "$key_sha" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.sprint_b == 'release-accepted'
+        if: inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered'
         with:
           name: accepted-release-proof
           path: ${{ env.ACCEPTED_WORK }}/accepted-release-proof.json

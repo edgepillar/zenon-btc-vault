@@ -53,11 +53,7 @@ func loadAcceptedRelease(path, pinned string) (releaseCase, error) {
 	if err != nil {
 		return c, err
 	}
-	targetSize := legacyTargetSize
-	if len(evidence.Target) == 2*taprootTargetSize {
-		targetSize = taprootTargetSize
-	}
-	c.target, err = readTarget(evidence.Target, targetSize)
+	c.target, err = readAcceptedTarget(evidence.Target)
 	if err != nil {
 		return c, err
 	}
@@ -71,6 +67,14 @@ func loadAcceptedRelease(path, pinned string) (releaseCase, error) {
 	return c, nil
 }
 
+func readAcceptedTarget(target string) ([]byte, error) {
+	targetSize := legacyTargetSize
+	if len(target) == 2*taprootTargetSize {
+		targetSize = taprootTargetSize
+	}
+	return readTarget(target, targetSize)
+}
+
 func printAcceptedInstance(path, pinned string) error {
 	c, err := loadAcceptedRelease(path, pinned)
 	if err != nil {
@@ -82,4 +86,49 @@ func printAcceptedInstance(path, pinned string) error {
 	}
 	fmt.Printf("%x\n", releaseInstance(c, roster.digest))
 	return nil
+}
+
+func printRegistrationInstance(contractHex, targetHex, signedHex string) error {
+	contract, err := decodeDigest(contractHex)
+	if err != nil {
+		return err
+	}
+	target, err := readAcceptedTarget(targetHex)
+	if err != nil {
+		return err
+	}
+	signed, err := decodeDigest(signedHex)
+	if err != nil {
+		return err
+	}
+	roster, err := testAuthorityRoster()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%x\n", releaseInstance(releaseCase{contract: contract, target: target, signed: signed}, roster.digest))
+	return nil
+}
+
+func writeRegisteredProof(directory, manifestSHA, input, inputSHA, expected, output string) error {
+	c, err := loadAcceptedRelease(input, inputSHA)
+	if err != nil {
+		return err
+	}
+	c.bindCheckpoint = false
+	instance, err := decodeDigest(expected)
+	if err != nil {
+		return err
+	}
+	roster, err := testAuthorityRoster()
+	if err != nil {
+		return err
+	}
+	if releaseInstance(c, roster.digest) != instance {
+		return errors.New("the accepted release differs from the registered instance")
+	}
+	keys, err := preparedKeys(directory, manifestSHA)
+	if err != nil {
+		return err
+	}
+	return writeProofWithKeys(c, "registered-settlement", output, "", keys)
 }

@@ -20,6 +20,12 @@ func run(args []string) error {
 		return printTaprootInstance(args[1], args[2], args[3])
 	case len(args) == 3 && args[0] == "select-accepted":
 		return printAcceptedInstance(args[1], args[2])
+	case len(args) == 4 && args[0] == "select-registration":
+		return printRegistrationInstance(args[1], args[2], args[3])
+	case len(args) == 2 && args[0] == "prepare-registered":
+		return prepareRegisteredSetup(args[1])
+	case len(args) == 7 && args[0] == "prove-registered":
+		return writeRegisteredProof(args[1], args[2], args[3], args[4], args[5], args[6])
 	case len(args) == 5 && args[0] == "prove-accepted":
 		c, err := loadAcceptedRelease(args[1], args[2])
 		if err != nil {
@@ -29,7 +35,7 @@ func run(args []string) error {
 	case len(args) == 5 && args[0] == "verify":
 		return readReleaseProof(args[1], args[2], args[3], args[4])
 	default:
-		return errors.New("use benchmark, prove, select-taproot, select-accepted, prove-accepted, or verify as documented")
+		return errors.New("use a documented release proof command")
 	}
 }
 

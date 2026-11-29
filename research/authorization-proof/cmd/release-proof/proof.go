@@ -19,6 +19,8 @@ import (
 
 const releaseBundleSchema = "zenon-btc-vault/release-proof-bn254-v1"
 
+type releaseKeySource func(string, constraint.ConstraintSystem) (groth16.ProvingKey, groth16.VerifyingKey, error)
+
 type releaseBundle struct {
 	Schema       string `json:"schema"`
 	Instance     string `json:"instance"`
@@ -133,21 +135,25 @@ func controls(cs constraint.ConstraintSystem, c releaseCase, assignment *release
 	return nil
 }
 
-func createReleaseProof(c releaseCase, keyOutput string) (releaseBundle, error) {
+func releaseCircuitShape(paths provenPaths, roster authorityRoster, bindCheckpoint bool) *releaseCircuit {
+	return &releaseCircuit{
+		PathsProof: paths.placeholder, PathsKey: paths.key, Roster: roster.keys, RosterDigest: roster.digest,
+		BindCheckpoint: bindCheckpoint,
+	}
+}
+
+func createReleaseProof(c releaseCase, keyOutput string, keys releaseKeySource) (releaseBundle, error) {
 	var bundle releaseBundle
 	roster, err := testAuthorityRoster()
 	if err != nil {
 		return bundle, err
 	}
-	paths, err := provePaths(c.paths)
+	paths, err := provePaths(c.paths, keys)
 	if err != nil {
 		return bundle, err
 	}
 	debug.FreeOSMemory()
-	shape := &releaseCircuit{
-		PathsProof: paths.placeholder, PathsKey: paths.key, Roster: roster.keys, RosterDigest: roster.digest,
-		BindCheckpoint: c.bindCheckpoint,
-	}
+	shape := releaseCircuitShape(paths, roster, c.bindCheckpoint)
 	cs, err := compilePath(ecc.BN254, "release-bn254", shape)
 	if err != nil {
 		return bundle, err
@@ -159,7 +165,7 @@ func createReleaseProof(c releaseCase, keyOutput string) (releaseBundle, error) 
 	if err := controls(cs, c, a, roster); err != nil {
 		return bundle, err
 	}
-	pk, vk, err := setupPath("release-bn254", cs)
+	pk, vk, err := keys("release-bn254", cs)
 	if err != nil {
 		return bundle, err
 	}
@@ -222,12 +228,20 @@ func writeReleaseProof(directory, output, registration, keyOutput string) error 
 }
 
 func writeProof(c releaseCase, profile, output, keyOutput string) error {
+	return writeProofWithKeys(c, profile, output, keyOutput, setupPath)
+}
+
+func writeProofWithKeys(c releaseCase, profile, output, keyOutput string, keys releaseKeySource) error {
 	fmt.Printf("RELEASE_PROOF_FIXTURE profile=%s checkpoint_height=%d path_count=%d target_bytes=%d proof_a_reused_as_witness=false\n",
 		profile, c.checkpoint.height, len(c.paths), len(c.target))
-	bundle, err := createReleaseProof(c, keyOutput)
+	bundle, err := createReleaseProof(c, keyOutput, keys)
 	if err != nil {
 		return err
 	}
+	return writeReleaseBundle(bundle, output)
+}
+
+func writeReleaseBundle(bundle releaseBundle, output string) error {
 	raw, err := json.Marshal(bundle)
 	if err != nil {
 		return err

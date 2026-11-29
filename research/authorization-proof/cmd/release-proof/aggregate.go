@@ -126,22 +126,35 @@ func proveAndVerify(curve, outer ecc.ID, label string, cs constraint.ConstraintS
 	return p, err
 }
 
-func proveSegments(paths [pathCount]membership) (*aggregateCircuit, *aggregateCircuit, error) {
+func pathAggregationShape(cs constraint.ConstraintSystem, vk groth16.VerifyingKey) (*aggregateCircuit, error) {
+	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](vk)
+	if err != nil {
+		return nil, err
+	}
+	shape := &aggregateCircuit{Key: key}
+	placeholder := stdgroth16.PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](cs)
+	for i := range shape.Paths {
+		for j := range shape.Paths[i].Proofs {
+			shape.Paths[i].Proofs[j] = placeholder
+		}
+	}
+	return shape, nil
+}
+
+func proveSegments(paths [pathCount]membership, keys releaseKeySource) (*aggregateCircuit, *aggregateCircuit, error) {
 	cs, err := compilePath(ecc.BLS12_377, "release-segment", &pathSegmentCircuit{})
 	if err != nil {
 		return nil, nil, err
 	}
-	pk, vk, err := setupPath("release-segment", cs)
+	pk, vk, err := keys("release-segment", cs)
 	if err != nil {
 		return nil, nil, err
 	}
-	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](vk)
+	shape, err := pathAggregationShape(cs, vk)
 	if err != nil {
 		return nil, nil, err
 	}
-	shape := &aggregateCircuit{Key: key}
 	assignment := &aggregateCircuit{Digest: digestLimbs(pathsInstance(paths))}
-	placeholder := stdgroth16.PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](cs)
 	for i, m := range paths {
 		group := &assignment.Paths[i]
 		assignBytes(group.Path[:], m.path[:])
@@ -159,7 +172,6 @@ func proveSegments(paths [pathCount]membership) (*aggregateCircuit, *aggregateCi
 			if err != nil {
 				return nil, nil, err
 			}
-			shape.Paths[i].Proofs[j] = placeholder
 			if j < len(group.Intermediate) {
 				group.Intermediate[j] = a.End
 			}
@@ -175,8 +187,8 @@ type provenPaths struct {
 	key         pathsKey
 }
 
-func provePaths(paths [pathCount]membership) (provenPaths, error) {
-	shape, assignment, err := proveSegments(paths)
+func provePaths(paths [pathCount]membership, keys releaseKeySource) (provenPaths, error) {
+	shape, assignment, err := proveSegments(paths, keys)
 	if err != nil {
 		return provenPaths{}, err
 	}
@@ -185,7 +197,7 @@ func provePaths(paths [pathCount]membership) (provenPaths, error) {
 	if err != nil {
 		return provenPaths{}, err
 	}
-	pk, vk, err := setupPath("release-paths", cs)
+	pk, vk, err := keys("release-paths", cs)
 	if err != nil {
 		return provenPaths{}, err
 	}
@@ -193,13 +205,19 @@ func provePaths(paths [pathCount]membership) (provenPaths, error) {
 	if err != nil {
 		return provenPaths{}, err
 	}
-	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bw6761.G1Affine, sw_bw6761.G2Affine, sw_bw6761.GTEl](vk)
+	material, err := pathVerifierMaterial(cs, vk)
 	if err != nil {
 		return provenPaths{}, err
 	}
 	witness, err := stdgroth16.ValueOfProof[sw_bw6761.G1Affine, sw_bw6761.G2Affine](proof)
-	return provenPaths{
-		proof: witness, key: key,
-		placeholder: stdgroth16.PlaceholderProof[sw_bw6761.G1Affine, sw_bw6761.G2Affine](cs),
-	}, err
+	material.proof = witness
+	return material, err
+}
+
+func pathVerifierMaterial(cs constraint.ConstraintSystem, vk groth16.VerifyingKey) (provenPaths, error) {
+	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bw6761.G1Affine, sw_bw6761.G2Affine, sw_bw6761.GTEl](vk)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	return provenPaths{key: key, placeholder: stdgroth16.PlaceholderProof[sw_bw6761.G1Affine, sw_bw6761.G2Affine](cs)}, nil
 }

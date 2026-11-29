@@ -139,6 +139,9 @@ release-proof prove <archived-fixture-dir> <bundle> [<taproot-registration-dir> 
 release-proof select-taproot <archived-fixture-dir> <target-hex> <signed-sha256>
 release-proof select-accepted <audited-input> <input-sha256>
 release-proof prove-accepted <audited-input> <input-sha256> <bundle> <key-output>
+release-proof prepare-registered <new-setup-directory>
+release-proof select-registration <contract-id> <target-hex> <signed-sha256>
+release-proof prove-registered <setup-directory> <setup-sha256> <audited-input> <input-sha256> <instance> <bundle>
 release-proof verify <bundle> <bundle-sha256> <verifying-key-sha256> <instance>
 ```
 
@@ -289,3 +292,22 @@ checkpoint by SHA-256. The workflow uploads the public evidence files.
 This test selects the instance after native eligibility and uses the
 test roster and ephemeral setup described above.
 [End-to-end workflow](../../.github/workflows/zeno-release-e2e.yml)
+
+### Verifying key and public instance selected before proving
+
+In `release-registered` mode, the prover prepares the three Groth16
+setups before downloading the source evidence. The setup manifest pins the
+prover executable, three stage constraint counts and exact key bytes.
+The verifier selects the outer BN254 key from this setup and derives
+the public instance from the contract ID, Bitcoin target and signed
+transaction digest.
+
+The prover then loads the audited Settlement path. It reuses the prepared
+keys and checks that the accepted inputs reproduce the registered public
+instance. A separate process verifies the saved proof against that instance
+and the previously selected key. The proving keys stay in runner scratch.
+
+This profile exercises early key and instance selection against a recorded
+payout. A live registration must establish that selection before eligibility.
+The experiment uses the public test roster and a single-runner setup.
+[Registered proof workflow](../../.github/workflows/zeno-checks.yml)
