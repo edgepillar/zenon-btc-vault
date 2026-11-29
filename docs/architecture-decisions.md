@@ -238,12 +238,24 @@ refused a changed inverse and a changed terminal accumulator.
 The retained Pedersen trace also checks the final pairing condition by
 proving that its nonzero Miller value is an `r`-th power in `Fp12*`. The
 image of taking an `r`-th power in this cyclic group is the kernel of
-exponentiation by `(p^12 - 1)/r`. The test links all 254 steps, with 370,234
-constraints per transition, from one to the same Miller accumulator. It
-refused a zero root and a changed terminal value. The fixed-key trace has
-separate transition checks. The variable G2 loop and a single Proof B
-relation with shared witness variables remain open.
-[Pedersen residue qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46296224490/job/141450709097)
+exponentiation by `(p^12 - 1)/r`. The direct check computes the `p-r`
+power in 127 linked transitions and uses the `p`-power Frobenius map in
+one final equality. It refused a zero root and a changed terminal value.
+[Frobenius residue qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46297900564)
+
+The variable G2 trace starts at the retained proof's `B` point and checks
+the line coefficients at 44 doublings, 21 double-and-add steps and the
+final Frobenius transition. All 88 derived lines agree with the pinned
+native line table. The direct G1 trace links 510 scalar steps and four
+additions to the fixed key, the instance and the commitment challenge.
+The resulting public-input point matches the one consumed in the
+four-pair Groth16 equation. The pairing product and residue then pass
+linked field-transition checks. The hosted tests refused a changed line,
+instance scalar and accumulator. These traces use separate step circuits.
+The verifier's single Boolean relation with shared witness variables is
+still open.
+[Variable G2 line qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46296903861/job/141452842746) ·
+[Direct Groth16 trace](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46297497658/job/141454678847)
 
 The direct commitment transcript ties the canonical finite G1 encoding
 to the RFC 9380 SHA-256 expansion and reduction used by the retained key.
@@ -291,6 +303,24 @@ The G2 measurement with factor checks took 55.27 seconds and peaked at
 7.31 GiB RSS. The full Proof B QAP and Praxis encryption and decryption
 remain open.
 [Streamed factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294923470/job/141446616977)
+
+In the compact layout, Praxis's Booleanity points enforce the bit wires
+directly. Removing their explicit rank-one checks reduced the retained
+G2 row count from 2,541,399 to 71,997 with its 13,028,944 witness bits
+preserved. The padded domain fell to 16,777,216 points, and the hosted
+G2 process used 44.24 seconds and 3.57 GiB peak RSS. The quotient and
+streamed factor checks passed on that layout.
+[Compact G2 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46297687272/job/141455277135)
+
+The next reduction substitutes linear expressions for field words already
+defined by Boolean coordinates. It drops each selected defining equality
+and reuses its bits wherever the word appeared. The retained G2 system
+then has 47,541 rows and 6,817,120 witness bits. Its padded FFT domain has
+8,388,608 points. Both quotient identities and the streamed factors passed
+in 34.32 seconds at 2.22 GiB peak RSS for the G2 process. The compact
+layouts also passed for G1 on 32,768 points and target-field multiplication
+on 1,048,576 points.
+[Packed-word qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46298156795/job/141456760463)
 
 ### Published parameter profiles
 

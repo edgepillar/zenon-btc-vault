@@ -328,3 +328,11 @@ under the registered key. The experiment uses the public test roster and a
 single-runner setup.
 [Registered proof workflow](../../.github/workflows/zeno-checks.yml) ·
 [Devnet workflow](../../.github/workflows/zeno-release-e2e.yml)
+
+Run `46290258346` at `cf1e47e94df34e6fe4b8133074523ab1408d116d`
+completed the registered key setup and uploaded its registration before
+entering the wait for the same-run Proof A. The archived registration,
+setup manifest and verifying key are bound by archive SHA-256
+`1df47d0324617f23f6a88c90611021089928cf6d8bd163fe0c10f67052b4f7f1`.
+[Registration job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141434612883) ·
+[Registered instance and key archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15325295211)
