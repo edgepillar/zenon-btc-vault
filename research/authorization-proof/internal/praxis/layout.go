@@ -81,7 +81,7 @@ func (l cipherLayout) ciphertextSize(payloadBytes int) (int64, error) {
 		int64(l.quotientWidth+l.remainderWidth-l.remainderWidth/l.coset)
 	g2 := int64(l.bits+1)*int64(l.g2PerCoordinate) + 2*(int64(l.legs)+
 		int64(l.cells)*int64(l.QuotientChunks+l.RemainderChunks)+int64(3*(l.forms-1)+5*(2*l.forms-1)))
-	return headerBytes + int64(payloadBytes) + payloadTag +
+	return int64(headerBytes) + int64(payloadBytes) + payloadTag +
 		g1*bw6.SizeOfG1AffineCompressed + g2*bw6.SizeOfG2AffineCompressed, nil
 }
 
