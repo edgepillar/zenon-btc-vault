@@ -1,12 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math/big"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
@@ -130,16 +132,13 @@ func (r *linkedRelease) instanceWires() (indices [2][len(directfp.Limbs{})]int, 
 	return indices, nil
 }
 
-// check evaluates the same assignment against every block of rows. The
-// initial G1 point is computed independently from the public instance.
-// Solving the blocks in order bounds peak memory by the largest stage.
-func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
+func (r *linkedRelease) bindInstance(instance [32]byte, values fr.Vector) (fr.Vector, error) {
 	if len(values) != len(r.values) {
-		return errors.New("linked release witness has the wrong length")
+		return nil, errors.New("linked release witness has the wrong length")
 	}
 	indices, err := r.instanceWires()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	values = slices.Clone(values)
 	point := directG1Point(releaseInstancePoint(r.instanceKey, instance))
@@ -147,6 +146,16 @@ func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
 		for j, limb := range coordinate {
 			values[indices[i][j]].SetUint64(limb.(uint64))
 		}
+	}
+	return values, nil
+}
+
+// check evaluates the same assignment against every block of gnark rows.
+// Solving the blocks in order bounds peak memory by the largest stage.
+func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
+	values, err := r.bindInstance(instance, values)
+	if err != nil {
+		return err
 	}
 	for _, stage := range r.stages {
 		w, err := witness.New(fr.Modulus())
@@ -172,47 +181,102 @@ func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
 	return nil
 }
 
-func (r *linkedRelease) measureBooleanSystem(t *testing.T) {
-	t.Helper()
-	layouts := make(map[*bn254cs.R1CS]bqs.StageDimensions)
-	sharedWidths := make([]int, len(r.values))
-	for i := range sharedWidths {
-		sharedWidths[i] = fr.Bits
+func (r *linkedRelease) booleanSystem(instance [32]byte) (*bqs.LinkedSystem, fr.Vector, []int, error) {
+	values, err := r.bindInstance(instance, r.values)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	public := make([]bool, len(values))
 	indices, err := r.instanceWires()
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, nil, err
 	}
 	for _, coordinate := range indices {
 		for _, wire := range coordinate {
-			sharedWidths[wire] = 0
+			public[wire] = true
 		}
 	}
-	var rows, witnessBits int
+	sharedIndex := make([]int, len(values))
+	var shared fr.Vector
+	for wire, value := range values {
+		if public[wire] {
+			sharedIndex[wire] = -1
+		} else {
+			sharedIndex[wire] = len(shared)
+			shared = append(shared, value)
+		}
+	}
+	blocks := make([]bqs.LinkedBlock, 0, len(r.stages))
 	for _, stage := range r.stages {
-		layout, exists := layouts[stage.source]
-		if !exists {
-			var err error
-			layout, err = bqs.MeasureLinkedStage(stage.source)
-			if err != nil {
-				t.Fatalf("%s Boolean dimensions: %v", stage.name, err)
-			}
-			if len(layout.InputWidths) != len(stage.inputs) {
-				t.Fatalf("%s Boolean input layout differs from its bindings", stage.name)
-			}
-			layouts[stage.source] = layout
-		}
-		rows += layout.Rows
-		witnessBits += layout.InternalBits
+		inputs := make([]bqs.LinkedInput, len(stage.inputs))
 		for i, input := range stage.inputs {
+			inputs[i] = bqs.LinkedInput{Shared: -1, Fixed: input.fixed}
 			if input.wire >= 0 {
-				sharedWidths[input.wire] = min(sharedWidths[input.wire], layout.InputWidths[i])
+				inputs[i].Shared = sharedIndex[input.wire]
+				if inputs[i].Shared == -1 {
+					inputs[i].Fixed = values[input.wire]
+				}
 			}
 		}
+		blocks = append(blocks, bqs.LinkedBlock{Source: stage.source, Inputs: inputs})
 	}
-	for _, width := range sharedWidths {
-		witnessBits += width
+	system, err := bqs.NewLinkedSystem(len(shared), blocks)
+	return system, shared, sharedIndex, err
+}
+
+func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]byte) {
+	t.Helper()
+	system, shared, sharedIndex, err := r.booleanSystem(instance)
+	if err != nil {
+		t.Fatal(err)
 	}
+	started := time.Now()
+	packed, err := system.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packTime := time.Since(started)
+	started = time.Now()
+	if err := system.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+	checkTime := time.Since(started)
+	reject := func(system *bqs.LinkedSystem) {
+		t.Helper()
+		var rejected *bqs.RejectedRow
+		if err := system.CheckRows(packed); !errors.As(err, &rejected) {
+			t.Fatalf("expected rejection by a packed Boolean row: %v", err)
+		}
+	}
+	digit, exists := r.wires["transcript.challenge.digits_0"]
+	if !exists || sharedIndex[digit] < 0 {
+		t.Fatal("the transcript digit must occupy a shared Boolean coordinate")
+	}
+	for _, bit := range []int{system.SharedBitOffset(sharedIndex[digit]), system.SharedBits()} {
+		packed[bit/8] ^= 1 << (bit % 8)
+		reject(system)
+		packed[bit/8] ^= 1 << (bit % 8)
+	}
+	changed := instance
+	changed[31] ^= 1
+	alternate, _, _, err := r.booleanSystem(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reject(alternate)
+	if err := system.CheckRows(packed[:len(packed)-1]); err == nil {
+		t.Fatal("the compact verifier accepted a truncated witness")
+	}
+	rows, witnessBits := system.Constraints(), system.WitnessBits()
+	if used := witnessBits % 8; used != 0 {
+		packed[len(packed)-1] ^= 1 << used
+		if err := system.CheckRows(packed); err == nil {
+			t.Fatal("the compact verifier accepted nonzero witness padding")
+		}
+		packed[len(packed)-1] ^= 1 << used
+	}
+	t.Logf("LINKED_RELEASE_PACKED rows_checked=%d witness_bits=%d shared_bits=%d witness_bytes=%d sha256=%x pack_ms=%d check_ms=%d changed_shared=rejected changed_internal=rejected changed_instance=rejected truncated=rejected",
+		rows, witnessBits, system.SharedBits(), len(packed), sha256.Sum256(packed), packTime.Milliseconds(), checkTime.Milliseconds())
 	domain, constraintPoints := bqs.RankOneDomainSize(rows, witnessBits)
 	points := constraintPoints + witnessBits + 2
 	_, _, fieldLimit := booleanRowDomain(witnessBits, rows)
@@ -228,7 +292,7 @@ func (r *linkedRelease) measureBooleanSystem(t *testing.T) {
 		}
 	}
 	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t coset_disjoint=%t",
-		len(layouts), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
+		system.Templates(), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
 }
 
 func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {
@@ -260,9 +324,7 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	linkReleaseProofInputs(t, link, &cert, scalars[2])
 	qualifyDirectGroth16(t, &cert, scalars, link)
 	qualifyDirectPedersen(t, &cert, link)
-	if err := link.check(cert.instance, link.values); err != nil {
-		t.Fatal(err)
-	}
+	link.qualifyPackedBooleanSystem(t, cert.instance)
 	reject := func(instance [32]byte, values fr.Vector, expected string) {
 		t.Helper()
 		err := link.check(instance, values)
@@ -297,5 +359,4 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	}
 	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_digit=rejected changed_line=rejected changed_miller=rejected changed_fixed_product=rejected changed_residue_inverse=rejected changed_correction=rejected",
 		len(link.stages), link.rows, len(link.values), link.private)
-	link.measureBooleanSystem(t)
 }

@@ -209,36 +209,35 @@ func (s *RowMeasurement) Pack(assignment fr.Vector) ([]byte, error) {
 		}
 	}
 	packed := make([]byte, (s.bits+7)/8)
-	position := 0
-	for i, value := range assignment[len(s.fixed):] {
-		if expression, ok := s.aliases[len(s.fixed)+i]; ok {
-			if value != s.linear(expression, assignment) {
-				return nil, fmt.Errorf("field wire %d differs from its bit expression", len(s.fixed)+i)
-			}
-			continue
-		}
-		if s.booleanWire != nil && s.booleanWire[i] {
-			if value.IsOne() {
-				packed[position/8] |= 1 << (position % 8)
-			} else if !value.IsZero() {
-				return nil, fmt.Errorf("field wire %d differs from its Boolean equation", len(s.fixed)+i)
-			}
-			position++
-			continue
-		}
-		word := value.Bytes()
-		for j := range word {
-			width := min(8, fr.Bits-j*8)
-			chunk := word[len(word)-1-j]
-			index, shift := position/8, uint(position%8)
-			packed[index] |= chunk << shift
-			if int(shift)+width > 8 {
-				packed[index+1] |= chunk >> (8 - shift)
-			}
-			position += width
-		}
+	if err := s.packSuffix(packed, 0, len(s.fixed), assignment); err != nil {
+		return nil, err
 	}
 	return packed, nil
+}
+
+func (s *RowMeasurement) wireWidth(wire int) int {
+	if s.booleanWire != nil && s.booleanWire[wire-len(s.fixed)] {
+		return 1
+	}
+	return fr.Bits
+}
+
+func (s *RowMeasurement) packSuffix(packed []byte, position, firstWire int, assignment fr.Vector) error {
+	for wire := firstWire; wire < s.wires; wire++ {
+		value := assignment[wire]
+		if expression, ok := s.aliases[wire]; ok {
+			if value != s.linear(expression, assignment) {
+				return fmt.Errorf("field wire %d differs from its bit expression", wire)
+			}
+			continue
+		}
+		width := s.wireWidth(wire)
+		if !packWord(packed, position, width, value) {
+			return fmt.Errorf("field wire %d differs from its Boolean equation", wire)
+		}
+		position += width
+	}
+	return nil
 }
 
 // RejectedRow identifies the first unsatisfied equation in iteration order.
@@ -254,55 +253,44 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 	if err != nil {
 		return err
 	}
+	return s.checkValues(values, 0)
+}
+
+func (s *RowMeasurement) checkValues(values fr.Vector, firstRow int) error {
 	return s.walkRows(func(index int, row *constraint.R1C) error {
 		left := s.linear(row.L, values)
 		right := s.linear(row.R, values)
 		out := s.linear(row.O, values)
 		left.Mul(&left, &right)
 		if left != out {
-			return &RejectedRow{Index: index}
+			return &RejectedRow{Index: firstRow + index}
 		}
 		return nil
 	})
 }
 
 func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
-	if len(packed) != (s.bits+7)/8 {
-		return nil, errors.New("unexpected packed Boolean witness length")
-	}
-	if used := uint(s.bits % 8); used != 0 && packed[len(packed)-1]>>used != 0 {
-		return nil, errors.New("nonzero packed Boolean witness padding")
+	if err := checkPackedLength(packed, s.bits); err != nil {
+		return nil, err
 	}
 	values := make(fr.Vector, s.wires)
 	copy(values, s.fixed)
-	position := 0
-	for i := range values[len(s.fixed):] {
-		if _, ok := s.aliases[len(s.fixed)+i]; ok {
+	s.unpackSuffix(packed, 0, len(s.fixed), values)
+	return values, nil
+}
+
+func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, values fr.Vector) {
+	for wire := firstWire; wire < s.wires; wire++ {
+		if _, ok := s.aliases[wire]; ok {
 			continue
 		}
-		value := &values[len(s.fixed)+i]
-		if s.booleanWire != nil && s.booleanWire[i] {
-			value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
-			position++
-			continue
-		}
-		var word [fr.Bytes]byte
-		for j := range word {
-			width := min(8, fr.Bits-j*8)
-			index, shift := position/8, uint(position%8)
-			chunk := packed[index] >> shift
-			if int(shift)+width > 8 {
-				chunk |= packed[index+1] << (8 - shift)
-			}
-			word[len(word)-1-j] = chunk & byte((1<<width)-1)
-			position += width
-		}
-		value.SetBytes(word[:])
+		width := s.wireWidth(wire)
+		values[wire] = unpackWord(packed, position, width)
+		position += width
 	}
 	for wire, expression := range s.aliases {
 		values[wire] = s.linear(expression, values)
 	}
-	return values, nil
 }
 
 func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
