@@ -648,8 +648,7 @@ replace two carry checks for bounded BN254 products. At
 to 11,165,434 equations and 65,419,003 bits at a 128-point coset.
 Both saved Proof B profiles satisfy the packed equations. The test
 rejects a changed instance, a changed transcript challenge and a
-truncated witness. The next measurement is the wider-field interpolation
-with the selected layout and an independently evaluated quotient.
+truncated witness.
 [Signed Taproot packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698561) ·
 [Archive packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698829)
 
@@ -671,6 +670,22 @@ the coordinate-dependent ciphertext elements alone project to
 encodings. Concrete Module-SIS security and measured witness encryption
 and decryption remain open.
 [Praxis v1, Definition 4.6 and Proposition 5.7](https://arxiv.org/pdf/2611.28552v1)
+
+Run `46319793543` attempt 1 at `60c7b1f8a6dbcb6244cd6dea17bf33b2b3d4df16`
+interpolated 55,265,941 key-quotient coefficients over BW6-761 in each
+profile. The FFT result matched direct Lagrange evaluation at field
+element 5. The tests also checked the required zero coefficients in the
+row remainder and the quotient degree bound.
+
+| Profile | Interpolation | Whole test peak RSS | SHA-256 of the coefficients |
+| --- | ---: | ---: | --- |
+| Archive P2WPKH | 247.555 s | 11,551,200 KiB | `60cb7e54a8b29f1727324261274729920fefe0f327bda088c44c6642fc43e747` |
+| Signed Taproot | 251.200 s | 11,550,160 KiB | `afeb3642405ca70d1b9b7efd248c75092d46bed876efb47ca245cfcbb529102b` |
+
+The digest covers the canonical field encodings in ascending coefficient
+order. The workflow retains the digest and measurements in the job log.
+[Signed Taproot wide QAP](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46319793543/job/141525005134) ·
+[Archive wide QAP](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46319793543/job/141525004883)
 
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
