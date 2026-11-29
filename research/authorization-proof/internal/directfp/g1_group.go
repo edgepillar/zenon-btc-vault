@@ -7,25 +7,23 @@ type G1Point struct{ X, Y Limbs }
 
 type g1Projective struct{ x, y, z Limbs }
 
-// AssertG1ScalarStep checks 2*before+digit*base. The caller fixes a valid
-// base point, binds the digits to a scalar, and links the accumulator.
-func AssertG1ScalarStep(api frontend.API, before, base, after G1Point, digit frontend.Variable) error {
-	if err := requireScalarField(api); err != nil {
-		return err
-	}
+const G1WindowBits = 4
+
+// AssertG1WindowAdd selects a fixed multiple with little-endian bits and
+// adds it to the accumulator. The caller binds the table to the fixed key
+// and the digits to the corresponding window of the scalar.
+func AssertG1WindowAdd(api frontend.API, before, after G1Point, table [1 << G1WindowBits]G1Point, digits [G1WindowBits]frontend.Variable) error {
 	f := field{api}
-	start := f.projectiveG1(before)
-	basePoint := f.projectiveG1(base)
-	doubled := f.addProjectiveG1(start, start)
-	withBase := f.addProjectiveG1(doubled, basePoint)
-	f.api.AssertIsBoolean(digit)
-	result := g1Projective{
-		f.selectG1Limbs(digit, withBase.x, doubled.x),
-		f.selectG1Limbs(digit, withBase.y, doubled.y),
-		f.selectG1Limbs(digit, withBase.z, doubled.z),
+	size := len(table)
+	for _, bit := range digits {
+		api.AssertIsBoolean(bit)
+		size /= 2
+		for i := range size {
+			odd, even := table[2*i+1], table[2*i]
+			table[i] = G1Point{X: f.selectG1Limbs(bit, odd.X, even.X), Y: f.selectG1Limbs(bit, odd.Y, even.Y)}
+		}
 	}
-	f.assertAffineG1(result, after)
-	return nil
+	return AssertG1Sum(api, before, table[0], after)
 }
 
 // AssertG1Sum checks addition of linked G1 points, including infinity.

@@ -15,6 +15,7 @@ import (
 	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
 type releasePort struct{ field, shared string }
@@ -38,11 +39,12 @@ type releaseStage struct {
 }
 
 type linkedRelease struct {
-	wires   map[string]int
-	values  fr.Vector
-	stages  []releaseStage
-	rows    int
-	private int
+	wires       map[string]int
+	values      fr.Vector
+	stages      []releaseStage
+	instanceKey [3]bn254.G1Affine
+	rows        int
+	private     int
 }
 
 // addStage maps every public and private frontend input to a shared wire or
@@ -112,21 +114,38 @@ type releaseStageError struct {
 func (e *releaseStageError) Error() string { return fmt.Sprintf("%s: %v", e.stage, e.err) }
 func (e *releaseStageError) Unwrap() error { return e.err }
 
+func (r *linkedRelease) instanceWires() (indices [2][len(directfp.Limbs{})]int, err error) {
+	for i, coordinate := range [...]string{"X", "Y"} {
+		for j := range indices[i] {
+			name := fmt.Sprintf("instance.point_%s_%d", coordinate, j)
+			wire, ok := r.wires[name]
+			if !ok {
+				return indices, fmt.Errorf("missing public instance coordinate %s", name)
+			}
+			indices[i][j] = wire
+		}
+	}
+	return indices, nil
+}
+
 // check evaluates the same assignment against every block of rows. The
-// public instance is supplied independently of the retained scalar trace.
+// initial G1 point is computed independently from the public instance.
 // Solving the blocks in order bounds peak memory by the largest stage.
 func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
 	if len(values) != len(r.values) {
 		return errors.New("linked release witness has the wrong length")
 	}
-	high, hasHigh := r.wires["instance.high"]
-	low, hasLow := r.wires["instance.low"]
-	if !hasHigh || !hasLow {
-		return errors.New("linked release relation requires both instance limbs")
+	indices, err := r.instanceWires()
+	if err != nil {
+		return err
 	}
 	values = slices.Clone(values)
-	values[high].SetBytes(instance[:16])
-	values[low].SetBytes(instance[16:])
+	point := directG1Point(releaseInstancePoint(r.instanceKey, instance))
+	for i, coordinate := range [...]directfp.Limbs{point.X, point.Y} {
+		for j, limb := range coordinate {
+			values[indices[i][j]].SetUint64(limb.(uint64))
+		}
+	}
 	for _, stage := range r.stages {
 		w, err := witness.New(fr.Modulus())
 		if err != nil {
@@ -158,8 +177,15 @@ func (r *linkedRelease) measureBooleanSystem(t *testing.T) {
 	for i := range sharedWidths {
 		sharedWidths[i] = fr.Bits
 	}
-	sharedWidths[r.wires["instance.high"]] = 0
-	sharedWidths[r.wires["instance.low"]] = 0
+	indices, err := r.instanceWires()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, coordinate := range indices {
+		for _, wire := range coordinate {
+			sharedWidths[wire] = 0
+		}
+	}
 	var rows, witnessBits int
 	for _, stage := range r.stages {
 		layout, exists := layouts[stage.source]
@@ -217,18 +243,10 @@ func linkReleaseProofInputs(t *testing.T, link *linkedRelease, cert *releaseCert
 func TestRetainedReleaseProofLinked(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	scalars := releasePairingScalars(t, &cert)
-	points, twists := releasePairingInputs(t, &cert, scalars)
-	link := &linkedRelease{wires: make(map[string]int)}
+	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3])}
 	linkReleaseProofInputs(t, link, &cert, scalars[2])
-	qualifyDirectReleaseLinear(t, &cert, scalars, points[2], link)
-	groth16 := []millerLineTable{
-		qualifyVariableMillerLines(t, twists[0], link),
-		bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2]), bn254.PrecomputeLines(twists[3]),
-	}
-	qualifyDirectMillerProduct(t, "groth16", points[:], groth16, link)
-	pedersen := cert.key.CommitmentKeys[0]
-	qualifyDirectMillerProduct(t, "pedersen", []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok},
-		[]millerLineTable{bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G)}, link)
+	qualifyDirectGroth16(t, &cert, scalars, link)
+	qualifyDirectPedersen(t, &cert, link)
 	if err := link.check(cert.instance, link.values); err != nil {
 		t.Fatal(err)
 	}
@@ -243,14 +261,16 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	}
 	changed := cert.instance
 	changed[31] ^= 1
-	reject(changed, link.values, "instance.low-digits")
+	reject(changed, link.values, "challenge-window-0")
 	changedValues := slices.Clone(link.values)
 	one := fr.One()
 	firstRound := len(bn254.LoopCounter) - 2
 	for _, control := range []struct{ wire, stage string }{
 		{"transcript.challenge", "transcript"},
+		{"transcript.challenge.digits_0", "challenge-digits"},
 		{variableLineWire(firstRound, 0) + "_R0_A0_0", fmt.Sprintf("variable-line-%d", firstRound)},
 		{"groth16.miller.result_C0_B0_A0_0", "groth16-miller--1"},
+		{"groth16.miller.combined_C0_B0_A0_0", "groth16-fixed-pairing"},
 	} {
 		wire, exists := link.wires[control.wire]
 		if !exists {
@@ -260,7 +280,7 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 		reject(cert.instance, changedValues, control.stage)
 		changedValues[wire] = link.values[wire]
 	}
-	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_line=rejected changed_miller=rejected",
+	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_digit=rejected changed_line=rejected changed_miller=rejected changed_fixed_product=rejected",
 		len(link.stages), link.rows, len(link.values), link.private)
 	link.measureBooleanSystem(t)
 }

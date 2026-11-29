@@ -37,7 +37,7 @@ func (c *directResidueTerminal) Define(api frontend.API) error {
 // In the cyclic group Fp12*, the image of taking an r-th power is the
 // kernel of exponentiation by (p^12-1)/r. Check the former using a root
 // witness, exponentiation by p-r, and a Frobenius multiplication check.
-func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, link *linkedRelease) {
+func checkRetainedPairingResidue(t *testing.T, kind, millerWire string, miller bn254.E12, link *linkedRelease) {
 	t.Helper()
 	r := fr.Modulus()
 	p := fp.Modulus()
@@ -93,7 +93,7 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, li
 	}
 	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: rootValue, Power: directfp.ValueOfFp12(accumulator)}
 	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-terminal", terminal, &finish,
-		sharedReleasePort("Miller", kind+".miller.result"), sharedReleasePort("Root", rootWire),
+		sharedReleasePort("Miller", millerWire), sharedReleasePort("Root", rootWire),
 		sharedReleasePort("Power", beforePort.shared)); err != nil {
 		t.Fatal(err)
 	}
