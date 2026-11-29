@@ -308,8 +308,34 @@ func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]by
 			if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
 				debug.FreeOSMemory()
 			}
-			qualifyLinkedProductSubstitution(t, system, shared, sharedIndex[digit])
+			quadratic := qualifyLinkedProductSubstitution(t, system, shared, sharedIndex[digit])
+			r.reportTemplateWitnessBits(t, quadratic.BlockWitnessBits())
 		})
+	}
+}
+
+func (r *linkedRelease) reportTemplateWitnessBits(t *testing.T, widths []int) {
+	t.Helper()
+	type template struct {
+		firstStage string
+		blocks     int
+		bits       int
+	}
+	bySource := make(map[*bn254cs.R1CS]int)
+	var templates []template
+	for i, stage := range r.stages {
+		index, exists := bySource[stage.source]
+		if !exists {
+			index = len(templates)
+			bySource[stage.source] = index
+			templates = append(templates, template{firstStage: stage.name})
+		}
+		templates[index].blocks++
+		templates[index].bits += widths[i]
+	}
+	slices.SortStableFunc(templates, func(a, b template) int { return b.bits - a.bits })
+	for _, group := range templates {
+		t.Logf("LINKED_TEMPLATE_BITS first_stage=%s blocks=%d private_bits=%d", group.firstStage, group.blocks, group.bits)
 	}
 }
 

@@ -74,6 +74,19 @@ func (s *LinkedQuadraticSystem) WitnessBits() int { return s.linked.bits }
 func (s *LinkedQuadraticSystem) Constraints() int { return s.linked.rows }
 func (s *LinkedQuadraticSystem) CosetSize() int   { return s.coset }
 
+// BlockWitnessBits reports the private coordinates retained in each block.
+// Shared inputs are counted once by the linked system.
+func (s *LinkedQuadraticSystem) BlockWitnessBits() []int {
+	stages := s.linked.stages
+	widths := make([]int, len(stages))
+	end := s.linked.bits
+	for i := len(stages) - 1; i >= 0; i-- {
+		widths[i] = end - stages[i].firstBit
+		end = stages[i].firstBit
+	}
+	return widths
+}
+
 func (s *LinkedQuadraticSystem) Pack(shared fr.Vector) ([]byte, error) {
 	return s.linked.Pack(shared)
 }

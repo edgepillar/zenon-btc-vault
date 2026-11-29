@@ -512,6 +512,13 @@ controls rejected a changed shared bit and an input outside the shortest
 of two linked widths.
 [Shared input bit qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46310598143/job/141495881441)
 
+At `03ee02b81f74f99d18b06c12e0237e1976c52feb`, accumulator squares
+share paired tower products and each G1 scalar window shares one set of
+selection weights across its coordinates. The 128-point layout now
+fits `2^26` evaluation points with 31,090,221 witness bits and 234,718
+rows. The 256-point layout uses 30,044,757 bits and `2^27` points.
+[Signed Taproot row measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46310903973/job/141496821959)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |

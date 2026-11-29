@@ -205,10 +205,19 @@ the journal from attempt one of the later proof-gated run. Its Core,
 compression and outer jobs succeeded. The runner lost communication
 during the final Groth16 step and the devnet release job stopped at the
 missing proof. The recovery pins the original executable, outer proof,
-proposal manifest and journal. Its release evidence ends with an independent
-check of the resulting Groth16 proof for that journal.
+proposal manifest and journal. Run `46308876790`, attempt 1, produced a
+256-byte proof in 1,083.57 seconds at 15,458,840 KiB peak RSS. The separate
+checker verified the proof for the original journal and pinned Ziren key.
+
+| Recovery record | Value |
+| --- | --- |
+| Original journal | `99c040cc52a77ddb8494ffa03602c0ceec6a1a99d82375e6d88300c91d109fbb` |
+| Recovered fixture SHA-256 | `ced9f1a1e80b97638d6a1df68eb012d9de583c1926d98cb6920b6c1ebaa13ec9` |
+| Proof archive SHA-256 | `3164f30d68a5ff3af31f10078b2b8db7e7d506ea90dc3792e2c1ef32ba3581a0` |
+
 [Original Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46287467338/job/141473864301) ·
-[Verified outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46287467338/artifacts/15326977321)
+[Recovery job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308876790/job/141490459871) ·
+[Recovered proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308876790/artifacts/15329324609)
 
 ### Verified Taproot capture
 

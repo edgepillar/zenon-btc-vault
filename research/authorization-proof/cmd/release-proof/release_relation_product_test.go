@@ -106,10 +106,11 @@ func checkLinkedInputDecompositions(t *testing.T) {
 	}
 }
 
-func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, shared fr.Vector, changedWire int) {
+func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, shared fr.Vector, changedWire int) *bqs.LinkedQuadraticSystem {
 	t.Helper()
 	_, _, fieldLimit := booleanRowDomain(system.WitnessBits(), system.Constraints())
 	var best *bqs.LinkedQuadraticSystem
+	var bestCost int
 	full := os.Getenv("RELEASE_RELATION_FULL_QAP") == "true"
 	for _, limit := range []int{4, 8, 16, 32, 64, 128, 256} {
 		start := time.Now()
@@ -121,8 +122,14 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		fits := uint64(domain) <= fieldLimit
 		t.Logf("LINKED_QUADRATIC_DIMENSIONS coset=%d substituted=%d rows=%d bits=%d row_points=%d domain=%d fft_fits=%t layout_ms=%d",
 			quadratic.CosetSize(), system.Constraints()-quadratic.Constraints(), quadratic.Constraints(), quadratic.WitnessBits(), rowPoints, domain, fits, time.Since(start).Milliseconds())
-		if fits && (!full || bqs.FitsLinkedQuotient(domain, rowPoints)) && (best == nil || quadratic.WitnessBits() < best.WitnessBits()) {
-			best = quadratic
+		cost := quadratic.WitnessBits()
+		if full {
+			// The power-of-two domain exceeds the bit count. Adding it
+			// orders the interpolation candidates by domain, then bits.
+			cost += domain
+		}
+		if fits && (!full || bqs.FitsLinkedQuotient(domain, rowPoints)) && (best == nil || cost < bestCost) {
+			best, bestCost = quadratic, cost
 		}
 	}
 	if best == nil || best.WitnessBits() >= system.WitnessBits() {
@@ -134,6 +141,7 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		debug.FreeOSMemory()
 		checkFullLinkedKeyQuotient(t, best, packed, direct)
 	}
+	return best
 }
 
 func checkLinkedProductWitness(t *testing.T, source *bqs.LinkedSystem, quadratic *bqs.LinkedQuadraticSystem, shared fr.Vector, changedWire int) []byte {
