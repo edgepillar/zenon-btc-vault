@@ -146,6 +146,18 @@ scalar, the commitment point contribution and the Pedersen check.
 [Hosted relation test](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46280029108/job/141399873745) ·
 [Pinned Babylon verifier gadget](https://github.com/babylonlabs-io/g16/blob/0834f30d37c143b322de4f37505ef968d23c6b7c/g16ckt/src/gadgets/groth16.rs#L42-L99)
 
+The BN254 verifier circuit also accepted the retained Proof B for the
+actual Momentum 159 Settlement witness. It uses a fixed verifier key,
+two public instance limbs and the decoded proof as witness. It checks
+the G1 and G2 subgroups, the RFC 9380 transcript, the Pedersen opening
+and the Groth16 pairing. It compiled to 2,004,629 constraints. The hosted
+test took 8.04 seconds including compilation and rejected a changed
+instance and an altered proof of knowledge. Praxis qualification still
+requires the corresponding Boolean encoding and an encryption and
+decryption run.
+[Verifier circuit job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290005074/job/141431233659) ·
+[Accepted Settlement proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15319949445)
+
 | | Praxis v1 | BABE |
 | --- | --- | --- |
 | Cost reported by authors | 7.88 GiB ciphertext at the paper's 100-bit parameters. The paper counts about 20 billion base-field multiplications to encrypt and 8.6 billion for average decryption. | The January 2026 paper reports 22.16 MiB for one honest-setup artifact. The interactive cut-and-choose profile adds multiple instances and has a separate setup cost. |
