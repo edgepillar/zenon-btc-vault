@@ -356,11 +356,11 @@ jobs:
       actions: read
       contents: read
     env:
-      RELATION_RUN: '46270093565'
-      RELATION_ARTIFACT: '15316035599'
-      RELATION_SOURCE: e21a05b673a08f127dafaebc48bbc3b28e072ad9
-      RELATION_BYTES: '1070'
-      RELATION_ARCHIVE_SHA: 892314b249df7ee70081f286835bd335a5aca164c33461ee37b3b7be5b58afd1
+      RELATION_RUN: '46279518027'
+      RELATION_ARTIFACT: '15319949445'
+      RELATION_SOURCE: 8c6154d2c05262c860e090f29881140e9ff3a66d
+      RELATION_BYTES: '1091'
+      RELATION_ARCHIVE_SHA: 1848daced352fc983b1d32613ae639a11c0e3995de185f8bbeb1e6c39928a447
       GOMAXPROCS: '4'
       GOMEMLIMIT: 10GiB
     steps:
@@ -371,7 +371,7 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Select the retained Taproot release proof
+      - name: Select the retained proof from accepted Settlement
         shell: bash
         timeout-minutes: 3
         env:
@@ -388,11 +388,12 @@ jobs:
             .path == ".github/workflows/zeno-checks.yml" and .conclusion == "success"
           ' >/dev/null
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
-            any(.jobs[]; .id == 141368838712 and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
-              any(.steps[]; .name == "Verify the registered proof and confirm the exact Taproot payout" and .conclusion == "success"))
+            any(.jobs[]; .id == 141398280195 and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
+              any(.steps[]; .name == "Reverify execution, Settlement and the recorded Bitcoin target" and .conclusion == "success") and
+              any(.steps[]; .name == "Prove and verify the selected accepted checkpoint" and .conclusion == "success"))
           ' >/dev/null
           timeout 20s gh api "$artifact" | jq -e '
-            .id == (env.RELATION_ARTIFACT | tonumber) and .name == "release-proof-taproot" and
+            .id == (env.RELATION_ARTIFACT | tonumber) and .name == "accepted-release-proof" and
             .expired == false and .size_in_bytes == (env.RELATION_BYTES | tonumber) and
             .digest == ("sha256:" + env.RELATION_ARCHIVE_SHA) and
             .workflow_run.id == (env.RELATION_RUN | tonumber) and
@@ -406,7 +407,7 @@ jobs:
           from vault_evidence.proofs import write_private
 
           size, digest, destination = sys.argv[1:]
-          member, limit = "release-proof.json", 4096
+          member, limit = "accepted-release-proof.json", 4096
           with checked_archive(sys.stdin.buffer, int(size), digest, {member: limit}) as archive:
               write_private(Path(destination) / member, read_member(archive, member, limit))
           ' "$RELATION_BYTES" "$RELATION_ARCHIVE_SHA" "$work"
@@ -417,7 +418,7 @@ jobs:
         run: |
           umask 077
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
-          export RELEASE_RELATION_BUNDLE="$RELATION_WORK/release-proof.json"
+          export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
             -run '^TestRetainedReleaseProof(Relation|Circuit)$' ./cmd/release-proof
 

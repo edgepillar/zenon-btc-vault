@@ -44,9 +44,9 @@ func retainedReleaseCertificate(t *testing.T) releaseCertificate {
 		t.Skip("The source-qualified hosted job supplies the retained proof")
 	}
 	const (
-		bundleSHA = "c624767faba8e19e09293c9dddb74834011f2a683e6a04a704986ef82585bed6"
-		keySHA    = "8ee85310cf749df05f2f111af673478bd83b55a091cc04be6e01a6ba93d8b4f0"
-		instance  = "52b380641233b25267193e582b7d78147a5a4707b49f78379203ee02a06863df"
+		bundleSHA = "88ba7e016d83cdab05c7bcab3ab2c64fee8e2479375f83b1ffb7313242f0abde"
+		keySHA    = "78a73b6869736e5852297ed486709a38896c33b3f895155ea186fa7c87736520"
+		instance  = "0782e24fd97234d7f9fe498104e69d1f2211ed076b04c9cb96dcff8d6351ab7f"
 	)
 	raw, err := readPinned(path, bundleSHA, 4096)
 	if err != nil {
