@@ -3,12 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
@@ -214,8 +216,19 @@ func (r *linkedRelease) measureBooleanSystem(t *testing.T) {
 	domain, constraintPoints := bqs.RankOneDomainSize(rows, witnessBits)
 	points := constraintPoints + witnessBits + 2
 	_, _, fieldLimit := booleanRowDomain(witnessBits, rows)
-	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t shifted_fft_fits=%t",
-		len(layouts), rows, witnessBits, constraintPoints, points, domain, fieldLimit, uint64(domain) <= fieldLimit, 2*uint64(domain) <= fieldLimit)
+	fftFits := uint64(domain) <= fieldLimit
+	if fftFits {
+		// Check the actual domain and its multiplicative coset without
+		// allocating the full coefficient vectors.
+		geometry := fft.NewDomain(uint64(domain), fft.WithoutPrecompute())
+		var shiftedRoot fr.Element
+		shiftedRoot.Exp(geometry.FrMultiplicativeGen, big.NewInt(int64(domain)))
+		if shiftedRoot.IsOne() {
+			t.Fatal("the shifted domain intersects the interpolation subgroup")
+		}
+	}
+	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t coset_disjoint=%t",
+		len(layouts), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
 }
 
 func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {

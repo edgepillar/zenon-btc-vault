@@ -114,39 +114,41 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 	qap.Rho.Exp(fullDomain.Generator, new(big.Int).SetUint64(exponent))
 	fullDomain.FFTInverse(qap.A, fft.DIT)
 	fullDomain.FFTInverse(qap.B, fft.DIT)
-	if err := qap.divideProduct(fullDomain.CardinalityInv); err != nil {
+	if err := qap.divideProduct(fullDomain); err != nil {
 		return nil, err
 	}
 	return qap, nil
 }
 
-func (q *RankOneQAP) divideProduct(sizeInverse fr.Element) error {
+func (q *RankOneQAP) divideProduct(domain *fft.Domain) error {
 	size := len(q.A)
-	shift, err := fft.Generator(uint64(2 * size))
-	if err != nil {
-		return err
+	var inverseDifference fr.Element
+	one := fr.One()
+	inverseDifference.Exp(domain.FrMultiplicativeGen, big.NewInt(int64(size))).Sub(&inverseDifference, &one)
+	if inverseDifference.IsZero() {
+		return errors.New("QAP coset shift lies in the interpolation subgroup")
 	}
-	domain := fft.NewDomain(uint64(size), fft.WithShift(shift), fft.WithoutPrecompute())
+	inverseDifference.Inverse(&inverseDifference)
 	product := append(fr.Vector(nil), q.A...)
-	right := append(fr.Vector(nil), q.B...)
+	right := make(fr.Vector, size+1)
+	copy(right, q.B)
 	domain.FFT(product, fft.DIF, fft.OnCoset())
-	domain.FFT(right, fft.DIF, fft.OnCoset())
+	domain.FFT(right[:size], fft.DIF, fft.OnCoset())
 	for i := range product {
 		product[i].Mul(&product[i], &right[i])
 	}
 	domain.FFTInverse(product, fft.DIT, fft.OnCoset())
 
-	// On the shifted subgroup X^D=-1. The transform above gave AB modulo
-	// X^D+1. On the original subgroup, AB agrees with Z0*R+L_rho by the
-	// row evaluations and the allowed remainder. The difference of these
-	// two degree-<D reductions is -2*h_key.
-	var rhoInverse, inverseNegativeTwo fr.Element
+	// On the shifted subgroup X^D=g^D, with g the coset generator.
+	// On the original subgroup AB agrees with Z0*R+L_rho. The difference
+	// of the degree-<D reductions is (g^D-1)*h_key.
+	var rhoInverse fr.Element
 	rhoInverse.Inverse(&q.Rho)
-	inverseNegativeTwo.SetInt64(-2).Inverse(&inverseNegativeTwo)
+	sizeInverse := domain.CardinalityInv
 	basis := sizeInverse
 	for i := range size {
 		product[i].Sub(&product[i], &q.Remainder[i%len(q.Remainder)]).
-			Sub(&product[i], &basis).Mul(&product[i], &inverseNegativeTwo)
+			Sub(&product[i], &basis).Mul(&product[i], &inverseDifference)
 		basis.Mul(&basis, &rhoInverse)
 	}
 	if !product[size-1].IsZero() {
@@ -155,7 +157,8 @@ func (q *RankOneQAP) divideProduct(sizeInverse fr.Element) error {
 	q.KeyQuotient = product
 	// With Z=(X^D-1)/(X-rho), the other quotient is
 	// (X-rho)*h_key + rho/D, because L_rho=(rho/D)*Z.
-	q.OtherQuotient = make(fr.Vector, size+1)
+	clear(right)
+	q.OtherQuotient = right
 	for i, coefficient := range q.KeyQuotient {
 		var scaled fr.Element
 		scaled.Mul(&coefficient, &q.Rho)
