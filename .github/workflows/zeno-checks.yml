@@ -351,7 +351,7 @@ jobs:
   release-relation:
     if: inputs.sprint_b == 'release-relation'
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 16
     permissions:
       actions: read
       contents: read
@@ -361,6 +361,8 @@ jobs:
       RELATION_SOURCE: e21a05b673a08f127dafaebc48bbc3b28e072ad9
       RELATION_BYTES: '1070'
       RELATION_ARCHIVE_SHA: 892314b249df7ee70081f286835bd335a5aca164c33461ee37b3b7be5b58afd1
+      GOMAXPROCS: '4'
+      GOMEMLIMIT: 10GiB
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -411,13 +413,13 @@ jobs:
       - name: Check the Groth16 equation and commitment relation
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: 8
+        timeout-minutes: 11
         run: |
           umask 077
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/release-proof.json"
-          timeout --kill-after=5s 7m go test -mod=readonly -count=1 -v \
-            -run '^TestRetainedReleaseProofRelation$' ./cmd/release-proof
+          timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
+            -run '^TestRetainedReleaseProof(Relation|Circuit)$' ./cmd/release-proof
 
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')

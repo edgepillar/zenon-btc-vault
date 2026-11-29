@@ -37,7 +37,8 @@ func checkReleasePairing(t *testing.T, cert *releaseCertificate, scalars [3]fr.E
 	}
 }
 
-func TestRetainedReleaseProofRelation(t *testing.T) {
+func retainedReleaseCertificate(t *testing.T) releaseCertificate {
+	t.Helper()
 	path := os.Getenv("RELEASE_RELATION_BUNDLE")
 	if path == "" {
 		t.Skip("The source-qualified hosted job supplies the retained proof")
@@ -67,6 +68,11 @@ func TestRetainedReleaseProofRelation(t *testing.T) {
 		len(cert.key.PublicAndCommitmentCommitted[0]) != 0 {
 		t.Fatal("Expected two instance scalars and one commitment without public transcript inputs")
 	}
+	return cert
+}
+
+func TestRetainedReleaseProofRelation(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
 	commitment := cert.proof.Commitments[0]
 	pedersen := cert.key.CommitmentKeys[0]
 	if err := pedersen.Verify(commitment, cert.proof.CommitmentPok); err != nil {
