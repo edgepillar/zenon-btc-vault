@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 )
 
@@ -89,6 +90,28 @@ func readTarget(text string, want int) ([]byte, error) {
 		return nil, errors.New("invalid payout script in the regtest target")
 	}
 	return raw, nil
+}
+
+func printTaprootInstance(directory, targetHex, signedSHA256 string) error {
+	target, err := readTarget(targetHex, taprootTargetSize)
+	if err != nil {
+		return err
+	}
+	signed, err := decodeDigest(signedSHA256)
+	if err != nil {
+		return err
+	}
+	c, err := loadReleaseCase(directory)
+	if err != nil {
+		return err
+	}
+	roster, err := testAuthorityRoster()
+	if err != nil {
+		return err
+	}
+	c.target, c.signed = target, signed
+	fmt.Printf("%x\n", releaseInstance(c, roster.digest))
+	return nil
 }
 
 func loadReleaseCase(directory string) (releaseCase, error) {

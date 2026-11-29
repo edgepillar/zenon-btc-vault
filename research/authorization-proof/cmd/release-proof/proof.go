@@ -114,7 +114,7 @@ func controls(cs constraint.ConstraintSystem, c releaseCase, assignment *release
 	return nil
 }
 
-func createReleaseProof(c releaseCase) (releaseBundle, error) {
+func createReleaseProof(c releaseCase, keyOutput string) (releaseBundle, error) {
 	var bundle releaseBundle
 	roster, err := testAuthorityRoster()
 	if err != nil {
@@ -143,6 +143,16 @@ func createReleaseProof(c releaseCase) (releaseBundle, error) {
 	if err != nil {
 		return bundle, err
 	}
+	var keyBytes bytes.Buffer
+	if _, err := vk.WriteTo(&keyBytes); err != nil {
+		return bundle, err
+	}
+	if keyOutput != "" {
+		if err := writeProofArtifact(keyOutput, keyBytes.Bytes()); err != nil {
+			return bundle, err
+		}
+		fmt.Printf("RELEASE_PROOF_KEY_SELECTED key_sha256=%s\n", shaHex(keyBytes.Bytes()))
+	}
 	proof, err := proveAndVerify(ecc.BN254, ecc.UNKNOWN, "release-bn254", cs, pk, vk, a)
 	if err != nil {
 		return bundle, err
@@ -153,10 +163,7 @@ func createReleaseProof(c releaseCase) (releaseBundle, error) {
 		return bundle, errors.New("the release proof verified for a different signed transaction digest")
 	}
 	fmt.Println("RELEASE_PROOF_REFUSED changed_signed_transaction_digest")
-	var keyBytes, proofBytes bytes.Buffer
-	if _, err := vk.WriteTo(&keyBytes); err != nil {
-		return bundle, err
-	}
+	var proofBytes bytes.Buffer
 	if _, err := proof.WriteTo(&proofBytes); err != nil {
 		return bundle, err
 	}
@@ -170,7 +177,7 @@ func createReleaseProof(c releaseCase) (releaseBundle, error) {
 	return bundle, verifyReleaseBundle(bundle, bundle.Instance, shaHex(bundle.VerifyingKey))
 }
 
-func writeReleaseProof(directory, output, registration string) error {
+func writeReleaseProof(directory, output, registration, keyOutput string) error {
 	c, err := loadReleaseCase(directory)
 	if err != nil {
 		return err
@@ -185,7 +192,7 @@ func writeReleaseProof(directory, output, registration string) error {
 	}
 	fmt.Printf("RELEASE_PROOF_FIXTURE profile=%s checkpoint_height=%d path_count=%d target_bytes=%d proof_a_reused_as_witness=false\n",
 		profile, c.checkpoint.height, len(c.paths), len(c.target))
-	bundle, err := createReleaseProof(c)
+	bundle, err := createReleaseProof(c, keyOutput)
 	if err != nil {
 		return err
 	}
@@ -193,16 +200,23 @@ func writeReleaseProof(directory, output, registration string) error {
 	if err != nil {
 		return err
 	}
-	file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return errors.New("could not create the release proof output")
-	}
-	_, writeErr := file.Write(raw)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return errors.New("could not complete the release proof output")
+	if err := writeProofArtifact(output, raw); err != nil {
+		return err
 	}
 	fmt.Printf("RELEASE_PROOF_WRITTEN instance=%s bundle_sha256=%s key_sha256=%s\n",
 		bundle.Instance, shaHex(raw), shaHex(bundle.VerifyingKey))
+	return nil
+}
+
+func writeProofArtifact(path string, raw []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return errors.New("could not create a release proof artifact")
+	}
+	_, writeErr := file.Write(raw)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return errors.New("could not complete a release proof artifact")
+	}
 	return nil
 }
 

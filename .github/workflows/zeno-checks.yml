@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -82,15 +82,16 @@ jobs:
             "$work/release-proof" benchmark segments "$fixture"
 
   release-prototype:
-    if: inputs.sprint_b == 'release-prototype'
+    if: inputs.sprint_b == 'release-prototype' || inputs.sprint_b == 'release-regtest'
     runs-on: ubuntu-24.04
     timeout-minutes: 135
     strategy:
       fail-fast: false
       matrix:
-        profile: [archived, taproot]
+        profile: ${{ fromJSON(inputs.sprint_b == 'release-regtest' && '["taproot"]' || '["archived","taproot"]') }}
     env:
       RELEASE_PROFILE: ${{ matrix.profile }}
+      RELEASE_REGTEST: ${{ inputs.sprint_b == 'release-regtest' }}
       GOMAXPROCS: '4'
       GOMEMLIMIT: 10GiB
     steps:
@@ -120,6 +121,21 @@ jobs:
             timeout --kill-after=10s 3m python3 -B -m vault_evidence.regtest_release \
               prepare "$work/registration" "$work/bitcoind" --taproot
           fi
+      - name: Register the proof instance and check refusal before proving
+        if: inputs.sprint_b == 'release-regtest'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          work="$RELEASE_WORK"
+          fixture="$GITHUB_WORKSPACE/research/zeno-release-audit/fixture"
+          module=(python3 -B -m vault_evidence.release_proof_regtest)
+          args=("$work" "$work/bitcoind" "$work/release-proof" "$fixture")
+          "${module[@]}" register "${args[@]}"
+          status=0
+          refusal="$(timeout 30s "${module[@]}" confirm "${args[@]}" 2>&1)" || status=$?
+          test "$status" -eq 1
+          test "$refusal" = 'Taproot proof release refused: The registered Taproot release requires a proof bundle'
+          printf 'TAPROOT_PROOF_RELEASE_REFUSED missing_proof\n'
       - name: Prove and verify the release statement
         shell: bash
         run: |
@@ -131,6 +147,9 @@ jobs:
           if [[ "$RELEASE_PROFILE" == taproot ]]; then
             args+=("$work/registration")
           fi
+          if [[ "$RELEASE_REGTEST" == true ]]; then
+            args+=("$work/release-key.bin")
+          fi
           format='RELEASE_PROOF_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 120m /usr/bin/time -f "$format" "${args[@]}" | tee "$work/prove.log"
           mapfile -t receipts < <(sed -n '/^RELEASE_PROOF_WRITTEN /p' "$work/prove.log")
@@ -141,10 +160,27 @@ jobs:
           key_sha="${BASH_REMATCH[3]}"
           timeout 30s "$work/release-proof" verify "$bundle" "$bundle_sha" "$key_sha" "$instance"
           printf '%s\n' "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the registered proof and confirm the exact Taproot payout
+        if: inputs.sprint_b == 'release-regtest'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          work="$RELEASE_WORK"
+          fixture="$GITHUB_WORKSPACE/research/zeno-release-audit/fixture"
+          python3 -B -m vault_evidence.release_proof_regtest confirm \
+            "$work" "$work/bitcoind" "$work/release-proof" "$fixture"
+          sha256sum "$work/taproot-proof-release.json" | awk '{print "TAPROOT_PROOF_RELEASE_RECEIPT_SHA256 " $1}'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-proof-${{ matrix.profile }}
           path: ${{ env.RELEASE_WORK }}/release-proof.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-regtest'
+        with:
+          name: taproot-proof-release-receipt
+          path: ${{ env.RELEASE_WORK }}/taproot-proof-release.json
           if-no-files-found: error
           retention-days: 90
 
