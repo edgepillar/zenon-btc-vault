@@ -1,0 +1,82 @@
+package praxis
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"math/big"
+
+	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+)
+
+// Decrypt checks the statement witness, combines the two pairing sectors,
+// and releases the payload after authentication. The search has explicit
+// memory and iteration bounds.
+func Decrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem, binding [32]byte,
+	packed []byte, payloadBytes int, src io.Reader, budget int64, search SearchBudget) ([]byte, error) {
+	if search.BabySteps <= 0 || search.GiantSteps <= 0 {
+		return nil, ErrSearchBudget
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r, err := OpenCiphertext(p, statement, binding, payloadBytes, src, budget)
+	if err != nil {
+		return nil, err
+	}
+	r.src = bufio.NewReaderSize(r.src, 128<<10)
+	if err := statement.CheckRows(packed); err != nil {
+		return nil, err
+	}
+	matrix, err := NewFormMatrix(r.seed, p.RingDegree, p.MatrixRows)
+	if err != nil {
+		return nil, err
+	}
+	form, err := matrix.WitnessForm(packed, r.layout.bits)
+	if err != nil {
+		return nil, err
+	}
+	weights, err := BuildWeights(form, p.ExtensionConstant, p.LeftLegs)
+	if err != nil {
+		return nil, err
+	}
+	if weights.U[0].IsZero() {
+		return nil, errors.New("Praxis witness has zero key weight")
+	}
+	// Zero is outside every multiplicative FFT subgroup. The comparison
+	// point checks interpolation and is independent of the secret tau.
+	qap, err := statement.BuildUnpaddedKeyQuotient(packed, fr.Element{})
+	if err != nil {
+		return nil, err
+	}
+	combined, err := r.combine(ctx, packed, qap, weights)
+	if err != nil {
+		return nil, err
+	}
+	center, bound := searchCenter(packed, r.layout.bits, p.SearchRange)
+	var term, target bw6.GT
+	weight := weights.U[0].BigInt(new(big.Int))
+	term.Exp(r.alphaKey, new(big.Int).Neg(weight))
+	target.Mul(&combined.lambda[1], &term)
+	term.Exp(combined.psi[1], new(big.Int).Neg(center))
+	target.Mul(&target, &term)
+	delta, err := searchSigned(ctx, combined.psi[1], target, bound, search)
+	if err != nil {
+		return nil, err
+	}
+	var key bw6.GT
+	term.Exp(combined.psi[0], delta.Add(delta, center).Neg(delta))
+	key.Mul(&combined.lambda[0], &term)
+	var inverseWeight fr.Element
+	inverseWeight.Inverse(&weights.U[0])
+	key.Exp(key, inverseWeight.BigInt(new(big.Int)))
+	aead, err := payloadCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	nonce := r.header[headerBytes-nonceBytes-4 : headerBytes-4]
+	return aead.Open(nil, nonce, r.payload, r.header[:])
+}

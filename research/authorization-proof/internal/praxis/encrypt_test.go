@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"math/big"
 	"testing"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
@@ -97,5 +98,46 @@ func TestPraxisCiphertextLayout(t *testing.T) {
 	}
 	if input.Len() != 0 {
 		t.Fatal("unexpected bytes after the complete ciphertext")
+	}
+	packed, err := statement.Pack(fr.Vector{fr.One()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := SearchBudget{BabySteps: 32, GiantSteps: 256}
+	recovered, err := Decrypt(t.Context(), p, statement, binding, packed, len(message),
+		bytes.NewReader(encoded.Bytes()), size, search)
+	if err != nil || !bytes.Equal(recovered, message) {
+		t.Fatalf("valid witness did not authenticate the original payload: %v", err)
+	}
+	invalid := make([]byte, len(packed))
+	if _, err := Decrypt(t.Context(), p, statement, binding, invalid, len(message),
+		bytes.NewReader(encoded.Bytes()), size, search); err == nil {
+		t.Fatal("an invalid witness opened the ciphertext")
+	}
+	encoded.Bytes()[headerBytes] ^= 1
+	if _, err := Decrypt(t.Context(), p, statement, binding, packed, len(message),
+		bytes.NewReader(encoded.Bytes()), size, search); err == nil {
+		t.Fatal("an altered authenticated payload opened")
+	}
+}
+
+func TestSignedSearch(t *testing.T) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, offset := range []int64{-90, -64, -1, 0, 1, 77, 90} {
+		var target bw6.GT
+		target.Exp(base, big.NewInt(offset))
+		found, err := searchSigned(t.Context(), base, target, big.NewInt(90), SearchBudget{BabySteps: 11, GiantSteps: 10})
+		if err != nil || found.Cmp(big.NewInt(offset)) != 0 {
+			t.Fatalf("offset %d, recovered %v: %v", offset, found, err)
+		}
+	}
+	var target bw6.GT
+	target.Exp(base, big.NewInt(-91))
+	if _, err := searchSigned(t.Context(), base, target, big.NewInt(90), SearchBudget{BabySteps: 11, GiantSteps: 10}); !errors.Is(err, ErrSearchBudget) {
+		t.Fatalf("out-of-range logarithm should be refused: %v", err)
 	}
 }

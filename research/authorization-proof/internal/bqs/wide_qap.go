@@ -62,17 +62,29 @@ func (q WideKeyQAP) VisitOtherQuotient(visit func(int, fr.Element) error) error 
 	if len(q.Coefficients) == 0 || visit == nil {
 		return errors.New("the wider other-copy quotient requires a key quotient and visitor")
 	}
-	previous := q.inverseVanishingAtRho
-	for i, coefficient := range q.Coefficients {
-		var v fr.Element
-		v.Mul(&q.rho, &coefficient)
-		v.Sub(&previous, &v)
-		if err := visit(i, v); err != nil {
+	for i := 0; i <= len(q.Coefficients); i++ {
+		if err := visit(i, q.OtherQuotientCoefficient(i)); err != nil {
 			return err
 		}
-		previous = coefficient
 	}
-	return visit(len(q.Coefficients), previous)
+	return nil
+}
+
+// OtherQuotientCoefficient returns one coefficient in the non-key copy,
+// with zero padding beyond its degree bound.
+func (q WideKeyQAP) OtherQuotientCoefficient(i int) (value fr.Element) {
+	if i < 0 || i > len(q.Coefficients) {
+		return value
+	}
+	value = q.inverseVanishingAtRho
+	if i > 0 {
+		value = q.Coefficients[i-1]
+	}
+	if i < len(q.Coefficients) {
+		var product fr.Element
+		value.Sub(&value, product.Mul(&q.rho, &q.Coefficients[i]))
+	}
+	return value
 }
 
 // BuildUnpaddedKeyQuotient constructs the Praxis key quotient for the

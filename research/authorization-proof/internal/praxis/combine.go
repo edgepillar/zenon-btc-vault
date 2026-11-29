@@ -1,0 +1,280 @@
+package praxis
+
+import (
+	"context"
+	"errors"
+	"io"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+)
+
+type combinedCiphertext struct {
+	lambda, psi [2]bw6.GT
+}
+
+type pairings struct {
+	g1 []bw6.G1Affine
+	g2 []bw6.G2Affine
+}
+
+func (p *pairings) add(a bw6.G1Affine, b bw6.G2Affine) {
+	if !a.IsInfinity() && !b.IsInfinity() {
+		p.g1 = append(p.g1, a)
+		p.g2 = append(p.g2, b)
+	}
+}
+
+func (p *pairings) sub(a bw6.G1Affine, b bw6.G2Affine) {
+	p.add(*a.Neg(&a), b)
+}
+
+func (p *pairings) evaluate() (bw6.GT, error) {
+	if len(p.g1) == 0 {
+		var identity bw6.GT
+		return *identity.SetOne(), nil
+	}
+	return bw6.Pair(p.g1, p.g2)
+}
+
+type witnessSums struct {
+	left   [2][]bw6.G1Affine
+	right  [2][][2]bw6.G2Affine
+	cancel bw6.G1Affine
+}
+
+func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (witnessSums, error) {
+	l := r.layout
+	left := make([]bw6.G1Jac, l.g1PerCoordinate)
+	right := make([]bw6.G2Jac, l.g2PerCoordinate)
+	recordBytes := int64(l.g1PerCoordinate*bw6.SizeOfG1AffineCompressed + l.g2PerCoordinate*bw6.SizeOfG2AffineCompressed)
+	for i := 0; i <= l.bits; i++ {
+		if err := ctx.Err(); err != nil {
+			return witnessSums{}, err
+		}
+		if i > 0 && packed[(i-1)/8]&(1<<((i-1)%8)) == 0 {
+			if _, err := io.CopyN(io.Discard, r.src, recordBytes); err != nil {
+				return witnessSums{}, err
+			}
+			r.coordinates++
+			continue
+		}
+		g1, g2, err := r.ReadCoordinate()
+		if err != nil {
+			return witnessSums{}, err
+		}
+		for j := range g1 {
+			left[j].AddMixed(&g1[j])
+		}
+		for j := range g2 {
+			right[j].AddMixed(&g2[j])
+		}
+	}
+	var sums witnessSums
+	sums.cancel.FromJacobian(&left[len(left)-1])
+	for i := range 2 {
+		sums.left[i] = make([]bw6.G1Affine, l.LeftLegs)
+		for j := range sums.left[i] {
+			sums.left[i][j].FromJacobian(&left[2*j+i])
+		}
+		sums.right[i] = make([][2]bw6.G2Affine, l.legs)
+		for leg := range sums.right[i] {
+			for j := range 2 {
+				sums.right[i][leg][j].FromJacobian(&right[4*leg+2*j+i])
+			}
+		}
+	}
+	return sums, nil
+}
+
+type polynomialSum struct {
+	point       bw6.G1Jac
+	coefficient func(int) fr.Element
+}
+
+// sumPowers reads one window of consecutive bases at a time and adds
+// their contributions to every requested polynomial chunk.
+func (r *CiphertextReader) sumPowers(ctx context.Context, width, omitStride int, sums []polynomialSum) error {
+	const window = 4096
+	points, exponents := make([]bw6.G1Affine, 0, window), make([]int, 0, window)
+	scalars := make(fr.Vector, window)
+	for k := 0; k < width; {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		points, exponents = points[:0], exponents[:0]
+		for ; k < width && len(points) < window; k++ {
+			if omitStride > 0 && k%omitStride == 0 {
+				continue
+			}
+			var point bw6.G1Affine
+			if err := readG1(r.src, &point); err != nil {
+				return err
+			}
+			points, exponents = append(points, point), append(exponents, k)
+		}
+		if len(points) == 0 {
+			continue
+		}
+		for i := range sums {
+			for j, k := range exponents {
+				scalars[j] = sums[i].coefficient(k)
+			}
+			var contribution bw6.G1Affine
+			if _, err := contribution.MultiExp(points, scalars[:len(points)], ecc.MultiExpConfig{}); err != nil {
+				return err
+			}
+			sums[i].point.AddMixed(&contribution)
+		}
+	}
+	return nil
+}
+
+func (r *CiphertextReader) sumPairedBases(ctx context.Context, scalars fr.Vector) ([2]bw6.G2Affine, error) {
+	const window = 4096
+	points := [2][]bw6.G2Affine{
+		make([]bw6.G2Affine, min(window, len(scalars))),
+		make([]bw6.G2Affine, min(window, len(scalars))),
+	}
+	var sums [2]bw6.G2Jac
+	for start := 0; start < len(scalars); start += window {
+		if err := ctx.Err(); err != nil {
+			return [2]bw6.G2Affine{}, err
+		}
+		count := min(window, len(scalars)-start)
+		for j := range count {
+			for i := range 2 {
+				if err := readG2(r.src, &points[i][j]); err != nil {
+					return [2]bw6.G2Affine{}, err
+				}
+			}
+		}
+		for i := range 2 {
+			var contribution bw6.G2Affine
+			if _, err := contribution.MultiExp(points[i][:count], scalars[start:start+count], ecc.MultiExpConfig{}); err != nil {
+				return [2]bw6.G2Affine{}, err
+			}
+			sums[i].AddMixed(&contribution)
+		}
+	}
+	var result [2]bw6.G2Affine
+	for i := range result {
+		result[i].FromJacobian(&sums[i])
+	}
+	return result, nil
+}
+
+func (r *CiphertextReader) combine(ctx context.Context, packed []byte, qap bqs.WideKeyQAP, weights Weights) (combinedCiphertext, error) {
+	l := r.layout
+	sums, err := r.sumCoordinates(ctx, packed)
+	if err != nil {
+		return combinedCiphertext{}, err
+	}
+	quotients := make([]polynomialSum, 2*l.QuotientChunks)
+	for j := range l.QuotientChunks {
+		offset := j * l.quotientWidth
+		quotients[2*j].coefficient = func(k int) fr.Element {
+			if at := offset + k; at < len(qap.Coefficients) {
+				return qap.Coefficients[at]
+			}
+			return fr.Element{}
+		}
+		quotients[2*j+1].coefficient = func(k int) fr.Element { return qap.OtherQuotientCoefficient(offset + k) }
+	}
+	if err := r.sumPowers(ctx, l.quotientWidth, 0, quotients); err != nil {
+		return combinedCiphertext{}, err
+	}
+	remainders := make([]polynomialSum, l.RemainderChunks)
+	for j := range remainders {
+		offset := j * l.remainderWidth
+		remainders[j].coefficient = func(k int) fr.Element { return qap.Remainder[offset+k] }
+	}
+	if err := r.sumPowers(ctx, l.remainderWidth, l.coset, remainders); err != nil {
+		return combinedCiphertext{}, err
+	}
+	var lambda, psi [2]pairings
+	cells := make(fr.Vector, l.cells)
+	for leg := range l.legs {
+		exponent := l.legExponent(leg)
+		weight := weights.U
+		if leg/l.RightLegs == 2 {
+			weight = weights.V
+		}
+		column := cells[leg*l.LeftLegs : (leg+1)*l.LeftLegs]
+		for i := range column {
+			column[i] = weight[exponent+2*i]
+		}
+		var f [2]bw6.G1Affine
+		for i := range f {
+			if _, err := f[i].MultiExp(sums.left[i], column, ecc.MultiExpConfig{}); err != nil {
+				return combinedCiphertext{}, err
+			}
+		}
+		for i := range 2 {
+			lambda[i].add(f[0], sums.right[i][leg][0])
+			lambda[i].add(f[1], sums.right[i][leg][1])
+			var searchBase bw6.G2Affine
+			if err := readG2(r.src, &searchBase); err != nil {
+				return combinedCiphertext{}, err
+			}
+			psi[i].add(f[0], searchBase)
+		}
+	}
+	for j := range l.QuotientChunks {
+		basesByCopy := [2]fr.Vector{cells[:1], cells[1:]}
+		for copyIndex, scalars := range basesByCopy {
+			base, err := r.sumPairedBases(ctx, scalars)
+			if err != nil {
+				return combinedCiphertext{}, err
+			}
+			var power bw6.G1Affine
+			power.FromJacobian(&quotients[2*j+copyIndex].point)
+			for sector := range base {
+				lambda[sector].sub(power, base[sector])
+			}
+		}
+	}
+	for j := range remainders {
+		base, err := r.sumPairedBases(ctx, cells)
+		if err != nil {
+			return combinedCiphertext{}, err
+		}
+		var power bw6.G1Affine
+		power.FromJacobian(&remainders[j].point)
+		for sector := range base {
+			lambda[sector].sub(power, base[sector])
+		}
+	}
+	var cancel [2]bw6.G2Jac
+	for _, coefficients := range []fr.Vector{weights.Ties[0], weights.Ties[1], weights.Ties[2], weights.CrossPlus[0],
+		weights.CrossPlus[1], weights.CrossPlus[2], weights.CrossMinus[0], weights.CrossMinus[1]} {
+		base, err := r.sumPairedBases(ctx, coefficients)
+		if err != nil {
+			return combinedCiphertext{}, err
+		}
+		for i := range base {
+			cancel[i].AddMixed(&base[i])
+		}
+	}
+	var extra [1]byte
+	if n, err := io.ReadFull(r.src, extra[:]); n != 0 || !errors.Is(err, io.EOF) {
+		return combinedCiphertext{}, errors.New("unexpected data after the Praxis ciphertext")
+	}
+	var result combinedCiphertext
+	for i := range 2 {
+		var base bw6.G2Affine
+		base.FromJacobian(&cancel[i])
+		lambda[i].sub(sums.cancel, base)
+		result.lambda[i], err = lambda[i].evaluate()
+		if err != nil {
+			return combinedCiphertext{}, err
+		}
+		result.psi[i], err = psi[i].evaluate()
+		if err != nil {
+			return combinedCiphertext{}, err
+		}
+	}
+	return result, nil
+}

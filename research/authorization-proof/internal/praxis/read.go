@@ -54,10 +54,13 @@ func OpenCiphertext(p Parameters, statement *bqs.WideLinkedSystem, binding [32]b
 		return nil, errors.New("Praxis ciphertext does not match the selected statement and layout")
 	}
 	copy(reader.seed[:], reader.header[offset+64:offset+96])
-	if err := reader.alphaKey.SetBytes(reader.header[offset+96 : offset+96+gtBytes]); err != nil {
+	encodedKey := reader.header[offset+96 : offset+96+gtBytes]
+	if err := reader.alphaKey.SetBytes(encodedKey); err != nil {
 		return nil, err
 	}
-	if reader.alphaKey.IsOne() || !reader.alphaKey.IsInSubGroup() {
+	canonicalKey := reader.alphaKey.Bytes()
+	if !bytes.Equal(canonicalKey[:], encodedKey) || reader.alphaKey.IsZero() ||
+		reader.alphaKey.IsOne() || !reader.alphaKey.IsInSubGroup() {
 		return nil, errors.New("invalid Praxis target-group key")
 	}
 	reader.payload = make([]byte, payloadBytes+payloadTag)
