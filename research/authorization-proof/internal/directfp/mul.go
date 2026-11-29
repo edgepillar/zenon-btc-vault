@@ -14,10 +14,11 @@ import (
 )
 
 const (
-	limbCount = 4
-	limbBits  = 64
-	columns   = 2*limbCount - 1
-	carryBits = limbBits + 4
+	limbCount       = 4
+	limbBits        = 64
+	columns         = 2*limbCount - 1
+	carryBits       = limbBits + 4
+	mulAuxiliaryLen = limbCount + columns - 1
 )
 
 // Limbs holds a base-field integer in little-endian radix 2^64.
@@ -60,13 +61,18 @@ func assertCanonical(api frontend.API, elements ...Limbs) {
 
 // assertMulCanonical uses limb bounds established by assertCanonical.
 func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
-	inputs := make([]frontend.Variable, 0, 2*limbCount)
-	inputs = append(inputs, a[:]...)
-	inputs = append(inputs, b[:]...)
-	witness, err := api.Compiler().NewHint(mulWitness, limbCount+columns-1, inputs...)
+	inputs := [2 * limbCount]frontend.Variable{}
+	copy(inputs[:limbCount], a[:])
+	copy(inputs[limbCount:], b[:])
+	witness, err := api.Compiler().NewHint(mulWitness, mulAuxiliaryLen, inputs[:]...)
 	if err != nil {
 		return err
 	}
+	checkMulColumns(api, a, b, output, witness)
+	return nil
+}
+
+func checkMulColumns(api frontend.API, a, b, output Limbs, witness []frontend.Variable) {
 	quotient := Limbs(witness[:limbCount])
 	rangeLimbs(api, quotient)
 
@@ -94,7 +100,6 @@ func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
 		api.AssertIsEqual(left, api.Mul(radix, next))
 		carry = next
 	}
-	return nil
 }
 
 func rangeLimbs(api frontend.API, element Limbs) []frontend.Variable {
@@ -123,7 +128,7 @@ func fromWords(in []*big.Int) *big.Int {
 }
 
 func mulWitness(_ *big.Int, in, out []*big.Int) error {
-	if len(in) != 2*limbCount || len(out) != limbCount+columns-1 {
+	if len(in) != 2*limbCount || (len(out) != mulAuxiliaryLen && len(out) != mulAuxiliaryLen+limbCount) {
 		return errors.New("unexpected base-field multiplication hint shape")
 	}
 	a, b := in[:limbCount], in[limbCount:]
@@ -132,6 +137,12 @@ func mulWitness(_ *big.Int, in, out []*big.Int) error {
 	var quotient, remainder big.Int
 	quotient.QuoRem(product, modulus, &remainder)
 	q, r, p := words(&quotient), words(&remainder), words(modulus)
+	if len(out) == mulAuxiliaryLen+limbCount {
+		for i := range r {
+			out[i].Set(r[i])
+		}
+		out = out[limbCount:]
+	}
 	for i := range q {
 		out[i].Set(q[i])
 	}

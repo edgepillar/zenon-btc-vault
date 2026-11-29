@@ -1,0 +1,95 @@
+package main
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark-crypto/ecc/bn254"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	bn254cs "github.com/consensys/gnark/constraint/bn254"
+	"github.com/consensys/gnark/frontend"
+
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
+)
+
+type directG2Membership struct{ Point directfp.G2Point }
+
+func (c *directG2Membership) Define(api frontend.API) error {
+	return directfp.AssertFiniteG2(api, c.Point)
+}
+
+func TestRetainedReleaseProofDirectG2(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
+	cs, err := compilePath(ecc.BN254, "release-finite-g2-membership", &directG2Membership{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, ok := cs.(*bn254cs.R1CS)
+	if !ok {
+		t.Fatal("expected a BN254 R1CS")
+	}
+	rows, err := bqs.NewRowMeasurement(source, []fr.Element{fr.One()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.RequireNoExternalCommitments(); err != nil {
+		t.Fatal(err)
+	}
+	solve := func(t *testing.T, p bn254.G2Affine) (any, error) {
+		t.Helper()
+		point := directfp.G2Point{X: directfp.ValueOfFp2(p.X), Y: directfp.ValueOfFp2(p.Y)}
+		w, err := frontend.NewWitness(&directG2Membership{point}, ecc.BN254.ScalarField())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cs.Solve(w)
+	}
+	proofPoint := cert.proof.Bs
+	assignment, err := solve(t, proofPoint)
+	if err != nil {
+		t.Fatalf("retained proof G2: %v", err)
+	}
+	packed, err := rows.Pack(assignment.(*bn254cs.R1CSSolution).W)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+
+	var seed bn254.E2
+	seed.A0.SetUint64(7)
+	seed.A1.SetUint64(11)
+	outside := bn254.MapToCurve2(&seed)
+	if outside.IsInfinity() || !outside.IsOnCurve() || outside.IsInSubGroup() {
+		t.Fatal("expected a finite point on the twist outside the prime-order subgroup")
+	}
+	_, err = solve(t, outside)
+	var rejected *bn254cs.UnsatisfiedConstraintError
+	// The last sixteen constraints compare the four limbs of each of the
+	// four coordinates in the subgroup identity. Require this control to
+	// reach that identity, after passing the twist and arithmetic checks.
+	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-16 {
+		t.Fatalf("expected the subgroup identity to reject the control: %v", err)
+	}
+	subgroupRow := rejected.CID
+
+	changed := proofPoint
+	var one fp.Element
+	one.SetOne()
+	changed.Y.A0.Add(&changed.Y.A0, &one)
+	if changed.IsOnCurve() {
+		t.Fatal("changed point remained on the twist")
+	}
+	if _, err := solve(t, changed); err == nil {
+		t.Fatal("direct G2 circuit accepted an off-curve point")
+	}
+	if _, err := solve(t, bn254.G2Affine{}); err == nil {
+		t.Fatal("direct G2 circuit accepted the infinity representation")
+	}
+	t.Logf("DIRECT_G2 constraints=%d witness_bits=%d external_commitments=0 real_proof_point=true wrong_subgroup_row=%d off_curve=rejected infinity=rejected",
+		cs.GetNbConstraints(), rows.WitnessBits(), subgroupRow)
+}

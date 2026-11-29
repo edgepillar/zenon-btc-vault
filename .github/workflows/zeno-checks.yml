@@ -420,7 +420,7 @@ jobs:
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
-            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectG1)$' ./cmd/release-proof
+            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectG1|DirectG2)$' ./cmd/release-proof
 
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
