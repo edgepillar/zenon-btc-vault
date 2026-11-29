@@ -617,22 +617,76 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	if os.Getenv("RELEASE_RELATION_WIDE_QAP") == "true" {
 		debug.FreeOSMemory()
 		started := time.Now()
-		quotient, err := system.BuildUnpaddedKeyQuotient(packed, *new(bw6fr.Element).SetUint64(5))
+		point := *new(bw6fr.Element).SetUint64(5)
+		qap, err := system.BuildUnpaddedKeyQuotient(packed, point)
 		if err != nil {
 			t.Fatal(err)
 		}
 		interpolationTime := time.Since(started)
 		domain, rowPoints := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
 		selected := rowPoints + system.WitnessBits() + 2
-		if len(quotient) != selected-1 {
+		if len(qap.Coefficients) != selected-1 {
 			t.Fatal("the wider quotient must cover the selected interpolation points")
 		}
 		hash := sha256.New()
-		for _, coefficient := range quotient {
+		for _, coefficient := range qap.Coefficients {
 			encoded := coefficient.Bytes()
 			hash.Write(encoded[:])
 		}
 		t.Logf("WIDE_RELEASE_QAP ambient=%d row_points=%d selected_points=%d coefficients=%d interpolate_ms=%d comparison_point=5 direct_evaluation=matched sha256=%x",
-			domain, rowPoints, selected, len(quotient), interpolationTime.Milliseconds(), hash.Sum(nil))
+			domain, rowPoints, selected, len(qap.Coefficients), interpolationTime.Milliseconds(), hash.Sum(nil))
+		qap.Coefficients = nil
+		debug.FreeOSMemory()
+		checkWideQAPFactors(t, system, alternate, packed, point, qap.Left, qap.Right)
 	}
+}
+
+func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, packed []byte,
+	point, expectedLeft, expectedRight bw6fr.Element) {
+	t.Helper()
+	hash := sha256.New()
+	var left, right, constantLeft, constantRight bw6fr.Element
+	coordinates := 0
+	started := time.Now()
+	err := system.EvaluateUnpaddedFactors(point, func(i int, a, b bw6fr.Element) error {
+		if i != coordinates || i > system.WitnessBits() {
+			return errors.New("unexpected wider QAP coordinate")
+		}
+		coordinates++
+		if i == 0 {
+			constantLeft, constantRight = a, b
+		}
+		if i == 0 || packed[(i-1)/8]&(1<<((i-1)%8)) != 0 {
+			left.Add(&left, &a)
+			right.Add(&right, &b)
+		}
+		aBytes, bBytes := a.Bytes(), b.Bytes()
+		hash.Write(aBytes[:])
+		hash.Write(bBytes[:])
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	if coordinates != system.WitnessBits()+1 || left != expectedLeft || right != expectedRight {
+		t.Fatal("summing the public factors differs from direct witness interpolation")
+	}
+	stop := errors.New("checked the constant coordinate")
+	err = changed.EvaluateUnpaddedFactors(point, func(i int, a, b bw6fr.Element) error {
+		if i != 0 || (a == constantLeft && b == constantRight) {
+			return errors.New("the QAP constant coordinate must bind the selected instance")
+		}
+		return stop
+	})
+	if !errors.Is(err, stop) {
+		t.Fatalf("changed-instance factor control: %v", err)
+	}
+	if err := system.EvaluateUnpaddedFactors(bw6fr.One(), func(int, bw6fr.Element, bw6fr.Element) error {
+		return stop
+	}); err == nil || errors.Is(err, stop) {
+		t.Fatal("factor evaluation must reject a point in the interpolation subgroup")
+	}
+	t.Logf("WIDE_RELEASE_FACTORS coordinates=%d comparison_point=5 both_factors=matched changed_instance=bound domain_point=rejected factor_ms=%d sha256=%x",
+		coordinates, elapsed.Milliseconds(), hash.Sum(nil))
 }

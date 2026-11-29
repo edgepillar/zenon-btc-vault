@@ -371,19 +371,10 @@ func (s *WideLinkedSystem) visitPackedStages(packed []byte, visit func(wideStage
 
 func (s *WideLinkedSystem) visitSatisfiedProducts(packed []byte, visit func(int, []evaluatedProduct[fr.Element], fr.Element) error) error {
 	var products []evaluatedProduct[fr.Element]
-	var buffer productRowBuffer[fr.Element]
 	index := 0
 	err := s.visitPackedStages(packed, func(stage wideStage, values fr.Vector) error {
 		linear := func(form constraint.LinearExpression) fr.Element { return stage.linear(form, values) }
-		return stage.walkRows(func(i int, raw *constraint.R1C) error {
-			if stage.products != nil && stage.products.omit[i] {
-				return nil
-			}
-			row, err := splitProductRow[fr.Element, *fr.Element](raw, stage.products, stage.Source.Coefficients,
-				func(form constraint.LinearExpression) bool { return fixedLinearForm(form, 1) }, linear, &buffer)
-			if err != nil {
-				return err
-			}
+		return stage.walkProductRows(func(row productRow[fr.Element]) error {
 			if len(row.extra)+2 > s.coset {
 				return errors.New("wider quadratic row exceeds the QAP coset size")
 			}
@@ -393,7 +384,7 @@ func (s *WideLinkedSystem) visitSatisfiedProducts(packed []byte, visit func(int,
 			if !valid {
 				return &RejectedRow{Index: index}
 			}
-			err = visit(index, products, out)
+			err := visit(index, products, out)
 			index++
 			return err
 		})
@@ -402,4 +393,22 @@ func (s *WideLinkedSystem) visitSatisfiedProducts(packed []byte, visit func(int,
 		return errors.New("the wider quadratic equations differ from their dimensions")
 	}
 	return err
+}
+
+// walkProductRows visits rows in the order used by the packed witness QAP.
+func (s wideStage) walkProductRows(visit func(productRow[fr.Element]) error) error {
+	var buffer productRowBuffer[fr.Element]
+	constant := fr.Vector{fr.One()}
+	return s.walkRows(func(i int, raw *constraint.R1C) error {
+		if s.products != nil && s.products.omit[i] {
+			return nil
+		}
+		row, err := splitProductRow[fr.Element, *fr.Element](raw, s.products, s.Source.Coefficients,
+			func(form constraint.LinearExpression) bool { return fixedLinearForm(form, 1) },
+			func(form constraint.LinearExpression) fr.Element { return s.linear(form, constant) }, &buffer)
+		if err != nil {
+			return err
+		}
+		return visit(row)
+	})
 }

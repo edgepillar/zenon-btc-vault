@@ -8,11 +8,11 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 )
 
-type stageFactors struct{ left, right fr.Vector }
+type stageFactors[E any] struct{ left, right []E }
 
-func (f *stageFactors) reset(size int) {
+func (f *stageFactors[E]) reset(size int) {
 	if cap(f.left) < size {
-		f.left, f.right = make(fr.Vector, size), make(fr.Vector, size)
+		f.left, f.right = make([]E, size), make([]E, size)
 		return
 	}
 	f.left, f.right = f.left[:size], f.right[:size]
@@ -53,7 +53,7 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, unpadded boo
 	if err != nil {
 		return err
 	}
-	var local stageFactors
+	var local stageFactors[fr.Element]
 	commonLeft, commonRight := make(fr.Vector, len(s.sharedOffsets)), make(fr.Vector, len(s.sharedOffsets))
 	digitLeft, digitRight := make(fr.Vector, s.SharedBits()), make(fr.Vector, s.SharedBits())
 	z0 := new(fr.Element).SetUint64(uint64(size / constraintPoints))
@@ -145,7 +145,7 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, unpadded boo
 	return nil
 }
 
-func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, outsideBits *fr.Element, factors stageFactors) error {
+func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, outsideBits *fr.Element, factors stageFactors[fr.Element]) error {
 	layout := s.layout
 	if s.products == nil {
 		return layout.rankOneRowFactors(weights, z0, outsideBits, factors.left, factors.right)
