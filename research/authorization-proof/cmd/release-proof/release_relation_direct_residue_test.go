@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -33,7 +34,7 @@ func (c *directResidueTerminal) Define(api frontend.API) error {
 // In the cyclic group Fp12*, the image of taking an r-th power is the
 // kernel of exponentiation by (p^12-1)/r. Check the former using a root
 // witness, exponentiation by p-r, and a Frobenius multiplication check.
-func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12) {
+func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12, link *linkedRelease) {
 	t.Helper()
 	r := fr.Modulus()
 	p := fp.Modulus()
@@ -56,6 +57,8 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12) {
 	var accumulator bn254.E12
 	accumulator.SetOne()
 	step := directResidueStep{Root: directfp.ValueOfFp12(root)}
+	rootWire := kind + ".residue.root"
+	beforePort := fixedReleasePort("Before")
 	for i := smallExponent.BitLen() - 1; i >= 0; i-- {
 		step.Before = directfp.ValueOfFp12(accumulator)
 		step.Multiply = smallExponent.Bit(i)
@@ -64,9 +67,12 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12) {
 			accumulator.Mul(&accumulator, &root)
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
-		if err := solveDirectRelation(t, cs, &step); err != nil {
+		nextWire := fmt.Sprintf("%s.residue.%d", kind, i)
+		if err := solveOrLinkReleaseStage(t, link, nextWire, cs, &step, beforePort, fixedReleasePort("Multiply"),
+			sharedReleasePort("Root", rootWire), sharedReleasePort("After", nextWire)); err != nil {
 			t.Fatalf("residue step %d: %v", i, err)
 		}
+		beforePort = sharedReleasePort("Before", nextWire)
 	}
 	var image, combined bn254.E12
 	image.Exp(root, p)
@@ -74,7 +80,9 @@ func checkRetainedPairingResidue(t *testing.T, kind string, miller bn254.E12) {
 		t.Fatal("the residue trace differs from the native p-power relation")
 	}
 	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: step.Root, Power: step.After}
-	if err := solveDirectRelation(t, terminal, &finish); err != nil {
+	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-terminal", terminal, &finish,
+		sharedReleasePort("Miller", kind+".miller.result"), sharedReleasePort("Root", rootWire),
+		sharedReleasePort("Power", beforePort.shared)); err != nil {
 		t.Fatal(err)
 	}
 

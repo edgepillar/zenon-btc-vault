@@ -420,7 +420,7 @@ jobs:
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
-            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|DirectMiller|DirectGroth16)$' ./cmd/release-proof
+            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked)$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation
         shell: bash

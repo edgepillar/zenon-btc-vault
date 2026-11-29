@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
 
@@ -43,7 +44,7 @@ func directG1Point(p bn254.G1Affine) directfp.G1Point {
 	return directfp.G1Point{X: baseFieldLimbs(p.X.BigInt(new(big.Int))), Y: baseFieldLimbs(p.Y.BigInt(new(big.Int)))}
 }
 
-func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, scalars [3]fr.Element, expected bn254.G1Affine) {
+func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, scalars [3]fr.Element, expected bn254.G1Affine, link *linkedRelease) {
 	t.Helper()
 	digest := compileDirectRelation(t, "release-g1-instance-digits", &directScalarDigits{Digits: make([]frontend.Variable, 128)})
 	challenge := compileDirectRelation(t, "release-g1-challenge-digits", &directScalarDigits{Digits: make([]frontend.Variable, fr.Bits)})
@@ -51,8 +52,12 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, scalars 
 	add := compileDirectRelation(t, "release-g1-input-addition", &directG1Sum{})
 
 	var terms [4]bn254.G1Affine
+	var termWires [4]string
+	scalarWires := [3]string{"instance.high", "instance.low", "transcript.challenge"}
 	transitions := 0
 	for i, scalar := range scalars {
+		scalarWire := scalarWires[i]
+		digitWires := scalarWire + ".digits"
 		width, decomposition := 128, digest
 		if i == 2 {
 			width, decomposition = fr.Bits, challenge
@@ -62,7 +67,8 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, scalars 
 		for j := range digits {
 			digits[j] = integer.Bit(j)
 		}
-		if err := solveDirectRelation(t, decomposition, &directScalarDigits{Scalar: scalar, Digits: digits}); err != nil {
+		if err := solveOrLinkReleaseStage(t, link, scalarWire+"-digits", decomposition, &directScalarDigits{Scalar: scalar, Digits: digits},
+			sharedReleasePort("Scalar", scalarWire), sharedReleasePort("Digits", digitWires)); err != nil {
 			t.Fatalf("scalar %d decomposition: %v", i, err)
 		}
 		if i == 1 {
@@ -75,30 +81,43 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, scalars 
 		}
 		base := cert.key.G1.K[i+1]
 		var accumulator bn254.G1Affine
+		beforePort := fixedReleasePort("Before")
 		for j := width - 1; j >= 0; j-- {
 			before := directG1Point(accumulator)
 			accumulator.Double(&accumulator)
 			if integer.Bit(j) != 0 {
 				accumulator.Add(&accumulator, &base)
 			}
-			if err := solveDirectRelation(t, step, &directG1ScalarStep{
+			afterWire := fmt.Sprintf("%s.point.%d", scalarWire, j)
+			if err := solveOrLinkReleaseStage(t, link, afterWire, step, &directG1ScalarStep{
 				Before: before, Base: directG1Point(base), After: directG1Point(accumulator), Digit: digits[j],
-			}); err != nil {
+			}, beforePort, fixedReleasePort("Base"), sharedReleasePort("After", afterWire),
+				sharedReleasePort("Digit", fmt.Sprintf("%s_%d", digitWires, j))); err != nil {
 				t.Fatalf("scalar %d transition at digit %d: %v", i, j, err)
 			}
+			beforePort = sharedReleasePort("Before", afterWire)
 			transitions++
 		}
 		terms[i] = accumulator
+		termWires[i] = beforePort.shared
 	}
 	terms[3] = cert.proof.Commitments[0]
+	termWires[3] = "proof.commitment"
 	linear := cert.key.G1.K[0]
+	beforePort := fixedReleasePort("A")
 	for i, term := range terms {
 		before := directG1Point(linear)
 		linear.Add(&linear, &term)
 		assignment := &directG1Sum{A: before, B: directG1Point(term), Result: directG1Point(linear)}
-		if err := solveDirectRelation(t, add, assignment); err != nil {
+		resultWire := fmt.Sprintf("groth16.linear.%d", i)
+		if i == len(terms)-1 {
+			resultWire = "groth16.linear"
+		}
+		if err := solveOrLinkReleaseStage(t, link, resultWire, add, assignment, beforePort,
+			sharedReleasePort("B", termWires[i]), sharedReleasePort("Result", resultWire)); err != nil {
 			t.Fatalf("G1 input combination at term %d: %v", i, err)
 		}
+		beforePort = sharedReleasePort("A", resultWire)
 		if i == len(terms)-1 {
 			var wrong bn254.G1Affine
 			wrong.Neg(&linear)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -54,22 +55,22 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	points := []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	pedersen := cert.key.CommitmentKeys[0]
 	tables := []millerLineTable{bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G)}
-	qualifyDirectMillerProduct(t, "pedersen", points, tables)
+	qualifyDirectMillerProduct(t, "pedersen", points, tables, nil)
 }
 
 func TestRetainedReleaseProofDirectGroth16(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	scalars := releasePairingScalars(t, &cert)
 	points, twists := releasePairingInputs(t, &cert, scalars)
-	qualifyDirectReleaseLinear(t, &cert, scalars, points[2])
+	qualifyDirectReleaseLinear(t, &cert, scalars, points[2], nil)
 	tables := []millerLineTable{
-		qualifyVariableMillerLines(t, twists[0]),
+		qualifyVariableMillerLines(t, twists[0], nil),
 		bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2]), bn254.PrecomputeLines(twists[3]),
 	}
-	qualifyDirectMillerProduct(t, "groth16", points[:], tables)
+	qualifyDirectMillerProduct(t, "groth16", points[:], tables, nil)
 }
 
-func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affine, tables []millerLineTable) {
+func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affine, tables []millerLineTable, link *linkedRelease) {
 	t.Helper()
 	scales := make([]struct{ negXOverY, yInverse fp.Element }, len(points))
 	normalization := directMillerNormalization{
@@ -88,7 +89,22 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	normalize := compileDirectRelation(t, "release-"+kind+"-line-normalization", &directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
 	})
-	if err := solveDirectRelation(t, normalize, &normalization); err != nil {
+	pointWires := []string{"proof.commitment", "proof.commitmentPok"}
+	if kind == "groth16" {
+		pointWires = []string{"proof.A", "proof.Krs", "groth16.linear", ""}
+	}
+	normalizationPorts := make([]releasePort, 0, 4*len(pointWires))
+	for i, pointWire := range pointWires {
+		local := fmt.Sprintf("Points_%d", i)
+		if pointWire == "" {
+			normalizationPorts = append(normalizationPorts, fixedReleasePort(local+"_X"), fixedReleasePort(local+"_Y"))
+		} else {
+			normalizationPorts = append(normalizationPorts, sharedReleasePort(local+"_X", pointWire+"_X"), sharedReleasePort(local+"_Y", pointWire+"_Y"))
+		}
+		normalizationPorts = append(normalizationPorts, sharedReleasePort(local+"_Curve", kind+".curve."+local),
+			sharedReleasePort(fmt.Sprintf("Scales_%d", i), fmt.Sprintf("%s.scale.%d", kind, i)))
+	}
+	if err := solveOrLinkReleaseStage(t, link, kind+"-normalization", normalize, &normalization, normalizationPorts...); err != nil {
 		t.Fatal(err)
 	}
 	changedScale := normalization
@@ -120,6 +136,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	accumulator.SetOne()
 	var finalStep directMillerStep
 	stepCount := 0
+	beforePort := fixedReleasePort("Before")
 	for round := last - 1; round >= -1; round-- {
 		step := directMillerStep{
 			Before: directfp.ValueOfFp12(accumulator), Square: 0,
@@ -129,7 +146,13 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			step.Square = 1
 			accumulator.Square(&accumulator)
 		}
+		resultWire := fmt.Sprintf("%s.miller.%d", kind, round)
+		if round == -1 {
+			resultWire = kind + ".miller.result"
+		}
+		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire), fixedReleasePort("Square")}
 		for pair := range tables {
+			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
 			var lines [2]bn254.LineEvaluationAff
 			if round == -1 {
 				lines = [2]bn254.LineEvaluationAff{tables[pair][1][last], tables[pair][0][last]}
@@ -140,6 +163,16 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 				}
 			}
 			for i, line := range lines {
+				field := fmt.Sprintf("Lines_%d_%d", pair, i)
+				port := fixedReleasePort(field)
+				if kind == "groth16" && pair == 0 {
+					if round == -1 {
+						port = sharedReleasePort(field, variableLineWire(last, 1-i))
+					} else if i == 0 || bn254.LoopCounter[round] != 0 {
+						port = sharedReleasePort(field, variableLineWire(round, i))
+					}
+				}
+				ports = append(ports, port)
 				step.Lines[pair][i] = directMillerLine(line)
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
@@ -148,15 +181,21 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			}
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
-		w, solved, err := solveStep(&step)
-		if err != nil {
-			t.Fatalf("retained Miller accumulator transition %d: %v", round, err)
+		if link != nil {
+			link.addStage(t, fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...)
 		}
+		if link == nil || round == -1 {
+			w, solved, err := solveStep(&step)
+			if err != nil {
+				t.Fatalf("retained Miller accumulator transition %d: %v", round, err)
+			}
+			if round == -1 {
+				checkFinalMillerRows(t, source, w, solved.(*bn254cs.R1CSSolution).W)
+				finalStep = step
+			}
+		}
+		beforePort = sharedReleasePort("Before", resultWire)
 		stepCount++
-		if round == -1 {
-			checkFinalMillerRows(t, source, w, solved.(*bn254cs.R1CSSolution).W)
-			finalStep = step
-		}
 	}
 	// The native fixed-Q function consumes its line tables. Give it a copy
 	// after validating the trace against the original fixed coefficients.
@@ -169,7 +208,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		t.Fatalf("the retained %s pairing did not verify", kind)
 	}
 	t.Run("pairing residue", func(t *testing.T) {
-		checkRetainedPairingResidue(t, kind, accumulator)
+		checkRetainedPairingResidue(t, kind, accumulator, link)
 	})
 	var one fp.Element
 	one.SetOne()

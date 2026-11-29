@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -41,6 +42,16 @@ func (c *directG2FrobeniusLines) Define(api frontend.API) error {
 	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines)
 }
 
+type directG2Negation struct{ Base, Negative directfp.G2Point }
+
+func (c *directG2Negation) Define(api frontend.API) error {
+	return directfp.AssertG2Negation(api, c.Base, c.Negative)
+}
+
+func variableLineWire(position, line int) string {
+	return fmt.Sprintf("g2.line.%d.%d", position, line)
+}
+
 func directG2Point(p bn254.G2Affine) directfp.G2Point {
 	return directfp.G2Point{X: directfp.ValueOfFp2(p.X), Y: directfp.ValueOfFp2(p.Y)}
 }
@@ -73,10 +84,10 @@ func solveDirectRelation(t *testing.T, cs constraint.ConstraintSystem, value fro
 
 func TestRetainedReleaseProofDirectVariableLines(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	qualifyVariableMillerLines(t, cert.proof.Bs)
+	qualifyVariableMillerLines(t, cert.proof.Bs, nil)
 }
 
-func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine) millerLineTable {
+func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine, link *linkedRelease) millerLineTable {
 	t.Helper()
 	if base.IsInfinity() || !base.IsInSubGroup() {
 		t.Fatal("expected the retained finite Groth16 G2 point")
@@ -87,32 +98,45 @@ func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine) millerLineTab
 	table := bn254.PrecomputeLines(base)
 	var negBase bn254.G2Affine
 	negBase.Neg(&base)
+	if link != nil {
+		negate := compileDirectRelation(t, "release-g2-negation", &directG2Negation{})
+		link.addStage(t, "g2-negation", negate, &directG2Negation{directG2Point(base), directG2Point(negBase)},
+			sharedReleasePort("Base", "proof.B"), sharedReleasePort("Negative", "proof.negB"))
+	}
 	state := base
 	doubles, doubleAdds := 0, 0
 	last := len(bn254.LoopCounter) - 1
+	beforeWire := "proof.B"
 	for i := last - 1; i >= 0; i-- {
+		name := fmt.Sprintf("variable-line-%d", i)
+		beforePort := sharedReleasePort("Before", beforeWire)
+		beforeWire = fmt.Sprintf("g2.state.%d", i)
+		afterPort := sharedReleasePort("After", beforeWire)
 		before := directG2Point(state)
 		state.Double(&state)
 		digit := bn254.LoopCounter[i]
 		if digit == 0 {
 			doubles++
-			if err := solveDirectRelation(t, double, &directG2DoubleLine{
+			if err := solveOrLinkReleaseStage(t, link, name, double, &directG2DoubleLine{
 				Before: before, After: directG2Point(state), Line: directMillerLine(table[0][i]),
-			}); err != nil {
+			}, beforePort, afterPort, sharedReleasePort("Line", variableLineWire(i, 0))); err != nil {
 				t.Fatalf("variable G2 doubling at digit %d: %v", i, err)
 			}
 			continue
 		}
 		addend := base
+		addendWire := "proof.B"
 		if digit == -1 {
 			addend = negBase
+			addendWire = "proof.negB"
 		}
 		state.Add(&state, &addend)
 		doubleAdds++
-		if err := solveDirectRelation(t, doubleAdd, &directG2DoubleAddLines{
+		if err := solveOrLinkReleaseStage(t, link, name, doubleAdd, &directG2DoubleAddLines{
 			Before: before, Addend: directG2Point(addend), After: directG2Point(state),
 			Lines: [2]directfp.MillerLine{directMillerLine(table[0][i]), directMillerLine(table[1][i])},
-		}); err != nil {
+		}, beforePort, afterPort, sharedReleasePort("Addend", addendWire),
+			sharedReleasePort("Lines_0", variableLineWire(i, 0)), sharedReleasePort("Lines_1", variableLineWire(i, 1))); err != nil {
 			t.Fatalf("variable G2 double and add at digit %d: %v", i, err)
 		}
 	}
@@ -127,7 +151,9 @@ func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine) millerLineTab
 		Base: directG2Point(base), Before: directG2Point(state), After: directG2Point(end),
 		Lines: [2]directfp.MillerLine{directMillerLine(table[0][last]), directMillerLine(table[1][last])},
 	}
-	if err := solveDirectRelation(t, tail, &tailAssignment); err != nil {
+	if err := solveOrLinkReleaseStage(t, link, "variable-line-tail", tail, &tailAssignment,
+		sharedReleasePort("Base", "proof.B"), sharedReleasePort("Before", beforeWire), sharedReleasePort("After", "g2.state.tail"),
+		sharedReleasePort("Lines_0", variableLineWire(last, 0)), sharedReleasePort("Lines_1", variableLineWire(last, 1))); err != nil {
 		t.Fatal(err)
 	}
 	var one fp.Element

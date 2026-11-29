@@ -14,6 +14,18 @@ const bn254Seed uint64 = 4965661367192848881
 // G2Point holds the two affine coordinates on the BN254 twist.
 type G2Point struct{ X, Y Fp2 }
 
+// AssertG2Negation binds two canonical affine encodings by (x,y) -> (x,-y).
+func AssertG2Negation(api frontend.API, point, negative G2Point) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	f := field{api}
+	f.assertCanonicalG2(point)
+	f.assertCanonicalG2(negative)
+	f.assertEqualG2(f.negG2(point), negative)
+	return nil
+}
+
 // AssertFiniteG2 checks both the twist equation and prime-order subgroup
 // membership. Every division in the affine formulas constrains a nonzero
 // denominator. The affine twist equation excludes the infinity encoding.
