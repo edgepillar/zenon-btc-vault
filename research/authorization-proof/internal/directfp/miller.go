@@ -63,33 +63,12 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 }
 
 func (f field) square12(a Fp12) Fp12 {
-	cross := f.mul6(a.C0, a.C1)
-	shifted := f.mul6ByV(a.C1)
-	low := f.mul6(f.add6(a.C0, a.C1), f.add6(a.C0, shifted))
-	low = f.sub6(f.sub6(low, cross), f.mul6ByV(cross))
-	return Fp12{low, f.add6(cross, cross)}
+	return f.mul12(a, a)
 }
 
 func (f field) mul12ByLine(a Fp12, c3, c4 Fp2) Fp12 {
-	high := f.mul6By01(a.C1, c3, c4)
 	one := Fp2{Limbs{1, 0, 0, 0}, zero}
-	mixed := f.mul6By01(f.add6(a.C0, a.C1), f.add2(one, c3), c4)
-	return Fp12{f.add6(a.C0, f.mul6ByV(high)), f.sub6(f.sub6(mixed, a.C0), high)}
-}
-
-func (f field) mul6By01(a Fp6, c0, c1 Fp2) Fp6 {
-	p0 := f.mul2(a.B0, c0)
-	p1 := f.mul2(a.B1, c1)
-	cross01 := f.sub2(f.sub2(f.mul2(f.add2(a.B0, a.B1), f.add2(c0, c1)), p0), p1)
-	return Fp6{
-		f.add2(p0, f.mulByTowerCoefficient(f.mul2(a.B2, c1))),
-		cross01,
-		f.add2(p1, f.mul2(a.B2, c0)),
-	}
-}
-
-func (f field) mul6ByV(a Fp6) Fp6 {
-	return Fp6{f.mulByTowerCoefficient(a.B2), a.B0, a.B1}
+	return f.mul12Sparse(a, []towerTerm{{0, one}, {1, c3}, {3, c4}})
 }
 
 func (f field) mul2ByBase(a Fp2, b Limbs) Fp2 {

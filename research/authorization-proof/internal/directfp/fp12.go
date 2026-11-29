@@ -48,38 +48,59 @@ func (f field) assertEqual12(a, b Fp12) {
 }
 
 func (f field) mul12(a, b Fp12) Fp12 {
-	low := f.mul6(a.C0, b.C0)
-	high := f.mul6(a.C1, b.C1)
-	mixed := f.mul6(f.add6(a.C0, a.C1), f.add6(b.C0, b.C1))
-	shifted := Fp6{f.mulByTowerCoefficient(high.B2), high.B0, high.B1}
-	return Fp12{f.add6(low, shifted), f.sub6(f.sub6(mixed, low), high)}
+	return f.mul12Sparse(a, b.powers())
+}
+
+func (a Fp12) powers() []towerTerm {
+	return []towerTerm{
+		{0, a.C0.B0}, {1, a.C1.B0}, {2, a.C0.B1},
+		{3, a.C1.B1}, {4, a.C0.B2}, {5, a.C1.B2},
+	}
+}
+
+func (f field) mul12Sparse(a Fp12, b []towerTerm) Fp12 {
+	product := f.convolveTower(a.powers(), b, 6)
+	return Fp12{Fp6{product[0], product[2], product[4]}, Fp6{product[1], product[3], product[5]}}
 }
 
 func (f field) mul6(a, b Fp6) Fp6 {
-	t0, t1, t2 := f.mul2(a.B0, b.B0), f.mul2(a.B1, b.B1), f.mul2(a.B2, b.B2)
-	cross12 := f.sub2(f.sub2(f.mul2(f.add2(a.B1, a.B2), f.add2(b.B1, b.B2)), t1), t2)
-	cross01 := f.sub2(f.sub2(f.mul2(f.add2(a.B0, a.B1), f.add2(b.B0, b.B1)), t0), t1)
-	cross02 := f.sub2(f.sub2(f.mul2(f.add2(a.B0, a.B2), f.add2(b.B0, b.B2)), t0), t2)
-	return Fp6{
-		f.add2(t0, f.mulByTowerCoefficient(cross12)),
-		f.add2(cross01, f.mulByTowerCoefficient(t2)),
-		f.add2(cross02, t1),
+	product := f.convolveTower(
+		[]towerTerm{{0, a.B0}, {1, a.B1}, {2, a.B2}},
+		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3,
+	)
+	return Fp6{product[0], product[1], product[2]}
+}
+
+type towerTerm struct {
+	power int
+	value Fp2
+}
+
+// convolveTower reduces the polynomial product modulo X^degree-(9+u).
+// Each base-field coefficient has one quotient and one set of carries.
+func (f field) convolveTower(a, b []towerTerm, degree int) []Fp2 {
+	type terms struct{ real, imaginary []weightedProduct }
+	coefficients := make([]terms, degree)
+	for _, left := range a {
+		for _, right := range b {
+			power := left.power + right.power
+			out := &coefficients[power%degree]
+			x, y := left.value, right.value
+			weight := int64(1)
+			if power >= degree {
+				// Multiplication by 9+u sends (real, imaginary) to
+				// (9*real-imaginary, real+9*imaginary).
+				weight = 9
+				out.real = append(out.real, weightedProduct{x.A0, y.A1, -1}, weightedProduct{x.A1, y.A0, -1})
+				out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A0, 1}, weightedProduct{x.A1, y.A1, -1})
+			}
+			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight}, weightedProduct{x.A1, y.A1, -weight})
+			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})
+		}
 	}
-}
-
-func (f field) add6(a, b Fp6) Fp6 {
-	return Fp6{f.add2(a.B0, b.B0), f.add2(a.B1, b.B1), f.add2(a.B2, b.B2)}
-}
-
-func (f field) sub6(a, b Fp6) Fp6 {
-	return Fp6{f.sub2(a.B0, b.B0), f.sub2(a.B1, b.B1), f.sub2(a.B2, b.B2)}
-}
-
-func (f field) mulByTowerCoefficient(a Fp2) Fp2 {
-	nine := a
-	for range 3 {
-		nine = f.add2(nine, nine)
+	product := make([]Fp2, degree)
+	for i, coefficient := range coefficients {
+		product[i] = Fp2{f.productSum(coefficient.real), f.productSum(coefficient.imaginary)}
 	}
-	nine = f.add2(nine, a)
-	return Fp2{f.sub(nine.A0, a.A1), f.add(nine.A1, a.A0)}
+	return product
 }

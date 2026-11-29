@@ -30,16 +30,15 @@ func (f field) sub2(a, b Fp2) Fp2 {
 
 func (f field) mul2(a, b Fp2) Fp2 {
 	return Fp2{
-		f.sub(f.mul(a.A0, b.A0), f.mul(a.A1, b.A1)),
-		f.add(f.mul(a.A0, b.A1), f.mul(a.A1, b.A0)),
+		f.productSum([]weightedProduct{{a.A0, b.A0, 1}, {a.A1, b.A1, -1}}),
+		f.productSum([]weightedProduct{{a.A0, b.A1, 1}, {a.A1, b.A0, 1}}),
 	}
 }
 
 func (f field) square2(a Fp2) Fp2 {
-	cross := f.mul(a.A0, a.A1)
 	return Fp2{
-		f.mul(f.add(a.A0, a.A1), f.sub(a.A0, a.A1)),
-		f.add(cross, cross),
+		f.productSum([]weightedProduct{{a.A0, a.A0, 1}, {a.A1, a.A1, -1}}),
+		f.productSum([]weightedProduct{{a.A0, a.A1, 2}}),
 	}
 }
 

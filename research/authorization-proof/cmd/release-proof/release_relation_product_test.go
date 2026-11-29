@@ -68,7 +68,7 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 	var best *bqs.LinkedQuadraticSystem
 	var bestCost int
 	full := os.Getenv("RELEASE_RELATION_FULL_QAP") == "true"
-	for _, limit := range []int{4, 8, 16} {
+	for _, limit := range []int{4, 8, 16, 32, 64, 128, 256} {
 		start := time.Now()
 		quadratic, err := system.SubstituteProducts(limit)
 		if err != nil {

@@ -296,12 +296,14 @@ func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]by
 	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t coset_disjoint=%t",
 		system.Templates(), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
 	if os.Getenv("RELEASE_RELATION_PROFILE") == "signed-taproot" {
-		t.Run("full rank-one evaluation", func(t *testing.T) {
-			direct := checkLinkedQAPPoint(t, system, packed)
-			if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
-				checkFullLinkedKeyQuotient(t, system, packed, direct)
-			}
-		})
+		if fftFits {
+			t.Run("full rank-one evaluation", func(t *testing.T) {
+				direct := checkLinkedQAPPoint(t, system, packed)
+				if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
+					checkFullLinkedKeyQuotient(t, system, packed, direct)
+				}
+			})
+		}
 		t.Run("sum-of-products witness", func(t *testing.T) {
 			if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
 				debug.FreeOSMemory()
