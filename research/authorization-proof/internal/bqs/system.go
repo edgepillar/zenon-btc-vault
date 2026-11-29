@@ -253,17 +253,20 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.checkValues(values, 0)
+	return s.visitSatisfiedRows(values, 0, nil)
 }
 
-func (s *RowMeasurement) checkValues(values fr.Vector, firstRow int) error {
+func (s *RowMeasurement) visitSatisfiedRows(values fr.Vector, firstRow int, visit func(int, fr.Element, fr.Element, fr.Element) error) error {
 	return s.walkRows(func(index int, row *constraint.R1C) error {
 		left := s.linear(row.L, values)
 		right := s.linear(row.R, values)
 		out := s.linear(row.O, values)
-		left.Mul(&left, &right)
-		if left != out {
+		var product fr.Element
+		if !product.Mul(&left, &right).Equal(&out) {
 			return &RejectedRow{Index: firstRow + index}
+		}
+		if visit != nil {
+			return visit(firstRow+index, left, right, out)
 		}
 		return nil
 	})

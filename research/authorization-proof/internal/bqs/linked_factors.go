@@ -6,7 +6,6 @@ import (
 	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
-	"github.com/consensys/gnark/constraint"
 )
 
 type stageFactors struct{ left, right fr.Vector }
@@ -122,26 +121,17 @@ func (s *LinkedSystem) EvaluateRankOneWitness(packed []byte, point fr.Element) (
 	}
 	rowScale := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
-	err = s.visitAssignments(packed, func(stage linkedStage, values fr.Vector) error {
-		return stage.layout.walkRows(func(index int, row *constraint.R1C) error {
-			left := stage.layout.linear(row.L, values)
-			right := stage.layout.linear(row.R, values)
-			out := stage.layout.linear(row.O, values)
-			var product fr.Element
-			if !product.Mul(&left, &right).Equal(&out) {
-				return &RejectedRow{Index: stage.firstRow + index}
-			}
-			even, odd := weights.next(), weights.next()
-			outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
-			var term fr.Element
-			term.Mul(&even, &left).Add(&term, &odd).Mul(&term, rowScale)
-			result.A.Add(&result.A, &term)
-			result.B.Add(&result.B, term.Mul(&even, &right))
-			result.B.Sub(&result.B, term.Mul(&odd, &out))
-			even, odd = rowWeights.next(), rowWeights.next()
-			result.Remainder.Add(&result.Remainder, term.Sub(&even, &odd).Mul(&term, &out))
-			return nil
-		})
+	err = s.visitSatisfiedRows(packed, func(_ int, left, right, out fr.Element) error {
+		even, odd := weights.next(), weights.next()
+		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
+		var term fr.Element
+		term.Mul(&even, &left).Add(&term, &odd).Mul(&term, rowScale)
+		result.A.Add(&result.A, &term)
+		result.B.Add(&result.B, term.Mul(&even, &right))
+		result.B.Sub(&result.B, term.Mul(&odd, &out))
+		even, odd = rowWeights.next(), rowWeights.next()
+		result.Remainder.Add(&result.Remainder, term.Sub(&even, &odd).Mul(&term, &out))
+		return nil
 	})
 	if err != nil {
 		return result, err

@@ -3,10 +3,12 @@ package main
 import (
 	"fmt"
 	"math/big"
+	"math/bits"
 	"testing"
 	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend"
 
@@ -39,12 +41,40 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	factorsTime := time.Since(started)
 	domain, constraintPoints := bqs.RankOneDomainSize(system.Constraints(), system.WitnessBits())
 	if seen != domain-constraintPoints-1 || left != direct.A || right != direct.B {
 		t.Fatal("the linked QAP factors differ from the direct witness evaluations")
 	}
-	t.Logf("LINKED_QAP_EVALUATION domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d matched=true",
-		domain, constraintPoints, seen, directTime.Milliseconds(), time.Since(started).Milliseconds())
+	started = time.Now()
+	rowPolynomials, err := system.BuildRankOneRowPolynomials(packed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rowTime := time.Since(started)
+	if len(rowPolynomials.Remainder) != constraintPoints || evalQAPPolynomial(rowPolynomials.Remainder, point) != direct.Remainder {
+		t.Fatal("the linked QAP remainder differs from its direct evaluation")
+	}
+	root, err := fft.Generator(uint64(domain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exponent := bits.Reverse64(uint64(constraintPoints+1)) >> (64 - bits.Len(uint(domain-1)))
+	one := fr.One()
+	var rho, za, zr, scale, atRho, scratch fr.Element
+	rho.Exp(root, new(big.Int).SetUint64(exponent))
+	za.Exp(*point, big.NewInt(int64(domain))).Sub(&za, &one)
+	zr.Exp(*point, big.NewInt(int64(constraintPoints))).Sub(&zr, &one)
+	scale.Div(&za, &zr)
+	scratch.SetUint64(uint64(domain)).Mul(&scratch, atRho.Sub(point, &rho))
+	atRho.Mul(&za, &rho).Div(&atRho, &scratch)
+	difference := evalQAPPolynomial(rowPolynomials.Difference, point)
+	difference.Mul(&difference, &scale).Add(&difference, &atRho).Sub(&difference, &one)
+	if !scratch.Sub(&direct.A, &direct.B).Equal(&difference) {
+		t.Fatal("the row polynomial does not reconstruct the full factor difference")
+	}
+	t.Logf("LINKED_QAP_EVALUATION domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d row_polynomials_ms=%d matched=true",
+		domain, constraintPoints, seen, directTime.Milliseconds(), factorsTime.Milliseconds(), rowTime.Milliseconds())
 	return direct
 }
 

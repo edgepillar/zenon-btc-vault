@@ -102,12 +102,8 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 		}
 	}
 
-	rowDomain := fft.NewDomain(uint64(constraintPoints), fft.WithoutPrecompute())
-	rowDomain.FFTInverse(qap.Remainder, fft.DIT)
-	for i := 0; i < constraintPoints; i += 2 {
-		if !qap.Remainder[i].IsZero() {
-			return nil, errors.New("QAP remainder has a nonzero even coefficient")
-		}
+	if err := interpolateRankOneRemainder(qap.Remainder); err != nil {
+		return nil, err
 	}
 	fullDomain := fft.NewDomain(uint64(domainSize), fft.WithoutPrecompute())
 	exponent := bits.Reverse64(uint64(rhoIndex)) >> (64 - bits.Len(uint(domainSize-1)))
@@ -118,6 +114,58 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 		return nil, err
 	}
 	return qap, nil
+}
+
+// RankOneRowPolynomials contains the remainder R and the polynomial Delta
+// such that A - B = -1 + Z0*Delta + L_rho on the full domain. Delta permits
+// reconstruction of the two factors from one full-size factor vector.
+type RankOneRowPolynomials struct {
+	Remainder, Difference fr.Vector
+}
+
+// BuildRankOneRowPolynomials interpolates R and Delta on the row subgroup
+// after independently checking every row against the packed witness.
+func (s *LinkedSystem) BuildRankOneRowPolynomials(packed []byte) (RankOneRowPolynomials, error) {
+	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
+	if constraintPoints > maxQAPDomain {
+		return RankOneRowPolynomials{}, errors.New("rank-one row polynomials exceed the polynomial prototype limit")
+	}
+	result := RankOneRowPolynomials{Remainder: make(fr.Vector, constraintPoints), Difference: make(fr.Vector, constraintPoints)}
+	one := fr.One()
+	var inverseScale fr.Element
+	inverseScale.SetUint64(uint64(size / constraintPoints)).Inverse(&inverseScale)
+	if err := s.visitSatisfiedRows(packed, func(row int, left, right, out fr.Element) error {
+		even, odd := 2*row, 2*row+1
+		result.Remainder[even] = out
+		result.Remainder[odd].Neg(&out)
+		result.Difference[even].Sub(&one, &right).Mul(&result.Difference[even], &inverseScale).Add(&result.Difference[even], &left)
+		result.Difference[odd].Add(&one, &out).Mul(&result.Difference[odd], &inverseScale).Add(&result.Difference[odd], &one)
+		return nil
+	}); err != nil {
+		return RankOneRowPolynomials{}, err
+	}
+	var paddedOdd fr.Element
+	paddedOdd.Add(&one, &inverseScale)
+	for i := 2 * s.rows; i < constraintPoints; i += 2 {
+		result.Difference[i], result.Difference[i+1] = inverseScale, paddedOdd
+	}
+	if err := interpolateRankOneRemainder(result.Remainder); err != nil {
+		return RankOneRowPolynomials{}, err
+	}
+	rowDomain := fft.NewDomain(uint64(constraintPoints), fft.WithoutPrecompute())
+	rowDomain.FFTInverse(result.Difference, fft.DIT)
+	return result, nil
+}
+
+func interpolateRankOneRemainder(remainder fr.Vector) error {
+	domain := fft.NewDomain(uint64(len(remainder)), fft.WithoutPrecompute())
+	domain.FFTInverse(remainder, fft.DIT)
+	for i := 0; i < len(remainder); i += 2 {
+		if !remainder[i].IsZero() {
+			return errors.New("QAP remainder has a nonzero even coefficient")
+		}
+	}
+	return nil
 }
 
 func (q *RankOneQAP) divideProduct(domain *fft.Domain) error {

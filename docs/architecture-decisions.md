@@ -399,6 +399,19 @@ Packing took 9.597 seconds and equation checking took 6.561 seconds in
 the recorded Linux run.
 [Complete packed witness qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46303467032/job/141473412502)
 
+The signed Taproot Proof B from Momentum 158 passed the same packed row
+checks under its own key and instance. At
+`02eea376a8f637aeb226d759f90fa7d61cc33fe2`, the test streamed all
+264,241,151 factor coordinates, including the constant and padded
+coordinates, at the test point `t = 5`. Combining the factors under the
+packed witness matched direct evaluation of both witness factors. The
+direct path also computed the row remainder and both quotient values at
+that point. A small linked test compared all five values with dense
+interpolation. For the complete Taproot relation, direct evaluation took
+34.698 seconds and factor streaming took 48.632 seconds. The entire
+Linux test process used 3,091,300 KiB peak RSS.
+[Signed Taproot point evaluation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46304202579/job/141475725816)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
