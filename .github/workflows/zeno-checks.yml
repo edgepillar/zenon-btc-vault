@@ -359,6 +359,7 @@ jobs:
           - profile: archive-p2wpkh
             run: '46279518027'
             job: '141398280195'
+            proof_step: Prove and verify the selected accepted checkpoint
             artifact: '15319949445'
             source: 8c6154d2c05262c860e090f29881140e9ff3a66d
             bytes: '1091'
@@ -366,6 +367,7 @@ jobs:
           - profile: signed-taproot
             run: '46295366891'
             job: '141448013519'
+            proof_step: Prove and verify the selected release
             artifact: '15326558913'
             source: 3e167468fc05f0f84d8713efe1395eb6df326698
             bytes: '1087'
@@ -377,6 +379,7 @@ jobs:
       RELEASE_RELATION_PROFILE: ${{ matrix.profile }}
       RELATION_RUN: ${{ matrix.run }}
       RELATION_JOB: ${{ matrix.job }}
+      RELATION_PROOF_STEP: ${{ matrix.proof_step }}
       RELATION_ARTIFACT: ${{ matrix.artifact }}
       RELATION_SOURCE: ${{ matrix.source }}
       RELATION_BYTES: ${{ matrix.bytes }}
@@ -410,7 +413,7 @@ jobs:
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
             any(.jobs[]; .id == (env.RELATION_JOB | tonumber) and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
               any(.steps[]; .name == "Reverify execution, Settlement and the recorded Bitcoin target" and .conclusion == "success") and
-              any(.steps[]; .name == "Prove and verify the selected accepted checkpoint" and .conclusion == "success"))
+              any(.steps[]; .name == env.RELATION_PROOF_STEP and .conclusion == "success"))
           ' >/dev/null
           timeout 20s gh api "$artifact" | jq -e '
             .id == (env.RELATION_ARTIFACT | tonumber) and .name == "accepted-release-proof" and
