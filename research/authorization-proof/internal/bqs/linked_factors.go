@@ -26,20 +26,30 @@ func (f *stageFactors) reset(size int) {
 // A first pass gathers the common factors. A second pass emits the private
 // factors one block at a time, so the scratch vectors fit the largest block.
 func (s *LinkedSystem) EvaluateFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
-	return s.evaluateFactors(point, 2, visit)
+	return s.evaluateFactors(point, 2, false, visit)
 }
 
 // EvaluateFactors streams the factors of the substituted quadratic system.
 func (s *LinkedQuadraticSystem) EvaluateFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
-	return s.linked.evaluateFactors(point, s.coset, visit)
+	return s.linked.evaluateFactors(point, s.coset, false, visit)
 }
 
-func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(int, fr.Element, fr.Element) error) error {
+// EvaluateUnpaddedFactors streams the factors that use one Booleanity point
+// per witness bit. The row subgroup is unchanged.
+func (s *LinkedQuadraticSystem) EvaluateUnpaddedFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+	return s.linked.evaluateFactors(point, s.coset, true, visit)
+}
+
+func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, unpadded bool, visit func(int, fr.Element, fr.Element) error) error {
 	if visit == nil {
 		return errors.New("a QAP factor visitor is required")
 	}
 	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
-	weights, err := newLagrangeCursor(point, size)
+	points := size
+	if unpadded {
+		points = constraintPoints + s.bits + 2
+	}
+	weights, err := newPrefixLagrangeCursor(point, size, points)
 	if err != nil {
 		return err
 	}
@@ -95,7 +105,7 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 			return err
 		}
 	}
-	rows, err := newLagrangeCursor(point, size)
+	rows, err := newPrefixLagrangeCursor(point, size, points)
 	if err != nil {
 		return err
 	}
@@ -126,8 +136,8 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 	if coordinate != s.bits+1 {
 		return errors.New("linked QAP factors do not cover the full witness")
 	}
-	for ; coordinate <= size-constraintPoints-2; coordinate++ {
-		weight := weights.next()
+	for ; coordinate <= points-constraintPoints-2; coordinate++ {
+		left, weight := weights.nextRow()
 		if err := visit(coordinate, weight, weight); err != nil {
 			return err
 		}
@@ -147,21 +157,21 @@ func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, o
 		weight := weights.next()
 		outsideBits.Add(outsideBits, &weight)
 		var scaled fr.Element
-		layout.accumulateFactor(factors.left, row.left, scaled.Mul(&weight, z0))
+		layout.accumulateFactor(factors.left, row.left, scaled.Mul(&left, z0))
 		layout.accumulateFactor(factors.right, row.right, &weight)
 		for _, product := range row.extra {
-			weight := weights.next()
+			left, weight := weights.nextRow()
 			outsideBits.Add(outsideBits, &weight)
-			layout.accumulateFactor(factors.left, product.left, scaled.Mul(&weight, z0))
+			layout.accumulateFactor(factors.left, product.left, scaled.Mul(&left, z0))
 			layout.accumulateFactor(factors.right, product.right, scaled.Mul(&weight, &product.scale))
 		}
 		for range coset - len(row.extra) - 2 {
 			weight := weights.next()
 			outsideBits.Add(outsideBits, &weight)
 		}
-		out := weights.next()
+		left, out := weights.nextRow()
 		outsideBits.Add(outsideBits, &out)
-		factors.left[0].Add(&factors.left[0], scaled.Mul(&out, z0))
+		factors.left[0].Add(&factors.left[0], scaled.Mul(&left, z0))
 		layout.accumulateFactor(factors.right, row.out, scaled.Neg(&out))
 		return nil
 	}); err != nil {
@@ -181,17 +191,26 @@ type QAPEvaluation struct {
 // EvaluateWitness evaluates the rank-one witness polynomials directly from
 // the packed bits and row evaluations, without a dense polynomial vector.
 func (s *LinkedSystem) EvaluateWitness(packed []byte, point fr.Element) (QAPEvaluation, error) {
-	return s.evaluateWitness(packed, point, 2)
+	return s.evaluateWitness(packed, point, 2, false)
 }
 
 // EvaluateWitness evaluates the substituted system from its packed witness.
 func (s *LinkedQuadraticSystem) EvaluateWitness(packed []byte, point fr.Element) (QAPEvaluation, error) {
-	return s.linked.evaluateWitness(packed, point, s.coset)
+	return s.linked.evaluateWitness(packed, point, s.coset, false)
 }
 
-func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset int) (result QAPEvaluation, err error) {
+// EvaluateUnpaddedWitness evaluates the QAP with the exact Boolean bit count.
+func (s *LinkedQuadraticSystem) EvaluateUnpaddedWitness(packed []byte, point fr.Element) (QAPEvaluation, error) {
+	return s.linked.evaluateWitness(packed, point, s.coset, true)
+}
+
+func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset int, unpadded bool) (result QAPEvaluation, err error) {
 	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
-	weights, err := newLagrangeCursor(point, size)
+	points := size
+	if unpadded {
+		points = constraintPoints + s.bits + 2
+	}
+	weights, err := newPrefixLagrangeCursor(point, size, points)
 	if err != nil {
 		return result, err
 	}
@@ -203,10 +222,11 @@ func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset in
 	var outsideBits fr.Element
 	err = s.visitSatisfiedProducts(packed, coset, func(_ int, products []evaluatedProduct, out fr.Element) error {
 		for _, product := range products {
-			weight, rowWeight := weights.next(), rowWeights.next()
+			left, weight := weights.nextRow()
+			rowWeight := rowWeights.next()
 			outsideBits.Add(&outsideBits, &weight)
 			var term fr.Element
-			result.A.Add(&result.A, term.Mul(&weight, &product.left))
+			result.A.Add(&result.A, term.Mul(&left, &product.left))
 			result.B.Add(&result.B, term.Mul(&weight, &product.right))
 			result.Remainder.Add(&result.Remainder, term.Mul(&rowWeight, &product.value))
 		}
@@ -215,9 +235,10 @@ func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset in
 			outsideBits.Add(&outsideBits, &weight)
 			rowWeights.next()
 		}
-		last, rowLast := weights.next(), rowWeights.next()
+		left, last := weights.nextRow()
+		rowLast := rowWeights.next()
 		outsideBits.Add(&outsideBits, &last)
-		result.A.Add(&result.A, &last)
+		result.A.Add(&result.A, &left)
 		var term fr.Element
 		result.B.Sub(&result.B, term.Mul(&last, &out))
 		result.Remainder.Sub(&result.Remainder, term.Mul(&rowLast, &out))
@@ -239,8 +260,8 @@ func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset in
 	result.A.Add(&result.A, &selected)
 	result.B.Add(&result.B, &selected)
 
-	var allRoots, rowRoots, rho, z0, numerator, scaled fr.Element
-	allRoots.Exp(point, big.NewInt(int64(size))).Sub(&allRoots, &one)
+	allRoots := weights.vanishing(size)
+	var rowRoots, rho, z0, numerator, scaled fr.Element
 	rowRoots.Exp(point, big.NewInt(int64(constraintPoints))).Sub(&rowRoots, &one)
 	z0.Div(&allRoots, &rowRoots)
 	rho.Exp(weights.generator, big.NewInt(int64(reverseIndex(constraintPoints+1, weights.width))))

@@ -165,6 +165,105 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 	if !slices.Equal(key, qap.KeyQuotient) {
 		t.Fatal("the single-vector quotient differs from the dense quotient coefficients")
 	}
+	quadratic, err := system.SubstituteProducts(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []uint64{5, 7} {
+		point := *new(fr.Element).SetUint64(value)
+		got := checkUnpaddedLinkedQAP(t, quadratic, packed, point)
+		if want := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point); got != want {
+			t.Fatalf("the unpadded QAP differs from independent interpolation at %d", value)
+		}
+	}
+}
+
+func checkUnpaddedLinkedQAP(t *testing.T, system *bqs.LinkedQuadraticSystem, packed []byte, point fr.Element) bqs.QAPEvaluation {
+	t.Helper()
+	started := time.Now()
+	direct, err := system.EvaluateUnpaddedWitness(packed, point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directTime := time.Since(started)
+	started = time.Now()
+	var left, right fr.Element
+	seen := 0
+	err = system.EvaluateUnpaddedFactors(point, func(i int, a, b fr.Element) error {
+		if i != seen || i > system.WitnessBits() {
+			return fmt.Errorf("unexpected unpadded factor coordinate %d", i)
+		}
+		seen++
+		if i == 0 || (packed[(i-1)/8]>>((i-1)%8))&1 != 0 {
+			left.Add(&left, &a)
+			right.Add(&right, &b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != system.WitnessBits()+1 || left != direct.A || right != direct.B {
+		t.Fatal("the unpadded factors differ from direct evaluation")
+	}
+	domain, rows := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
+	t.Logf("LINKED_QAP_UNPADDED coset=%d ambient_domain=%d selected_points=%d row_points=%d factor_coordinates=%d direct_ms=%d factors_ms=%d matched=true",
+		system.CosetSize(), domain, rows+seen+1, rows, seen, directTime.Milliseconds(), time.Since(started).Milliseconds())
+	return direct
+}
+
+// evaluateUnpaddedDirect interpolates the selected nodes independently of
+// the streaming cursor. The row-left samples use the selected non-row roots.
+func evaluateUnpaddedDirect(t *testing.T, padded *bqs.RankOneQAP, witnessBits int, point fr.Element) (result bqs.QAPEvaluation) {
+	t.Helper()
+	rows, domain := len(padded.Remainder), len(padded.A)
+	generator, err := fft.Generator(uint64(domain))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := make(fr.Vector, rows+witnessBits+2)
+	width := bits.Len(uint(domain - 1))
+	vanishing, rowVanishing, inverseScale := fr.One(), fr.One(), fr.One()
+	inverseScale.SetUint64(uint64(domain / rows)).Inverse(&inverseScale)
+	for i := range roots {
+		exponent := bits.Reverse64(uint64(i)) >> (64 - width)
+		roots[i].Exp(generator, new(big.Int).SetUint64(exponent))
+		var gap fr.Element
+		vanishing.Mul(&vanishing, gap.Sub(&point, &roots[i]))
+		if i < rows {
+			rowVanishing.Mul(&rowVanishing, &gap)
+		}
+	}
+	var atRho fr.Element
+	for i, root := range roots {
+		left, right := evalQAPPolynomial(padded.A, &root), evalQAPPolynomial(padded.B, &root)
+		var denominator, gap, weight fr.Element
+		denominator.Sub(&point, &root)
+		for j := range roots {
+			if i != j {
+				denominator.Mul(&denominator, gap.Sub(&root, &roots[j]))
+			}
+		}
+		weight.Div(&vanishing, &denominator)
+		if i < rows {
+			left.Mul(&left, &inverseScale)
+			for j := rows; j < len(roots); j++ {
+				left.Mul(&left, gap.Sub(&root, &roots[j]))
+			}
+		}
+		result.A.Add(&result.A, left.Mul(&left, &weight))
+		result.B.Add(&result.B, right.Mul(&right, &weight))
+		if i == rows+1 {
+			atRho = weight
+		}
+	}
+	result.Remainder = evalQAPPolynomial(padded.Remainder, &point)
+	var numerator, scratch fr.Element
+	scratch.Div(&vanishing, &rowVanishing).Mul(&scratch, &result.Remainder)
+	numerator.Mul(&result.A, &result.B).Sub(&numerator, &scratch)
+	result.KeyQuotient.Sub(&numerator, &atRho).Div(&result.KeyQuotient, &vanishing)
+	result.OtherQuotient.Mul(&numerator, scratch.Sub(&point, &roots[rows+1])).Div(&result.OtherQuotient, &vanishing)
+	return result
 }
 
 func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Vector) {

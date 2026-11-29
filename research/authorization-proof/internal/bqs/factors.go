@@ -61,13 +61,14 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 
 func (s *RowMeasurement) rankOneRowFactors(weights *lagrangeCursor, z0, outsideBits *fr.Element, a, b fr.Vector) error {
 	if err := s.walkRows(func(_ int, row *constraint.R1C) error {
-		even, odd := weights.next(), weights.next()
+		leftEven, even := weights.nextRow()
+		leftOdd, odd := weights.nextRow()
 		outsideBits.Add(outsideBits, &even).Add(outsideBits, &odd)
 		var scaled fr.Element
-		scaled.Mul(&even, z0)
+		scaled.Mul(&leftEven, z0)
 		s.accumulateFactor(a, row.L, &scaled)
 		s.accumulateFactor(b, row.R, &even)
-		scaled.Mul(&odd, z0)
+		scaled.Mul(&leftOdd, z0)
 		a[0].Add(&a[0], &scaled)
 		scaled.Neg(&odd)
 		s.accumulateFactor(b, row.O, &scaled)
@@ -92,10 +93,10 @@ func finishFactorOffsets(weights *lagrangeCursor, rows, constraintPoints, coset 
 			weight := weights.next()
 			outsideBits.Add(outsideBits, &weight)
 		}
-		out := weights.next()
+		left, out := weights.nextRow()
 		outsideBits.Add(outsideBits, &out)
 		var scaled fr.Element
-		a0.Add(a0, scaled.Mul(&out, z0))
+		a0.Add(a0, scaled.Mul(&left, z0))
 	}
 	d0, rho := weights.next(), weights.next()
 	outsideBits.Add(outsideBits, &d0).Add(outsideBits, &rho)
@@ -145,6 +146,13 @@ type lagrangeCursor struct {
 	width, index                int
 	blockRoots, denominators    fr.Vector
 	weights                     fr.Vector
+	shift, prefixScale          fr.Element
+	omitted                     []omittedCoset
+}
+
+type omittedCoset struct {
+	logSize int
+	power   fr.Element
 }
 
 func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
@@ -165,6 +173,52 @@ func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 		point: point, generator: g, prefactor: prefactor, width: bits.Len(uint(size - 1)),
 		blockRoots: blockRoots, denominators: make(fr.Vector, len(blockRoots)), weights: make(fr.Vector, len(blockRoots)),
 	}, nil
+}
+
+// newPrefixLagrangeCursor keeps the first count points in bit-reversed
+// order. Each aligned block in the omitted suffix is a coset whose root
+// polynomial is X^(2^logSize) - power.
+func newPrefixLagrangeCursor(point fr.Element, size, count int) (*lagrangeCursor, error) {
+	if count < 1 || count > size {
+		return nil, errors.New("invalid QAP interpolation prefix")
+	}
+	cursor, err := newLagrangeCursor(point, size)
+	if err != nil || count == size {
+		return cursor, err
+	}
+	for start := count; start < size; {
+		logSize := bits.TrailingZeros(uint(start))
+		exponent := reverseIndex(start, cursor.width) << logSize
+		var power fr.Element
+		power.Exp(cursor.generator, big.NewInt(int64(exponent)))
+		cursor.omitted = append(cursor.omitted, omittedCoset{logSize, power})
+		start += 1 << logSize
+	}
+	denominator := cursor.omittedVanishing(point)
+	cursor.prefixScale.Inverse(&denominator)
+	return cursor, nil
+}
+
+func (c *lagrangeCursor) omittedVanishing(point fr.Element) fr.Element {
+	value := fr.One()
+	var exponent int
+	for _, coset := range c.omitted {
+		for exponent < coset.logSize {
+			point.Square(&point)
+			exponent++
+		}
+		var gap fr.Element
+		value.Mul(&value, gap.Sub(&point, &coset.power))
+	}
+	return value
+}
+
+func (c *lagrangeCursor) vanishing(size int) (value fr.Element) {
+	value.SetUint64(uint64(size)).Mul(&value, &c.prefactor)
+	if len(c.omitted) > 0 {
+		value.Mul(&value, &c.prefixScale)
+	}
+	return value
 }
 
 // The low bits of a bit-reversed index select these roots. The remaining
@@ -196,20 +250,37 @@ func reverseIndex(index, width int) int {
 }
 
 func (c *lagrangeCursor) next() fr.Element {
+	_, weight := c.nextRow()
+	return weight
+}
+
+// nextRow returns the weight used for a row-left factor and the ordinary
+// Lagrange weight. The row-left Z0 multiplier cancels the omitted vanishing
+// polynomial at the root. Its weight only needs the common prefix scale.
+func (c *lagrangeCursor) nextRow() (left, weight fr.Element) {
 	offset := c.index % len(c.blockRoots)
 	if offset == 0 {
 		exponent := int64(reverseIndex(c.index, c.width))
 		var delta, domainPoint fr.Element
-		delta.Exp(c.generator, big.NewInt(exponent))
-		invertShiftedRoots(c.point, delta, c.blockRoots, c.denominators, c.weights)
-		delta.Mul(&delta, &c.prefactor)
+		c.shift.Exp(c.generator, big.NewInt(exponent))
+		invertShiftedRoots(c.point, c.shift, c.blockRoots, c.denominators, c.weights)
+		delta.Mul(&c.shift, &c.prefactor)
 		for i, root := range c.blockRoots {
 			domainPoint.Mul(&root, &delta)
 			c.weights[i].Mul(&c.weights[i], &domainPoint)
 		}
 	}
 	c.index++
-	return c.weights[offset]
+	left = c.weights[offset]
+	if len(c.omitted) == 0 {
+		return left, left
+	}
+	var root fr.Element
+	root.Mul(&c.shift, &c.blockRoots[offset])
+	omitted := c.omittedVanishing(root)
+	left.Mul(&left, &c.prefixScale)
+	weight.Mul(&left, &omitted)
+	return left, weight
 }
 
 // The disjoint interpolation domains ensure that each denominator is

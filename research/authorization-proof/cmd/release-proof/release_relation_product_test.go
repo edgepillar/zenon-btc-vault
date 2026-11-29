@@ -140,6 +140,11 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		direct := checkLinkedQAPPoint(t, best, packed)
 		debug.FreeOSMemory()
 		checkFullLinkedKeyQuotient(t, best, packed, direct)
+		debug.FreeOSMemory()
+		unpadded := checkUnpaddedLinkedQAP(t, best, packed, *new(fr.Element).SetUint64(5))
+		if unpadded.Remainder != direct.Remainder {
+			t.Fatal("omitting Boolean padding changed the row remainder")
+		}
 	}
 	return best
 }

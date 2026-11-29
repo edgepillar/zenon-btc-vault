@@ -298,8 +298,7 @@ public instance, constraint coefficients and evaluation point. For the
 retained G2 witness, the streamed factors combined under the witness bits
 matched independent evaluation of the interpolated witness polynomials.
 The G2 measurement with factor checks took 55.27 seconds and peaked at
-7.31 GiB RSS. The full Proof B QAP and Praxis encryption and decryption
-remain open.
+7.31 GiB RSS.
 [Streamed factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294923470/job/141446616977)
 
 In the compact layout, Praxis's Booleanity points enforce the bit wires
@@ -534,6 +533,24 @@ and a `2^26` domain. The 256-point layout used 27,963,989 bits and
 peak RSS, and the archived P2WPKH profile also passed.
 [Fixed G1 table qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46311766358)
 
+At `3c3ddcbb59a1395806e67682ae43f2c2b5097d27`, SHA-256 parity and
+majority use two bits of a bounded sum. The RFC 9380 transcript decreased
+from 11,984,919 to 116,669 private witness bits. Both retained proofs
+passed. The signed Taproot 128-point layout used 17,141,203 bits and
+220,457 rows. Interpolation took 67.658 seconds for the 67,108,864-slot
+key quotient, with both quotient evaluations agreeing at `t = 5`.
+[SHA-256 and full QAP qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46312547044/job/141502019851)
+
+At `4640435a5bcbdf18a86bb20b747f1a0063c9e243`, base-field canonicality
+uses four Boolean selectors and a 64-bit bound on one selected prefix
+gap. The controls checked a canonical and a noncanonical operand at
+each limb and rejected a noncanonical product. Both retained proof
+profiles passed. The 256-point signed Taproot layout checked 173,489
+rows with 12,046,225 bits. The 128-point layout fits a `2^26` domain
+with 13,091,689 bits and 177,605 rows. The full relation's signed test
+process took 121.27 seconds and peaked at 2,751,148 KiB RSS.
+[Selected limb qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46312932231)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -569,8 +586,8 @@ the resulting necessary inequality is
 `2^402 * 4,838,400^2 * N^3 < q^2`, with `q` the BN254 scalar modulus.
 
 The exact integer cutoff is `N <= 1,255,991`. The 256-point layout with
-shared input digits has 29,784,277 witness bits before padding and
-exceeds that cutoff by a factor of 23.7. An encoding that meets this
+the selected limb gap has 12,046,225 witness bits before padding and
+exceeds that cutoff by a factor of 9.6. An encoding that meets this
 necessary bound still needs to satisfy the remaining admissibility
 conditions. The bound fixes a target for the next reduction of the
 release relation.
