@@ -1,5 +1,5 @@
-// Package bqs lowers a BN254 R1CS with fixed public inputs to a factored
-// Boolean quadratic system over the same field.
+// Package bqs measures the factored Boolean quadratic equations obtained
+// from the rows of a BN254 R1CS with fixed public inputs.
 package bqs
 
 import (
@@ -14,20 +14,20 @@ import (
 // Limit the packed witness to 128 MiB in the research prototype.
 const maxWitnessBits = 1 << 30
 
-// System stores the factored equations without expanding their linear forms.
+// RowMeasurement stores the equations without expanding their linear forms.
 // Public wires become multiples of the implicit Boolean coordinate w0 = 1.
 // Each remaining wire is the linear form sum(2^j * b_j), with fr.Bits bits.
 // Substituting these forms into L(w)*R(w) = O(w) yields one product per row.
-// Canonical field encodings lift every field solution, and reducing each word
-// modulo Fr maps every Boolean solution back to a field solution.
-type System struct {
+// This preserves satisfaction of the rows. The Groth16 backend can impose
+// additional obligations, including its commitment transcript.
+type RowMeasurement struct {
 	source *bn254cs.R1CS
 	fixed  []fr.Element
 	wires  int
 	bits   int
 }
 
-func New(source *bn254cs.R1CS, public []fr.Element) (*System, error) {
+func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
 	if source == nil || source.Type != constraint.SystemR1CS || source.GetNbConstraints() == 0 {
 		return nil, errors.New("a nonempty BN254 R1CS is required")
 	}
@@ -38,16 +38,31 @@ func New(source *bn254cs.R1CS, public []fr.Element) (*System, error) {
 	if private < 0 || private > maxWitnessBits/fr.Bits {
 		return nil, errors.New("Boolean witness exceeds the prototype limit")
 	}
-	return &System{source: source, fixed: append([]fr.Element(nil), public...), wires: len(public) + private, bits: private * fr.Bits}, nil
+	return &RowMeasurement{
+		source: source,
+		fixed:  append([]fr.Element(nil), public...),
+		wires:  len(public) + private,
+		bits:   private * fr.Bits,
+	}, nil
 }
 
 // WitnessBits excludes the implicit coordinate w0.
-func (s *System) WitnessBits() int {
+func (s *RowMeasurement) WitnessBits() int {
 	return s.bits
 }
 
+// RequireNoExternalCommitments rejects a source with commitment checks delegated
+// to the proving backend. Their challenge wires have no binding in the
+// row measurement, so those rows cannot serve as a release predicate.
+func (s *RowMeasurement) RequireNoExternalCommitments() error {
+	if len(s.source.GetCommitments().CommitmentIndexes()) != 0 {
+		return errors.New("R1CS rows require external Groth16 commitment checks")
+	}
+	return nil
+}
+
 // Pack converts a solved assignment into consecutive little-endian bit words.
-func (s *System) Pack(assignment fr.Vector) ([]byte, error) {
+func (s *RowMeasurement) Pack(assignment fr.Vector) ([]byte, error) {
 	if len(assignment) != s.wires {
 		return nil, errors.New("unexpected field assignment length")
 	}
@@ -81,9 +96,8 @@ func (e *RejectedRow) Error() string {
 	return fmt.Sprintf("unsatisfied Boolean quadratic equation %d", e.Index)
 }
 
-// Check evaluates the factored Boolean equations. It neither calls the gnark
-// solver nor uses its hint outputs except as bits supplied by the witness.
-func (s *System) Check(packed []byte) error {
+// CheckRows evaluates the factored Boolean equations independently of the solver.
+func (s *RowMeasurement) CheckRows(packed []byte) error {
 	if len(packed) != (s.bits+7)/8 {
 		return errors.New("unexpected packed Boolean witness length")
 	}
@@ -125,7 +139,7 @@ func (s *System) Check(packed []byte) error {
 	return nil
 }
 
-func (s *System) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
+func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
 	for _, term := range form {
 		coefficient := &s.source.Coefficients[term.CoeffID()]
 		if term.IsConstant() {

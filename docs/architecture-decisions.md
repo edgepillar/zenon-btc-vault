@@ -152,11 +152,38 @@ two public instance limbs and the decoded proof as witness. It checks
 the G1 and G2 subgroups, the RFC 9380 transcript, the Pedersen opening
 and the Groth16 pairing. It compiled to 2,004,629 constraints. The hosted
 test took 8.04 seconds including compilation and rejected a changed
-instance and an altered proof of knowledge. Praxis qualification still
-requires the corresponding Boolean encoding and an encryption and
-decryption run.
+instance and an altered proof of knowledge.
 [Verifier circuit job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290005074/job/141431233659) ·
 [Accepted Settlement proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15319949445)
+
+### Boolean row measurement
+
+The initial Boolean reduction fixes the retained key and the two instance
+limbs. It substitutes 254 binary coordinates for each remaining wire and
+evaluates all 2,004,629 rank-one rows on the packed assignment. The hosted
+test evaluated 806,023,788 coordinates in 100,752,974 bytes, and a changed
+instance or mutated proof bit failed an equation. The reduction and
+controls took 1.66 seconds within the verifier test.
+[Boolean row measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290977368/job/141434286105)
+
+With one product per row, Praxis Definition 4.6 uses size-two cosets
+and needs 810,033,048 evaluation points for this layout. The paper's FFT
+path would require order 2^30. The BN254 scalar field supports power-of-two
+subgroups up to order 2^28. This rules out that FFT layout for the direct
+reduction. The paper also defines a construction with arbitrary admissible
+points. It has a distinct cost.
+[Praxis v1, Section 4.4](https://arxiv.org/pdf/2611.28552v1#page=26)
+
+The emulated field and lookup gadgets also depend on a challenge supplied
+by gnark's Groth16 backend. The row reduction represents that challenge as
+an assignment wire. A standalone release predicate must constrain the
+challenge and its binding to committed values, or use arithmetic with
+direct checks. The row test therefore measures a circuit component.
+Encryption and decryption remain open.
+[Pinned emulated field checks](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/math/emulated/field_mul.go#L369-L417) ·
+[Pinned lookup checks](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/internal/logderivarg/logderivarg.go#L103-L116)
+
+### Published parameter profiles
 
 | | Praxis v1 | BABE |
 | --- | --- | --- |

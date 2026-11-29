@@ -27,37 +27,44 @@ func checkRetainedBooleanRelation(t *testing.T, compiled constraint.ConstraintSy
 	public := []fr.Element{fr.One(), {}, {}}
 	public[1].SetBytes(instance[:16])
 	public[2].SetBytes(instance[16:])
-	relation, err := bqs.New(source, public)
+	relation, err := bqs.NewRowMeasurement(source, public)
 	if err != nil {
 		t.Fatal(err)
+	}
+	commitments, ok := source.GetCommitments().(constraint.Groth16Commitments)
+	if !ok || len(commitments) != 1 {
+		t.Fatal("unexpected backend commitment profile for the row measurement")
+	}
+	if err := relation.RequireNoExternalCommitments(); err == nil {
+		t.Fatal("row measurement accepted a release predicate with an external commitment")
 	}
 	packed, err := relation.Pack(assignment.W)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := relation.Check(packed); err != nil {
-		t.Fatalf("Boolean verifier rejected the retained proof: %v", err)
+	if err := relation.CheckRows(packed); err != nil {
+		t.Fatalf("Boolean row measurement rejected the retained assignment: %v", err)
 	}
 	packedDigest := sha256.Sum256(packed)
 
 	instance[31] ^= 1
 	public[2].SetBytes(instance[16:])
-	changed, err := bqs.New(source, public)
+	changed, err := bqs.NewRowMeasurement(source, public)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rejected *bqs.RejectedRow
-	if err := changed.Check(packed); !errors.As(err, &rejected) {
+	if err := changed.CheckRows(packed); !errors.As(err, &rejected) {
 		t.Fatalf("changed public instance must fail an equation, got %v", err)
 	}
 	instanceRow := rejected.Index
 	packed[0] ^= 1
-	if err := relation.Check(packed); !errors.As(err, &rejected) {
+	if err := relation.CheckRows(packed); !errors.As(err, &rejected) {
 		t.Fatalf("changed proof bit must fail an equation, got %v", err)
 	}
 	proofRow := rejected.Index
-	if err := relation.Check(packed[:len(packed)-1]); err == nil {
-		t.Fatal("Boolean verifier accepted a truncated assignment")
+	if err := relation.CheckRows(packed[:len(packed)-1]); err == nil {
+		t.Fatal("Boolean row measurement accepted a truncated assignment")
 	}
 
 	// Praxis Definition 4.6. A single product per constraint gives coset
@@ -68,7 +75,7 @@ func checkRetainedBooleanRelation(t *testing.T, compiled constraint.ConstraintSy
 	order := fr.Modulus()
 	order.Sub(order, big.NewInt(1))
 	subgroupLimit := uint64(1) << order.TrailingZeroBits()
-	t.Logf("BOOLEAN_RELATION witness_bits=%d packed_bytes=%d constraints=%d max_products=1 qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t packed_sha256=%x changed_instance_row=%d changed_proof_row=%d",
+	t.Logf("BOOLEAN_ROWS witness_bits=%d packed_bytes=%d constraints=%d max_products=1 qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t packed_sha256=%x changed_instance_row=%d changed_proof_row=%d external_commitments=%d committed_private_wires=%d standalone=false",
 		relation.WitnessBits(), len(packed), rows, points, requiredDomain, subgroupLimit, requiredDomain <= subgroupLimit,
-		packedDigest, instanceRow, proofRow)
+		packedDigest, instanceRow, proofRow, len(commitments), len(commitments[0].PrivateCommitted))
 }
