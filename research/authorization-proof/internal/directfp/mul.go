@@ -10,7 +10,6 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
-	"github.com/consensys/gnark/std/math/cmp"
 )
 
 const (
@@ -25,7 +24,7 @@ const (
 type Limbs [limbCount]frontend.Variable
 
 func init() {
-	solver.RegisterHint(mulWitness)
+	solver.RegisterHint(mulWitness, canonicalSlackWitness)
 }
 
 // AssertMul constrains a*b = output in the base field, with all three
@@ -48,14 +47,25 @@ func requireScalarField(api frontend.API) error {
 }
 
 func assertCanonical(api frontend.API, elements ...Limbs) {
-	modulus := fp.Modulus()
-	var limit [fp.Bits]frontend.Variable
-	for i := range limit {
-		limit[i] = modulus.Bit(i)
-	}
+	limit := words(new(big.Int).Sub(fp.Modulus(), big.NewInt(1)))
+	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
+	f := field{api}
 	for _, element := range elements {
-		bits := rangeLimbs(api, element)
-		api.AssertIsEqual(cmp.IsLessBinary(api, bits, limit[:]), 1)
+		rangeLimbs(api, element)
+		w := f.hint(canonicalSlackWitness, fp.Bits+limbCount-1, element[:]...)
+		var carry frontend.Variable = 0
+		for i := range limbCount {
+			slack := api.FromBinary(w[i*limbBits : min((i+1)*limbBits, fp.Bits)]...)
+			var next frontend.Variable = 0
+			if i < limbCount-1 {
+				next = w[fp.Bits+i]
+				api.AssertIsBoolean(next)
+			}
+			// Summing the columns as integers proves element + slack = p-1.
+			// The limb bounds keep each side below the scalar modulus.
+			api.AssertIsEqual(api.Add(element[i], slack, carry), api.Add(limit[i], api.Mul(radix, next)))
+			carry = next
+		}
 	}
 }
 
@@ -102,12 +112,10 @@ func checkMulColumns(api frontend.API, a, b, output Limbs, witness []frontend.Va
 	}
 }
 
-func rangeLimbs(api frontend.API, element Limbs) []frontend.Variable {
-	bits := make([]frontend.Variable, 0, fp.Bits)
+func rangeLimbs(api frontend.API, element Limbs) {
 	for i, limb := range element {
-		bits = append(bits, api.ToBinary(limb, min(limbBits, fp.Bits-i*limbBits))...)
+		api.ToBinary(limb, min(limbBits, fp.Bits-i*limbBits))
 	}
-	return bits
 }
 
 func words(value *big.Int) [limbCount]*big.Int {
@@ -125,6 +133,30 @@ func fromWords(in []*big.Int) *big.Int {
 		value.Lsh(value, limbBits).Add(value, in[i])
 	}
 	return value
+}
+
+func canonicalSlackWitness(_ *big.Int, in, out []*big.Int) error {
+	if len(in) != limbCount || len(out) != fp.Bits+limbCount-1 {
+		return errors.New("unexpected canonical slack hint shape")
+	}
+	limit := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
+	slack := new(big.Int).Sub(limit, fromWords(in))
+	if slack.Sign() < 0 {
+		for _, limb := range out {
+			limb.SetUint64(0)
+		}
+		return nil
+	}
+	for i := range fp.Bits {
+		out[i].SetUint64(uint64(slack.Bit(i)))
+	}
+	var sum big.Int
+	limbs := words(slack)
+	for i := range limbCount - 1 {
+		sum.Add(&sum, in[i]).Add(&sum, limbs[i]).Rsh(&sum, limbBits)
+		out[fp.Bits+i].Set(&sum)
+	}
+	return nil
 }
 
 func mulWitness(_ *big.Int, in, out []*big.Int) error {

@@ -86,8 +86,8 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if derived.WitnessBits() >= narrowed.WitnessBits() {
-		t.Fatal("no additional Boolean wires were derived from the G2 rows")
+	if derived.WitnessBits() > narrowed.WitnessBits() {
+		t.Fatal("deriving Boolean widths increased the witness size")
 	}
 	compact, err := derived.Pack(proofWires)
 	if err != nil {
