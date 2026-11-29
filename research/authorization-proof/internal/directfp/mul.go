@@ -32,19 +32,34 @@ func init() {
 // bounded integer equations. The checks use neither lookup arguments nor
 // an external commitment challenge.
 func AssertMul(api frontend.API, a, b, output Limbs) error {
-	if api.Compiler().Field().Cmp(fr.Modulus()) != 0 {
-		return errors.New("direct base-field multiplication requires the BN254 scalar field")
+	if err := requireScalarField(api); err != nil {
+		return err
 	}
+	assertCanonical(api, a, b, output)
+	return assertMulCanonical(api, a, b, output)
+}
+
+func requireScalarField(api frontend.API) error {
+	if api.Compiler().Field().Cmp(fr.Modulus()) != 0 {
+		return errors.New("direct base-field arithmetic requires the BN254 scalar field")
+	}
+	return nil
+}
+
+func assertCanonical(api frontend.API, elements ...Limbs) {
 	modulus := fp.Modulus()
 	var limit [fp.Bits]frontend.Variable
 	for i := range limit {
 		limit[i] = modulus.Bit(i)
 	}
-	for _, element := range []Limbs{a, b, output} {
+	for _, element := range elements {
 		bits := rangeLimbs(api, element)
 		api.AssertIsEqual(cmp.IsLessBinary(api, bits, limit[:]), 1)
 	}
+}
 
+// assertMulCanonical uses limb bounds established by assertCanonical.
+func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
 	inputs := make([]frontend.Variable, 0, 2*limbCount)
 	inputs = append(inputs, a[:]...)
 	inputs = append(inputs, b[:]...)
@@ -57,7 +72,7 @@ func AssertMul(api frontend.API, a, b, output Limbs) error {
 
 	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
 	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
-	modulusLimbs := words(modulus)
+	modulusLimbs := words(fp.Modulus())
 	var carry frontend.Variable = 0
 	for column := range columns {
 		var next frontend.Variable = 0

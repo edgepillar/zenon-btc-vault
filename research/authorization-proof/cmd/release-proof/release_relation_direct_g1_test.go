@@ -63,9 +63,9 @@ func TestRetainedReleaseProofDirectG1(t *testing.T) {
 	if err := rows.RequireNoExternalCommitments(); err != nil {
 		t.Fatal(err)
 	}
-	solve := func(t *testing.T, point bn254.G1Affine) (any, error) {
+	solve := func(t *testing.T, point *directG1Membership) (any, error) {
 		t.Helper()
-		w, err := frontend.NewWitness(directG1Assignment(point), ecc.BN254.ScalarField())
+		w, err := frontend.NewWitness(point, ecc.BN254.ScalarField())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestRetainedReleaseProofDirectG1(t *testing.T) {
 	}
 	points := []bn254.G1Affine{cert.proof.Ar, cert.proof.Krs, cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	for i, point := range points {
-		assignment, err := solve(t, point)
+		assignment, err := solve(t, directG1Assignment(point))
 		if err != nil {
 			t.Fatalf("retained point %d: %v", i, err)
 		}
@@ -95,18 +95,24 @@ func TestRetainedReleaseProofDirectG1(t *testing.T) {
 	if wrapPoint.Y.Sqrt(&two) == nil || !wrapPoint.IsOnCurve() {
 		t.Fatal("expected an on-curve point exercising base-field wraparound")
 	}
-	if _, err := solve(t, wrapPoint); err != nil {
+	if _, err := solve(t, directG1Assignment(wrapPoint)); err != nil {
 		t.Fatalf("direct G1 circuit rejected base-field wraparound: %v", err)
 	}
 	changed.Y.Add(&changed.Y, &one)
 	if changed.IsOnCurve() {
 		t.Fatal("changed point remained on the curve")
 	}
-	if _, err := solve(t, changed); err == nil {
+	if _, err := solve(t, directG1Assignment(changed)); err == nil {
 		t.Fatal("direct G1 circuit accepted an off-curve point")
 	}
-	if _, err := solve(t, bn254.G1Affine{}); err == nil {
+	if _, err := solve(t, directG1Assignment(bn254.G1Affine{})); err == nil {
 		t.Fatal("direct G1 circuit accepted the infinity representation")
 	}
-	t.Logf("DIRECT_G1 constraints=%d external_commitments=0 real_points=%d wraparound=accepted off_curve=rejected infinity=rejected", cs.GetNbConstraints(), len(points))
+	generator := bn254.G1Affine{X: one, Y: two}
+	noncanonical := directG1Assignment(generator)
+	noncanonical.X = baseFieldLimbs(new(big.Int).Add(fp.Modulus(), big.NewInt(1)))
+	if _, err := solve(t, noncanonical); err == nil {
+		t.Fatal("direct G1 circuit accepted a noncanonical coordinate")
+	}
+	t.Logf("DIRECT_G1 constraints=%d external_commitments=0 real_points=%d wraparound=accepted off_curve=rejected infinity=rejected noncanonical=rejected", cs.GetNbConstraints(), len(points))
 }

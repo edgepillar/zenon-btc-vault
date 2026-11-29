@@ -18,13 +18,17 @@ type G1Witness struct {
 // AssertFiniteG1 constrains canonical coordinates on y^2 = x^3 + 3 over Fp.
 // BN254 G1 has cofactor one. The finite affine equation excludes infinity.
 func AssertFiniteG1(api frontend.API, x, y Limbs, w G1Witness) error {
-	if err := AssertMul(api, x, x, w.XSquare); err != nil {
+	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if err := AssertMul(api, w.XSquare, x, w.XCube); err != nil {
+	assertCanonical(api, x, y, w.XSquare, w.XCube, w.YSquare)
+	if err := assertMulCanonical(api, x, x, w.XSquare); err != nil {
 		return err
 	}
-	if err := AssertMul(api, y, y, w.YSquare); err != nil {
+	if err := assertMulCanonical(api, w.XSquare, x, w.XCube); err != nil {
+		return err
+	}
+	if err := assertMulCanonical(api, y, y, w.YSquare); err != nil {
 		return err
 	}
 	assertAddThree(api, w.XCube, w.YSquare, w.Wrap)
