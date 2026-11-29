@@ -191,9 +191,16 @@ seven bounded integer equations for the product, quotient and carries.
 It used 2,231 rank-one constraints and zero backend commitments. The
 hosted test used two coordinates of the retained Proof B, evaluated the
 resulting rows independently, and rejected a changed product and a
-noncanonical representative. Extending this arithmetic to the full
-Groth16 verifier requires group, pairing and transcript checks.
+noncanonical representative.
 [Multiplication circuit job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46291523478/job/141435980067)
+
+The direct finite G1 circuit applied this arithmetic to all four G1
+points of the retained Proof B. It used 4,656 rank-one constraints per
+point and zero backend commitments after sharing checks on repeated
+limbs. It accepted base-field wraparound and rejected off-curve,
+noncanonical and infinity encodings. G2, pairing and commitment
+transcript constraints remain necessary for a standalone verifier.
+[Finite G1 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46292052166/job/141437625140)
 
 ### Published parameter profiles
 
