@@ -158,6 +158,13 @@ data on one runner while the separate proof jobs finish. The Groth16 artifact
 polling limit is 290 minutes, subject to the release job's total 350-minute
 limit. A fresh dispatch starts a new capture, registration and proof journal.
 
+The workflow registers a Taproot key-path payout and checks the pending
+authorization against its exact Bitcoin target. It advances the Bitcoin tip
+while proving is pending. Once the native checkpoint gate passes, the fixture
+rechecks the original funding block and CSV cutoff and publishes the payout
+with a relayer's P2A child. The staged Bitcoin regtest uses synthetic source
+inputs to check this path. The archived release below uses P2WSH.
+
 The Groth16 job reserves at least 42 GiB of workspace and requires 42 GiB of
 combined RAM and swap. The standard Ubuntu runner lost communication in the
 consolidation run [46188054797](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797).

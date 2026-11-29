@@ -60,5 +60,10 @@ original registration is refused in both states.
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
 review evidence for the exact Schnorr adaptor backend and its nonce handling.
-The native Zeno release experiment continues to use the original P2WSH
-registration and its retained evidence.
+
+The manual Zeno release workflow selects the Taproot profile. It advances
+Bitcoin after checking the pending source proposal. After the native
+checkpoint gate, it rechecks the original funding block and the current
+cutoff, then submits the registered parent with a new fee child. Bitcoin
+regtest exercises these stages with synthetic source inputs. The archived
+native Zeno release receipt covers the original P2WSH profile.

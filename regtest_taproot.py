@@ -35,6 +35,12 @@ class FundingBlock:
     vault_script: str
 
 
+def create_vault_wallets(rpc):
+    for wallet in ("miner", "depositor", "recipient", "relayer"):
+        rpc.call("createwallet", wallet)
+    rpc.call("createwallet", "depositor-refund", False, True)
+
+
 def install_vault_descriptor(rpc):
     depositor, recipient, refund = (synthetic_wif() for _ in range(3))
     depositor_pub, recipient_pub, refund_pub = (public_key(rpc, key) for key in (depositor, recipient, refund))
@@ -158,9 +164,14 @@ def register_taproot_release(rpc, withdrawal, raw, funding_block, sponsor_child)
     return candidate
 
 
-def open_before_refund(rpc, authorized, message, proof, funding_block):
-    tip_height = current_funding_tip(rpc, authorized.registration.withdrawal, funding_block)
+def require_open_window(rpc, withdrawal, funding_block):
+    tip_height = current_funding_tip(rpc, withdrawal, funding_block)
     require(tip_height + 1 < funding_block.height + REFUND_DELAY, "The release window has closed")
+    return tip_height
+
+
+def open_before_refund(rpc, authorized, message, proof, funding_block):
+    require_open_window(rpc, authorized.registration.withdrawal, funding_block)
     return authorized.release_signed_transaction(message, proof, observed_bitcoin_genesis=REGTEST_GENESIS)
 
 
@@ -182,9 +193,8 @@ def require_confirmed_payout(rpc, parent, script, amount_sats):
 
 def run_controls(rpc, vault_sats):
     require(50_000 <= vault_sats <= COIN, "Vault amount must be between 50000 and 100000000 satoshis")
-    for wallet in ("miner", "depositor", "recipient", "relayer", "backup-relayer"):
-        rpc.call("createwallet", wallet)
-    rpc.call("createwallet", "depositor-refund", False, True)
+    create_vault_wallets(rpc)
+    rpc.call("createwallet", "backup-relayer")
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")

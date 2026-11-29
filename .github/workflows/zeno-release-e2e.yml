@@ -110,7 +110,7 @@ jobs:
         shell: bash
         run: |
           bash .github/scripts/install-bitcoind.sh "$VALIDITY_WORK"
-          python3 -B -m vault_evidence.regtest_release prepare "$VALIDITY_WORK" "$VALIDITY_WORK/bitcoind"
+          python3 -B -m vault_evidence.regtest_release prepare "$VALIDITY_WORK" "$VALIDITY_WORK/bitcoind" --taproot
 
       - name: Capture the three pending calls and verify the selected target
         timeout-minutes: 75
@@ -194,6 +194,10 @@ jobs:
             cd "$VALIDITY_WORK"
             jq -e --slurpfile checkpoint native-checkpoint.json '
               $checkpoint[0] as $view |
+              .schema == 2 and .bitcoin.profile == "taproot-musig2" and
+              .bitcoin.fundingHeight < .bitcoin.releaseTipHeight and
+              .bitcoin.height == (.bitcoin.releaseTipHeight + 1) and .bitcoin.height < .bitcoin.refundHeight and
+              .bitcoin.sponsorFeeSats > 0 and
               .zeno.eligibleAt == $view.selected.height and .zeno.eligibleMomentum == $view.selected.hash and
               .zeno.eligibleRoot == $view.selected.stateRoot and .nativeCheckpoint.cut == $view.cut and
               .nativeCheckpoint.requiredSuccessors == 30 and .bitcoin.confirmations == 1

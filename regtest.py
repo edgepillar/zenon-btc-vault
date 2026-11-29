@@ -74,11 +74,11 @@ class BitcoinRPC:
 
 
 @contextmanager
-def start_regtest(bitcoind, datadir, *, resume_tip=None):
-    if resume_tip is None:
-        require(datadir.is_dir() and not any(datadir.iterdir()), "Use an existing empty data directory")
-    else:
+def start_regtest(bitcoind, datadir, *, resume_tip=None, resume=False):
+    if resume or resume_tip is not None:
         require((datadir / "regtest" / "blocks" / "blk00000.dat").is_file(), "Missing the owned regtest chain")
+    else:
+        require(datadir.is_dir() and not any(datadir.iterdir()), "Use an existing empty data directory")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as port_probe:
         port_probe.bind(("127.0.0.1", 0))
         port = port_probe.getsockname()[1]

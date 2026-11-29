@@ -32,3 +32,5 @@ jobs:
           python3 -B regtest_fee_paths.py --bitcoind "${work_dir}/bitcoind" --datadir "$fees_datadir"
           taproot_datadir="$(mktemp -d "${work_dir}/regtest-taproot.XXXXXX")"
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
+          staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
+          python3 -B -m tests.regtest_staged_taproot "$staged_datadir" "${work_dir}/bitcoind"

@@ -66,8 +66,8 @@ entries and leave completeness open.
 At intake, confirm the registered funding outpoint and budget time for the
 source delay, proving, ciphertext retrieval and Bitcoin confirmation. A
 closed refund window or spent outpoint holds a new release. The native
-regtest guard checks the original Bitcoin tip and registration again after
-the source wait.
+Taproot regtest guard checks the original funding block, current Bitcoin
+height and unspent output after the source wait.
 
 A disclosed witness can still open its ciphertext. A disclosed signed
 transaction can compete for the funding output until a confirmed spend
