@@ -28,6 +28,9 @@ func (s *RowMeasurement) WithDerivedBooleanWidths() (*RowMeasurement, error) {
 	for row := iter.Next(); row != nil; row = iter.Next() {
 		count++
 		if index, ok := result.derivedBoolean(row); ok {
+			if _, aliased := result.aliases[len(result.fixed)+index]; aliased {
+				continue
+			}
 			result.booleanWire[index] = true
 			result.bits -= fr.Bits - 1
 		}

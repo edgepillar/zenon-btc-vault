@@ -121,6 +121,27 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	compact[0] ^= 1
 	t.Logf("DIRECT_G2_COMPACT source_rows=%d retained_rows=%d witness_bits=%d changed_coordinate=rejected",
 		derived.Constraints(), filtered.Constraints(), filtered.WitnessBits())
+	aliased, err := filtered.WithPackedWordAliases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if aliased.Constraints() >= filtered.Constraints() || aliased.WitnessBits() >= filtered.WitnessBits() {
+		t.Fatal("packing equalities must reduce both the G2 witness and the row count")
+	}
+	compact, err = aliased.Pack(proofWires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aliased.CheckRows(compact); err != nil {
+		t.Fatal(err)
+	}
+	compact[0] ^= 1
+	if err := aliased.CheckRows(compact); !errors.As(err, &changedRow) {
+		t.Fatalf("substituting packed words must preserve the changed-bit rejection: %v", err)
+	}
+	compact[0] ^= 1
+	t.Logf("DIRECT_G2_PACKED_WORDS packed_words=%d retained_rows=%d witness_bits=%d changed_coordinate=rejected",
+		filtered.Constraints()-aliased.Constraints(), aliased.Constraints(), aliased.WitnessBits())
 
 	var seed bn254.E2
 	seed.A0.SetUint64(7)
@@ -155,15 +176,15 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	t.Logf("DIRECT_G2 constraints=%d witness_bits=%d external_commitments=0 real_proof_point=true wrong_subgroup_row=%d off_curve=rejected infinity=rejected",
 		cs.GetNbConstraints(), rows.WitnessBits(), subgroupRow)
 	t.Run("rank-one QAP", func(t *testing.T) {
-		qap, err := filtered.BuildRankOneQAP(compact)
+		qap, err := aliased.BuildRankOneQAP(compact)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, point := range []uint64{5, 7} {
 			checkQAPIdentities(t, qap, point)
 		}
-		checkFactorEvaluations(t, filtered, qap, compact, 5)
+		checkFactorEvaluations(t, aliased, qap, compact, 5)
 		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified factors=verified",
-			filtered.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+			aliased.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
 	})
 }

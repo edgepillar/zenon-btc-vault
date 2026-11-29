@@ -15,7 +15,7 @@ func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Ve
 	if err != nil {
 		t.Fatal(err)
 	}
-	narrowed, err = narrowed.WithoutRedundantBooleanRows()
+	narrowed, err = narrowed.WithPackedWordAliases()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,6 +29,8 @@ type RowMeasurement struct {
 	constraints     int
 	booleanWire     []bool
 	omitBooleanRows bool
+	aliases         map[int]constraint.LinearExpression
+	aliasRows       []bool
 }
 
 func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
@@ -65,6 +67,9 @@ func (s *RowMeasurement) Constraints() int {
 // row explicitly enforces x*(1-x)=0. Both solutions of that polynomial carry
 // over to the narrower word. Remaining words still reduce modulo Fr.
 func (s *RowMeasurement) WithExplicitBooleanWidths() (*RowMeasurement, error) {
+	if s.booleanWire != nil {
+		return s, nil
+	}
 	narrowed := *s
 	private := s.wires - len(s.fixed)
 	narrowed.booleanWire = make([]bool, private)
@@ -129,10 +134,10 @@ func (s *RowMeasurement) WithoutRedundantBooleanRows() (*RowMeasurement, error) 
 	iter := s.source.GetR1CIterator()
 	count, remaining := 0, 0
 	for row := iter.Next(); row != nil; row = iter.Next() {
-		count++
-		if !filtered.omitsRow(row) {
+		if !filtered.omitsRow(count, row) {
 			remaining++
 		}
+		count++
 	}
 	if count != s.source.GetNbConstraints() {
 		return nil, errors.New("R1CS iterator did not expose every equation")
@@ -141,7 +146,10 @@ func (s *RowMeasurement) WithoutRedundantBooleanRows() (*RowMeasurement, error) 
 	return &filtered, nil
 }
 
-func (s *RowMeasurement) omitsRow(row *constraint.R1C) bool {
+func (s *RowMeasurement) omitsRow(index int, row *constraint.R1C) bool {
+	if len(s.aliasRows) != 0 && index < len(s.aliasRows) && s.aliasRows[index] {
+		return true
+	}
 	if !s.omitBooleanRows {
 		return false
 	}
@@ -153,8 +161,9 @@ func (s *RowMeasurement) walkRows(visit func(int, *constraint.R1C) error) error 
 	iter := s.source.GetR1CIterator()
 	count, retained := 0, 0
 	for row := iter.Next(); row != nil; row = iter.Next() {
+		omitted := s.omitsRow(count, row)
 		count++
-		if s.omitsRow(row) {
+		if omitted {
 			continue
 		}
 		if retained >= s.constraints {
@@ -194,6 +203,12 @@ func (s *RowMeasurement) Pack(assignment fr.Vector) ([]byte, error) {
 	packed := make([]byte, (s.bits+7)/8)
 	position := 0
 	for i, value := range assignment[len(s.fixed):] {
+		if expression, ok := s.aliases[len(s.fixed)+i]; ok {
+			if value != s.linear(expression, assignment) {
+				return nil, fmt.Errorf("field wire %d differs from its bit expression", len(s.fixed)+i)
+			}
+			continue
+		}
 		if s.booleanWire != nil && s.booleanWire[i] {
 			if value.IsOne() {
 				packed[position/8] |= 1 << (position % 8)
@@ -254,6 +269,9 @@ func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
 	copy(values, s.fixed)
 	position := 0
 	for i := range values[len(s.fixed):] {
+		if _, ok := s.aliases[len(s.fixed)+i]; ok {
+			continue
+		}
 		value := &values[len(s.fixed)+i]
 		if s.booleanWire != nil && s.booleanWire[i] {
 			value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
@@ -272,6 +290,9 @@ func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
 			position += width
 		}
 		value.SetBytes(word[:])
+	}
+	for wire, expression := range s.aliases {
+		values[wire] = s.linear(expression, values)
 	}
 	return values, nil
 }

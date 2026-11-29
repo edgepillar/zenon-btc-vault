@@ -58,6 +58,10 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	outsideBits.Add(&outsideBits, &d0).Add(&outsideBits, &rho)
 	a[0].Add(&a[0], &rho)
 	b[0].Add(&b[0], &d0).Add(&b[0], &rho)
+	for wire, expression := range s.aliases {
+		s.accumulateFactor(a, expression, &a[wire])
+		s.accumulateFactor(b, expression, &b[wire])
+	}
 	// All Lagrange basis polynomials sum to one. Subtract the weight of
 	// every Booleanity point from A_0 before streaming coordinate zero.
 	one := fr.One()
@@ -68,6 +72,9 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	coordinate := 1
 	for private := range s.wires - len(s.fixed) {
 		wire := len(s.fixed) + private
+		if _, aliased := s.aliases[wire]; aliased {
+			continue
+		}
 		left, right := a[wire], b[wire]
 		width := fr.Bits
 		if s.booleanWire != nil && s.booleanWire[private] {
