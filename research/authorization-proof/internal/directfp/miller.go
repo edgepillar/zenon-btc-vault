@@ -63,7 +63,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 }
 
 func (f field) square12(a Fp12) Fp12 {
-	return f.mul12(a, a)
+	terms := a.powers()
+	return fp12FromPowers(f.convolveTower(terms, terms, 6, true))
 }
 
 func (f field) mul12ByLine(a Fp12, c3, c4 Fp2) Fp12 {

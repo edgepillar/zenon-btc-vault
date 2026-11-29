@@ -13,17 +13,28 @@ const G1WindowBits = 4
 // adds it to the accumulator. The caller binds the table to the fixed key
 // and the digits to the corresponding window of the scalar.
 func AssertG1WindowAdd(api frontend.API, before, after G1Point, table [1 << G1WindowBits]G1Point, digits [G1WindowBits]frontend.Variable) error {
-	f := field{api}
-	size := len(table)
-	for _, bit := range digits {
+	var weights [1 << G1WindowBits]frontend.Variable
+	weights[0] = 1
+	// Each prefix splits its weight between the two possible next bits.
+	// The same one-hot weights select all eight coordinates of one point.
+	for i, bit := range digits {
 		api.AssertIsBoolean(bit)
-		size /= 2
-		for i := range size {
-			odd, even := table[2*i+1], table[2*i]
-			table[i] = G1Point{X: f.selectG1Limbs(bit, odd.X, even.X), Y: f.selectG1Limbs(bit, odd.Y, even.Y)}
+		size := 1 << i
+		for j := range size {
+			weights[j+size] = api.Mul(weights[j], bit)
+			weights[j] = api.Sub(weights[j], weights[j+size])
 		}
 	}
-	return AssertG1Sum(api, before, table[0], after)
+	var selected G1Point
+	for i := range limbCount {
+		var x, y frontend.Variable = 0, 0
+		for j, weight := range weights {
+			x = api.Add(x, api.Mul(weight, table[j].X[i]))
+			y = api.Add(y, api.Mul(weight, table[j].Y[i]))
+		}
+		selected.X[i], selected.Y[i] = x, y
+	}
+	return AssertG1Sum(api, before, selected, after)
 }
 
 // AssertG1Sum checks addition of linked G1 points, including infinity.

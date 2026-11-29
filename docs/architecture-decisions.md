@@ -495,6 +495,23 @@ test process peaked at 2,736,892 KiB RSS.
 [Fused product qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46309791798/job/141493355861) ·
 [Archived P2WPKH qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46309791798/job/141493355585)
 
+At `418f01d6df89f60d9e9c70b44aebb88fddb86877`, the full QAP check used
+the 256-point layout. The quotient calculation reuses the row polynomial
+vectors across shifted subgroups and batches inversions in groups of at
+most 4,096. All 67,108,863 factors and the two quotient evaluations
+agreed at `t = 5`. Interpolating the full 134,217,728-slot key quotient
+took 137.121 seconds. The hosted process peaked at 11,465,012 KiB RSS.
+[Full fused QAP qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46310247230/job/141494777652)
+
+At `709653ae30dfe3f8920240ca11fde3818bb16447`, each linked input with a
+verified short binary decomposition uses its narrowest width. Blocks read
+their decomposition digits directly from the shared input or fixed
+constant. This reduced the shared layout from 2,485,650 to 624,846 bits.
+The 256-point witness checked 229,194 rows with 29,784,277 bits. The
+controls rejected a changed shared bit and an input outside the shortest
+of two linked widths.
+[Shared input bit qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46310598143/job/141495881441)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -527,11 +544,12 @@ with `R_tr >= 20` by (I2), and (I4) gives `Gamma_3 > 1`. Since
 the resulting necessary inequality is
 `2^402 * 4,838,400^2 * N^3 < q^2`, with `q` the BN254 scalar modulus.
 
-The exact integer cutoff is `N <= 1,255,991`. The 256-point fused layout
-has 32,995,857 witness bits before QAP padding and exceeds that cutoff
-by a factor of 26.3. An encoding that meets this necessary bound still
-needs to satisfy the remaining admissibility conditions. The bound fixes
-a target for the next reduction of the release relation.
+The exact integer cutoff is `N <= 1,255,991`. The 256-point layout with
+shared input digits has 29,784,277 witness bits before padding and
+exceeds that cutoff by a factor of 23.7. An encoding that meets this
+necessary bound still needs to satisfy the remaining admissibility
+conditions. The bound fixes a target for the next reduction of the
+release relation.
 [Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
 [Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
 

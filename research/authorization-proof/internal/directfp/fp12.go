@@ -59,14 +59,17 @@ func (a Fp12) powers() []towerTerm {
 }
 
 func (f field) mul12Sparse(a Fp12, b []towerTerm) Fp12 {
-	product := f.convolveTower(a.powers(), b, 6)
+	return fp12FromPowers(f.convolveTower(a.powers(), b, 6, false))
+}
+
+func fp12FromPowers(product []Fp2) Fp12 {
 	return Fp12{Fp6{product[0], product[2], product[4]}, Fp6{product[1], product[3], product[5]}}
 }
 
 func (f field) mul6(a, b Fp6) Fp6 {
 	product := f.convolveTower(
 		[]towerTerm{{0, a.B0}, {1, a.B1}, {2, a.B2}},
-		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3,
+		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false,
 	)
 	return Fp6{product[0], product[1], product[2]}
 }
@@ -78,21 +81,28 @@ type towerTerm struct {
 
 // convolveTower reduces the polynomial product modulo X^degree-(9+u).
 // Each base-field coefficient has one quotient and one set of carries.
-func (f field) convolveTower(a, b []towerTerm, degree int) []Fp2 {
+func (f field) convolveTower(a, b []towerTerm, degree int, square bool) []Fp2 {
 	type terms struct{ real, imaginary []weightedProduct }
 	coefficients := make([]terms, degree)
-	for _, left := range a {
-		for _, right := range b {
+	for i, left := range a {
+		for j, right := range b {
+			if square && j < i {
+				continue
+			}
+			multiple := int64(1)
+			if square && j > i {
+				multiple = 2
+			}
 			power := left.power + right.power
 			out := &coefficients[power%degree]
 			x, y := left.value, right.value
-			weight := int64(1)
+			weight := multiple
 			if power >= degree {
 				// Multiplication by 9+u sends (real, imaginary) to
 				// (9*real-imaginary, real+9*imaginary).
-				weight = 9
-				out.real = append(out.real, weightedProduct{x.A0, y.A1, -1}, weightedProduct{x.A1, y.A0, -1})
-				out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A0, 1}, weightedProduct{x.A1, y.A1, -1})
+				weight *= 9
+				out.real = append(out.real, weightedProduct{x.A0, y.A1, -multiple}, weightedProduct{x.A1, y.A0, -multiple})
+				out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A0, multiple}, weightedProduct{x.A1, y.A1, -multiple})
 			}
 			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight}, weightedProduct{x.A1, y.A1, -weight})
 			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})
