@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      sprint_b:
+        description: Select the release proof qualification mode
+        type: choice
+        options: [checks, settlement-benchmark]
+        default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
         type: boolean
@@ -26,8 +31,58 @@ env:
   GIT_CONFIG_VALUE_1: 'git@github.com:'
 
 jobs:
+  settlement-smt-benchmark:
+    if: inputs.sprint_b == 'settlement-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [direct, segments]
+    env:
+      SMT_BENCH_MODE: ${{ matrix.mode }}
+      GOMAXPROCS: '4'
+      GOMEMLIMIT: 10GiB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Measure the archived Settlement membership path
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/settlement-smt.XXXXXX")"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/modules"
+          fixture="$GITHUB_WORKSPACE/research/zeno-release-audit/fixture/acceptance.json"
+          go version
+          (
+            cd research/authorization-proof
+            timeout 7m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          format='SMT_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          if [[ "$SMT_BENCH_MODE" == direct ]]; then
+            args=("$work/release-proof" benchmark direct "$fixture")
+            set +e
+            sudo systemd-run --quiet --wait --pipe --unit=sprint-b-direct \
+              --uid="$(id -u)" --gid="$(id -g)" --working-directory="$GITHUB_WORKSPACE" \
+              --setenv=GOMAXPROCS=4 --setenv=GOMEMLIMIT=10GiB \
+              -p MemoryMax=12G -p MemorySwapMax=0 -p RuntimeMaxSec=15min \
+              /usr/bin/time -f "$format" "${args[@]}"
+            status=$?
+            set -e
+            systemctl show sprint-b-direct --property=Result,ExecMainCode,ExecMainStatus,MemoryPeak
+            printf 'SMT_DIRECT_SERVICE_EXIT %s\n' "$status"
+            exit "$status"
+          fi
+          timeout --kill-after=10s 31m /usr/bin/time -f "$format" \
+            "$work/release-proof" benchmark segments "$fixture"
+
   taproot-capture:
-    if: inputs.replay_taproot_capture
+    if: inputs.replay_taproot_capture && inputs.sprint_b != 'settlement-benchmark'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -76,7 +131,7 @@ jobs:
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
 
   evidence:
-    if: inputs.replay_taproot_capture != true
+    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -141,7 +196,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
-    if: inputs.replay_taproot_capture != true
+    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -181,7 +236,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
-    if: inputs.replay_taproot_capture != true
+    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
