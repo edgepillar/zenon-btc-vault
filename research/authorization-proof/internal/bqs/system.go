@@ -307,6 +307,9 @@ func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, va
 
 func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
 	for _, term := range form {
+		if term.CoeffID() == constraint.CoeffIdZero {
+			continue
+		}
 		coefficient := &s.source.Coefficients[term.CoeffID()]
 		if term.IsConstant() {
 			sum.Add(&sum, coefficient)

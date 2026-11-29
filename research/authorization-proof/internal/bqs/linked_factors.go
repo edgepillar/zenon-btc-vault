@@ -20,16 +20,25 @@ func (f *stageFactors) reset(size int) {
 	clear(f.right)
 }
 
-// EvaluateRankOneFactors evaluates the statement's factors at a point
+// EvaluateFactors evaluates the statement's rank-one factors at a point
 // outside the interpolation subgroup. It visits the constant, shared and
 // internal coordinates in witness order and then visits padding.
 // A first pass gathers the common factors. A second pass emits the private
 // factors one block at a time, so the scratch vectors fit the largest block.
-func (s *LinkedSystem) EvaluateRankOneFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+func (s *LinkedSystem) EvaluateFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+	return s.evaluateFactors(point, 2, visit)
+}
+
+// EvaluateFactors streams the factors of the substituted quadratic system.
+func (s *LinkedQuadraticSystem) EvaluateFactors(point fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+	return s.linked.evaluateFactors(point, s.coset, visit)
+}
+
+func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(int, fr.Element, fr.Element) error) error {
 	if visit == nil {
 		return errors.New("a QAP factor visitor is required")
 	}
-	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
+	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
 	weights, err := newLagrangeCursor(point, size)
 	if err != nil {
 		return err
@@ -40,7 +49,7 @@ func (s *LinkedSystem) EvaluateRankOneFactors(point fr.Element, visit func(int, 
 	var outsideBits fr.Element
 	for i, stage := range s.stages {
 		local.reset(stage.layout.wires)
-		if err := stage.layout.rankOneRowFactors(weights, z0, &outsideBits, local.left, local.right); err != nil {
+		if err := stage.productRowFactors(weights, coset, z0, &outsideBits, local); err != nil {
 			return fmt.Errorf("linked block %d: %w", i, err)
 		}
 		commonLeft[0].Add(&commonLeft[0], &local.left[0])
@@ -56,13 +65,13 @@ func (s *LinkedSystem) EvaluateRankOneFactors(point fr.Element, visit func(int, 
 			commonRight[index].Add(&commonRight[index], &b)
 		}
 	}
-	finishRankOneOffsets(weights, s.rows, constraintPoints, z0, &outsideBits, &commonLeft[0], &commonRight[0])
+	finishFactorOffsets(weights, s.rows, constraintPoints, coset, z0, &outsideBits, &commonLeft[0], &commonRight[0])
 	if err := visit(0, commonLeft[0], commonRight[0]); err != nil {
 		return err
 	}
 	for i := range len(s.sharedOffsets) - 1 {
 		start, end := s.sharedOffsets[i], s.sharedOffsets[i+1]
-		if err := emitRankOneWord(weights, start+1, end-start, commonLeft[i+1], commonRight[i+1], visit); err != nil {
+		if err := emitWordFactors(weights, start+1, end-start, commonLeft[i+1], commonRight[i+1], visit); err != nil {
 			return err
 		}
 	}
@@ -74,15 +83,18 @@ func (s *LinkedSystem) EvaluateRankOneFactors(point fr.Element, visit func(int, 
 	var discarded fr.Element
 	for i, stage := range s.stages {
 		local.reset(stage.layout.wires)
-		if err := stage.layout.rankOneRowFactors(rows, z0, &discarded, local.left, local.right); err != nil {
+		if err := stage.productRowFactors(rows, coset, z0, &discarded, local); err != nil {
 			return fmt.Errorf("linked block %d: %w", i, err)
 		}
 		for wire := len(stage.inputs) + 1; wire < stage.layout.wires; wire++ {
 			if _, alias := stage.layout.aliases[wire]; alias {
 				continue
 			}
+			if _, product := stage.productWires()[wire]; product {
+				continue
+			}
 			width := stage.layout.wireWidth(wire)
-			if err := emitRankOneWord(weights, coordinate, width, local.left[wire], local.right[wire], visit); err != nil {
+			if err := emitWordFactors(weights, coordinate, width, local.left[wire], local.right[wire], visit); err != nil {
 				return err
 			}
 			coordinate += width
@@ -100,17 +112,62 @@ func (s *LinkedSystem) EvaluateRankOneFactors(point fr.Element, visit func(int, 
 	return nil
 }
 
-// RankOneEvaluation holds the values at one point of the two witness
+func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, outsideBits *fr.Element, factors stageFactors) error {
+	layout := s.layout
+	if s.products == nil {
+		return layout.rankOneRowFactors(weights, z0, outsideBits, factors.left, factors.right)
+	}
+	if err := s.walkProductRows(func(_ int, row productRow) error {
+		if len(row.extra)+2 > coset {
+			return errors.New("quadratic row exceeds the QAP coset size")
+		}
+		weight := weights.next()
+		outsideBits.Add(outsideBits, &weight)
+		var scaled fr.Element
+		layout.accumulateFactor(factors.left, row.left, scaled.Mul(&weight, z0))
+		layout.accumulateFactor(factors.right, row.right, &weight)
+		for _, product := range row.extra {
+			weight := weights.next()
+			outsideBits.Add(outsideBits, &weight)
+			layout.accumulateFactor(factors.left, product.left, scaled.Mul(&weight, z0))
+			layout.accumulateFactor(factors.right, product.right, scaled.Mul(&weight, &product.scale))
+		}
+		for range coset - len(row.extra) - 2 {
+			weight := weights.next()
+			outsideBits.Add(outsideBits, &weight)
+		}
+		out := weights.next()
+		outsideBits.Add(outsideBits, &out)
+		factors.left[0].Add(&factors.left[0], scaled.Mul(&out, z0))
+		layout.accumulateFactor(factors.right, row.out, scaled.Neg(&out))
+		return nil
+	}); err != nil {
+		return err
+	}
+	layout.expandAliasFactors(factors.left, factors.right)
+	return nil
+}
+
+// QAPEvaluation holds the values at one point of the two witness
 // factors, the row remainder and the key-copy and other-copy quotients.
-type RankOneEvaluation struct {
+type QAPEvaluation struct {
 	A, B, Remainder            fr.Element
 	KeyQuotient, OtherQuotient fr.Element
 }
 
-// EvaluateRankOneWitness evaluates the witness polynomials directly from
+// EvaluateWitness evaluates the rank-one witness polynomials directly from
 // the packed bits and row evaluations, without a dense polynomial vector.
-func (s *LinkedSystem) EvaluateRankOneWitness(packed []byte, point fr.Element) (result RankOneEvaluation, err error) {
-	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
+func (s *LinkedSystem) EvaluateWitness(packed []byte, point fr.Element) (QAPEvaluation, error) {
+	return s.evaluateWitness(packed, point, 2)
+}
+
+// EvaluateWitness evaluates the substituted system from its packed witness.
+func (s *LinkedQuadraticSystem) EvaluateWitness(packed []byte, point fr.Element) (QAPEvaluation, error) {
+	return s.linked.evaluateWitness(packed, point, s.coset)
+}
+
+func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset int) (result QAPEvaluation, err error) {
+	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
 	weights, err := newLagrangeCursor(point, size)
 	if err != nil {
 		return result, err
@@ -121,29 +178,33 @@ func (s *LinkedSystem) EvaluateRankOneWitness(packed []byte, point fr.Element) (
 	}
 	rowScale := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
-	err = s.visitSatisfiedRows(packed, func(_ int, left, right, out fr.Element) error {
-		even, odd := weights.next(), weights.next()
-		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
+	err = s.visitSatisfiedProducts(packed, coset, func(_ int, products []evaluatedProduct, out fr.Element) error {
+		for _, product := range products {
+			weight, rowWeight := weights.next(), rowWeights.next()
+			outsideBits.Add(&outsideBits, &weight)
+			var term fr.Element
+			result.A.Add(&result.A, term.Mul(&weight, &product.left))
+			result.B.Add(&result.B, term.Mul(&weight, &product.right))
+			result.Remainder.Add(&result.Remainder, term.Mul(&rowWeight, &product.value))
+		}
+		for range coset - len(products) - 1 {
+			weight := weights.next()
+			outsideBits.Add(&outsideBits, &weight)
+			rowWeights.next()
+		}
+		last, rowLast := weights.next(), rowWeights.next()
+		outsideBits.Add(&outsideBits, &last)
+		result.A.Add(&result.A, &last)
 		var term fr.Element
-		term.Mul(&even, &left).Add(&term, &odd).Mul(&term, rowScale)
-		result.A.Add(&result.A, &term)
-		result.B.Add(&result.B, term.Mul(&even, &right))
-		result.B.Sub(&result.B, term.Mul(&odd, &out))
-		even, odd = rowWeights.next(), rowWeights.next()
-		result.Remainder.Add(&result.Remainder, term.Sub(&even, &odd).Mul(&term, &out))
+		result.B.Sub(&result.B, term.Mul(&last, &out))
+		result.Remainder.Sub(&result.Remainder, term.Mul(&rowLast, &out))
 		return nil
 	})
 	if err != nil {
 		return result, err
 	}
-	for i := 2 * s.rows; i < constraintPoints; i += 2 {
-		even, odd := weights.next(), weights.next()
-		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
-		var term fr.Element
-		result.A.Add(&result.A, term.Mul(&odd, rowScale))
-	}
-	d0, atRho := weights.next(), weights.next()
-	outsideBits.Add(&outsideBits, &d0).Add(&outsideBits, &atRho)
+	result.A.Mul(&result.A, rowScale)
+	atRho := finishFactorOffsets(weights, s.rows, constraintPoints, coset, rowScale, &outsideBits, &result.A, &result.B)
 	var selected fr.Element
 	for bit := range s.bits {
 		weight := weights.next()
@@ -152,8 +213,8 @@ func (s *LinkedSystem) EvaluateRankOneWitness(packed []byte, point fr.Element) (
 		}
 	}
 	one := fr.One()
-	result.A.Add(&result.A, &atRho).Add(&result.A, &selected).Add(&result.A, &outsideBits).Sub(&result.A, &one)
-	result.B.Add(&result.B, &d0).Add(&result.B, &atRho).Add(&result.B, &selected)
+	result.A.Add(&result.A, &selected)
+	result.B.Add(&result.B, &selected)
 
 	var allRoots, rowRoots, rho, z0, numerator, scaled fr.Element
 	allRoots.Exp(point, big.NewInt(int64(size))).Sub(&allRoots, &one)

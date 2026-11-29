@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -45,7 +46,13 @@ func TestLinkedQuadraticProducts(t *testing.T) {
 	for i, value := range [...]uint64{3, 5, 7, 11, 2, 107} {
 		shared[i].SetUint64(value)
 	}
-	checkLinkedProductWitness(t, system, quadratic, shared, len(shared)-1)
+	packed := checkLinkedProductWitness(t, system, quadratic, shared, len(shared)-1)
+	direct := checkLinkedQAPPoint(t, quadratic, packed)
+	checkFullLinkedKeyQuotient(t, quadratic, packed, direct)
+	packed[0] ^= 1
+	if _, err := quadratic.EvaluateWitness(packed, *new(fr.Element).SetUint64(5)); err == nil {
+		t.Fatal("the quadratic QAP accepted an altered witness")
+	}
 	limited, err := system.SubstituteProducts(3)
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +66,8 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 	t.Helper()
 	_, _, fieldLimit := booleanRowDomain(system.WitnessBits(), system.Constraints())
 	var best *bqs.LinkedQuadraticSystem
+	var bestCost int
+	full := os.Getenv("RELEASE_RELATION_FULL_QAP") == "true"
 	for _, limit := range []int{4, 8, 16} {
 		start := time.Now()
 		quadratic, err := system.SubstituteProducts(limit)
@@ -69,17 +78,27 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		fits := uint64(domain) <= fieldLimit
 		t.Logf("LINKED_QUADRATIC_DIMENSIONS coset=%d substituted=%d rows=%d bits=%d row_points=%d domain=%d fft_fits=%t layout_ms=%d",
 			quadratic.CosetSize(), system.Constraints()-quadratic.Constraints(), quadratic.Constraints(), quadratic.WitnessBits(), rowPoints, domain, fits, time.Since(start).Milliseconds())
-		if fits && (best == nil || quadratic.WitnessBits() < best.WitnessBits()) {
-			best = quadratic
+		cost := quadratic.WitnessBits()
+		if full {
+			// The largest interpolation allocation holds one full vector
+			// and six row vectors, including the two row polynomials.
+			cost = domain + 6*rowPoints
+		}
+		if fits && (best == nil || cost < bestCost) {
+			best, bestCost = quadratic, cost
 		}
 	}
 	if best == nil || best.WitnessBits() >= system.WitnessBits() {
 		t.Fatal("no reduced product layout fits the BN254 scalar field")
 	}
-	checkLinkedProductWitness(t, system, best, shared, changedWire)
+	packed := checkLinkedProductWitness(t, system, best, shared, changedWire)
+	if full {
+		direct := checkLinkedQAPPoint(t, best, packed)
+		checkFullLinkedKeyQuotient(t, best, packed, direct)
+	}
 }
 
-func checkLinkedProductWitness(t *testing.T, source *bqs.LinkedSystem, quadratic *bqs.LinkedQuadraticSystem, shared fr.Vector, changedWire int) {
+func checkLinkedProductWitness(t *testing.T, source *bqs.LinkedSystem, quadratic *bqs.LinkedQuadraticSystem, shared fr.Vector, changedWire int) []byte {
 	t.Helper()
 	started := time.Now()
 	packed, err := quadratic.Pack(shared)
@@ -98,6 +117,8 @@ func checkLinkedProductWitness(t *testing.T, source *bqs.LinkedSystem, quadratic
 	if err := quadratic.CheckRows(packed); !errors.As(err, &rejected) {
 		t.Fatalf("expected a sum-of-products row to reject the changed witness: %v", err)
 	}
+	packed[bit/8] ^= 1 << (bit % 8)
 	t.Logf("LINKED_QUADRATIC_PACKED coset=%d rows_checked=%d witness_bytes=%d pack_ms=%d check_ms=%d changed_shared=rejected",
 		quadratic.CosetSize(), quadratic.Constraints(), len(packed), packTime.Milliseconds(), checkTime.Milliseconds())
+	return packed
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -301,11 +302,12 @@ func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]by
 				checkFullLinkedKeyQuotient(t, system, packed, direct)
 			}
 		})
-		if os.Getenv("RELEASE_RELATION_FULL_QAP") != "true" {
-			t.Run("sum-of-products witness", func(t *testing.T) {
-				qualifyLinkedProductSubstitution(t, system, shared, sharedIndex[digit])
-			})
-		}
+		t.Run("sum-of-products witness", func(t *testing.T) {
+			if os.Getenv("RELEASE_RELATION_FULL_QAP") == "true" {
+				debug.FreeOSMemory()
+			}
+			qualifyLinkedProductSubstitution(t, system, shared, sharedIndex[digit])
+		})
 	}
 }
 

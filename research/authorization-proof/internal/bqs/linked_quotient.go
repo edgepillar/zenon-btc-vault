@@ -10,11 +10,21 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 )
 
-// BuildRankOneKeyQuotient returns the key-copy quotient coefficients.
+// BuildKeyQuotient returns the rank-one key quotient coefficients.
 // It transforms B in place and recovers A using the row difference
 // polynomial. maxPoints bounds the single full-domain scratch vector.
-func (s *LinkedSystem) BuildRankOneKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
+func (s *LinkedSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
+	return s.buildKeyQuotient(packed, maxPoints, 2)
+}
+
+// BuildKeyQuotient interpolates the substituted system's key quotient
+// using one full-domain vector.
+func (s *LinkedQuadraticSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
+	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset)
+}
+
+func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int) (fr.Vector, error) {
+	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
 	if size > maxPoints || constraintPoints > maxQAPDomain {
 		return nil, errors.New("linked QAP exceeds its interpolation bounds")
 	}
@@ -25,7 +35,7 @@ func (s *LinkedSystem) BuildRankOneKeyQuotient(packed []byte, maxPoints int) (fr
 		return nil, err
 	}
 	values := make(fr.Vector, size)
-	rowPolynomials, err := s.buildRankOneRowPolynomials(packed, size, constraintPoints, values)
+	rowPolynomials, err := s.buildRowPolynomials(packed, size, constraintPoints, coset, values)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +59,7 @@ func (s *LinkedSystem) BuildRankOneKeyQuotient(packed []byte, maxPoints int) (fr
 	return values, nil
 }
 
-func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows RankOneRowPolynomials) error {
+func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials) error {
 	size, subgroup := len(values), len(rows.Remainder)
 	shards := size / subgroup
 	fullWidth, shardWidth, rowWidth := bits.Len(uint(size-1)), bits.Len(uint(shards-1)), bits.Len(uint(subgroup-1))

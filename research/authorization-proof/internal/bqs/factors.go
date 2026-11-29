@@ -35,7 +35,7 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	if err := s.rankOneRowFactors(weights, z0, &outsideBits, a, b); err != nil {
 		return err
 	}
-	finishRankOneOffsets(weights, rows, constraintPoints, z0, &outsideBits, &a[0], &b[0])
+	finishFactorOffsets(weights, rows, constraintPoints, 2, z0, &outsideBits, &a[0], &b[0])
 	if err := visit(0, a[0], b[0]); err != nil {
 		return err
 	}
@@ -45,7 +45,7 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 			continue
 		}
 		width := s.wireWidth(wire)
-		if err := emitRankOneWord(weights, coordinate, width, a[wire], b[wire], visit); err != nil {
+		if err := emitWordFactors(weights, coordinate, width, a[wire], b[wire], visit); err != nil {
 			return err
 		}
 		coordinate += width
@@ -75,19 +75,27 @@ func (s *RowMeasurement) rankOneRowFactors(weights *lagrangeCursor, z0, outsideB
 	}); err != nil {
 		return err
 	}
+	s.expandAliasFactors(a, b)
+	return nil
+}
+
+func (s *RowMeasurement) expandAliasFactors(a, b fr.Vector) {
 	for wire, expression := range s.aliases {
 		s.accumulateFactor(a, expression, &a[wire])
 		s.accumulateFactor(b, expression, &b[wire])
 	}
-	return nil
 }
 
-func finishRankOneOffsets(weights *lagrangeCursor, rows, constraintPoints int, z0, outsideBits, a0, b0 *fr.Element) {
-	for i := 2 * rows; i < constraintPoints; i += 2 {
-		even, odd := weights.next(), weights.next()
-		outsideBits.Add(outsideBits, &even).Add(outsideBits, &odd)
+func finishFactorOffsets(weights *lagrangeCursor, rows, constraintPoints, coset int, z0, outsideBits, a0, b0 *fr.Element) fr.Element {
+	for i := coset * rows; i < constraintPoints; i += coset {
+		for range coset - 1 {
+			weight := weights.next()
+			outsideBits.Add(outsideBits, &weight)
+		}
+		out := weights.next()
+		outsideBits.Add(outsideBits, &out)
 		var scaled fr.Element
-		a0.Add(a0, scaled.Mul(&odd, z0))
+		a0.Add(a0, scaled.Mul(&out, z0))
 	}
 	d0, rho := weights.next(), weights.next()
 	outsideBits.Add(outsideBits, &d0).Add(outsideBits, &rho)
@@ -97,9 +105,10 @@ func finishRankOneOffsets(weights *lagrangeCursor, rows, constraintPoints int, z
 	// every Booleanity point from the constant term of A.
 	one := fr.One()
 	a0.Add(a0, outsideBits).Sub(a0, &one)
+	return rho
 }
 
-func emitRankOneWord(weights *lagrangeCursor, coordinate, width int, a, b fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+func emitWordFactors(weights *lagrangeCursor, coordinate, width int, a, b fr.Element, visit func(int, fr.Element, fr.Element) error) error {
 	for bit := range width {
 		weight := weights.next()
 		var x, y fr.Element

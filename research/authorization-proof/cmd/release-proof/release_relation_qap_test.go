@@ -16,11 +16,21 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
-func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) bqs.RankOneEvaluation {
+type linkedQAP interface {
+	WitnessBits() int
+	Constraints() int
+	CosetSize() int
+	EvaluateWitness([]byte, fr.Element) (bqs.QAPEvaluation, error)
+	EvaluateFactors(fr.Element, func(int, fr.Element, fr.Element) error) error
+	BuildRowPolynomials([]byte) (bqs.QAPRowPolynomials, error)
+	BuildKeyQuotient([]byte, int) (fr.Vector, error)
+}
+
+func checkLinkedQAPPoint(t *testing.T, system linkedQAP, packed []byte) bqs.QAPEvaluation {
 	t.Helper()
 	point := new(fr.Element).SetUint64(5)
 	started := time.Now()
-	direct, err := system.EvaluateRankOneWitness(packed, *point)
+	direct, err := system.EvaluateWitness(packed, *point)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +38,7 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 	started = time.Now()
 	var left, right fr.Element
 	seen := 0
-	err = system.EvaluateRankOneFactors(*point, func(i int, a, b fr.Element) error {
+	err = system.EvaluateFactors(*point, func(i int, a, b fr.Element) error {
 		if i != seen {
 			return fmt.Errorf("expected factor coordinate %d, got %d", seen, i)
 		}
@@ -43,12 +53,12 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 		t.Fatal(err)
 	}
 	factorsTime := time.Since(started)
-	domain, constraintPoints := bqs.RankOneDomainSize(system.Constraints(), system.WitnessBits())
+	domain, constraintPoints := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
 	if seen != domain-constraintPoints-1 || left != direct.A || right != direct.B {
 		t.Fatal("the linked QAP factors differ from the direct witness evaluations")
 	}
 	started = time.Now()
-	rowPolynomials, err := system.BuildRankOneRowPolynomials(packed)
+	rowPolynomials, err := system.BuildRowPolynomials(packed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +79,8 @@ func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) 
 	if !scratch.Sub(&direct.A, &direct.B).Equal(&difference) {
 		t.Fatal("the row polynomial does not reconstruct the full factor difference")
 	}
-	t.Logf("LINKED_QAP_EVALUATION domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d row_polynomials_ms=%d matched=true",
-		domain, constraintPoints, seen, directTime.Milliseconds(), factorsTime.Milliseconds(), rowTime.Milliseconds())
+	t.Logf("LINKED_QAP_EVALUATION coset=%d domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d row_polynomials_ms=%d matched=true",
+		system.CosetSize(), domain, constraintPoints, seen, directTime.Milliseconds(), factorsTime.Milliseconds(), rowTime.Milliseconds())
 	return direct
 }
 
@@ -85,14 +95,11 @@ func linkedQAPRho(t *testing.T, domain, constraintPoints int) (rho fr.Element) {
 	return rho
 }
 
-func checkFullLinkedKeyQuotient(t *testing.T, system *bqs.LinkedSystem, packed []byte, direct bqs.RankOneEvaluation) {
+func checkFullLinkedKeyQuotient(t *testing.T, system linkedQAP, packed []byte, direct bqs.QAPEvaluation) {
 	t.Helper()
-	domain, constraintPoints := bqs.RankOneDomainSize(system.Constraints(), system.WitnessBits())
-	if domain != 1<<28 {
-		t.Fatalf("the retained release quotient changed its full domain to %d points", domain)
-	}
+	domain, constraintPoints := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
 	started := time.Now()
-	key, err := system.BuildRankOneKeyQuotient(packed, domain)
+	key, err := system.BuildKeyQuotient(packed, 1<<28)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +114,8 @@ func checkFullLinkedKeyQuotient(t *testing.T, system *bqs.LinkedSystem, packed [
 	if len(key) != domain || value != direct.KeyQuotient || other != direct.OtherQuotient {
 		t.Fatal("the full linked quotient coefficients differ from the direct evaluations")
 	}
-	t.Logf("LINKED_QAP_KEY_QUOTIENT domain=%d coefficient_slots=%d row_points=%d interpolation_ms=%d evaluation_point=5 matched=true",
-		domain, len(key), constraintPoints, interpolationTime.Milliseconds())
+	t.Logf("LINKED_QAP_KEY_QUOTIENT coset=%d domain=%d coefficient_slots=%d row_points=%d interpolation_ms=%d evaluation_point=5 matched=true",
+		system.CosetSize(), domain, len(key), constraintPoints, interpolationTime.Milliseconds())
 }
 
 func TestLinkedQAPEvaluation(t *testing.T) {
@@ -144,14 +151,14 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 	}
 	qap := qualifyRankOneQAP(t, rows, flatWitness)
 	point := new(fr.Element).SetUint64(5)
-	want := bqs.RankOneEvaluation{
+	want := bqs.QAPEvaluation{
 		A: evalQAPPolynomial(qap.A, point), B: evalQAPPolynomial(qap.B, point), Remainder: evalQAPPolynomial(qap.Remainder, point),
 		KeyQuotient: evalQAPPolynomial(qap.KeyQuotient, point), OtherQuotient: evalQAPPolynomial(qap.OtherQuotient, point),
 	}
 	if direct != want {
 		t.Fatal("the linked point evaluations differ from dense QAP interpolation")
 	}
-	key, err := system.BuildRankOneKeyQuotient(packed, len(qap.A))
+	key, err := system.BuildKeyQuotient(packed, len(qap.A))
 	if err != nil {
 		t.Fatal(err)
 	}

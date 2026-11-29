@@ -432,6 +432,25 @@ process peaked at 11,550,764 KiB RSS. Ciphertext generation and decryption
 remain open.
 [Full quotient qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46305021851/job/141478279372)
 
+At `00a22ef8c593860d99434aab7aea82f9c072297f`, the same Taproot relation
+substituted internal product wires whose consumers stayed quadratic. The
+shared and fixed input bindings carried forward. Each substituted wire
+removed a 254-bit field word and its defining row. Larger row cosets can
+absorb more substitutions but reserve more points for each retained row.
+
+| Points per row coset | Substituted wires | Retained rows | Witness bits | Full QAP points |
+| ---: | ---: | ---: | ---: | ---: |
+| 4 | 390,500 | 1,319,744 | 142,344,021 | 268,435,456 |
+| 8 | 522,688 | 1,187,556 | 108,768,269 | 134,217,728 |
+| 16 | 527,888 | 1,182,356 | 107,447,469 | 268,435,456 |
+
+The 16-point layout packed a 13,430,934-byte witness and checked all
+1,182,356 rows directly. Flipping a shared transcript bit failed the
+row checks. The 8-point layout halved the full QAP domain and needs an
+estimated 2.13 TiB of coordinate-dependent factors at the paper's leg
+counts, before padding and auxiliary records.
+[Product substitution measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46306096871/job/141481649784)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |

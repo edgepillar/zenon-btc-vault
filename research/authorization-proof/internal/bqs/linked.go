@@ -106,6 +106,7 @@ func NewLinkedSystem(sharedWires int, blocks []LinkedBlock) (*LinkedSystem, erro
 
 func (s *LinkedSystem) WitnessBits() int { return s.bits }
 func (s *LinkedSystem) Constraints() int { return s.rows }
+func (s *LinkedSystem) CosetSize() int   { return 2 }
 func (s *LinkedSystem) Templates() int   { return s.templates }
 func (s *LinkedSystem) SharedBits() int  { return s.sharedOffsets[len(s.sharedOffsets)-1] }
 
