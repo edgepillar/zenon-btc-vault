@@ -224,9 +224,35 @@ Direct multiplication in the degree-twelve extension field used 219,692
 constraints and zero backend commitments on the retained proof's two
 Pedersen Miller-loop values. The native implementation supplied those
 values and checked their combined pairing. The direct circuit checked
-their product and refused a changed coefficient. A standalone verifier
-still needs the Miller loop, final exponentiation and commitment transcript.
+their product and refused a changed coefficient.
 [Target-field qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
+
+The fixed-key Pedersen trace checks the affine normalization for the two
+retained G1 points and all 66 linked Miller transitions. The verifying key
+supplies the line coefficients used at each transition. Each transition
+uses 592,861 rank-one constraints, and normalization uses 17,374. The
+trace ends at the pinned native fixed-G2 loop value. The hosted test also
+refused a changed inverse and a changed terminal accumulator.
+[Pedersen Miller trace](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46295800944/job/141449372133)
+
+The retained Pedersen trace also checks the final pairing condition by
+proving that its nonzero Miller value is an `r`-th power in `Fp12*`. The
+image of taking an `r`-th power in this cyclic group is the kernel of
+exponentiation by `(p^12 - 1)/r`. The test links all 254 steps, with 370,234
+constraints per transition, from one to the same Miller accumulator. It
+refused a zero root and a changed terminal value. The fixed-key trace has
+separate transition checks. The variable G2 loop and a single Proof B
+relation with shared witness variables remain open.
+[Pedersen residue qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46296224490/job/141450709097)
+
+The direct commitment transcript ties the canonical finite G1 encoding
+to the RFC 9380 SHA-256 expansion and reduction used by the retained key.
+It used 134,135 constraints and zero backend commitments. It accepted the
+native challenge for the retained point and refused a changed commitment
+and a raw SHA-256 challenge. The retained key selects a transcript with
+zero committed public scalars.
+[RFC 9380 expansion](https://www.rfc-editor.org/rfc/rfc9380.html#section-5.3.1) ·
+[Transcript qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46295319836/job/141447866310)
 
 ### Rank-one QAP construction
 
