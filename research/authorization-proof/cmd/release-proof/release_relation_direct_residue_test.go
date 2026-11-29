@@ -34,30 +34,41 @@ func (c *directResidueTerminal) Define(api frontend.API) error {
 	return directfp.AssertResidueTerminal(api, c.Miller, c.Root, c.Power)
 }
 
-// In the cyclic group Fp12*, the image of taking an r-th power is the
-// kernel of exponentiation by (p^12-1)/r. Check the former using a root
-// witness, exponentiation by p-r, and a Frobenius multiplication check.
+// Check the r-th power condition using the pairing-loop exponent and
+// Frobenius terms from Section 4 of https://eprint.iacr.org/2024/640.
+// Cubing the Miller value accounts for the extra factor three in the gcd.
 func checkRetainedPairingResidue(t *testing.T, kind, millerWire string, miller bn254.E12, link *linkedRelease) {
 	t.Helper()
 	r := fr.Modulus()
 	p := fp.Modulus()
 	groupOrder := new(big.Int).Exp(p, big.NewInt(12), nil)
 	groupOrder.Sub(groupOrder, big.NewInt(1))
-	var exponent, remainder big.Int
-	exponent.QuoRem(groupOrder, r, &remainder)
+	var cofactor, remainder big.Int
+	cofactor.QuoRem(groupOrder, r, &remainder)
 	if remainder.Sign() != 0 || miller.IsZero() {
 		t.Fatal("the residue check requires a nonzero Miller value and the BN254 subgroup order")
 	}
-	rootExponent := new(big.Int).ModInverse(r, &exponent)
+	var smallExponent, digit big.Int
+	for i := len(bn254.LoopCounter) - 1; i >= 0; i-- {
+		smallExponent.Lsh(&smallExponent, 1).Add(&smallExponent, digit.SetInt64(int64(bn254.LoopCounter[i])))
+	}
+	lambda := new(big.Int).Exp(p, big.NewInt(3), nil)
+	lambda.Sub(lambda, new(big.Int).Mul(p, p)).Add(lambda, p).Add(lambda, &smallExponent)
+	three := big.NewInt(3)
+	if new(big.Int).GCD(nil, nil, lambda, groupOrder).Cmp(new(big.Int).Mul(three, r)) != 0 {
+		t.Fatal("the Frobenius exponent must have gcd 3r with the target field order")
+	}
+	// A valid Miller value has order dividing the cofactor. Raising it to
+	// the inverse of lambda/3 modulo that cofactor supplies the root.
+	rootExponent := new(big.Int).ModInverse(new(big.Int).Quo(lambda, three), &cofactor)
 	if rootExponent == nil {
-		t.Fatal("BN254 target-field cofactor has no inverse for root selection")
+		t.Fatal("the reduced Frobenius exponent has no inverse modulo the cofactor")
 	}
 	var root bn254.E12
 	root.Exp(miller, rootExponent)
 	square := compileDirectRelation(t, "release-"+kind+"-residue-square", &directResidueSquare{})
 	squareMultiply := compileDirectRelation(t, "release-"+kind+"-residue-square-multiply", &directResidueSquareMultiply{})
 	terminal := compileDirectRelation(t, "release-"+kind+"-residue-terminal", &directResidueTerminal{})
-	smallExponent := new(big.Int).Sub(p, r)
 	var accumulator bn254.E12
 	accumulator.SetOne()
 	rootValue := directfp.ValueOfFp12(root)
@@ -86,10 +97,12 @@ func checkRetainedPairingResidue(t *testing.T, kind, millerWire string, miller b
 		}
 		beforePort = sharedReleasePort("Before", nextWire)
 	}
-	var image, combined bn254.E12
-	image.Exp(root, p)
-	if !combined.Mul(&miller, &accumulator).Equal(&image) {
-		t.Fatal("the residue trace differs from the native p-power relation")
+	var power, image, cube bn254.E12
+	power.Exp(root, &smallExponent)
+	image.Exp(root, lambda)
+	cube.Square(&miller).Mul(&cube, &miller)
+	if !power.Equal(&accumulator) || !cube.Equal(&image) {
+		t.Fatal("the residue trace differs from the native Frobenius relation")
 	}
 	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: rootValue, Power: directfp.ValueOfFp12(accumulator)}
 	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-terminal", terminal, &finish,
@@ -113,6 +126,6 @@ func checkRetainedPairingResidue(t *testing.T, kind, millerWire string, miller b
 	if err := solveDirectRelation(t, squareMultiply, &directResidueSquareMultiply{Before: directfp.ValueOfFp12(unit), After: zero, Root: zero}); err == nil {
 		t.Fatal("the residue step accepted a zero root")
 	}
-	t.Logf("DIRECT_%s_RESIDUE square_only=%d square_multiply=%d square_constraints=%d square_multiply_constraints=%d terminal_constraints=%d external_commitments=0 zero_root=rejected changed_terminal=rejected",
+	t.Logf("DIRECT_%s_RESIDUE square_only=%d square_multiply=%d square_constraints=%d square_multiply_constraints=%d terminal_constraints=%d frobenius_gcd=3r external_commitments=0 zero_root=rejected changed_terminal=rejected",
 		strings.ToUpper(kind), smallExponent.BitLen()-multiplies, multiplies, square.GetNbConstraints(), squareMultiply.GetNbConstraints(), terminal.GetNbConstraints())
 }
