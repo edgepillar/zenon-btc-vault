@@ -159,10 +159,16 @@ def run_controls(rpc, vault_sats):
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
     anchor_address = rpc.call("decodescript", P2A_SCRIPT)["address"]
     vault = install_vault_descriptor(rpc)
-    rpc.call("generatetoaddress", 101, miner)
-    fund_vault(rpc, depositor, amount_sats=2 * vault_sats + 25_000, wallet="miner")
+    # Give each funding payment a confirmed input available without using change.
+    rpc.call("generatetoaddress", 106, miner)
+    for _ in range(2):
+        deposit_coin = rpc.call("getnewaddress", "", "bech32m", wallet="depositor")
+        fund_vault(rpc, deposit_coin, amount_sats=vault_sats + 25_000, wallet="miner")
     sponsors = [fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner") for _ in range(2)]
     rpc.call("generatetoaddress", 1, miner)
+    funded = rpc.call("listunspent", 1, wallet="depositor")
+    require(len(funded) == 2 and all(item["amount"] * COIN == vault_sats + 25_000 for item in funded),
+            "The depositor must have two independently confirmed funding coins")
     outpoints = [fund_vault(rpc, vault, amount_sats=vault_sats, wallet="depositor") for _ in range(2)]
     funding_hash, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), funding_hash, rpc.call("validateaddress", vault)["scriptPubKey"])
