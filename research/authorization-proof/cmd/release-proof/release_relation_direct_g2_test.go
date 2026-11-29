@@ -52,13 +52,36 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retained proof G2: %v", err)
 	}
-	packed, err := rows.Pack(assignment.(*bn254cs.R1CSSolution).W)
+	proofWires := assignment.(*bn254cs.R1CSSolution).W
+	packed, err := rows.Pack(proofWires)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := rows.CheckRows(packed); err != nil {
 		t.Fatal(err)
 	}
+	narrowed, err := rows.WithExplicitBooleanWidths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if narrowed.WitnessBits() >= rows.WitnessBits() {
+		t.Fatal("no Boolean wires were found in the direct G2 circuit")
+	}
+	smaller, err := narrowed.Pack(proofWires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := narrowed.CheckRows(smaller); err != nil {
+		t.Fatal(err)
+	}
+	smaller[0] ^= 1
+	var changedRow *bqs.RejectedRow
+	if err := narrowed.CheckRows(smaller); !errors.As(err, &changedRow) {
+		t.Fatalf("narrowed G2 rows must reject a changed proof bit: %v", err)
+	}
+	points, domain, limit := booleanRowDomain(narrowed.WitnessBits(), cs.GetNbConstraints())
+	t.Logf("DIRECT_G2_BOOLEAN witness_bits=%d packed_bytes=%d one_bit_wires=%d qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t changed_coordinate_row=%d",
+		narrowed.WitnessBits(), len(smaller), (rows.WitnessBits()-narrowed.WitnessBits())/(fr.Bits-1), points, domain, limit, domain <= limit, changedRow.Index)
 
 	var seed bn254.E2
 	seed.A0.SetUint64(7)

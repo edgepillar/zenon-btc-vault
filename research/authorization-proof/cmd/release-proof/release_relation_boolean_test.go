@@ -67,15 +67,20 @@ func checkRetainedBooleanRelation(t *testing.T, compiled constraint.ConstraintSy
 		t.Fatal("Boolean row measurement accepted a truncated assignment")
 	}
 
-	// Praxis Definition 4.6. A single product per constraint gives coset
-	// size two. The FFT option rounds the total up to a power of two.
 	rows := source.GetNbConstraints()
-	points := relation.WitnessBits() + 2 + 2*rows
-	requiredDomain := uint64(1) << bits.Len64(uint64(points-1))
-	order := fr.Modulus()
-	order.Sub(order, big.NewInt(1))
-	subgroupLimit := uint64(1) << order.TrailingZeroBits()
+	points, requiredDomain, subgroupLimit := booleanRowDomain(relation.WitnessBits(), rows)
 	t.Logf("BOOLEAN_ROWS witness_bits=%d packed_bytes=%d constraints=%d max_products=1 qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t packed_sha256=%x changed_instance_row=%d changed_proof_row=%d external_commitments=%d committed_private_wires=%d standalone=false",
 		relation.WitnessBits(), len(packed), rows, points, requiredDomain, subgroupLimit, requiredDomain <= subgroupLimit,
 		packedDigest, instanceRow, proofRow, len(commitments), len(commitments[0].PrivateCommitted))
+}
+
+func booleanRowDomain(witnessBits, rows int) (points int, fftDomain, fftLimit uint64) {
+	// Praxis Definition 4.6. A single product per constraint gives coset
+	// size two. The FFT option rounds the total up to a power of two.
+	points = witnessBits + 2 + 2*rows
+	fftDomain = uint64(1) << bits.Len64(uint64(points-1))
+	order := fr.Modulus()
+	order.Sub(order, big.NewInt(1))
+	fftLimit = uint64(1) << order.TrailingZeroBits()
+	return
 }

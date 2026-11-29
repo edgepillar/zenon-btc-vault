@@ -16,15 +16,17 @@ const maxWitnessBits = 1 << 30
 
 // RowMeasurement stores the equations without expanding their linear forms.
 // Public wires become multiples of the implicit Boolean coordinate w0 = 1.
-// Each remaining wire is the linear form sum(2^j * b_j), with fr.Bits bits.
+// Each remaining wire is the linear form sum(2^j * b_j). The default uses
+// fr.Bits bits. An explicit Boolean equation permits a single coordinate.
 // Substituting these forms into L(w)*R(w) = O(w) yields one product per row.
 // This preserves satisfaction of the rows. The Groth16 backend can impose
 // additional obligations, including its commitment transcript.
 type RowMeasurement struct {
-	source *bn254cs.R1CS
-	fixed  []fr.Element
-	wires  int
-	bits   int
+	source      *bn254cs.R1CS
+	fixed       []fr.Element
+	wires       int
+	bits        int
+	booleanWire []bool
 }
 
 func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
@@ -51,6 +53,53 @@ func (s *RowMeasurement) WitnessBits() int {
 	return s.bits
 }
 
+// WithExplicitBooleanWidths replaces a field word with one bit only when a
+// row explicitly enforces x*(1-x)=0. Both solutions of that polynomial carry
+// over to the narrower word. Remaining words still reduce modulo Fr.
+func (s *RowMeasurement) WithExplicitBooleanWidths() (*RowMeasurement, error) {
+	narrowed := *s
+	private := s.wires - len(s.fixed)
+	narrowed.booleanWire = make([]bool, private)
+	narrowed.bits = private * fr.Bits
+	iter := s.source.GetR1CIterator()
+	count := 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		count++
+		if len(row.O) > 1 || (len(row.O) == 1 && row.O[0].CoeffID() != constraint.CoeffIdZero) {
+			continue
+		}
+		wire, ok := explicitBooleanWire(row.L, row.R)
+		if !ok {
+			wire, ok = explicitBooleanWire(row.R, row.L)
+		}
+		if ok && wire >= len(s.fixed) && wire < s.wires {
+			index := wire - len(s.fixed)
+			if !narrowed.booleanWire[index] {
+				narrowed.booleanWire[index] = true
+				narrowed.bits -= fr.Bits - 1
+			}
+		}
+	}
+	if count != s.source.GetNbConstraints() {
+		return nil, errors.New("R1CS iterator did not expose every equation")
+	}
+	return &narrowed, nil
+}
+
+func explicitBooleanWire(variable, complement constraint.LinearExpression) (int, bool) {
+	if len(variable) != 1 || len(complement) != 2 || variable[0].IsConstant() || variable[0].CoeffID() != constraint.CoeffIdOne {
+		return 0, false
+	}
+	one, minus := complement[0], complement[1]
+	if one.CoeffID() != constraint.CoeffIdOne {
+		one, minus = minus, one
+	}
+	wire := variable[0].WireID()
+	ok := one.CoeffID() == constraint.CoeffIdOne && (one.IsConstant() || one.WireID() == 0) &&
+		!minus.IsConstant() && minus.WireID() == wire && minus.CoeffID() == constraint.CoeffIdMinusOne
+	return wire, ok
+}
+
 // RequireNoExternalCommitments rejects a source with commitment checks delegated
 // to the proving backend. Their challenge wires have no binding in the
 // row measurement, so those rows cannot serve as a release predicate.
@@ -72,9 +121,18 @@ func (s *RowMeasurement) Pack(assignment fr.Vector) ([]byte, error) {
 		}
 	}
 	packed := make([]byte, (s.bits+7)/8)
+	position := 0
 	for i, value := range assignment[len(s.fixed):] {
+		if s.booleanWire != nil && s.booleanWire[i] {
+			if value.IsOne() {
+				packed[position/8] |= 1 << (position % 8)
+			} else if !value.IsZero() {
+				return nil, fmt.Errorf("field wire %d differs from its Boolean equation", len(s.fixed)+i)
+			}
+			position++
+			continue
+		}
 		word := value.Bytes()
-		position := i * fr.Bits
 		for j := range word {
 			width := min(8, fr.Bits-j*8)
 			chunk := word[len(word)-1-j]
@@ -106,9 +164,15 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 	}
 	values := make(fr.Vector, s.wires)
 	copy(values, s.fixed)
-	for i := range s.wires - len(s.fixed) {
+	position := 0
+	for i := range values[len(s.fixed):] {
+		value := &values[len(s.fixed)+i]
+		if s.booleanWire != nil && s.booleanWire[i] {
+			value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
+			position++
+			continue
+		}
 		var word [fr.Bytes]byte
-		position := i * fr.Bits
 		for j := range word {
 			width := min(8, fr.Bits-j*8)
 			index, shift := position/8, uint(position%8)
@@ -119,7 +183,7 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 			word[len(word)-1-j] = chunk & byte((1<<width)-1)
 			position += width
 		}
-		values[len(s.fixed)+i].SetBytes(word[:])
+		value.SetBytes(word[:])
 	}
 	iter := s.source.GetR1CIterator()
 	count := 0
