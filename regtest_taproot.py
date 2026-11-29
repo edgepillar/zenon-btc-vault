@@ -55,6 +55,22 @@ def install_vault_descriptor(rpc):
     return address
 
 
+def fund_depositor_vault(rpc, coin, address, amount_sats):
+    outpoint = {field: coin[field] for field in ("txid", "vout")}
+    funded = rpc.call("walletcreatefundedpsbt", [outpoint], [{address: bitcoin_amount(amount_sats)}],
+                      0, {"add_inputs": False, "fee_rate": 2}, True, wallet="depositor")
+    signed = rpc.call("walletprocesspsbt", funded["psbt"], wallet="depositor")
+    require(signed["complete"], "The depositor could not sign the vault funding transaction")
+    decoded = rpc.call("decoderawtransaction", signed["hex"])
+    require(len(decoded["vin"]) == 1 and
+            {field: decoded["vin"][0][field] for field in outpoint} == outpoint,
+            "Vault funding must use only its confirmed depositor coin")
+    outputs = [output for output in decoded["vout"] if output["scriptPubKey"].get("address") == address]
+    require(len(outputs) == 1 and outputs[0]["value"] * COIN == amount_sats,
+            "Vault funding changed the deposit amount")
+    return {"txid": rpc.call("sendrawtransaction", signed["hex"]), "vout": outputs[0]["n"]}
+
+
 def sign_key_path(rpc, outpoint, outputs):
     psbt = rpc.call("createpsbt", [{**outpoint, "sequence": RELEASE_SEQUENCE}], outputs, 0, True, 3, 0)
     signers = ("depositor", "recipient")
@@ -152,8 +168,8 @@ def run_controls(rpc, vault_sats):
     for wallet in ("miner", "depositor", "recipient", "relayer"):
         rpc.call("createwallet", wallet)
     rpc.call("createwallet", "depositor-refund", False, True)
-    miner = rpc.call("getnewaddress", "", "bech32m", wallet="miner")
-    depositor = rpc.call("getnewaddress", "", "bech32m", wallet="depositor")
+    miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
+    depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     relayer = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
@@ -161,15 +177,16 @@ def run_controls(rpc, vault_sats):
     vault = install_vault_descriptor(rpc)
     # Give each funding payment a confirmed input available without using change.
     rpc.call("generatetoaddress", 106, miner)
+    require(len(rpc.call("listunspent", 1, wallet="miner")) >= 4, "Miner coinbase inputs are unavailable")
     for _ in range(2):
-        deposit_coin = rpc.call("getnewaddress", "", "bech32m", wallet="depositor")
+        deposit_coin = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
         fund_vault(rpc, deposit_coin, amount_sats=vault_sats + 25_000, wallet="miner")
     sponsors = [fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner") for _ in range(2)]
     rpc.call("generatetoaddress", 1, miner)
     funded = rpc.call("listunspent", 1, wallet="depositor")
     require(len(funded) == 2 and all(item["amount"] * COIN == vault_sats + 25_000 for item in funded),
             "The depositor must have two independently confirmed funding coins")
-    outpoints = [fund_vault(rpc, vault, amount_sats=vault_sats, wallet="depositor") for _ in range(2)]
+    outpoints = [fund_depositor_vault(rpc, coin, vault, vault_sats) for coin in funded]
     funding_hash, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), funding_hash, rpc.call("validateaddress", vault)["scriptPubKey"])
 
