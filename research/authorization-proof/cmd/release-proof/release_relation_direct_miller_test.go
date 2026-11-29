@@ -158,6 +158,9 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	if !gt.IsOne() {
 		t.Fatal("the retained Pedersen pairing did not verify")
 	}
+	t.Run("pairing residue", func(t *testing.T) {
+		checkRetainedPairingResidue(t, accumulator)
+	})
 	var one fp.Element
 	one.SetOne()
 	accumulator.C1.B2.A1.Add(&accumulator.C1.B2.A1, &one)

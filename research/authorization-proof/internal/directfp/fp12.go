@@ -11,6 +11,10 @@ type Fp6 struct{ B0, B1, B2 Fp2 }
 // Fp12 holds the coefficients in the quadratic extension w^2 = v.
 type Fp12 struct{ C0, C1 Fp6 }
 
+func (a Fp12) components() [6]Fp2 {
+	return [6]Fp2{a.C0.B0, a.C0.B1, a.C0.B2, a.C1.B0, a.C1.B1, a.C1.B2}
+}
+
 func ValueOfFp12(value bn254.E12) Fp12 {
 	return Fp12{
 		Fp6{ValueOfFp2(value.C0.B0), ValueOfFp2(value.C0.B1), ValueOfFp2(value.C0.B2)},
@@ -31,18 +35,15 @@ func AssertTargetMul(api frontend.API, a, b, result Fp12) error {
 }
 
 func (f field) assertCanonical12(a Fp12) {
-	for _, element := range [...]Fp6{a.C0, a.C1} {
-		assertCanonical(f.api, element.B0.A0, element.B0.A1,
-			element.B1.A0, element.B1.A1, element.B2.A0, element.B2.A1)
+	for _, coefficient := range a.components() {
+		assertCanonical(f.api, coefficient.A0, coefficient.A1)
 	}
 }
 
 func (f field) assertEqual12(a, b Fp12) {
-	for i, actual := range [...]Fp6{a.C0, a.C1} {
-		want := [...]Fp6{b.C0, b.C1}[i]
-		f.assertEqual2(actual.B0, want.B0)
-		f.assertEqual2(actual.B1, want.B1)
-		f.assertEqual2(actual.B2, want.B2)
+	want := b.components()
+	for i, actual := range a.components() {
+		f.assertEqual2(actual, want[i])
 	}
 }
 
