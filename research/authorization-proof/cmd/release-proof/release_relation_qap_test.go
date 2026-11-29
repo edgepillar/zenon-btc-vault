@@ -1,13 +1,94 @@
 package main
 
 import (
+	"fmt"
 	"math/big"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	bn254cs "github.com/consensys/gnark/constraint/bn254"
+	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
+
+func checkLinkedQAPPoint(t *testing.T, system *bqs.LinkedSystem, packed []byte) bqs.RankOneEvaluation {
+	t.Helper()
+	point := new(fr.Element).SetUint64(5)
+	started := time.Now()
+	direct, err := system.EvaluateRankOneWitness(packed, *point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	directTime := time.Since(started)
+	started = time.Now()
+	var left, right fr.Element
+	seen := 0
+	err = system.EvaluateRankOneFactors(*point, func(i int, a, b fr.Element) error {
+		if i != seen {
+			return fmt.Errorf("expected factor coordinate %d, got %d", seen, i)
+		}
+		seen++
+		if i == 0 || (i <= system.WitnessBits() && (packed[(i-1)/8]>>((i-1)%8))&1 != 0) {
+			left.Add(&left, &a)
+			right.Add(&right, &b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, constraintPoints := bqs.RankOneDomainSize(system.Constraints(), system.WitnessBits())
+	if seen != domain-constraintPoints-1 || left != direct.A || right != direct.B {
+		t.Fatal("the linked QAP factors differ from the direct witness evaluations")
+	}
+	t.Logf("LINKED_QAP_EVALUATION domain=%d row_points=%d factor_coordinates=%d evaluation_point=5 direct_ms=%d factors_ms=%d matched=true",
+		domain, constraintPoints, seen, directTime.Milliseconds(), time.Since(started).Milliseconds())
+	return direct
+}
+
+func TestLinkedQAPEvaluation(t *testing.T) {
+	source := compileDirectRelation(t, "linked-qap-test", &setupTestCircuit{}).(*bn254cs.R1CS)
+	input, output := *new(fr.Element).SetUint64(7), *new(fr.Element).SetUint64(49)
+	system, err := bqs.NewLinkedSystem(1, []bqs.LinkedBlock{{
+		Source: source,
+		Inputs: []bqs.LinkedInput{{Shared: -1, Fixed: output}, {Shared: 0}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := system.Pack(fr.Vector{input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := checkLinkedQAPPoint(t, system, packed)
+	witness, err := frontend.NewWitness(&setupTestCircuit{Input: input, Result: output}, fr.Modulus())
+	if err != nil {
+		t.Fatal(err)
+	}
+	solved, err := source.Solve(witness)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := bqs.NewRowMeasurement(source, []fr.Element{fr.One(), output})
+	if err != nil {
+		t.Fatal(err)
+	}
+	flatWitness, err := rows.Pack(solved.(*bn254cs.R1CSSolution).W)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qap := qualifyRankOneQAP(t, rows, flatWitness)
+	point := new(fr.Element).SetUint64(5)
+	want := bqs.RankOneEvaluation{
+		A: evalQAPPolynomial(qap.A, point), B: evalQAPPolynomial(qap.B, point), Remainder: evalQAPPolynomial(qap.Remainder, point),
+		KeyQuotient: evalQAPPolynomial(qap.KeyQuotient, point), OtherQuotient: evalQAPPolynomial(qap.OtherQuotient, point),
+	}
+	if direct != want {
+		t.Fatal("the linked point evaluations differ from dense QAP interpolation")
+	}
+}
 
 func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Vector) {
 	t.Helper()

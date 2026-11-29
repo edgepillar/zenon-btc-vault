@@ -32,9 +32,37 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	z0 := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
 	rows := s.constraints
+	if err := s.rankOneRowFactors(weights, z0, &outsideBits, a, b); err != nil {
+		return err
+	}
+	finishRankOneOffsets(weights, rows, constraintPoints, z0, &outsideBits, &a[0], &b[0])
+	if err := visit(0, a[0], b[0]); err != nil {
+		return err
+	}
+	coordinate := 1
+	for wire := len(s.fixed); wire < s.wires; wire++ {
+		if _, aliased := s.aliases[wire]; aliased {
+			continue
+		}
+		width := s.wireWidth(wire)
+		if err := emitRankOneWord(weights, coordinate, width, a[wire], b[wire], visit); err != nil {
+			return err
+		}
+		coordinate += width
+	}
+	for ; coordinate <= size-constraintPoints-2; coordinate++ {
+		weight := weights.next()
+		if err := visit(coordinate, weight, weight); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *RowMeasurement) rankOneRowFactors(weights *lagrangeCursor, z0, outsideBits *fr.Element, a, b fr.Vector) error {
 	if err := s.walkRows(func(_ int, row *constraint.R1C) error {
 		even, odd := weights.next(), weights.next()
-		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
+		outsideBits.Add(outsideBits, &even).Add(outsideBits, &odd)
 		var scaled fr.Element
 		scaled.Mul(&even, z0)
 		s.accumulateFactor(a, row.L, &scaled)
@@ -47,57 +75,41 @@ func (s *RowMeasurement) EvaluateRankOneFactors(t fr.Element, visit func(i int, 
 	}); err != nil {
 		return err
 	}
-	for i := 2 * rows; i < constraintPoints; i += 2 {
-		even, odd := weights.next(), weights.next()
-		outsideBits.Add(&outsideBits, &even).Add(&outsideBits, &odd)
-		var scaled fr.Element
-		scaled.Mul(&odd, z0)
-		a[0].Add(&a[0], &scaled)
-	}
-	d0, rho := weights.next(), weights.next()
-	outsideBits.Add(&outsideBits, &d0).Add(&outsideBits, &rho)
-	a[0].Add(&a[0], &rho)
-	b[0].Add(&b[0], &d0).Add(&b[0], &rho)
 	for wire, expression := range s.aliases {
 		s.accumulateFactor(a, expression, &a[wire])
 		s.accumulateFactor(b, expression, &b[wire])
 	}
+	return nil
+}
+
+func finishRankOneOffsets(weights *lagrangeCursor, rows, constraintPoints int, z0, outsideBits, a0, b0 *fr.Element) {
+	for i := 2 * rows; i < constraintPoints; i += 2 {
+		even, odd := weights.next(), weights.next()
+		outsideBits.Add(outsideBits, &even).Add(outsideBits, &odd)
+		var scaled fr.Element
+		a0.Add(a0, scaled.Mul(&odd, z0))
+	}
+	d0, rho := weights.next(), weights.next()
+	outsideBits.Add(outsideBits, &d0).Add(outsideBits, &rho)
+	a0.Add(a0, &rho)
+	b0.Add(b0, &d0).Add(b0, &rho)
 	// All Lagrange basis polynomials sum to one. Subtract the weight of
-	// every Booleanity point from A_0 before streaming coordinate zero.
+	// every Booleanity point from the constant term of A.
 	one := fr.One()
-	a[0].Add(&a[0], &outsideBits).Sub(&a[0], &one)
-	if err := visit(0, a[0], b[0]); err != nil {
-		return err
-	}
-	coordinate := 1
-	for private := range s.wires - len(s.fixed) {
-		wire := len(s.fixed) + private
-		if _, aliased := s.aliases[wire]; aliased {
-			continue
-		}
-		left, right := a[wire], b[wire]
-		width := fr.Bits
-		if s.booleanWire != nil && s.booleanWire[private] {
-			width = 1
-		}
-		for range width {
-			weight := weights.next()
-			var x, y fr.Element
-			x.Add(&left, &weight)
-			y.Add(&right, &weight)
-			if err := visit(coordinate, x, y); err != nil {
-				return err
-			}
-			coordinate++
-			left.Double(&left)
-			right.Double(&right)
-		}
-	}
-	for ; coordinate <= size-constraintPoints-2; coordinate++ {
+	a0.Add(a0, outsideBits).Sub(a0, &one)
+}
+
+func emitRankOneWord(weights *lagrangeCursor, coordinate, width int, a, b fr.Element, visit func(int, fr.Element, fr.Element) error) error {
+	for bit := range width {
 		weight := weights.next()
-		if err := visit(coordinate, weight, weight); err != nil {
+		var x, y fr.Element
+		x.Add(&a, &weight)
+		y.Add(&b, &weight)
+		if err := visit(coordinate+bit, x, y); err != nil {
 			return err
 		}
+		a.Double(&a)
+		b.Double(&b)
 	}
 	return nil
 }

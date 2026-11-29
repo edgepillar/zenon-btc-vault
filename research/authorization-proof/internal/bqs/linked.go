@@ -143,6 +143,12 @@ func (s *LinkedSystem) unpackShared(packed []byte) fr.Vector {
 // CheckRows reconstructs the stages from the packed witness and the fixed
 // statement. It evaluates the retained rows without solving the R1CS.
 func (s *LinkedSystem) CheckRows(packed []byte) error {
+	return s.visitAssignments(packed, func(stage linkedStage, values fr.Vector) error {
+		return stage.layout.checkValues(values, stage.firstRow)
+	})
+}
+
+func (s *LinkedSystem) visitAssignments(packed []byte, visit func(linkedStage, fr.Vector) error) error {
 	if err := checkPackedLength(packed, s.bits); err != nil {
 		return err
 	}
@@ -156,7 +162,7 @@ func (s *LinkedSystem) CheckRows(packed []byte) error {
 		}
 		stage.fillInputs(values, shared)
 		stage.layout.unpackSuffix(packed, stage.firstBit, len(stage.inputs)+1, values)
-		if err := stage.layout.checkValues(values, stage.firstRow); err != nil {
+		if err := visit(stage, values); err != nil {
 			return fmt.Errorf("linked block %d: %w", i, err)
 		}
 	}

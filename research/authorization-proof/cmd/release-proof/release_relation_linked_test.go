@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -293,6 +294,11 @@ func (r *linkedRelease) qualifyPackedBooleanSystem(t *testing.T, instance [32]by
 	}
 	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t coset_disjoint=%t",
 		system.Templates(), rows, witnessBits, constraintPoints, points, domain, fieldLimit, fftFits, fftFits)
+	if os.Getenv("RELEASE_RELATION_PROFILE") == "signed-taproot" {
+		t.Run("full rank-one evaluation", func(t *testing.T) {
+			checkLinkedQAPPoint(t, system, packed)
+		})
+	}
 }
 
 func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {
