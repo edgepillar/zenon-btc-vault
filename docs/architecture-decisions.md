@@ -711,6 +711,35 @@ and the archive P2WPKH calculation took 107.091 seconds.
 [Archive weights](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46321970992/job/141531919251) ·
 [Praxis v1, Section 5.1](https://arxiv.org/pdf/2611.28552v1#page=27)
 
+The public seed also generates the three form evaluations used by the
+encryptor. At `ca91a6dd0d542b217e84024d0dcd74be6bcdf7cf`, the stream
+visited all 21,711,509 coordinates. Summing the witness-selected values
+matched direct polynomial evaluation at all three arguments in each
+profile. The archive stream took 198.076 seconds and the signed Taproot
+stream took 295.220 seconds.
+[Signed Taproot form columns](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322283303/job/141532933099) ·
+[Archive form columns](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322283303/job/141532932888)
+
+At `83ac38b6b515bb6db20f968dd7a15f22b91dccf1`, both profiles compared
+the coefficient representations of the key quotient, other-copy
+quotient and row remainder with direct evaluation. The coefficient
+counts are 55,265,941, 55,265,942 and 33,554,432 respectively. The
+other-copy quotient streams from the key quotient and the distinguished
+point using a single full-length coefficient vector. The key-quotient
+digests matched the earlier runs.
+[Signed Taproot decryption polynomials](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322544897/job/141533796659) ·
+[Archive decryption polynomials](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322544897/job/141533796344)
+
+Run `46322964477` attempt 1 at `df4619d31543bf7f45d30184f65d65b9bde822b9`
+checked mask cancellation for all 7,488 cells of the 104-by-72 grid.
+Each profile computed the sum directly from the left and right legs and
+reproduced it with the three tie quotients and five cross polynomials.
+The controls use field scalars for the retained proofs. Group encoding,
+payload encryption and witness decryption remain open.
+[Signed Taproot mask cancellation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322964477/job/141535126343) ·
+[Archive mask cancellation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322964477/job/141535126661) ·
+[Praxis v1, Appendix B, Equation 6](https://arxiv.org/pdf/2611.28552v1#page=47)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
