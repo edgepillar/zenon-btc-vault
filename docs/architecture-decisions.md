@@ -434,3 +434,13 @@ decryption remain open.
 [BABE preprint](https://eprint.iacr.org/2026/065) ·
 [January 2026 BABE evaluation](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf) ·
 [Babylon protocol architecture](https://docs.babylonlabs.io/trustless-bitcoin-vault/technical-details/protocol-architecture/)
+
+Applying the paper's 192 left and 12 right leg counts to the current
+linked relation gives 385 G1 and 144 G2 elements per coordinate in the
+coordinate-dependent part of Proposition 5.7. With 32-byte G1 and 64-byte
+G2 encodings, those factors alone would occupy 5,201,612,089,792 bytes for the
+241,531,021 witness coordinates and the constant coordinate. Padding
+and auxiliary records increase the count. This is a size projection for
+the published leg counts. Admissibility and security parameters for the
+linked relation remain open.
+[Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
