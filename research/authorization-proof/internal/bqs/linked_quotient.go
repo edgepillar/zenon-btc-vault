@@ -25,7 +25,7 @@ func (s *LinkedQuadraticSystem) BuildKeyQuotient(packed []byte, maxPoints int) (
 
 func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int) (fr.Vector, error) {
 	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
-	if size > maxPoints || constraintPoints > maxQAPDomain {
+	if size > maxPoints || !FitsLinkedQuotient(size, constraintPoints) {
 		return nil, errors.New("linked QAP exceeds its interpolation bounds")
 	}
 	if err := checkPackedLength(packed, s.bits); err != nil {
@@ -71,9 +71,17 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 		return errors.New("QAP quotient coset intersects the interpolation subgroup")
 	}
 	invCosetZ.Inverse(&cosetZ)
-	rhoNumerator.Mul(&rho, &cosetZ).Mul(&rhoNumerator, &domain.CardinalityInv)
-	remainders, differences := make(fr.Vector, subgroup), make(fr.Vector, subgroup)
-	denominators, reciprocals := make(fr.Vector, subgroup), make(fr.Vector, subgroup)
+	// The inversion routine uses rho - eta.
+	rhoNumerator.Mul(&rho, &cosetZ).Mul(&rhoNumerator, &domain.CardinalityInv).Neg(&rhoNumerator)
+	rowGenerator, err := fft.Generator(uint64(subgroup))
+	if err != nil {
+		return err
+	}
+	roots := subgroupRootBatch(rowGenerator, subgroup)
+	denominators, reciprocals := make(fr.Vector, len(roots)), make(fr.Vector, len(roots))
+	// The coefficient vectors are private to this calculation. Recover
+	// their coefficients in place between shards to reuse both buffers.
+	remainders, differences := rows.Remainder, rows.Difference
 	for shard := range shards {
 		var shift, rowZ, scale fr.Element
 		// The top index bits select the coset of the row subgroup in the
@@ -83,23 +91,26 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 		rowDomain := fft.NewDomain(uint64(subgroup), fft.WithShift(shift), fft.WithoutPrecompute())
 		rowZ.Exp(shift, big.NewInt(int64(subgroup))).Sub(&rowZ, &one)
 		scale.Div(&cosetZ, &rowZ)
-		copy(remainders, rows.Remainder)
-		copy(differences, rows.Difference)
 		rowDomain.FFT(remainders, fft.DIF, fft.OnCoset())
 		rowDomain.FFT(differences, fft.DIF, fft.OnCoset())
-		eta := shift
-		for i := range denominators {
-			denominators[reverseIndex(i, rowWidth)].Sub(&eta, &rho)
-			eta.Mul(&eta, &rowDomain.Generator)
-		}
-		invertNonzeroBatch(denominators, reciprocals)
 		block := values[shard*subgroup : (shard+1)*subgroup]
-		for i, b := range block {
-			var atRho, a, remainder fr.Element
-			atRho.Mul(&rhoNumerator, &reciprocals[i])
-			a.Mul(&differences[i], &scale).Add(&a, &atRho).Add(&a, &b).Sub(&a, &one)
-			remainder.Mul(&remainders[i], &scale).Add(&remainder, &atRho)
-			block[i].Mul(&a, &b).Sub(&block[i], &remainder).Mul(&block[i], &invCosetZ)
+		for start := 0; start < subgroup; start += len(roots) {
+			var batchShift fr.Element
+			batchShift.Exp(rowGenerator, big.NewInt(int64(reverseIndex(start, rowWidth)))).Mul(&batchShift, &shift)
+			invertShiftedRoots(rho, batchShift, roots, denominators, reciprocals)
+			for j, reciprocal := range reciprocals {
+				i := start + j
+				b := block[i]
+				var atRho, a, remainder fr.Element
+				atRho.Mul(&rhoNumerator, &reciprocal)
+				a.Mul(&differences[i], &scale).Add(&a, &atRho).Add(&a, &b).Sub(&a, &one)
+				remainder.Mul(&remainders[i], &scale).Add(&remainder, &atRho)
+				block[i].Mul(&a, &b).Sub(&block[i], &remainder).Mul(&block[i], &invCosetZ)
+			}
+		}
+		if shard+1 < shards {
+			rowDomain.FFTInverse(remainders, fft.DIT, fft.OnCoset())
+			rowDomain.FFTInverse(differences, fft.DIT, fft.OnCoset())
 		}
 	}
 	return nil

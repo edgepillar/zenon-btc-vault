@@ -15,6 +15,15 @@ import (
 // Cap the domain at 2^25 points for the retained G2 component's hosted run.
 const maxQAPDomain = 1 << 25
 
+// Linked interpolation keeps two row vectors and one full-domain vector.
+const maxLinkedRowDomain = 1 << 26
+
+// FitsLinkedQuotient checks the hosted coefficient buffer budget.
+func FitsLinkedQuotient(domain, rowPoints int) bool {
+	const maxCoefficientSlots = (1 << 28) + (1 << 24)
+	return rowPoints <= maxLinkedRowDomain && domain+2*rowPoints <= maxCoefficientSlots
+}
+
 // RankOneDomainSize includes the padded row subgroup, one point per
 // Boolean coordinate and the two distinguished points.
 func RankOneDomainSize(rows, witnessBits int) (domain, constraintPoints int) {
@@ -144,7 +153,7 @@ func (s *LinkedQuadraticSystem) BuildRowPolynomials(packed []byte) (QAPRowPolyno
 }
 
 func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints, coset int, rightValues fr.Vector) (QAPRowPolynomials, error) {
-	if constraintPoints > maxQAPDomain {
+	if constraintPoints > maxLinkedRowDomain {
 		return QAPRowPolynomials{}, errors.New("QAP row polynomials exceed the polynomial prototype limit")
 	}
 	if _, err := fft.Generator(uint64(size)); err != nil {

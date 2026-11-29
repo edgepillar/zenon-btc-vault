@@ -473,6 +473,28 @@ shared transcript bit. Both substituted layouts now fit a `2^27` domain.
 [Signed Taproot qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308179568/job/141488258360) ·
 [Archived P2WPKH qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308179568/job/141488258641)
 
+At `2108a78abbca510ed9e571c8113ce12a902b4dab`, dense and sparse tower
+products use one modular reduction per output coefficient. The base-field
+checks use a multiple of `p^2` to shift signed product sums nonnegative.
+The quotient and carries are constrained by an exact low-column equality
+modulo `2^256` or `2^320` and by a congruence in the scalar field. Both
+retained proof profiles passed, including the changed product and shared
+transcript controls. The following signed Taproot substitutions fit a
+`2^27` domain.
+
+| Points per row coset | Retained rows | Witness bits |
+| ---: | ---: | ---: |
+| 64 | 376,574 | 65,027,289 |
+| 128 | 265,502 | 36,815,001 |
+| 256 | 250,466 | 32,995,857 |
+
+The 256-point packed witness passed all retained rows. It takes 4,124,483
+bytes. The unsubstituted witness had 286,706,297 bits and required an FFT
+domain above the scalar field's radix-two limit. The hosted proof relation
+test process peaked at 2,736,892 KiB RSS.
+[Fused product qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46309791798/job/141493355861) ·
+[Archived P2WPKH qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46309791798/job/141493355585)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -505,9 +527,9 @@ with `R_tr >= 20` by (I2), and (I4) gives `Gamma_3 > 1`. Since
 the resulting necessary inequality is
 `2^402 * 4,838,400^2 * N^3 < q^2`, with `q` the BN254 scalar modulus.
 
-The exact integer cutoff is `N <= 1,255,991`. The latest 16-point layout
-has 98,538,925 witness bits before QAP padding and exceeds that cutoff
-by a factor of 78.5. An encoding that meets this necessary bound still
+The exact integer cutoff is `N <= 1,255,991`. The 256-point fused layout
+has 32,995,857 witness bits before QAP padding and exceeds that cutoff
+by a factor of 26.3. An encoding that meets this necessary bound still
 needs to satisfy the remaining admissibility conditions. The bound fixes
 a target for the next reduction of the release relation.
 [Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·

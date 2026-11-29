@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -66,7 +67,6 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 	t.Helper()
 	_, _, fieldLimit := booleanRowDomain(system.WitnessBits(), system.Constraints())
 	var best *bqs.LinkedQuadraticSystem
-	var bestCost int
 	full := os.Getenv("RELEASE_RELATION_FULL_QAP") == "true"
 	for _, limit := range []int{4, 8, 16, 32, 64, 128, 256} {
 		start := time.Now()
@@ -78,14 +78,8 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		fits := uint64(domain) <= fieldLimit
 		t.Logf("LINKED_QUADRATIC_DIMENSIONS coset=%d substituted=%d rows=%d bits=%d row_points=%d domain=%d fft_fits=%t layout_ms=%d",
 			quadratic.CosetSize(), system.Constraints()-quadratic.Constraints(), quadratic.Constraints(), quadratic.WitnessBits(), rowPoints, domain, fits, time.Since(start).Milliseconds())
-		cost := quadratic.WitnessBits()
-		if full {
-			// The largest interpolation allocation holds one full vector
-			// and six row vectors, including the two row polynomials.
-			cost = domain + 6*rowPoints
-		}
-		if fits && (best == nil || cost < bestCost) {
-			best, bestCost = quadratic, cost
+		if fits && (!full || bqs.FitsLinkedQuotient(domain, rowPoints)) && (best == nil || quadratic.WitnessBits() < best.WitnessBits()) {
+			best = quadratic
 		}
 	}
 	if best == nil || best.WitnessBits() >= system.WitnessBits() {
@@ -94,6 +88,7 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 	packed := checkLinkedProductWitness(t, system, best, shared, changedWire)
 	if full {
 		direct := checkLinkedQAPPoint(t, best, packed)
+		debug.FreeOSMemory()
 		checkFullLinkedKeyQuotient(t, best, packed, direct)
 	}
 }

@@ -160,20 +160,35 @@ func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 	}
 	sizeElement.SetUint64(uint64(size))
 	prefactor.Div(&prefactor, &sizeElement)
-	block := min(size, 4096)
-	blockRoots := make(fr.Vector, block)
-	var step fr.Element
-	step.Exp(g, big.NewInt(int64(size/block)))
-	root := one
-	for i := range blockRoots {
-		j := reverseIndex(i, bits.Len(uint(block-1)))
-		blockRoots[j] = root
-		root.Mul(&root, &step)
-	}
+	blockRoots := subgroupRootBatch(g, size)
 	return &lagrangeCursor{
 		point: point, generator: g, prefactor: prefactor, width: bits.Len(uint(size - 1)),
-		blockRoots: blockRoots, denominators: make(fr.Vector, block), weights: make(fr.Vector, block),
+		blockRoots: blockRoots, denominators: make(fr.Vector, len(blockRoots)), weights: make(fr.Vector, len(blockRoots)),
 	}, nil
+}
+
+// The low bits of a bit-reversed index select these roots. The remaining
+// index bits multiply the entire batch by the same subgroup element.
+func subgroupRootBatch(generator fr.Element, size int) fr.Vector {
+	block := min(size, 4096)
+	roots := make(fr.Vector, block)
+	var step fr.Element
+	step.Exp(generator, big.NewInt(int64(size/block)))
+	root := fr.One()
+	for i := range roots {
+		j := reverseIndex(i, bits.Len(uint(block-1)))
+		roots[j] = root
+		root.Mul(&root, &step)
+	}
+	return roots
+}
+
+func invertShiftedRoots(point, shift fr.Element, roots, denominators, reciprocals fr.Vector) {
+	for i, root := range roots {
+		denominators[i].Mul(&root, &shift)
+		denominators[i].Sub(&point, &denominators[i])
+	}
+	invertNonzeroBatch(denominators, reciprocals)
 }
 
 func reverseIndex(index, width int) int {
@@ -186,11 +201,7 @@ func (c *lagrangeCursor) next() fr.Element {
 		exponent := int64(reverseIndex(c.index, c.width))
 		var delta, domainPoint fr.Element
 		delta.Exp(c.generator, big.NewInt(exponent))
-		for i, root := range c.blockRoots {
-			domainPoint.Mul(&root, &delta)
-			c.denominators[i].Sub(&c.point, &domainPoint)
-		}
-		invertNonzeroBatch(c.denominators, c.weights)
+		invertShiftedRoots(c.point, delta, c.blockRoots, c.denominators, c.weights)
 		delta.Mul(&delta, &c.prefactor)
 		for i, root := range c.blockRoots {
 			domainPoint.Mul(&root, &delta)
