@@ -84,7 +84,7 @@ jobs:
   release-prototype:
     if: inputs.sprint_b == 'release-prototype'
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 135
     strategy:
       fail-fast: false
       matrix:
@@ -132,7 +132,7 @@ jobs:
             args+=("$work/registration")
           fi
           format='RELEASE_PROOF_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=10s 87m /usr/bin/time -f "$format" "${args[@]}" | tee "$work/prove.log"
+          timeout --kill-after=10s 120m /usr/bin/time -f "$format" "${args[@]}" | tee "$work/prove.log"
           mapfile -t receipts < <(sed -n '/^RELEASE_PROOF_WRITTEN /p' "$work/prove.log")
           pattern='^RELEASE_PROOF_WRITTEN instance=([0-9a-f]{64}) bundle_sha256=([0-9a-f]{64}) key_sha256=([0-9a-f]{64})$'
           [[ "${#receipts[@]}" == 1 && "${receipts[0]}" =~ $pattern ]]

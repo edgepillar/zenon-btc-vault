@@ -1,0 +1,137 @@
+# Vault architecture decisions
+
+Status is proposed. The current Bitcoin path is the fixed-recipient Taproot
+regtest fixture and the staged release runner at `f5b714d`.
+[Bitcoin Core run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225117638)
+
+The native capture matched a registered Taproot target to a pending Zeno
+proposal and verified its contract state paths in the proposed transition.
+The independent archive replay checked the exact proposal journal and
+authorization commitment for the 1,000,000-satoshi Bitcoin target.
+[Verified Taproot capture](../research/zeno-validity-devnet/README.md#verified-taproot-capture) ·
+[Archive replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46228304336)
+
+## Fixed-recipient vault
+
+Use a two-party conditional payment vault for the first release experiment.
+The depositor and recipient use a Taproot MuSig2 key path for an exact payout.
+The depositor has a CSV refund leaf. A relayer can pay for confirmation using
+the transaction's P2A output and its own coin. The 32-byte adaptor integration
+remains pending an audit that covers the selected version's adaptor signing
+and MuSig2 nonce lifecycle. The current staged fixture uses a complete
+transaction signature and an explicit release gate.
+[Bitcoin policy and tests](withdrawal-policy.md#taproot-regtest-profile)
+
+A multi-user peg would additionally require backed issuance, burn accounting,
+recipient selection, operator incentives and reconciliation after a refund
+or reorganization. Those requirements need a separate design decision.
+
+## Settlement and release statements
+
+**Proof A** proves the Zeno execution transition admitted by Settlement.
+The retained profile uses Ziren and a Groth16 wrapper. Its proof is available
+before the batch becomes withdrawal-eligible.
+[Proof-bearing Settlement experiment](../research/zeno-validity-devnet/README.md)
+
+**Proof B** expresses a later release condition as a BN254 Groth16 statement
+using `gnark`. The future checkpoint and Merkle paths are witness inputs.
+The public instance is fixed at registration and commits to the source
+network, domain, contract, checkpoint policy and Bitcoin release. The
+Sprint B relation verifies the following conditions.
+
+1. A quorum of distinct authorities from a roster fixed by the test policy
+   signs the same source genesis, checkpoint height, hash and state root.
+   The prototype uses two distinct BN254 Edwards/MiMC test signatures from
+   a three-key roster fixed in the circuit. The public test keys model a
+   portable authority policy. Native Zenon finality requires a separate
+   authority and canonical branch proof.
+2. The checkpoint root authenticates the Settlement batch entry at the
+   canonical key for the selected domain and batch. The entry is eligible
+   at the signed height and has the expected status. Its post-state root
+   supplies the contract state proof root.
+3. The batch post-state root authenticates the contract's module hash,
+   immutable policy and slot `0x01`. The slot equals the authorization
+   commitment to the canonical Bitcoin target.
+4. A single versioned digest binds that target and the SHA-256 digest of the
+   signed payout bytes. Bitcoin Core checks the registered transaction and
+   its spend policy in the fixture. A later adaptor profile can commit to
+   its adaptor point under a distinct release policy.
+
+[Existing release statement](praxis-release-statement.md) ·
+[Settlement and contract witness verification](../vault_evidence/regtest_release.py) ·
+[Sprint B statement and evidence](../research/authorization-proof/README.md#sprint-b-release-proof)
+
+### Constraint and runner budget
+
+The retained authorization-only proof ran at 663,415 constraints and about
+1.58 GiB peak resident memory for compile, setup, prove and verification
+controls. It uses a 100-byte P2WPKH Bitcoin target. The staged Taproot target
+is 112 bytes. An archived native receipt verifies the Settlement batch and
+the three contract leaves with 13, 3, 3 and 2 nonzero siblings respectively.
+For these membership paths the verifier still walks 256 levels per path.
+The sibling counts describe the compressed witness representation.
+[Authorization benchmark](../research/authorization-proof/README.md#recorded-run) ·
+[State proof verifier](../vault_evidence/proofs.py)
+
+The pinned gnark Keccak-f implementation documents 94,160 Groth16
+constraints per permutation. Each 64-byte parent preimage uses one
+permutation with SHA3-256. A direct unshared layout therefore budgets about
+24.1 million permutation constraints per path and 96.4 million for four
+paths. These figures are estimates from the upstream primitive, before leaf
+hashing, signatures and serialization. Peak RAM and proving time require a
+benchmark on the selected runner.
+[gnark v0.16.5 Keccak-f](https://github.com/Consensys-Incorporated/gnark/blob/v0.16.5/std/permutation/keccakf/keccakf.go#L8-L10)
+
+The Batch 4 Settlement path at Momentum 149 was measured in BN254 Groth16.
+The monolithic circuit hit a 12 GiB cgroup limit while compiling. The split
+layout verified the leaf and all 256 levels in 17 proofs, with 467.63 seconds
+of elapsed time and 3.50 GiB peak RSS including both setups.
+[Direct compile attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46259926221/job/141337053521) ·
+[Complete split path](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46259926221/job/141337053339)
+
+The prototype gives each 16-level segment its own proof. The aggregate
+circuit checks each segment proof, its bits of the canonical path and
+its linkage to adjacent segments. The outer BN254 circuit checks the
+aggregate proof and reconstructs the path keys, leaves and roots from
+the release witness. This keeps the full SHA3 path and eligibility checks
+under one public instance. The prototype uses ephemeral circuit-specific
+setup. A portable protocol would need a trusted key distribution policy
+and evidence for the exact verifier and proof format used by the release
+mechanism.
+
+The archived and Taproot runs each verified a 196-byte BN254 proof with one
+gnark commitment. Peak RSS was at most 12.48 GiB across the two runs. The
+proving stages took 666.85 and 850.86 seconds. Use these measurements when
+budgeting the release window and keep the commitment verification in any
+candidate witness encryption encoding.
+[Complete release measurement](../research/authorization-proof/README.md#hosted-release-measurements)
+
+## Contract evolution
+
+The current experiment stores one commitment under a single immutable
+authorizer. The captured validity fixture demonstrates three calls against
+that module, including refused operations. A later contract can key
+authorization by a unique registered vault and bind asset, amount and
+release conditions explicitly. Define who may register or consume an
+authorization and how final Bitcoin payout or refund resolves the
+obligation before adding asset-backed issuance. Bind the new contract and
+protocol version in the instance when qualifying that profile.
+[Authorizer contract](../research/zeno-contract-authorization/contract/src/lib.rs) ·
+[Validity proposal](../research/zeno-validity-statement/proposal.go)
+
+## Praxis and BABE qualification
+
+Evaluate both against the exact Proof B public instance, proof format and
+verifying key. Keep the registration and release decision independent of
+the mechanism used to deliver or verify the proof.
+
+| | Praxis v1 | BABE |
+| --- | --- | --- |
+| Cost reported by authors | 7.88 GiB ciphertext at the paper's 100-bit parameters. The paper counts about 20 billion base-field multiplications to encrypt and 8.6 billion for average decryption. | The January 2026 paper reports 22.16 MiB for one honest-setup artifact. The interactive cut-and-choose profile adds multiple instances and has a separate setup cost. |
+| Trust and availability | Honest Groth16 setup and availability of the registered ciphertext. The estimate uses the paper's Boolean encoding of an SP1 verification key. | Setup and dispute roles depend on interactive participants and timely challenge. Babylon's public testnet documents a 108-block timer on one disprove branch. |
+| Vault benchmark | Measure exact key encoding, ciphertext bytes, transfer speed and tail decryption latency. A 7.88 GiB ciphertext takes about 11 minutes at a sustained 100 Mbit/s before overhead. | Measure the total retained bytes and interactive setup for the selected cut-and-choose parameters. Include challenge and monitoring latency separately from off-chain decoding. |
+
+[Praxis v1, Sections 6.1 and 6.3](https://arxiv.org/pdf/2611.28552v1) ·
+[BABE preprint](https://eprint.iacr.org/2026/065) ·
+[January 2026 BABE evaluation](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf) ·
+[Babylon protocol architecture](https://docs.babylonlabs.io/trustless-bitcoin-vault/technical-details/protocol-architecture/)

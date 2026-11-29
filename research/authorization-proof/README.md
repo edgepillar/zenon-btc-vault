@@ -57,3 +57,136 @@ contract identity and batch commitments. The Zeno Phase 2 outline calls for
 a full STF guest, an L1-authenticated input chain and Settlement verification
 under the domain registry key. Those requirements and independently verified
 mainnet finality remain open. [Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)
+
+## Sprint B release proof
+
+The release command evaluates the fixed-recipient vault at a later eligible
+checkpoint. The circuit binds four SHA3-256 sparse Merkle paths. They authenticate
+the Settlement batch entry, the contract module hash, the immutable slot and
+the Bitcoin authorization slot. Two distinct signatures under a fixed 2-of-3
+test roster attest the network, height, checkpoint hash and state root. The
+Settlement leaf uses domain 1 and batch 4 on chain 69. The circuit enforces the
+entry version, recorded release status, 30-momentum delay and checkpoint height.
+The earlier execution proof is qualified through the existing Settlement
+path. The new release witness is the checkpoint, signatures and state paths
+needed to establish its later eligibility under the fixed test policy.
+
+The public instance is the SHA3-256 digest of the following concatenation.
+
+```text
+"zenon-btc-vault/release-proof\x00\x01"
+chain:u64be || domain:u32be || source_genesis:bytes32
+settlement_storage_prefix:bytes22 || batch:u64be
+contract:bytes32 || module:bytes32 || roster_digest:bytes32
+canonical_bitcoin_target || signed_transaction_sha256:bytes32
+```
+
+The 100-byte P2WPKH and 112-byte P2TR target layouts have distinct script
+lengths and witness programs. The Bitcoin regtest runner selects the target
+and hashes the exact signed bytes. Bitcoin transaction and spend policy
+checks run in Bitcoin Core. The witness supplies the eligible checkpoint
+after registration. The circuit maps the digest to two unsigned 128-bit
+big-endian public field inputs.
+
+### Settlement path measurement
+
+The benchmark read the archived eligible Batch 4 entry at Momentum 149.
+Its 704-byte value and compressed membership proof expand to a 256-level
+route with 13 explicit siblings. The input archive SHA-256 is
+`4625b9db6284f24bb92ec1b2cab1c85c06acdc21d4928cd01014583b683513bb`.
+The authenticated Settlement root is
+`9552ae06dee5d8fe9915a83c71822949b870f27f1fa0130624b7a0ee700c44a4`.
+
+| BN254 Groth16 circuit | Constraints | Proving key | Compile | Setup | Prove |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Leaf | 587,356 | 126,662,371 bytes | 4.455 s | 94.920 s | 3.597 s |
+| One reusable segment of 16 levels | 1,513,317 | 308,958,949 bytes | 12.053 s | 232.677 s | 7.274–7.715 s |
+
+One leaf proof and 16 segment proofs covered the full route. All proofs
+were 164 bytes each and the checks against altered public nodes failed
+verification. The run took 467.63 s and used 3,668,184 KiB peak RSS with
+setup and verification included. The direct 256-level compilation hit a
+12 GiB cgroup memory limit. That attempt produced no full circuit, key or
+proof measurements. Both jobs selected source `6d3278e` and used gnark
+v0.16.5 at `6c651a19662077489e8ac7a4b356d05a45a2ca46` on Linux amd64 with
+Go 1.26.8.
+[Segmented benchmark](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46259926221/job/141337053339) ·
+[Direct attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46259926221/job/141337053521)
+
+### Release certificate and qualification
+
+The release prover uses BLS12-377 Groth16 for all 64 path segments. A
+BW6-761 circuit verifies the segment proofs, checks the path direction bits
+and joins the endpoints under one digest. The outer BN254 circuit verifies
+that aggregate and reconstructs its path keys, leaf hashes and roots from
+the release statement. It uses a circuit-specific ephemeral setup that
+fixes the inner verifying key and test roster. A consuming verifier must
+select the expected release instance and key from trusted context.
+
+The hosted `release-prototype` mode tests the archived 999,000-satoshi
+P2WPKH receipt and a Taproot registration prepared against Bitcoin Core
+32.1. The Taproot case uses a synthetic Zeno checkpoint derived from the
+archived tree with the new authorization value. The fixture signs that
+checkpoint with public test keys. Qualification has no native Zenon
+consensus claim. Bitcoin Core validates the signed payout and sponsor in
+an unsubmitted regtest block. The regtest chain tip stays at the funding block.
+
+The `release-proof` command has these entry points.
+
+```text
+release-proof benchmark direct|segments <acceptance.json>
+release-proof prove <archived-fixture-dir> <bundle> [<taproot-registration-dir>]
+release-proof verify <bundle> <bundle-sha256> <verifying-key-sha256> <instance>
+```
+
+The bundle contains the public instance and the compressed gnark proof and
+key. The verifier pins the bundle and key before decoding. Setup parameters,
+Bitcoin wallet data and signed transaction bytes stay outside the bundle.
+A deployment would need independently verified source authority, an approved
+setup and verifier-key policy, and interoperability tests with the selected
+Praxis or BABE release path.
+[Vault architecture decisions](../../docs/architecture-decisions.md)
+
+### Hosted release measurements
+
+The `dce24f61c047ab59699ccb537c5db061cae50675` run built the tool on
+Linux amd64 with Go 1.26.8 and measured the release process through an
+in-process bundle check. A separate process then verified the saved bundle.
+Proving time is the sum of 64 segment proofs, the BW6-761 aggregate proof
+and the final BN254 proof. Setup time covers all three circuits. Total time
+also includes compilation, controls, key size checks and verification.
+The jobs used identical circuit dimensions on separate hosted workers and
+generated their own trusted setup parameters. The workflow now allows 120
+minutes for the release process to account for the observed timing range.
+
+| Fixture | Total | Setup | Proving | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Archived Settlement checkpoint and P2WPKH receipt | 4,002.14 s | 3,252.37 s | 666.85 s | 12.48 GiB |
+| Synthetic checkpoint and P2TR registration | 5,102.45 s | 4,145.72 s | 850.86 s | 12.31 GiB |
+
+The release segment, aggregation and outer circuits used 1,513,317,
+1,953,628 and 8,625,768 constraints respectively. The outer proving key
+was 2,164,962,385 bytes. The 196-byte compressed proof carries one gnark
+commitment and uses a 560-byte compressed verifying key. A compatibility
+test for the Praxis or BABE verifier has to cover the commitment checks
+and the exact encoded public instance.
+
+Both runs rejected an early checkpoint, ineligible status, altered
+checkpoint root, duplicate signer, different Bitcoin target, different
+contract and modified signed transaction digest. The job logs and the
+following selections identify each retained bundle.
+
+| Fixture | Selection | Value |
+| --- | --- | --- |
+| Archived | Bundle SHA-256 | `683c31f8aeaf7ac3a13d925a419935892f71e9268169d7caa30482337f60718a` |
+| Archived | Verifying key SHA-256 | `ff896d1c87591ff871eb20281f10899014ce20a7a9d5a51030987b84be464a95` |
+| Archived | Public instance | `0477c6c99469b694bb145dc01c9761ac6b1e88ed55cc6016de2322008ce69a82` |
+| Taproot | Bundle SHA-256 | `82c2a0ba132779d0938d822bbbe969912b2b77778a9841adb8ec85e00ace0a75` |
+| Taproot | Verifying key SHA-256 | `c9ec6482c95ff234f54c3cfc1738a4bb52f36cddcd77ca2afa5ef3218276e1ed` |
+| Taproot | Public instance | `40da463b5eac91a2f99b1181c946ead1803ff29b575a52e721df68292ef732aa` |
+
+[Archived proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/job/141342565318) ·
+[Archived proof bundle](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/artifacts/15312224947) ·
+[Taproot proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/job/141342565630) ·
+[Taproot proof bundle](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/artifacts/15313650852) ·
+[Regression checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261767079)
