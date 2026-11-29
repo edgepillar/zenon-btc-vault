@@ -1,6 +1,10 @@
 package directfp
 
-import "github.com/consensys/gnark/frontend"
+import (
+	"errors"
+
+	"github.com/consensys/gnark/frontend"
+)
 
 // MillerScale is the pair (-X/Y, 1/Y) used to evaluate a fixed G2 line
 // at a finite G1 point.
@@ -23,14 +27,17 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 	return assertMulCanonical(api, y, scale.NegXOverY, f.sub(zero, x))
 }
 
-// AssertMillerStep checks one accumulator transition for two pairings.
-// The caller supplies the fixed-key line coefficients, shares the scales
-// with the normalization circuit, and links the accumulator across steps.
+// AssertMillerStep checks one accumulator transition for a pairing product.
+// The caller supplies the lines from the fixed key or a constrained G2
+// trajectory, shares the scales, and links the accumulator across steps.
 // A zero line contributes the multiplicative identity.
 func AssertMillerStep(api frontend.API, before, after Fp12, square frontend.Variable,
-	scales [2]MillerScale, lines [2][2]MillerLine) error {
+	scales []MillerScale, lines [][2]MillerLine) error {
 	if err := requireScalarField(api); err != nil {
 		return err
+	}
+	if len(scales) == 0 || len(scales) != len(lines) {
+		return errors.New("Miller transition needs one scale per pair of line slots")
 	}
 	f := field{api}
 	f.assertCanonical12(before)

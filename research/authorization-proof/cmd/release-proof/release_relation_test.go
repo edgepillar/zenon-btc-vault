@@ -18,6 +18,15 @@ import (
 // the public input point. The separate Pedersen equation is checked below.
 func checkReleasePairing(t *testing.T, cert *releaseCertificate, scalars [3]fr.Element, want bool) {
 	t.Helper()
+	points, twists := releasePairingInputs(t, cert, scalars)
+	valid, err := bn254.PairingCheck(points[:], twists[:])
+	if err != nil || valid != want {
+		t.Fatalf("Groth16 pairing = %v, want %v (error %v)", valid, want, err)
+	}
+}
+
+func releasePairingInputs(t *testing.T, cert *releaseCertificate, scalars [3]fr.Element) ([4]bn254.G1Affine, [4]bn254.G2Affine) {
+	t.Helper()
 	proof, vk := &cert.proof, &cert.key
 	var linear, alphaNeg bn254.G1Affine
 	if _, err := linear.MultiExp(vk.G1.K[1:], scalars[:], ecc.MultiExpConfig{}); err != nil {
@@ -28,13 +37,7 @@ func checkReleasePairing(t *testing.T, cert *releaseCertificate, scalars [3]fr.E
 	var deltaNeg, gammaNeg bn254.G2Affine
 	deltaNeg.Neg(&vk.G2.Delta)
 	gammaNeg.Neg(&vk.G2.Gamma)
-	valid, err := bn254.PairingCheck(
-		[]bn254.G1Affine{proof.Ar, proof.Krs, linear, alphaNeg},
-		[]bn254.G2Affine{proof.Bs, deltaNeg, gammaNeg, vk.G2.Beta},
-	)
-	if err != nil || valid != want {
-		t.Fatalf("Groth16 pairing = %v, want %v (error %v)", valid, want, err)
-	}
+	return [4]bn254.G1Affine{proof.Ar, proof.Krs, linear, alphaNeg}, [4]bn254.G2Affine{proof.Bs, deltaNeg, gammaNeg, vk.G2.Beta}
 }
 
 func retainedReleaseCertificate(t *testing.T) releaseCertificate {
@@ -79,14 +82,7 @@ func TestRetainedReleaseProofRelation(t *testing.T) {
 		t.Fatalf("Pedersen verification: %v", err)
 	}
 	transcript := commitment.Marshal()
-	derived, err := fr.Hash(transcript, []byte(constraint.CommitmentDst), 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var scalars [3]fr.Element
-	scalars[0].SetBytes(cert.instance[:16])
-	scalars[1].SetBytes(cert.instance[16:])
-	scalars[2] = derived[0]
+	scalars := releasePairingScalars(t, &cert)
 	checkReleasePairing(t, &cert, scalars, true)
 	if err := verifyPublic(&cert.proof, &cert.key, cert.instance); err != nil {
 		t.Fatal(err)
@@ -122,4 +118,16 @@ func TestRetainedReleaseProofRelation(t *testing.T) {
 			t.Fatal("Native verifier accepted a different transcript hash")
 		}
 	})
+}
+
+func releasePairingScalars(t *testing.T, cert *releaseCertificate) (scalars [3]fr.Element) {
+	t.Helper()
+	derived, err := fr.Hash(cert.proof.Commitments[0].Marshal(), []byte(constraint.CommitmentDst), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scalars[0].SetBytes(cert.instance[:16])
+	scalars[1].SetBytes(cert.instance[16:])
+	scalars[2] = derived[0]
+	return scalars
 }

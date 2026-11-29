@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"math/big"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -18,8 +20,8 @@ import (
 )
 
 type directMillerNormalization struct {
-	Points [2]directG1Membership
-	Scales [2]directfp.MillerScale
+	Points []directG1Membership
+	Scales []directfp.MillerScale
 }
 
 func (c *directMillerNormalization) Define(api frontend.API) error {
@@ -36,21 +38,41 @@ func (c *directMillerNormalization) Define(api frontend.API) error {
 
 type directMillerStep struct {
 	Before, After directfp.Fp12
-	Square        frontend.Variable         `gnark:",public"`
-	Lines         [2][2]directfp.MillerLine `gnark:",public"`
-	Scales        [2]directfp.MillerScale
+	Square        frontend.Variable        `gnark:",public"`
+	Lines         [][2]directfp.MillerLine `gnark:",public"`
+	Scales        []directfp.MillerScale
 }
 
 func (c *directMillerStep) Define(api frontend.API) error {
 	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines)
 }
 
+type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
+
 func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	points := [2]bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
+	points := []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	pedersen := cert.key.CommitmentKeys[0]
-	var scales [2]struct{ negXOverY, yInverse fp.Element }
-	var normalization directMillerNormalization
+	tables := []millerLineTable{bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G)}
+	qualifyDirectMillerProduct(t, "pedersen", points, tables)
+}
+
+func TestRetainedReleaseProofDirectGroth16(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
+	points, twists := releasePairingInputs(t, &cert, releasePairingScalars(t, &cert))
+	tables := []millerLineTable{
+		qualifyVariableMillerLines(t, twists[0]),
+		bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2]), bn254.PrecomputeLines(twists[3]),
+	}
+	qualifyDirectMillerProduct(t, "groth16", points[:], tables)
+}
+
+func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affine, tables []millerLineTable) {
+	t.Helper()
+	scales := make([]struct{ negXOverY, yInverse fp.Element }, len(points))
+	normalization := directMillerNormalization{
+		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
+	}
 	for i, point := range points {
 		scale := &scales[i]
 		scale.yInverse.Inverse(&point.Y)
@@ -61,35 +83,22 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 			YInverse:  baseFieldLimbs(scale.yInverse.BigInt(new(big.Int))),
 		}
 	}
-	normalize, err := compilePath(ecc.BN254, "release-pedersen-line-normalization", &directMillerNormalization{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(normalize.GetCommitments().CommitmentIndexes()) != 0 {
-		t.Fatal("normalizing the retained points introduced a backend commitment")
-	}
-	solveNormalization := func(value *directMillerNormalization) error {
-		t.Helper()
-		w, err := frontend.NewWitness(value, ecc.BN254.ScalarField())
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = normalize.Solve(w)
-		return err
-	}
-	if err := solveNormalization(&normalization); err != nil {
+	normalize := compileDirectRelation(t, "release-"+kind+"-line-normalization", &directMillerNormalization{
+		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
+	})
+	if err := solveDirectRelation(t, normalize, &normalization); err != nil {
 		t.Fatal(err)
 	}
 	changedScale := normalization
+	changedScale.Scales = slices.Clone(normalization.Scales)
 	changedScale.Scales[0].YInverse[0] = changedScale.Scales[0].YInverse[0].(uint64) ^ 1
-	if err := solveNormalization(&changedScale); err == nil {
+	if err := solveDirectRelation(t, normalize, &changedScale); err == nil {
 		t.Fatal("the normalization circuit accepted a changed inverse")
 	}
 
-	cs, err := compilePath(ecc.BN254, "release-pedersen-miller-transition", &directMillerStep{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	cs := compileDirectRelation(t, "release-"+kind+"-miller-transition", &directMillerStep{
+		Lines: make([][2]directfp.MillerLine, len(points)), Scales: make([]directfp.MillerScale, len(points)),
+	})
 	source, ok := cs.(*bn254cs.R1CS)
 	if !ok {
 		t.Fatal("expected a BN254 R1CS")
@@ -105,15 +114,15 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	}
 
 	last := len(bn254.LoopCounter) - 1
-	tables := [2][2][len(bn254.LoopCounter)]bn254.LineEvaluationAff{
-		bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G),
-	}
 	var accumulator bn254.E12
 	accumulator.SetOne()
 	var finalStep directMillerStep
 	stepCount := 0
 	for round := last - 1; round >= -1; round-- {
-		step := directMillerStep{Before: directfp.ValueOfFp12(accumulator), Square: 0, Scales: normalization.Scales}
+		step := directMillerStep{
+			Before: directfp.ValueOfFp12(accumulator), Square: 0,
+			Lines: make([][2]directfp.MillerLine, len(points)), Scales: normalization.Scales,
+		}
 		if round >= 0 {
 			step.Square = 1
 			accumulator.Square(&accumulator)
@@ -129,7 +138,7 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 				}
 			}
 			for i, line := range lines {
-				step.Lines[pair][i] = directfp.MillerLine{R0: directfp.ValueOfFp2(line.R0), R1: directfp.ValueOfFp2(line.R1)}
+				step.Lines[pair][i] = directMillerLine(line)
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
 				c4.MulByElement(&line.R1, &scales[pair].yInverse)
@@ -149,17 +158,16 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	}
 	// The native fixed-Q function consumes its line tables. Give it a copy
 	// after validating the trace against the original fixed coefficients.
-	nativeTables := tables
-	native, err := bn254.MillerLoopFixedQ(points[:], nativeTables[:])
+	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
 	if err != nil || !accumulator.Equal(&native) {
 		t.Fatalf("direct trace does not end at the fixed-key Miller-loop value: %v", err)
 	}
 	gt := bn254.FinalExponentiation(&accumulator)
 	if !gt.IsOne() {
-		t.Fatal("the retained Pedersen pairing did not verify")
+		t.Fatalf("the retained %s pairing did not verify", kind)
 	}
 	t.Run("pairing residue", func(t *testing.T) {
-		checkRetainedPairingResidue(t, accumulator)
+		checkRetainedPairingResidue(t, kind, accumulator)
 	})
 	var one fp.Element
 	one.SetOne()
@@ -170,8 +178,8 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-48 {
 		t.Fatalf("final accumulator equality must refuse the changed value: %v", err)
 	}
-	t.Logf("DIRECT_PEDERSEN_MILLER transitions=%d constraints_per_transition=%d normalization_constraints=%d external_commitments=0 changed_inverse=rejected changed_accumulator=rejected native_final_pairing=verified",
-		stepCount, cs.GetNbConstraints(), normalize.GetNbConstraints())
+	t.Logf("DIRECT_%s_MILLER transitions=%d constraints_per_transition=%d normalization_constraints=%d external_commitments=0 changed_inverse=rejected changed_accumulator=rejected native_final_pairing=verified",
+		strings.ToUpper(kind), stepCount, cs.GetNbConstraints(), normalize.GetNbConstraints())
 }
 
 func checkFinalMillerRows(t *testing.T, cs *bn254cs.R1CS, w witness.Witness, assignment fr.Vector) {

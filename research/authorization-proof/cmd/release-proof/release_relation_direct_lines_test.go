@@ -76,7 +76,7 @@ func TestRetainedReleaseProofDirectVariableLines(t *testing.T) {
 	qualifyVariableMillerLines(t, cert.proof.Bs)
 }
 
-func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine) [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff {
+func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine) millerLineTable {
 	t.Helper()
 	if base.IsInfinity() || !base.IsInSubGroup() {
 		t.Fatal("expected the retained finite Groth16 G2 point")
