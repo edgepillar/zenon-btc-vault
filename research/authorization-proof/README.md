@@ -346,9 +346,17 @@ prepared all keys and verified its 64 segment proofs. It reached the
 key. Subsequent runs save the locally generated proving keys uncompressed,
 buffer their I/O and retain the size, digest and checked point decoding.
 The registered proving deadline is now 90 minutes. The verifying key is
-still selected before accessing the source witness. Performance at the
-real circuit sizes remains to be measured with the new format.
+still selected before accessing the source witness.
 [Archived registered replay job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46288482097/job/141426444855)
+
+Run `46301014015` at `17a56a65a28408f9f37976f8c2ec017416a8f023`
+completed preparation in the new format in 2,992.56 seconds. Peak RSS
+was 12,877,556 KiB. The BLS12-377, BW6-761 and BN254 proving keys were
+920,837,477, 1,702,465,631 and 4,305,052,657 bytes. The registered
+verifier archive was uploaded before the archived Settlement witness
+was accessed. These measurements cover preparation and key writing.
+[Uncompressed setup job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301014015/job/141465703381) ·
+[Registered verifier archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301014015/artifacts/15327970372)
 
 Run `46290258346` at `cf1e47e94df34e6fe4b8133074523ab1408d116d`
 completed the registered key setup and uploaded its registration before
@@ -357,3 +365,10 @@ setup manifest and verifying key are bound by archive SHA-256
 `1df47d0324617f23f6a88c90611021089928cf6d8bd163fe0c10f67052b4f7f1`.
 [Registration job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141434612883) ·
 [Registered instance and key archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15325295211)
+
+The same attempt then compressed and verified its Core proof. The
+compressed archive is bound by SHA-256
+`19918ed6c9cb44178bdfd6cc2412abf73cdcfa0377dce65df6362fcfcf9ca90b`.
+This is the input to the outer proof stage in the same workflow.
+[Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141459123666) ·
+[Compressed proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/artifacts/15328208620)

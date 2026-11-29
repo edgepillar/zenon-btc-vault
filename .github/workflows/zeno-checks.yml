@@ -444,14 +444,16 @@ jobs:
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           test_timeout=10m
+          go_timeout=9m
           if [[ "$RELEASE_RELATION_FULL_QAP" == true ]]; then
             timeout --kill-after=5s 4m go test -mod=readonly -count=1 -v \
               -run '^TestLinkedQAPEvaluation$' ./cmd/release-proof
             test_timeout=42m
+            go_timeout=40m
             export GOMEMLIMIT=11GiB
           fi
           format='LINKED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" go test -mod=readonly -count=1 -v \
+          timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" go test -mod=readonly -count=1 -timeout "$go_timeout" -v \
             -run '^(TestPreparedSetupKeys|TestLinkedQAPEvaluation|TestLinkedQuadraticProducts|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked))$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation

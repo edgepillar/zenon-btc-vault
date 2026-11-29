@@ -473,3 +473,33 @@ and auxiliary records increase the count. This is a size projection for
 the published leg counts. Admissibility and security parameters for the
 linked relation remain open.
 [Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+For the measured linked relation, Praxis v1 also gives a necessary
+bound on witness size. Theorem 5.9 (P5) requires `theta < 2^-(2*lambda+1)`.
+In Lemma B.7, (I3) gives `Lambda_3 >= 144*sqrt(2)*pi*R_tr^3*N^(3/2)`,
+with `R_tr >= 20` by (I2), and (I4) gives `Gamma_3 > 1`. Since
+`sqrt(2) > 7/5` and `pi > 3`, their product exceeds `4,838,400*N^(3/2)`.
+(I5) requires the same product to be below `theta*q`. At `lambda = 100`
+the resulting necessary inequality is
+`2^402 * 4,838,400^2 * N^3 < q^2`, with `q` the BN254 scalar modulus.
+
+The exact integer cutoff is `N <= 1,255,991`. The 8-point layout has
+108,768,269 real witness bits before QAP padding and exceeds that cutoff
+by a factor of 86.6. An encoding that meets this necessary bound still
+needs to satisfy the remaining admissibility conditions. The bound fixes
+a target for the next reduction of the release relation.
+[Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
+[Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
+
+The `praxis-demo` project reports 2,411,777 witness bits for its direct
+BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
+Its compiler takes a fixed public input sum and a three-point proof.
+The vault's retained proof has a proof-dependent public input sum and
+requires the commitment transcript and Pedersen equation. The prototype's
+reported bit count also exceeds the necessary BN254 bound above. Its
+`FullyAdmissible` predicate checks the chunk and domain conditions in (P1)
+and the Module-SIS matrix aspect ratio. A direct encoding for the vault
+must retain both verifier equations and establish its own parameters.
+[Prototype measurements](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/docs/WHITEPAPER.md) ·
+[Verifier interface](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/bqs/groth16_bqs.go#L723-L734) ·
+[Parameter checks](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/praxis/spectrum.go#L129-L132)
