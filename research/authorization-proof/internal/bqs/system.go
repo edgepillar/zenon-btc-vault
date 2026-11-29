@@ -34,20 +34,28 @@ type RowMeasurement struct {
 }
 
 func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
+	if source != nil && len(public) != source.GetNbPublicVariables() {
+		return nil, errors.New("fixed public inputs must include the constant one wire")
+	}
+	return newRowMeasurement(source, public)
+}
+
+func newRowMeasurement(source *bn254cs.R1CS, fixed []fr.Element) (*RowMeasurement, error) {
 	if source == nil || source.Type != constraint.SystemR1CS || source.GetNbConstraints() == 0 {
 		return nil, errors.New("a nonempty BN254 R1CS is required")
 	}
-	if len(public) == 0 || len(public) != source.GetNbPublicVariables() || !public[0].IsOne() {
+	if len(fixed) == 0 || !fixed[0].IsOne() {
 		return nil, errors.New("fixed public inputs must include the constant one wire")
 	}
-	private := source.GetNbSecretVariables() + source.GetNbInternalVariables()
+	wires := source.GetNbPublicVariables() + source.GetNbSecretVariables() + source.GetNbInternalVariables()
+	private := wires - len(fixed)
 	if private < 0 || private > maxWitnessBits/fr.Bits {
 		return nil, errors.New("Boolean witness exceeds the prototype limit")
 	}
 	return &RowMeasurement{
 		source:      source,
-		fixed:       append([]fr.Element(nil), public...),
-		wires:       len(public) + private,
+		fixed:       append([]fr.Element(nil), fixed...),
+		wires:       wires,
 		bits:        private * fr.Bits,
 		constraints: source.GetNbConstraints(),
 	}, nil

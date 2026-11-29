@@ -15,14 +15,20 @@ import (
 // Cap the domain at 2^25 points for the retained G2 component's hosted run.
 const maxQAPDomain = 1 << 25
 
+// RankOneDomainSize includes the padded row subgroup, one point per
+// Boolean coordinate and the two distinguished points.
+func RankOneDomainSize(rows, witnessBits int) (domain, constraintPoints int) {
+	constraintPoints = 2 << bits.Len(uint(max(1, rows)-1))
+	minimumPoints := constraintPoints + witnessBits + 2
+	return 1 << bits.Len(uint(minimumPoints-1)), constraintPoints
+}
+
 func (s *RowMeasurement) rankOneDomain() (domain, constraintPoints int, err error) {
-	cosets := 1 << bits.Len(uint(max(1, s.constraints)-1))
-	constraintPoints = 2 * cosets
-	minimumPoints := constraintPoints + s.WitnessBits() + 2
-	if minimumPoints > maxQAPDomain {
+	domain, constraintPoints = RankOneDomainSize(s.constraints, s.WitnessBits())
+	if domain > maxQAPDomain {
 		return 0, 0, errors.New("rank-one QAP exceeds the polynomial prototype limit")
 	}
-	return 1 << bits.Len(uint(minimumPoints-1)), constraintPoints, nil
+	return domain, constraintPoints, nil
 }
 
 // RankOneQAP holds witness polynomials from Praxis Definition 4.6. The

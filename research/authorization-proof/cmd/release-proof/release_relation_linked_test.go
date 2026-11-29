@@ -13,6 +13,8 @@ import (
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend"
+
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
 type releasePort struct{ field, shared string }
@@ -149,6 +151,47 @@ func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
 	return nil
 }
 
+func (r *linkedRelease) measureBooleanSystem(t *testing.T) {
+	t.Helper()
+	layouts := make(map[*bn254cs.R1CS]bqs.StageDimensions)
+	sharedWidths := make([]int, len(r.values))
+	for i := range sharedWidths {
+		sharedWidths[i] = fr.Bits
+	}
+	sharedWidths[r.wires["instance.high"]] = 0
+	sharedWidths[r.wires["instance.low"]] = 0
+	var rows, witnessBits int
+	for _, stage := range r.stages {
+		layout, exists := layouts[stage.source]
+		if !exists {
+			var err error
+			layout, err = bqs.MeasureLinkedStage(stage.source)
+			if err != nil {
+				t.Fatalf("%s Boolean dimensions: %v", stage.name, err)
+			}
+			if len(layout.InputWidths) != len(stage.inputs) {
+				t.Fatalf("%s Boolean input layout differs from its bindings", stage.name)
+			}
+			layouts[stage.source] = layout
+		}
+		rows += layout.Rows
+		witnessBits += layout.InternalBits
+		for i, input := range stage.inputs {
+			if input.wire >= 0 {
+				sharedWidths[input.wire] = min(sharedWidths[input.wire], layout.InputWidths[i])
+			}
+		}
+	}
+	for _, width := range sharedWidths {
+		witnessBits += width
+	}
+	domain, constraintPoints := bqs.RankOneDomainSize(rows, witnessBits)
+	points := constraintPoints + witnessBits + 2
+	_, _, fieldLimit := booleanRowDomain(witnessBits, rows)
+	t.Logf("LINKED_RELEASE_BOOLEAN templates=%d rows=%d witness_bits=%d constraint_points=%d required_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t shifted_fft_fits=%t",
+		len(layouts), rows, witnessBits, constraintPoints, points, domain, fieldLimit, uint64(domain) <= fieldLimit, 2*uint64(domain) <= fieldLimit)
+}
+
 func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {
 	t.Helper()
 	if link == nil {
@@ -219,4 +262,5 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	}
 	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_line=rejected changed_miller=rejected",
 		len(link.stages), link.rows, len(link.values), link.private)
+	link.measureBooleanSystem(t)
 }

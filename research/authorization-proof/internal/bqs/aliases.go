@@ -13,6 +13,10 @@ import (
 // already have their own coordinates, so the equality and the extra field
 // word can be removed. The substitutions have no dependencies on one another.
 func (s *RowMeasurement) WithPackedWordAliases() (*RowMeasurement, error) {
+	return s.withPackedWordAliases(len(s.fixed))
+}
+
+func (s *RowMeasurement) withPackedWordAliases(firstAlias int) (*RowMeasurement, error) {
 	if len(s.aliasRows) != 0 {
 		return s, nil
 	}
@@ -29,7 +33,7 @@ func (s *RowMeasurement) WithPackedWordAliases() (*RowMeasurement, error) {
 		if count >= len(compact.aliasRows) {
 			return nil, errors.New("R1CS iterator exposed too many equations")
 		}
-		wire, expression, ok := compact.packedWord(row)
+		wire, expression, ok := compact.packedWord(row, firstAlias)
 		if ok {
 			if _, chosen := compact.aliases[wire]; !chosen {
 				compact.aliases[wire] = slices.Clone(expression)
@@ -46,7 +50,7 @@ func (s *RowMeasurement) WithPackedWordAliases() (*RowMeasurement, error) {
 	return &compact, nil
 }
 
-func (s *RowMeasurement) packedWord(row *constraint.R1C) (int, constraint.LinearExpression, bool) {
+func (s *RowMeasurement) packedWord(row *constraint.R1C, firstAlias int) (int, constraint.LinearExpression, bool) {
 	form := row.R
 	if !constantOne(row.L) {
 		if !constantOne(row.R) {
@@ -54,10 +58,10 @@ func (s *RowMeasurement) packedWord(row *constraint.R1C) (int, constraint.Linear
 		}
 		form = row.L
 	}
-	if wire, ok := s.packedWordDirection(row.O, form); ok {
+	if wire, ok := s.packedWordDirection(row.O, form, firstAlias); ok {
 		return wire, form, true
 	}
-	wire, ok := s.packedWordDirection(form, row.O)
+	wire, ok := s.packedWordDirection(form, row.O, firstAlias)
 	return wire, row.O, ok
 }
 
@@ -66,12 +70,12 @@ func constantOne(form constraint.LinearExpression) bool {
 		(form[0].IsConstant() || form[0].WireID() == 0)
 }
 
-func (s *RowMeasurement) packedWordDirection(word, form constraint.LinearExpression) (int, bool) {
+func (s *RowMeasurement) packedWordDirection(word, form constraint.LinearExpression, firstAlias int) (int, bool) {
 	if len(word) != 1 || len(form) < 2 || word[0].IsConstant() || word[0].CoeffID() != constraint.CoeffIdOne {
 		return 0, false
 	}
 	wire := word[0].WireID()
-	if wire < len(s.fixed) || wire >= s.wires || s.booleanWire[wire-len(s.fixed)] {
+	if wire < firstAlias || wire >= s.wires || s.booleanWire[wire-len(s.fixed)] {
 		return 0, false
 	}
 	for _, term := range form {
