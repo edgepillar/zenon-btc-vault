@@ -269,8 +269,10 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 		{"transcript.challenge", "transcript"},
 		{"transcript.challenge.digits_0", "challenge-digits"},
 		{variableLineWire(firstRound, 0) + "_R0_A0_0", fmt.Sprintf("variable-line-%d", firstRound)},
+		{"groth16.residue.inverse_C0_B0_A0_0", "groth16-residue-inverse"},
 		{"groth16.miller.result_C0_B0_A0_0", "groth16-miller--1"},
 		{"groth16.miller.combined_C0_B0_A0_0", "groth16-fixed-pairing"},
+		{"groth16.residue.correction_B0_A0_0", "groth16-residue-terminal"},
 	} {
 		wire, exists := link.wires[control.wire]
 		if !exists {
@@ -280,7 +282,7 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 		reject(cert.instance, changedValues, control.stage)
 		changedValues[wire] = link.values[wire]
 	}
-	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_digit=rejected changed_line=rejected changed_miller=rejected changed_fixed_product=rejected",
+	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_digit=rejected changed_line=rejected changed_miller=rejected changed_fixed_product=rejected changed_residue_inverse=rejected changed_correction=rejected",
 		len(link.stages), link.rows, len(link.values), link.private)
 	link.measureBooleanSystem(t)
 }

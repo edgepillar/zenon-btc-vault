@@ -31,7 +31,7 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
 // The fixed loop schedule selects squaring and one or two lines per pair.
-func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine) error {
+func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine, residue *Fp12) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -44,6 +44,10 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	work := before
 	if square {
 		work = f.square12(before)
+	}
+	if residue != nil {
+		f.assertCanonical12(*residue)
+		work = f.mul12(work, *residue)
 	}
 	for i, scale := range scales {
 		assertCanonical(api, scale.NegXOverY, scale.YInverse)

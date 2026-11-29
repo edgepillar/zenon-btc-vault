@@ -8,47 +8,25 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-// AssertResidueSquare checks the transition for a zero exponent bit.
-func AssertResidueSquare(api frontend.API, before, after Fp12) error {
+// AssertMillerResidue checks accumulator * inverse^(p^3+p) =
+// correction * inverse^(p^2). The linked Miller loop starts with inverse
+// to include its (6u+2)-th power in accumulator. The equation proves the
+// Miller value times inverse^(6u+2+p^3-p^2+p) lies in Fp6*.
+func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction Fp6) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
-	f.assertCanonical12(before)
-	f.assertEqual12(f.square12(before), after)
-	return nil
-}
-
-// AssertResidueSquareMultiply checks the transition for a one exponent bit.
-// The caller links the accumulator and shares the root with the other steps.
-func AssertResidueSquareMultiply(api frontend.API, before, after, root Fp12) error {
-	if err := requireScalarField(api); err != nil {
-		return err
+	f.assertCanonical12(accumulator)
+	f.assertCanonical12(inverse)
+	for _, coefficient := range [...]Fp2{correction.B0, correction.B1, correction.B2} {
+		assertCanonical(api, coefficient.A0, coefficient.A1)
 	}
-	f := field{api}
-	f.assertCanonical12(before)
-	f.assertCanonical12(root)
-	f.assertNonzero12(root)
-	f.assertEqual12(f.mul12(f.square12(before), root), after)
-	return nil
-}
-
-// AssertResidueTerminal checks miller^3 * root^(p^2) =
-// power * root^(p^3) * root^p. The linked power is root^(6u+2).
-// For BN254, gcd(6u+2+p^3-p^2+p, p^12-1) is 3r. For a nonzero
-// root, this equality therefore shows the Miller value is an r-th power.
-func AssertResidueTerminal(api frontend.API, miller, root, power Fp12) error {
-	if err := requireScalarField(api); err != nil {
-		return err
-	}
-	f := field{api}
-	f.assertCanonical12(miller)
-	f.assertCanonical12(root)
-	f.assertCanonical12(power)
-	f.assertNonzero12(root)
-	cube := f.mul12(f.square12(miller), miller)
-	left := f.mul12(cube, f.frobenius12(root, 2))
-	right := f.mul12(power, f.mul12(f.frobenius12(root, 3), f.frobenius12(root, 1)))
+	f.assertNonzero12(accumulator)
+	f.assertNonzero12(inverse)
+	left := f.mul12(accumulator, f.mul12(f.frobenius12(inverse, 3), f.frobenius12(inverse, 1)))
+	squared := f.frobenius12(inverse, 2)
+	right := Fp12{f.mul6(squared.C0, correction), f.mul6(squared.C1, correction)}
 	f.assertEqual12(left, right)
 	return nil
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -16,116 +15,88 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-type directResidueSquare struct{ Before, After directfp.Fp12 }
-
-func (c *directResidueSquare) Define(api frontend.API) error {
-	return directfp.AssertResidueSquare(api, c.Before, c.After)
+type directMillerResidue struct {
+	Accumulator, Inverse directfp.Fp12
+	Correction           directfp.Fp6
 }
 
-type directResidueSquareMultiply struct{ Before, After, Root directfp.Fp12 }
-
-func (c *directResidueSquareMultiply) Define(api frontend.API) error {
-	return directfp.AssertResidueSquareMultiply(api, c.Before, c.After, c.Root)
+func (c *directMillerResidue) Define(api frontend.API) error {
+	return directfp.AssertMillerResidue(api, c.Accumulator, c.Inverse, c.Correction)
 }
 
-type directResidueTerminal struct{ Miller, Root, Power directfp.Fp12 }
-
-func (c *directResidueTerminal) Define(api frontend.API) error {
-	return directfp.AssertResidueTerminal(api, c.Miller, c.Root, c.Power)
+type millerResidueWitness struct {
+	inverse, root, correction bn254.E12
+	loopExponent              big.Int
 }
 
-// Check the r-th power condition using the pairing-loop exponent and
-// Frobenius terms from Section 4 of https://eprint.iacr.org/2024/640.
-// Cubing the Miller value accounts for the extra factor three in the gcd.
-func checkRetainedPairingResidue(t *testing.T, kind, millerWire string, miller bn254.E12, link *linkedRelease) {
+// Section 4 of https://eprint.iacr.org/2024/640 combines the root exponent
+// with the Miller loop. The correction can be any nonzero Fp6 element.
+// Fp6* consists of r-th powers since r is coprime to p^6-1.
+func prepareMillerResidueWitness(t *testing.T, miller bn254.E12) (result millerResidueWitness) {
 	t.Helper()
-	r := fr.Modulus()
-	p := fp.Modulus()
-	groupOrder := new(big.Int).Exp(p, big.NewInt(12), nil)
-	groupOrder.Sub(groupOrder, big.NewInt(1))
+	p, r := fp.Modulus(), fr.Modulus()
+	quotientOrder := new(big.Int).Exp(p, big.NewInt(6), nil)
+	quotientOrder.Add(quotientOrder, big.NewInt(1))
+	subfieldOrder := new(big.Int).Sub(quotientOrder, big.NewInt(2))
 	var cofactor, remainder big.Int
-	cofactor.QuoRem(groupOrder, r, &remainder)
-	if remainder.Sign() != 0 || miller.IsZero() {
-		t.Fatal("the residue check requires a nonzero Miller value and the BN254 subgroup order")
+	cofactor.QuoRem(quotientOrder, r, &remainder)
+	one := big.NewInt(1)
+	if miller.IsZero() || remainder.Sign() != 0 || new(big.Int).GCD(nil, nil, subfieldOrder, r).Cmp(one) != 0 {
+		t.Fatal("the Miller value and BN254 subfield orders do not match the residue relation")
 	}
-	var smallExponent, digit big.Int
+
+	var digit big.Int
 	for i := len(bn254.LoopCounter) - 1; i >= 0; i-- {
-		smallExponent.Lsh(&smallExponent, 1).Add(&smallExponent, digit.SetInt64(int64(bn254.LoopCounter[i])))
+		result.loopExponent.Lsh(&result.loopExponent, 1).Add(&result.loopExponent, digit.SetInt64(int64(bn254.LoopCounter[i])))
 	}
 	lambda := new(big.Int).Exp(p, big.NewInt(3), nil)
-	lambda.Sub(lambda, new(big.Int).Mul(p, p)).Add(lambda, p).Add(lambda, &smallExponent)
-	three := big.NewInt(3)
-	if new(big.Int).GCD(nil, nil, lambda, groupOrder).Cmp(new(big.Int).Mul(three, r)) != 0 {
-		t.Fatal("the Frobenius exponent must have gcd 3r with the target field order")
+	lambda.Sub(lambda, new(big.Int).Mul(p, p)).Add(lambda, p).Add(lambda, &result.loopExponent)
+	if new(big.Int).GCD(nil, nil, lambda, quotientOrder).Cmp(r) != 0 {
+		t.Fatal("the Frobenius exponent must have gcd r with the quotient group order")
 	}
-	// A valid Miller value has order dividing the cofactor. Raising it to
-	// the inverse of lambda/3 modulo that cofactor supplies the root.
-	rootExponent := new(big.Int).ModInverse(new(big.Int).Quo(lambda, three), &cofactor)
-	if rootExponent == nil {
-		t.Fatal("the reduced Frobenius exponent has no inverse modulo the cofactor")
+	// In the quotient by Fp6*, the Miller value belongs to the subgroup of
+	// order (p^6+1)/r. This power cancels it there and leaves the correction.
+	inversePower := new(big.Int).ModInverse(lambda, &cofactor)
+	if inversePower == nil {
+		t.Fatal("the Frobenius exponent has no inverse modulo the quotient cofactor")
 	}
-	var root bn254.E12
-	root.Exp(miller, rootExponent)
-	square := compileDirectRelation(t, "release-"+kind+"-residue-square", &directResidueSquare{})
-	squareMultiply := compileDirectRelation(t, "release-"+kind+"-residue-square-multiply", &directResidueSquareMultiply{})
-	terminal := compileDirectRelation(t, "release-"+kind+"-residue-terminal", &directResidueTerminal{})
-	var accumulator bn254.E12
-	accumulator.SetOne()
-	rootValue := directfp.ValueOfFp12(root)
-	rootWire := kind + ".residue.root"
-	beforePort := fixedReleasePort("Before")
-	multiplies := 0
-	for i := smallExponent.BitLen() - 1; i >= 0; i-- {
-		before := directfp.ValueOfFp12(accumulator)
-		accumulator.Square(&accumulator)
-		nextWire := fmt.Sprintf("%s.residue.%d", kind, i)
-		afterPort := sharedReleasePort("After", nextWire)
-		var err error
-		if smallExponent.Bit(i) != 0 {
-			multiplies++
-			accumulator.Mul(&accumulator, &root)
-			err = solveOrLinkReleaseStage(t, link, nextWire, squareMultiply, &directResidueSquareMultiply{
-				Before: before, After: directfp.ValueOfFp12(accumulator), Root: rootValue,
-			}, beforePort, afterPort, sharedReleasePort("Root", rootWire))
-		} else {
-			err = solveOrLinkReleaseStage(t, link, nextWire, square, &directResidueSquare{
-				Before: before, After: directfp.ValueOfFp12(accumulator),
-			}, beforePort, afterPort)
-		}
-		if err != nil {
-			t.Fatalf("residue step %d: %v", i, err)
-		}
-		beforePort = sharedReleasePort("Before", nextWire)
+	inversePower.Neg(inversePower).Mod(inversePower, &cofactor)
+	result.inverse.Exp(miller, inversePower)
+	result.root.Inverse(&result.inverse)
+	result.correction.Exp(result.inverse, lambda).Mul(&result.correction, &miller)
+	if !result.correction.C1.IsZero() || result.correction.IsZero() {
+		t.Fatal("the retained Miller correction is outside Fp6*")
 	}
-	var power, image, cube bn254.E12
-	power.Exp(root, &smallExponent)
-	image.Exp(root, lambda)
-	cube.Square(&miller).Mul(&cube, &miller)
-	if !power.Equal(&accumulator) || !cube.Equal(&image) {
-		t.Fatal("the residue trace differs from the native Frobenius relation")
+	return result
+}
+
+func checkRetainedMillerResidue(t *testing.T, kind, millerWire string, accumulator bn254.E12, residue millerResidueWitness, link *linkedRelease) {
+	t.Helper()
+	terminal := compileDirectRelation(t, "release-"+kind+"-residue-terminal", &directMillerResidue{})
+	finish := directMillerResidue{
+		Accumulator: directfp.ValueOfFp12(accumulator), Inverse: directfp.ValueOfFp12(residue.inverse),
+		Correction: directfp.ValueOfFp12(residue.correction).C0,
 	}
-	finish := directResidueTerminal{Miller: directfp.ValueOfFp12(miller), Root: rootValue, Power: directfp.ValueOfFp12(accumulator)}
 	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-terminal", terminal, &finish,
-		sharedReleasePort("Miller", millerWire), sharedReleasePort("Root", rootWire),
-		sharedReleasePort("Power", beforePort.shared)); err != nil {
+		sharedReleasePort("Accumulator", millerWire), sharedReleasePort("Inverse", kind+".residue.inverse"),
+		sharedReleasePort("Correction", kind+".residue.correction")); err != nil {
 		t.Fatal(err)
 	}
 
 	var one fp.Element
 	one.SetOne()
-	miller.C0.B0.A0.Add(&miller.C0.B0.A0, &one)
-	finish.Miller = directfp.ValueOfFp12(miller)
+	accumulator.C0.B0.A0.Add(&accumulator.C0.B0.A0, &one)
+	finish.Accumulator = directfp.ValueOfFp12(accumulator)
 	err := solveDirectRelation(t, terminal, &finish)
 	var failure *bn254cs.UnsatisfiedConstraintError
 	if !errors.As(err, &failure) || failure.CID < terminal.GetNbConstraints()-48 {
-		t.Fatalf("the residue step must reject a changed terminal value: %v", err)
+		t.Fatalf("the residue equation must reject a changed accumulator: %v", err)
 	}
-	var unit bn254.E12
-	unit.SetOne()
-	zero := directfp.ValueOfFp12(bn254.E12{})
-	if err := solveDirectRelation(t, squareMultiply, &directResidueSquareMultiply{Before: directfp.ValueOfFp12(unit), After: zero, Root: zero}); err == nil {
-		t.Fatal("the residue step accepted a zero root")
+	finish.Accumulator = directfp.ValueOfFp12(bn254.E12{})
+	finish.Correction = finish.Accumulator.C0
+	if err := solveDirectRelation(t, terminal, &finish); err == nil {
+		t.Fatal("the residue equation accepted a zero accumulator and correction")
 	}
-	t.Logf("DIRECT_%s_RESIDUE square_only=%d square_multiply=%d square_constraints=%d square_multiply_constraints=%d terminal_constraints=%d frobenius_gcd=3r external_commitments=0 zero_root=rejected changed_terminal=rejected",
-		strings.ToUpper(kind), smallExponent.BitLen()-multiplies, multiplies, square.GetNbConstraints(), squareMultiply.GetNbConstraints(), terminal.GetNbConstraints())
+	t.Logf("DIRECT_%s_RESIDUE terminal_constraints=%d correction_field=Fp6 independent_power_steps=0 zero_accumulator=rejected changed_terminal=rejected",
+		strings.ToUpper(kind), terminal.GetNbConstraints())
 }

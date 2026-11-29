@@ -43,10 +43,15 @@ type directMillerStep struct {
 	Square        bool                  `gnark:"-"`
 	Lines         []directfp.MillerLine `gnark:",public"`
 	Scales        []directfp.MillerScale
+	ResidueFactor []directfp.Fp12
 }
 
 func (c *directMillerStep) Define(api frontend.API) error {
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines)
+	var residue *directfp.Fp12
+	if len(c.ResidueFactor) > 0 {
+		residue = &c.ResidueFactor[0]
+	}
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -88,6 +93,29 @@ func qualifyDirectGroth16(t *testing.T, cert *releaseCertificate, scalars [3]fr.
 
 func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affine, tables []millerLineTable, fixed *bn254.E12, link *linkedRelease) {
 	t.Helper()
+	// The native fixed-Q implementation modifies the line tables in place.
+	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unshiftedProduct := native
+	if fixed != nil {
+		unshiftedProduct.Mul(&unshiftedProduct, fixed)
+	}
+	gt := bn254.FinalExponentiation(&unshiftedProduct)
+	if !gt.IsOne() {
+		t.Fatalf("the retained %s pairing did not verify", kind)
+	}
+	residue := prepareMillerResidueWitness(t, unshiftedProduct)
+	inverseWire, rootWire := kind+".residue.inverse", kind+".residue.root"
+	inverse := compileDirectRelation(t, "release-"+kind+"-residue-inverse", &directTargetMultiplication{})
+	var unit bn254.E12
+	unit.SetOne()
+	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-inverse", inverse, &directTargetMultiplication{
+		Left: directfp.ValueOfFp12(residue.inverse), Right: directfp.ValueOfFp12(residue.root), Product: directfp.ValueOfFp12(unit),
+	}, sharedReleasePort("Left", inverseWire), sharedReleasePort("Right", rootWire), fixedReleasePort("Product")); err != nil {
+		t.Fatal(err)
+	}
 	scales := make([]struct{ negXOverY, yInverse fp.Element }, len(points))
 	normalization := directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
@@ -127,16 +155,16 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		t.Fatal("the normalization circuit accepted a changed inverse")
 	}
 
-	compileStep := func(name string, square bool, linesPerPair int) constraint.ConstraintSystem {
+	compileStep := func(name string, square bool, linesPerPair, residueFactors int) constraint.ConstraintSystem {
 		t.Helper()
 		return compileDirectRelation(t, "release-"+kind+"-miller-"+name, &directMillerStep{
-			Square: square,
-			Lines:  make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
+			Square: square, ResidueFactor: make([]directfp.Fp12, residueFactors),
+			Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		})
 	}
-	double := compileStep("double", true, 1)
-	doubleAdd := compileStep("double-add", true, 2)
-	tail := compileStep("tail", false, 2)
+	double := compileStep("double", true, 1, 0)
+	doubleAdd := compileStep("double-add", true, 2, 1)
+	tail := compileStep("tail", false, 2, 0)
 	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
 		t.Helper()
 		w, err := frontend.NewWitness(step, ecc.BN254.ScalarField())
@@ -148,17 +176,23 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	}
 
 	last := len(bn254.LoopCounter) - 1
-	var accumulator bn254.E12
-	accumulator.SetOne()
+	if bn254.LoopCounter[last] != 1 {
+		t.Fatal("the Miller loop must start with one inverse-root factor")
+	}
+	accumulator := residue.inverse
 	var finalStep directMillerStep
 	stepCount := 0
-	beforePort := fixedReleasePort("Before")
+	beforePort := sharedReleasePort("Before", inverseWire)
 	for round := last - 1; round >= -1; round-- {
 		cs, lineCount := doubleAdd, 2
+		var digit int8
 		if round == -1 {
 			cs = tail
-		} else if bn254.LoopCounter[round] == 0 {
-			cs, lineCount = double, 1
+		} else {
+			digit = bn254.LoopCounter[round]
+			if digit == 0 {
+				cs, lineCount = double, 1
+			}
 		}
 		step := directMillerStep{
 			Before: directfp.ValueOfFp12(accumulator),
@@ -172,6 +206,15 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			resultWire = kind + ".miller.result"
 		}
 		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire)}
+		if digit != 0 {
+			factor, factorWire := residue.inverse, inverseWire
+			if digit == -1 {
+				factor, factorWire = residue.root, rootWire
+			}
+			step.ResidueFactor = []directfp.Fp12{directfp.ValueOfFp12(factor)}
+			ports = append(ports, sharedReleasePort("ResidueFactor_0", factorWire))
+			accumulator.Mul(&accumulator, &factor)
+		}
 		for pair := range tables {
 			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
 			for i := range lineCount {
@@ -211,11 +254,11 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		beforePort = sharedReleasePort("Before", resultWire)
 		stepCount++
 	}
-	// The native fixed-Q function consumes its line tables. Give it a copy
-	// after validating the trace against the original fixed coefficients.
-	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
-	if err != nil || !accumulator.Equal(&native) {
-		t.Fatalf("direct trace does not end at the fixed-key Miller-loop value: %v", err)
+	var power, shiftedNative bn254.E12
+	power.Exp(residue.inverse, &residue.loopExponent)
+	shiftedNative.Mul(&native, &power)
+	if !accumulator.Equal(&shiftedNative) {
+		t.Fatal("direct trace differs from the native Miller loop and inverse-root power")
 	}
 	product := accumulator
 	millerWire := kind + ".miller.result"
@@ -230,12 +273,8 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		}
 		millerWire = combinedWire
 	}
-	gt := bn254.FinalExponentiation(&product)
-	if !gt.IsOne() {
-		t.Fatalf("the retained %s pairing did not verify", kind)
-	}
 	t.Run("pairing residue", func(t *testing.T) {
-		checkRetainedPairingResidue(t, kind, millerWire, product, link)
+		checkRetainedMillerResidue(t, kind, millerWire, product, residue, link)
 	})
 	var one fp.Element
 	one.SetOne()
