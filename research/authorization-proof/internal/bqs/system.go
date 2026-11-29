@@ -1,0 +1,140 @@
+// Package bqs lowers a BN254 R1CS with fixed public inputs to a factored
+// Boolean quadratic system over the same field.
+package bqs
+
+import (
+	"errors"
+	"fmt"
+
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/consensys/gnark/constraint"
+	bn254cs "github.com/consensys/gnark/constraint/bn254"
+)
+
+// Limit the packed witness to 128 MiB in the research prototype.
+const maxWitnessBits = 1 << 30
+
+// System stores the factored equations without expanding their linear forms.
+// Public wires become multiples of the implicit Boolean coordinate w0 = 1.
+// Each remaining wire is the linear form sum(2^j * b_j), with fr.Bits bits.
+// Substituting these forms into L(w)*R(w) = O(w) yields one product per row.
+// Canonical field encodings lift every field solution, and reducing each word
+// modulo Fr maps every Boolean solution back to a field solution.
+type System struct {
+	source *bn254cs.R1CS
+	fixed  []fr.Element
+	wires  int
+	bits   int
+}
+
+func New(source *bn254cs.R1CS, public []fr.Element) (*System, error) {
+	if source == nil || source.Type != constraint.SystemR1CS || source.GetNbConstraints() == 0 {
+		return nil, errors.New("a nonempty BN254 R1CS is required")
+	}
+	if len(public) == 0 || len(public) != source.GetNbPublicVariables() || !public[0].IsOne() {
+		return nil, errors.New("fixed public inputs must include the constant one wire")
+	}
+	private := source.GetNbSecretVariables() + source.GetNbInternalVariables()
+	if private < 0 || private > maxWitnessBits/fr.Bits {
+		return nil, errors.New("Boolean witness exceeds the prototype limit")
+	}
+	return &System{source: source, fixed: append([]fr.Element(nil), public...), wires: len(public) + private, bits: private * fr.Bits}, nil
+}
+
+// WitnessBits excludes the implicit coordinate w0.
+func (s *System) WitnessBits() int {
+	return s.bits
+}
+
+// Pack converts a solved assignment into consecutive little-endian bit words.
+func (s *System) Pack(assignment fr.Vector) ([]byte, error) {
+	if len(assignment) != s.wires {
+		return nil, errors.New("unexpected field assignment length")
+	}
+	for i := range s.fixed {
+		if assignment[i] != s.fixed[i] {
+			return nil, fmt.Errorf("field assignment differs at fixed wire %d", i)
+		}
+	}
+	packed := make([]byte, (s.bits+7)/8)
+	for i, value := range assignment[len(s.fixed):] {
+		word := value.Bytes()
+		position := i * fr.Bits
+		for j := range word {
+			width := min(8, fr.Bits-j*8)
+			chunk := word[len(word)-1-j]
+			index, shift := position/8, uint(position%8)
+			packed[index] |= chunk << shift
+			if int(shift)+width > 8 {
+				packed[index+1] |= chunk >> (8 - shift)
+			}
+			position += width
+		}
+	}
+	return packed, nil
+}
+
+// RejectedRow identifies the first unsatisfied equation in iteration order.
+type RejectedRow struct{ Index int }
+
+func (e *RejectedRow) Error() string {
+	return fmt.Sprintf("unsatisfied Boolean quadratic equation %d", e.Index)
+}
+
+// Check evaluates the factored Boolean equations. It neither calls the gnark
+// solver nor uses its hint outputs except as bits supplied by the witness.
+func (s *System) Check(packed []byte) error {
+	if len(packed) != (s.bits+7)/8 {
+		return errors.New("unexpected packed Boolean witness length")
+	}
+	if used := uint(s.bits % 8); used != 0 && packed[len(packed)-1]>>used != 0 {
+		return errors.New("nonzero packed Boolean witness padding")
+	}
+	values := make(fr.Vector, s.wires)
+	copy(values, s.fixed)
+	for i := range s.wires - len(s.fixed) {
+		var word [fr.Bytes]byte
+		position := i * fr.Bits
+		for j := range word {
+			width := min(8, fr.Bits-j*8)
+			index, shift := position/8, uint(position%8)
+			chunk := packed[index] >> shift
+			if int(shift)+width > 8 {
+				chunk |= packed[index+1] << (8 - shift)
+			}
+			word[len(word)-1-j] = chunk & byte((1<<width)-1)
+			position += width
+		}
+		values[len(s.fixed)+i].SetBytes(word[:])
+	}
+	iter := s.source.GetR1CIterator()
+	count := 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		left := s.linear(row.L, values)
+		right := s.linear(row.R, values)
+		out := s.linear(row.O, values)
+		left.Mul(&left, &right)
+		if left != out {
+			return &RejectedRow{Index: count}
+		}
+		count++
+	}
+	if count != s.source.GetNbConstraints() {
+		return errors.New("R1CS iterator did not expose every equation")
+	}
+	return nil
+}
+
+func (s *System) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
+	for _, term := range form {
+		coefficient := &s.source.Coefficients[term.CoeffID()]
+		if term.IsConstant() {
+			sum.Add(&sum, coefficient)
+			continue
+		}
+		var product fr.Element
+		product.Mul(coefficient, &values[term.WireID()])
+		sum.Add(&sum, &product)
+	}
+	return sum
+}

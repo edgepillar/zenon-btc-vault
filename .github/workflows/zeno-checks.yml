@@ -411,7 +411,7 @@ jobs:
           with checked_archive(sys.stdin.buffer, int(size), digest, {member: limit}) as archive:
               write_private(Path(destination) / member, read_member(archive, member, limit))
           ' "$RELATION_BYTES" "$RELATION_ARCHIVE_SHA" "$work"
-      - name: Check the Groth16 equation and commitment relation
+      - name: Check the Groth16 verifier and measure its Boolean reduction
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 11

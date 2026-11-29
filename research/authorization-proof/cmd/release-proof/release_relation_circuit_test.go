@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/std/algebra/algopts"
@@ -149,21 +150,31 @@ func TestRetainedReleaseProofCircuit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(t *testing.T, instance digest, proof retainedProof, want bool) {
+	newWitness := func(t *testing.T, instance digest, proof retainedProof) witness.Witness {
 		t.Helper()
 		w, err := frontend.NewWitness(&releaseRelationCircuit{Instance: digestLimbs(instance), Proof: proof}, ecc.BN254.ScalarField())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cs.IsSolved(w); (err == nil) != want {
-			t.Fatalf("retained proof circuit accepted = %v, want %v (error %v)", err == nil, want, err)
+		return w
+	}
+	solved, err := cs.Solve(newWitness(t, cert.instance, converted))
+	if err != nil {
+		t.Fatalf("retained proof circuit rejected: %v", err)
+	}
+	t.Run("Boolean relation", func(t *testing.T) {
+		checkRetainedBooleanRelation(t, cs, solved, cert.instance)
+	})
+	reject := func(t *testing.T, instance digest, proof retainedProof) {
+		t.Helper()
+		if _, err := cs.Solve(newWitness(t, instance, proof)); err == nil {
+			t.Fatal("retained proof circuit accepted a changed witness or instance")
 		}
 	}
-	check(t, cert.instance, converted, true)
 	t.Run("changed instance", func(t *testing.T) {
 		different := cert.instance
 		different[31] ^= 1
-		check(t, different, converted, false)
+		reject(t, different, converted)
 	})
 	t.Run("changed commitment opening", func(t *testing.T) {
 		different := cert.proof
@@ -172,6 +183,6 @@ func TestRetainedReleaseProofCircuit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		check(t, cert.instance, proof, false)
+		reject(t, cert.instance, proof)
 	})
 }
