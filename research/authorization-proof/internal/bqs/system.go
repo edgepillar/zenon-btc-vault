@@ -156,11 +156,34 @@ func (e *RejectedRow) Error() string {
 
 // CheckRows evaluates the factored Boolean equations independently of the solver.
 func (s *RowMeasurement) CheckRows(packed []byte) error {
+	values, err := s.unpack(packed)
+	if err != nil {
+		return err
+	}
+	iter := s.source.GetR1CIterator()
+	count := 0
+	for row := iter.Next(); row != nil; row = iter.Next() {
+		left := s.linear(row.L, values)
+		right := s.linear(row.R, values)
+		out := s.linear(row.O, values)
+		left.Mul(&left, &right)
+		if left != out {
+			return &RejectedRow{Index: count}
+		}
+		count++
+	}
+	if count != s.source.GetNbConstraints() {
+		return errors.New("R1CS iterator did not expose every equation")
+	}
+	return nil
+}
+
+func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
 	if len(packed) != (s.bits+7)/8 {
-		return errors.New("unexpected packed Boolean witness length")
+		return nil, errors.New("unexpected packed Boolean witness length")
 	}
 	if used := uint(s.bits % 8); used != 0 && packed[len(packed)-1]>>used != 0 {
-		return errors.New("nonzero packed Boolean witness padding")
+		return nil, errors.New("nonzero packed Boolean witness padding")
 	}
 	values := make(fr.Vector, s.wires)
 	copy(values, s.fixed)
@@ -185,22 +208,7 @@ func (s *RowMeasurement) CheckRows(packed []byte) error {
 		}
 		value.SetBytes(word[:])
 	}
-	iter := s.source.GetR1CIterator()
-	count := 0
-	for row := iter.Next(); row != nil; row = iter.Next() {
-		left := s.linear(row.L, values)
-		right := s.linear(row.R, values)
-		out := s.linear(row.O, values)
-		left.Mul(&left, &right)
-		if left != out {
-			return &RejectedRow{Index: count}
-		}
-		count++
-	}
-	if count != s.source.GetNbConstraints() {
-		return errors.New("R1CS iterator did not expose every equation")
-	}
-	return nil
+	return values, nil
 }
 
 func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {

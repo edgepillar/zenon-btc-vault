@@ -84,6 +84,11 @@ func TestRetainedReleaseProofDirectG1(t *testing.T) {
 		if err := rows.CheckRows(packed); err != nil {
 			t.Fatalf("retained point %d: %v", i, err)
 		}
+		if i == 0 {
+			t.Run("rank-one QAP", func(t *testing.T) {
+				checkRetainedG1QAP(t, rows, assignment.(*bn254cs.R1CSSolution).W)
+			})
+		}
 	}
 	changed := cert.proof.Ar
 	var one fp.Element
