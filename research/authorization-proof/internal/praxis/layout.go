@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	streamMagic = "ZBVPX\x00\x00\x01"
+	streamMagic = "ZBVPX\x00\x00\x02"
 	gtBytes     = 6 * fp.Bytes
 	nonceBytes  = 12
 	payloadTag  = 16
@@ -85,8 +85,8 @@ func (l cipherLayout) ciphertextSize(payloadBytes int) (int64, error) {
 		g1*bw6.SizeOfG1AffineCompressed + g2*bw6.SizeOfG2AffineCompressed, nil
 }
 
-func (l cipherLayout) digest() [32]byte {
-	encoded := []byte("zenon-btc-vault/praxis/bw6-761/layout/v1")
+func (l cipherLayout) digest(statement [32]byte) [32]byte {
+	encoded := append([]byte("zenon-btc-vault/praxis/bw6-761/layout/v2"), statement[:]...)
 	for _, n := range []int{l.bits, l.coset, l.rowPoints, l.RingDegree, l.MatrixRows,
 		l.LeftLegs, l.RightLegs, l.QuotientChunks, l.RemainderChunks} {
 		encoded = binary.BigEndian.AppendUint64(encoded, uint64(n))

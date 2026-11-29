@@ -17,32 +17,38 @@ import (
 )
 
 type ciphertextFixture struct {
-	Secret frontend.Variable
+	Secret, Expected frontend.Variable
 }
 
 func (c *ciphertextFixture) Define(api frontend.API) error {
 	api.AssertIsBoolean(c.Secret)
-	api.AssertIsEqual(c.Secret, 1)
+	api.AssertIsEqual(c.Secret, c.Expected)
 	return nil
 }
 
 func cipherFixture(t *testing.T) (*bqs.WideLinkedSystem, Parameters, [32]byte) {
+	t.Helper()
+	statement := fixedCipherStatement(t, fr.One())
+	p := Parameters{
+		RingDegree: 2, MatrixRows: 3, LeftLegs: 2, RightLegs: 2, QuotientChunks: 3, RemainderChunks: 1,
+		ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16,
+	}
+	return statement, p, sha256.Sum256([]byte("Praxis ciphertext test statement"))
+}
+
+func fixedCipherStatement(t *testing.T, expected fr.Element) *bqs.WideLinkedSystem {
 	t.Helper()
 	cs, err := frontend.Compile(fr.Modulus(), r1cs.NewBuilder, &ciphertextFixture{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	statement, err := bqs.NewWideLinkedSystem(1, []bqs.WideLinkedBlock{
-		{Source: cs.(*bw6cs.R1CS), Inputs: []bqs.WideLinkedInput{{Shared: 0}}},
+		{Source: cs.(*bw6cs.R1CS), Inputs: []bqs.WideLinkedInput{{Shared: 0}, {Shared: -1, Fixed: expected}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := Parameters{
-		RingDegree: 2, MatrixRows: 3, LeftLegs: 2, RightLegs: 2, QuotientChunks: 3, RemainderChunks: 1,
-		ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16,
-	}
-	return statement, p, sha256.Sum256([]byte("Praxis ciphertext test statement"))
+	return statement
 }
 
 func TestPraxisCiphertextLayout(t *testing.T) {
@@ -65,6 +71,14 @@ func TestPraxisCiphertextLayout(t *testing.T) {
 	changed[0] ^= 1
 	if _, err := OpenCiphertext(p, statement, changed, len(message), bytes.NewReader(encoded.Bytes()), size); err == nil {
 		t.Fatal("a changed statement binding was accepted")
+	}
+	other := fixedCipherStatement(t, fr.Element{})
+	otherSize, err := CiphertextSize(p, other, len(message))
+	if err != nil || otherSize != size {
+		t.Fatalf("the changed fixed value should retain its ciphertext dimensions: %v", err)
+	}
+	if _, err := OpenCiphertext(p, other, binding, len(message), bytes.NewReader(encoded.Bytes()), size); err == nil {
+		t.Fatal("a different equation with the same dimensions and binding was accepted")
 	}
 	input := bytes.NewReader(encoded.Bytes())
 	opened, err := OpenCiphertext(p, statement, binding, len(message), input, size)

@@ -82,6 +82,9 @@ func checkRetainedMillerResidue(t *testing.T, kind, millerWire string, accumulat
 		sharedReleasePort("Correction", kind+".residue.correction")); err != nil {
 		t.Fatal(err)
 	}
+	if link != nil && link.publicOnly {
+		return
+	}
 
 	var one fp.Element
 	one.SetOne()

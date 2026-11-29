@@ -17,6 +17,7 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	groth254 "github.com/consensys/gnark/backend/groth16/bn254"
 	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
@@ -56,6 +57,7 @@ type linkedRelease struct {
 	rows        int
 	private     int
 	shapes      map[*bn254cs.R1CS]frontend.Circuit
+	publicOnly  bool
 }
 
 func (r *linkedRelease) compileStage(t *testing.T, label string, circuit frontend.Circuit) constraint.ConstraintSystem {
@@ -106,8 +108,12 @@ func (r *linkedRelease) addStage(t *testing.T, name string, cs constraint.Constr
 			if !exists {
 				wire = len(r.values)
 				r.wires[key] = wire
-				r.values = append(r.values, values[i])
-			} else if r.values[wire] != values[i] {
+				value := values[i]
+				if r.publicOnly {
+					value.SetZero()
+				}
+				r.values = append(r.values, value)
+			} else if !r.publicOnly && r.values[wire] != values[i] {
 				t.Fatalf("%s input %s differs on shared wire %s", name, field, key)
 			}
 			stage.inputs[i].wire = wire
@@ -398,10 +404,10 @@ func linkReleaseProofInputs(t *testing.T, link *linkedRelease, cert *releaseCert
 		sharedReleasePort("Point", "proof.B"))
 }
 
-func buildLinkedRelease(t *testing.T, cert *releaseCertificate, keepShapes bool) *linkedRelease {
+func buildLinkedRelease(t *testing.T, cert *releaseCertificate, keepShapes, publicOnly bool) *linkedRelease {
 	t.Helper()
 	scalars := releasePairingScalars(t, cert)
-	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3])}
+	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3]), publicOnly: publicOnly}
 	if keepShapes {
 		link.shapes = make(map[*bn254cs.R1CS]frontend.Circuit)
 	}
@@ -411,9 +417,24 @@ func buildLinkedRelease(t *testing.T, cert *releaseCertificate, keepShapes bool)
 	return link
 }
 
+// Only the key and instance enter the registration-side assembler. The
+// generator placeholders provide typed frontend assignments and do not
+// supply any of the shared wires to the public statement.
+func buildPublicLinkedRelease(t *testing.T, key groth254.VerifyingKey, instance digest) *linkedRelease {
+	t.Helper()
+	_, _, g1, g2 := bn254.Generators()
+	placeholder := releaseCertificate{key: key, instance: instance}
+	placeholder.proof.Ar = g1
+	placeholder.proof.Krs = g1
+	placeholder.proof.Bs = g2
+	placeholder.proof.Commitments = []bn254.G1Affine{g1}
+	placeholder.proof.CommitmentPok = g1
+	return buildLinkedRelease(t, &placeholder, true, true)
+}
+
 func TestRetainedReleaseProofLinked(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	link := buildLinkedRelease(t, &cert, false)
+	link := buildLinkedRelease(t, &cert, false, false)
 	link.qualifyPackedBooleanSystem(t, cert.instance)
 	reject := func(instance [32]byte, values fr.Vector, expected string) {
 		t.Helper()
@@ -451,9 +472,8 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 		len(link.stages), link.rows, len(link.values), link.private)
 }
 
-func TestRetainedReleaseProofWideLinked(t *testing.T) {
-	cert := retainedReleaseCertificate(t)
-	link := buildLinkedRelease(t, &cert, true)
+func compileWideRelease(t *testing.T, link *linkedRelease) (map[*bn254cs.R1CS]constraint.ConstraintSystem, int) {
+	t.Helper()
 	wider := make(map[*bn254cs.R1CS]constraint.ConstraintSystem, len(link.shapes))
 	rows := 0
 	for _, stage := range link.stages {
@@ -478,6 +498,13 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 		}
 		rows += source.GetNbConstraints()
 	}
+	return wider, rows
+}
+
+func TestRetainedReleaseProofWideLinked(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
+	link := buildLinkedRelease(t, &cert, true, false)
+	wider, rows := compileWideRelease(t, link)
 
 	started := time.Now()
 	if err := link.checkUsing(cert.instance, link.values, wider); err != nil {
@@ -529,12 +556,13 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 		t.Fatal(err)
 	}
 	binding := [32]byte(bindingHasher.Sum(nil))
-	checkWidePackedRelease(t, link, cert.instance, changed, binding, wider)
+	checkWidePackedRelease(t, link, cert.instance, changed, binding, wider, &cert.key)
 }
 
-func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed, binding [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) {
+func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed, binding [32]byte,
+	wider map[*bn254cs.R1CS]constraint.ConstraintSystem, key *groth254.VerifyingKey) {
 	t.Helper()
-	build := func(instance [32]byte) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
+	build := func(link *linkedRelease, instance [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
 		t.Helper()
 		blocks, values, indices, err := link.booleanBlocks(instance)
 		if err != nil {
@@ -562,7 +590,7 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		}
 		return system, shared, indices
 	}
-	system, shared, indices := build(instance)
+	system, shared, indices := build(link, instance, wider)
 	started := time.Now()
 	packed, err := system.Pack(shared)
 	if err != nil {
@@ -609,7 +637,7 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		t.Fatalf("the packed wider relation must reject a changed challenge: %v", err)
 	}
 	packed[position/8] ^= 1 << (position % 8)
-	alternate, _, _ := build(changed)
+	alternate, _, _ := build(link, changed, wider)
 	alternate, err = alternate.SubstituteProducts(productBudget)
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +680,26 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		checkWidePraxisWeights(t, packed, system.WitnessBits(), instance)
 	}
 	if os.Getenv("RELEASE_RELATION_PRAXIS_ENCRYPT") == "true" {
-		checkWidePraxisCiphertext(t, system, binding)
+		public := buildPublicLinkedRelease(t, *key, instance)
+		publicTemplates, _ := compileWideRelease(t, public)
+		publicSystem, _, _ := build(public, instance, publicTemplates)
+		publicSystem, err := publicSystem.SubstituteProducts(productBudget)
+		if err != nil {
+			t.Fatal(err)
+		}
+		witnessStatement, err := system.StatementDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		publicStatement, err := publicSystem.StatementDigest()
+		if err != nil || publicStatement != witnessStatement {
+			t.Fatalf("public-only statement differs from the retained proof's verifier: %v", err)
+		}
+		if err := publicSystem.CheckRows(packed); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("WIDE_RELEASE_PRAXIS_PUBLIC_STATEMENT coordinates=%d sha256=%x matches_witness_verifier=true", publicSystem.WitnessBits()+1, publicStatement)
+		checkWidePraxisCiphertext(t, publicSystem, binding)
 	}
 }
 

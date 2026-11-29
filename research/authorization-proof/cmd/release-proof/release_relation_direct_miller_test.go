@@ -93,6 +93,7 @@ func qualifyDirectGroth16(t *testing.T, cert *releaseCertificate, scalars [3]fr.
 
 func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affine, tables []millerLineTable, fixed *bn254.E12, link *linkedRelease) {
 	t.Helper()
+	publicOnly := link != nil && link.publicOnly
 	// The native fixed-Q implementation modifies the line tables in place.
 	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
 	if err != nil {
@@ -102,11 +103,18 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	if fixed != nil {
 		unshiftedProduct.Mul(&unshiftedProduct, fixed)
 	}
-	gt := bn254.FinalExponentiation(&unshiftedProduct)
-	if !gt.IsOne() {
-		t.Fatalf("the retained %s pairing did not verify", kind)
+	var residue millerResidueWitness
+	if publicOnly {
+		residue.inverse.SetOne()
+		residue.root.SetOne()
+		residue.correction.SetOne()
+	} else {
+		gt := bn254.FinalExponentiation(&unshiftedProduct)
+		if !gt.IsOne() {
+			t.Fatalf("the retained %s pairing did not verify", kind)
+		}
+		residue = prepareMillerResidueWitness(t, unshiftedProduct)
 	}
-	residue := prepareMillerResidueWitness(t, unshiftedProduct)
 	inverseWire, rootWire := kind+".residue.inverse", kind+".residue.root"
 	inverse := link.compileStage(t, "release-"+kind+"-residue-inverse", &directTargetMultiplication{})
 	var unit bn254.E12
@@ -148,11 +156,13 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	if err := solveOrLinkReleaseStage(t, link, kind+"-normalization", normalize, &normalization, normalizationPorts...); err != nil {
 		t.Fatal(err)
 	}
-	changedScale := normalization
-	changedScale.Scales = slices.Clone(normalization.Scales)
-	changedScale.Scales[0].YInverse[0] = changedScale.Scales[0].YInverse[0].(uint64) ^ 1
-	if err := solveDirectRelation(t, normalize, &changedScale); err == nil {
-		t.Fatal("the normalization circuit accepted a changed inverse")
+	if !publicOnly {
+		changedScale := normalization
+		changedScale.Scales = slices.Clone(normalization.Scales)
+		changedScale.Scales[0].YInverse[0] = changedScale.Scales[0].YInverse[0].(uint64) ^ 1
+		if err := solveDirectRelation(t, normalize, &changedScale); err == nil {
+			t.Fatal("the normalization circuit accepted a changed inverse")
+		}
 	}
 
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) constraint.ConstraintSystem {
@@ -241,7 +251,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 		if link != nil {
 			link.addStage(t, fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...)
 		}
-		if link == nil || round == -1 {
+		if !publicOnly && (link == nil || round == -1) {
 			w, solved, err := solveStep(cs, &step)
 			if err != nil {
 				t.Fatalf("retained Miller accumulator transition %d: %v", round, err)
@@ -257,7 +267,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	var power, shiftedNative bn254.E12
 	power.Exp(residue.inverse, &residue.loopExponent)
 	shiftedNative.Mul(&native, &power)
-	if !accumulator.Equal(&shiftedNative) {
+	if !publicOnly && !accumulator.Equal(&shiftedNative) {
 		t.Fatal("direct trace differs from the native Miller loop and inverse-root power")
 	}
 	product := accumulator
@@ -272,6 +282,10 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			t.Fatal(err)
 		}
 		millerWire = combinedWire
+	}
+	if publicOnly {
+		checkRetainedMillerResidue(t, kind, millerWire, product, residue, link)
+		return
 	}
 	t.Run("pairing residue", func(t *testing.T) {
 		checkRetainedMillerResidue(t, kind, millerWire, product, residue, link)

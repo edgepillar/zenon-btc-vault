@@ -129,6 +129,9 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 		sharedReleasePort("B", "proof.commitment"), sharedReleasePort("Result", "groth16.linear")); err != nil {
 		t.Fatal(err)
 	}
+	if link != nil && link.publicOnly {
+		return
+	}
 	var neg bn254.G1Affine
 	neg.Neg(&linear)
 	last.Result = directG1Point(neg)

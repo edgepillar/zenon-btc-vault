@@ -46,6 +46,10 @@ func Encrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 	if size > budget {
 		return 0, ErrCiphertextBudget
 	}
+	statementID, err := statement.StatementDigest()
+	if err != nil {
+		return 0, err
+	}
 	var seed [32]byte
 	if _, err := rand.Read(seed[:]); err != nil {
 		return 0, err
@@ -64,7 +68,7 @@ func Encrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 	}
 	_, _, g1, g2 := bw6.Generators()
 	writer := &pointWriter{ctx: ctx, dst: dst, g1: g1, g2: g2, alpha: coins.alpha, limit: size}
-	if err := writePayload(writer, layout, coins, binding, seed, payload); err != nil {
+	if err := writePayload(writer, coins, binding, layout.digest(statementID), seed, payload); err != nil {
 		return writer.written, err
 	}
 	if err := writeCoordinates(writer, layout, statement, matrix, coins, r0, r); err != nil {
@@ -91,7 +95,7 @@ func payloadCipher(secret bw6.GT) (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 
-func writePayload(w *pointWriter, l cipherLayout, c encryptionCoins, binding, seed [32]byte, payload []byte) error {
+func writePayload(w *pointWriter, c encryptionCoins, binding, digest, seed [32]byte, payload []byte) error {
 	pairing, err := bw6.Pair([]bw6.G1Affine{w.g1}, []bw6.G2Affine{w.g2})
 	if err != nil {
 		return err
@@ -109,7 +113,7 @@ func writePayload(w *pointWriter, l cipherLayout, c encryptionCoins, binding, se
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
-	digest, alphaEncoded := l.digest(), alphaKey.Bytes()
+	alphaEncoded := alphaKey.Bytes()
 	header := make([]byte, 0, headerBytes)
 	header = append(header, streamMagic...)
 	header = append(header, binding[:]...)

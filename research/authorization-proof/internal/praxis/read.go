@@ -46,12 +46,18 @@ func OpenCiphertext(p Parameters, statement *bqs.WideLinkedSystem, binding [32]b
 		return nil, err
 	}
 	offset := len(streamMagic)
-	digest := layout.digest()
 	if string(reader.header[:offset]) != streamMagic ||
 		!bytes.Equal(reader.header[offset:offset+32], binding[:]) ||
-		!bytes.Equal(reader.header[offset+32:offset+64], digest[:]) ||
 		binary.BigEndian.Uint32(reader.header[headerBytes-4:]) != uint32(payloadBytes+payloadTag) {
 		return nil, errors.New("Praxis ciphertext does not match the selected statement and layout")
+	}
+	statementID, err := statement.StatementDigest()
+	if err != nil {
+		return nil, err
+	}
+	digest := layout.digest(statementID)
+	if !bytes.Equal(reader.header[offset+32:offset+64], digest[:]) {
+		return nil, errors.New("Praxis ciphertext equations or parameters differ from the selected statement")
 	}
 	copy(reader.seed[:], reader.header[offset+64:offset+96])
 	encodedKey := reader.header[offset+96 : offset+96+gtBytes]
