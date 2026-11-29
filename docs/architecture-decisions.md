@@ -186,45 +186,68 @@ constraint system for standalone use. Encryption and decryption remain open.
 
 ### Direct BN254 arithmetic
 
-The first direct multiplication circuit checks canonical encodings and
-seven bounded integer equations for the product, quotient and carries.
-It used 2,231 rank-one constraints and zero backend commitments. The
-hosted test used two coordinates of the retained Proof B, evaluated the
-resulting rows independently, and rejected a changed product and a
-noncanonical representative.
-[Multiplication circuit job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46291523478/job/141435980067)
+The direct multiplication circuit checks the canonical encoding of its
+operands and seven bounded integer equations for the product, quotient and
+carries. To prove a canonical encoding, four bounded limb equations add
+the element to a nonnegative Boolean slack and obtain `p - 1`. The
+multiplication used 2,252 rank-one constraints and zero backend
+commitments. The hosted test used two coordinates of the retained Proof B
+and refused a changed product and a noncanonical representative.
+[Direct arithmetic qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
 
 The direct finite G1 circuit applied this arithmetic to all four G1
-points of the retained Proof B. It used 4,656 rank-one constraints per
+points of the retained Proof B. It used 4,691 rank-one constraints per
 point and zero backend commitments after sharing checks on repeated
 limbs. It accepted base-field wraparound and rejected off-curve,
 noncanonical and infinity encodings.
-[Finite G1 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46292052166/job/141437625140)
+[Finite G1 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
 
 The finite G2 circuit checks the affine twist equation and the short-vector
 subgroup identity from the pinned gnark verifier. It accepted the retained
-proof's G2 point with 2,517,641 rank-one constraints and zero backend
+proof's G2 point with 2,541,399 rank-one constraints and zero backend
 commitments. An on-curve point outside the subgroup failed one of the
 final subgroup equalities. The circuit also refused off-curve and infinity
 encodings.
 [Pinned subgroup identity](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/algebra/emulated/sw_bn254/pairing.go#L461-L487) ·
-[G2 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293419432/job/141441915948)
+[G2 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
 
 The direct G2 row measurement retains the existing one-bit wires and
 derives further bit widths by evaluating every Boolean input to selected
 small rows. With all original equations present, the retained assignment
-uses 229,403,232 bits and 234,438,516 Praxis evaluation points. This G2
-component fits a power-of-two FFT domain of order 2^28. The domain figures
-describe the shape rather than the resources of an executed full-size FFT.
-[G2 Boolean measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293419432/job/141441915948)
+uses 13,028,944 bits and requires 18,111,744 Praxis evaluation points. The
+Boolean slack equations reduced the measured assignment from 229,403,232
+bits. The required FFT domain now has order 2^25. Full-size G2
+interpolation and its memory use remain unmeasured.
+[Original G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293419432/job/141441915948) ·
+[G2 measurement with Boolean slack](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
 
-Direct multiplication in the degree-twelve extension field used 217,438
+Direct multiplication in the degree-twelve extension field used 219,692
 constraints and zero backend commitments on the retained proof's two
 Pedersen Miller-loop values. The native implementation supplied those
 values and checked their combined pairing. The direct circuit checked
 their product and refused a changed coefficient. A standalone verifier
 still needs the Miller loop, final exponentiation and commitment transcript.
-[Target-field qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293419432/job/141441915948)
+[Target-field qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
+
+### Rank-one QAP construction
+
+The polynomial prototype pads the size-two row cosets with zero
+equations until their points form a subgroup. Unused Boolean coordinates
+fill the full FFT domain and take zero in the selected witness. For the
+retained proof's finite G1 membership circuit, 29,440 Boolean coordinates
+gave a padded domain of 65,536 points. The test interpolated both factors
+and the allowed remainder, checked the key-copy and other-copy quotient
+identities, and rejected a changed witness bit. This run exercises the
+polynomial construction for the G1 component.
+[Praxis v1, Section 4.4](https://arxiv.org/pdf/2611.28552v1#page=26) ·
+[Finite G1 QAP job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46293928062/job/141443510621)
+
+The same construction passed for the retained target-field multiplication.
+It used 1,028,620 input coordinates and a padded FFT domain of 2,097,152
+points. Both polynomial identities held, and a changed witness bit was
+rejected. The full Proof B QAP and the Praxis encryption and decryption
+experiment remain open.
+[Target-field QAP job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294181963/job/141444297090)
 
 ### Published parameter profiles
 
