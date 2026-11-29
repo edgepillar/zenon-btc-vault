@@ -15,9 +15,10 @@ import (
 const (
 	limbCount       = 4
 	limbBits        = 64
-	columns         = 2*limbCount - 1
+	carryBlockBits  = 2 * limbBits
+	carryBlocks     = limbCount / 2
 	carryBits       = limbBits + 4
-	mulAuxiliaryLen = limbCount + columns - 1
+	mulAuxiliaryLen = limbCount + carryBlocks
 )
 
 // Limbs holds a base-field integer in little-endian radix 2^64.
@@ -29,8 +30,7 @@ func init() {
 
 // AssertMul constrains a*b = output in the base field, with all three
 // operands encoded canonically. The quotient and carry hints are checked by
-// bounded integer equations. The checks use neither lookup arguments nor
-// an external commitment challenge.
+// two coprime congruences expressed entirely in the circuit's rows.
 func AssertMul(api frontend.API, a, b, output Limbs) error {
 	if err := requireScalarField(api); err != nil {
 		return err
@@ -78,38 +78,51 @@ func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
 	if err != nil {
 		return err
 	}
-	checkMulColumns(api, a, b, output, witness)
+	checkMulCongruences(api, a, b, output, witness)
 	return nil
 }
 
-func checkMulColumns(api frontend.API, a, b, output Limbs, witness []frontend.Variable) {
+func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []frontend.Variable) {
 	quotient := Limbs(witness[:limbCount])
 	rangeLimbs(api, quotient)
 
 	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
+	blockRadix := new(big.Int).Lsh(big.NewInt(1), carryBlockBits)
 	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
-	modulusLimbs := words(fp.Modulus())
-	var carry frontend.Variable = 0
-	for column := range columns {
-		var next frontend.Variable = 0
-		if column < columns-1 {
-			shifted := witness[limbCount+column]
-			api.ToBinary(shifted, carryBits)
-			next = api.Sub(shifted, offset)
+	modulus := fp.Modulus()
+	modulusLimbs := words(modulus)
+	residue := func(word Limbs) frontend.Variable {
+		value := word[limbCount-1]
+		for i := limbCount - 2; i >= 0; i-- {
+			value = api.Add(api.Mul(radix, value), word[i])
 		}
-		left := carry
-		if column < limbCount {
-			left = api.Sub(left, output[column])
-		}
-		for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
+		return value
+	}
+	api.AssertIsEqual(api.Mul(residue(a), residue(b)), api.Add(residue(output), api.Mul(modulus, residue(quotient))))
+
+	columnSum := func(column int) frontend.Variable {
+		sum := api.Sub(0, output[column])
+		for i := range column + 1 {
 			j := column - i
-			left = api.Add(left, api.Mul(a[i], b[j]), api.Mul(quotient[i], new(big.Int).Neg(modulusLimbs[j])))
+			sum = api.Add(sum, api.Mul(a[i], b[j]), api.Mul(quotient[i], new(big.Int).Neg(modulusLimbs[j])))
 		}
-		// Both sides represent integers of magnitude below 2^133, so equality
-		// in Fr prevents a difference of even one field modulus.
-		api.AssertIsEqual(left, api.Mul(radix, next))
+		return sum
+	}
+	var carry frontend.Variable = 0
+	for block := range carryBlocks {
+		shifted := witness[limbCount+block]
+		api.ToBinary(shifted, carryBits)
+		next := api.Sub(shifted, offset)
+		low, high := columnSum(2*block), columnSum(2*block+1)
+		// Each column has at most four products on each side. Two
+		// columns and the signed carries stay below 2^197 in magnitude,
+		// so the field equation is an integer equality.
+		api.AssertIsEqual(api.Add(carry, low, api.Mul(radix, high)), api.Mul(blockRadix, next))
 		carry = next
 	}
+	// The two block equations certify divisibility by 2^256. The first
+	// equation certifies divisibility by Fr. Both a*b and p*quotient+out
+	// are below 2^508, so the difference is zero by coprimality.
 }
 
 func rangeLimbs(api frontend.API, element Limbs) {
@@ -179,19 +192,20 @@ func mulWitness(_ *big.Int, in, out []*big.Int) error {
 		out[i].Set(q[i])
 	}
 	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
-	var carry, term big.Int
-	for column := range columns - 1 {
-		if column < limbCount {
-			carry.Sub(&carry, r[column])
+	var carry, sum, term big.Int
+	for block := range carryBlocks {
+		for column := 2 * block; column < 2*block+2; column++ {
+			sum.Neg(r[column])
+			for i := range column + 1 {
+				j := column - i
+				sum.Add(&sum, term.Mul(a[i], b[j]))
+				sum.Sub(&sum, term.Mul(q[i], p[j]))
+			}
+			sum.Lsh(&sum, uint(column%2*limbBits))
+			carry.Add(&carry, &sum)
 		}
-		for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
-			j := column - i
-			carry.Add(&carry, term.Mul(a[i], b[j]))
-			carry.Sub(&carry, term.Mul(q[i], p[j]))
-		}
-		// Each sum is divisible by the radix for the honestly computed product.
-		carry.Rsh(&carry, limbBits)
-		out[limbCount+column].Add(&carry, offset)
+		carry.Rsh(&carry, carryBlockBits)
+		out[limbCount+block].Add(&carry, offset)
 	}
 	return nil
 }

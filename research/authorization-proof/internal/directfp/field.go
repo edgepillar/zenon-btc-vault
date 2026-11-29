@@ -41,7 +41,7 @@ func (f field) mul(a, b Limbs) Limbs {
 	w := f.hint(mulWitness, limbCount+mulAuxiliaryLen, inputs[:]...)
 	product := Limbs(w[:limbCount])
 	assertCanonical(f.api, product)
-	checkMulColumns(f.api, a, b, product, w[limbCount:])
+	checkMulCongruences(f.api, a, b, product, w[limbCount:])
 	return product
 }
 
