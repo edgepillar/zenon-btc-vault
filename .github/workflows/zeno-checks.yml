@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark]
+        options: [checks, settlement-benchmark, release-prototype]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -81,8 +81,75 @@ jobs:
           timeout --kill-after=10s 31m /usr/bin/time -f "$format" \
             "$work/release-proof" benchmark segments "$fixture"
 
+  release-prototype:
+    if: inputs.sprint_b == 'release-prototype'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [archived, taproot]
+    env:
+      RELEASE_PROFILE: ${{ matrix.profile }}
+      GOMAXPROCS: '4'
+      GOMEMLIMIT: 10GiB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Build the prototype and select the regtest fixture
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/release-proof.XXXXXX")"
+          printf 'RELEASE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/modules"
+          go version
+          (
+            cd research/authorization-proof
+            gofmt -d cmd/release-proof
+            timeout --kill-after=10s 7m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          if [[ "$RELEASE_PROFILE" == taproot ]]; then
+            bash .github/scripts/install-bitcoind.sh "$work"
+            mkdir "$work/registration"
+            timeout --kill-after=10s 3m python3 -B -m vault_evidence.regtest_release \
+              prepare "$work/registration" "$work/bitcoind" --taproot
+          fi
+      - name: Prove and verify the release statement
+        shell: bash
+        run: |
+          umask 077
+          work="$RELEASE_WORK"
+          fixture="$GITHUB_WORKSPACE/research/zeno-release-audit/fixture"
+          bundle="$work/release-proof.json"
+          args=("$work/release-proof" prove "$fixture" "$bundle")
+          if [[ "$RELEASE_PROFILE" == taproot ]]; then
+            args+=("$work/registration")
+          fi
+          format='RELEASE_PROOF_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 87m /usr/bin/time -f "$format" "${args[@]}" | tee "$work/prove.log"
+          mapfile -t receipts < <(sed -n '/^RELEASE_PROOF_WRITTEN /p' "$work/prove.log")
+          pattern='^RELEASE_PROOF_WRITTEN instance=([0-9a-f]{64}) bundle_sha256=([0-9a-f]{64}) key_sha256=([0-9a-f]{64})$'
+          [[ "${#receipts[@]}" == 1 && "${receipts[0]}" =~ $pattern ]]
+          instance="${BASH_REMATCH[1]}"
+          bundle_sha="${BASH_REMATCH[2]}"
+          key_sha="${BASH_REMATCH[3]}"
+          timeout 30s "$work/release-proof" verify "$bundle" "$bundle_sha" "$key_sha" "$instance"
+          printf '%s\n' "${receipts[0]}" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-proof-${{ matrix.profile }}
+          path: ${{ env.RELEASE_WORK }}/release-proof.json
+          if-no-files-found: error
+          retention-days: 90
+
   taproot-capture:
-    if: inputs.replay_taproot_capture && inputs.sprint_b != 'settlement-benchmark'
+    if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -131,7 +198,7 @@ jobs:
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
 
   evidence:
-    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
+    if: inputs.replay_taproot_capture != true && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -196,7 +263,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
-    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
+    if: inputs.replay_taproot_capture != true && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -236,7 +303,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
-    if: inputs.replay_taproot_capture != true && inputs.sprint_b != 'settlement-benchmark'
+    if: inputs.replay_taproot_capture != true && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:

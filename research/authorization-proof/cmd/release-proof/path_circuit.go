@@ -34,16 +34,16 @@ func (s smtCircuit) sum(parts ...[]uints.U8) []uints.U8 {
 	return bitsha3.Sum256(s.api, s.b, s.u, parts...)
 }
 
-func (s smtCircuit) limbs(value []uints.U8) [2]frontend.Variable {
-	var result [2]frontend.Variable
-	for half := range result {
-		var n frontend.Variable = 0
-		for _, b := range value[16*half:16*(half+1)] {
-			n = s.api.Add(s.api.Mul(n, 256), s.b.Value(b))
-		}
-		result[half] = n
+func (s smtCircuit) unsigned(value []uints.U8) frontend.Variable {
+	var n frontend.Variable = 0
+	for _, b := range value {
+		n = s.api.Add(s.api.Mul(n, 256), s.b.Value(b))
 	}
-	return result
+	return n
+}
+
+func (s smtCircuit) limbs(value []uints.U8) [2]frontend.Variable {
+	return [2]frontend.Variable{s.unsigned(value[:16]), s.unsigned(value[16:])}
 }
 
 func (s smtCircuit) bind(value []uints.U8, expected [2]frontend.Variable) {

@@ -29,7 +29,7 @@ type membership struct {
 	nodes [treeDepth + 1]digest
 }
 
-func readPinned(path string, want string, limit int64) ([]byte, error) {
+func readInput(path string, limit int64) ([]byte, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, errors.New("could not open the pinned fixture")
@@ -40,9 +40,24 @@ func readPinned(path string, want string, limit int64) ([]byte, error) {
 		return nil, errors.New("the pinned fixture is not a regular file")
 	}
 	raw, err := io.ReadAll(io.LimitReader(file, limit + 1))
+	if err != nil || int64(len(raw)) > limit {
+		return nil, errors.New("the fixture exceeds its byte limit")
+	}
+	return raw, nil
+}
+
+func shaHex(raw []byte) string {
 	sum := sha256.Sum256(raw)
-	if err != nil || int64(len(raw)) > limit || hex.EncodeToString(sum[:]) != want {
-		return nil, errors.New("the pinned fixture exceeds its limit or differs from its SHA-256")
+	return hex.EncodeToString(sum[:])
+}
+
+func readPinned(path string, want string, limit int64) ([]byte, error) {
+	raw, err := readInput(path, limit)
+	if err != nil {
+		return nil, err
+	}
+	if shaHex(raw) != want {
+		return nil, errors.New("the fixture differs from its pinned SHA-256")
 	}
 	return raw, nil
 }

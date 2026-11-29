@@ -1,0 +1,205 @@
+package main
+
+import (
+	"fmt"
+	"runtime/debug"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark/backend/groth16"
+	"github.com/consensys/gnark/constraint"
+	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/std/algebra/emulated/sw_bw6761"
+	"github.com/consensys/gnark/std/algebra/native/sw_bls12377"
+	"github.com/consensys/gnark/std/math/emulated"
+	"github.com/consensys/gnark/std/math/uints"
+	stdgroth16 "github.com/consensys/gnark/std/recursion/groth16"
+)
+
+const segmentsPerPath = treeDepth / segmentDepth
+
+type segmentProof = stdgroth16.Proof[sw_bls12377.G1Affine, sw_bls12377.G2Affine]
+type segmentKey = stdgroth16.VerifyingKey[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT]
+type pathsProof = stdgroth16.Proof[sw_bw6761.G1Affine, sw_bw6761.G2Affine]
+type pathsKey = stdgroth16.VerifyingKey[sw_bw6761.G1Affine, sw_bw6761.G2Affine, sw_bw6761.GTEl]
+
+type pathDigests struct {
+	path, leaf, root []uints.U8
+}
+
+func pathSetHash(s smtCircuit, paths [pathCount]pathDigests) []uints.U8 {
+	parts := [][]uints.U8{uints.NewU8Array([]byte(pathSetDomain))}
+	for _, path := range paths {
+		parts = append(parts, path.path, path.leaf, path.root)
+	}
+	return s.sum(parts...)
+}
+
+type aggregatedPath struct {
+	Path, Leaf, Root [32]frontend.Variable
+	Intermediate [segmentsPerPath - 1][2]frontend.Variable
+	Proofs [segmentsPerPath]segmentProof
+}
+
+type aggregateCircuit struct {
+	Digest [2]frontend.Variable `gnark:",public"`
+	Paths [pathCount]aggregatedPath
+	Key segmentKey `gnark:"-"`
+}
+
+func (c *aggregateCircuit) Define(api frontend.API) error {
+	s, err := newSMT(api)
+	if err != nil {
+		return err
+	}
+	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
+	if err != nil {
+		return err
+	}
+	verifier, err := stdgroth16.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
+	if err != nil {
+		return err
+	}
+	scalar := func(v frontend.Variable, width int) emulated.Element[sw_bls12377.ScalarField] {
+		return *field.FromBits(api.ToBinary(v, width)...)
+	}
+	var digests [pathCount]pathDigests
+	for i, p := range c.Paths {
+		path, leaf, root := s.bytes(p.Path[:]), s.bytes(p.Leaf[:]), s.bytes(p.Root[:])
+		digests[i] = pathDigests{path, leaf, root}
+		var route []frontend.Variable
+		for j := len(path) - 1; j >= 0; j-- {
+			route = append(route, s.b.ToBits(path[j])...)
+		}
+		start, rootLimbs := s.limbs(leaf), s.limbs(root)
+		for j, proof := range p.Proofs {
+			end := rootLimbs
+			if j < len(p.Intermediate) {
+				end = p.Intermediate[j]
+			}
+			bits := route[j*segmentDepth : (j+1)*segmentDepth]
+			witness := stdgroth16.Witness[sw_bls12377.ScalarField]{
+				Public: []emulated.Element[sw_bls12377.ScalarField]{
+					scalar(start[0], 128), scalar(start[1], 128),
+					scalar(end[0], 128), scalar(end[1], 128),
+					*field.FromBits(bits...),
+				},
+			}
+			if err := verifier.AssertProof(c.Key, proof, witness, stdgroth16.WithSubgroupCheck()); err != nil {
+				return err
+			}
+			start = end
+		}
+	}
+	s.bind(pathSetHash(s, digests), c.Digest)
+	return nil
+}
+
+func proveAndVerify(curve, outer ecc.ID, label string, cs constraint.ConstraintSystem,
+	pk groth16.ProvingKey, vk groth16.VerifyingKey, assignment frontend.Circuit) (groth16.Proof, error) {
+	field := curve.ScalarField()
+	w, err := frontend.NewWitness(assignment, field)
+	if err != nil {
+		return nil, err
+	}
+	pub, err := w.Public()
+	if err != nil {
+		return nil, err
+	}
+	done := timer(label + "-prove")
+	var p groth16.Proof
+	if outer == ecc.UNKNOWN {
+		p, err = groth16.Prove(cs, pk, w)
+	} else {
+		p, err = groth16.Prove(cs, pk, w, stdgroth16.GetNativeProverOptions(outer.ScalarField(), field))
+	}
+	done()
+	if err != nil {
+		return nil, err
+	}
+	done = timer(label + "-verify")
+	if outer == ecc.UNKNOWN {
+		err = groth16.Verify(p, vk, pub)
+	} else {
+		err = groth16.Verify(p, vk, pub, stdgroth16.GetNativeVerifierOptions(outer.ScalarField(), field))
+	}
+	done()
+	return p, err
+}
+
+func proveSegments(paths [pathCount]membership) (*aggregateCircuit, *aggregateCircuit, error) {
+	cs, err := compilePath(ecc.BLS12_377, "release-segment", &pathSegmentCircuit{})
+	if err != nil {
+		return nil, nil, err
+	}
+	pk, vk, err := setupPath("release-segment", cs)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](vk)
+	if err != nil {
+		return nil, nil, err
+	}
+	shape := &aggregateCircuit{Key: key}
+	assignment := &aggregateCircuit{Digest: digestLimbs(pathsInstance(paths))}
+	placeholder := stdgroth16.PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](cs)
+	for i, m := range paths {
+		group := &assignment.Paths[i]
+		assignBytes(group.Path[:], m.path[:])
+		assignBytes(group.Leaf[:], m.nodes[0][:])
+		assignBytes(group.Root[:], m.nodes[treeDepth][:])
+		for j := range group.Proofs {
+			start := j * segmentDepth
+			a := m.segment(start)
+			proof, err := proveAndVerify(ecc.BLS12_377, ecc.BW6_761, fmt.Sprintf("path-%d-segment-%02d", i, j),
+				cs, pk, vk, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			group.Proofs[j], err = stdgroth16.ValueOfProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](proof)
+			if err != nil {
+				return nil, nil, err
+			}
+			shape.Paths[i].Proofs[j] = placeholder
+			if j < len(group.Intermediate) {
+				group.Intermediate[j] = a.End
+			}
+		}
+	}
+	fmt.Printf("RELEASE_PROOF_SEGMENTS paths=%d depth=%d proofs=%d\n", pathCount, treeDepth, pathCount*segmentsPerPath)
+	return shape, assignment, nil
+}
+
+type provenPaths struct {
+	proof pathsProof
+	placeholder pathsProof
+	key pathsKey
+}
+
+func provePaths(paths [pathCount]membership) (provenPaths, error) {
+	shape, assignment, err := proveSegments(paths)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	debug.FreeOSMemory()
+	cs, err := compilePath(ecc.BW6_761, "release-paths", shape)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	pk, vk, err := setupPath("release-paths", cs)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	proof, err := proveAndVerify(ecc.BW6_761, ecc.BN254, "release-paths", cs, pk, vk, assignment)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	key, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bw6761.G1Affine, sw_bw6761.G2Affine, sw_bw6761.GTEl](vk)
+	if err != nil {
+		return provenPaths{}, err
+	}
+	witness, err := stdgroth16.ValueOfProof[sw_bw6761.G1Affine, sw_bw6761.G2Affine](proof)
+	return provenPaths{
+		proof: witness, key: key,
+		placeholder: stdgroth16.PlaceholderProof[sw_bw6761.G1Affine, sw_bw6761.G2Affine](cs),
+	}, err
+}
