@@ -25,7 +25,7 @@ const (
 type Limbs [limbCount]frontend.Variable
 
 func init() {
-	solver.RegisterHint(mulWitness, canonicalSlackWitness)
+	solver.RegisterHint(mulWitness, canonicalLimbWitness)
 }
 
 // AssertMul constrains a*b = output in the base field, with all three
@@ -52,20 +52,23 @@ func assertCanonical(api frontend.API, elements ...Limbs) {
 	f := field{api}
 	for _, element := range elements {
 		rangeLimbs(api, element)
-		w := f.hint(canonicalSlackWitness, fp.Bits+limbCount-1, element[:]...)
-		var carry frontend.Variable = 0
-		for i := range limbCount {
-			slack := api.FromBinary(w[i*limbBits : min((i+1)*limbBits, fp.Bits)]...)
-			var next frontend.Variable = 0
-			if i < limbCount-1 {
-				next = w[fp.Bits+i]
-				api.AssertIsBoolean(next)
+		selected := f.hint(canonicalLimbWitness, limbCount, element[:]...)
+		var prefixGap, gap, count frontend.Variable = 0, 0, 0
+		for i := limbCount - 1; i >= 0; i-- {
+			prefixGap = api.Add(api.Mul(radix, prefixGap), api.Sub(limit[i], element[i]))
+			minimum := 0
+			if i > 0 {
+				minimum = 1
 			}
-			// Summing the columns as integers proves element + slack = p-1.
-			// The limb bounds keep each side below the scalar modulus.
-			api.AssertIsEqual(api.Add(element[i], slack, carry), api.Add(limit[i], api.Mul(radix, next)))
-			carry = next
+			api.AssertIsBoolean(selected[i])
+			count = api.Add(count, selected[i])
+			gap = api.Add(gap, api.Mul(selected[i], api.Sub(prefixGap, minimum)))
 		}
+		api.AssertIsEqual(count, 1)
+		// A greater element makes every adjusted prefix gap negative.
+		// Its magnitude is at most max(2^254-p, 2^190) under the limb
+		// bounds, so it cannot wrap to a 64-bit value in the scalar field.
+		api.ToBinary(gap, limbBits)
 	}
 }
 
@@ -148,27 +151,22 @@ func fromWords(in []*big.Int) *big.Int {
 	return value
 }
 
-func canonicalSlackWitness(_ *big.Int, in, out []*big.Int) error {
-	if len(in) != limbCount || len(out) != fp.Bits+limbCount-1 {
-		return errors.New("unexpected canonical slack hint shape")
+func canonicalLimbWitness(_ *big.Int, in, out []*big.Int) error {
+	if len(in) != limbCount || len(out) != limbCount {
+		return errors.New("unexpected canonical limb hint shape")
 	}
-	limit := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
-	slack := new(big.Int).Sub(limit, fromWords(in))
-	if slack.Sign() < 0 {
-		for _, limb := range out {
-			limb.SetUint64(0)
+	limit := words(new(big.Int).Sub(fp.Modulus(), big.NewInt(1)))
+	selected := 0
+	for i := limbCount - 1; i > 0; i-- {
+		if in[i].Cmp(limit[i]) != 0 {
+			selected = i
+			break
 		}
-		return nil
 	}
-	for i := range fp.Bits {
-		out[i].SetUint64(uint64(slack.Bit(i)))
+	for _, value := range out {
+		value.SetUint64(0)
 	}
-	var sum big.Int
-	limbs := words(slack)
-	for i := range limbCount - 1 {
-		sum.Add(&sum, in[i]).Add(&sum, limbs[i]).Rsh(&sum, limbBits)
-		out[fp.Bits+i].Set(&sum)
-	}
+	out[selected].SetUint64(1)
 	return nil
 }
 
