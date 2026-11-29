@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import sys
 import time
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -90,5 +91,23 @@ def bootstrap_transport():
         raise SystemExit("The isolated devnet did not pass the transport switch")
 
 
+def report_frontiers():
+    for role, port in (("producer", 35991), ("rpc", 35997)):
+        try:
+            tip = frontier(port)
+            if tip is not None and type(tip["height"]) is int and type(tip["timestamp"]) is int:
+                age = int(time.time()) - tip["timestamp"]
+                print(f"VALIDITY_CONFIG_FRONTIER role={role} height={tip['height']} age_seconds={age}", flush=True)
+                continue
+        except (AttributeError, KeyError, RuntimeError, TypeError, ValueError):
+            pass
+        print(f"VALIDITY_CONFIG_FRONTIER role={role} status=unavailable", flush=True)
+
+
 if __name__ == "__main__":
-    bootstrap_transport()
+    if sys.argv[1:] == ["--report-frontiers"]:
+        report_frontiers()
+    else:
+        if len(sys.argv) != 1:
+            raise SystemExit("Usage: bootstrap.py [--report-frontiers]")
+        bootstrap_transport()

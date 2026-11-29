@@ -135,7 +135,11 @@ if [[ "$capture" = true ]]; then
   (
     cd "$devnet"
     timeout 18m npm exec --offline -- tsx src/cli.ts configure
-  )
+  ) || {
+    result=$?
+    timeout 12s python3 -B "$research/zeno-withdrawal/bootstrap.py" --report-frontiers || true
+    exit "$result"
+  }
   devnet_command 4m start-executor
   ready=0
   for _ in $(seq 1 90); do

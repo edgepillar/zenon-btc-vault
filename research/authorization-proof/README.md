@@ -421,3 +421,12 @@ proof and wrapper. The live devnet accepts an artifact only after its
 corresponding job succeeds and the artifact matches the original run and
 source revision. Submission still checks the Groth16 proof against the
 registered journal.
+
+Attempt 1 of `46315613831` stopped during devnet configuration. The
+configured domain had accepted `setApprovedDAModes`. The subsequent
+`setAssetConfig` send was published and its receive was unobserved at the
+300-second deadline. The Core job exited at the proposal gate. The capture
+runner now reports the producer and RPC frontiers before shutdown when
+configuration fails.
+[Devnet configuration job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315613831/job/141514430853) ·
+[Core proposal gate](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315613831/job/141514430813)
