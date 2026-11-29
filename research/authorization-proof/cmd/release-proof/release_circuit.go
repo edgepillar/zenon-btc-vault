@@ -13,21 +13,21 @@ import (
 )
 
 type releaseCircuit struct {
-	Instance [2]frontend.Variable `gnark:",public"`
-	Contract [32]frontend.Variable
-	Taproot frontend.Variable
-	Target [taprootTargetSize]frontend.Variable
+	Instance     [2]frontend.Variable `gnark:",public"`
+	Contract     [32]frontend.Variable
+	Taproot      frontend.Variable
+	Target       [taprootTargetSize]frontend.Variable
 	SignedDigest [32]frontend.Variable
-	Height [8]frontend.Variable
-	BlockHash [32]frontend.Variable
-	StateRoot [32]frontend.Variable
-	BatchEntry [batchEntrySize]frontend.Variable
-	Signers [quorumSize]frontend.Variable
-	Signatures [quorumSize]eddsa.Signature
-	PathsProof pathsProof
-	PathsKey pathsKey `gnark:"-"`
-	Roster [rosterSize]eddsa.PublicKey `gnark:"-"`
-	RosterDigest digest `gnark:"-"`
+	Height       [8]frontend.Variable
+	BlockHash    [32]frontend.Variable
+	StateRoot    [32]frontend.Variable
+	BatchEntry   [batchEntrySize]frontend.Variable
+	Signers      [quorumSize]frontend.Variable
+	Signatures   [quorumSize]eddsa.Signature
+	PathsProof   pathsProof
+	PathsKey     pathsKey                    `gnark:"-"`
+	Roster       [rosterSize]eddsa.PublicKey `gnark:"-"`
+	RosterDigest digest                      `gnark:"-"`
 }
 
 func (s smtCircuit) selectTargetHash(taproot frontend.Variable, target []uints.U8, prefix, suffix []uints.U8) []uints.U8 {
@@ -80,7 +80,7 @@ func (c *releaseCircuit) Define(api frontend.API) error {
 	}
 	sats := s.unsigned(target[68:76])
 	api.AssertIsLessOrEqual(api.Select(c.Taproot, 330, 294), sats)
-	api.AssertIsLessOrEqual(sats, 21_000_000 * 100_000_000)
+	api.AssertIsLessOrEqual(sats, 21_000_000*100_000_000)
 
 	path := sha3.Sum256(append(fixedHex(settlementPrefix), batchKey(1, 4)...))
 	settlementPath := constant(path[:])

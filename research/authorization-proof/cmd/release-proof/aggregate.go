@@ -36,14 +36,14 @@ func pathSetHash(s smtCircuit, paths [pathCount]pathDigests) []uints.U8 {
 
 type aggregatedPath struct {
 	Path, Leaf, Root [32]frontend.Variable
-	Intermediate [segmentsPerPath - 1][2]frontend.Variable
-	Proofs [segmentsPerPath]segmentProof
+	Intermediate     [segmentsPerPath - 1][2]frontend.Variable
+	Proofs           [segmentsPerPath]segmentProof
 }
 
 type aggregateCircuit struct {
 	Digest [2]frontend.Variable `gnark:",public"`
-	Paths [pathCount]aggregatedPath
-	Key segmentKey `gnark:"-"`
+	Paths  [pathCount]aggregatedPath
+	Key    segmentKey `gnark:"-"`
 }
 
 func (c *aggregateCircuit) Define(api frontend.API) error {
@@ -170,9 +170,9 @@ func proveSegments(paths [pathCount]membership) (*aggregateCircuit, *aggregateCi
 }
 
 type provenPaths struct {
-	proof pathsProof
+	proof       pathsProof
 	placeholder pathsProof
-	key pathsKey
+	key         pathsKey
 }
 
 func provePaths(paths [pathCount]membership) (provenPaths, error) {

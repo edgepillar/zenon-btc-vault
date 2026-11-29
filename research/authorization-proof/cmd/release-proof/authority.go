@@ -24,8 +24,8 @@ const (
 
 type authorityRoster struct {
 	signers [rosterSize]signature.Signer
-	keys [rosterSize]eddsa.PublicKey
-	digest digest
+	keys    [rosterSize]eddsa.PublicKey
+	digest  digest
 }
 
 // The deterministic keys are public test data. The verifier fixes the roster

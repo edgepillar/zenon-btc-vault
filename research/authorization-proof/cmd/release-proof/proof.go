@@ -20,10 +20,10 @@ import (
 const releaseBundleSchema = "zenon-btc-vault/release-proof-bn254-v1"
 
 type releaseBundle struct {
-	Schema string `json:"schema"`
-	Instance string `json:"instance"`
+	Schema       string `json:"schema"`
+	Instance     string `json:"instance"`
 	VerifyingKey []byte `json:"verifyingKey"`
-	Proof []byte `json:"proof"`
+	Proof        []byte `json:"proof"`
 }
 
 func verifyPublic(proof groth16.Proof, vk groth16.VerifyingKey, instance digest) error {
@@ -97,7 +97,7 @@ func controls(cs constraint.ConstraintSystem, c releaseCase, assignment *release
 	wrongContract.Instance = digestLimbs(releaseInstance(changed, roster.digest))
 
 	for _, t := range []struct {
-		name string
+		name       string
 		assignment *releaseCircuit
 	}{
 		{"before_finalize_height", &early},

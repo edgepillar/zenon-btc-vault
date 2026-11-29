@@ -13,8 +13,8 @@ const segmentDepth = 16
 
 type smtCircuit struct {
 	api frontend.API
-	b *uints.Bytes
-	u *uints.BinaryField[uints.U64]
+	b   *uints.Bytes
+	u   *uints.BinaryField[uints.U64]
 }
 
 func newSMT(api frontend.API) (smtCircuit, error) {
@@ -78,11 +78,11 @@ func (s smtCircuit) ascend(node []uints.U8, siblings [][32]frontend.Variable, ro
 }
 
 type pathSegmentCircuit struct {
-	Start [2]frontend.Variable `gnark:",public"`
-	End [2]frontend.Variable `gnark:",public"`
-	Route frontend.Variable `gnark:",public"`
+	Start      [2]frontend.Variable `gnark:",public"`
+	End        [2]frontend.Variable `gnark:",public"`
+	Route      frontend.Variable    `gnark:",public"`
 	StartBytes [32]frontend.Variable
-	Siblings [segmentDepth][32]frontend.Variable
+	Siblings   [segmentDepth][32]frontend.Variable
 }
 
 func (c *pathSegmentCircuit) Define(api frontend.API) error {
@@ -98,10 +98,10 @@ func (c *pathSegmentCircuit) Define(api frontend.API) error {
 }
 
 type leafCircuit struct {
-	Path [2]frontend.Variable `gnark:",public"`
-	Leaf [2]frontend.Variable `gnark:",public"`
+	Path      [2]frontend.Variable `gnark:",public"`
+	Leaf      [2]frontend.Variable `gnark:",public"`
 	PathBytes [32]frontend.Variable
-	Value [batchEntrySize]frontend.Variable
+	Value     [batchEntrySize]frontend.Variable
 }
 
 func (c *leafCircuit) Define(api frontend.API) error {
@@ -116,11 +116,11 @@ func (c *leafCircuit) Define(api frontend.API) error {
 }
 
 type fullPathCircuit struct {
-	Root [2]frontend.Variable `gnark:",public"`
-	Path [2]frontend.Variable `gnark:",public"`
+	Root      [2]frontend.Variable `gnark:",public"`
+	Path      [2]frontend.Variable `gnark:",public"`
 	PathBytes [32]frontend.Variable
-	Value [batchEntrySize]frontend.Variable
-	Siblings [treeDepth][32]frontend.Variable
+	Value     [batchEntrySize]frontend.Variable
+	Siblings  [treeDepth][32]frontend.Variable
 }
 
 func (c *fullPathCircuit) Define(api frontend.API) error {
@@ -149,7 +149,7 @@ func assignBytes(dst []frontend.Variable, raw []byte) {
 func (m membership) segment(start int) *pathSegmentCircuit {
 	c := &pathSegmentCircuit{
 		Start: digestLimbs(m.nodes[start]),
-		End: digestLimbs(m.nodes[start+segmentDepth]),
+		End:   digestLimbs(m.nodes[start+segmentDepth]),
 	}
 	assignBytes(c.StartBytes[:], m.nodes[start][:])
 	var route uint64

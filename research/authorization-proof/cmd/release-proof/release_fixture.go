@@ -25,7 +25,7 @@ const (
 )
 
 var (
-	contractKeys = [3]string{"\x00\x02", "\x00\x03", "\x01"}
+	contractKeys  = [3]string{"\x00\x02", "\x00\x03", "\x01"}
 	sourceContext = fixedHex("000000000000004500000001") // chain 69 and domain 1
 )
 
@@ -105,9 +105,9 @@ func loadReleaseCase(directory string) (releaseCase, error) {
 	c.paths[0] = settlement
 
 	var receipt struct {
-		Target string
+		Target                  string
 		AuthorizationCommitment string
-		Bitcoin struct{ SignedBytesSha256 string }
+		Bitcoin                 struct{ SignedBytesSha256 string }
 	}
 	raw, err := readPinned(filepath.Join(directory, "release.json"), receiptSHA256, 4096)
 	if err != nil || json.Unmarshal(raw, &receipt) != nil {
@@ -123,9 +123,9 @@ func loadReleaseCase(directory string) (releaseCase, error) {
 	}
 
 	var contract struct {
-		Contract string
+		Contract  string
 		PostState string
-		Proofs []struct{ Value, Proof []byte }
+		Proofs    []struct{ Value, Proof []byte }
 	}
 	raw, err = readPinned(filepath.Join(directory, "authorization.json"), authorizationSHA256, 16_384)
 	if err != nil || json.Unmarshal(raw, &contract) != nil || len(contract.Proofs) != len(contractKeys) {
@@ -167,7 +167,7 @@ func (m *membership) rehash() {
 func taprootFixture(c releaseCase, directory string) (releaseCase, error) {
 	var registration struct {
 		Profile string
-		Signed string
+		Signed  string
 	}
 	raw, err := readInput(filepath.Join(directory, "registration.json"), 16_384)
 	if err != nil || json.Unmarshal(raw, &registration) != nil || registration.Profile != "taproot-musig2" {

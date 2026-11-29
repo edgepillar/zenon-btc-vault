@@ -13,20 +13,20 @@ import (
 )
 
 const (
-	treeDepth = 256
-	batchEntrySize = 704
+	treeDepth        = 256
+	batchEntrySize   = 704
 	acceptanceSHA256 = "4625b9db6284f24bb92ec1b2cab1c85c06acdc21d4928cd01014583b683513bb"
-	sourceGenesis = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
+	sourceGenesis    = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 	settlementPrefix = "0301b3b6e5adcb4d0cad7fcef33598c6318c6318c004"
 )
 
 type digest [32]byte
 
 type membership struct {
-	path digest
-	value []byte
+	path     digest
+	value    []byte
 	siblings [treeDepth]digest
-	nodes [treeDepth + 1]digest
+	nodes    [treeDepth + 1]digest
 }
 
 func readInput(path string, limit int64) ([]byte, error) {
@@ -39,7 +39,7 @@ func readInput(path string, limit int64) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("the pinned fixture is not a regular file")
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, limit + 1))
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil || int64(len(raw)) > limit {
 		return nil, errors.New("the fixture exceeds its byte limit")
 	}
@@ -93,7 +93,7 @@ func decodeMembership(path, root digest, value, proof []byte) (membership, error
 		return membership{}, errors.New("the selected proof is not membership at the required path")
 	}
 	count := int(binary.BigEndian.Uint16(proof[97:99]))
-	if count > treeDepth || len(proof) != 103 + 32*count + len(value) {
+	if count > treeDepth || len(proof) != 103+32*count+len(value) {
 		return membership{}, errors.New("the selected proof has an invalid length")
 	}
 	m := membership{path: path, value: bytes.Clone(value)}
@@ -101,9 +101,9 @@ func decodeMembership(path, root digest, value, proof []byte) (membership, error
 	if !bytes.Equal(proof[33:65], m.nodes[0][:]) {
 		return membership{}, errors.New("the captured leaf hash differs")
 	}
-	siblings := proof[99:99+32*count]
+	siblings := proof[99 : 99+32*count]
 	for level := 0; level < treeDepth; level++ {
-		if (proof[65+level/8] >> (7 - level%8)) & 1 != 0 {
+		if (proof[65+level/8]>>(7-level%8))&1 != 0 {
 			if len(siblings) < 32 {
 				return membership{}, errors.New("the captured proof bitmap exceeds its sibling count")
 			}
@@ -124,20 +124,20 @@ func decodeMembership(path, root digest, value, proof []byte) (membership, error
 }
 
 type settlementCapture struct {
-	Schema int
-	ChainID uint64
-	Domain uint32
-	Batch uint64
-	Genesis string
+	Schema   int
+	ChainID  uint64
+	Domain   uint32
+	Batch    uint64
+	Genesis  string
 	Eligible struct {
 		Height uint64
-		Hash string
-		Root string
-		Batch struct {
-			Key string
+		Hash   string
+		Root   string
+		Batch  struct {
+			Key     string
 			TreeKey string
-			Value []byte
-			Proof []byte
+			Value   []byte
+			Proof   []byte
 		}
 	}
 }
@@ -152,7 +152,7 @@ func batchKey(domain uint32, batch uint64) []byte {
 
 func loadSettlement(path string) (settlementCapture, membership, error) {
 	var capture settlementCapture
-	raw, err := readPinned(path, acceptanceSHA256, 32 * 1024)
+	raw, err := readPinned(path, acceptanceSHA256, 32*1024)
 	if err != nil {
 		return capture, membership{}, err
 	}

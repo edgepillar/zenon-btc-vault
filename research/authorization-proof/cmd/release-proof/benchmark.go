@@ -170,7 +170,7 @@ func segmentBenchmark(m membership) error {
 		proofBytes += size
 	}
 	fmt.Printf("SMT_BENCH_VERIFIED mode=segments depth=%d proofs=%d proof_bytes=%d\n",
-		treeDepth, 1 + treeDepth/segmentDepth, proofBytes)
+		treeDepth, 1+treeDepth/segmentDepth, proofBytes)
 	return nil
 }
 
