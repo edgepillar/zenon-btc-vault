@@ -37,7 +37,7 @@ func inputsFor(a, b Limbs) [2 * limbCount]frontend.Variable {
 
 func (f field) mul(a, b Limbs) Limbs {
 	inputs := inputsFor(a, b)
-	w := f.hint(mulWitness, limbCount+mulAuxiliaryLen, inputs[:]...)
+	w := f.hint(mulWitness, limbCount+multiplicationHintSize(f.api.Compiler().Field()), inputs[:]...)
 	product := Limbs(w[:limbCount])
 	assertCanonical(f.api, product)
 	checkMulCongruences(f.api, a, b, product, w[limbCount:])
@@ -65,6 +65,12 @@ func (f field) sub(a, b Limbs) Limbs {
 // assertSumCanonical checks a+b=result+wrap*p using bounded carries.
 func assertSumCanonical(api frontend.API, a, b, result Limbs, wrap frontend.Variable) {
 	api.AssertIsBoolean(wrap)
+	if widerScalarField(api.Compiler().Field()) {
+		// Canonical operands and the one-bit wrap put both sides below 2p.
+		api.AssertIsEqual(api.Add(combineLimbs(api, a[:]), combineLimbs(api, b[:])),
+			api.Add(combineLimbs(api, result[:]), api.Mul(wrap, fp.Modulus())))
+		return
+	}
 	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
 	inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
 	modulus := words(fp.Modulus())

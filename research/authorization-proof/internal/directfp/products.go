@@ -42,7 +42,13 @@ func newProductSumShape(weight, negativeWeight int64) productSumShape {
 }
 
 func (s productSumShape) quotientLimbs() int { return (s.quotientBits + limbBits - 1) / limbBits }
-func (s productSumShape) carries() int       { return (s.columns + 1) / 2 }
+
+func (s productSumShape) carryHints(modulus *big.Int) int {
+	if widerScalarField(modulus) {
+		return 0
+	}
+	return (s.columns + 1) / 2
+}
 
 func (f field) productSum(terms []weightedProduct) Limbs {
 	var weight, negativeWeight int64
@@ -60,7 +66,7 @@ func (f field) productSum(terms []weightedProduct) Limbs {
 	}
 	shape := newProductSumShape(weight, negativeWeight)
 	quotientLimbs := shape.quotientLimbs()
-	w := f.hint(productSumWitness, limbCount+quotientLimbs+shape.carries(), inputs...)
+	w := f.hint(productSumWitness, limbCount+quotientLimbs+shape.carryHints(f.api.Compiler().Field()), inputs...)
 	result := Limbs(w[:limbCount])
 	assertCanonical(f.api, result)
 	checkProductSum(f.api, terms, result, w[limbCount:limbCount+quotientLimbs], w[limbCount+quotientLimbs:], shape)
@@ -71,20 +77,13 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	for i, limb := range quotient {
 		api.ToBinary(limb, min(limbBits, shape.quotientBits-i*limbBits))
 	}
-	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
 	p := fp.Modulus()
-	residue := func(value []frontend.Variable) frontend.Variable {
-		acc := value[len(value)-1]
-		for i := len(value) - 2; i >= 0; i-- {
-			acc = api.Add(api.Mul(radix, acc), value[i])
-		}
-		return acc
-	}
 	var scalarSum frontend.Variable = shape.bias
 	for _, term := range terms {
-		scalarSum = api.Add(scalarSum, api.Mul(term.weight, api.Mul(residue(term.left[:]), residue(term.right[:]))))
+		product := api.Mul(combineLimbs(api, term.left[:]), combineLimbs(api, term.right[:]))
+		scalarSum = api.Add(scalarSum, api.Mul(term.weight, product))
 	}
-	api.AssertIsEqual(scalarSum, api.Add(api.Mul(p, residue(quotient)), residue(result[:])))
+	api.AssertIsEqual(scalarSum, api.Add(api.Mul(p, combineLimbs(api, quotient)), combineLimbs(api, result[:])))
 
 	modulus := words(p)
 	columnSum := func(column int) frontend.Variable {
@@ -103,6 +102,13 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 		}
 		return sum
 	}
+	if widerScalarField(api.Compiler().Field()) {
+		// The discrepancy is below p*2^quotientBits, with at most 261
+		// quotient bits. The wider field and 2^192 suffice to recover it.
+		checkWideLowColumns(api, columnSum, shape.carryBits)
+		return
+	}
+	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
 	var carry frontend.Variable = 0
 	for i, shifted := range carries {
@@ -125,7 +131,7 @@ func limbAt(value *big.Int, index int) uint64 {
 	return new(big.Int).Rsh(value, uint(limbBits*index)).Uint64()
 }
 
-func productSumWitness(_ *big.Int, in, out []*big.Int) error {
+func productSumWitness(fieldModulus *big.Int, in, out []*big.Int) error {
 	const termWidth = 1 + 2*limbCount
 	if len(in) == 0 || len(in)%termWidth != 0 {
 		return errors.New("unexpected base-field product sum hint input")
@@ -145,7 +151,7 @@ func productSumWitness(_ *big.Int, in, out []*big.Int) error {
 	}
 	shape := newProductSumShape(weight, negativeWeight)
 	n := shape.quotientLimbs()
-	if len(out) != limbCount+n+shape.carries() {
+	if len(out) != limbCount+n+shape.carryHints(fieldModulus) {
 		return errors.New("unexpected base-field product sum hint output")
 	}
 	p := fp.Modulus()
@@ -157,6 +163,9 @@ func productSumWitness(_ *big.Int, in, out []*big.Int) error {
 	}
 	for i := range n {
 		out[limbCount+i].SetUint64(limbAt(&quotient, i))
+	}
+	if widerScalarField(fieldModulus) {
+		return nil
 	}
 
 	var carry, digit, factor big.Int

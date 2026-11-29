@@ -48,6 +48,24 @@ func requireScalarField(api frontend.API) error {
 	return nil
 }
 
+func widerScalarField(modulus *big.Int) bool { return modulus.Cmp(bw6fr.Modulus()) == 0 }
+
+func multiplicationHintSize(modulus *big.Int) int {
+	if widerScalarField(modulus) {
+		return limbCount
+	}
+	return mulAuxiliaryLen
+}
+
+func combineLimbs(api frontend.API, limbs []frontend.Variable) frontend.Variable {
+	value := limbs[len(limbs)-1]
+	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
+	for i := len(limbs) - 2; i >= 0; i-- {
+		value = api.Add(api.Mul(radix, value), limbs[i])
+	}
+	return value
+}
+
 func assertCanonical(api frontend.API, elements ...Limbs) {
 	limit := words(new(big.Int).Sub(fp.Modulus(), big.NewInt(1)))
 	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
@@ -79,7 +97,7 @@ func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
 	inputs := [2 * limbCount]frontend.Variable{}
 	copy(inputs[:limbCount], a[:])
 	copy(inputs[limbCount:], b[:])
-	witness, err := api.Compiler().NewHint(mulWitness, mulAuxiliaryLen, inputs[:]...)
+	witness, err := api.Compiler().NewHint(mulWitness, multiplicationHintSize(api.Compiler().Field()), inputs[:]...)
 	if err != nil {
 		return err
 	}
@@ -91,19 +109,10 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 	quotient := Limbs(witness[:limbCount])
 	rangeLimbs(api, quotient)
 
-	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
-	blockRadix := new(big.Int).Lsh(big.NewInt(1), carryBlockBits)
-	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
 	modulus := fp.Modulus()
 	modulusLimbs := words(modulus)
-	residue := func(word Limbs) frontend.Variable {
-		value := word[limbCount-1]
-		for i := limbCount - 2; i >= 0; i-- {
-			value = api.Add(api.Mul(radix, value), word[i])
-		}
-		return value
-	}
-	api.AssertIsEqual(api.Mul(residue(a), residue(b)), api.Add(residue(output), api.Mul(modulus, residue(quotient))))
+	api.AssertIsEqual(api.Mul(combineLimbs(api, a[:]), combineLimbs(api, b[:])),
+		api.Add(combineLimbs(api, output[:]), api.Mul(modulus, combineLimbs(api, quotient[:]))))
 
 	columnSum := func(column int) frontend.Variable {
 		sum := api.Sub(0, output[column])
@@ -113,6 +122,13 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 		}
 		return sum
 	}
+	if widerScalarField(api.Compiler().Field()) {
+		checkWideLowColumns(api, columnSum, carryBits)
+		return
+	}
+	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
+	blockRadix := new(big.Int).Lsh(big.NewInt(1), carryBlockBits)
+	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
 	var carry frontend.Variable = 0
 	for block := range carryBlocks {
 		shifted := witness[limbCount+block]
@@ -129,6 +145,18 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 	// equation certifies divisibility by the circuit field modulus. Both
 	// supported moduli exceed 2^253, so the combined modulus exceeds the
 	// bound 2^508 on the difference.
+}
+
+// checkWideLowColumns enforces divisibility by 2^192 in one equation.
+// Both sides of the bounded carry equation fit as signed integers in the
+// wider field. The product of the two moduli exceeds 2^568.
+func checkWideLowColumns(api frontend.API, columnSum func(int) frontend.Variable, width int) {
+	low := [...]frontend.Variable{columnSum(0), columnSum(1), columnSum(2)}
+	radix := new(big.Int).Lsh(big.NewInt(1), uint(len(low)*limbBits))
+	inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
+	carry := api.Mul(combineLimbs(api, low[:]), inverse)
+	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
+	api.ToBinary(api.Add(carry, offset), width)
 }
 
 func rangeLimbs(api frontend.API, element Limbs) {
@@ -173,8 +201,9 @@ func canonicalLimbWitness(_ *big.Int, in, out []*big.Int) error {
 	return nil
 }
 
-func mulWitness(_ *big.Int, in, out []*big.Int) error {
-	if len(in) != 2*limbCount || (len(out) != mulAuxiliaryLen && len(out) != mulAuxiliaryLen+limbCount) {
+func mulWitness(fieldModulus *big.Int, in, out []*big.Int) error {
+	hintSize := multiplicationHintSize(fieldModulus)
+	if len(in) != 2*limbCount || (len(out) != hintSize && len(out) != hintSize+limbCount) {
 		return errors.New("unexpected base-field multiplication hint shape")
 	}
 	a, b := in[:limbCount], in[limbCount:]
@@ -183,7 +212,7 @@ func mulWitness(_ *big.Int, in, out []*big.Int) error {
 	var quotient, remainder big.Int
 	quotient.QuoRem(product, modulus, &remainder)
 	q, r, p := words(&quotient), words(&remainder), words(modulus)
-	if len(out) == mulAuxiliaryLen+limbCount {
+	if len(out) == hintSize+limbCount {
 		for i := range r {
 			out[i].Set(r[i])
 		}
@@ -191,6 +220,9 @@ func mulWitness(_ *big.Int, in, out []*big.Int) error {
 	}
 	for i := range q {
 		out[i].Set(q[i])
+	}
+	if widerScalarField(fieldModulus) {
+		return nil
 	}
 	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
 	var carry, sum, term big.Int
