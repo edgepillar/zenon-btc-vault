@@ -13,8 +13,6 @@ import (
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend"
-
-	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
 type releasePort struct{ field, shared string }
