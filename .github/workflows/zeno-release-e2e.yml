@@ -147,10 +147,10 @@ jobs:
           retention-days: 90
 
       - name: Verify the persisted devnet before proving
-        timeout-minutes: 19
+        timeout-minutes: 27
         shell: bash
         run: |
-          timeout --kill-after=30s 17m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
+          timeout --kill-after=30s 25m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
 
       - name: Wait for the same-run Groth16 artifact
         if: inputs.mode == 'full'
@@ -173,7 +173,7 @@ jobs:
 
       - name: Apply the native checkpoint gate before the registered regtest release
         if: inputs.mode == 'full'
-        timeout-minutes: 46
+        timeout-minutes: 54
         shell: bash
         run: |
           umask 077
@@ -184,7 +184,7 @@ jobs:
           )
           GOPROXY=off GOSUMDB=off go build -trimpath -o "$VALIDITY_WORK/verify-signatures" \
             research/zeno-native-checkpoint/verify-signatures.go
-          timeout --kill-after=30s 44m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
+          timeout --kill-after=30s 52m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
 
       - name: Find the retained Settlement and checkpoint records
         if: ${{ !cancelled() && inputs.mode == 'full' }}

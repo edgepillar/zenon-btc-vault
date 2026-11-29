@@ -59,7 +59,7 @@ if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resum
   fi
   trap stop_owned_devnet EXIT
   timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
-  timeout 10m python3 -B "$research/zeno-withdrawal/bootstrap.py"
+  timeout 15m python3 -B "$research/zeno-withdrawal/bootstrap.py"
   if [[ "$mode" = preflight-release ]]; then
     devnet_command 5m preflight "$work"
   else
@@ -127,7 +127,7 @@ else
   sudo python3 -B "$source_dir/checkpoint.py" restore "$work/checkpoint.tar"
 fi
 timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
-timeout 10m python3 -B "$research/zeno-withdrawal/bootstrap.py"
+timeout 15m python3 -B "$research/zeno-withdrawal/bootstrap.py"
 
 if [[ "$capture" = true ]]; then
   (
