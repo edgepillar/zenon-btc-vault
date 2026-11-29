@@ -26,6 +26,12 @@ type releaseBundle struct {
 	Proof        []byte `json:"proof"`
 }
 
+type releaseCertificate struct {
+	proof    bn254.Proof
+	key      bn254.VerifyingKey
+	instance digest
+}
+
 func verifyPublic(proof groth16.Proof, vk groth16.VerifyingKey, instance digest) error {
 	public, err := frontend.NewWitness(&releaseCircuit{Instance: digestLimbs(instance)}, ecc.BN254.ScalarField(),
 		frontend.PublicOnly())
@@ -35,25 +41,33 @@ func verifyPublic(proof groth16.Proof, vk groth16.VerifyingKey, instance digest)
 	return groth16.Verify(proof, vk, public)
 }
 
-func verifyReleaseBundle(bundle releaseBundle, expected, keySHA256 string) error {
+func decodeReleaseBundle(bundle releaseBundle, expected, keySHA256 string) (releaseCertificate, error) {
+	var cert releaseCertificate
 	if bundle.Schema != releaseBundleSchema || bundle.Instance != expected || shaHex(bundle.VerifyingKey) != keySHA256 {
-		return errors.New("the bundle differs from the verifier-selected instance or key")
+		return cert, errors.New("the bundle differs from the verifier-selected instance or key")
 	}
 	instance, err := decodeDigest(expected)
 	if err != nil {
+		return cert, err
+	}
+	cert.instance = instance
+	key := bytes.NewReader(bundle.VerifyingKey)
+	if _, err := cert.key.ReadFrom(key); err != nil || key.Len() != 0 {
+		return cert, errors.New("invalid release verifying key encoding")
+	}
+	raw := bytes.NewReader(bundle.Proof)
+	if _, err := cert.proof.ReadFrom(raw); err != nil || raw.Len() != 0 {
+		return cert, errors.New("invalid release proof encoding")
+	}
+	return cert, nil
+}
+
+func verifyReleaseBundle(bundle releaseBundle, expected, keySHA256 string) error {
+	cert, err := decodeReleaseBundle(bundle, expected, keySHA256)
+	if err != nil {
 		return err
 	}
-	var vk bn254.VerifyingKey
-	key := bytes.NewReader(bundle.VerifyingKey)
-	if _, err := vk.ReadFrom(key); err != nil || key.Len() != 0 {
-		return errors.New("invalid release verifying key encoding")
-	}
-	var proof bn254.Proof
-	raw := bytes.NewReader(bundle.Proof)
-	if _, err := proof.ReadFrom(raw); err != nil || raw.Len() != 0 {
-		return errors.New("invalid release proof encoding")
-	}
-	return verifyPublic(&proof, &vk, instance)
+	return verifyPublic(&cert.proof, &cert.key, cert.instance)
 }
 
 func controls(cs constraint.ConstraintSystem, c releaseCase, assignment *releaseCircuit, roster authorityRoster) error {
