@@ -263,3 +263,12 @@ regtest payout. The original registration profile fixes its instance
 before the future checkpoint. The replay still uses the public test
 roster and ephemeral setup. Native checkpoint replay and Proof A verification
 run outside the release circuit.
+
+The accepted replay job at `8c6154d2c05262c860e090f29881140e9ff3a66d`
+passed with the archived Momentum 159 witness. Proof generation and
+verification by a separate process took 73 minutes and 35 seconds.
+The selected instance verified, and the proof was refused under an instance
+with a changed Momentum hash. The retained proof archive SHA-256 is
+`1848daced352fc983b1d32613ae639a11c0e3995de185f8bbeb1e6c39928a447`.
+[Accepted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/job/141398280195) ·
+[Accepted release proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15319949445)
