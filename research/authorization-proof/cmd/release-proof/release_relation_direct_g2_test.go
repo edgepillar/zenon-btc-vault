@@ -145,7 +145,8 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 		for _, point := range []uint64{5, 7} {
 			checkQAPIdentities(t, qap, point)
 		}
-		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified",
+		checkFactorEvaluations(t, derived, qap, compact, 5)
+		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified factors=verified",
 			derived.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
 	})
 }

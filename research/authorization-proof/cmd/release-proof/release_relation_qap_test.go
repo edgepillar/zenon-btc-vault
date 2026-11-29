@@ -32,6 +32,7 @@ func qualifyRankOneQAP(t *testing.T, rows *bqs.RowMeasurement, packed []byte) *b
 	}
 	for _, evaluation := range []uint64{5, 7} {
 		checkQAPIdentities(t, qap, evaluation)
+		checkFactorEvaluations(t, rows, qap, packed, evaluation)
 	}
 	packed[0] ^= 1
 	_, err = rows.BuildRankOneQAP(packed)
@@ -40,6 +41,30 @@ func qualifyRankOneQAP(t *testing.T, rows *bqs.RowMeasurement, packed []byte) *b
 		t.Fatal("QAP accepted a changed witness bit")
 	}
 	return qap
+}
+
+func checkFactorEvaluations(t *testing.T, rows *bqs.RowMeasurement, q *bqs.RankOneQAP, packed []byte, evaluation uint64) {
+	t.Helper()
+	point := new(fr.Element).SetUint64(evaluation)
+	var left, right fr.Element
+	seen := 0
+	err := rows.EvaluateRankOneFactors(*point, func(i int, a, b fr.Element) error {
+		if i != seen {
+			t.Fatalf("expected QAP factor coordinate %d, got %d", seen, i)
+		}
+		seen++
+		if i == 0 || (i <= rows.WitnessBits() && (packed[(i-1)/8]>>((i-1)%8))&1 != 0) {
+			left.Add(&left, &a)
+			right.Add(&right, &b)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != len(q.A)-len(q.Remainder)-1 || left != evalQAPPolynomial(q.A, point) || right != evalQAPPolynomial(q.B, point) {
+		t.Fatal("streamed QAP factors differ from witness interpolation")
+	}
 }
 
 func checkQAPIdentities(t *testing.T, q *bqs.RankOneQAP, evaluation uint64) {

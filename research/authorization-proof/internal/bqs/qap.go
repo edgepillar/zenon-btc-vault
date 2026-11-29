@@ -14,6 +14,16 @@ import (
 // Cap the domain at 2^25 points for the retained G2 component's hosted run.
 const maxQAPDomain = 1 << 25
 
+func (s *RowMeasurement) rankOneDomain() (domain, constraintPoints int, err error) {
+	cosets := 1 << bits.Len(uint(s.source.GetNbConstraints()-1))
+	constraintPoints = 2 * cosets
+	minimumPoints := constraintPoints + s.WitnessBits() + 2
+	if minimumPoints > maxQAPDomain {
+		return 0, 0, errors.New("rank-one QAP exceeds the polynomial prototype limit")
+	}
+	return 1 << bits.Len(uint(minimumPoints-1)), constraintPoints, nil
+}
+
 // RankOneQAP holds witness polynomials from Praxis Definition 4.6. The
 // constraint cosets form the subgroup of order len(Remainder). The full
 // domain has order len(A), and Rho is the distinguished key point.
@@ -34,13 +44,10 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 		return nil, err
 	}
 	rows := s.source.GetNbConstraints()
-	cosets := 1 << bits.Len(uint(rows-1))
-	constraintPoints := 2 * cosets
-	minimumPoints := constraintPoints + s.WitnessBits() + 2
-	if minimumPoints > maxQAPDomain {
-		return nil, errors.New("rank-one QAP exceeds the polynomial prototype limit")
+	domainSize, constraintPoints, err := s.rankOneDomain()
+	if err != nil {
+		return nil, err
 	}
-	domainSize := 1 << bits.Len(uint(minimumPoints-1))
 	values, err := s.unpack(packed)
 	if err != nil {
 		return nil, err
@@ -74,6 +81,10 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 	}
 	if rowIndex != rows {
 		return nil, errors.New("R1CS iterator did not expose every equation")
+	}
+	for i := 2*rows + 1; i < constraintPoints; i += 2 {
+		// The output point of a padded zero equation still has A=Z0*w0.
+		qap.A[i] = z0
 	}
 	// d0 has A=0 and B=1. Rho has both evaluations one. Each remaining
 	// point carries a Booleanity product (bit-1)*bit.
