@@ -82,6 +82,27 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	points, domain, limit := booleanRowDomain(narrowed.WitnessBits(), cs.GetNbConstraints())
 	t.Logf("DIRECT_G2_BOOLEAN witness_bits=%d packed_bytes=%d one_bit_wires=%d qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t changed_coordinate_row=%d",
 		narrowed.WitnessBits(), len(smaller), (rows.WitnessBits()-narrowed.WitnessBits())/(fr.Bits-1), points, domain, limit, domain <= limit, changedRow.Index)
+	derived, err := narrowed.WithDerivedBooleanWidths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if derived.WitnessBits() >= narrowed.WitnessBits() {
+		t.Fatal("no additional Boolean wires were derived from the G2 rows")
+	}
+	compact, err := derived.Pack(proofWires)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := derived.CheckRows(compact); err != nil {
+		t.Fatal(err)
+	}
+	compact[0] ^= 1
+	if err := derived.CheckRows(compact); !errors.As(err, &changedRow) {
+		t.Fatalf("the derived layout must reject a changed proof bit: %v", err)
+	}
+	points, domain, limit = booleanRowDomain(derived.WitnessBits(), cs.GetNbConstraints())
+	t.Logf("DIRECT_G2_BOOLEAN_DERIVED witness_bits=%d packed_bytes=%d derived_one_bit_wires=%d qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t changed_coordinate_row=%d",
+		derived.WitnessBits(), len(compact), (narrowed.WitnessBits()-derived.WitnessBits())/(fr.Bits-1), points, domain, limit, domain <= limit, changedRow.Index)
 
 	var seed bn254.E2
 	seed.A0.SetUint64(7)

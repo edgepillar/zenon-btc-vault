@@ -62,7 +62,7 @@ func TestRetainedReleaseProofDirectFp12(t *testing.T) {
 	if err := rows.RequireNoExternalCommitments(); err != nil {
 		t.Fatal(err)
 	}
-	narrowed, err := rows.WithExplicitBooleanWidths()
+	narrowed, err := rows.WithDerivedBooleanWidths()
 	if err != nil {
 		t.Fatal(err)
 	}
