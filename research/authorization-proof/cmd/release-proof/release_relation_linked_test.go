@@ -522,10 +522,17 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_VERIFIER stages=%d templates=%d rows=%d field_bits=%d solve_ms=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected noncanonical_challenge=rejected changed_pedersen_trace=rejected",
 		len(link.stages), len(wider), rows, ecc.BW6_761.ScalarField().BitLen(), validTime.Milliseconds())
-	checkWidePackedRelease(t, link, cert.instance, changed, wider)
+	bindingHasher := sha256.New()
+	bindingHasher.Write([]byte("zenon-btc-vault/praxis/retained-proof-binding/v1"))
+	bindingHasher.Write(cert.instance[:])
+	if _, err := cert.key.WriteTo(bindingHasher); err != nil {
+		t.Fatal(err)
+	}
+	binding := [32]byte(bindingHasher.Sum(nil))
+	checkWidePackedRelease(t, link, cert.instance, changed, binding, wider)
 }
 
-func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) {
+func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed, binding [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) {
 	t.Helper()
 	build := func(instance [32]byte) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
 		t.Helper()
@@ -643,6 +650,9 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	}
 	if os.Getenv("RELEASE_RELATION_PRAXIS_WEIGHTS") == "true" {
 		checkWidePraxisWeights(t, packed, system.WitnessBits(), instance)
+	}
+	if os.Getenv("RELEASE_RELATION_PRAXIS_ENCRYPT") == "true" {
+		checkWidePraxisCiphertext(t, system, binding)
 	}
 }
 

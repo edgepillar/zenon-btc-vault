@@ -13,6 +13,40 @@ import (
 // The hosted run also needs room for the solver and FFT twiddles.
 const maxWideQAPSlots = 5 << 25
 
+var ErrWideInterpolationPoint = errors.New("point is in the wider QAP interpolation subgroup")
+
+// WideDomainEvaluation contains the public polynomials used in the Praxis
+// ciphertext bases. RemainderVanishing is Z0 and RhoBasis is L_rho.
+type WideDomainEvaluation struct {
+	KeyVanishing, OtherVanishing, RemainderVanishing, RhoBasis fr.Element
+}
+
+func (s *WideLinkedSystem) EvaluateUnpaddedDomain(point fr.Element) (WideDomainEvaluation, error) {
+	size, rowPoints := QuadraticDomainSize(s.rows, s.bits, s.coset)
+	generator, err := fft.Generator(uint64(size))
+	if err != nil {
+		return WideDomainEvaluation{}, err
+	}
+	ambient := wideVanishing(point, uint64(size))
+	if ambient.IsZero() {
+		return WideDomainEvaluation{}, ErrWideInterpolationPoint
+	}
+	omitted := newOmittedCosets[fr.Element, *fr.Element](generator, size, rowPoints+s.bits+2)
+	removed := omitted.evaluate(point)
+	var result WideDomainEvaluation
+	result.KeyVanishing.Div(&ambient, &removed)
+	var rho, delta, cardinality fr.Element
+	rho.Exp(generator, big.NewInt(int64(reverseIndex(rowPoints+1, bits.Len(uint(size-1))))))
+	delta.Sub(&point, &rho)
+	result.OtherVanishing.Div(&result.KeyVanishing, &delta)
+	rowVanishing := wideVanishing(point, uint64(rowPoints))
+	result.RemainderVanishing.Div(&result.KeyVanishing, &rowVanishing)
+	rhoWeight := omitted.evaluate(rho)
+	cardinality.SetUint64(uint64(size))
+	result.RhoBasis.Mul(&result.OtherVanishing, &rhoWeight).Mul(&result.RhoBasis, &rho).Div(&result.RhoBasis, &cardinality)
+	return result, nil
+}
+
 // WideKeyQAP contains the key quotient, row remainder and the witness
 // factors at the comparison point. It derives the other quotient from
 // these coefficients without allocating another full polynomial.
