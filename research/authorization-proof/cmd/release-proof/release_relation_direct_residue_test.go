@@ -72,7 +72,7 @@ func prepareMillerResidueWitness(t *testing.T, miller bn254.E12) (result millerR
 
 func checkRetainedMillerResidue(t *testing.T, kind, millerWire string, accumulator bn254.E12, residue millerResidueWitness, link *linkedRelease) {
 	t.Helper()
-	terminal := compileDirectRelation(t, "release-"+kind+"-residue-terminal", &directMillerResidue{})
+	terminal := link.compileStage(t, "release-"+kind+"-residue-terminal", &directMillerResidue{})
 	finish := directMillerResidue{
 		Accumulator: directfp.ValueOfFp12(accumulator), Inverse: directfp.ValueOfFp12(residue.inverse),
 		Correction: directfp.ValueOfFp12(residue.correction).C0,

@@ -468,6 +468,18 @@ jobs:
           timeout --kill-after=5s 8m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -v -run '^TestRetainedReleaseProofDirectG2$' ./cmd/release-proof
 
+      - name: Check the linked release relation over the BW6-761 scalar field
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 8
+        run: |
+          umask 077
+          export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
+          export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
+          format='WIDE_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=5s 7m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 6m -v -run '^TestRetainedReleaseProofWideLinked$' ./cmd/release-proof
+
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')
     runs-on: ubuntu-24.04

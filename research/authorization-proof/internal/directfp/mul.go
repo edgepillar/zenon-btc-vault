@@ -1,5 +1,5 @@
 // Package directfp provides research circuits for BN254 base-field arithmetic
-// with deterministic equations over the BN254 scalar field.
+// with deterministic equations over the BN254 or BW6-761 scalar field.
 package directfp
 
 import (
@@ -8,6 +8,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 )
@@ -40,8 +41,9 @@ func AssertMul(api frontend.API, a, b, output Limbs) error {
 }
 
 func requireScalarField(api frontend.API) error {
-	if api.Compiler().Field().Cmp(fr.Modulus()) != 0 {
-		return errors.New("direct base-field arithmetic requires the BN254 scalar field")
+	modulus := api.Compiler().Field()
+	if modulus.Cmp(fr.Modulus()) != 0 && modulus.Cmp(bw6fr.Modulus()) != 0 {
+		return errors.New("direct base-field arithmetic requires the BN254 or BW6-761 scalar field")
 	}
 	return nil
 }
@@ -124,8 +126,9 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 		carry = next
 	}
 	// The two block equations certify divisibility by 2^256. The first
-	// equation certifies divisibility by Fr. Both a*b and p*quotient+out
-	// are below 2^508, so the difference is zero by coprimality.
+	// equation certifies divisibility by the circuit field modulus. Both
+	// supported moduli exceed 2^253, so the combined modulus exceeds the
+	// bound 2^508 on the difference.
 }
 
 func rangeLimbs(api frontend.API, element Limbs) {

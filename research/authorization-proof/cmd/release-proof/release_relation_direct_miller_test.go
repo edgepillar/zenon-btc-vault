@@ -108,7 +108,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	}
 	residue := prepareMillerResidueWitness(t, unshiftedProduct)
 	inverseWire, rootWire := kind+".residue.inverse", kind+".residue.root"
-	inverse := compileDirectRelation(t, "release-"+kind+"-residue-inverse", &directTargetMultiplication{})
+	inverse := link.compileStage(t, "release-"+kind+"-residue-inverse", &directTargetMultiplication{})
 	var unit bn254.E12
 	unit.SetOne()
 	if err := solveOrLinkReleaseStage(t, link, kind+"-residue-inverse", inverse, &directTargetMultiplication{
@@ -130,7 +130,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 			YInverse:  baseFieldLimbs(scale.yInverse.BigInt(new(big.Int))),
 		}
 	}
-	normalize := compileDirectRelation(t, "release-"+kind+"-line-normalization", &directMillerNormalization{
+	normalize := link.compileStage(t, "release-"+kind+"-line-normalization", &directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
 	})
 	pointWires := []string{"proof.commitment", "proof.commitmentPok"}
@@ -157,7 +157,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) constraint.ConstraintSystem {
 		t.Helper()
-		return compileDirectRelation(t, "release-"+kind+"-miller-"+name, &directMillerStep{
+		return link.compileStage(t, "release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		})
@@ -265,7 +265,7 @@ func qualifyDirectMillerProduct(t *testing.T, kind string, points []bn254.G1Affi
 	if fixed != nil {
 		product.Mul(&product, fixed)
 		combinedWire := kind + ".miller.combined"
-		multiply := compileDirectRelation(t, "release-fixed-miller-product", &directTargetMultiplication{})
+		multiply := link.compileStage(t, "release-fixed-miller-product", &directTargetMultiplication{})
 		if err := solveOrLinkReleaseStage(t, link, kind+"-fixed-pairing", multiply, &directTargetMultiplication{
 			Left: directfp.ValueOfFp12(accumulator), Right: directfp.ValueOfFp12(*fixed), Product: directfp.ValueOfFp12(product),
 		}, sharedReleasePort("Left", millerWire), fixedReleasePort("Right"), sharedReleasePort("Product", combinedWire)); err != nil {

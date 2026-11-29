@@ -62,8 +62,8 @@ func releaseInstancePoint(key [3]bn254.G1Affine, instance [32]byte) bn254.G1Affi
 func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challenge fr.Element, expected bn254.G1Affine, link *linkedRelease) {
 	t.Helper()
 	digits := &directScalarDigits{Scalar: challenge, Digits: make([]frontend.Variable, fr.Bits)}
-	decompose := compileDirectRelation(t, "release-g1-challenge-digits", &directScalarDigits{Digits: make([]frontend.Variable, fr.Bits)})
-	add := compileDirectRelation(t, "release-g1-input-addition", &directG1Sum{})
+	decompose := link.compileStage(t, "release-g1-challenge-digits", &directScalarDigits{Digits: make([]frontend.Variable, fr.Bits)})
+	add := link.compileStage(t, "release-g1-input-addition", &directG1Sum{})
 
 	const digitWires = "transcript.challenge.digits"
 	integer := challenge.BigInt(new(big.Int))
@@ -94,7 +94,7 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 		stage := fmt.Sprintf("challenge-window-%d", offset/size)
 		// The fixed key table is part of the circuit coefficients. The
 		// witness supplies the digits and the linked accumulator points.
-		window = compileDirectRelation(t, stage, &directG1WindowStep{Table: assignment.Table})
+		window = link.compileStage(t, stage, &directG1WindowStep{Table: assignment.Table})
 		windowRows += window.GetNbConstraints()
 		ports := []releasePort{sharedReleasePort("Before", beforeWire), sharedReleasePort("After", stage)}
 		multiple := 0

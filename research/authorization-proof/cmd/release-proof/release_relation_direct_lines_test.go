@@ -74,7 +74,7 @@ func compileDirectRelation(t *testing.T, label string, circuit frontend.Circuit)
 
 func solveDirectRelation(t *testing.T, cs constraint.ConstraintSystem, value frontend.Circuit) error {
 	t.Helper()
-	w, err := frontend.NewWitness(value, ecc.BN254.ScalarField())
+	w, err := frontend.NewWitness(value, cs.Field())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,14 +92,14 @@ func qualifyVariableMillerLines(t *testing.T, base bn254.G2Affine, link *linkedR
 	if base.IsInfinity() || !base.IsInSubGroup() {
 		t.Fatal("expected the retained finite Groth16 G2 point")
 	}
-	double := compileDirectRelation(t, "release-g2-miller-double-line", &directG2DoubleLine{})
-	doubleAdd := compileDirectRelation(t, "release-g2-miller-double-add-lines", &directG2DoubleAddLines{})
-	tail := compileDirectRelation(t, "release-g2-miller-frobenius-lines", &directG2FrobeniusLines{})
+	double := link.compileStage(t, "release-g2-miller-double-line", &directG2DoubleLine{})
+	doubleAdd := link.compileStage(t, "release-g2-miller-double-add-lines", &directG2DoubleAddLines{})
+	tail := link.compileStage(t, "release-g2-miller-frobenius-lines", &directG2FrobeniusLines{})
 	table := bn254.PrecomputeLines(base)
 	var negBase bn254.G2Affine
 	negBase.Neg(&base)
 	if link != nil {
-		negate := compileDirectRelation(t, "release-g2-negation", &directG2Negation{})
+		negate := link.compileStage(t, "release-g2-negation", &directG2Negation{})
 		link.addStage(t, "g2-negation", negate, &directG2Negation{directG2Point(base), directG2Point(negBase)},
 			sharedReleasePort("Base", "proof.B"), sharedReleasePort("Negative", "proof.negB"))
 	}

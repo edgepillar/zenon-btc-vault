@@ -12,12 +12,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
+	bw6cs "github.com/consensys/gnark/constraint/bw6-761"
 	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
@@ -51,6 +53,16 @@ type linkedRelease struct {
 	instanceKey [3]bn254.G1Affine
 	rows        int
 	private     int
+	shapes      map[*bn254cs.R1CS]frontend.Circuit
+}
+
+func (r *linkedRelease) compileStage(t *testing.T, label string, circuit frontend.Circuit) constraint.ConstraintSystem {
+	t.Helper()
+	source := compileDirectRelation(t, label, circuit)
+	if r != nil && r.shapes != nil {
+		r.shapes[source.(*bn254cs.R1CS)] = circuit
+	}
+	return source
 }
 
 // addStage maps every public and private frontend input to a shared wire or
@@ -155,12 +167,23 @@ func (r *linkedRelease) bindInstance(instance [32]byte, values fr.Vector) (fr.Ve
 // check evaluates the same assignment against every block of gnark rows.
 // Solving the blocks in order bounds peak memory by the largest stage.
 func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
+	return r.checkUsing(instance, values, nil)
+}
+
+func (r *linkedRelease) checkUsing(instance [32]byte, values fr.Vector, replacements map[*bn254cs.R1CS]constraint.ConstraintSystem) error {
 	values, err := r.bindInstance(instance, values)
 	if err != nil {
 		return err
 	}
 	for _, stage := range r.stages {
-		w, err := witness.New(fr.Modulus())
+		var source constraint.ConstraintSystem = stage.source
+		if replacements != nil {
+			source = replacements[stage.source]
+			if source == nil {
+				return &releaseStageError{stage.name, errors.New("missing circuit in the selected field")}
+			}
+		}
+		w, err := witness.New(source.Field())
 		if err != nil {
 			return err
 		}
@@ -170,13 +193,17 @@ func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
 			if input.wire >= 0 {
 				value = values[input.wire]
 			}
-			inputs <- value
+			if replacements == nil {
+				inputs <- value
+			} else {
+				inputs <- value.BigInt(new(big.Int))
+			}
 		}
 		close(inputs)
-		if err := w.Fill(stage.source.GetNbPublicVariables()-1, stage.source.GetNbSecretVariables(), inputs); err != nil {
+		if err := w.Fill(source.GetNbPublicVariables()-1, source.GetNbSecretVariables(), inputs); err != nil {
 			return &releaseStageError{stage.name, err}
 		}
-		if _, err := stage.source.Solve(w); err != nil {
+		if _, err := source.Solve(w); err != nil {
 			return &releaseStageError{stage.name, err}
 		}
 	}
@@ -351,23 +378,32 @@ func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs 
 func linkReleaseProofInputs(t *testing.T, link *linkedRelease, cert *releaseCertificate, challenge fr.Element) {
 	t.Helper()
 	point := directG1Assignment(cert.proof.Commitments[0])
-	transcript := compileDirectRelation(t, "linked-release-transcript", &directReleaseTranscript{})
+	transcript := link.compileStage(t, "linked-release-transcript", &directReleaseTranscript{})
 	link.addStage(t, "transcript", transcript, &directReleaseTranscript{
 		X: point.X, Y: point.Y, Curve: point.Curve, Challenge: challenge,
 	}, sharedReleasePort("X", "proof.commitment_X"), sharedReleasePort("Y", "proof.commitment_Y"),
 		sharedReleasePort("Curve", "transcript.curve"), sharedReleasePort("Challenge", "transcript.challenge"))
-	membership := compileDirectRelation(t, "linked-release-g2-membership", &directG2Membership{})
+	membership := link.compileStage(t, "linked-release-g2-membership", &directG2Membership{})
 	link.addStage(t, "g2-membership", membership, &directG2Membership{directG2Point(cert.proof.Bs)},
 		sharedReleasePort("Point", "proof.B"))
 }
 
+func buildLinkedRelease(t *testing.T, cert *releaseCertificate, keepShapes bool) *linkedRelease {
+	t.Helper()
+	scalars := releasePairingScalars(t, cert)
+	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3])}
+	if keepShapes {
+		link.shapes = make(map[*bn254cs.R1CS]frontend.Circuit)
+	}
+	linkReleaseProofInputs(t, link, cert, scalars[2])
+	qualifyDirectGroth16(t, cert, scalars, link)
+	qualifyDirectPedersen(t, cert, link)
+	return link
+}
+
 func TestRetainedReleaseProofLinked(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	scalars := releasePairingScalars(t, &cert)
-	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3])}
-	linkReleaseProofInputs(t, link, &cert, scalars[2])
-	qualifyDirectGroth16(t, &cert, scalars, link)
-	qualifyDirectPedersen(t, &cert, link)
+	link := buildLinkedRelease(t, &cert, false)
 	link.qualifyPackedBooleanSystem(t, cert.instance)
 	reject := func(instance [32]byte, values fr.Vector, expected string) {
 		t.Helper()
@@ -403,4 +439,77 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	}
 	t.Logf("LINKED_RELEASE_VERIFIER stages=%d rows=%d input_wires=%d internal_wires=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected changed_digit=rejected changed_line=rejected changed_miller=rejected changed_fixed_product=rejected changed_residue_inverse=rejected changed_correction=rejected",
 		len(link.stages), link.rows, len(link.values), link.private)
+}
+
+func TestRetainedReleaseProofWideLinked(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
+	link := buildLinkedRelease(t, &cert, true)
+	wider := make(map[*bn254cs.R1CS]constraint.ConstraintSystem, len(link.shapes))
+	rows := 0
+	for _, stage := range link.stages {
+		source, found := wider[stage.source]
+		if !found {
+			shape := link.shapes[stage.source]
+			if shape == nil {
+				t.Fatalf("missing circuit shape for %s", stage.name)
+			}
+			cs, err := compilePath(ecc.BW6_761, "wide-"+stage.name, shape)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wide, ok := cs.(*bw6cs.R1CS)
+			if !ok || len(wide.GetCommitments().CommitmentIndexes()) != 0 {
+				t.Fatalf("%s requires a BW6-761 R1CS without backend commitments", stage.name)
+			}
+			if !slices.Equal(stage.source.Public, wide.Public) || !slices.Equal(stage.source.Secret, wide.Secret) {
+				t.Fatalf("%s changed its original wire bindings", stage.name)
+			}
+			source, wider[stage.source] = wide, wide
+		}
+		rows += source.GetNbConstraints()
+	}
+
+	started := time.Now()
+	if err := link.checkUsing(cert.instance, link.values, wider); err != nil {
+		t.Fatalf("the retained proof did not satisfy the wider field relation: %v", err)
+	}
+	validTime := time.Since(started)
+	reject := func(instance [32]byte, values fr.Vector, expected string) {
+		t.Helper()
+		err := link.checkUsing(instance, values, wider)
+		var stage *releaseStageError
+		var row *bw6cs.UnsatisfiedConstraintError
+		if !errors.As(err, &stage) || stage.stage != expected || !errors.As(err, &row) {
+			t.Fatalf("expected rejection by %s over BW6-761: %v", expected, err)
+		}
+	}
+	changed := cert.instance
+	changed[31] ^= 1
+	reject(changed, link.values, "challenge-window-0")
+	values := slices.Clone(link.values)
+	for _, control := range []struct{ wire, stage string }{
+		{"transcript.challenge", "transcript"},
+		{"pedersen.miller.result_C0_B0_A0_0", "pedersen-miller--1"},
+	} {
+		wire, ok := link.wires[control.wire]
+		if !ok {
+			t.Fatalf("missing control wire %s", control.wire)
+		}
+		one := fr.One()
+		values[wire].Add(&values[wire], &one)
+		reject(cert.instance, values, control.stage)
+		values[wire] = link.values[wire]
+	}
+	point := directG1Assignment(cert.proof.Commitments[0])
+	challenge := link.values[link.wires["transcript.challenge"]].BigInt(new(big.Int))
+	challenge.Add(challenge, fr.Modulus())
+	err := solveDirectRelation(t, wider[link.stages[0].source], &directReleaseTranscript{
+		X: point.X, Y: point.Y, Curve: point.Curve, Challenge: challenge,
+	})
+	var row *bw6cs.UnsatisfiedConstraintError
+	if !errors.As(err, &row) {
+		t.Fatalf("the wider transcript must reject a noncanonical challenge: %v", err)
+	}
+	t.Logf("WIDE_RELEASE_VERIFIER stages=%d templates=%d rows=%d field_bits=%d solve_ms=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected noncanonical_challenge=rejected changed_pedersen_trace=rejected",
+		len(link.stages), len(wider), rows, ecc.BW6_761.ScalarField().BitLen(), validTime.Milliseconds())
 }

@@ -5,7 +5,6 @@ import (
 	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
-	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 )
@@ -67,7 +66,7 @@ func (f field) sub(a, b Limbs) Limbs {
 func assertSumCanonical(api frontend.API, a, b, result Limbs, wrap frontend.Variable) {
 	api.AssertIsBoolean(wrap)
 	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
-	inverse := new(big.Int).ModInverse(radix, fr.Modulus())
+	inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
 	modulus := words(fp.Modulus())
 	var carry frontend.Variable = 0
 	for i := range limbCount {
