@@ -59,7 +59,9 @@ func TestRetainedReleaseProofDirectMiller(t *testing.T) {
 
 func TestRetainedReleaseProofDirectGroth16(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	points, twists := releasePairingInputs(t, &cert, releasePairingScalars(t, &cert))
+	scalars := releasePairingScalars(t, &cert)
+	points, twists := releasePairingInputs(t, &cert, scalars)
+	qualifyDirectReleaseLinear(t, &cert, scalars, points[2])
 	tables := []millerLineTable{
 		qualifyVariableMillerLines(t, twists[0]),
 		bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2]), bn254.PrecomputeLines(twists[3]),
