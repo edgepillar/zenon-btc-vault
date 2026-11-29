@@ -557,6 +557,19 @@ seconds. Both quotient evaluations agreed at `t = 5`. The test process
 also checked the original `2^28` domain and peaked at 11,549,468 KiB RSS.
 [Full selected limb qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46313235429/job/141504178135)
 
+At `615bc49c6e9d0cbd0f54ee98440bdcdf9befb6a3`, the QAP omits unused
+Booleanity points while preserving the row subgroup. The omitted roots
+form cosets with binomial vanishing factors. The implementation removes
+these factors from the weighted witness polynomial and uses the selected
+domain to compute the quotient. The signed Taproot run streamed 13,091,690
+factor coordinates and checked 46,646,123 quotient coefficient slots at
+`t = 5`. The row remainder agreed with the padded construction. The
+ambient FFT still uses `2^26` points. The unpadded interpolation took
+168.941 seconds. A small fixture matched independent interpolation at
+`t = 5` and `t = 7`. The archived P2WPKH run also passed its controls.
+[Signed unpadded QAP](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46314346354/job/141507680765) ·
+[Archived proof controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46314346354/job/141507680518)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -579,6 +592,8 @@ bytes for 241,531,021 witness bits and the constant coordinate. At
 669,559,020,992 bytes before Boolean padding and 722,628,226,016 bytes
 with the padded coordinates of the full FFT domain. These estimates
 cover the coordinate-dependent factors at the paper's leg counts.
+The unpadded 128-point layout at `615bc49c6e9d0cbd0f54ee98440bdcdf9befb6a3`
+projects 281,942,635,840 bytes at those counts.
 Admissibility and security parameters for the linked relation remain open.
 [Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
 
@@ -599,6 +614,19 @@ conditions. The bound fixes a target for the next reduction of the
 release relation.
 [Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
 [Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
+
+The 377-bit subgroup order of BW6-761 clears this necessary inequality
+at `N = 13,091,689`. The Table 4 form count of 4,608 does not divide
+the new `q - 1`, as required in Section 5.1. With `d_R = 64` and `k = 77`,
+the form count is 4,992. The value `5^((q-1)/4992)` has order 4,992
+in the new field. For 104 left and 24 right legs, the 96-byte compressed
+point encodings would put the coordinate-dependent factors at
+624,630,713,280 bytes if the witness count stayed the same. A BW6-761
+instantiation still needs a field-specific release relation and its own
+admissibility and Module-SIS hardness analysis.
+[BW6-761 group order](https://eprint.iacr.org/2020/351.pdf) ·
+[Praxis v1, Section 5.1](https://arxiv.org/pdf/2611.28552v1#page=27) ·
+[BW6-761 point encodings](https://github.com/Consensys-Incorporated/gnark-crypto/blob/v0.22.0/ecc/bw6-761/marshal.go)
 
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
