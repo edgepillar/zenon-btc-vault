@@ -430,3 +430,12 @@ runner now reports the producer and RPC frontiers before shutdown when
 configuration fails.
 [Devnet configuration job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315613831/job/141514430853) ·
 [Core proposal gate](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315613831/job/141514430813)
+
+Attempt 1 of `46318402491` at `cfbd74fc84a1afc5572b607832516f75d4c7bc2e`
+captured the three ordered calls and selected the regtest target. It
+uploaded the 7,647-byte proposal archive with SHA-256
+`cdfbdab526a9f7908a1298f0ee4b60ce80dbaf8afcc99a4137f321f280831be7`.
+The same-run Core job passed its proposal gate and entered proving.
+[Capture job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822) ·
+[Proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15334470256) ·
+[Core job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291940)

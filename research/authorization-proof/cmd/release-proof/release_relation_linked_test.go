@@ -698,7 +698,7 @@ func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, pa
 
 func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instance [32]byte) {
 	t.Helper()
-	const degree, rows = 64, 77
+	const degree, rows, leftLegs = 64, 77, 104
 	seed := sha256.Sum256(append([]byte("zenon-btc-vault/praxis/retained-proof-fixture/v1/"), instance[:]...))
 	matrix, err := praxis.NewFormMatrix(seed, degree, rows)
 	if err != nil {
@@ -712,7 +712,7 @@ func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instan
 	formTime := time.Since(started)
 	started = time.Now()
 	c0 := *new(bw6fr.Element).SetUint64(5)
-	weights, err := praxis.BuildWeights(form, c0)
+	weights, err := praxis.BuildWeights(form, c0, leftLegs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -729,7 +729,8 @@ func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instan
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_WEIGHTS witness_bits=%d ring_degree=%d rows=%d columns=%d forms=%d form_ms=%d weights_ms=%d ties=3 nonzero_key_weight=true sha256=%x",
 		witnessBits, degree, rows, (witnessBits+degree-1)/degree, len(form), formTime.Milliseconds(), weightsTime.Milliseconds(), hash.Sum(nil))
-	points, err := praxis.TieEvaluationPoints(c0, len(form), *new(bw6fr.Element).SetUint64(7))
+	upsilon := *new(bw6fr.Element).SetUint64(7)
+	points, err := praxis.TieEvaluationPoints(c0, len(form), upsilon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -756,13 +757,65 @@ func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instan
 		t.Fatal("the Praxis form columns must cover the full witness")
 	}
 	for i, point := range points {
-		var direct bw6fr.Element
-		for j := len(form) - 1; j >= 0; j-- {
-			direct.Mul(&direct, &point).Add(&direct, &form[j])
-		}
-		if selected[i] != direct {
+		if selected[i] != evaluatePraxisPolynomial(form, point) {
 			t.Fatalf("Praxis form evaluations must match the witness form at argument %d", i)
 		}
 	}
-	t.Logf("WIDE_RELEASE_PRAXIS_COLUMNS coordinates=%d points=3 evaluated_ms=%d direct_evaluation=matched", coordinates, elapsed.Milliseconds())
+	var omega bw6fr.Element
+	omega.Div(&points[2], &points[1])
+	checkPraxisMaskCancellation(t, weights, selected, c0, upsilon, omega, leftLegs)
+	t.Logf("WIDE_RELEASE_PRAXIS_COLUMNS coordinates=%d points=3 evaluated_ms=%d direct_evaluation=matched mask_cells=%d mask_cancellation=matched",
+		coordinates, elapsed.Milliseconds(), 3*len(form)/2)
+}
+
+func evaluatePraxisPolynomial(coefficients bw6fr.Vector, point bw6fr.Element) (value bw6fr.Element) {
+	for i := len(coefficients) - 1; i >= 0; i-- {
+		value.Mul(&value, &point).Add(&value, &coefficients[i])
+	}
+	return value
+}
+
+func checkPraxisMaskCancellation(t *testing.T, weights praxis.Weights, forms [3]bw6fr.Element, c0, upsilon, omega bw6fr.Element, leftLegs int) {
+	t.Helper()
+	one := bw6fr.One()
+	epsilon := *new(bw6fr.Element).SetUint64(13)
+	var inverseEpsilon, minusOmegaUpsilon bw6fr.Element
+	inverseEpsilon.Inverse(&epsilon)
+	minusOmegaUpsilon.Mul(&omega, &upsilon).Neg(&minusOmegaUpsilon)
+	eta := [3]bw6fr.Element{*new(bw6fr.Element).SetUint64(11), *new(bw6fr.Element).SetUint64(17), *new(bw6fr.Element).SetUint64(19)}
+	var positiveU, negativeU, maskV, term bw6fr.Element
+	positiveU.Mul(&eta[0], &forms[1]).Add(&positiveU, term.Mul(&eta[1], &forms[2]))
+	negativeU.Mul(&eta[1], &forms[0]).Add(&negativeU, term.Mul(&eta[2], &forms[1]))
+	maskV.Mul(&eta[2], &forms[2]).Sub(&maskV, term.Mul(&eta[0], &forms[0]))
+	var actual bw6fr.Element
+	for k := range weights.U {
+		left := 2 * ((k / 2) % leftLegs)
+		right := big.NewInt(int64(k - left))
+		var leftScalar, rightPower, rotatedPower, correction, mask bw6fr.Element
+		leftScalar.Exp(omega, big.NewInt(int64(left))).Mul(&leftScalar, &epsilon).Add(&leftScalar, &one)
+		leftScalar.Mul(&leftScalar, term.Exp(upsilon, big.NewInt(int64(left))))
+		rightPower.Exp(upsilon, right)
+		rotatedPower.Exp(minusOmegaUpsilon, right).Mul(&rotatedPower, &inverseEpsilon)
+		correction.Mul(&rotatedPower, &negativeU)
+		mask.Mul(&rightPower, &positiveU).Sub(&mask, &correction).Mul(&mask, &weights.U[k])
+		correction.Mul(&rightPower, &maskV).Mul(&correction, &weights.V[k])
+		mask.Add(&mask, &correction).Mul(&mask, &leftScalar)
+		actual.Add(&actual, &mask)
+	}
+	var extension, expected bw6fr.Element
+	extension.Exp(upsilon, big.NewInt(int64(len(weights.U)))).Sub(&extension, &c0)
+	for i, tie := range weights.Ties {
+		value := evaluatePraxisPolynomial(tie, upsilon)
+		value.Mul(&value, &extension)
+		plus := evaluatePraxisPolynomial(weights.CrossPlus[i], upsilon)
+		value.Add(&value, plus.Mul(&plus, &epsilon))
+		if i > 0 {
+			minus := evaluatePraxisPolynomial(weights.CrossMinus[i-1], upsilon)
+			value.Add(&value, minus.Mul(&minus, &inverseEpsilon))
+		}
+		expected.Add(&expected, value.Mul(&value, &eta[i]))
+	}
+	if actual != expected {
+		t.Fatal("the Praxis grid masks must cancel across all ties and cross terms")
+	}
 }

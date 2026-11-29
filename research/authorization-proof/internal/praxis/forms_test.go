@@ -99,7 +99,7 @@ func TestSeededFormMatchesNegacyclicProducts(t *testing.T) {
 		t.Fatal("the seeded forms must reject nonzero witness padding")
 	}
 	c0 := *new(fr.Element).SetUint64(5)
-	weights, err := BuildWeights(form, c0)
+	weights, err := BuildWeights(form, c0, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestSeededFormMatchesNegacyclicProducts(t *testing.T) {
 			t.Fatalf("tie %d has an unexpected quotient length", i+1)
 		}
 	}
-	if _, err := BuildWeights(form, fr.One()); err == nil {
+	if _, err := BuildWeights(form, fr.One(), 2); err == nil {
 		t.Fatal("the weights must reject a reducible extension binomial")
 	}
 }

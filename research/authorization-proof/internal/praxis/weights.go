@@ -14,12 +14,19 @@ import (
 type Weights struct {
 	U, V fr.Vector
 	Ties [3]fr.Vector
+	// CrossPlus holds the epsilon terms for ties 1, 2 and 3.
+	// CrossMinus holds the inverse-epsilon terms for ties 2 and 3.
+	CrossPlus  [3]fr.Vector
+	CrossMinus [2]fr.Vector
 }
 
 // BuildWeights constructs the weights of Praxis Section 5.1. The exact
 // tie quotients are needed for the cancellation pairings in Dec.
-func BuildWeights(form fr.Vector, c0 fr.Element) (Weights, error) {
+func BuildWeights(form fr.Vector, c0 fr.Element, leftLegs int) (Weights, error) {
 	n := len(form)
+	if leftLegs <= 0 || n/2%leftLegs != 0 {
+		return Weights{}, errors.New("the Praxis grid must partition the weight exponents")
+	}
 	omega, err := extensionRoot(c0, n)
 	if err != nil {
 		return Weights{}, err
@@ -59,7 +66,44 @@ func BuildWeights(form fr.Vector, c0 fr.Element) (Weights, error) {
 		}
 		result.Ties[i] = positive[n:]
 	}
+	result.buildCrossTerms(omega, leftLegs, zMinus, zCirc, zPlus)
 	return result, nil
+}
+
+// buildCrossTerms follows equation (6) for the optimized factor grid.
+func (w *Weights) buildCrossTerms(omega fr.Element, leftLegs int, zMinus, zCirc, zPlus fr.Vector) {
+	leftPowers := make(fr.Vector, leftLegs)
+	leftPowers[0].SetOne()
+	var omegaSquared, minusOmega fr.Element
+	omegaSquared.Square(&omega)
+	minusOmega.Neg(&omega)
+	for i := 1; i < leftLegs; i++ {
+		leftPowers[i].Mul(&leftPowers[i-1], &omegaSquared)
+	}
+	n := len(w.U)
+	uLeft, vLeft, uRight := make(fr.Vector, n), make(fr.Vector, n), make(fr.Vector, n)
+	for k := range n {
+		i := (k / 2) % leftLegs
+		var rightPower fr.Element
+		rightPower.Exp(minusOmega, big.NewInt(int64(k-2*i)))
+		uLeft[k].Mul(&w.U[k], &leftPowers[i])
+		vLeft[k].Mul(&w.V[k], &leftPowers[i])
+		uRight[k].Mul(&w.U[k], &rightPower)
+	}
+	w.CrossPlus[0] = multiply(uLeft, zCirc)
+	vMinus := multiply(vLeft, zMinus)
+	for i := range vMinus {
+		w.CrossPlus[0][i].Sub(&w.CrossPlus[0][i], &vMinus[i])
+	}
+	w.CrossPlus[1] = multiply(uLeft, zPlus)
+	w.CrossPlus[2] = multiply(vLeft, zPlus)
+	w.CrossMinus[0] = multiply(uRight, zMinus)
+	w.CrossMinus[1] = multiply(uRight, zCirc)
+	for _, polynomial := range w.CrossMinus {
+		for i := range polynomial {
+			polynomial[i].Neg(&polynomial[i])
+		}
+	}
 }
 
 // extensionRoot checks that the Frobenius orbit of a root of T^n-c0

@@ -687,6 +687,30 @@ order. The workflow retains the digest and measurements in the job log.
 [Signed Taproot wide QAP](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46319793543/job/141525005134) ·
 [Archive wide QAP](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46319793543/job/141525004883)
 
+The wide factor stream uses the selected public instance and verifying key to
+evaluate 21,711,509 coordinate pairs. Its two passes retain one block's
+private factors at a time. At `73471ee2a3857dc2060b32137531ebd1f707c846`,
+summing the selected coordinates reproduced both witness factors at
+field element 5. The archive P2WPKH run took 119.977 seconds and the
+signed Taproot run took 167.374 seconds, including coefficient hashing.
+The changed instance changed the constant coordinate and the tests
+rejected an evaluation at 1.
+[Signed Taproot factor stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46321320578/job/141529862919) ·
+[Archive factor stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46321320578/job/141529863147)
+
+The seeded matrix at `51e5460ab42ba6c2ba718ed9fb94f6c0badbb47f` works
+over a ring of degree 64 with 77 rows and 339,243 witness columns plus
+the constant column. Rejection sampling supplies its evaluations in
+the ring's invertible FFT basis. The two retained profiles computed
+all 4,992 coefficients of `z(w)`. They obtained a nonzero key weight
+and exact divisibility for all three ties over the extension defined
+by `T^4992 - 5`. The hosted fixture seed derives from the selected
+instance. The signed Taproot form calculation took 91.482 seconds
+and the archive P2WPKH calculation took 107.091 seconds.
+[Signed Taproot weights](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46321970992/job/141531918874) ·
+[Archive weights](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46321970992/job/141531919251) ·
+[Praxis v1, Section 5.1](https://arxiv.org/pdf/2611.28552v1#page=27)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
