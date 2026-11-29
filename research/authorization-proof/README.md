@@ -329,6 +329,16 @@ single-runner setup.
 [Registered proof workflow](../../.github/workflows/zeno-checks.yml) ·
 [Devnet workflow](../../.github/workflows/zeno-release-e2e.yml)
 
+The archived registered replay at `a34251562bad73b768be5f5b95e31f1b75264313`
+prepared all keys and verified its 64 segment proofs. It reached the
+48-minute proving deadline while reopening the compressed BW6-761 proving
+key. Subsequent runs save the locally generated proving keys uncompressed,
+buffer their I/O and retain the size, digest and checked point decoding.
+The registered proving deadline is now 90 minutes. The verifying key is
+still selected before accessing the source witness. Performance at the
+real circuit sizes remains to be measured with the new format.
+[Archived registered replay job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46288482097/job/141426444855)
+
 Run `46290258346` at `cf1e47e94df34e6fe4b8133074523ab1408d116d`
 completed the registered key setup and uploaded its registration before
 entering the wait for the same-run Proof A. The archived registration,

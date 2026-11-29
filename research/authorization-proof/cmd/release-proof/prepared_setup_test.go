@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"path/filepath"
 	"testing"
 
@@ -54,6 +55,10 @@ func TestPreparedSetupKeys(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			compressedSize, err := pk.WriteTo(io.Discard)
+			if err != nil || compressedSize >= manifest.Stages[label].ProvingKey.Bytes {
+				t.Fatalf("expected uncompressed proving coordinates: compressed bytes %d, error %v", compressedSize, err)
+			}
 			assignment := &setupTestCircuit{Input: 7, Result: 49}
 			if _, err := proveAndVerify(curve, ecc.UNKNOWN, label, cs, pk, vk, assignment); err != nil {
 				t.Fatal(err)
@@ -63,6 +68,12 @@ func TestPreparedSetupKeys(t *testing.T) {
 			if err := readSetupKey(filepath.Join(directory, label+".vk"), badPin, setupVerifyingLimit,
 				groth16.NewVerifyingKey(curve)); err == nil {
 				t.Fatal("the loader accepted a changed key pin")
+			}
+			badPin = manifest.Stages[label].ProvingKey
+			badPin.Bytes--
+			if err := readSetupKey(filepath.Join(directory, label+".pk"), badPin, setupProvingLimit,
+				groth16.NewProvingKey(curve)); err == nil {
+				t.Fatal("the loader accepted a different proving-key length")
 			}
 		})
 	}

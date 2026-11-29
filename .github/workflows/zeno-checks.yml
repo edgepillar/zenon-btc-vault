@@ -195,7 +195,7 @@ jobs:
   accepted-release:
     if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 170 || 145 }}
+    timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 220 || 145 }}
     permissions:
       actions: read
       contents: read
@@ -326,7 +326,7 @@ jobs:
           format='ACCEPTED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           if [[ "$REGISTERED_MODE" == true ]]; then
             key_sha="$REGISTERED_KEY_SHA"
-            timeout --kill-after=10s 48m /usr/bin/time -f "$format" \
+            timeout --kill-after=10s 90m /usr/bin/time -f "$format" \
               "$work/release-proof" prove-registered "$work/setup" "$REGISTERED_SETUP_SHA" \
               "$work/accepted-release-input.json" "$ACCEPTED_INPUT_SHA" "$REGISTERED_INSTANCE" "$bundle"
           else
@@ -420,7 +420,7 @@ jobs:
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
-            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked)$' ./cmd/release-proof
+            -run '^(TestPreparedSetupKeys|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked))$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation
         shell: bash

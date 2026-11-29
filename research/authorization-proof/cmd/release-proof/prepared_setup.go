@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,8 +21,9 @@ import (
 const (
 	preparedSetupSchema = "zenon-btc-vault/registered-proof-setup-v1"
 	preparedSetupFile   = "setup.json"
-	setupProvingLimit   = 4 << 30
+	setupProvingLimit   = 5 << 30
 	setupVerifyingLimit = 64 << 10
+	setupBufferSize     = 1 << 20
 )
 
 var setupCurves = map[string]ecc.ID{
@@ -61,14 +63,18 @@ func (w *cappedSetupWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func writeSetupKey(path string, key io.WriterTo, limit int64) (setupFilePin, error) {
+func writeSetupKey(path string, write func(io.Writer) (int64, error), limit int64) (setupFilePin, error) {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return setupFilePin{}, errors.New("could not create a prepared proof key")
 	}
 	h := sha256.New()
-	w := cappedSetupWriter{target: io.MultiWriter(f, h), left: limit}
-	n, writeErr := key.WriteTo(&w)
+	buffer := bufio.NewWriterSize(f, setupBufferSize)
+	w := cappedSetupWriter{target: io.MultiWriter(buffer, h), left: limit}
+	n, writeErr := write(&w)
+	if writeErr == nil {
+		writeErr = buffer.Flush()
+	}
 	if writeErr == nil {
 		writeErr = f.Chmod(0o400)
 	}
@@ -108,7 +114,8 @@ func readSetupKey(path string, pin setupFilePin, limit int64, key io.ReaderFrom)
 		return errors.New("could not rewind the prepared proof key")
 	}
 	h := sha256.New()
-	n, err := key.ReadFrom(io.TeeReader(io.LimitReader(f, pin.Bytes), h))
+	stream := io.TeeReader(io.LimitReader(f, pin.Bytes), h)
+	n, err := key.ReadFrom(bufio.NewReaderSize(stream, setupBufferSize))
 	if err != nil || n != pin.Bytes || hex.EncodeToString(h.Sum(nil)) != pin.SHA256 {
 		return errors.New("invalid prepared proof key encoding")
 	}
@@ -140,11 +147,13 @@ func (m setupManifest) prepareStage(directory, label string, shape frontend.Circ
 		return nil, nil, err
 	}
 	done = timer(label + "-save-prepared-key")
-	proving, err := writeSetupKey(filepath.Join(directory, label+".pk"), pk, setupProvingLimit)
+	// Checked decoding of raw coordinates avoids decompressing every point
+	// when reopening the locally generated proving keys.
+	proving, err := writeSetupKey(filepath.Join(directory, label+".pk"), pk.WriteRawTo, setupProvingLimit)
 	if err != nil {
 		return nil, nil, err
 	}
-	verifying, err := writeSetupKey(filepath.Join(directory, label+".vk"), vk, setupVerifyingLimit)
+	verifying, err := writeSetupKey(filepath.Join(directory, label+".vk"), vk.WriteTo, setupVerifyingLimit)
 	done()
 	if err != nil {
 		return nil, nil, err

@@ -251,9 +251,7 @@ additions to the fixed key, the instance and the commitment challenge.
 The resulting public-input point matches the one consumed in the
 four-pair Groth16 equation. The pairing product and residue then pass
 linked field-transition checks. The hosted tests refused a changed line,
-instance scalar and accumulator. These traces use separate step circuits.
-The verifier's single Boolean relation with shared witness variables is
-still open.
+instance scalar and accumulator.
 [Variable G2 line qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46296903861/job/141452842746) ·
 [Direct Groth16 trace](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46297497658/job/141454678847)
 
@@ -321,6 +319,41 @@ in 34.32 seconds at 2.22 GiB peak RSS for the G2 process. The compact
 layouts also passed for G1 on 32,768 points and target-field multiplication
 on 1,048,576 points.
 [Packed-word qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46298156795/job/141456760463)
+
+### Shared witness and complete verifier dimensions
+
+The linked verifier assigns one BN254 field wire to each value consumed
+by multiple circuits. The proof commitment is shared by the transcript,
+the G1 input combination and the Pedersen check. The proof's G2 point is
+shared by the subgroup check and line generation. Each variable line,
+Miller accumulator and residue accumulator feeds its corresponding
+consumer. The key, loop schedule and initial accumulators supply fixed
+constants. The selected public instance supplies the two digest limbs.
+
+The hosted run at `ef3bef089258746bf77df75547639c0a5558e3b7` solved 976
+stages for the retained Momentum 159 Proof B using those bindings. The
+237,839,480 rank-one constraints use 25,916 input field wires across
+the stages and 234,868,305 internal field wires. The test refused changed
+instance, challenge, variable Miller line and terminal accumulator values.
+[Linked verifier qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46299884780/job/141462127022)
+
+The compact dimension pass retains the shared input coordinates and
+substitutes selected internal packed words. It gives 4,480,583 rows and
+619,210,079 Boolean witness coordinates for the same statement. The row
+cosets occupy 16,777,216 points, so the polynomial layout needs at least
+635,987,297 points and rounds up to 2^30.
+[Baseline Boolean dimensions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46299884780/job/141462127022)
+
+The fixed loop schedule omits identity lines and multiplications at zero
+exponent bits. At `8fa1d06434da5ae4a205c5f5fbf6036bffe94796` the same linked
+proof passed with 184,548,156 rank-one constraints. The compact layout
+uses 3,484,613 rows and 481,714,091 Boolean coordinates. Its 490,102,701
+required points round up to 2^29. The BN254 scalar field supports radix-two
+domains up to 2^28. The full rank-one QAP requires a smaller encoding or
+another interpolation layout. A full ciphertext and decryption
+measurement remain open.
+[Fixed schedule qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46300378510/job/141463675322) ·
+[Praxis evaluation points](https://arxiv.org/pdf/2611.28552v1#page=26)
 
 ### Published parameter profiles
 
