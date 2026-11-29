@@ -152,8 +152,13 @@ and the devnet's configured withdrawal delay.
 ### Running the manual release workflow
 
 Start **Zeno release end to end** from Actions for the revision under test.
-The workflow accepts manual dispatch and uses evidence from the first attempt
-of that run. It keeps the stopped devnet state and the original Bitcoin regtest
+Choose `capture` to fund the Taproot vault, verify the pending authorization
+against the registered Bitcoin target, and check the resumed devnet. The
+proposal artifact includes the exact target and a SHA-256 manifest. The
+batch remains pending when this mode finishes.
+
+The default `full` mode uses evidence from the first attempt of the run. It
+keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact
 polling limit is 290 minutes, subject to the release job's total 350-minute
 limit. A fresh dispatch starts a new capture, registration and proof journal.

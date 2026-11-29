@@ -2,6 +2,12 @@ name: Zeno release end to end
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Select pending proposal capture or the full release
+        type: choice
+        options: [full, capture]
+        default: full
 
 permissions:
   actions: read
@@ -22,6 +28,7 @@ env:
 
 jobs:
   tools:
+    if: inputs.mode == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 62
     env:
@@ -83,6 +90,7 @@ jobs:
   release:
     name: Isolated devnet and regtest
     needs: tools
+    if: ${{ !cancelled() && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -121,7 +129,7 @@ jobs:
           python3 -B -m vault_evidence.regtest_release check-pending "$VALIDITY_WORK" "$VALIDITY_WORK/bitcoind"
           (
             cd "$VALIDITY_WORK"
-            sha256sum pending.json proposal.json statement.json authorization.json > capture.sha256
+            sha256sum target.hex pending.json proposal.json statement.json authorization.json > capture.sha256
             cat capture.sha256
           )
 
@@ -129,6 +137,7 @@ jobs:
         with:
           name: zeno-validity-release-proposal
           path: |
+            ${{ env.VALIDITY_WORK }}/target.hex
             ${{ env.VALIDITY_WORK }}/pending.json
             ${{ env.VALIDITY_WORK }}/proposal.json
             ${{ env.VALIDITY_WORK }}/statement.json
@@ -144,6 +153,7 @@ jobs:
           timeout --kill-after=30s 17m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
 
       - name: Wait for the same-run Groth16 artifact
+        if: inputs.mode == 'full'
         id: wrapped
         timeout-minutes: 292
         shell: bash
@@ -151,6 +161,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
       - name: Download the selected Groth16 evidence
+        if: inputs.mode == 'full'
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           digest-mismatch: error
@@ -161,6 +172,7 @@ jobs:
           run-id: ${{ github.run_id }}
 
       - name: Apply the native checkpoint gate before the registered regtest release
+        if: inputs.mode == 'full'
         timeout-minutes: 46
         shell: bash
         run: |
@@ -175,6 +187,7 @@ jobs:
           timeout --kill-after=30s 44m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'full'
         with:
           name: zeno-validity-release-acceptance
           path: ${{ env.VALIDITY_WORK }}/acceptance.json
@@ -182,11 +195,13 @@ jobs:
           retention-days: 90
 
       - name: Replay the signed checkpoint after stopping the devnet
+        if: inputs.mode == 'full'
         timeout-minutes: 3
         shell: bash
         run: python3 -B -m vault_evidence.native_checkpoint "$VALIDITY_WORK" --replay "$VALIDITY_WORK/verify-signatures"
 
       - name: Bind the published release receipt to the native checkpoint
+        if: inputs.mode == 'full'
         timeout-minutes: 3
         shell: bash
         run: |
@@ -216,6 +231,7 @@ jobs:
           )
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'full'
         with:
           name: zeno-validity-release-result
           path: |
