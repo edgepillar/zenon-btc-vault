@@ -186,11 +186,38 @@ jobs:
             research/zeno-native-checkpoint/verify-signatures.go
           timeout --kill-after=30s 44m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
 
+      - name: Find the retained Settlement and checkpoint records
+        if: ${{ !cancelled() && inputs.mode == 'full' }}
+        id: retained
+        shell: bash
+        run: |
+          work="$VALIDITY_WORK"
+          if [[ -s "$work/acceptance.json" ]] &&
+             test "$(stat -c%s "$work/acceptance.json")" -le 32768 &&
+             jq -e '.schema == 1 and (.eligible.batch.proof | type == "string")' "$work/acceptance.json" >/dev/null; then
+            printf 'acceptance=true\n' >> "$GITHUB_OUTPUT"
+            printf 'VALIDITY_ACCEPTANCE_SHA256 %s\n' "$(sha256sum < "$work/acceptance.json" | cut -d ' ' -f 1)"
+          fi
+          if [[ -s "$work/native-checkpoint.json" ]] &&
+             test "$(stat -c%s "$work/native-checkpoint.json")" -le 262144 &&
+             jq -e '.schema == 2 and (.headers | length == 31)' "$work/native-checkpoint.json" >/dev/null; then
+            printf 'checkpoint=true\n' >> "$GITHUB_OUTPUT"
+            printf 'VALIDITY_CHECKPOINT_SHA256 %s\n' "$(sha256sum < "$work/native-checkpoint.json" | cut -d ' ' -f 1)"
+          fi
+
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'full'
+        if: ${{ !cancelled() && steps.retained.outputs.acceptance == 'true' }}
         with:
           name: zeno-validity-release-acceptance
           path: ${{ env.VALIDITY_WORK }}/acceptance.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ !cancelled() && steps.retained.outputs.checkpoint == 'true' }}
+        with:
+          name: zeno-validity-release-checkpoint
+          path: ${{ env.VALIDITY_WORK }}/native-checkpoint.json
           if-no-files-found: error
           retention-days: 90
 
