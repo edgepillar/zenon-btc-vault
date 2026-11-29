@@ -176,6 +176,25 @@ consolidation run [46188054797](https://github.com/edgepillar/zenon-btc-vault/ac
 Use the manual experiment for a fresh end-to-end result. Bitcoin regtest and
 Zeno evidence and Settlement checks cover the consolidation merge checks.
 
+### Verified Taproot capture
+
+The [capture run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118)
+tested revision `dbc1b47352f09b8760e64b36e8c22862431411c9` on Ubuntu 24.04,
+attempt 1. It matched the registered Taproot Bitcoin target to the three-call
+proposal and checked the contract authorization proofs against the proposal's
+state roots. Bitcoin advanced from regtest height 105 to 106. The resumed
+devnet advanced from Momentum 110 to 131, with batch 4 absent from Settlement
+at both checkpoints.
+
+| Capture record | Value |
+| --- | --- |
+| SHA-256 of `target.hex` | `81946e232cd2f127fa21791ea52f7aeba62d2b998fa461d986dcec1e905021fc` |
+| [Proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118/artifacts/15296467493) | 7,653 bytes |
+| GitHub's archive SHA-256 | `97e9296fd7a5936492baf6a2aebc01c78b51eed2039ad90173107859a5b80b29` |
+
+The run covers proposal capture and resumed-node verification. Batch proving,
+Settlement submission and Bitcoin payout belong to the full release workflow.
+
 ### Verified run
 
 The [successful workflow](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518)
