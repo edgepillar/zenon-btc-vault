@@ -11,8 +11,10 @@ import (
 )
 
 // The polynomial prototype materializes several field vectors. Cap the base
-// FFT at 2^20 points, independently of the BN254 subgroup limit.
-const maxQAPDomain = 1 << 20
+// FFT at 2^21 points, independently of the BN254 subgroup limit. This
+// admits the retained target-field multiplication without allocating a
+// full-size G2 or verifier polynomial.
+const maxQAPDomain = 1 << 21
 
 // RankOneQAP holds witness polynomials from Praxis Definition 4.6. The
 // constraint cosets form the subgroup of order len(Remainder). The full

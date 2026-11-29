@@ -19,7 +19,14 @@ func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Ve
 	if err != nil {
 		t.Fatal(err)
 	}
-	qap, err := narrowed.BuildRankOneQAP(packed)
+	qap := qualifyRankOneQAP(t, narrowed, packed)
+	t.Logf("DIRECT_G1_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d changed_coordinate=rejected",
+		narrowed.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+}
+
+func qualifyRankOneQAP(t *testing.T, rows *bqs.RowMeasurement, packed []byte) *bqs.RankOneQAP {
+	t.Helper()
+	qap, err := rows.BuildRankOneQAP(packed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,11 +34,12 @@ func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Ve
 		checkQAPIdentities(t, qap, evaluation)
 	}
 	packed[0] ^= 1
-	if _, err := narrowed.BuildRankOneQAP(packed); err == nil {
-		t.Fatal("QAP accepted a changed coordinate bit")
+	_, err = rows.BuildRankOneQAP(packed)
+	packed[0] ^= 1
+	if err == nil {
+		t.Fatal("QAP accepted a changed witness bit")
 	}
-	t.Logf("DIRECT_G1_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d changed_coordinate=rejected",
-		narrowed.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+	return qap
 }
 
 func checkQAPIdentities(t *testing.T, q *bqs.RankOneQAP, evaluation uint64) {

@@ -90,6 +90,11 @@ func TestRetainedReleaseProofDirectFp12(t *testing.T) {
 	if err := narrowed.CheckRows(packed); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("rank-one QAP", func(t *testing.T) {
+		qap := qualifyRankOneQAP(t, narrowed, packed)
+		t.Logf("DIRECT_FP12_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d changed_witness=rejected",
+			narrowed.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+	})
 	var one fp.Element
 	one.SetOne()
 	product.C1.B2.A1.Add(&product.C1.B2.A1, &one)
