@@ -45,7 +45,7 @@ The execution replay fixture adds a second check before release. It rebuilds the
 
 The Groth16 experiment proves the selected authorization call and its two state writes against a public statement derived from the recorded replay. [Authorization proof experiment](research/authorization-proof/README.md)
 
-The Sprint B release prototype verifies an eligible Settlement entry and three contract paths under a 2-of-3 test checkpoint policy. Its BN254 public instance binds the Bitcoin target and signed transaction digest. The hosted runs cover an archived release and a new Taproot regtest registration under a synthetic source checkpoint. [Settlement measurements and release proof](research/authorization-proof/README.md#sprint-b-release-proof) · [Architecture decisions](docs/architecture-decisions.md)
+The Sprint B release prototype verifies an eligible Settlement entry and three contract paths under a 2-of-3 test checkpoint policy. Its BN254 public instance binds the Bitcoin target and signed transaction digest. A hosted run confirmed the exact Taproot regtest payout after verifying a proof under the synthetic source checkpoint policy. [Settlement measurements and release proof](research/authorization-proof/README.md#sprint-b-release-proof) · [Architecture decisions](docs/architecture-decisions.md)
 
 ## Trust and scope
 

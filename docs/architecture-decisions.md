@@ -125,6 +125,15 @@ Evaluate both against the exact Proof B public instance, proof format and
 verifying key. Keep the registration and release decision independent of
 the mechanism used to deliver or verify the proof.
 
+The retained Proof B uses gnark's default RFC 9380 commitment hash and
+one Pedersen verification check. The pinned Solidity exporter documents
+raw SHA-256 for its one-commitment verifier, so that route needs a
+separately qualified proof profile. A Praxis encoding for the retained
+proofs must include the existing commitment transcript and check. The
+public Lean formalization assumes a relation in its required shape.
+[Pinned gnark verifier and exporter](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/backend/groth16/bn254/verify.go) ·
+[Praxis formalization](https://github.com/psivesely/praxis-lean/tree/60d3defeebd77caa0e57babe97991e672b948bb6#assumptions)
+
 | | Praxis v1 | BABE |
 | --- | --- | --- |
 | Cost reported by authors | 7.88 GiB ciphertext at the paper's 100-bit parameters. The paper counts about 20 billion base-field multiplications to encrypt and 8.6 billion for average decryption. | The January 2026 paper reports 22.16 MiB for one honest-setup artifact. The interactive cut-and-choose profile adds multiple instances and has a separate setup cost. |

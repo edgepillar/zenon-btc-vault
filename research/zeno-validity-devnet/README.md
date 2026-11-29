@@ -176,6 +176,30 @@ consolidation run [46188054797](https://github.com/edgepillar/zenon-btc-vault/ac
 Use the manual experiment for a fresh end-to-end result. Bitcoin regtest and
 Zeno evidence and Settlement checks cover the consolidation merge checks.
 
+### Archived Groth16 recovery
+
+The `wrapper-replay` mode selected the proposal, verified outer proof and
+wrapper from consolidation run `46188054797`, attempt 1. It pinned the
+three GitHub archive digests, the executable and outer proof digests, and
+the journal from the original proposal manifest. The recovered run used
+the dedicated worker's memory, the existing swap reservation and on-demand
+FFT mode. It completed the Groth16 proving and verification process in
+886.47 seconds at 15,424,160 KiB peak RSS. A separate checker verified the
+256-byte proof with the pinned Ziren key and selected journal.
+[Recovered wrapper job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270629715/job/141370512381)
+
+| Recovery record | Value |
+| --- | --- |
+| Original journal | `53364cf46237a322447d2ef0bb1acc21c1ee4f2ace19ab6ff9df1e4642ffc4c2` |
+| Recovered fixture SHA-256 | `067efe910a112e5b6eca8b43edcc45a6131990042606a0d7f22bd8c187274ebd` |
+| Proof archive SHA-256 | `f5854caebaa799cb13672531beaee8a6dceb40592c7166b3c095984bc9c94675` |
+
+This mode recovers the earlier proposal's proof. The `full` workflow starts
+with a fresh Taproot registration and retains the Settlement acceptance and
+signed checkpoint as soon as their records are available. The release result
+also requires the native signature and state replay and the Bitcoin receipt.
+[Recovered proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270629715/artifacts/15314621172)
+
 ### Verified Taproot capture
 
 The [capture run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118)

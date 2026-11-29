@@ -135,7 +135,8 @@ The `release-proof` command has these entry points.
 
 ```text
 release-proof benchmark direct|segments <acceptance.json>
-release-proof prove <archived-fixture-dir> <bundle> [<taproot-registration-dir>]
+release-proof prove <archived-fixture-dir> <bundle> [<taproot-registration-dir> [<key-output>]]
+release-proof select-taproot <archived-fixture-dir> <target-hex> <signed-sha256>
 release-proof verify <bundle> <bundle-sha256> <verifying-key-sha256> <instance>
 ```
 
@@ -190,3 +191,41 @@ following selections identify each retained bundle.
 [Taproot proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/job/141342565630) ·
 [Taproot proof bundle](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261677403/artifacts/15313650852) ·
 [Regression checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46261767079)
+
+### Taproot payout gated by the release proof
+
+The `release-regtest` mode fixes the instance from the funded Bitcoin
+registration before starting the proof run. It mines one Bitcoin block
+and checks that a missing certificate refuses the release. The final
+setup writes the verifying key separately before producing the outer
+proof. The release verifier uses the key digest from that file, the
+registered instance and the selected bundle digest.
+
+The verifier checks changed target, signed byte digest and key controls
+before verifying the positive proof. It then opens the same regtest
+chain, checks block membership, the unspent vault and CSV cutoff, and
+confirms the exact registered transaction with a relayer's P2A child.
+The receipt binds the input registration, proof and Bitcoin confirmation.
+The signed transaction stays in the runner's private registration. The
+source checkpoint uses the synthetic Sprint B policy.
+[Regtest release verifier](../../vault_evidence/release_proof_regtest.py)
+
+The hosted run at `e21a05b673a08f127dafaebc48bbc3b28e072ad9` confirmed the
+registered 1,000,000-satoshi payout with one confirmation at regtest height
+107. Registration selected the instance at height 106. The payout gate
+refused a missing proof, a different target, a different signed transaction
+digest and a different verifying key. Bitcoin Core confirmed the same signed
+bytes that the registration selected. The BN254 proof process took 3,607.13
+seconds and peaked at 13,095,704 KiB RSS, including circuit compilation,
+setup and verification controls.
+[Proof and Bitcoin confirmation job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/job/141368838712)
+
+| Retained selection | SHA-256 |
+| --- | --- |
+| Signed transaction bytes | `c7ab0edd564499164dbdbfe79bb6ccd989307b178ac238deacace267d9ef1127` |
+| BN254 verifying key | `8ee85310cf749df05f2f111af673478bd83b55a091cc04be6e01a6ba93d8b4f0` |
+| Proof bundle | `c624767faba8e19e09293c9dddb74834011f2a683e6a04a704986ef82585bed6` |
+| Release receipt | `8a94a345d199a147648fdd4d4b21e3c169dee541e342e77d978a4a264f18d30b` |
+
+[Proof bundle](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15316035599) ·
+[Regtest release receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15314959753)
