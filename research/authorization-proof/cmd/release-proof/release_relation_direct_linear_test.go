@@ -29,11 +29,11 @@ func (c *directScalarDigits) Define(api frontend.API) error {
 type directG1WindowStep struct {
 	Before, After directfp.G1Point
 	Digits        [directfp.G1WindowBits]frontend.Variable
-	table         [1 << directfp.G1WindowBits]directfp.G1Point
+	Table         [1 << directfp.G1WindowBits]directfp.G1Point `gnark:"-"`
 }
 
 func (c *directG1WindowStep) Define(api frontend.API) error {
-	return directfp.AssertG1WindowAdd(api, c.Before, c.After, c.table, c.Digits)
+	return directfp.AssertG1WindowAdd(api, c.Before, c.After, c.Table, c.Digits)
 }
 
 type directG1Sum struct{ A, B, Result directfp.G1Point }
@@ -89,12 +89,12 @@ func qualifyDirectReleaseLinear(t *testing.T, cert *releaseCertificate, challeng
 			if j != 0 {
 				multiples[j].Add(&multiples[j-1], &base)
 			}
-			assignment.table[j] = directG1Point(multiples[j])
+			assignment.Table[j] = directG1Point(multiples[j])
 		}
 		stage := fmt.Sprintf("challenge-window-%d", offset/size)
 		// The fixed key table is part of the circuit coefficients. The
 		// witness supplies the digits and the linked accumulator points.
-		window = compileDirectRelation(t, stage, &directG1WindowStep{table: assignment.table})
+		window = compileDirectRelation(t, stage, &directG1WindowStep{Table: assignment.Table})
 		windowRows += window.GetNbConstraints()
 		ports := []releasePort{sharedReleasePort("Before", beforeWire), sharedReleasePort("After", stage)}
 		multiple := 0
