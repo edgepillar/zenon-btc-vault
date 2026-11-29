@@ -420,7 +420,19 @@ jobs:
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
           timeout --kill-after=5s 10m go test -mod=readonly -count=1 -v \
-            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectG2)$' ./cmd/release-proof
+            -run '^TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1)$' ./cmd/release-proof
+
+      - name: Measure the retained G2 QAP interpolation
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 9
+        run: |
+          umask 077
+          export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
+          export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
+          format='DIRECT_G2_QAP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=5s 8m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -v -run '^TestRetainedReleaseProofDirectG2$' ./cmd/release-proof
 
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')

@@ -100,6 +100,7 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	if err := derived.CheckRows(compact); !errors.As(err, &changedRow) {
 		t.Fatalf("the derived layout must reject a changed proof bit: %v", err)
 	}
+	compact[0] ^= 1
 	points, domain, limit = booleanRowDomain(derived.WitnessBits(), cs.GetNbConstraints())
 	t.Logf("DIRECT_G2_BOOLEAN_DERIVED witness_bits=%d packed_bytes=%d derived_one_bit_wires=%d qap_points=%d fft_domain=%d fr_fft_limit=%d fft_fits=%t changed_coordinate_row=%d",
 		derived.WitnessBits(), len(compact), (narrowed.WitnessBits()-derived.WitnessBits())/(fr.Bits-1), points, domain, limit, domain <= limit, changedRow.Index)
@@ -136,4 +137,15 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	}
 	t.Logf("DIRECT_G2 constraints=%d witness_bits=%d external_commitments=0 real_proof_point=true wrong_subgroup_row=%d off_curve=rejected infinity=rejected",
 		cs.GetNbConstraints(), rows.WitnessBits(), subgroupRow)
+	t.Run("rank-one QAP", func(t *testing.T) {
+		qap, err := derived.BuildRankOneQAP(compact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, point := range []uint64{5, 7} {
+			checkQAPIdentities(t, qap, point)
+		}
+		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified",
+			derived.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
+	})
 }

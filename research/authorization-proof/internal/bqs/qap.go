@@ -10,11 +10,9 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 )
 
-// The polynomial prototype materializes several field vectors. Cap the base
-// FFT at 2^21 points, independently of the BN254 subgroup limit. This
-// admits the retained target-field multiplication without allocating a
-// full-size G2 or verifier polynomial.
-const maxQAPDomain = 1 << 21
+// A product FFT uses two additional field vectors of the base domain size.
+// Cap the domain at 2^25 points for the retained G2 component's hosted run.
+const maxQAPDomain = 1 << 25
 
 // RankOneQAP holds witness polynomials from Praxis Definition 4.6. The
 // constraint cosets form the subgroup of order len(Remainder). The full
@@ -92,14 +90,14 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 		}
 	}
 
-	rowDomain := fft.NewDomain(uint64(constraintPoints))
+	rowDomain := fft.NewDomain(uint64(constraintPoints), fft.WithoutPrecompute())
 	rowDomain.FFTInverse(qap.Remainder, fft.DIT)
 	for i := 0; i < constraintPoints; i += 2 {
 		if !qap.Remainder[i].IsZero() {
 			return nil, errors.New("QAP remainder has a nonzero even coefficient")
 		}
 	}
-	fullDomain := fft.NewDomain(uint64(domainSize))
+	fullDomain := fft.NewDomain(uint64(domainSize), fft.WithoutPrecompute())
 	exponent := bits.Reverse64(uint64(rhoIndex)) >> (64 - bits.Len(uint(domainSize-1)))
 	qap.Rho.Exp(fullDomain.Generator, new(big.Int).SetUint64(exponent))
 	fullDomain.FFTInverse(qap.A, fft.DIT)
@@ -112,33 +110,37 @@ func (s *RowMeasurement) BuildRankOneQAP(packed []byte) (*RankOneQAP, error) {
 
 func (q *RankOneQAP) divideProduct(sizeInverse fr.Element) error {
 	size := len(q.A)
-	product, right := make(fr.Vector, 2*size), make(fr.Vector, 2*size)
-	copy(product, q.A)
-	copy(right, q.B)
-	domain := fft.NewDomain(uint64(2 * size))
-	domain.FFT(product, fft.DIF)
-	domain.FFT(right, fft.DIF)
+	shift, err := fft.Generator(uint64(2 * size))
+	if err != nil {
+		return err
+	}
+	domain := fft.NewDomain(uint64(size), fft.WithShift(shift), fft.WithoutPrecompute())
+	product := append(fr.Vector(nil), q.A...)
+	right := append(fr.Vector(nil), q.B...)
+	domain.FFT(product, fft.DIF, fft.OnCoset())
+	domain.FFT(right, fft.DIF, fft.OnCoset())
 	for i := range product {
 		product[i].Mul(&product[i], &right[i])
 	}
-	domain.FFTInverse(product, fft.DIT)
+	domain.FFTInverse(product, fft.DIT, fft.OnCoset())
 
-	// Z0*R repeats R's coefficients at offsets divisible by the row
-	// subgroup size. L_rho has coefficients D^-1 * rho^-i. Division by
-	// X^D-1 adds corresponding high and low coefficients in the remainder.
-	var rhoInverse fr.Element
+	// On the shifted subgroup X^D=-1. The transform above gave AB modulo
+	// X^D+1. On the original subgroup, AB agrees with Z0*R+L_rho by the
+	// row evaluations and the allowed remainder. The difference of these
+	// two degree-<D reductions is -2*h_key.
+	var rhoInverse, inverseNegativeTwo fr.Element
 	rhoInverse.Inverse(&q.Rho)
+	inverseNegativeTwo.SetInt64(-2).Inverse(&inverseNegativeTwo)
 	basis := sizeInverse
 	for i := range size {
-		var residue fr.Element
-		residue.Add(&product[i], &product[size+i])
-		residue.Sub(&residue, &q.Remainder[i%len(q.Remainder)]).Sub(&residue, &basis)
-		if !residue.IsZero() {
-			return fmt.Errorf("key QAP division left a residue at coefficient %d", i)
-		}
+		product[i].Sub(&product[i], &q.Remainder[i%len(q.Remainder)]).
+			Sub(&product[i], &basis).Mul(&product[i], &inverseNegativeTwo)
 		basis.Mul(&basis, &rhoInverse)
 	}
-	q.KeyQuotient = append(fr.Vector(nil), product[size:]...)
+	if !product[size-1].IsZero() {
+		return fmt.Errorf("key QAP quotient exceeds degree %d", size-2)
+	}
+	q.KeyQuotient = product
 	// With Z=(X^D-1)/(X-rho), the other quotient is
 	// (X-rho)*h_key + rho/D, because L_rho=(rho/D)*Z.
 	q.OtherQuotient = make(fr.Vector, size+1)
