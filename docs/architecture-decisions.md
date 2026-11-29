@@ -284,7 +284,7 @@ rejected.
 [Target-field QAP job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294181963/job/141444297090)
 
 The retained G2 subgroup circuit also passed on its full padded domain of
-33,554,432 points. The quotient construction computes the product modulo
+33,554,432 points. That run computed the product modulo
 `X^D + 1` over a shifted domain of size `D`. On the original domain the
 product is `Z0*R + L_rho`. The two reductions give the key quotient and
 thus the other quotient. This uses two additional length-`D` field vectors
@@ -326,9 +326,7 @@ The linked verifier assigns one BN254 field wire to each value consumed
 by multiple circuits. The proof commitment is shared by the transcript,
 the G1 input combination and the Pedersen check. The proof's G2 point is
 shared by the subgroup check and line generation. Each variable line,
-Miller accumulator and residue accumulator feeds its corresponding
-consumer. The key, loop schedule and initial accumulators supply fixed
-constants. The selected public instance supplies the two digest limbs.
+Miller accumulator and residue input feeds its corresponding consumer.
 
 The hosted run at `ef3bef089258746bf77df75547639c0a5558e3b7` solved 976
 stages for the retained Momentum 159 Proof B using those bindings. The
@@ -348,12 +346,47 @@ The fixed loop schedule omits identity lines and multiplications at zero
 exponent bits. At `8fa1d06434da5ae4a205c5f5fbf6036bffe94796` the same linked
 proof passed with 184,548,156 rank-one constraints. The compact layout
 uses 3,484,613 rows and 481,714,091 Boolean coordinates. Its 490,102,701
-required points round up to 2^29. The BN254 scalar field supports radix-two
-domains up to 2^28. The full rank-one QAP requires a smaller encoding or
-another interpolation layout. A full ciphertext and decryption
-measurement remain open.
+required points round up to 2^29.
 [Fixed schedule qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46300378510/job/141463675322) ·
 [Praxis evaluation points](https://arxiv.org/pdf/2611.28552v1#page=26)
+
+The instance and key now supply a fixed G1 contribution, and the
+commitment challenge uses 64 four-bit windows with tables derived from
+the key. The `e(-alpha, beta)` term contributes one fixed Miller value.
+The linked check recomputes the initial G1 point from the supplied
+instance. Its controls rejected a changed instance, challenge digit and
+combined Miller product. This brought the measured Boolean coordinates
+to 379,205,781. The subsequent 65-step Frobenius residue check brought
+that count to 305,321,009.
+[Fixed-input qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301590241/job/141467494402) ·
+[65-step residue qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46301842377/job/141468281307)
+
+The next trace shares the inverse-root exponentiation with each Miller
+loop. The fixed signed loop digits select the inverse or its constrained
+reciprocal. The terminal constraint places the corrected Miller value in
+`Fp6*`. For BN254, `r` divides the Frobenius exponent and is coprime to
+`p^6-1`, so the correction preserves the r-th power condition. The tests
+refused a changed reciprocal, a changed correction and a zero accumulator.
+At `acc17a19cca8c3826b4056c2446bd3a53ddf6466` the linked proof passed in
+274 stages with 87,213,161 rank-one constraints. The compact dimensions
+are 1,710,244 rows and 241,531,021 Boolean coordinates. The 245,725,327
+required points round up to 2^28, the largest radix-two subgroup in the
+BN254 scalar field.
+[Merged Miller and residue qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46302235338/job/141469524789) ·
+[On Proving Pairings](https://eprint.iacr.org/2024/640)
+
+The quotient implementation uses a coset shifted by the field's
+multiplicative generator `g`. Its product reduction is modulo
+`X^D - g^D`. Subtracting the original domain's reduction and dividing by
+`g^D - 1` gives the key quotient. Both transforms use domains of size
+`D`. The hosted job checked the disjoint coset at `D = 2^28` without
+allocating its coefficient vectors and exercised the quotient identities
+on the G1, target-field multiplication and G2 components. The G2 process
+took 30.53 seconds at 2,026,916 KiB peak RSS. One coefficient vector on the
+full verifier domain would occupy 8 GiB. The current polynomial prototype
+is bounded at 2^25 points. Complete verifier interpolation, ciphertext
+generation and decryption remain open.
+[Coset and component qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46302507711/job/141470384846)
 
 ### Published parameter profiles
 
