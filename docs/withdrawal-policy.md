@@ -25,7 +25,8 @@ Bind an authenticated source network and anchor, a domain and protocol version, 
 
 The Taproot fixture aggregates the depositor and recipient keys with Bitcoin
 Core's `musig()` descriptor and PSBT signing rounds. Both wallets contribute
-one public nonce and one partial signature. A separate depositor refund key
+one public nonce and one partial signature. Bitcoin Core refuses to finalize
+either wallet's individual contribution. A separate depositor refund key
 authorizes a single `older(6)` script leaf. The key-path release witness
 contains one Schnorr signature.
 [Bitcoin Core wallet tests](https://github.com/bitcoin/bitcoin/blob/f0de87f040621468b956f01f526a43a010310501/test/functional/wallet_musig.py)
@@ -38,12 +39,23 @@ version 3 child. The test checks standalone refusal, the TRUC child size bound,
 and the confirmed payout after the anchor is spent.
 [Bitcoin Core TRUC tests](https://github.com/bitcoin/bitcoin/blob/f0de87f040621468b956f01f526a43a010310501/test/functional/mempool_truc.py)
 
+The recipient wallet is unloaded after registration. A relayer submits the
+release with a fresh fee child. A second relayer replaces that child with a
+higher-fee spend of the same anchor using its own confirmed coin. The package
+confirms before the first eligible refund block and pays the full amount to
+the registered recipient.
+
 For a deposit confirmed at height `h`, a valid refund can enter the block at
 `h + 6`. The synthetic release gate checks the original funding block, the
 current unspent output and the current tip. It stops authorizing a new release
 when the next block could include the refund. A prior release can still
 compete after that cutoff, which the fixture exercises in both arrival orders.
 [BIP 68](https://github.com/bitcoin/bips/blob/master/bip-0068.mediawiki) · [BIP 112](https://github.com/bitcoin/bips/blob/master/bip-0112.mediawiki)
+
+The gate also refuses a funding output already spent in the mempool. A
+reorganization control disconnects the recorded funding block and then
+confirms the same transaction at the same height in a different block. The
+original registration is refused in both states.
 
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
