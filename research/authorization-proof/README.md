@@ -308,6 +308,11 @@ instance. A separate process verifies the saved proof against that instance
 and the previously selected key. The proving keys stay in runner scratch.
 
 This profile exercises early key and instance selection against a recorded
-payout. A live registration must establish that selection before eligibility.
-The experiment uses the public test roster and a single-runner setup.
-[Registered proof workflow](../../.github/workflows/zeno-checks.yml)
+payout. The `registered-proof-gated` devnet mode establishes that selection
+while the proposal is pending. It uploads the registration and verifying key
+before resuming the devnet to submit Proof A. The payout verifier later
+checks the original registration digest, the eligible input and the proof
+under the registered key. The experiment uses the public test roster and a
+single-runner setup.
+[Registered proof workflow](../../.github/workflows/zeno-checks.yml) ·
+[Devnet workflow](../../.github/workflows/zeno-release-e2e.yml)

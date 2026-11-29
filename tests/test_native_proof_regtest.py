@@ -27,9 +27,10 @@ class NativeProofReleaseTests(unittest.TestCase):
         with (
             patch.object(Path, "is_file", return_value=True),
             patch.object(Path, "exists", return_value=False),
-            patch.object(gate, "read_json", side_effect=[{}, intent]),
+            patch.object(gate, "regtest_registration", return_value={}),
+            patch.object(gate, "read_json", return_value=intent),
             patch.object(gate, "authenticated_witness", return_value=(None, {}, b"", selection)),
-            patch.object(gate, "select_instance", return_value=instance),
+            patch.object(gate, "proof_selection", return_value={"instance": instance}),
             patch.object(gate, "artifact_digest", return_value="ef" * 32),
             patch.object(gate, "verify_selected_proof", side_effect=RegtestError("Proof refused")) as verify,
             patch.object(gate, "release") as release,
@@ -38,3 +39,12 @@ class NativeProofReleaseTests(unittest.TestCase):
                 gate.confirm(Path("/regtest-fixture"), None)
         verify.assert_called_once()
         release.assert_not_called()
+
+    def test_replaced_registration_refused_before_selecting_a_key(self):
+        with (
+            patch.object(gate, "artifact_digest", return_value="ab" * 32),
+            patch.object(gate, "registered_statement") as choose,
+        ):
+            with self.assertRaisesRegex(RegtestError, "original proof registration differs"):
+                gate.proof_selection(Path("/regtest-fixture"), {}, "cd" * 32)
+        choose.assert_not_called()
