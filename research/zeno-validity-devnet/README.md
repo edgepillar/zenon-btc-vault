@@ -200,6 +200,16 @@ signed checkpoint as soon as their records are available. The release result
 also requires the native signature and state replay and the Bitcoin receipt.
 [Recovered proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270629715/artifacts/15314621172)
 
+Use `replay_source: proof-gated-46287467338` with `wrapper-replay` to recover
+the journal from attempt one of the later proof-gated run. Its Core,
+compression and outer jobs succeeded. The runner lost communication
+during the final Groth16 step and the devnet release job stopped at the
+missing proof. The recovery pins the original executable, outer proof,
+proposal manifest and journal. Its release evidence ends with an independent
+check of the resulting Groth16 proof for that journal.
+[Original Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46287467338/job/141473864301) ·
+[Verified outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46287467338/artifacts/15326977321)
+
 ### Verified Taproot capture
 
 The [capture run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118)

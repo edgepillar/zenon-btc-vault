@@ -8,6 +8,11 @@ on:
         type: choice
         options: [full, proof-gated, registered-proof-gated, capture, wrapper-replay]
         default: full
+      replay_source:
+        description: Select the archived attempt for wrapper recovery
+        type: choice
+        options: [consolidation, proof-gated-46287467338]
+        default: consolidation
 
 permissions:
   actions: read
@@ -577,13 +582,8 @@ jobs:
       sha256: ${{ steps.groth16.outputs.sha256 }}
     env:
       JOURNAL: ${{ needs.core.outputs.journal }}
-      INPUT_SHA256: ${{ inputs.mode == 'wrapper-replay' && '262db375371dc9f863eca8397816aef6e9f210676150739e2eb8af4bbe5d3d5d' || needs.outer.outputs.sha256 }}
-      WRAPPER_SHA256: ${{ inputs.mode == 'wrapper-replay' && 'ca0ed7813098814a9eef3d7772488eb222001dc9c8128c3a61a5f246665b3f39' || needs.tools.outputs.wrapper_sha256 }}
-      REPLAY_RUN: '46188054797'
-      REPLAY_HEAD: 2c4e2e5d484de695b6eccc549651e9a19ca9b511
-      REPLAY_PROPOSAL_ID: '15281776530'
-      REPLAY_OUTER_ID: '15286173615'
-      REPLAY_WRAPPER_ID: '15281240333'
+      INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
+      WRAPPER_SHA256: ${{ needs.tools.outputs.wrapper_sha256 }}
       GOMAXPROCS: '4'
       GOGC: '60'
       RUST_LOG: info
@@ -612,20 +612,51 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          REPLAY_SOURCE: ${{ inputs.replay_source }}
         run: |
+          case "$REPLAY_SOURCE" in
+            consolidation)
+              REPLAY_RUN=46188054797
+              REPLAY_HEAD=2c4e2e5d484de695b6eccc549651e9a19ca9b511
+              event=push
+              passed_jobs='[141112313124,141114701334,141138290258,141153561591]'
+              failed_job=141159750011
+              proposal=(15281776530 7354 dd96cf688f78e42fda4ef55a445f260a29985a42f4ce79a712aff305ea48f03e)
+              outer=(15286173615 353472 c44e3ed1736f6acad5d159ea8847b4f434311bc4d45d7a36c7a26180e557a058)
+              wrapper=(15281240333 91586346 c61263b1a7af414013a75f214aa16dfae646a1d10b7ccd5b3e00e1889596f6a9)
+              journal=53364cf46237a322447d2ef0bb1acc21c1ee4f2ace19ab6ff9df1e4642ffc4c2
+              proof_digest=262db375371dc9f863eca8397816aef6e9f210676150739e2eb8af4bbe5d3d5d
+              wrapper_digest=ca0ed7813098814a9eef3d7772488eb222001dc9c8128c3a61a5f246665b3f39
+              ;;
+            proof-gated-46287467338)
+              REPLAY_RUN=46287467338
+              REPLAY_HEAD=a869996796350ceb2c22d7458ee988ae982ffdfd
+              event=workflow_dispatch
+              passed_jobs='[141423266552,141425900665,141447674941,141469015093]'
+              failed_job=141473864301
+              proposal=(15321727603 7644 52e0249ded161e1482945236aac2603d0d67686ad59e5935385d9e70c8bb1d8a)
+              outer=(15326977321 353146 b49d363d64a0f44a8f82bfb6b9c55b0d90ef6ce5dca36ace523ed9bd7e3ee461)
+              wrapper=(15320668349 91587538 7dc308116f3ba1ca5c7740b3fbe2e73277880dcf6e41e657cce4e6dbb7e3330b)
+              journal=99c040cc52a77ddb8494ffa03602c0ceec6a1a99d82375e6d88300c91d109fbb
+              proof_digest=8a2dd38f5d6d30997f2ea134e2b1d1e4ad09d0c45a72bd1bc0d20268cff069b5
+              wrapper_digest=200fd0cdf74a43833f13c1219f2baf58e2ea6972fcb7d9526dbc26d02553144f
+              ;;
+            *) echo 'Unknown wrapper recovery source' >&2; exit 1 ;;
+          esac
+          export REPLAY_RUN REPLAY_HEAD
           root="repos/$GITHUB_REPOSITORY/actions"
           attempt="$root/runs/$REPLAY_RUN/attempts/1"
-          timeout 30s gh api "$attempt" | jq -e '
+          timeout 30s gh api "$attempt" | jq -e --arg event "$event" '
             .id == (env.REPLAY_RUN | tonumber) and .run_attempt == 1 and .head_sha == env.REPLAY_HEAD and
-            .status == "completed" and .conclusion == "failure" and .event == "push"
+            .status == "completed" and .conclusion == "failure" and .event == $event
           ' >/dev/null
-          timeout 30s gh api "$attempt/jobs?per_page=20" | jq -e '
+          timeout 30s gh api "$attempt/jobs?per_page=20" | jq -e --argjson expected "$passed_jobs" --argjson failed "$failed_job" '
             [.jobs[] | select(.head_sha == env.REPLAY_HEAD and .conclusion == "success") | .id] as $passed |
-            all(141112313124, 141114701334, 141138290258, 141153561591; IN($passed[])) and
-            any(.jobs[]; .id == 141159750011 and .head_sha == env.REPLAY_HEAD and .conclusion == "failure")
+            all($expected[]; IN($passed[])) and
+            any(.jobs[]; .id == $failed and .head_sha == env.REPLAY_HEAD and .conclusion == "failure")
           ' >/dev/null
           check_archive() {
-            local id="$1" name="$2" size="$3" hash="$4"
+            local name="$1" id="$2" size="$3" hash="$4"
             timeout 30s gh api "$root/artifacts/$id" | jq -e --arg id "$id" --arg name "$name" \
                 --arg size "$size" --arg hash "$hash" '
               .id == ($id | tonumber) and .name == $name and .expired == false and
@@ -635,12 +666,14 @@ jobs:
               .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
             ' >/dev/null
           }
-          check_archive "$REPLAY_PROPOSAL_ID" zeno-validity-release-proposal 7354 \
-            dd96cf688f78e42fda4ef55a445f260a29985a42f4ce79a712aff305ea48f03e
-          check_archive "$REPLAY_OUTER_ID" zeno-validity-release-outer 353472 \
-            c44e3ed1736f6acad5d159ea8847b4f434311bc4d45d7a36c7a26180e557a058
-          check_archive "$REPLAY_WRAPPER_ID" zeno-release-tool-wrapper 91586346 \
-            c61263b1a7af414013a75f214aa16dfae646a1d10b7ccd5b3e00e1889596f6a9
+          check_archive zeno-validity-release-proposal "${proposal[@]}"
+          check_archive zeno-validity-release-outer "${outer[@]}"
+          check_archive zeno-release-tool-wrapper "${wrapper[@]}"
+          {
+            printf 'REPLAY_RUN=%s\nREPLAY_PROPOSAL_ID=%s\n' "$REPLAY_RUN" "${proposal[0]}"
+            printf 'REPLAY_OUTER_ID=%s\nREPLAY_WRAPPER_ID=%s\n' "${outer[0]}" "${wrapper[0]}"
+            printf 'REPLAY_JOURNAL=%s\nINPUT_SHA256=%s\nWRAPPER_SHA256=%s\n' "$journal" "$proof_digest" "$wrapper_digest"
+          } >> "$GITHUB_ENV"
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         if: inputs.mode == 'wrapper-replay'
         with:
@@ -657,6 +690,7 @@ jobs:
           cd "$VALIDITY_WORK/replay-proposal"
           sha256sum --check --strict capture.sha256
           journal="$(jq -er '.journal | select(test("^[a-f0-9]{64}$"))' statement.json)"
+          test "$journal" = "$REPLAY_JOURNAL"
           printf 'JOURNAL=%s\n' "$journal" >> "$GITHUB_ENV"
           printf 'VALIDITY_GROTH16_REPLAY_JOURNAL %s\n' "$journal"
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0

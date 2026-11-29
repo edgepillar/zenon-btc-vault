@@ -451,6 +451,19 @@ estimated 2.13 TiB of coordinate-dependent factors at the paper's leg
 counts, before padding and auxiliary records.
 [Product substitution measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46306096871/job/141481649784)
 
+At `4b9b42de65236aa996b4dc1565c4e49b8ec7944d`, the base-field product
+checks use congruences modulo the BN254 scalar modulus and `2^256`.
+The integer product and its proposed quotient and remainder have a
+difference below `2^508` in magnitude, so divisibility by both coprime
+moduli forces equality. Two signed carries check the low columns in
+pairs. Both retained release proof profiles passed. The rank-one layout
+had 1,417,316 rows and 191,494,797 witness bits. With substitutions, the
+8-point layout had 1,088,945 rows and 108,088,563 bits. The 16-point
+layout checked 1,051,348 rows with 98,538,925 bits and rejected a changed
+shared transcript bit. Both substituted layouts now fit a `2^27` domain.
+[Signed Taproot qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308179568/job/141488258360) ·
+[Archived P2WPKH qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46308179568/job/141488258641)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |
@@ -483,9 +496,9 @@ with `R_tr >= 20` by (I2), and (I4) gives `Gamma_3 > 1`. Since
 the resulting necessary inequality is
 `2^402 * 4,838,400^2 * N^3 < q^2`, with `q` the BN254 scalar modulus.
 
-The exact integer cutoff is `N <= 1,255,991`. The 8-point layout has
-108,768,269 real witness bits before QAP padding and exceeds that cutoff
-by a factor of 86.6. An encoding that meets this necessary bound still
+The exact integer cutoff is `N <= 1,255,991`. The latest 16-point layout
+has 98,538,925 witness bits before QAP padding and exceeds that cutoff
+by a factor of 78.5. An encoding that meets this necessary bound still
 needs to satisfy the remaining admissibility conditions. The bound fixes
 a target for the next reduction of the release relation.
 [Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
