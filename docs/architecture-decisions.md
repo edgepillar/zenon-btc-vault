@@ -134,6 +134,18 @@ public Lean formalization assumes a relation in its required shape.
 [Pinned gnark verifier and exporter](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/backend/groth16/bn254/verify.go) ·
 [Praxis formalization](https://github.com/psivesely/praxis-lean/tree/60d3defeebd77caa0e57babe97991e672b948bb6#assumptions)
 
+The retained Taproot certificate passed both the Groth16 pairing equation
+and the Pedersen proof-of-knowledge check in a separate host test. The
+Groth16 input point combines two instance scalars, a third scalar derived
+from the uncompressed commitment with RFC 9380 hash-to-field, and the
+commitment point itself. The test rejected a changed instance, a changed
+proof of knowledge and a raw SHA-256 transcript. The pinned Babylon
+`g16` gadget takes standard Groth16 proof points and public inputs.
+Adapting it to this certificate requires encoding the commitment-derived
+scalar, the commitment point contribution and the Pedersen check.
+[Hosted relation test](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46280029108/job/141399873745) ·
+[Pinned Babylon verifier gadget](https://github.com/babylonlabs-io/g16/blob/0834f30d37c143b322de4f37505ef968d23c6b7c/g16ckt/src/gadgets/groth16.rs#L42-L99)
+
 | | Praxis v1 | BABE |
 | --- | --- | --- |
 | Cost reported by authors | 7.88 GiB ciphertext at the paper's 100-bit parameters. The paper counts about 20 billion base-field multiplications to encrypt and 8.6 billion for average decryption. | The January 2026 paper reports 22.16 MiB for one honest-setup artifact. The interactive cut-and-choose profile adds multiple instances and has a separate setup cost. |

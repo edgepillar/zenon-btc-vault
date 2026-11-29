@@ -246,8 +246,11 @@ The signed checkpoint profile replays 31 Momentum signatures and checks
 both nodes' three Settlement paths at the cut. The archived P2WPKH run
 `46115346873` retains header summaries and both observed frontiers.
 Replay checks their linkage and attributes the live checkpoint
-observations to the original jobs.
+observations to the original jobs. The archive audit verified the eligible
+Batch 4 path at Momentum 159, the observed cut at Momentum 189 and the
+recorded 999,000-satoshi payout.
 [Archived source run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873) ·
+[Accepted witness audit](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46279518027/artifacts/15317337575) ·
 [Replay inputs and jobs](../../.github/workflows/zeno-checks.yml)
 
 The replay uses the `zenon-btc-vault/accepted-release-replay\x00\x01`
