@@ -388,6 +388,17 @@ is bounded at 2^25 points. Complete verifier interpolation, ciphertext
 generation and decryption remain open.
 [Coset and component qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46302507711/job/141470384846)
 
+The linked program at `c6cecd12317fa269ff9da451a79d6f1890381411` packed
+the Momentum 159 assignment into a single 30,191,378-byte Boolean witness.
+Its first 2,485,650 bits represent shared field wires. The remaining bits
+encode each block's internal words in order. The checker reconstructs
+each block from those bits and the fixed instance and checks all 1,710,244
+retained equations independently of the solver. The controls refused a
+changed shared bit, internal bit, public instance and truncated witness.
+Packing took 9.597 seconds and equation checking took 6.561 seconds in
+the recorded Linux run.
+[Complete packed witness qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46303467032/job/141473412502)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |

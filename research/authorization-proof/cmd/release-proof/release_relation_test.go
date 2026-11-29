@@ -46,11 +46,19 @@ func retainedReleaseCertificate(t *testing.T) releaseCertificate {
 	if path == "" {
 		t.Skip("The source-qualified hosted job supplies the retained proof")
 	}
-	const (
+	var bundleSHA, keySHA, instance string
+	switch profile := os.Getenv("RELEASE_RELATION_PROFILE"); profile {
+	case "", "archive-p2wpkh":
 		bundleSHA = "88ba7e016d83cdab05c7bcab3ab2c64fee8e2479375f83b1ffb7313242f0abde"
-		keySHA    = "78a73b6869736e5852297ed486709a38896c33b3f895155ea186fa7c87736520"
-		instance  = "0782e24fd97234d7f9fe498104e69d1f2211ed076b04c9cb96dcff8d6351ab7f"
-	)
+		keySHA = "78a73b6869736e5852297ed486709a38896c33b3f895155ea186fa7c87736520"
+		instance = "0782e24fd97234d7f9fe498104e69d1f2211ed076b04c9cb96dcff8d6351ab7f"
+	case "signed-taproot":
+		bundleSHA = "db2cfeed519391e81119adda9580270a5640045ac39443dd6a3b2eef858ec628"
+		keySHA = "89d90399d7b803734817b755e03ab1739539c3c34a449eb00f07ee6af50248d5"
+		instance = "bd3a4972cc062335dde57b1d7b3f3ec5271ef7d8515066a079f639651038d20b"
+	default:
+		t.Fatalf("unknown retained release relation profile %q", profile)
+	}
 	raw, err := readPinned(path, bundleSHA, 4096)
 	if err != nil {
 		t.Fatal(err)

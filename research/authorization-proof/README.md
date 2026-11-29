@@ -288,6 +288,17 @@ Bitcoin target. The retained witness archive SHA-256 is
 [Independent replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294965546/job/141446749193) ·
 [Signed acceptance witness](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46294965546/artifacts/15323831135)
 
+The `release-accepted` job at `3e167468fc05f0f84d8713efe1395eb6df326698`
+replayed the signed Taproot source and generated a second 196-byte Proof B
+for the Momentum 158 witness and recorded payout. A separate process
+verified the bundle under the selected 560-byte verifying key. The proof
+process took 5,144.54 seconds and used 13,106,648 KiB peak RSS. The refusal
+controls covered a changed Momentum hash and signed transaction digest.
+The proof archive SHA-256 is
+`1ee230aa71e797af879beae3cf56e2a5d3ea7ddeeab4510a8d4e671e3c702c06`.
+[Signed Taproot proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46295366891/job/141448013519) ·
+[Signed Taproot proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46295366891/artifacts/15326558913)
+
 ### Native checkpoint proof before payout
 
 The `proof-gated` end-to-end mode collects the signed native checkpoint

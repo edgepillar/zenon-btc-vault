@@ -352,15 +352,35 @@ jobs:
     if: inputs.sprint_b == 'release-relation'
     runs-on: ubuntu-24.04
     timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: archive-p2wpkh
+            run: '46279518027'
+            job: '141398280195'
+            artifact: '15319949445'
+            source: 8c6154d2c05262c860e090f29881140e9ff3a66d
+            bytes: '1091'
+            archive_sha: 1848daced352fc983b1d32613ae639a11c0e3995de185f8bbeb1e6c39928a447
+          - profile: signed-taproot
+            run: '46295366891'
+            job: '141448013519'
+            artifact: '15326558913'
+            source: 3e167468fc05f0f84d8713efe1395eb6df326698
+            bytes: '1087'
+            archive_sha: 1ee230aa71e797af879beae3cf56e2a5d3ea7ddeeab4510a8d4e671e3c702c06
     permissions:
       actions: read
       contents: read
     env:
-      RELATION_RUN: '46279518027'
-      RELATION_ARTIFACT: '15319949445'
-      RELATION_SOURCE: 8c6154d2c05262c860e090f29881140e9ff3a66d
-      RELATION_BYTES: '1091'
-      RELATION_ARCHIVE_SHA: 1848daced352fc983b1d32613ae639a11c0e3995de185f8bbeb1e6c39928a447
+      RELEASE_RELATION_PROFILE: ${{ matrix.profile }}
+      RELATION_RUN: ${{ matrix.run }}
+      RELATION_JOB: ${{ matrix.job }}
+      RELATION_ARTIFACT: ${{ matrix.artifact }}
+      RELATION_SOURCE: ${{ matrix.source }}
+      RELATION_BYTES: ${{ matrix.bytes }}
+      RELATION_ARCHIVE_SHA: ${{ matrix.archive_sha }}
       GOMAXPROCS: '4'
       GOMEMLIMIT: 10GiB
     steps:
@@ -388,7 +408,7 @@ jobs:
             .path == ".github/workflows/zeno-checks.yml" and .conclusion == "success"
           ' >/dev/null
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
-            any(.jobs[]; .id == 141398280195 and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
+            any(.jobs[]; .id == (env.RELATION_JOB | tonumber) and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
               any(.steps[]; .name == "Reverify execution, Settlement and the recorded Bitcoin target" and .conclusion == "success") and
               any(.steps[]; .name == "Prove and verify the selected accepted checkpoint" and .conclusion == "success"))
           ' >/dev/null
