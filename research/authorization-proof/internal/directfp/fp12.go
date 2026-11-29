@@ -24,18 +24,26 @@ func AssertTargetMul(api frontend.API, a, b, result Fp12) error {
 		return err
 	}
 	f := field{api}
-	for _, element := range []Fp6{a.C0, a.C1, b.C0, b.C1} {
-		assertCanonical(api, element.B0.A0, element.B0.A1,
+	f.assertCanonical12(a)
+	f.assertCanonical12(b)
+	f.assertEqual12(f.mul12(a, b), result)
+	return nil
+}
+
+func (f field) assertCanonical12(a Fp12) {
+	for _, element := range [...]Fp6{a.C0, a.C1} {
+		assertCanonical(f.api, element.B0.A0, element.B0.A1,
 			element.B1.A0, element.B1.A1, element.B2.A0, element.B2.A1)
 	}
-	product := f.mul12(a, b)
-	for i, component := range [...]Fp6{result.C0, result.C1} {
-		actual := [...]Fp6{product.C0, product.C1}[i]
-		f.assertEqual2(actual.B0, component.B0)
-		f.assertEqual2(actual.B1, component.B1)
-		f.assertEqual2(actual.B2, component.B2)
+}
+
+func (f field) assertEqual12(a, b Fp12) {
+	for i, actual := range [...]Fp6{a.C0, a.C1} {
+		want := [...]Fp6{b.C0, b.C1}[i]
+		f.assertEqual2(actual.B0, want.B0)
+		f.assertEqual2(actual.B1, want.B1)
+		f.assertEqual2(actual.B2, want.B2)
 	}
-	return nil
 }
 
 func (f field) mul12(a, b Fp12) Fp12 {
