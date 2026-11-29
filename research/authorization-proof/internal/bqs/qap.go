@@ -142,17 +142,17 @@ type QAPRowPolynomials struct {
 // after independently checking every row against the packed witness.
 func (s *LinkedSystem) BuildRowPolynomials(packed []byte) (QAPRowPolynomials, error) {
 	size, constraintPoints := RankOneDomainSize(s.rows, s.bits)
-	return s.buildRowPolynomials(packed, size, constraintPoints, 2, nil)
+	return s.buildRowPolynomials(packed, size, constraintPoints, 2, nil, nil)
 }
 
 // BuildRowPolynomials interpolates the remainder and difference for the
 // substituted system.
 func (s *LinkedQuadraticSystem) BuildRowPolynomials(packed []byte) (QAPRowPolynomials, error) {
 	size, constraintPoints := QuadraticDomainSize(s.linked.rows, s.linked.bits, s.coset)
-	return s.linked.buildRowPolynomials(packed, size, constraintPoints, s.coset, nil)
+	return s.linked.buildRowPolynomials(packed, size, constraintPoints, s.coset, nil, nil)
 }
 
-func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints, coset int, rightValues fr.Vector) (QAPRowPolynomials, error) {
+func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints, coset int, rightValues fr.Vector, omitted omittedCosets) (QAPRowPolynomials, error) {
 	if constraintPoints > maxLinkedRowDomain {
 		return QAPRowPolynomials{}, errors.New("QAP row polynomials exceed the polynomial prototype limit")
 	}
@@ -194,6 +194,9 @@ func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints
 		return QAPRowPolynomials{}, err
 	}
 	rowDomain := fft.NewDomain(uint64(constraintPoints), fft.WithoutPrecompute())
+	if len(omitted) > 0 {
+		omitted.adjustRowDifference(result.Difference, rightValues[:constraintPoints], rowDomain.Generator, inverseScale)
+	}
 	rowDomain.FFTInverse(result.Difference, fft.DIT)
 	return result, nil
 }

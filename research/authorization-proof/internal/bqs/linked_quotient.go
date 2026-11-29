@@ -14,16 +14,22 @@ import (
 // It transforms B in place and recovers A using the row difference
 // polynomial. maxPoints bounds the single full-domain scratch vector.
 func (s *LinkedSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	return s.buildKeyQuotient(packed, maxPoints, 2)
+	return s.buildKeyQuotient(packed, maxPoints, 2, false)
 }
 
 // BuildKeyQuotient interpolates the substituted system's key quotient
 // using one full-domain vector.
 func (s *LinkedQuadraticSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset)
+	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, false)
 }
 
-func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int) (fr.Vector, error) {
+// BuildUnpaddedKeyQuotient interpolates the quotient for the selected points.
+// maxPoints bounds the ambient FFT scratch vector.
+func (s *LinkedQuadraticSystem) BuildUnpaddedKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
+	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, true)
+}
+
+func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unpadded bool) (fr.Vector, error) {
 	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
 	if size > maxPoints || !FitsLinkedQuotient(size, constraintPoints) {
 		return nil, errors.New("linked QAP exceeds its interpolation bounds")
@@ -34,8 +40,15 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int) (fr
 	if _, err := fft.Generator(uint64(size)); err != nil {
 		return nil, err
 	}
+	domain := fft.NewDomain(uint64(size), fft.WithoutPrecompute())
+	points := size
+	var omitted omittedCosets
+	if unpadded {
+		points = constraintPoints + s.bits + 2
+		omitted = newOmittedCosets(domain.Generator, size, points)
+	}
 	values := make(fr.Vector, size)
-	rowPolynomials, err := s.buildRowPolynomials(packed, size, constraintPoints, coset, values)
+	rowPolynomials, err := s.buildRowPolynomials(packed, size, constraintPoints, coset, values, omitted)
 	if err != nil {
 		return nil, err
 	}
@@ -46,20 +59,98 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int) (fr
 			values[constraintPoints+2+i].SetOne()
 		}
 	}
-	domain := fft.NewDomain(uint64(size), fft.WithoutPrecompute())
+	if len(omitted) > 0 {
+		omitted.weightSamples(values[:points], domain.Generator, size)
+	}
 	domain.FFTInverse(values, fft.DIT)
+	if len(omitted) > 0 {
+		coefficients, err := omitted.divide(values)
+		if err != nil {
+			return nil, err
+		}
+		copy(values, coefficients)
+		clear(values[points:])
+	}
 	domain.FFT(values, fft.DIF, fft.OnCoset())
-	if err := evaluateKeyQuotientCoset(values, domain, rowPolynomials); err != nil {
+	if err := evaluateKeyQuotientCoset(values, domain, rowPolynomials, omitted); err != nil {
 		return nil, err
 	}
 	domain.FFTInverse(values, fft.DIT, fft.OnCoset())
-	if !values[size-1].IsZero() {
-		return nil, fmt.Errorf("key QAP quotient exceeds degree %d", size-2)
+	for _, coefficient := range values[points-1:] {
+		if !coefficient.IsZero() {
+			return nil, fmt.Errorf("key QAP quotient exceeds degree %d", points-2)
+		}
 	}
-	return values, nil
+	return values[:points], nil
 }
 
-func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials) error {
+// Multiplying the selected samples of B by the omitted vanishing
+// polynomial extends them with zeros on the full interpolation domain.
+func (o omittedCosets) weightSamples(samples fr.Vector, generator fr.Element, size int) {
+	roots := subgroupRootBatch(generator, size)
+	width := bits.Len(uint(size - 1))
+	for start := 0; start < len(samples); start += len(roots) {
+		var shift fr.Element
+		shift.Exp(generator, big.NewInt(int64(reverseIndex(start, width))))
+		for j := range min(len(roots), len(samples)-start) {
+			sample := &samples[start+j]
+			if sample.IsZero() {
+				continue
+			}
+			var root fr.Element
+			root.Mul(&shift, &roots[j])
+			weight := o.evaluate(root)
+			sample.Mul(sample, &weight)
+		}
+	}
+}
+
+// On a row root, removing E from the vanishing polynomial multiplies
+// 1/Z0 by E. Apply that change to the (1-B)/Z0 part of Delta.
+func (o omittedCosets) adjustRowDifference(difference, right fr.Vector, generator, inverseScale fr.Element) {
+	roots := subgroupRootBatch(generator, len(difference))
+	width := bits.Len(uint(len(difference) - 1))
+	one := fr.One()
+	for start := 0; start < len(difference); start += len(roots) {
+		var shift fr.Element
+		shift.Exp(generator, big.NewInt(int64(reverseIndex(start, width))))
+		for j, root := range roots {
+			i := start + j
+			if right[i].IsOne() {
+				continue
+			}
+			root.Mul(&root, &shift)
+			weight := o.evaluate(root)
+			var correction fr.Element
+			correction.Sub(&one, &right[i]).Mul(&correction, &inverseScale)
+			weight.Sub(&weight, &one).Mul(&weight, &correction)
+			difference[i].Add(&difference[i], &weight)
+		}
+	}
+}
+
+// divide removes the omitted vanishing factors in place. For X^d-a, each
+// high coefficient folds down by d slots. The first d entries are the
+// remainder and the remaining entries hold the quotient.
+func (o omittedCosets) divide(coefficients fr.Vector) (fr.Vector, error) {
+	for _, coset := range o {
+		degree := 1 << coset.logSize
+		for i := len(coefficients) - 1; i >= degree; i-- {
+			var term fr.Element
+			term.Mul(&coefficients[i], &coset.power)
+			coefficients[i-degree].Add(&coefficients[i-degree], &term)
+		}
+		for _, remainder := range coefficients[:degree] {
+			if !remainder.IsZero() {
+				return nil, errors.New("the weighted samples do not vanish on the omitted points")
+			}
+		}
+		coefficients = coefficients[degree:]
+	}
+	return coefficients, nil
+}
+
+func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials, omitted omittedCosets) error {
 	size, subgroup := len(values), len(rows.Remainder)
 	shards := size / subgroup
 	fullWidth, shardWidth, rowWidth := bits.Len(uint(size-1)), bits.Len(uint(shards-1)), bits.Len(uint(subgroup-1))
@@ -73,6 +164,10 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 	invCosetZ.Inverse(&cosetZ)
 	// The inversion routine uses rho - eta.
 	rhoNumerator.Mul(&rho, &cosetZ).Mul(&rhoNumerator, &domain.CardinalityInv).Neg(&rhoNumerator)
+	if len(omitted) > 0 {
+		weight := omitted.evaluate(rho)
+		rhoNumerator.Mul(&rhoNumerator, &weight)
+	}
 	rowGenerator, err := fft.Generator(uint64(subgroup))
 	if err != nil {
 		return err
@@ -101,11 +196,22 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 			for j, reciprocal := range reciprocals {
 				i := start + j
 				b := block[i]
-				var atRho, a, remainder fr.Element
+				var atRho, factor, remainder fr.Element
 				atRho.Mul(&rhoNumerator, &reciprocal)
-				a.Mul(&differences[i], &scale).Add(&a, &atRho).Add(&a, &b).Sub(&a, &one)
+				factor.Sub(&b, &one)
+				if len(omitted) > 0 {
+					var point fr.Element
+					point.Mul(&batchShift, &roots[j])
+					weight := omitted.evaluate(point)
+					factor.Mul(&factor, &weight)
+				}
+				// With H the ambient vanishing polynomial and E the omitted
+				// factor, this is E*A. The quotient divides by H.
+				var rowDifference fr.Element
+				rowDifference.Mul(&differences[i], &scale)
+				factor.Add(&factor, &rowDifference).Add(&factor, &atRho)
 				remainder.Mul(&remainders[i], &scale).Add(&remainder, &atRho)
-				block[i].Mul(&a, &b).Sub(&block[i], &remainder).Mul(&block[i], &invCosetZ)
+				block[i].Mul(&factor, &b).Sub(&block[i], &remainder).Mul(&block[i], &invCosetZ)
 			}
 		}
 		if shard+1 < shards {

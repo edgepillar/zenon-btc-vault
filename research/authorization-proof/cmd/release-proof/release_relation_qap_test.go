@@ -169,13 +169,31 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	unpaddedKey := buildUnpaddedLinkedKeyQuotient(t, quadratic, packed)
 	for _, value := range []uint64{5, 7} {
 		point := *new(fr.Element).SetUint64(value)
 		got := checkUnpaddedLinkedQAP(t, quadratic, packed, point)
-		if want := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point); got != want {
+		want := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point)
+		if got != want || evalQAPPolynomial(unpaddedKey, &point) != want.KeyQuotient {
 			t.Fatalf("the unpadded QAP differs from independent interpolation at %d", value)
 		}
 	}
+}
+
+func buildUnpaddedLinkedKeyQuotient(t *testing.T, system *bqs.LinkedQuadraticSystem, packed []byte) fr.Vector {
+	t.Helper()
+	domain, rows := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
+	started := time.Now()
+	key, err := system.BuildUnpaddedKeyQuotient(packed, 1<<28)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(key) != rows+system.WitnessBits()+2 {
+		t.Fatal("the unpadded key quotient has an unexpected coefficient count")
+	}
+	t.Logf("LINKED_QAP_UNPADDED_KEY coset=%d ambient_domain=%d coefficient_slots=%d row_points=%d interpolation_ms=%d",
+		system.CosetSize(), domain, len(key), rows, time.Since(started).Milliseconds())
+	return key
 }
 
 func checkUnpaddedLinkedQAP(t *testing.T, system *bqs.LinkedQuadraticSystem, packed []byte, point fr.Element) bqs.QAPEvaluation {

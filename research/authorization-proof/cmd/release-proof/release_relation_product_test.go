@@ -141,9 +141,15 @@ func qualifyLinkedProductSubstitution(t *testing.T, system *bqs.LinkedSystem, sh
 		debug.FreeOSMemory()
 		checkFullLinkedKeyQuotient(t, best, packed, direct)
 		debug.FreeOSMemory()
-		unpadded := checkUnpaddedLinkedQAP(t, best, packed, *new(fr.Element).SetUint64(5))
+		point := new(fr.Element).SetUint64(5)
+		unpadded := checkUnpaddedLinkedQAP(t, best, packed, *point)
 		if unpadded.Remainder != direct.Remainder {
 			t.Fatal("omitting Boolean padding changed the row remainder")
+		}
+		debug.FreeOSMemory()
+		key := buildUnpaddedLinkedKeyQuotient(t, best, packed)
+		if evalQAPPolynomial(key, point) != unpadded.KeyQuotient {
+			t.Fatal("the unpadded coefficient vector differs from direct evaluation")
 		}
 	}
 	return best

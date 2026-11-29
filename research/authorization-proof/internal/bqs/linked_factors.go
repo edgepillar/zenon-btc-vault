@@ -137,7 +137,7 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, unpadded boo
 		return errors.New("linked QAP factors do not cover the full witness")
 	}
 	for ; coordinate <= points-constraintPoints-2; coordinate++ {
-		left, weight := weights.nextRow()
+		weight := weights.next()
 		if err := visit(coordinate, weight, weight); err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, o
 		if len(row.extra)+2 > coset {
 			return errors.New("quadratic row exceeds the QAP coset size")
 		}
-		weight := weights.next()
+		left, weight := weights.nextRow()
 		outsideBits.Add(outsideBits, &weight)
 		var scaled fr.Element
 		layout.accumulateFactor(factors.left, row.left, scaled.Mul(&left, z0))

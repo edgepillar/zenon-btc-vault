@@ -551,6 +551,12 @@ with 13,091,689 bits and 177,605 rows. The full relation's signed test
 process took 121.27 seconds and peaked at 2,751,148 KiB RSS.
 [Selected limb qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46312932231)
 
+The full QAP run selected the 128-point layout at the same revision.
+It interpolated 67,108,864 key quotient coefficient slots in 59.432
+seconds. Both quotient evaluations agreed at `t = 5`. The test process
+also checked the original `2^28` domain and peaked at 11,549,468 KiB RSS.
+[Full selected limb qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46313235429/job/141504178135)
+
 ### Published parameter profiles
 
 | | Praxis v1 | BABE |

@@ -147,13 +147,15 @@ type lagrangeCursor struct {
 	blockRoots, denominators    fr.Vector
 	weights                     fr.Vector
 	shift, prefixScale          fr.Element
-	omitted                     []omittedCoset
+	omitted                     omittedCosets
 }
 
 type omittedCoset struct {
 	logSize int
 	power   fr.Element
 }
+
+type omittedCosets []omittedCoset
 
 func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 	g, err := fft.Generator(uint64(size))
@@ -186,23 +188,29 @@ func newPrefixLagrangeCursor(point fr.Element, size, count int) (*lagrangeCursor
 	if err != nil || count == size {
 		return cursor, err
 	}
-	for start := count; start < size; {
-		logSize := bits.TrailingZeros(uint(start))
-		exponent := reverseIndex(start, cursor.width) << logSize
-		var power fr.Element
-		power.Exp(cursor.generator, big.NewInt(int64(exponent)))
-		cursor.omitted = append(cursor.omitted, omittedCoset{logSize, power})
-		start += 1 << logSize
-	}
-	denominator := cursor.omittedVanishing(point)
+	cursor.omitted = newOmittedCosets(cursor.generator, size, count)
+	denominator := cursor.omitted.evaluate(point)
 	cursor.prefixScale.Inverse(&denominator)
 	return cursor, nil
 }
 
-func (c *lagrangeCursor) omittedVanishing(point fr.Element) fr.Element {
+func newOmittedCosets(generator fr.Element, size, count int) (omitted omittedCosets) {
+	width := bits.Len(uint(size - 1))
+	for start := count; start < size; {
+		logSize := bits.TrailingZeros(uint(start))
+		exponent := reverseIndex(start, width) << logSize
+		var power fr.Element
+		power.Exp(generator, big.NewInt(int64(exponent)))
+		omitted = append(omitted, omittedCoset{logSize, power})
+		start += 1 << logSize
+	}
+	return omitted
+}
+
+func (o omittedCosets) evaluate(point fr.Element) fr.Element {
 	value := fr.One()
 	var exponent int
-	for _, coset := range c.omitted {
+	for _, coset := range o {
 		for exponent < coset.logSize {
 			point.Square(&point)
 			exponent++
@@ -277,7 +285,7 @@ func (c *lagrangeCursor) nextRow() (left, weight fr.Element) {
 	}
 	var root fr.Element
 	root.Mul(&c.shift, &c.blockRoots[offset])
-	omitted := c.omittedVanishing(root)
+	omitted := c.omitted.evaluate(root)
 	left.Mul(&left, &c.prefixScale)
 	weight.Mul(&left, &omitted)
 	return left, weight
