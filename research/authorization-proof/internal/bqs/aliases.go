@@ -51,6 +51,14 @@ func (s *RowMeasurement) withPackedWordAliases(firstAlias int) (*RowMeasurement,
 }
 
 func (s *RowMeasurement) packedWord(row *constraint.R1C, firstAlias int) (int, constraint.LinearExpression, bool) {
+	return matchPackedWord(row,
+		func(wire int) bool { return wire >= firstAlias && wire < s.wires && !s.booleanWire[wire-len(s.fixed)] },
+		func(wire int) bool {
+			return wire < len(s.fixed) || (wire < s.wires && s.booleanWire[wire-len(s.fixed)])
+		})
+}
+
+func matchPackedWord(row *constraint.R1C, canAlias, knownLinearBit func(int) bool) (int, constraint.LinearExpression, bool) {
 	form := row.R
 	if !constantOne(row.L) {
 		if !constantOne(row.R) {
@@ -58,10 +66,10 @@ func (s *RowMeasurement) packedWord(row *constraint.R1C, firstAlias int) (int, c
 		}
 		form = row.L
 	}
-	if wire, ok := s.packedWordDirection(row.O, form, firstAlias); ok {
+	if wire, ok := packedWordDirection(row.O, form, canAlias, knownLinearBit); ok {
 		return wire, form, true
 	}
-	wire, ok := s.packedWordDirection(form, row.O, firstAlias)
+	wire, ok := packedWordDirection(form, row.O, canAlias, knownLinearBit)
 	return wire, row.O, ok
 }
 
@@ -70,20 +78,16 @@ func constantOne(form constraint.LinearExpression) bool {
 		(form[0].IsConstant() || form[0].WireID() == 0)
 }
 
-func (s *RowMeasurement) packedWordDirection(word, form constraint.LinearExpression, firstAlias int) (int, bool) {
+func packedWordDirection(word, form constraint.LinearExpression, canAlias, knownLinearBit func(int) bool) (int, bool) {
 	if len(word) != 1 || len(form) < 2 || word[0].IsConstant() || word[0].CoeffID() != constraint.CoeffIdOne {
 		return 0, false
 	}
 	wire := word[0].WireID()
-	if wire < firstAlias || wire >= s.wires || s.booleanWire[wire-len(s.fixed)] {
+	if !canAlias(wire) {
 		return 0, false
 	}
 	for _, term := range form {
-		index := term.WireID()
-		if term.IsConstant() || index < len(s.fixed) {
-			continue
-		}
-		if index >= s.wires || !s.booleanWire[index-len(s.fixed)] {
+		if !term.IsConstant() && !knownLinearBit(term.WireID()) {
 			return 0, false
 		}
 	}

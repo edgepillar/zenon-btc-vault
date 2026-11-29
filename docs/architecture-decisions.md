@@ -640,6 +640,19 @@ challenges, noncanonical challenges, and changed Pedersen traces.
 [Signed Taproot wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46316569740/job/141514697075) ·
 [Archive wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46316569740/job/141514697391)
 
+A low-column congruence modulo `2^192` and the wider circuit field
+replace two carry checks for bounded BN254 products. At
+`fdf73193efdef0a0fd7e804f9370833feb31198d`, this layout uses
+11,665,251 equations and 253,850,012 Boolean witness bits. Replacing
+499,817 internal field words with their defining products reduces it
+to 11,165,434 equations and 65,419,003 bits at a 128-point coset.
+Both saved Proof B profiles satisfy the packed equations. The test
+rejects a changed instance, a changed transcript challenge and a
+truncated witness. The next measurement is the wider-field interpolation
+with the selected layout and an independently evaluated quotient.
+[Signed Taproot packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698561) ·
+[Archive packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698829)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.

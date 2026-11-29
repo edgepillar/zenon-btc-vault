@@ -26,12 +26,56 @@ type WideLinkedBlock struct {
 
 type wideStage struct {
 	WideLinkedBlock
-	boolean  []bool
+	layout   *wideLayout
 	products *productSubstitution
 }
 
+type wideLayout struct {
+	boolean    []bool
+	aliases    map[int]constraint.LinearExpression
+	omit       []bool
+	bits, rows int
+}
+
+func newWideLayout(source *bw6cs.R1CS, first int) (*wideLayout, error) {
+	private := source.GetNbInternalVariables()
+	wires := first + private
+	iter := source.GetR1CIterator()
+	columns, singles, err := explicitBooleanColumns(iter.Next, source.GetNbConstraints(), first, wires)
+	if err != nil {
+		return nil, err
+	}
+	layout := &wideLayout{
+		boolean: columns,
+		aliases: make(map[int]constraint.LinearExpression),
+		omit:    make([]bool, source.GetNbConstraints()),
+		bits:    private*fr.Bits - singles*(fr.Bits-1),
+		rows:    source.GetNbConstraints(),
+	}
+	canAlias := func(wire int) bool { return wire >= first && wire < wires && !columns[wire-first] }
+	knownLinear := func(wire int) bool { return wire < first || (wire < wires && columns[wire-first]) }
+	iter = source.GetR1CIterator()
+	for i, row := 0, iter.Next(); row != nil; i, row = i+1, iter.Next() {
+		if wire, ok := explicitBooleanRow(row); ok && wire >= first && wire < wires {
+			layout.omit[i] = true
+			layout.rows--
+			continue
+		}
+		if wire, form, ok := matchPackedWord(row, canAlias, knownLinear); ok {
+			if _, chosen := layout.aliases[wire]; !chosen {
+				layout.aliases[wire] = slices.Clone(form)
+				layout.omit[i] = true
+				layout.rows--
+				layout.bits -= fr.Bits
+			}
+		}
+	}
+	return layout, nil
+}
+
 // WideLinkedSystem uses a single Boolean representation of each shared
-// input and explicitly bounded Boolean columns for private words.
+// input and explicitly bounded Boolean columns for private words. It
+// reconstructs private words that are linear forms of known coordinates.
 type WideLinkedSystem struct {
 	stages      []wideStage
 	sharedWires int
@@ -45,11 +89,7 @@ func NewWideLinkedSystem(sharedWires int, blocks []WideLinkedBlock) (*WideLinked
 	}
 	system := &WideLinkedSystem{sharedWires: sharedWires, bits: sharedWires * fr.Bits, coset: 2}
 	used := make([]bool, sharedWires)
-	type layout struct {
-		boolean []bool
-		bits    int
-	}
-	layouts := make(map[*bw6cs.R1CS]layout)
+	layouts := make(map[*bw6cs.R1CS]*wideLayout)
 	for i, block := range blocks {
 		source := block.Source
 		if source == nil || source.Type != constraint.SystemR1CS || source.GetNbConstraints() == 0 {
@@ -72,22 +112,20 @@ func NewWideLinkedSystem(sharedWires int, blocks []WideLinkedBlock) (*WideLinked
 		}
 		wireLayout, ok := layouts[source]
 		if !ok {
-			iter := source.GetR1CIterator()
-			private := source.GetNbInternalVariables()
-			columns, single, err := explicitBooleanColumns(iter.Next, source.GetNbConstraints(), first, first+private)
+			var err error
+			wireLayout, err = newWideLayout(source, first)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("wider block %d: %w", i, err)
 			}
-			wireLayout = layout{columns, private*fr.Bits - single*(fr.Bits-1)}
 			layouts[source] = wireLayout
 		}
 		if wireLayout.bits > maxWitnessBits-system.bits {
 			return nil, errors.New("wider Boolean witness exceeds the prototype limit")
 		}
 		block.Inputs = slices.Clone(block.Inputs)
-		system.stages = append(system.stages, wideStage{WideLinkedBlock: block, boolean: wireLayout.boolean})
+		system.stages = append(system.stages, wideStage{WideLinkedBlock: block, layout: wireLayout})
 		system.bits += wireLayout.bits
-		system.rows += source.GetNbConstraints()
+		system.rows += wireLayout.rows
 	}
 	if slices.Contains(used, false) {
 		return nil, errors.New("the wider system contains an unused shared word")
@@ -115,9 +153,11 @@ func (s *WideLinkedSystem) SubstituteProducts(maxTerms int) (*WideLinkedSystem, 
 		if !found {
 			first := len(stage.Inputs) + 1
 			var err error
-			plan, err = planProductSubstitution(stage.Source.GetNbConstraints(), maxTerms, stage.walkRows,
+			plan, err = planProductSubstitution(stage.layout.rows, maxTerms, stage.walkRows,
 				func(wire int) bool {
-					return wire >= first && wire-first < len(stage.boolean) && !stage.boolean[wire-first]
+					_, aliased := stage.layout.aliases[wire]
+					return !aliased && wire >= first && wire-first < len(stage.layout.boolean) &&
+						!stage.layout.boolean[wire-first]
 				},
 				func(form constraint.LinearExpression) bool { return fixedLinearForm(form, 1) })
 			if err != nil {
@@ -134,15 +174,23 @@ func (s *WideLinkedSystem) SubstituteProducts(maxTerms int) (*WideLinkedSystem, 
 
 func (s wideStage) walkRows(visit func(int, *constraint.R1C) error) error {
 	iter := s.Source.GetR1CIterator()
-	count := 0
+	count, retained := 0, 0
 	for row := iter.Next(); row != nil; row = iter.Next() {
-		if err := visit(count, row); err != nil {
+		if count >= len(s.layout.omit) {
+			return errors.New("the wider R1CS iterator exposed too many rows")
+		}
+		omitted := s.layout.omit[count]
+		count++
+		if omitted {
+			continue
+		}
+		if err := visit(retained, row); err != nil {
 			return err
 		}
-		count++
+		retained++
 	}
-	if count != s.Source.GetNbConstraints() {
-		return errors.New("the wider R1CS iterator did not expose every row")
+	if count != len(s.layout.omit) || retained != s.layout.rows {
+		return errors.New("the wider R1CS iterator did not expose every retained row")
 	}
 	return nil
 }
@@ -208,12 +256,12 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 			return nil, fmt.Errorf("wider block %d: %w", i, err)
 		}
 		solved, ok := result.(*bw6cs.R1CSSolution)
-		if !ok || len(solved.W) != len(fixed)+len(stage.boolean) || !slices.Equal(solved.W[:len(fixed)], fixed) {
+		if !ok || len(solved.W) != len(fixed)+len(stage.layout.boolean) || !slices.Equal(solved.W[:len(fixed)], fixed) {
 			return nil, fmt.Errorf("wider block %d differs from its input bindings", i)
 		}
 		products := stage.productWires()
 		for j, value := range solved.W[len(fixed):] {
-			if stage.boolean[j] {
+			if stage.layout.boolean[j] {
 				if value.IsOne() {
 					packed[position/8] |= 1 << (position % 8)
 				} else if !value.IsZero() {
@@ -222,7 +270,14 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 				position++
 				continue
 			}
-			if factors, ok := products[len(fixed)+j]; ok {
+			wire := len(fixed) + j
+			if form, ok := stage.layout.aliases[wire]; ok {
+				if stage.linear(form, solved.W) != value {
+					return nil, fmt.Errorf("wider block %d column %d differs from its defining linear form", i, j)
+				}
+				continue
+			}
+			if factors, ok := products[wire]; ok {
 				if stage.product(factors, solved.W) != value {
 					return nil, fmt.Errorf("wider block %d column %d differs from its defining product", i, j)
 				}
@@ -232,6 +287,9 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 			packBinaryWord(packed, position, fr.Bits, word[:])
 			position += fr.Bits
 		}
+	}
+	if position != s.bits {
+		return nil, errors.New("the wider packed witness differs from its dimensions")
 	}
 	return packed, nil
 }
@@ -253,21 +311,27 @@ func (s *WideLinkedSystem) CheckRows(packed []byte) error {
 	index := 0
 	for _, stage := range s.stages {
 		values := stage.inputs(shared)
-		values = slices.Grow(values, len(stage.boolean))
+		values = slices.Grow(values, len(stage.layout.boolean))
 		first := len(values)
 		products := stage.productWires()
-		for j, single := range stage.boolean {
+		for j, single := range stage.layout.boolean {
 			var value fr.Element
-			if single {
+			_, aliased := stage.layout.aliases[first+j]
+			_, substituted := products[first+j]
+			switch {
+			case single:
 				value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
 				position++
-			} else if _, substituted := products[first+j]; !substituted {
+			case !aliased && !substituted:
 				var word [fr.Bytes]byte
 				unpackBinaryWord(packed, position, fr.Bits, word[:])
 				value.SetBytes(word[:])
 				position += fr.Bits
 			}
 			values = append(values, value)
+		}
+		for wire, form := range stage.layout.aliases {
+			values[wire] = stage.linear(form, values)
 		}
 		for wire, factors := range products {
 			values[wire] = stage.product(factors, values)
