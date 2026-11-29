@@ -5,6 +5,9 @@ The three active workflows cover [Bitcoin regtest](../.github/workflows/regtest.
 [end-to-end release](../.github/workflows/zeno-release-e2e.yml). The end-to-end run
 builds its proving tools from pinned source into empty caches. Each proof stage
 uses output from the current workflow run and checks its digest before use.
+The merge checks for PR #16 are Bitcoin regtest and Zeno evidence and
+Settlement checks. The [manual release experiment](../research/zeno-validity-devnet/README.md#running-the-manual-release-workflow)
+has a separate evidence requirement for a fresh devnet and regtest release.
 
 The [pre-consolidation tree](https://github.com/edgepillar/zenon-btc-vault/tree/5eb82c39991fa79568d9534e0f73bdc39fc9e469/.github/workflows)
 preserves the experiment workflows with their original retention periods.
@@ -36,3 +39,25 @@ In run `46026102217`, attempt 1, the tools job built and checked both binaries.
 [Statement job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/job/140454345462) ·
 [Proof attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/job/140458911997) ·
 [Tools job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026102217/job/140597785715)
+
+## Go toolchain pins
+
+| Go version | Workflow use | Pin |
+| --- | --- | --- |
+| `1.23.12` | Settlement overlay tests | Tests the pinned go-zenon module on its declared Go 1.23 series. |
+| `1.25.4` | Manual Ziren tool and MIPS guest builds | Matches the guest build's Go pin. The workflow checks the reproduced guest ELF digest and guest key. |
+| `1.26.0` | Archived release and signature checkers, manual devnet release, execution replay overlay | Keeps the qualified checker and replay toolchain. The execution job selects this version explicitly for its replay build. |
+| `1.26.8` | Authorization proof verification | Matches the version declared by the authorization proof's `go.mod`. |
+
+## PR #16 closeout checklist
+
+- [ ] Confirm Bitcoin regtest and all three Zeno check jobs pass on the final
+  PR source and record the run links. Record the manual release status separately.
+- [ ] Confirm the consolidation is on `main`, with the pinned source, original
+  run identifiers and retained archive digests linked from this history.
+- [ ] Map the tips of PRs #1–#15 and their evidence to the consolidated tree or
+  preserved refs. Confirm ownership and preservation before closing the PRs or
+  deleting their retired branches.
+- [ ] Reconcile the [public research brief](https://edgepillar.com/zenon-btc-vault-research/)
+  with the published revision and its verified results. Keep the archived
+  proof results and the fresh manual release status tied to their own revisions.

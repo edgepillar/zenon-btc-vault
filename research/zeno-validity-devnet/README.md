@@ -140,12 +140,29 @@ proposal from the current run and pass verified proof files by digest.
 
 After the proof stages, the restored devnet accepts the same commitment through
 Settlement. The runner checks the batch entry at its eligible Momentum and
-binds the contract proofs to the accepted post-state root. Bitcoin Core reopens
-the original regtest tip, checks the registered transaction again and confirms
-the exact bytes. A successful run records the state roots, both chain receipts
+binds the contract proofs to the accepted post-state root. The native release
+gate checks the SHA3-256 preimages and Ed25519 signatures of the selected
+Momentum and its successors. With that check complete, the release rechecks the
+registered spend against the original Bitcoin regtest tip and confirms the exact
+bytes. A successful run records the state roots, both chain receipts
 and the SHA-256 of the original signed transaction. The regtest data and signed
 transaction stay on the runner. The experiment uses a runner-held registration
 and the devnet's configured withdrawal delay.
+
+### Running the manual release workflow
+
+Start **Zeno release end to end** from Actions for the revision under test.
+The workflow accepts manual dispatch and uses evidence from the first attempt
+of that run. It keeps the stopped devnet state and the original Bitcoin regtest
+data on one runner while the separate proof jobs finish. The Groth16 artifact
+polling limit is 290 minutes, subject to the release job's total 350-minute
+limit. A fresh dispatch starts a new capture, registration and proof journal.
+
+The Groth16 job reserves at least 42 GiB of workspace and requires 42 GiB of
+combined RAM and swap. The standard Ubuntu runner lost communication in the
+consolidation run [46188054797](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797).
+Use the manual experiment for a fresh end-to-end result. Bitcoin regtest and
+Zeno evidence and Settlement checks cover the consolidation merge checks.
 
 ### Verified run
 

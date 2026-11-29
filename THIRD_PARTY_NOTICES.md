@@ -14,3 +14,8 @@ Their upstream notices and license terms apply to each dependency.
 
 The [evidence history](docs/evidence-history.md) identifies the original
 sources and run provenance of the committed synthetic fixtures.
+
+The Settlement and native checkpoint overlays compile into the pinned GPLv3
+go-zenon node. Distributions of that combined node must preserve upstream
+notices and satisfy GPLv3 corresponding-source requirements. Each separately
+fetched dependency retains its own upstream terms.

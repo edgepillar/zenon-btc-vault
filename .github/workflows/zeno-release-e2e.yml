@@ -2,21 +2,6 @@ name: Zeno release end to end
 
 on:
   workflow_dispatch:
-  push:
-    branches: [consolidate-vault]
-    paths:
-      - .github/workflows/zeno-release-e2e.yml
-      - .github/scripts/install-bitcoind.sh
-      - vault_evidence/**
-      - regtest.py
-      - mock_release.py
-      - withdrawal_authorization.py
-      - research/zeno-batch-proof/**
-      - research/zeno-validity-devnet/**
-      - research/zeno-validity-statement/**
-      - research/zeno-native-checkpoint/**
-      - research/zeno-settlement-proof/**
-      - research/zeno-contract-authorization/**
 
 permissions:
   actions: read
@@ -179,11 +164,14 @@ jobs:
         timeout-minutes: 46
         shell: bash
         run: |
+          umask 077
           (
             cd "$VALIDITY_WORK"
             sha256sum --check --strict capture.sha256
             sha256sum --check --strict fixture.sha256
           )
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$VALIDITY_WORK/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
           timeout --kill-after=30s 44m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -196,12 +184,7 @@ jobs:
       - name: Replay the signed checkpoint after stopping the devnet
         timeout-minutes: 3
         shell: bash
-        env:
-          GOPROXY: 'off'
-          GOSUMDB: 'off'
-        run: |
-          go build -trimpath -o "$VALIDITY_WORK/verify-signatures" research/zeno-native-checkpoint/verify-signatures.go
-          python3 -B -m vault_evidence.native_checkpoint "$VALIDITY_WORK" --replay "$VALIDITY_WORK/verify-signatures"
+        run: python3 -B -m vault_evidence.native_checkpoint "$VALIDITY_WORK" --replay "$VALIDITY_WORK/verify-signatures"
 
       - name: Bind the published release receipt to the native checkpoint
         timeout-minutes: 3

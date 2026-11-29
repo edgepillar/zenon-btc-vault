@@ -49,3 +49,7 @@ The mock holds an already signed transaction in cleartext and controls its relea
 The fixed-output spend covers a single known recipient. A transferable BTC peg would also need accounting, recipient selection and refund reconciliation. The test uses regtest fees and synthetic funds to exercise the transaction flow. Production proving, storage and fee costs remain unmeasured.
 
 The vault is an independent experiment inspired by David Tse, Nikhil Vanjani, and Psi Vesely, *Praxis: Practical Witness Encryption for NP*, IACR ePrint 2026/2971. [Read the Praxis preprint](https://eprint.iacr.org/2026/2971)
+
+## License
+
+Original material in this repository is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`). Third-party material retains the terms in [Third-party sources](THIRD_PARTY_NOTICES.md).

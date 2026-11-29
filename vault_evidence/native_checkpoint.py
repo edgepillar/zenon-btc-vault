@@ -206,6 +206,11 @@ def attest(work, *, run_controls):
     retain_checkpoint(work, result)
 
 
+def check_signatures(verifier, headers):
+    payload = json.dumps({"headers": headers}, separators=(",", ":")).encode("ascii")
+    return subprocess.run([str(verifier)], input=payload, capture_output=True, timeout=10)
+
+
 def replay_checkpoint(work, verifier):
     eligible = eligible_checkpoint(work)
     record = read_json(work / "native-checkpoint.json", MAX_RECORD)
@@ -220,13 +225,9 @@ def replay_checkpoint(work, verifier):
     selected, cut = checkpoint_summary(headers[0]), checkpoint_summary(headers[-1])
     require(record["selected"] == selected and record["cut"] == cut, "Native summary differs from its signed headers")
 
-    def check_signatures(segment):
-        payload = json.dumps({"headers": segment}, separators=(",", ":")).encode("ascii")
-        return subprocess.run([str(verifier)], input=payload, capture_output=True, timeout=10)
-
-    require(check_signatures(headers).returncode == 0, "Offline Momentum signature verification failed")
+    require(check_signatures(verifier, headers).returncode == 0, "Offline Momentum signature verification failed")
     changed = [{**headers[0], "signature": base64.b64encode(bytes(64)).decode("ascii")}, *headers[1:]]
-    rejected = check_signatures(changed)
+    rejected = check_signatures(verifier, changed)
     require(rejected.returncode == 1 and rejected.stderr == b"Momentum signature differs\n",
             "The signature control did not refuse the altered witness")
 
@@ -247,13 +248,15 @@ def replay_checkpoint(work, verifier):
     print(f"Verified {result['headerSignatures']} Momentum signatures and {result['cutStatePaths']} cut state paths")
 
 
-def release_after_checkpoint(work, bitcoind):
+def release_after_checkpoint(work, bitcoind, verifier):
     check_proposal_network(work)
     registration = read_json(work / "registration.json", 16_384)
 
     def guard(eligible):
         wait_for_cut(eligible["height"] + SUCCESSORS)
         result = select_checkpoint(eligible)
+        require(check_signatures(verifier, result["headers"]).returncode == 0,
+                "Momentum signature or signed preimage verification failed before release")
         retain_checkpoint(work, result)
         return {"requiredSuccessors": SUCCESSORS, "cut": result["cut"]}
 
@@ -268,14 +271,17 @@ def main():
     modes.add_argument("--check-views", action="store_true")
     modes.add_argument("--bitcoind", type=Path)
     modes.add_argument("--replay", type=Path)
+    parser.add_argument("--verifier", type=Path, help="Offline Momentum verifier required with --bitcoind")
     args = parser.parse_args()
+    if (args.bitcoind is None) != (args.verifier is None):
+        parser.error("--bitcoind and --verifier must be supplied together")
     try:
         if args.check_genesis:
             check_proposal_network(args.work)
         elif args.replay is not None:
             replay_checkpoint(args.work, args.replay)
         elif args.bitcoind is not None:
-            release_after_checkpoint(args.work, args.bitcoind)
+            release_after_checkpoint(args.work, args.bitcoind, args.verifier)
         else:
             attest(args.work, run_controls=args.check_views)
     except (RegtestError, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:

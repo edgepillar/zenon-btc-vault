@@ -54,6 +54,7 @@ if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resum
   test "$(git -C "$node" rev-parse HEAD)" = "$node_revision"
   test -s "$work/pending.json"
   if [[ "$mode" = resume-native-release ]]; then
+    test -x "$work/verify-signatures"
     cmp "$research/zeno-native-checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/native_checkpoint_devnet.go"
   fi
   trap stop_owned_devnet EXIT
@@ -65,7 +66,7 @@ if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resum
     devnet_command 20m submit-release "$work"
   fi
   if [[ "$mode" = resume-native-release ]]; then
-    checkpoint_command --bitcoind "$work/bitcoind"
+    checkpoint_command --bitcoind "$work/bitcoind" --verifier "$work/verify-signatures"
   fi
   exit
 fi

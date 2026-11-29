@@ -49,9 +49,13 @@ It verifies 31 signatures and six state paths over Momentum 151 through 181.
 
 The [regtest release workflow](../../.github/workflows/zeno-release-e2e.yml)
 uses the same selector on a new batch whose authorization binds a registered
-Bitcoin transaction. It rechecks the Bitcoin tip, refund window and
-registration after the native check and before publishing the signed bytes to
-Bitcoin Core regtest. The first integrated run accepted at Momentum 130,
+Bitcoin transaction. The release guard verifies the selected segment's v3
+hash preimages and Ed25519 signatures before the Bitcoin spend. It then
+rechecks the Bitcoin tip, refund window and registration before publishing the
+signed bytes to Bitcoin Core regtest. Replay after stopping the devnet uses
+the same verifier on the retained record.
+
+The first integrated run accepted at Momentum 130,
 selected eligible Momentum 159, verified the segment through Momentum 189
 and confirmed the 999,000-satoshi output in Bitcoin regtest block 103.
 [Original integrated run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873#summary-140887845505)
