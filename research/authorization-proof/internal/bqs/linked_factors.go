@@ -45,6 +45,7 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 	}
 	var local stageFactors
 	commonLeft, commonRight := make(fr.Vector, len(s.sharedOffsets)), make(fr.Vector, len(s.sharedOffsets))
+	digitLeft, digitRight := make(fr.Vector, s.SharedBits()), make(fr.Vector, s.SharedBits())
 	z0 := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
 	for i, stage := range s.stages {
@@ -64,6 +65,21 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 			commonLeft[index].Add(&commonLeft[index], &a)
 			commonRight[index].Add(&commonRight[index], &b)
 		}
+		for wire, digit := range stage.layout.inputBits {
+			input := stage.inputs[digit.wire-1]
+			if input.Shared == -1 {
+				if readFieldBit(input.Fixed, digit.shift) != 0 {
+					commonLeft[0].Add(&commonLeft[0], &local.left[wire])
+					commonRight[0].Add(&commonRight[0], &local.right[wire])
+				}
+				continue
+			}
+			coordinate := s.sharedOffsets[input.Shared] + digit.shift
+			if coordinate < s.sharedOffsets[input.Shared+1] {
+				digitLeft[coordinate].Add(&digitLeft[coordinate], &local.left[wire])
+				digitRight[coordinate].Add(&digitRight[coordinate], &local.right[wire])
+			}
+		}
 	}
 	finishFactorOffsets(weights, s.rows, constraintPoints, coset, z0, &outsideBits, &commonLeft[0], &commonRight[0])
 	if err := visit(0, commonLeft[0], commonRight[0]); err != nil {
@@ -71,7 +87,11 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 	}
 	for i := range len(s.sharedOffsets) - 1 {
 		start, end := s.sharedOffsets[i], s.sharedOffsets[i+1]
-		if err := emitWordFactors(weights, start+1, end-start, commonLeft[i+1], commonRight[i+1], visit); err != nil {
+		if err := emitWordFactors(weights, start+1, end-start, commonLeft[i+1], commonRight[i+1], func(i int, a, b fr.Element) error {
+			a.Add(&a, &digitLeft[i-1])
+			b.Add(&b, &digitRight[i-1])
+			return visit(i, a, b)
+		}); err != nil {
 			return err
 		}
 	}
@@ -87,6 +107,9 @@ func (s *LinkedSystem) evaluateFactors(point fr.Element, coset int, visit func(i
 			return fmt.Errorf("linked block %d: %w", i, err)
 		}
 		for wire := len(stage.inputs) + 1; wire < stage.layout.wires; wire++ {
+			if _, shared := stage.layout.inputBits[wire]; shared {
+				continue
+			}
 			if _, alias := stage.layout.aliases[wire]; alias {
 				continue
 			}

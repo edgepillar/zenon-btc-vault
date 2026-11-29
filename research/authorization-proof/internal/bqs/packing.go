@@ -16,8 +16,7 @@ func checkPackedLength(packed []byte, bits int) error {
 	return nil
 }
 
-// The two supported widths encode a Boolean wire or an entire scalar field
-// word. Both are written least significant bit first at any bit position.
+// Packed words are written least significant bit first at any bit position.
 func packWord(packed []byte, position, width int, value fr.Element) bool {
 	if width == 1 {
 		if value.IsOne() {
@@ -27,8 +26,11 @@ func packWord(packed []byte, position, width int, value fr.Element) bool {
 		return value.IsZero()
 	}
 	word := value.Bytes()
-	for j := range word {
-		chunkWidth := min(8, fr.Bits-j*8)
+	if !fitsWordWidth(word, width) {
+		return false
+	}
+	for j := range (width + 7) / 8 {
+		chunkWidth := min(8, width-j*8)
 		chunk := word[len(word)-1-j]
 		index, shift := position/8, uint(position%8)
 		packed[index] |= chunk << shift
@@ -40,14 +42,27 @@ func packWord(packed []byte, position, width int, value fr.Element) bool {
 	return true
 }
 
+func fitsWordWidth(word [fr.Bytes]byte, width int) bool {
+	if width == fr.Bits {
+		return true
+	}
+	index := len(word) - width/8 - 1
+	for _, high := range word[:index] {
+		if high != 0 {
+			return false
+		}
+	}
+	return word[index]>>(width%8) == 0
+}
+
 func unpackWord(packed []byte, position, width int) (value fr.Element) {
 	if width == 1 {
 		value.SetUint64(uint64(packed[position/8]>>(position%8)) & 1)
 		return value
 	}
 	var word [fr.Bytes]byte
-	for j := range word {
-		chunkWidth := min(8, fr.Bits-j*8)
+	for j := range (width + 7) / 8 {
+		chunkWidth := min(8, width-j*8)
 		index, shift := position/8, uint(position%8)
 		chunk := packed[index] >> shift
 		if int(shift)+chunkWidth > 8 {

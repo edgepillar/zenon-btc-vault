@@ -27,6 +27,7 @@ func (c *quadraticProductControl) Define(api frontend.API) error {
 }
 
 func TestLinkedQuadraticProducts(t *testing.T) {
+	t.Run("shared input decompositions", checkLinkedInputDecompositions)
 	source := compileDirectRelation(t, "quadratic-product-control", &quadraticProductControl{}).(*bn254cs.R1CS)
 	inputs := make([]bqs.LinkedInput, 6)
 	for i := range inputs {
@@ -60,6 +61,48 @@ func TestLinkedQuadraticProducts(t *testing.T) {
 	}
 	if system.Constraints()-limited.Constraints() != 1 {
 		t.Fatal("the stated product budget must limit the substitutions")
+	}
+}
+
+type linkedDigitControl struct {
+	Input, Digit frontend.Variable
+	width, bit   int
+}
+
+func (c *linkedDigitControl) Define(api frontend.API) error {
+	digits := api.ToBinary(c.Input, c.width)
+	api.AssertIsEqual(c.Digit, digits[c.bit])
+	return nil
+}
+
+func checkLinkedInputDecompositions(t *testing.T) {
+	narrow := compileDirectRelation(t, "linked-input-short", &linkedDigitControl{width: 6, bit: 3}).(*bn254cs.R1CS)
+	wide := compileDirectRelation(t, "linked-input-wide", &linkedDigitControl{width: 8, bit: 7}).(*bn254cs.R1CS)
+	value := *new(fr.Element).SetUint64(27)
+	system, err := bqs.NewLinkedSystem(3, []bqs.LinkedBlock{
+		{Source: narrow, Inputs: []bqs.LinkedInput{{Shared: 0}, {Shared: 1}}},
+		{Source: wide, Inputs: []bqs.LinkedInput{{Shared: 0}, {Shared: 2}}},
+		{Source: narrow, Inputs: []bqs.LinkedInput{{Shared: -1, Fixed: value}, {Shared: 1}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if system.SharedBitOffset(1) != 6 || system.WitnessBits() != system.SharedBits() {
+		t.Fatal("the shortest decomposition must determine the input width and supply the digits")
+	}
+	shared := fr.Vector{value, fr.One(), {}}
+	packed, err := system.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLinkedQAPPoint(t, system, packed)
+	packed[0] ^= 1 << 3
+	if err := system.CheckRows(packed); err == nil {
+		t.Fatal("the linked input digit check accepted a changed bit")
+	}
+	shared[0].SetUint64(64)
+	if _, err := system.Pack(shared); err == nil {
+		t.Fatal("packing accepted an input outside its shortest decomposition")
 	}
 }
 

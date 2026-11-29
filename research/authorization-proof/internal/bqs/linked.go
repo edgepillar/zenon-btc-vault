@@ -66,8 +66,8 @@ func NewLinkedSystem(sharedWires int, blocks []LinkedBlock) (*LinkedSystem, erro
 			internalBits -= width
 			switch {
 			case input.Shared == -1:
-				if width == 1 && !input.Fixed.IsZero() && !input.Fixed.IsOne() {
-					return nil, fmt.Errorf("linked block %d input %d requires a Boolean constant", i, wire)
+				if !fitsWordWidth(input.Fixed.Bytes(), width) {
+					return nil, fmt.Errorf("linked block %d fixed input %d exceeds its packed width", i, wire)
 				}
 			case input.Shared < 0 || input.Shared >= sharedWires:
 				return nil, fmt.Errorf("linked block %d input %d refers to an unknown shared wire", i, wire)
@@ -122,7 +122,7 @@ func (s *LinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 	for i, value := range shared {
 		start, end := s.sharedOffsets[i], s.sharedOffsets[i+1]
 		if !packWord(packed, start, end-start, value) {
-			return nil, fmt.Errorf("linked shared wire %d is not Boolean", i)
+			return nil, fmt.Errorf("linked shared wire %d exceeds its packed width", i)
 		}
 	}
 	for i, stage := range s.stages {

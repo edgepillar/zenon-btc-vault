@@ -31,6 +31,8 @@ type RowMeasurement struct {
 	omitBooleanRows bool
 	aliases         map[int]constraint.LinearExpression
 	aliasRows       []bool
+	inputWidths     map[int]int
+	inputBits       map[int]inputBit
 }
 
 func NewRowMeasurement(source *bn254cs.R1CS, public []fr.Element) (*RowMeasurement, error) {
@@ -219,12 +221,21 @@ func (s *RowMeasurement) wireWidth(wire int) int {
 	if s.booleanWire != nil && s.booleanWire[wire-len(s.fixed)] {
 		return 1
 	}
+	if width, limited := s.inputWidths[wire]; limited {
+		return width
+	}
 	return fr.Bits
 }
 
 func (s *RowMeasurement) packSuffix(packed []byte, position, firstWire int, assignment fr.Vector, products map[int]productFactors) error {
 	for wire := firstWire; wire < s.wires; wire++ {
 		value := assignment[wire]
+		if digit, shared := s.inputBits[wire]; shared {
+			if value != *new(fr.Element).SetUint64(readFieldBit(assignment[digit.wire], digit.shift)) {
+				return fmt.Errorf("field wire %d differs from its linked input bit", wire)
+			}
+			continue
+		}
 		if expression, ok := s.aliases[wire]; ok {
 			if value != s.linear(expression, assignment) {
 				return fmt.Errorf("field wire %d differs from its bit expression", wire)
@@ -239,7 +250,7 @@ func (s *RowMeasurement) packSuffix(packed []byte, position, firstWire int, assi
 		}
 		width := s.wireWidth(wire)
 		if !packWord(packed, position, width, value) {
-			return fmt.Errorf("field wire %d differs from its Boolean equation", wire)
+			return fmt.Errorf("field wire %d exceeds its packed width", wire)
 		}
 		position += width
 	}
@@ -290,6 +301,10 @@ func (s *RowMeasurement) unpack(packed []byte) (fr.Vector, error) {
 
 func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, values fr.Vector, products map[int]productFactors) {
 	for wire := firstWire; wire < s.wires; wire++ {
+		if digit, shared := s.inputBits[wire]; shared {
+			values[wire].SetUint64(readFieldBit(values[digit.wire], digit.shift))
+			continue
+		}
 		if _, ok := s.aliases[wire]; ok {
 			continue
 		}

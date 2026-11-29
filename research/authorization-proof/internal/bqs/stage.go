@@ -20,5 +20,12 @@ func linkedStageLayout(source *bn254cs.R1CS) (*RowMeasurement, error) {
 	if err != nil {
 		return nil, err
 	}
-	return layout.withPackedWordAliases(firstInternal)
+	layout, err = layout.withPackedWordAliases(firstInternal)
+	if err != nil {
+		return nil, err
+	}
+	if err := layout.reuseLinkedInputBits(firstInternal); err != nil {
+		return nil, err
+	}
+	return layout, nil
 }
