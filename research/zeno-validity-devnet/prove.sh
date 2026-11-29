@@ -88,33 +88,8 @@ case "$stage" in
     mkdir tmp
     export TMPDIR="$work/tmp"
     ulimit -f 2097152
-    groth16_command=(
-      /usr/bin/time -f 'VALIDITY_GROTH16_SECONDS %e MAX_RSS_KIB %M EXIT %x'
+    /usr/bin/time -f 'VALIDITY_GROTH16_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
       timeout --kill-after=30s 150m nice -n 8 ./validity-wrapper groth16 "$JOURNAL" outer.bin circuit fixture.json
-    )
-    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-      grep -qw memory /sys/fs/cgroup/cgroup.controllers
-      grep -qw cpu /sys/fs/cgroup/cgroup.controllers
-      memory_kib="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
-      # Keep physical memory available to the runner while allowing prover swap.
-      memory_high_kib="$((memory_kib - 2 * 1024 * 1024))"
-      memory_max_kib="$((memory_kib - 1536 * 1024))"
-      test "$memory_high_kib" -gt 0
-      printf 'VALIDITY_GROTH16_RUNNER_KIB total=%s high=%s max=%s\n' \
-        "$memory_kib" "$memory_high_kib" "$memory_max_kib"
-      sudo -n systemd-run --wait --pipe --collect --same-dir \
-        --uid="$(id -u)" --gid="$(id -g)" \
-        --property="MemoryHigh=${memory_high_kib}K" \
-        --property="MemoryMax=${memory_max_kib}K" \
-        --property=CPUQuota=300% --property=RuntimeMaxSec=151min \
-        --property=UMask=0077 --property=LimitFSIZE=2147483648 \
-        --setenv="TMPDIR=$TMPDIR" --setenv=GOMAXPROCS=3 --setenv=RAYON_NUM_THREADS=3 \
-        --setenv="GOGC=${GOGC:-60}" --setenv="RUST_LOG=${RUST_LOG:-info}" \
-        --setenv="ZKM_IMM_WRAP_VK=${ZKM_IMM_WRAP_VK:-false}" \
-        "${groth16_command[@]}"
-    else
-      "${groth16_command[@]}"
-    fi
     test "$(stat -c%s fixture.json)" -le 8192
     jq -e --arg journal "$JOURNAL" --arg key "$GUEST_KEY" \
       '.journal == $journal and .guestKey == $key and (.proof | test("^[a-f0-9]{512}$"))' fixture.json >/dev/null

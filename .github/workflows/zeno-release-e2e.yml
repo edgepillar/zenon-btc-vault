@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select pending proposal capture or the full release
+        description: Select a full release, proposal capture, or archived Groth16 recovery
         type: choice
-        options: [full, capture]
+        options: [full, capture, wrapper-replay]
         default: full
 
 permissions:
@@ -367,6 +367,7 @@ jobs:
     timeout-minutes: 135
     outputs:
       sha256: ${{ steps.outer.outputs.sha256 }}
+      artifact_id: ${{ steps.upload_outer.outputs.artifact-id }}
     env:
       JOURNAL: ${{ needs.core.outputs.journal }}
       INPUT_SHA256: ${{ needs.compress.outputs.sha256 }}
@@ -397,6 +398,7 @@ jobs:
         shell: bash
         run: bash research/zeno-validity-devnet/prove.sh outer "$VALIDITY_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload_outer
         with:
           name: zeno-validity-release-outer
           path: ${{ env.VALIDITY_WORK }}/outer.bin
@@ -406,14 +408,20 @@ jobs:
 
   groth16:
     needs: [tools, core, outer]
+    if: ${{ !cancelled() && (inputs.mode == 'wrapper-replay' || (needs.tools.result == 'success' && needs.core.result == 'success' && needs.outer.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 215
     outputs:
       sha256: ${{ steps.groth16.outputs.sha256 }}
     env:
       JOURNAL: ${{ needs.core.outputs.journal }}
-      INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
-      WRAPPER_SHA256: ${{ needs.tools.outputs.wrapper_sha256 }}
+      INPUT_SHA256: ${{ inputs.mode == 'wrapper-replay' && '262db375371dc9f863eca8397816aef6e9f210676150739e2eb8af4bbe5d3d5d' || needs.outer.outputs.sha256 }}
+      WRAPPER_SHA256: ${{ inputs.mode == 'wrapper-replay' && 'ca0ed7813098814a9eef3d7772488eb222001dc9c8128c3a61a5f246665b3f39' || needs.tools.outputs.wrapper_sha256 }}
+      REPLAY_RUN: '46188054797'
+      REPLAY_HEAD: 2c4e2e5d484de695b6eccc549651e9a19ca9b511
+      REPLAY_PROPOSAL_ID: '15281776530'
+      REPLAY_OUTER_ID: '15286173615'
+      REPLAY_WRAPPER_ID: '15281240333'
       GOMAXPROCS: '4'
       GOGC: '60'
       RUST_LOG: info
@@ -437,16 +445,74 @@ jobs:
           test "$free_bytes" -ge "$((42 * 1024 * 1024 * 1024))"
           work="$(mktemp -d "$base/zeno-live-groth16.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - name: Select the verified wrapper and outer proof from the interrupted run
+        if: inputs.mode == 'wrapper-replay'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          root="repos/$GITHUB_REPOSITORY/actions"
+          attempt="$root/runs/$REPLAY_RUN/attempts/1"
+          timeout 30s gh api "$attempt" | jq -e '
+            .id == (env.REPLAY_RUN | tonumber) and .run_attempt == 1 and .head_sha == env.REPLAY_HEAD and
+            .status == "completed" and .conclusion == "failure" and .event == "push"
+          ' >/dev/null
+          timeout 30s gh api "$attempt/jobs?per_page=20" | jq -e '
+            [.jobs[] | select(.head_sha == env.REPLAY_HEAD and .conclusion == "success") | .id] as $passed |
+            all(141112313124, 141114701334, 141138290258, 141153561591; IN($passed[])) and
+            any(.jobs[]; .id == 141159750011 and .head_sha == env.REPLAY_HEAD and .conclusion == "failure")
+          ' >/dev/null
+          check_archive() {
+            local id="$1" name="$2" size="$3" hash="$4"
+            timeout 30s gh api "$root/artifacts/$id" | jq -e --arg id "$id" --arg name "$name" \
+                --arg size "$size" --arg hash "$hash" '
+              .id == ($id | tonumber) and .name == $name and .expired == false and
+              .size_in_bytes == ($size | tonumber) and .digest == ("sha256:" + $hash) and
+              .workflow_run.id == (env.REPLAY_RUN | tonumber) and .workflow_run.head_sha == env.REPLAY_HEAD and
+              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+              .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+            ' >/dev/null
+          }
+          check_archive "$REPLAY_PROPOSAL_ID" zeno-validity-release-proposal 7354 \
+            dd96cf688f78e42fda4ef55a445f260a29985a42f4ce79a712aff305ea48f03e
+          check_archive "$REPLAY_OUTER_ID" zeno-validity-release-outer 353472 \
+            c44e3ed1736f6acad5d159ea8847b4f434311bc4d45d7a36c7a26180e557a058
+          check_archive "$REPLAY_WRAPPER_ID" zeno-release-tool-wrapper 91586346 \
+            c61263b1a7af414013a75f214aa16dfae646a1d10b7ccd5b3e00e1889596f6a9
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        if: inputs.mode == 'wrapper-replay'
+        with:
+          digest-mismatch: error
+          artifact-ids: ${{ env.REPLAY_PROPOSAL_ID }}
+          path: ${{ env.VALIDITY_WORK }}/replay-proposal
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ env.REPLAY_RUN }}
+      - name: Pin the journal from the original verified proposal
+        if: inputs.mode == 'wrapper-replay'
+        shell: bash
+        run: |
+          cd "$VALIDITY_WORK/replay-proposal"
+          sha256sum --check --strict capture.sha256
+          journal="$(jq -er '.journal | select(test("^[a-f0-9]{64}$"))' statement.json)"
+          printf 'JOURNAL=%s\n' "$journal" >> "$GITHUB_ENV"
+          printf 'VALIDITY_GROTH16_REPLAY_JOURNAL %s\n' "$journal"
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           digest-mismatch: error
-          name: zeno-validity-release-outer
+          artifact-ids: ${{ inputs.mode == 'wrapper-replay' && env.REPLAY_OUTER_ID || needs.outer.outputs.artifact_id }}
           path: ${{ env.VALIDITY_WORK }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.mode == 'wrapper-replay' && env.REPLAY_RUN || github.run_id }}
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           digest-mismatch: error
-          artifact-ids: ${{ needs.tools.outputs.wrapper_id }}
+          artifact-ids: ${{ inputs.mode == 'wrapper-replay' && env.REPLAY_WRAPPER_ID || needs.tools.outputs.wrapper_id }}
           path: ${{ env.VALIDITY_WORK }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.mode == 'wrapper-replay' && env.REPLAY_RUN || github.run_id }}
       - name: Prepare the pinned Groth16 circuit
         timeout-minutes: 47
         shell: bash
@@ -460,6 +526,21 @@ jobs:
             cd "$VALIDITY_WORK"
             sha256sum fixture.json > fixture.sha256
           )
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        if: inputs.mode == 'wrapper-replay'
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Independently verify the recovered proof and selected journal
+        if: inputs.mode == 'wrapper-replay'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          work="$VALIDITY_WORK"
+          GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" \
+            timeout --kill-after=5s 8m bash research/zeno-release-audit/build-checker.sh "$work"
+          timeout 30s "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$JOURNAL" < "$work/fixture.json"
+          printf 'VALIDITY_GROTH16_REPLAY_VERIFIED %s\n' "$JOURNAL"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: zeno-validity-release-groth16
