@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -349,9 +349,9 @@ jobs:
           retention-days: 90
 
   release-relation:
-    if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap'
+    if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap') && 55 || 16 }}
+    timeout-minutes: ${{ (inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights') && 55 || 16 }}
     strategy:
       fail-fast: false
       matrix:
@@ -471,9 +471,10 @@ jobs:
       - name: Check the linked release relation over the BW6-761 scalar field
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: ${{ inputs.sprint_b == 'release-wide-qap' && 38 || 8 }}
+        timeout-minutes: ${{ (inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights') && 38 || 8 }}
         env:
           RELEASE_RELATION_WIDE_QAP: ${{ inputs.sprint_b == 'release-wide-qap' }}
+          RELEASE_RELATION_PRAXIS_WEIGHTS: ${{ inputs.sprint_b == 'release-praxis-weights' }}
         run: |
           umask 077
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
@@ -484,6 +485,11 @@ jobs:
             test_timeout=36m
             go_timeout=35m
             export GOMEMLIMIT=11GiB
+          fi
+          if [[ "$RELEASE_RELATION_PRAXIS_WEIGHTS" == true ]]; then
+            timeout --kill-after=5s 3m go test -mod=readonly -count=1 -v ./internal/praxis
+            test_timeout=32m
+            go_timeout=31m
           fi
           format='WIDE_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" \

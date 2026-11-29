@@ -25,6 +25,7 @@ import (
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
 type releasePort struct{ field, shared string }
@@ -639,6 +640,9 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		debug.FreeOSMemory()
 		checkWideQAPFactors(t, system, alternate, packed, point, qap.Left, qap.Right)
 	}
+	if os.Getenv("RELEASE_RELATION_PRAXIS_WEIGHTS") == "true" {
+		checkWidePraxisWeights(t, packed, system.WitnessBits(), instance)
+	}
 }
 
 func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, packed []byte,
@@ -689,4 +693,38 @@ func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, pa
 	}
 	t.Logf("WIDE_RELEASE_FACTORS coordinates=%d comparison_point=5 both_factors=matched changed_instance=bound domain_point=rejected factor_ms=%d sha256=%x",
 		coordinates, elapsed.Milliseconds(), hash.Sum(nil))
+}
+
+func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instance [32]byte) {
+	t.Helper()
+	const degree, rows = 64, 77
+	seed := sha256.Sum256(append([]byte("zenon-btc-vault/praxis/retained-proof-fixture/v1/"), instance[:]...))
+	matrix, err := praxis.NewFormMatrix(seed, degree, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	form, err := matrix.WitnessForm(packed, witnessBits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	formTime := time.Since(started)
+	started = time.Now()
+	weights, err := praxis.BuildWeights(form, *new(bw6fr.Element).SetUint64(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weightsTime := time.Since(started)
+	if len(form) != (rows+1)*degree || weights.U[0].IsZero() {
+		t.Fatal("the retained proof requires a nonzero key weight in the selected form matrix")
+	}
+	hash := sha256.New()
+	for _, vector := range []bw6fr.Vector{form, weights.U, weights.V, weights.Ties[0], weights.Ties[1], weights.Ties[2]} {
+		for _, entry := range vector {
+			encoded := entry.Bytes()
+			hash.Write(encoded[:])
+		}
+	}
+	t.Logf("WIDE_RELEASE_PRAXIS_WEIGHTS witness_bits=%d ring_degree=%d rows=%d columns=%d forms=%d form_ms=%d weights_ms=%d ties=3 nonzero_key_weight=true sha256=%x",
+		witnessBits, degree, rows, (witnessBits+degree-1)/degree, len(form), formTime.Milliseconds(), weightsTime.Milliseconds(), hash.Sum(nil))
 }
