@@ -383,9 +383,8 @@ multiplicative generator `g`. Its product reduction is modulo
 allocating its coefficient vectors and exercised the quotient identities
 on the G1, target-field multiplication and G2 components. The G2 process
 took 30.53 seconds at 2,026,916 KiB peak RSS. One coefficient vector on the
-full verifier domain would occupy 8 GiB. The current polynomial prototype
-is bounded at 2^25 points. Complete verifier interpolation, ciphertext
-generation and decryption remain open.
+full verifier domain would occupy 8 GiB. The dense polynomial prototype
+is bounded at 2^25 points.
 [Coset and component qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46302507711/job/141470384846)
 
 The linked program at `c6cecd12317fa269ff9da451a79d6f1890381411` packed
@@ -411,6 +410,17 @@ interpolation. For the complete Taproot relation, direct evaluation took
 34.698 seconds and factor streaming took 48.632 seconds. The entire
 Linux test process used 3,091,300 KiB peak RSS.
 [Signed Taproot point evaluation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46304202579/job/141475725816)
+
+At `455e8854edac0eb7e387f4daf6700296fb2de70a`, the Taproot witness also
+produced the complete remainder and factor-difference polynomials on the
+4,194,304-point row subgroup. Both matched their direct evaluations at
+the test point. The difference polynomial gives `A - B` from the row
+subgroup and the distinguished point, so the quotient construction can
+reuse a single full-domain factor vector. Interpolating the two row
+polynomials took 7.534 seconds. The `release-qap` workflow mode exercises
+the full-size quotient under a bounded runtime. Ciphertext generation and
+decryption remain open.
+[Full row polynomial qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46304702971/job/141477279051)
 
 ### Published parameter profiles
 
