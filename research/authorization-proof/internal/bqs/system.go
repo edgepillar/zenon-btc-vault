@@ -82,25 +82,32 @@ func (s *RowMeasurement) WithExplicitBooleanWidths() (*RowMeasurement, error) {
 	}
 	narrowed := *s
 	private := s.wires - len(s.fixed)
-	narrowed.booleanWire = make([]bool, private)
-	narrowed.bits = private * fr.Bits
 	iter := s.source.GetR1CIterator()
+	columns, single, err := explicitBooleanColumns(iter.Next, s.source.GetNbConstraints(), len(s.fixed), s.wires)
+	if err != nil {
+		return nil, err
+	}
+	narrowed.booleanWire = columns
+	narrowed.bits = private*fr.Bits - single*(fr.Bits-1)
+	return &narrowed, nil
+}
+
+func explicitBooleanColumns(next func() *constraint.R1C, constraints, first, wires int) ([]bool, int, error) {
+	columns := make([]bool, wires-first)
+	single := 0
 	count := 0
-	for row := iter.Next(); row != nil; row = iter.Next() {
+	for row := next(); row != nil; row = next() {
 		count++
 		wire, ok := explicitBooleanRow(row)
-		if ok && wire >= len(s.fixed) && wire < s.wires {
-			index := wire - len(s.fixed)
-			if !narrowed.booleanWire[index] {
-				narrowed.booleanWire[index] = true
-				narrowed.bits -= fr.Bits - 1
-			}
+		if ok && wire >= first && wire < wires && !columns[wire-first] {
+			columns[wire-first] = true
+			single++
 		}
 	}
-	if count != s.source.GetNbConstraints() {
-		return nil, errors.New("R1CS iterator did not expose every equation")
+	if count != constraints {
+		return nil, 0, errors.New("R1CS iterator did not expose every equation")
 	}
-	return &narrowed, nil
+	return columns, single, nil
 }
 
 func explicitBooleanRow(row *constraint.R1C) (int, bool) {
@@ -320,19 +327,29 @@ func (s *RowMeasurement) unpackSuffix(packed []byte, position, firstWire int, va
 	}
 }
 
-func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) (sum fr.Element) {
+func (s *RowMeasurement) linear(form constraint.LinearExpression, values fr.Vector) fr.Element {
+	return linearValue[fr.Element, *fr.Element](s.source.Coefficients, form, values)
+}
+
+type scalarPointer[E any] interface {
+	*E
+	Add(*E, *E) *E
+	Mul(*E, *E) *E
+}
+
+func linearValue[E any, P scalarPointer[E]](coefficients []E, form constraint.LinearExpression, values []E) (sum E) {
 	for _, term := range form {
 		if term.CoeffID() == constraint.CoeffIdZero {
 			continue
 		}
-		coefficient := &s.source.Coefficients[term.CoeffID()]
+		coefficient := &coefficients[term.CoeffID()]
 		if term.IsConstant() {
-			sum.Add(&sum, coefficient)
+			P(&sum).Add(&sum, coefficient)
 			continue
 		}
-		var product fr.Element
-		product.Mul(coefficient, &values[term.WireID()])
-		sum.Add(&sum, &product)
+		var product E
+		P(&product).Mul(coefficient, &values[term.WireID()])
+		P(&sum).Add(&sum, &product)
 	}
 	return sum
 }

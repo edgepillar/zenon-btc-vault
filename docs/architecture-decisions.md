@@ -628,6 +628,18 @@ admissibility and Module-SIS hardness analysis.
 [Praxis v1, Section 5.1](https://arxiv.org/pdf/2611.28552v1#page=27) ·
 [BW6-761 point encodings](https://github.com/Consensys-Incorporated/gnark-crypto/blob/v0.22.0/ecc/bw6-761/marshal.go)
 
+At `4ce372a33f4480fdbc214d497acdfa4931be54d9`, both retained BN254 Proof B
+profiles satisfied the full linked verifier over the BW6-761 scalar field.
+The verifier uses the original public input binding and includes the
+RFC 9380 transcript and the Pedersen proof-of-knowledge check. Reduction
+of the 48-byte transcript value to the BN254 scalar field uses two
+coprime congruences with a bounded quotient and a canonical remainder.
+The 274 blocks span 85 templates and 13,530,945 R1CS equations without
+backend commitments. Both profiles refused altered instances, altered
+challenges, noncanonical challenges, and changed Pedersen traces.
+[Signed Taproot wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46316569740/job/141514697075) ·
+[Archive wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46316569740/job/141514697391)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.

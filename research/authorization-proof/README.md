@@ -403,6 +403,18 @@ evidence.
 [Interrupted Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141494960428) ·
 [Devnet wait result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46290258346/job/141434612883)
 
+Recovery attempt 1 at `aa06ce40054252df00bff9d555e828926567f6f5` produced
+the 256-byte Proof A for journal
+`ad254ca1d359167273f00a13db60efb0d35cfdf615cfe92d9c14dd012d0c6d78`.
+It took 656.83 seconds and peaked at 15,488,064 KiB RSS. The independent
+verifier accepted the saved proof under the original key and journal.
+The fixture SHA-256 is
+`c49cc8a18092a667323aba19c58390884a9def36c62a730aee64a687e0c12a16`.
+Artifact `15332013531` is 1,422 bytes with archive SHA-256
+`be3192e952c7e94dc27e4ea9e6fadef2ba3a6734d428e3908ff0cb0be14977ce`.
+[Recovery job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315126844/job/141510182775) ·
+[Proof A archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315126844/artifacts/15332013531)
+
 The live workflow allows one Groth16 retry after GitHub reports a runner
 communication failure. The retry reads the same attempt's pinned outer
 proof and wrapper. The live devnet accepts an artifact only after its

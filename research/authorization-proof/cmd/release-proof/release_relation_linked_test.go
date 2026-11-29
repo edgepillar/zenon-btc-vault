@@ -16,6 +16,7 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
+	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	"github.com/consensys/gnark/backend/witness"
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
@@ -210,7 +211,7 @@ func (r *linkedRelease) checkUsing(instance [32]byte, values fr.Vector, replacem
 	return nil
 }
 
-func (r *linkedRelease) booleanSystem(instance [32]byte) (*bqs.LinkedSystem, fr.Vector, []int, error) {
+func (r *linkedRelease) booleanBlocks(instance [32]byte) ([]bqs.LinkedBlock, fr.Vector, []int, error) {
 	values, err := r.bindInstance(instance, r.values)
 	if err != nil {
 		return nil, nil, nil, err
@@ -248,6 +249,14 @@ func (r *linkedRelease) booleanSystem(instance [32]byte) (*bqs.LinkedSystem, fr.
 			}
 		}
 		blocks = append(blocks, bqs.LinkedBlock{Source: stage.source, Inputs: inputs})
+	}
+	return blocks, shared, sharedIndex, nil
+}
+
+func (r *linkedRelease) booleanSystem(instance [32]byte) (*bqs.LinkedSystem, fr.Vector, []int, error) {
+	blocks, shared, sharedIndex, err := r.booleanBlocks(instance)
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	system, err := bqs.NewLinkedSystem(len(shared), blocks)
 	return system, shared, sharedIndex, err
@@ -512,4 +521,69 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_VERIFIER stages=%d templates=%d rows=%d field_bits=%d solve_ms=%d backend_commitments=0 changed_instance=rejected changed_challenge=rejected noncanonical_challenge=rejected changed_pedersen_trace=rejected",
 		len(link.stages), len(wider), rows, ecc.BW6_761.ScalarField().BitLen(), validTime.Milliseconds())
+	checkWidePackedRelease(t, link, cert.instance, changed, wider)
+}
+
+func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) {
+	t.Helper()
+	build := func(instance [32]byte) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
+		t.Helper()
+		blocks, values, indices, err := link.booleanBlocks(instance)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wideBlocks := make([]bqs.WideLinkedBlock, len(blocks))
+		var integer big.Int
+		for i, block := range blocks {
+			inputs := make([]bqs.WideLinkedInput, len(block.Inputs))
+			for j, input := range block.Inputs {
+				inputs[j].Shared = input.Shared
+				if input.Shared == -1 {
+					inputs[j].Fixed.SetBigInt(input.Fixed.BigInt(&integer))
+				}
+			}
+			wideBlocks[i] = bqs.WideLinkedBlock{Source: wider[block.Source].(*bw6cs.R1CS), Inputs: inputs}
+		}
+		shared := make(bw6fr.Vector, len(values))
+		for i, value := range values {
+			shared[i].SetBigInt(value.BigInt(&integer))
+		}
+		system, err := bqs.NewWideLinkedSystem(len(shared), wideBlocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return system, shared, indices
+	}
+	system, shared, indices := build(instance)
+	started := time.Now()
+	packed, err := system.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packTime := time.Since(started)
+	started = time.Now()
+	if err := system.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+	checkTime := time.Since(started)
+	var row *bqs.RejectedRow
+	wire, ok := link.wires["transcript.challenge"]
+	if !ok || indices[wire] < 0 {
+		t.Fatal("the transcript must have a shared wider-field challenge")
+	}
+	position := indices[wire] * bw6fr.Bits
+	packed[position/8] ^= 1 << (position % 8)
+	if err := system.CheckRows(packed); !errors.As(err, &row) {
+		t.Fatalf("the packed wider relation must reject a changed challenge: %v", err)
+	}
+	packed[position/8] ^= 1 << (position % 8)
+	alternate, _, _ := build(changed)
+	if err := alternate.CheckRows(packed); !errors.As(err, &row) {
+		t.Fatalf("the packed wider relation must reject a changed instance: %v", err)
+	}
+	if err := system.CheckRows(packed[:len(packed)-1]); err == nil {
+		t.Fatal("the packed wider relation must reject a truncated witness")
+	}
+	t.Logf("WIDE_RELEASE_BOOLEAN rows_checked=%d witness_bits=%d witness_bytes=%d shared_bits=%d sha256=%x pack_ms=%d check_ms=%d changed_challenge=rejected changed_instance=rejected truncated=rejected",
+		system.Constraints(), system.WitnessBits(), len(packed), len(shared)*bw6fr.Bits, sha256.Sum256(packed), packTime.Milliseconds(), checkTime.Milliseconds())
 }

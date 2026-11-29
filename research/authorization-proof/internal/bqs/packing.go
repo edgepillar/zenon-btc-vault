@@ -29,6 +29,11 @@ func packWord(packed []byte, position, width int, value fr.Element) bool {
 	if !fitsWordWidth(word, width) {
 		return false
 	}
+	packBinaryWord(packed, position, width, word[:])
+	return true
+}
+
+func packBinaryWord(packed []byte, position, width int, word []byte) {
 	for j := range (width + 7) / 8 {
 		chunkWidth := min(8, width-j*8)
 		chunk := word[len(word)-1-j]
@@ -39,7 +44,6 @@ func packWord(packed []byte, position, width int, value fr.Element) bool {
 		}
 		position += chunkWidth
 	}
-	return true
 }
 
 func fitsWordWidth(word [fr.Bytes]byte, width int) bool {
@@ -61,6 +65,12 @@ func unpackWord(packed []byte, position, width int) (value fr.Element) {
 		return value
 	}
 	var word [fr.Bytes]byte
+	unpackBinaryWord(packed, position, width, word[:])
+	value.SetBytes(word[:])
+	return value
+}
+
+func unpackBinaryWord(packed []byte, position, width int, word []byte) {
 	for j := range (width + 7) / 8 {
 		chunkWidth := min(8, width-j*8)
 		index, shift := position/8, uint(position%8)
@@ -71,6 +81,4 @@ func unpackWord(packed []byte, position, width int) (value fr.Element) {
 		word[len(word)-1-j] = chunk & byte((1<<chunkWidth)-1)
 		position += chunkWidth
 	}
-	value.SetBytes(word[:])
-	return value
 }
