@@ -626,17 +626,18 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		interpolationTime := time.Since(started)
 		domain, rowPoints := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
 		selected := rowPoints + system.WitnessBits() + 2
-		if len(qap.Coefficients) != selected-1 {
-			t.Fatal("the wider quotient must cover the selected interpolation points")
+		if len(qap.Coefficients) != selected-1 || len(qap.Remainder) != rowPoints {
+			t.Fatal("the wider quotients and remainder must cover their interpolation domains")
 		}
 		hash := sha256.New()
 		for _, coefficient := range qap.Coefficients {
 			encoded := coefficient.Bytes()
 			hash.Write(encoded[:])
 		}
-		t.Logf("WIDE_RELEASE_QAP ambient=%d row_points=%d selected_points=%d coefficients=%d interpolate_ms=%d comparison_point=5 direct_evaluation=matched sha256=%x",
-			domain, rowPoints, selected, len(qap.Coefficients), interpolationTime.Milliseconds(), hash.Sum(nil))
+		t.Logf("WIDE_RELEASE_QAP ambient=%d row_points=%d selected_points=%d coefficients=%d other_coefficients=%d remainder_coefficients=%d interpolate_ms=%d comparison_point=5 direct_evaluation=matched sha256=%x",
+			domain, rowPoints, selected, len(qap.Coefficients), len(qap.Coefficients)+1, len(qap.Remainder), interpolationTime.Milliseconds(), hash.Sum(nil))
 		qap.Coefficients = nil
+		qap.Remainder = nil
 		debug.FreeOSMemory()
 		checkWideQAPFactors(t, system, alternate, packed, point, qap.Left, qap.Right)
 	}

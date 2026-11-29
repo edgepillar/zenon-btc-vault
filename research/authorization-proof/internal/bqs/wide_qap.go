@@ -13,11 +13,32 @@ import (
 // The hosted run also needs room for the solver and FFT twiddles.
 const maxWideQAPSlots = 5 << 25
 
-// WideKeyQAP contains the quotient and the witness factors at the
-// comparison point used to check the interpolation.
+// WideKeyQAP contains the key quotient, row remainder and the witness
+// factors at the comparison point. It derives the other quotient from
+// these coefficients without allocating another full polynomial.
 type WideKeyQAP struct {
-	Coefficients fr.Vector
-	Left, Right  fr.Element
+	Coefficients, Remainder    fr.Vector
+	Left, Right                fr.Element
+	rho, inverseVanishingAtRho fr.Element
+}
+
+// VisitOtherQuotient emits the non-key quotient in ascending degree
+// order. Q_other(X) = (X-rho) Q_key(X) + 1/Z(rho).
+func (q WideKeyQAP) VisitOtherQuotient(visit func(int, fr.Element) error) error {
+	if len(q.Coefficients) == 0 || visit == nil {
+		return errors.New("the wider other-copy quotient requires a key quotient and visitor")
+	}
+	previous := q.inverseVanishingAtRho
+	for i, coefficient := range q.Coefficients {
+		var v fr.Element
+		v.Mul(&q.rho, &coefficient)
+		v.Sub(&previous, &v)
+		if err := visit(i, v); err != nil {
+			return err
+		}
+		previous = coefficient
+	}
+	return visit(len(q.Coefficients), previous)
 }
 
 // BuildUnpaddedKeyQuotient constructs the Praxis key quotient for the
@@ -81,7 +102,7 @@ func (s *WideLinkedSystem) BuildUnpaddedKeyQuotient(packed []byte, point fr.Elem
 	var rho fr.Element
 	rho.Exp(domain.Generator, big.NewInt(int64(reverseIndex(rhoIndex, bits.Len(uint(size-1))))))
 	rhoWeight := omitted.evaluate(rho)
-	leftAt, rightAt, expected, err := wideKeyQuotientAt(point, domain, rowDomain, omitted.evaluate(point), rho, rhoWeight,
+	expected, err := wideQuotientsAt(point, domain, rowDomain, omitted.evaluate(point), rho, rhoWeight,
 		left[:points], right[:points], remainder)
 	if err != nil {
 		return WideKeyQAP{}, err
@@ -116,29 +137,61 @@ func (s *WideLinkedSystem) BuildUnpaddedKeyQuotient(packed []byte, point fr.Elem
 	for i := len(quotient) - 1; i >= 0; i-- {
 		actual.Mul(&actual, &point).Add(&actual, &quotient[i])
 	}
-	if actual != expected {
+	if actual != expected.key {
 		return WideKeyQAP{}, errors.New("the wider key quotient differs from direct interpolation")
 	}
-	return WideKeyQAP{Coefficients: quotient, Left: leftAt, Right: rightAt}, nil
+	actual.SetZero()
+	for i := len(remainder) - 1; i >= 0; i-- {
+		actual.Mul(&actual, &point).Add(&actual, &remainder[i])
+	}
+	if actual != expected.remainder {
+		return WideKeyQAP{}, errors.New("the wider remainder differs from direct interpolation")
+	}
+	var inverseVanishing fr.Element
+	inverseVanishing.Mul(&rhoWeight, &rho).Mul(&inverseVanishing, &domain.CardinalityInv)
+	result := WideKeyQAP{Coefficients: quotient, Remainder: remainder, Left: expected.left, Right: expected.right,
+		rho: rho, inverseVanishingAtRho: inverseVanishing}
+	power := fr.One()
+	actual.SetZero()
+	if err := result.VisitOtherQuotient(func(_ int, coefficient fr.Element) error {
+		actual.Add(&actual, coefficient.Mul(&coefficient, &power))
+		power.Mul(&power, &point)
+		return nil
+	}); err != nil {
+		return WideKeyQAP{}, err
+	}
+	if actual != expected.other {
+		return WideKeyQAP{}, errors.New("the wider other-copy quotient differs from direct interpolation")
+	}
+	return result, nil
 }
 
-func wideKeyQuotientAt(point fr.Element, full, rows *fft.Domain, omittedAt, rho, rhoWeight fr.Element,
-	left, right, remainder fr.Vector) (leftAt, rightAt, expected fr.Element, err error) {
+type wideQAPEvaluation struct {
+	left, right, remainder, key, other fr.Element
+}
+
+func wideQuotientsAt(point fr.Element, full, rows *fft.Domain, omittedAt, rho, rhoWeight fr.Element,
+	left, right, remainder fr.Vector) (wideQAPEvaluation, error) {
 	fullZ := wideVanishing(point, full.Cardinality)
 	if fullZ.IsZero() {
-		return leftAt, rightAt, expected, errors.New("the wider QAP comparison point lies in the interpolation subgroup")
+		return wideQAPEvaluation{}, errors.New("the wider QAP comparison point lies in the interpolation subgroup")
 	}
 	rowZ := wideVanishing(point, rows.Cardinality)
-	leftAt, rightAt = wideSamplesAt(point, full, fullZ, left, right)
-	remAt, _ := wideSamplesAt(point, rows, rowZ, remainder, nil)
-	var atRho, denominator, term fr.Element
+	var values wideQAPEvaluation
+	values.left, values.right = wideSamplesAt(point, full, fullZ, left, right)
+	values.remainder, _ = wideSamplesAt(point, rows, rowZ, remainder, nil)
+	var atRho, delta, term, numerator fr.Element
+	delta.Sub(&point, &rho)
 	atRho.Mul(&rhoWeight, &rho).Mul(&atRho, &fullZ).Mul(&atRho, &full.CardinalityInv)
-	atRho.Div(&atRho, denominator.Sub(&point, &rho))
-	expected.Mul(&leftAt, rightAt.Div(&rightAt, &omittedAt))
-	term.Div(&fullZ, &rowZ).Mul(&term, &remAt)
-	expected.Sub(&expected, &atRho).Sub(&expected, &term).Div(&expected, &fullZ)
-	leftAt.Div(&leftAt, &omittedAt)
-	return leftAt, rightAt, expected, nil
+	atRho.Div(&atRho, &delta)
+	values.right.Div(&values.right, &omittedAt)
+	numerator.Mul(&values.left, &values.right)
+	term.Div(&fullZ, &rowZ).Mul(&term, &values.remainder)
+	numerator.Sub(&numerator, &term)
+	values.key.Sub(&numerator, &atRho).Div(&values.key, &fullZ)
+	values.other.Mul(&numerator, &delta).Div(&values.other, &fullZ)
+	values.left.Div(&values.left, &omittedAt)
+	return values, nil
 }
 
 func wideSamplesAt(point fr.Element, domain *fft.Domain, vanishing fr.Element, left, right fr.Vector) (a, b fr.Element) {
@@ -206,9 +259,7 @@ func divideWideProductCoset(left, right, remainder fr.Vector, full, rows *fft.Do
 				right[i].Sub(&right[i], term.Mul(&rowScale, &remainder[start+j])).Mul(&right[i], &inverse)
 			}
 		}
-		if shard+1 < shards {
-			rowCoset.FFTInverse(remainder, fft.DIT, fft.OnCoset())
-		}
+		rowCoset.FFTInverse(remainder, fft.DIT, fft.OnCoset())
 	}
 	return nil
 }
