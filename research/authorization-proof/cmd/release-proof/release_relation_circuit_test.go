@@ -26,6 +26,17 @@ type releaseRelationCircuit struct {
 	Key      retainedKey `gnark:"-"`
 }
 
+func releaseTranscriptHash(api frontend.API, parts ...[]uints.U8) ([]uints.U8, error) {
+	hasher, err := sha2.New(api)
+	if err != nil {
+		return nil, err
+	}
+	for _, part := range parts {
+		hasher.Write(part)
+	}
+	return hasher.Sum(), nil
+}
+
 // The retained key commits no public witness scalars into its transcript.
 // Hash the two uncompressed coordinates with RFC 9380 SHA-256 XMD as used
 // by the pinned BN254 backend. The outer circuit uses the same scalar field.
@@ -45,26 +56,25 @@ func releaseCommitmentScalar(api frontend.API, bits []frontend.Variable) (fronte
 		}
 		message[i] = bytesAPI.ValueOf(value)
 	}
-	hasher, err := sha2.New(api)
+	dst := uints.NewU8Array(append([]byte(constraint.CommitmentDst), byte(len(constraint.CommitmentDst))))
+	const expandedBytes = 48
+	b0, err := releaseTranscriptHash(api, uints.NewU8Array(make([]byte, 64)), message[:],
+		uints.NewU8Array([]byte{0, expandedBytes, 0}), dst)
 	if err != nil {
 		return nil, err
 	}
-	sum := func(parts ...[]uints.U8) []uints.U8 {
-		hasher.Reset()
-		for _, part := range parts {
-			hasher.Write(part)
-		}
-		return hasher.Sum()
+	b1, err := releaseTranscriptHash(api, b0, uints.NewU8Array([]byte{1}), dst)
+	if err != nil {
+		return nil, err
 	}
-	dst := uints.NewU8Array(append([]byte(constraint.CommitmentDst), byte(len(constraint.CommitmentDst))))
-	const expandedBytes = 48
-	b0 := sum(uints.NewU8Array(make([]byte, 64)), message[:], uints.NewU8Array([]byte{0, expandedBytes, 0}), dst)
-	b1 := sum(b0, uints.NewU8Array([]byte{1}), dst)
 	var mixed [32]uints.U8
 	for i := range mixed {
 		mixed[i] = bytesAPI.Xor(b0[i], b1[i])
 	}
-	b2 := sum(mixed[:], uints.NewU8Array([]byte{2}), dst)
+	b2, err := releaseTranscriptHash(api, mixed[:], uints.NewU8Array([]byte{2}), dst)
+	if err != nil {
+		return nil, err
+	}
 	var reduced frontend.Variable = 0
 	for _, block := range [][]uints.U8{b1, b2[:expandedBytes-len(b1)]} {
 		for _, b := range block {
