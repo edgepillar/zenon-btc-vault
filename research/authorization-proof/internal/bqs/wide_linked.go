@@ -297,6 +297,30 @@ func (s *WideLinkedSystem) Pack(shared fr.Vector) ([]byte, error) {
 // CheckRows evaluates every retained rank-one equation over the packed bits.
 // Field words are their binary linear combinations in the BW6-761 field.
 func (s *WideLinkedSystem) CheckRows(packed []byte) error {
+	index := 0
+	err := s.visitPackedStages(packed, func(stage wideStage, values fr.Vector) error {
+		return stage.walkRows(func(i int, row *constraint.R1C) error {
+			if stage.products != nil && stage.products.omit[i] {
+				return nil
+			}
+			left := stage.linear(row.L, values)
+			right := stage.linear(row.R, values)
+			out := stage.linear(row.O, values)
+			left.Mul(&left, &right)
+			if left != out {
+				return &RejectedRow{Index: index}
+			}
+			index++
+			return nil
+		})
+	})
+	if err == nil && index != s.rows {
+		return errors.New("the wider Boolean equations differ from their dimensions")
+	}
+	return err
+}
+
+func (s *WideLinkedSystem) visitPackedStages(packed []byte, visit func(wideStage, fr.Vector) error) error {
 	if err := checkPackedLength(packed, s.bits); err != nil {
 		return err
 	}
@@ -308,7 +332,6 @@ func (s *WideLinkedSystem) CheckRows(packed []byte) error {
 		shared[i].SetBytes(word[:])
 		position += fr.Bits
 	}
-	index := 0
 	for _, stage := range s.stages {
 		values := stage.inputs(shared)
 		values = slices.Grow(values, len(stage.layout.boolean))
@@ -336,26 +359,47 @@ func (s *WideLinkedSystem) CheckRows(packed []byte) error {
 		for wire, factors := range products {
 			values[wire] = stage.product(factors, values)
 		}
-		err := stage.walkRows(func(i int, row *constraint.R1C) error {
-			if stage.products != nil && stage.products.omit[i] {
-				return nil
-			}
-			left := stage.linear(row.L, values)
-			right := stage.linear(row.R, values)
-			out := stage.linear(row.O, values)
-			left.Mul(&left, &right)
-			if left != out {
-				return &RejectedRow{Index: index}
-			}
-			index++
-			return nil
-		})
-		if err != nil {
+		if err := visit(stage, values); err != nil {
 			return err
 		}
 	}
-	if index != s.rows || position != s.bits {
+	if position != s.bits {
 		return errors.New("the wider Boolean layout differs from its dimensions")
 	}
 	return nil
+}
+
+func (s *WideLinkedSystem) visitSatisfiedProducts(packed []byte, visit func(int, []evaluatedProduct[fr.Element], fr.Element) error) error {
+	var products []evaluatedProduct[fr.Element]
+	var buffer productRowBuffer[fr.Element]
+	index := 0
+	err := s.visitPackedStages(packed, func(stage wideStage, values fr.Vector) error {
+		linear := func(form constraint.LinearExpression) fr.Element { return stage.linear(form, values) }
+		return stage.walkRows(func(i int, raw *constraint.R1C) error {
+			if stage.products != nil && stage.products.omit[i] {
+				return nil
+			}
+			row, err := splitProductRow[fr.Element, *fr.Element](raw, stage.products, stage.Source.Coefficients,
+				func(form constraint.LinearExpression) bool { return fixedLinearForm(form, 1) }, linear, &buffer)
+			if err != nil {
+				return err
+			}
+			if len(row.extra)+2 > s.coset {
+				return errors.New("wider quadratic row exceeds the QAP coset size")
+			}
+			var out fr.Element
+			var valid bool
+			products, out, valid = evaluateProductRow[fr.Element, *fr.Element](row, linear, products)
+			if !valid {
+				return &RejectedRow{Index: index}
+			}
+			err = visit(index, products, out)
+			index++
+			return err
+		})
+	})
+	if err == nil && index != s.rows {
+		return errors.New("the wider quadratic equations differ from their dimensions")
+	}
+	return err
 }

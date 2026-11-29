@@ -150,7 +150,7 @@ func (s linkedStage) productRowFactors(weights *lagrangeCursor, coset int, z0, o
 	if s.products == nil {
 		return layout.rankOneRowFactors(weights, z0, outsideBits, factors.left, factors.right)
 	}
-	if err := s.walkProductRows(func(_ int, row productRow) error {
+	if err := s.walkProductRows(func(_ int, row productRow[fr.Element]) error {
 		if len(row.extra)+2 > coset {
 			return errors.New("quadratic row exceeds the QAP coset size")
 		}
@@ -220,7 +220,7 @@ func (s *LinkedSystem) evaluateWitness(packed []byte, point fr.Element, coset in
 	}
 	rowScale := new(fr.Element).SetUint64(uint64(size / constraintPoints))
 	var outsideBits fr.Element
-	err = s.visitSatisfiedProducts(packed, coset, func(_ int, products []evaluatedProduct, out fr.Element) error {
+	err = s.visitSatisfiedProducts(packed, coset, func(_ int, products []evaluatedProduct[fr.Element], out fr.Element) error {
 		for _, product := range products {
 			left, weight := weights.nextRow()
 			rowWeight := rowWeights.next()

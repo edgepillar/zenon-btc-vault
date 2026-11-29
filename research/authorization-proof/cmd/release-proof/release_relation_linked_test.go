@@ -614,4 +614,25 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	}
 	t.Logf("WIDE_RELEASE_QUADRATIC coset=%d substituted=%d rows_checked=%d witness_bits=%d witness_bytes=%d sha256=%x substitute_ms=%d pack_ms=%d check_ms=%d changed_challenge=rejected changed_instance=rejected truncated=rejected",
 		system.CosetSize(), baseRows-system.Constraints(), system.Constraints(), system.WitnessBits(), len(packed), sha256.Sum256(packed), substituteTime.Milliseconds(), packTime.Milliseconds(), checkTime.Milliseconds())
+	if os.Getenv("RELEASE_RELATION_WIDE_QAP") == "true" {
+		debug.FreeOSMemory()
+		started := time.Now()
+		quotient, err := system.BuildUnpaddedKeyQuotient(packed, *new(bw6fr.Element).SetUint64(5))
+		if err != nil {
+			t.Fatal(err)
+		}
+		interpolationTime := time.Since(started)
+		domain, rowPoints := bqs.QuadraticDomainSize(system.Constraints(), system.WitnessBits(), system.CosetSize())
+		selected := rowPoints + system.WitnessBits() + 2
+		if len(quotient) != selected-1 {
+			t.Fatal("the wider quotient must cover the selected interpolation points")
+		}
+		hash := sha256.New()
+		for _, coefficient := range quotient {
+			encoded := coefficient.Bytes()
+			hash.Write(encoded[:])
+		}
+		t.Logf("WIDE_RELEASE_QAP ambient=%d row_points=%d selected_points=%d coefficients=%d interpolate_ms=%d comparison_point=5 direct_evaluation=matched sha256=%x",
+			domain, rowPoints, selected, len(quotient), interpolationTime.Milliseconds(), hash.Sum(nil))
+	}
 }

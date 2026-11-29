@@ -152,7 +152,7 @@ func (s *LinkedQuadraticSystem) BuildRowPolynomials(packed []byte) (QAPRowPolyno
 	return s.linked.buildRowPolynomials(packed, size, constraintPoints, s.coset, nil, nil)
 }
 
-func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints, coset int, rightValues fr.Vector, omitted omittedCosets) (QAPRowPolynomials, error) {
+func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints, coset int, rightValues fr.Vector, omitted bnOmittedCosets) (QAPRowPolynomials, error) {
 	if constraintPoints > maxLinkedRowDomain {
 		return QAPRowPolynomials{}, errors.New("QAP row polynomials exceed the polynomial prototype limit")
 	}
@@ -179,7 +179,7 @@ func (s *LinkedSystem) buildRowPolynomials(packed []byte, size, constraintPoints
 			rightValues[i] = right
 		}
 	}
-	if err := s.visitSatisfiedProducts(packed, coset, func(row int, products []evaluatedProduct, out fr.Element) error {
+	if err := s.visitSatisfiedProducts(packed, coset, func(row int, products []evaluatedProduct[fr.Element], out fr.Element) error {
 		start := row * coset
 		for i, product := range products {
 			set(start+i, product.left, product.right, product.value)

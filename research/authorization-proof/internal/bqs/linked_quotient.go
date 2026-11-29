@@ -42,10 +42,10 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unp
 	}
 	domain := fft.NewDomain(uint64(size), fft.WithoutPrecompute())
 	points := size
-	var omitted omittedCosets
+	var omitted bnOmittedCosets
 	if unpadded {
 		points = constraintPoints + s.bits + 2
-		omitted = newOmittedCosets(domain.Generator, size, points)
+		omitted = newOmittedCosets[fr.Element, *fr.Element](domain.Generator, size, points)
 	}
 	values := make(fr.Vector, size)
 	rowPolynomials, err := s.buildRowPolynomials(packed, size, constraintPoints, coset, values, omitted)
@@ -60,7 +60,7 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unp
 		}
 	}
 	if len(omitted) > 0 {
-		omitted.weightSamples(values[:points], domain.Generator, size)
+		omitted.weightSamples(values[:points], domain.Generator, size, 0)
 	}
 	domain.FFTInverse(values, fft.DIT)
 	if len(omitted) > 0 {
@@ -86,45 +86,51 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unp
 
 // Multiplying the selected samples of B by the omitted vanishing
 // polynomial extends them with zeros on the full interpolation domain.
-func (o omittedCosets) weightSamples(samples fr.Vector, generator fr.Element, size int) {
-	roots := subgroupRootBatch(generator, size)
+func (o omittedCosets[E, P]) weightSamples(samples []E, generator E, size, start int) {
+	if len(o) == 0 {
+		return
+	}
+	roots := subgroupRootBatch[E, P](generator, size)
 	width := bits.Len(uint(size - 1))
-	for start := 0; start < len(samples); start += len(roots) {
-		var shift fr.Element
-		shift.Exp(generator, big.NewInt(int64(reverseIndex(start, width))))
-		for j := range min(len(roots), len(samples)-start) {
-			sample := &samples[start+j]
-			if sample.IsZero() {
+	for offset := start / len(roots) * len(roots); offset < len(samples); offset += len(roots) {
+		var shift E
+		P(&shift).Exp(generator, big.NewInt(int64(reverseIndex(offset, width))))
+		for j := max(0, start-offset); j < min(len(roots), len(samples)-offset); j++ {
+			sample := &samples[offset+j]
+			if P(sample).IsZero() {
 				continue
 			}
-			var root fr.Element
-			root.Mul(&shift, &roots[j])
+			var root E
+			P(&root).Mul(&shift, &roots[j])
 			weight := o.evaluate(root)
-			sample.Mul(sample, &weight)
+			P(sample).Mul(sample, &weight)
 		}
 	}
 }
 
 // On a row root, removing E from the vanishing polynomial multiplies
 // 1/Z0 by E. Apply that change to the (1-B)/Z0 part of Delta.
-func (o omittedCosets) adjustRowDifference(difference, right fr.Vector, generator, inverseScale fr.Element) {
-	roots := subgroupRootBatch(generator, len(difference))
+func (o omittedCosets[E, P]) adjustRowDifference(difference, right []E, generator, inverseScale E) {
+	roots := subgroupRootBatch[E, P](generator, len(difference))
 	width := bits.Len(uint(len(difference) - 1))
-	one := fr.One()
+	var one E
+	P(&one).SetOne()
 	for start := 0; start < len(difference); start += len(roots) {
-		var shift fr.Element
-		shift.Exp(generator, big.NewInt(int64(reverseIndex(start, width))))
+		var shift E
+		P(&shift).Exp(generator, big.NewInt(int64(reverseIndex(start, width))))
 		for j, root := range roots {
 			i := start + j
-			if right[i].IsOne() {
+			if P(&right[i]).IsOne() {
 				continue
 			}
-			root.Mul(&root, &shift)
+			P(&root).Mul(&root, &shift)
 			weight := o.evaluate(root)
-			var correction fr.Element
-			correction.Sub(&one, &right[i]).Mul(&correction, &inverseScale)
-			weight.Sub(&weight, &one).Mul(&weight, &correction)
-			difference[i].Add(&difference[i], &weight)
+			var correction E
+			P(&correction).Sub(&one, &right[i])
+			P(&correction).Mul(&correction, &inverseScale)
+			P(&weight).Sub(&weight, &one)
+			P(&weight).Mul(&weight, &correction)
+			P(&difference[i]).Add(&difference[i], &weight)
 		}
 	}
 }
@@ -132,16 +138,17 @@ func (o omittedCosets) adjustRowDifference(difference, right fr.Vector, generato
 // divide removes the omitted vanishing factors in place. For X^d-a, each
 // high coefficient folds down by d slots. The first d entries are the
 // remainder and the remaining entries hold the quotient.
-func (o omittedCosets) divide(coefficients fr.Vector) (fr.Vector, error) {
+func (o omittedCosets[E, P]) divide(coefficients []E) ([]E, error) {
 	for _, coset := range o {
 		degree := 1 << coset.logSize
 		for i := len(coefficients) - 1; i >= degree; i-- {
-			var term fr.Element
-			term.Mul(&coefficients[i], &coset.power)
-			coefficients[i-degree].Add(&coefficients[i-degree], &term)
+			var term E
+			P(&term).Mul(&coefficients[i], &coset.power)
+			target := &coefficients[i-degree]
+			P(target).Add(target, &term)
 		}
 		for _, remainder := range coefficients[:degree] {
-			if !remainder.IsZero() {
+			if !P(&remainder).IsZero() {
 				return nil, errors.New("the weighted samples do not vanish on the omitted points")
 			}
 		}
@@ -150,7 +157,7 @@ func (o omittedCosets) divide(coefficients fr.Vector) (fr.Vector, error) {
 	return coefficients, nil
 }
 
-func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials, omitted omittedCosets) error {
+func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials, omitted bnOmittedCosets) error {
 	size, subgroup := len(values), len(rows.Remainder)
 	shards := size / subgroup
 	fullWidth, shardWidth, rowWidth := bits.Len(uint(size-1)), bits.Len(uint(shards-1)), bits.Len(uint(subgroup-1))
@@ -172,7 +179,7 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 	if err != nil {
 		return err
 	}
-	roots := subgroupRootBatch(rowGenerator, subgroup)
+	roots := subgroupRootBatch[fr.Element, *fr.Element](rowGenerator, subgroup)
 	denominators, reciprocals := make(fr.Vector, len(roots)), make(fr.Vector, len(roots))
 	// The coefficient vectors are private to this calculation. Recover
 	// their coefficients in place between shards to reuse both buffers.
@@ -192,7 +199,7 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 		for start := 0; start < subgroup; start += len(roots) {
 			var batchShift fr.Element
 			batchShift.Exp(rowGenerator, big.NewInt(int64(reverseIndex(start, rowWidth)))).Mul(&batchShift, &shift)
-			invertShiftedRoots(rho, batchShift, roots, denominators, reciprocals)
+			invertShiftedRoots[fr.Element, *fr.Element](rho, batchShift, roots, denominators, reciprocals)
 			for j, reciprocal := range reciprocals {
 				i := start + j
 				b := block[i]

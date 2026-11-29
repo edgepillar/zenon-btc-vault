@@ -147,15 +147,28 @@ type lagrangeCursor struct {
 	blockRoots, denominators    fr.Vector
 	weights                     fr.Vector
 	shift, prefixScale          fr.Element
-	omitted                     omittedCosets
+	omitted                     bnOmittedCosets
 }
 
-type omittedCoset struct {
+type interpolationScalar[E any] interface {
+	scalarPointer[E]
+	Exp(E, *big.Int) *E
+	Inverse(*E) *E
+	IsOne() bool
+	IsZero() bool
+	SetOne() *E
+	Square(*E) *E
+	Sub(*E, *E) *E
+}
+
+type omittedCoset[E any] struct {
 	logSize int
-	power   fr.Element
+	power   E
 }
 
-type omittedCosets []omittedCoset
+type omittedCosets[E any, P interpolationScalar[E]] []omittedCoset[E]
+
+type bnOmittedCosets = omittedCosets[fr.Element, *fr.Element]
 
 func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 	g, err := fft.Generator(uint64(size))
@@ -170,7 +183,7 @@ func newLagrangeCursor(point fr.Element, size int) (*lagrangeCursor, error) {
 	}
 	sizeElement.SetUint64(uint64(size))
 	prefactor.Div(&prefactor, &sizeElement)
-	blockRoots := subgroupRootBatch(g, size)
+	blockRoots := subgroupRootBatch[fr.Element, *fr.Element](g, size)
 	return &lagrangeCursor{
 		point: point, generator: g, prefactor: prefactor, width: bits.Len(uint(size - 1)),
 		blockRoots: blockRoots, denominators: make(fr.Vector, len(blockRoots)), weights: make(fr.Vector, len(blockRoots)),
@@ -188,35 +201,37 @@ func newPrefixLagrangeCursor(point fr.Element, size, count int) (*lagrangeCursor
 	if err != nil || count == size {
 		return cursor, err
 	}
-	cursor.omitted = newOmittedCosets(cursor.generator, size, count)
+	cursor.omitted = newOmittedCosets[fr.Element, *fr.Element](cursor.generator, size, count)
 	denominator := cursor.omitted.evaluate(point)
 	cursor.prefixScale.Inverse(&denominator)
 	return cursor, nil
 }
 
-func newOmittedCosets(generator fr.Element, size, count int) (omitted omittedCosets) {
+func newOmittedCosets[E any, P interpolationScalar[E]](generator E, size, count int) (omitted omittedCosets[E, P]) {
 	width := bits.Len(uint(size - 1))
 	for start := count; start < size; {
 		logSize := bits.TrailingZeros(uint(start))
 		exponent := reverseIndex(start, width) << logSize
-		var power fr.Element
-		power.Exp(generator, big.NewInt(int64(exponent)))
-		omitted = append(omitted, omittedCoset{logSize, power})
+		var power E
+		P(&power).Exp(generator, big.NewInt(int64(exponent)))
+		omitted = append(omitted, omittedCoset[E]{logSize, power})
 		start += 1 << logSize
 	}
 	return omitted
 }
 
-func (o omittedCosets) evaluate(point fr.Element) fr.Element {
-	value := fr.One()
+func (o omittedCosets[E, P]) evaluate(point E) E {
+	var value E
+	P(&value).SetOne()
 	var exponent int
 	for _, coset := range o {
 		for exponent < coset.logSize {
-			point.Square(&point)
+			P(&point).Square(&point)
 			exponent++
 		}
-		var gap fr.Element
-		value.Mul(&value, gap.Sub(&point, &coset.power))
+		var gap E
+		P(&gap).Sub(&point, &coset.power)
+		P(&value).Mul(&value, &gap)
 	}
 	return value
 }
@@ -231,26 +246,27 @@ func (c *lagrangeCursor) vanishing(size int) (value fr.Element) {
 
 // The low bits of a bit-reversed index select these roots. The remaining
 // index bits multiply the entire batch by the same subgroup element.
-func subgroupRootBatch(generator fr.Element, size int) fr.Vector {
+func subgroupRootBatch[E any, P interpolationScalar[E]](generator E, size int) []E {
 	block := min(size, 4096)
-	roots := make(fr.Vector, block)
-	var step fr.Element
-	step.Exp(generator, big.NewInt(int64(size/block)))
-	root := fr.One()
+	roots := make([]E, block)
+	var step, root E
+	P(&step).Exp(generator, big.NewInt(int64(size/block)))
+	P(&root).SetOne()
 	for i := range roots {
 		j := reverseIndex(i, bits.Len(uint(block-1)))
 		roots[j] = root
-		root.Mul(&root, &step)
+		P(&root).Mul(&root, &step)
 	}
 	return roots
 }
 
-func invertShiftedRoots(point, shift fr.Element, roots, denominators, reciprocals fr.Vector) {
+func invertShiftedRoots[E any, P interpolationScalar[E]](point, shift E, roots, denominators, reciprocals []E) {
 	for i, root := range roots {
-		denominators[i].Mul(&root, &shift)
-		denominators[i].Sub(&point, &denominators[i])
+		delta := &denominators[i]
+		P(delta).Mul(&root, &shift)
+		P(delta).Sub(&point, delta)
 	}
-	invertNonzeroBatch(denominators, reciprocals)
+	invertNonzeroBatch[E, P](denominators, reciprocals)
 }
 
 func reverseIndex(index, width int) int {
@@ -271,7 +287,7 @@ func (c *lagrangeCursor) nextRow() (left, weight fr.Element) {
 		exponent := int64(reverseIndex(c.index, c.width))
 		var delta, domainPoint fr.Element
 		c.shift.Exp(c.generator, big.NewInt(exponent))
-		invertShiftedRoots(c.point, c.shift, c.blockRoots, c.denominators, c.weights)
+		invertShiftedRoots[fr.Element, *fr.Element](c.point, c.shift, c.blockRoots, c.denominators, c.weights)
 		delta.Mul(&c.shift, &c.prefactor)
 		for i, root := range c.blockRoots {
 			domainPoint.Mul(&root, &delta)
@@ -293,15 +309,16 @@ func (c *lagrangeCursor) nextRow() (left, weight fr.Element) {
 
 // The disjoint interpolation domains ensure that each denominator is
 // nonzero. Reuse the destination vector for the prefix products.
-func invertNonzeroBatch(values, inverses fr.Vector) {
-	product := fr.One()
+func invertNonzeroBatch[E any, P interpolationScalar[E]](values, inverses []E) {
+	var product E
+	P(&product).SetOne()
 	for i := range values {
 		inverses[i] = product
-		product.Mul(&product, &values[i])
+		P(&product).Mul(&product, &values[i])
 	}
-	product.Inverse(&product)
+	P(&product).Inverse(&product)
 	for i := len(values) - 1; i >= 0; i-- {
-		inverses[i].Mul(&inverses[i], &product)
-		product.Mul(&product, &values[i])
+		P(&inverses[i]).Mul(&inverses[i], &product)
+		P(&product).Mul(&product, &values[i])
 	}
 }

@@ -653,6 +653,25 @@ with the selected layout and an independently evaluated quotient.
 [Signed Taproot packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698561) ·
 [Archive packed wider-field verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46317820769/job/141518698829)
 
+At `ddf2a5e5df6a2450b09e11c1219dfb0f9715ed64`, private words defined by
+linear forms of existing coordinates are reconstructed during verification.
+Single-bit coordinates enforce the original Boolean equations by construction.
+The two retained Proof B profiles now use 164,498 equations and 21,711,508
+bits after product substitution. The packed witness is 2,713,939 bytes.
+Both profiles again refuse the changed instance, changed transcript
+challenge and truncated witness.
+[Signed Taproot reduced layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318831889/job/141521946030) ·
+[Archive reduced layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318831889/job/141521946263)
+
+With the 128-point coset, the padded row subgroup has 33,554,432 points.
+Keeping exactly one Booleanity point per bit gives 55,265,942 selected
+points within a 67,108,864-point FFT domain. At 104 left and 24 right legs,
+the coordinate-dependent ciphertext elements alone project to
+1,035,899,517,408 bytes. This projection uses the 96-byte compressed point
+encodings. Concrete Module-SIS security and measured witness encryption
+and decryption remain open.
+[Praxis v1, Definition 4.6 and Proposition 5.7](https://arxiv.org/pdf/2611.28552v1)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
