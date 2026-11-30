@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
+func retainedPraxisOpeningFixture(t *testing.T) (praxis.Parameters, *bqs.WideLinkedSystem, [32]byte, []byte) {
+	t.Helper()
 	cert := retainedReleaseCertificate(t)
 	prepared, manifest := prepareRetainedPraxisWrapper(t, &cert)
 	selection := praxisRegistration{
@@ -39,6 +41,28 @@ func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
 	binding := sha256.New()
 	binding.Write(cert.instance[:])
 	binding.Write(manifest)
+	return selection.parameters(), statement, [32]byte(binding.Sum(nil)), packed
+}
+
+func TestRetainedPraxisCoordinateOpening(t *testing.T) {
+	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t)
+	const records = 1024
+	payload := []byte("retained Proof B ciphertext fixture")
+	report, err := praxis.MeasureCoordinateOpening(t.Context(), parameters, statement, binding, packed, payload, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statement.WitnessBits() != 5_151_213 || report.PlannedBytes != 281_521_190_475 {
+		t.Fatalf("the schema 4 coordinate fixture dimensions changed: bits=%d bytes=%d", statement.WitnessBits(), report.PlannedBytes)
+	}
+	t.Logf("PRAXIS_COORDINATE_COST rows=%d witness_bits=%d records=%d prefix_selected=%d full_selected=%d prefix_bytes=%d full_bytes=%d prefix_sha256=%x encode_ms=%d windowed_read_ms=%d per_record_check_ms=%d complete=false",
+		statement.Constraints(), statement.WitnessBits(), records, report.SelectedPrefix, report.SelectedFull,
+		report.PrefixBytes, report.PlannedBytes, report.PrefixSHA256, report.Encode.Milliseconds(), report.WindowedRead.Milliseconds(),
+		report.PerRecordCheck.Milliseconds())
+}
+
+func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
+	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t)
 	payload := []byte("retained Proof B auxiliary fixture")
 	var search *praxis.SearchBudget
 	if os.Getenv("RELEASE_PRAXIS_MEASURE_NATIVE_SEARCH") == "true" {
@@ -49,7 +73,7 @@ func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
 		search = &praxis.SearchBudget{BabySteps: 1 << 28, GiantSteps: int(giantSteps)}
 		t.Logf("PRAXIS_NATIVE_SEARCH_BUDGET baby_steps=%d giant_steps=%d", search.BabySteps, search.GiantSteps)
 	}
-	report, err := praxis.MeasureAuxiliaryOpening(t.Context(), selection.parameters(), statement, [32]byte(binding.Sum(nil)), packed, payload, search)
+	report, err := praxis.MeasureAuxiliaryOpening(t.Context(), parameters, statement, binding, packed, payload, search)
 	if err != nil {
 		t.Fatal(err)
 	}

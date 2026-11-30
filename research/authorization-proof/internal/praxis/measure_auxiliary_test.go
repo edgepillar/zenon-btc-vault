@@ -23,3 +23,19 @@ func TestPraxisAuxiliaryOpeningFixture(t *testing.T) {
 		t.Fatal("the fixture did not encode auxiliary bases and run the signed search")
 	}
 }
+
+func TestPraxisCoordinateOpeningFixture(t *testing.T) {
+	statement, p, binding := cipherFixture(t)
+	packed, err := statement.Pack(fr.Vector{fr.One()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("coordinate opening fixture")
+	report, err := MeasureCoordinateOpening(t.Context(), p, statement, binding, packed, payload, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.SelectedPrefix != 2 || report.SelectedFull < report.SelectedPrefix || report.PrefixBytes >= report.PlannedBytes {
+		t.Fatalf("unexpected witness selection or prefix size: %+v", report)
+	}
+}

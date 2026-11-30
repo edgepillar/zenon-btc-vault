@@ -47,22 +47,26 @@ type witnessSums struct {
 
 const coordinateWindowBytes = 1 << 20
 
-func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (witnessSums, error) {
+// end is the exclusive coordinate index in the authenticated layout.
+func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte, end int) (witnessSums, error) {
 	if r.err != nil {
 		return witnessSums{}, r.err
 	}
 	l := r.layout
+	if end < r.coordinates || end > l.bits+1 {
+		return witnessSums{}, errors.New("invalid Praxis coordinate range")
+	}
 	left := make([]bw6.G1Jac, l.g1PerCoordinate)
 	right := make([]bw6.G2Jac, l.g2PerCoordinate)
 	recordBytes := len(r.record)
-	window := min(l.bits+1, max(1, coordinateWindowBytes/recordBytes))
+	window := min(end-r.coordinates, max(1, coordinateWindowBytes/recordBytes))
 	batch := make([]byte, window*recordBytes)
 	selected := make([]int, 0, window)
-	for r.coordinates <= l.bits {
+	for r.coordinates < end {
 		if err := ctx.Err(); err != nil {
 			return witnessSums{}, err
 		}
-		count := min(window, l.bits+1-r.coordinates)
+		count := min(window, end-r.coordinates)
 		if _, err := io.ReadFull(r.src, batch[:count*recordBytes]); err != nil {
 			r.err = err
 			return witnessSums{}, err
@@ -236,7 +240,7 @@ func (r *CiphertextReader) sumPairedBases(ctx context.Context, scalars fr.Vector
 }
 
 func (r *CiphertextReader) combine(ctx context.Context, packed []byte, qap bqs.WideKeyQAP, weights Weights) (combinedCiphertext, error) {
-	sums, err := r.sumCoordinates(ctx, packed)
+	sums, err := r.sumCoordinates(ctx, packed, r.layout.bits+1)
 	if err != nil {
 		return combinedCiphertext{}, err
 	}

@@ -90,7 +90,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 	src := bytes.NewReader(append(bytes.Clone(encoded), 0xaa))
 	hash := sha256.New()
 	reader := coordinateReader(io.TeeReader(src, hash), l)
-	got, err := reader.sumCoordinates(t.Context(), packed)
+	got, err := reader.sumCoordinates(t.Context(), packed, l.bits+1)
 	if err != nil || !reflect.DeepEqual(want, got) {
 		t.Fatalf("windowed sums differ from the one-record traversal: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 			bad[offset+i] = 0xff
 		}
 		badReader := coordinateReader(bytes.NewReader(bad), l)
-		if _, err := badReader.sumCoordinates(t.Context(), packed); err == nil {
+		if _, err := badReader.sumCoordinates(t.Context(), packed, l.bits+1); err == nil {
 			t.Fatal("a malformed selected point in the final window was accepted")
 		}
 		if _, _, err := badReader.ReadCoordinate(); err == nil {
@@ -115,13 +115,13 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 		}
 	}
 	short := coordinateReader(bytes.NewReader(encoded[:len(encoded)-1]), l)
-	if _, err := short.sumCoordinates(t.Context(), packed); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := short.sumCoordinates(t.Context(), packed, l.bits+1); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("a truncated unselected record must fail the complete scan: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	input := bytes.NewReader(encoded)
-	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
+	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed, l.bits+1); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
 		t.Fatalf("a canceled scan consumed the ciphertext: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func BenchmarkPraxisCoordinateSums(b *testing.B) {
 	}{
 		{"per-record", sumOneRecordAtATime},
 		{"windowed", func(ctx context.Context, r *CiphertextReader, packed []byte) (witnessSums, error) {
-			return r.sumCoordinates(ctx, packed)
+			return r.sumCoordinates(ctx, packed, r.layout.bits+1)
 		}},
 	} {
 		b.Run(variant.name, func(b *testing.B) {
