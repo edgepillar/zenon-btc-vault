@@ -722,13 +722,15 @@ python3 -B -m vault_evidence.native_proof_regtest confirm "$WORK" "$BITCOIND" \
   --praxis-baby-steps "$BABY_STEPS" --praxis-giant-steps "$GIANT_STEPS"
 ```
 
-Confirmation verifies the selected proof and opens the payload before
-starting the Bitcoin release. Opening checks the full stream's SHA-256
-before the signed search. The Taproot parent comes from the opened
-bytes. The confirmed receipt binds the seal, ciphertext and transaction
-digests. The staged Bitcoin Core control uses a synthetic opening to
-check this transaction boundary. Qualification of the full ciphertext
-route requires a same-run native Settlement proof and complete decryption.
+Confirmation verifies the selected proof and checks the live regtest
+checkpoint, vault output and refund window before opening. The release
+checks the Bitcoin state again before it submits the payout. Opening
+checks the full stream's SHA-256 before the signed search. The Taproot
+parent comes from the opened bytes. The confirmed receipt binds the seal,
+ciphertext and transaction digests. The staged Bitcoin Core control uses
+a synthetic opening to check this transaction boundary. Qualification of
+the full ciphertext route requires a same-run native Settlement proof
+and complete decryption.
 
 Run `46330057127` attempt 1 at `28212eecdb5c7f8f2aa3180590e1badcd551892f`
 passed 50 unit tests and the Bitcoin Core 32.1 control. With the signed

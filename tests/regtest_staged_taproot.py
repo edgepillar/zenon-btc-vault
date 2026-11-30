@@ -9,7 +9,7 @@ from mock_release import Withdrawal
 from regtest import RegtestError, require, start_regtest
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
-from vault_evidence import regtest_release
+from vault_evidence import native_proof_regtest, regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
 
@@ -48,13 +48,19 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
         funding_height = registration["height"]
         with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
             require(rpc.call("getblockcount") == funding_height + 1, "The pending stage did not advance Bitcoin")
+            intent = {"preProofHeight": funding_height + 1, "preProofBlock": rpc.call("getbestblockhash")}
             blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
         def release(**options):
             regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard, **options)
 
+        def check_praxis(selected=intent):
+            return native_proof_regtest.check_praxis_regtest(work, bitcoind, registration, withdrawal, selected)
+
         if mature:
+            require_refusal(check_praxis, "The release window has closed")
+            print("PASS: the Praxis regtest check refuses a closed window before opening")
             require_refusal(release, "The release window has closed")
         else:
             guard.side_effect = RegtestError("The synthetic checkpoint was refused")
@@ -66,6 +72,10 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
             print("PASS: the staged Taproot payout remains unspent after the checkpoint gate refuses release")
             guard.reset_mock(side_effect=True)
             if opened:
+                require_refusal(lambda: check_praxis({**intent, "preProofBlock": "00" * 32}),
+                                "The regtest chain differs from its pre-proof checkpoint")
+                require(check_praxis() == funding_height + 2, "The Praxis regtest check did not select the active tip")
+                print("PASS: the Praxis regtest check accepts the anchored tip and refuses a changed checkpoint")
                 registration.pop("signed")
                 write_private(work / SEAL, b"{\"fixture\":\"synthetic-opening\"}\n")
                 proof_guard = Mock(return_value={"praxisCiphertext": {"signedBytesSha256": signed_digest}})

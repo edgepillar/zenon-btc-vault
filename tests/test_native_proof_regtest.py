@@ -136,9 +136,9 @@ class NativeProofReleaseTests(unittest.TestCase):
         intent = {**selection, **verified, "praxisSealSha256": seal_sha, "ciphertextSha256": seal["ciphertextSha256"],
                   "preProofHeight": 20, "preProofBlock": "07" * 32}
 
-        for rejected in (False, True):
+        for refused in (None, "regtest", "ciphertext"):
             with (
-                self.subTest(open_rejected=rejected),
+                self.subTest(refused=refused),
                 patch.object(Path, "is_file", return_value=True),
                 patch.object(Path, "exists", return_value=False),
                 patch.object(gate, "regtest_registration", return_value={"height": 19}),
@@ -148,11 +148,16 @@ class NativeProofReleaseTests(unittest.TestCase):
                 patch.object(gate, "proof_selection", return_value=verified),
                 patch.object(gate, "artifact_digest", return_value="08" * 32),
                 patch.object(gate, "verify_selected_proof") as verify,
+                patch.object(gate, "check_praxis_regtest", return_value=20) as check,
                 patch.object(gate, "release") as release,
             ):
+                if refused == "regtest":
+                    check.side_effect = RegtestError("The regtest checkpoint was refused")
+
                 def open_payout(*_):
                     verify.assert_called_once()
-                    if rejected:
+                    check.assert_called_once()
+                    if refused == "ciphertext":
                         raise RegtestError("The ciphertext was refused")
                     return raw
 
@@ -160,11 +165,13 @@ class NativeProofReleaseTests(unittest.TestCase):
                     gate.confirm(work, None, registration, seal_sha=seal_sha, ciphertext=work / "ciphertext",
                                  opened_payout=work / "payout", baby_steps=1, giant_steps=1, proof_b_sha="08" * 32)
 
-                with patch.object(gate.praxis_payout, "open_payout", side_effect=open_payout):
-                    if rejected:
-                        with self.assertRaisesRegex(RegtestError, "ciphertext was refused"):
+                with patch.object(gate.praxis_payout, "open_payout", side_effect=open_payout) as opening:
+                    if refused is not None:
+                        with self.assertRaisesRegex(RegtestError, "was refused"):
                             confirm()
                         release.assert_not_called()
+                        if refused == "regtest":
+                            opening.assert_not_called()
                     else:
                         confirm()
                         self.assertEqual(release.call_args.kwargs["signed_payout"], raw)
@@ -173,4 +180,5 @@ class NativeProofReleaseTests(unittest.TestCase):
                         )
                         self.assertEqual(result["praxisCiphertext"]["sealSha256"], seal_sha)
                         self.assertEqual(result["bundleSha256"], "08" * 32)
+                check.assert_called_once_with(work, None, {"height": 19}, None, intent)
                 self.assertEqual(witness.call_args.kwargs["signed_digest"], seal["signedBytesSha256"])

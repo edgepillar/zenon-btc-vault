@@ -14,7 +14,9 @@ from . import praxis_payout
 from .native_checkpoint import GENESIS, MAX_RECORD, SUCCESSORS
 from .native_release import encode_accepted_input, replay_signed_checkpoint, verify_execution
 from .proofs import digest32, read_json, write_private
-from .regtest_release import TAPROOT_PROFILE, registered_target, release, taproot_funding_block, verify_proposed_authorization
+from .regtest_release import (
+    TAPROOT_PROFILE, registered_target, release, taproot_funding_block, taproot_release_state, verify_proposed_authorization,
+)
 from .release_proof_regtest import MISSING_PROOF, artifact_digest, proof_command, verify_selected_proof
 
 
@@ -168,6 +170,22 @@ def prepare(work, bitcoind, registration_sha=None, *, seal_sha=None):
     print(f"NATIVE_PROOF_SELECTED {selected['instance']} {selected['inputSha256']}")
 
 
+def require_pre_proof_checkpoint(rpc, registration, intent):
+    height = intent["preProofHeight"]
+    require(type(height) is int and registration["height"] < height <= rpc.call("getblockcount") and
+            rpc.call("getblockhash", height) == intent["preProofBlock"],
+            "The regtest chain differs from its pre-proof checkpoint")
+    return height
+
+
+def check_praxis_regtest(work, bitcoind, registration, withdrawal, intent):
+    with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
+        require_pre_proof_checkpoint(rpc, registration, intent)
+        require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before Praxis opening")
+        _, height, _ = taproot_release_state(rpc, withdrawal, registration)
+    return height
+
+
 def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=None, opened_payout=None,
             baby_steps=None, giant_steps=None, proof_b_sha=None):
     bundle = work / BUNDLE
@@ -178,7 +196,7 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
         require(bundle_sha == digest32(proof_b_sha).hex(), "The retained Proof B digest differs")
     registration = regtest_registration(work)
     seal = selected_seal(work, registration_sha, seal_sha)
-    _, eligible, _, selected = authenticated_witness(
+    withdrawal, eligible, _, selected = authenticated_witness(
         work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
     intent = read_json(work / INTENT, 4096)
     selected.update(proof_selection(work, selected, registration_sha))
@@ -193,6 +211,8 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
     print(f"NATIVE_PROOF_VERIFIED {instance} {bundle_sha}", flush=True)
     payout = None
     if seal is not None:
+        height = check_praxis_regtest(work, bitcoind, registration, withdrawal, intent)
+        print(f"NATIVE_PRAXIS_REGTEST_CHECKED height={height}", flush=True)
         payout = praxis_payout.open_payout(work, bundle, bundle_sha, seal, ciphertext, opened_payout, baby_steps, giant_steps)
 
     def checkpoint_guard(view):
@@ -200,10 +220,7 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
         return {"requiredSuccessors": SUCCESSORS, "cut": selected["cut"]}
 
     def proof_guard(rpc, _):
-        height = intent["preProofHeight"]
-        require(type(height) is int and registration["height"] < height <= rpc.call("getblockcount") and
-                rpc.call("getblockhash", height) == intent["preProofBlock"],
-                "The regtest chain differs from its pre-proof checkpoint")
+        height = require_pre_proof_checkpoint(rpc, registration, intent)
         receipt = {
             "instance": instance, "bundleSha256": bundle_sha, "verifyingKeySha256": key_sha,
             "inputSha256": selected["inputSha256"], "checkpointSha256": selected["checkpointSha256"],

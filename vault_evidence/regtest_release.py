@@ -181,12 +181,17 @@ def check_pending(work, bitcoind, registration):
     print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
 
 
-def confirm_taproot_release(rpc, withdrawal, registration, raw):
+def taproot_release_state(rpc, withdrawal, registration):
     funding = taproot_funding_block(registration)
-    opened_at = require_open_window(rpc, withdrawal, funding)
-    require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
+    height = require_open_window(rpc, withdrawal, funding)
+    require(height > funding.height, "Bitcoin did not advance while awaiting authorization")
     wallets = rpc.call("listwallets")
     require("recipient" not in wallets, "The recipient wallet must remain unloaded")
+    return funding, height, wallets
+
+
+def confirm_taproot_release(rpc, withdrawal, registration, raw):
+    funding, opened_at, wallets = taproot_release_state(rpc, withdrawal, registration)
     if "relayer" not in wallets:
         rpc.call("loadwallet", "relayer")
 
