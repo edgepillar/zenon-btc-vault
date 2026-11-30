@@ -439,3 +439,21 @@ The same-run Core job passed its proposal gate and entered proving.
 [Capture job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822) ·
 [Proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15334470256) ·
 [Core job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291940)
+
+The same devnet job completed the Proof B registration step before
+Settlement submission. Its 1,887-byte archive includes the public
+instance, setup manifest and selected verifying key. The archive
+SHA-256 is
+`7c7df86fd690f2532ec7daaa903ac3fc5fb3e35eadc98641565c4ed81cbd885d`.
+[Pre-Settlement registration](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822) ·
+[Public instance and key archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15335352698)
+
+A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
+used that archive to encode the first 16 coordinates of a Praxis
+ciphertext for a fixture message. It verified the source run, registration
+and selected key before building the equations. The 764,139-byte prefix
+was bound to the registration record's SHA-256
+`d6738a18c89a50ed1d91d8bdd1ebe83d96b2ee333f65e5dac0a6a1d22110f976`
+and passed checked group decoding.
+[Pre-Settlement ciphertext job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326445115/job/141546230123) ·
+[Group ciphertext design](../../docs/architecture-decisions.md#group-ciphertext-and-public-statement)

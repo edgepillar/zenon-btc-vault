@@ -734,11 +734,50 @@ Run `46322964477` attempt 1 at `df4619d31543bf7f45d30184f65d65b9bde822b9`
 checked mask cancellation for all 7,488 cells of the 104-by-72 grid.
 Each profile computed the sum directly from the left and right legs and
 reproduced it with the three tie quotients and five cross polynomials.
-The controls use field scalars for the retained proofs. Group encoding,
-payload encryption and witness decryption remain open.
+The controls use field scalars for the retained proofs.
 [Signed Taproot mask cancellation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322964477/job/141535126343) ·
 [Archive mask cancellation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46322964477/job/141535126661) ·
 [Praxis v1, Appendix B, Equation 6](https://arxiv.org/pdf/2611.28552v1#page=47)
+
+### Group ciphertext and public statement
+
+At `b73aa9841da91c2cf18b62b797cf244cadcb89fd`, the prototype encoded
+the Praxis factors as compressed BW6-761 G1 and G2 points. The reader
+checks the point encodings, combines the pairing sums and recovers the
+payload through a bounded signed search and AES-GCM authentication.
+Run `46325496633` attempt 1 completed the entire sequence on a small
+relation. The controls refused a wrong witness, a different context,
+insufficient search budget and a modified encrypted payload.
+[Group ciphertext qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46325496633) ·
+[Praxis v1, Figures 9 and 10](https://arxiv.org/pdf/2611.28552v1#page=46)
+
+On each retained Proof B profile, the same run wrote and read the first
+16 coordinates at the full relation dimensions. Each prefix contained
+7,952 group points in 764,139 bytes. At 104 left legs, 24 legs per right
+family and the measured polynomial chunks, the complete ciphertext for
+the fixture payload would occupy 1,036,821,135,147 bytes. Full-size
+encryption, decryption and the concrete Module-SIS security analysis
+remain open.
+[Signed Taproot group prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46325496633/job/141543202941) ·
+[Archive group prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46325496633/job/141543202655)
+
+At `8d946f1de19ed5c3c9a88cd1b630c2d20950cb77`, the prototype built the
+linked equations from the public instance and verifying key. For both
+profiles in run `46326071132` attempt 1, the resulting statement digest
+matched the independently assembled verifier and its retained witness
+satisfied the public equations. The ciphertext authenticates that
+digest and the caller's context. The small fixture also rejects a
+different relation with identical stream dimensions and context.
+[Signed Taproot public statement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326071132/job/141545046614) ·
+[Archive public statement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326071132/job/141545046896)
+
+Run `46326445115` attempt 1 at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
+selected the public registration and verifying key from the pending
+devnet run `46318402491`. It bound the ciphertext prefix to the digest
+of the registration record and read back the first 7,952 encoded
+points. The job used a fixture message and required only the public
+inputs available before Settlement submission.
+[Pre-Settlement ciphertext job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326445115/job/141546230123)
 
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
