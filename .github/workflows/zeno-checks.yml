@@ -657,8 +657,9 @@ jobs:
           export GOMAXPROCS=4 GOMEMLIMIT=8GiB PRAXIS_MEASURE_FULL_TABLE=true
           timeout --kill-after=5s 4m go test -mod=readonly -race -count=1 -timeout 75s -v \
             -run '^TestBabyStepTable(Collision|ConcurrentBuild)$' ./internal/praxis
-          go test -mod=readonly -count=3 -timeout 75s -v -run '^TestSignedSearch(FingerprintPaths|WindowBoundaries)$' \
-            -bench '^BenchmarkPraxisSearchFingerprint$' -benchtime=500ms ./internal/praxis
+          go test -mod=readonly -count=3 -timeout 75s -v \
+            -run '^TestSignedSearch(FingerprintPaths|Trace|WindowBoundaries|ParallelRounds|LargeTable)$' \
+            -bench '^BenchmarkPraxisSearch(Fingerprint|Traversal)$' -benchtime=500ms ./internal/praxis
           format='PRAXIS_FULL_TABLE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 61m /usr/bin/time -f "$format" go test -mod=readonly \
             -count=1 -timeout 59m -v -run '^TestSignedSearchProductionTable$' ./internal/praxis

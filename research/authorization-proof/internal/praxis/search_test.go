@@ -136,11 +136,37 @@ func TestSignedSearchFingerprintPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		inverse.Inverse(&decoded)
-		want := searchFingerprint(&accumulated)
-		if searchFingerprint(&powered) != want || searchFingerprint(&decoded) != want || searchFingerprint(&inverse) != want {
+		want := searchFingerprint(&accumulated.B0)
+		if searchFingerprint(&powered.B0) != want || searchFingerprint(&decoded.B0) != want || searchFingerprint(&inverse.B0) != want {
 			t.Fatalf("power, product, decoded point and inverse differ for exponent %d", exponent)
 		}
 		accumulated.Mul(&accumulated, &base)
+	}
+}
+
+func TestSignedSearchTrace(t *testing.T) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stride := range []int64{1, 9, -9} {
+		var step bw6.GT
+		step.Exp(base, big.NewInt(stride))
+		var stepTrace bw6.E3
+		stepTrace.Double(&step.B0)
+		for _, start := range []int64{0, 29, -37} {
+			var value bw6.GT
+			value.Exp(base, big.NewInt(start))
+			trace := newSearchTrace(&value, &step)
+			for index := range 128 {
+				if trace.current != value.B0 {
+					t.Fatalf("trace for start %d and stride %d differs at step %d", start, stride, index)
+				}
+				value.Mul(&value, &step)
+				trace.advance(&stepTrace)
+			}
+		}
 	}
 }
 
@@ -152,7 +178,7 @@ func TestSignedSearchWindowBoundaries(t *testing.T) {
 	}
 	var inverse bw6.GT
 	inverse.Inverse(&base)
-	if inverse.Equal(&base) || searchFingerprint(&inverse) != searchFingerprint(&base) {
+	if inverse.Equal(&base) || searchFingerprint(&inverse.B0) != searchFingerprint(&base.B0) {
 		t.Fatal("the lookup must associate both signs with the same fingerprint")
 	}
 	for _, fixture := range []struct{ baby, giant, bound, first, last int }{
@@ -225,11 +251,11 @@ func BenchmarkPraxisSearchFingerprint(b *testing.B) {
 	}
 	for _, variant := range []struct {
 		name string
-		hash func(*bw6.GT) uint64
+		hash func(*bw6.E3) uint64
 	}{
-		{"field-bytes", func(point *bw6.GT) uint64 {
+		{"field-bytes", func(coefficient *bw6.E3) uint64 {
 			var encoded [3 * fp.Bytes]byte
-			a0, a1, a2 := point.B0.A0.Bytes(), point.B0.A1.Bytes(), point.B0.A2.Bytes()
+			a0, a1, a2 := coefficient.A0.Bytes(), coefficient.A1.Bytes(), coefficient.A2.Bytes()
 			copy(encoded[:fp.Bytes], a0[:])
 			copy(encoded[fp.Bytes:2*fp.Bytes], a1[:])
 			copy(encoded[2*fp.Bytes:], a2[:])
@@ -240,8 +266,36 @@ func BenchmarkPraxisSearchFingerprint(b *testing.B) {
 	} {
 		b.Run(variant.name, func(b *testing.B) {
 			for i := 0; b.Loop(); i++ {
-				variant.hash(&points[i%len(points)])
+				variant.hash(&points[i%len(points)].B0)
 			}
 		})
 	}
+}
+
+func BenchmarkPraxisSearchTraversal(b *testing.B) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		b.Fatal(err)
+	}
+	var start bw6.GT
+	start.Exp(base, big.NewInt(23))
+	b.Run("target-group", func(b *testing.B) {
+		value := start
+		b.ReportAllocs()
+		for b.Loop() {
+			searchFingerprint(&value.B0)
+			value.Mul(&value, &base)
+		}
+	})
+	b.Run("cubic-trace", func(b *testing.B) {
+		trace := newSearchTrace(&start, &base)
+		var stepTrace bw6.E3
+		stepTrace.Double(&base.B0)
+		b.ReportAllocs()
+		for b.Loop() {
+			searchFingerprint(&trace.current)
+			trace.advance(&stepTrace)
+		}
+	})
 }

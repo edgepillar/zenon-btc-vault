@@ -83,19 +83,38 @@ func (t wideBabyStepTable) match(fingerprint uint64, verify func(int) bool) {
 	}
 }
 
-func searchFingerprint(point *bw6.GT) uint64 {
+func searchFingerprint(coefficient *bw6.E3) uint64 {
 	// Inversion fixes B0 in the target subgroup. Hash its reduced Montgomery
 	// coefficients directly for the in-memory index of both signs. A match
 	// still requires exact exponentiation.
 	var encoded [3 * fp.Bytes]byte
 	words := encoded[:0]
-	for _, coefficient := range [3]*fp.Element{&point.B0.A0, &point.B0.A1, &point.B0.A2} {
-		for _, limb := range coefficient {
+	for _, element := range [3]*fp.Element{&coefficient.A0, &coefficient.A1, &coefficient.A2} {
+		for _, limb := range element {
 			words = binary.LittleEndian.AppendUint64(words, limb)
 		}
 	}
 	digest := sha256.Sum256(words)
 	return binary.BigEndian.Uint64(digest[:8])
+}
+
+type searchTrace struct {
+	previous, current bw6.E3
+}
+
+func newSearchTrace(value, step *bw6.GT) searchTrace {
+	var previous bw6.GT
+	previous.Conjugate(step).Mul(&previous, value)
+	return searchTrace{previous: previous.B0, current: value.B0}
+}
+
+// For z[n] = z[0]*s^n in the target subgroup, s^-1 is the conjugate
+// of s. The sum s+s^-1 = 2*s.B0 lies in E3, so the relation
+// z[n+1] = (s+s^-1)*z[n] - z[n-1] also holds on B0 alone.
+func (t *searchTrace) advance(stepTrace *bw6.E3) {
+	var next bw6.E3
+	next.Mul(stepTrace, &t.current).Sub(&next, &t.previous)
+	t.previous, t.current = t.current, next
 }
 
 func searchCenter(packed []byte, count int, width uint64) (center, bound *big.Int) {
@@ -178,14 +197,17 @@ func buildBabyStepTable(ctx context.Context, base bw6.GT, count, slots int) (bab
 func fillBabySteps(ctx context.Context, base bw6.GT, start, end int, insert func(uint64, int)) {
 	var value bw6.GT
 	value.Exp(base, big.NewInt(int64(start)))
+	trace := newSearchTrace(&value, &base)
+	var stepTrace bw6.E3
+	stepTrace.Double(&base.B0)
 	for i := start; i < end; i++ {
 		if (i-start)%4096 == 0 {
 			if ctx.Err() != nil {
 				return
 			}
 		}
-		insert(searchFingerprint(&value), i)
-		value.Mul(&value, &base)
+		insert(searchFingerprint(&trace.current), i)
+		trace.advance(&stepTrace)
 	}
 }
 
@@ -263,6 +285,9 @@ func searchGiantRounds(ctx context.Context, table babyStepLookup, search *giantS
 		upper.Mul(&upper, initial.Conjugate(&initial))
 		offset.Mul(&offset, &search.width)
 	}
+	upperTrace, lowerTrace := newSearchTrace(&upper, &backward), newSearchTrace(&lower, &forward)
+	var stepTrace bw6.E3
+	stepTrace.Double(&forward.B0)
 	stride.Mul(stride, &search.width)
 	verify := func(candidate *big.Int) bool {
 		if candidate.Cmp(&search.lower) < 0 || candidate.Cmp(&search.upper) > 0 {
@@ -271,9 +296,9 @@ func searchGiantRounds(ctx context.Context, table babyStepLookup, search *giantS
 		var check bw6.GT
 		return check.Exp(search.base, candidate).Equal(&search.target)
 	}
-	find := func(point *bw6.GT, anchor *big.Int) *big.Int {
+	find := func(coefficient *bw6.E3, anchor *big.Int) *big.Int {
 		var found *big.Int
-		table.match(searchFingerprint(point), func(i int) bool {
+		table.match(searchFingerprint(coefficient), func(i int) bool {
 			step := big.NewInt(int64(i))
 			candidate := new(big.Int).Add(anchor, step)
 			if verify(candidate) || (i > 0 && verify(candidate.Sub(anchor, step))) {
@@ -288,16 +313,16 @@ func searchGiantRounds(ctx context.Context, table babyStepLookup, search *giantS
 		if ctx.Err() != nil {
 			return nil
 		}
-		if found := find(&upper, &offset); found != nil {
+		if found := find(&upperTrace.current, &offset); found != nil {
 			return found
 		}
 		if round > 0 {
-			if found := find(&lower, negative.Neg(&offset)); found != nil {
+			if found := find(&lowerTrace.current, negative.Neg(&offset)); found != nil {
 				return found
 			}
 		}
-		upper.Mul(&upper, &backward)
-		lower.Mul(&lower, &forward)
+		upperTrace.advance(&stepTrace)
+		lowerTrace.advance(&stepTrace)
 		offset.Add(&offset, stride)
 	}
 	return nil
