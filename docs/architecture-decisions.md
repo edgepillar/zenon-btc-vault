@@ -980,6 +980,19 @@ size remains 285,993,340,779 bytes. Complete encryption and opening
 require their own timings, including the trailing bases and storage I/O.
 [Same-run encoder comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46344233290/job/141602708061)
 
+Run `46347665337` attempt 1 compared two signed 14-bit implementations
+on the same registered statement. The earlier Jacobian encoder took
+6.979–7.065 seconds for 1,024 coordinates. The affine encoder uses one
+batched inversion per window and worker and took 3.917–3.919 seconds.
+The mean sampled time fell by 44 percent. At that rate the coordinate
+section projects to 6.37 hours for 5,990,416 coordinates. The complete
+stream remains 285,993,340,779 bytes for the 35-byte fixture.
+The arithmetic tests matched gnark-crypto's compressed G1 and G2 outputs
+for 4,488 scalars at each of four window widths and opened the small
+ciphertext under the same rules.
+[Batched affine timing](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46347665337/job/141613683259) ·
+[Point and ciphertext checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46347665442/job/141613683011)
+
 Run `46339422208` attempt 1 at `05ab4ea1fa7fb429f30881a045343f3f9211de4b`
 checked the polynomial pairing equations with the wrappers for both
 retained Proof B profiles. Each packed witness satisfied the 16,414
