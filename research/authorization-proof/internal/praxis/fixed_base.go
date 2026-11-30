@@ -2,6 +2,7 @@ package praxis
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"sync"
 
@@ -13,6 +14,7 @@ import (
 type affinePoint[A, J any] interface {
 	*A
 	FromJacobian(*J) *A
+	Neg(*A) *A
 }
 
 type jacobianPoint[A, J any] interface {
@@ -22,16 +24,24 @@ type jacobianPoint[A, J any] interface {
 	DoubleAssign() *J
 }
 
-// Each window stores the multiples of the generator shifted to its byte
-// position. Ciphertext batches reuse the same tables for every scalar.
+const fixedBaseWindowBits = 12
+
+// Each window stores positive multiples of the shifted generator. Signed
+// digits use point negation for the other half of the window.
 func fixedBaseMultiplier[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]](
-	ctx context.Context, base A, normalize func([]J) []A,
+	ctx context.Context, base A, normalize func([]J) []A, windowBits int,
 ) (func(fr.Vector) []A, error) {
-	windows := new([fr.Bytes][256]A)
+	if windowBits < 8 || windowBits > 14 {
+		return nil, errors.New("unsupported Praxis fixed-base window width")
+	}
+	radius := 1 << (windowBits - 1)
+	mask := uint64(2*radius - 1)
+	// Allow for the carry from the most significant scalar digit.
+	windows := make([][]A, (fr.Bits+windowBits)/windowBits)
 	var shifted J
 	JP(&shifted).FromAffine(&base)
-	var multiples [256]J
-	for i := len(windows) - 1; i >= 0; i-- {
+	multiples := make([]J, radius+1)
+	for i := range windows {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -39,8 +49,8 @@ func fixedBaseMultiplier[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]]
 			multiples[digit] = multiples[digit-1]
 			JP(&multiples[digit]).AddMixed(&base)
 		}
-		copy(windows[i][:], normalize(multiples[:]))
-		for range 8 {
+		windows[i] = normalize(multiples)
+		for range windowBits {
 			JP(&shifted).DoubleAssign()
 		}
 		AP(&base).FromJacobian(&shifted)
@@ -54,10 +64,27 @@ func fixedBaseMultiplier[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]]
 			start := worker * len(scalars) / workers
 			end := (worker + 1) * len(scalars) / workers
 			done.Go(func() {
+				var opposite A
 				for i := start; i < end; i++ {
-					for j, digit := range scalars[i].Bytes() {
-						if digit != 0 {
-							JP(&points[i]).AddMixed(&windows[j][digit])
+					words := scalars[i].Bits()
+					carry := 0
+					for j, table := range windows {
+						offset := j * windowBits
+						word, shift := offset/64, offset%64
+						value := words[word] >> shift
+						if shift+windowBits > 64 && word+1 < len(words) {
+							value |= words[word+1] << (64 - shift)
+						}
+						digit := int(value&mask) + carry
+						carry = 0
+						if digit >= radius {
+							digit -= 2 * radius
+							carry = 1
+						}
+						if digit < 0 {
+							JP(&points[i]).AddMixed(AP(&opposite).Neg(&table[-digit]))
+						} else if digit > 0 {
+							JP(&points[i]).AddMixed(&table[digit])
 						}
 					}
 				}

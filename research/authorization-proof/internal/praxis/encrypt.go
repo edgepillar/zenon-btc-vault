@@ -67,11 +67,11 @@ func Encrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 		return 0, err
 	}
 	_, _, g1, g2 := bw6.Generators()
-	mulG1, err := fixedBaseMultiplier[bw6.G1Affine, bw6.G1Jac, *bw6.G1Affine, *bw6.G1Jac](ctx, g1, bw6.BatchJacobianToAffineG1)
+	mulG1, err := fixedBaseMultiplier[bw6.G1Affine, bw6.G1Jac, *bw6.G1Affine, *bw6.G1Jac](ctx, g1, bw6.BatchJacobianToAffineG1, fixedBaseWindowBits)
 	if err != nil {
 		return 0, err
 	}
-	mulG2, err := fixedBaseMultiplier[bw6.G2Affine, bw6.G2Jac, *bw6.G2Affine, *bw6.G2Jac](ctx, g2, batchAffineG2)
+	mulG2, err := fixedBaseMultiplier[bw6.G2Affine, bw6.G2Jac, *bw6.G2Affine, *bw6.G2Jac](ctx, g2, batchAffineG2, fixedBaseWindowBits)
 	if err != nil {
 		return 0, err
 	}
