@@ -46,31 +46,45 @@ type witnessSums struct {
 }
 
 func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (witnessSums, error) {
+	if r.err != nil {
+		return witnessSums{}, r.err
+	}
 	l := r.layout
 	left := make([]bw6.G1Jac, l.g1PerCoordinate)
 	right := make([]bw6.G2Jac, l.g2PerCoordinate)
-	for i := 0; i <= l.bits; i++ {
+	const windowBytes = 1 << 20
+	recordBytes := len(r.record)
+	window := min(l.bits+1, max(1, windowBytes/recordBytes))
+	batch := make([]byte, window*recordBytes)
+	selected := make([]int, 0, window)
+	for r.coordinates <= l.bits {
 		if err := ctx.Err(); err != nil {
 			return witnessSums{}, err
 		}
-		if i > 0 && packed[(i-1)/8]&(1<<((i-1)%8)) == 0 {
-			if _, err := io.CopyN(io.Discard, r.src, int64(len(r.record))); err != nil {
-				return witnessSums{}, err
-			}
-			r.coordinates++
-			continue
-		}
-		g1, g2, err := r.ReadCoordinate()
-		if err != nil {
+		count := min(window, l.bits+1-r.coordinates)
+		if _, err := io.ReadFull(r.src, batch[:count*recordBytes]); err != nil {
+			r.err = err
 			return witnessSums{}, err
 		}
-		for j := range g1 {
-			left[j].AddMixed(&g1[j])
+		selected = selected[:0]
+		for i := range count {
+			coordinate := r.coordinates + i
+			if coordinate == 0 || packed[(coordinate-1)/8]&(1<<((coordinate-1)%8)) != 0 {
+				selected = append(selected, i*recordBytes)
+			}
 		}
-		for j := range g2 {
-			right[j].AddMixed(&g2[j])
+		if len(selected) > 0 {
+			if err := accumulateCoordinateWindow(batch, selected, left, right); err != nil {
+				r.err = err
+				return witnessSums{}, err
+			}
 		}
+		r.coordinates += count
 	}
+	return l.coordinateSums(left, right), nil
+}
+
+func (l cipherLayout) coordinateSums(left []bw6.G1Jac, right []bw6.G2Jac) witnessSums {
 	var sums witnessSums
 	sums.cancel.FromJacobian(&left[len(left)-1])
 	for i := range 2 {
@@ -85,7 +99,38 @@ func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (w
 			}
 		}
 	}
-	return sums, nil
+	return sums
+}
+
+// Each worker owns disjoint columns and adds their selected records in stream
+// order. Every selected point still passes the canonical subgroup decoder.
+func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+	firstG2 := len(left) * bw6.SizeOfG1AffineCompressed
+	return decodePointBatch(len(left)+len(right), func(column int) error {
+		if column < len(left) {
+			size := bw6.SizeOfG1AffineCompressed
+			var point bw6.G1Affine
+			for _, base := range selected {
+				at := base + column*size
+				if err := decodeG1(batch[at:at+size], &point); err != nil {
+					return err
+				}
+				left[column].AddMixed(&point)
+			}
+			return nil
+		}
+		column -= len(left)
+		size := bw6.SizeOfG2AffineCompressed
+		var point bw6.G2Affine
+		for _, base := range selected {
+			at := base + firstG2 + column*size
+			if err := decodeG2(batch[at:at+size], &point); err != nil {
+				return err
+			}
+			right[column].AddMixed(&point)
+		}
+		return nil
+	})
 }
 
 type polynomialSum struct {
