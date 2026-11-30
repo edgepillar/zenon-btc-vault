@@ -448,7 +448,12 @@ func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, pa
 	point, expectedLeft, expectedRight bw6fr.Element) {
 	t.Helper()
 	hash := sha256.New()
-	var left, right, constantLeft, constantRight bw6fr.Element
+	writeFactors := func(a, b bw6fr.Element) {
+		aBytes, bBytes := a.Bytes(), b.Bytes()
+		hash.Write(aBytes[:])
+		hash.Write(bBytes[:])
+	}
+	var left, right bw6fr.Element
 	coordinates := 0
 	started := time.Now()
 	err := system.EvaluateUnpaddedFactors(point, func(i int, a, b bw6fr.Element) error {
@@ -456,16 +461,11 @@ func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, pa
 			return errors.New("unexpected wider QAP coordinate")
 		}
 		coordinates++
-		if i == 0 {
-			constantLeft, constantRight = a, b
-		}
 		if i == 0 || packed[(i-1)/8]&(1<<((i-1)%8)) != 0 {
 			left.Add(&left, &a)
 			right.Add(&right, &b)
 		}
-		aBytes, bBytes := a.Bytes(), b.Bytes()
-		hash.Write(aBytes[:])
-		hash.Write(bBytes[:])
+		writeFactors(a, b)
 		return nil
 	})
 	if err != nil {
@@ -475,23 +475,33 @@ func checkWideQAPFactors(t *testing.T, system, changed *bqs.WideLinkedSystem, pa
 	if coordinates != system.WitnessBits()+1 || left != expectedLeft || right != expectedRight {
 		t.Fatal("summing the public factors differs from direct witness interpolation")
 	}
-	stop := errors.New("checked the constant coordinate")
+	original := hash.Sum(nil)
+	hash.Reset()
+	coordinates = 0
+	// An instance can change coefficients of private wires while the
+	// constant coordinate stays fixed. Compare the complete factor stream.
 	err = changed.EvaluateUnpaddedFactors(point, func(i int, a, b bw6fr.Element) error {
-		if i != 0 || (a == constantLeft && b == constantRight) {
-			return errors.New("the QAP constant coordinate must bind the selected instance")
+		if i != coordinates || i > changed.WitnessBits() {
+			return errors.New("unexpected wider QAP coordinate after changing the instance")
 		}
-		return stop
+		coordinates++
+		writeFactors(a, b)
+		return nil
 	})
-	if !errors.Is(err, stop) {
+	if err != nil {
 		t.Fatalf("changed-instance factor control: %v", err)
 	}
+	if coordinates != changed.WitnessBits()+1 || slices.Equal(original, hash.Sum(nil)) {
+		t.Fatal("the complete QAP factor stream must bind the selected instance")
+	}
+	stop := errors.New("visited a factor at a point in the interpolation subgroup")
 	if err := system.EvaluateUnpaddedFactors(bw6fr.One(), func(int, bw6fr.Element, bw6fr.Element) error {
 		return stop
 	}); err == nil || errors.Is(err, stop) {
 		t.Fatal("factor evaluation must reject a point in the interpolation subgroup")
 	}
 	t.Logf("WIDE_RELEASE_FACTORS coordinates=%d comparison_point=5 both_factors=matched changed_instance=bound domain_point=rejected factor_ms=%d sha256=%x",
-		coordinates, elapsed.Milliseconds(), hash.Sum(nil))
+		system.WitnessBits()+1, elapsed.Milliseconds(), original)
 }
 
 func checkWidePraxisWeights(t *testing.T, packed []byte, witnessBits int, instance [32]byte) {

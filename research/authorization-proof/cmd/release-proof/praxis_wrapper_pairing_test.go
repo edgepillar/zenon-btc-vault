@@ -38,8 +38,11 @@ func TestPraxisCompactWrapperPairing(t *testing.T) {
 			compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true})
 	})
 	t.Run("fused_square", func(t *testing.T) {
-		checkPraxisCompactWrapper(t, instance, key, proof,
-			compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true, fuseMillerSquare: true})
+		options := compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true, fuseMillerSquare: true}
+		statement, packed := checkPraxisCompactWrapper(t, instance, key, proof, options)
+		if os.Getenv("RELEASE_PRAXIS_COMPACT_QAP") == "true" {
+			checkPraxisCompactQuotients(t, instance, key, options, statement, packed)
+		}
 	})
 }
 
