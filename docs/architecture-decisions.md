@@ -851,6 +851,18 @@ ciphertext remain open.
 [Native verifier and signed prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584225) ·
 [Native verifier and archived prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584482)
 
+At `b6f8f186474f232b9278f6df6045c1abf6255925`, the native verifier
+precomputes the selected instance's key contribution and checks the
+Groth16 pairing product through the pinned native pairing check. Both
+retained profiles verified the Groth16 and Pedersen equations and
+rejected the same wrapper proof against a different fixed
+instance. The compiled circuit had 25,107 rows. The selected 128-point
+coset retained 22,502 rows and 8,298,411 witness bits. The 35-byte
+fixture projects to 396,132,588,459 bytes with the same Praxis parameters.
+Both bounded 16-coordinate ciphertext checks passed.
+[Fixed-instance signed Taproot wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333368224/job/141568042620) ·
+[Fixed-instance archived wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333368224/job/141568042914)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
