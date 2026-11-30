@@ -550,3 +550,16 @@ bytes. The confirmed receipt binds the seal, ciphertext and transaction
 digests. The staged Bitcoin Core control uses a synthetic opening to
 check this transaction boundary. Qualification of the full ciphertext
 route requires a same-run native Settlement proof and complete decryption.
+
+Run `46330057127` attempt 1 at `28212eecdb5c7f8f2aa3180590e1badcd551892f`
+passed 50 unit tests and the Bitcoin Core 32.1 control. With the signed
+transaction field omitted from the registration passed to the release
+runner, the control refused missing and changed opening bytes and
+observed the vault output unspent with an empty mempool. It then confirmed
+the exact supplied 1,000,000-satoshi regtest payout with a fresh sponsor.
+The checkpoint and proof gates in this Bitcoin boundary control use
+fixtures. The same revision passed the checks against the public
+pre-Settlement registration, including refusal of mismatched transaction
+bytes on standard input.
+[Bitcoin Core control](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330057127/job/141557562228) ·
+[Registered Praxis check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330065802/job/141557593906)

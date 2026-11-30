@@ -779,6 +779,17 @@ points. The job used a fixture message and required only the public
 inputs available before Settlement submission.
 [Pre-Settlement ciphertext job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326445115/job/141546230123)
 
+Run `46330270583` attempt 1 at `6719e8d8809573307f0c9d4523fee28b3e0cd867`
+timed eight additional coordinate batches against the same public
+registration. After the initial 16-coordinate prefix, it encoded
+63,616 group points in 14.350 seconds across 128 coordinates. The sink
+counted 6,107,136 bytes and retained the original checked prefix.
+At that rate, the coordinate section alone would take approximately
+28.2 days on that runner. The estimate assumes constant throughput
+through the 21,711,509 coordinates. End-to-end timing also includes
+setup, the remaining group elements, and storage I/O.
+[Coordinate sampling job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330270583/job/141558239762)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
