@@ -1143,6 +1143,51 @@ bases and the registered signed search.
 [Linux amd64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236069/job/141644079481) ·
 [Linux arm64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236091/job/141644079746)
 
+### Signed opening search at the default table size
+
+In the BW6-761 pairing subgroup, conjugation gives the inverse and
+fixes the `B0` coefficients. The search hashes those coefficients to
+locate both signs of a baby step. A centered interval spans `2b - 1`
+exponents with `b` baby steps. The search still enforces the original
+signed bounds and verifies every returned exponent against the full
+target group element. The lookup uses a 32-bit tag after indexing the
+table with a 64-bit digest prefix. Collision and interval boundary
+controls passed with the authenticated ciphertext fixture.
+[Pinned target group representation](https://github.com/Consensys/gnark-crypto/blob/1b28c4e97311/ecc/bw6-761/internal/fptower/e6.go#L646-L649) ·
+[amd64 controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493426/job/141651203687) ·
+[arm64 controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493261/job/141651203462)
+
+The hosted measurements used the default 268,435,456 baby steps and
+four Go workers. Each scan recovered a known signed exponent near the
+1,048,576-interval budget. The backing arrays used 4,294,967,304 bytes
+at `756d13d9ed3edd745633506c3058b7ea85fdd0f9` and 2,863,311,536 bytes at
+`d7ce6d1926f4b6ec6fbe00d1d276bde11c799121`.
+
+| Runner and table | Build | Positive search | Negative search | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| amd64 previous | 1,108.882 s | 3.534 s | 3.556 s | 4,212,640 KiB |
+| amd64 current | 991.083 s | 1.629 s | 1.549 s | 2,813,044 KiB |
+| arm64 previous | 1,573.977 s | 3.237 s | 3.224 s | 4,211,444 KiB |
+| arm64 current | 1,368.191 s | 1.354 s | 1.439 s | 2,811,700 KiB |
+
+All runs completed on attempt 1. The fixtures measured the signed search
+with the full table allocation. The registered payout opening still
+requires the complete sealed ciphertext and its native Proof B.
+[amd64 previous](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357884683/job/141646136751) ·
+[amd64 current](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493522/job/141651204008) ·
+[arm64 previous](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357884524/job/141646136180) ·
+[arm64 current](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493518/job/141651204215)
+
+The hosted `capture` mode passed the three-call proposal capture, the
+Bitcoin regtest target check and the persisted devnet preflight on
+Linux amd64 at `74c81ccabd03fda36c3d9ad8cbbcec347418f23f` and Linux
+arm64 at `5a0b4da16da69fcf4adfdd16a48eaeac735a3bac`. Both jobs
+published the proposal evidence on attempt 1. The full encryption job
+requires a managed ciphertext allocation and a separate devnet fixture
+workspace for the dependency and container setup.
+[amd64 proposal capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46358415625/job/141647802236) ·
+[arm64 proposal capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359149648/job/141650103071)
+
 ### Numerical checks for the compact Praxis parameters
 
 The compact profile has 5,990,415 Boolean coordinates and 10,184,721
