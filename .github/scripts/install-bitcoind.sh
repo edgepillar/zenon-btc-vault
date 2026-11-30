@@ -2,11 +2,24 @@
 set -euo pipefail
 
 work_dir="$1"
-archive_name=bitcoin-32.1-x86_64-linux-gnu.tar.gz
-archive="${work_dir}/${archive_name}"
-archive_size=93921790
 # https://bitcoincore.org/bin/bitcoin-core-32.1/SHA256SUMS
-archive_sha256=61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64)
+    archive_name=bitcoin-32.1-x86_64-linux-gnu.tar.gz
+    archive_size=93921790
+    archive_sha256=61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963
+    ;;
+  Linux:aarch64)
+    archive_name=bitcoin-32.1-aarch64-linux-gnu.tar.gz
+    archive_size=89188396
+    archive_sha256=7ed37c7373eb6aa3e3f72842596a1afeba1b223717033cade9842b25773e1922
+    ;;
+  *)
+    printf '%s\n' 'Bitcoin regtest requires Linux x86-64 or arm64.' >&2
+    exit 1
+    ;;
+esac
+archive="${work_dir}/${archive_name}"
 
 curl --disable --fail --silent --show-error --proto '=https' \
   --connect-timeout 10 --max-time 120 --max-filesize "$archive_size" \
