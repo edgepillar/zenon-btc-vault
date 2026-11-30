@@ -544,6 +544,7 @@ jobs:
               exit "$status"
             fi
           done
+          "$work/release-proof.test" -test.timeout=60s -test.v -test.run '^TestPraxisFoldedWrapperPairing$'
 
   registered-praxis-prefix:
     if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper'

@@ -32,7 +32,8 @@ func (c *wrapperLayoutFixture) Define(api frontend.API) error {
 	return nil
 }
 
-func TestPraxisWrapperLinearCompression(t *testing.T) {
+func wrapperLayoutProof(t *testing.T) (digest, *groth377.VerifyingKey, *groth377.Proof) {
+	t.Helper()
 	inner, err := compilePath(ecc.BLS12_377, "praxis-wrapper-layout-fixture", &wrapperLayoutFixture{})
 	if err != nil {
 		t.Fatal(err)
@@ -48,12 +49,16 @@ func TestPraxisWrapperLinearCompression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return instance, vk.(*groth377.VerifyingKey), proof.(*groth377.Proof)
+}
+
+func TestPraxisWrapperLinearCompression(t *testing.T) {
+	instance, key, proof := wrapperLayoutProof(t)
 	witness, err := wrappedPraxisWitness(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
 	values := witness.Vector().(bw6fr.Vector)
-	key := vk.(*groth377.VerifyingKey)
 	threshold := *wrapperCompressionThreshold
 	verifier, err := compileWrappedRelease(instance, key, frontend.WithCompressThreshold(threshold))
 	if err != nil {

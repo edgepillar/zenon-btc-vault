@@ -28,60 +28,79 @@ type wrappedReleaseCircuit struct {
 
 func (c *wrappedReleaseCircuit) Define(api frontend.API) error {
 	api = binaryRangeAPI{api}
-	curve, err := sw_bls12377.NewCurve(api)
-	if err != nil {
-		return err
-	}
-	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
+	curve, challenge, err := c.commitmentChallenge(api)
 	if err != nil {
 		return err
 	}
 	key, proof := &c.Key, &c.Proof
-	if len(key.G1.K) != 4 || len(proof.Commitments) != 1 || len(key.CommitmentKeys) != 1 ||
-		len(key.PublicAndCommitmentCommitted) != 1 {
-		return errors.New("the native wrapper requires two public scalars and one commitment")
-	}
-	commitment, err := pedersen.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
-	if err != nil {
-		return err
-	}
-	if err := commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, key.CommitmentKeys[0], pedersen.WithSubgroupCheck()); err != nil {
-		return err
-	}
-
-	var params sw_bls12377.ScalarField
-	hash, err := recursion.NewHash(api, params.Modulus(), true)
-	if err != nil {
-		return err
-	}
-	hash.Write(curve.MarshalG1(proof.Commitments[0].G1El)...)
-	for _, wire := range key.PublicAndCommitmentCommitted[0] {
-		if wire < 1 || wire > 2 {
-			return errors.New("the wrapper commitment transcript selects an unexpected public input")
-		}
-		limb := new(big.Int).SetBytes(c.Instance[16*(wire-1) : 16*wire])
-		hash.Write(curve.MarshalScalar(*field.NewElement(limb))...)
-	}
-	challenge := field.FromBits(api.ToBinary(hash.Sum())...)
 	linear := curve.ScalarMul(&key.G1.K[3], challenge, algopts.WithNoSubgroupMembershipCheck())
 	linear = curve.AddUnified(curve.AddUnified(linear, &c.InstancePoint), &proof.Commitments[0].G1El)
-	pairing := sw_bls12377.NewPairing(api)
-	pairing.AssertIsOnG1(&proof.Ar)
-	pairing.AssertIsOnG1(&proof.Krs)
-	pairing.AssertIsOnG2(&proof.Bs)
+	pairing := c.proofPairing(api)
 	return pairing.PairingCheck(
 		[]*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear, &c.AlphaNeg},
 		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg, &c.Beta},
 	)
 }
 
-func wrapperShape(instance digest, vk *groth377.VerifyingKey, key segmentKey, placeholder segmentProof) *wrappedReleaseCircuit {
+func (c *wrappedReleaseCircuit) commitmentChallenge(api frontend.API) (*sw_bls12377.Curve, *sw_bls12377.Scalar, error) {
+	curve, err := sw_bls12377.NewCurve(api)
+	if err != nil {
+		return nil, nil, err
+	}
+	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, proof := &c.Key, &c.Proof
+	if len(key.G1.K) != 4 || len(proof.Commitments) != 1 || len(key.CommitmentKeys) != 1 ||
+		len(key.PublicAndCommitmentCommitted) != 1 {
+		return nil, nil, errors.New("the native wrapper requires two public scalars and one commitment")
+	}
+	commitment, err := pedersen.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, key.CommitmentKeys[0], pedersen.WithSubgroupCheck()); err != nil {
+		return nil, nil, err
+	}
+
+	var params sw_bls12377.ScalarField
+	hash, err := recursion.NewHash(api, params.Modulus(), true)
+	if err != nil {
+		return nil, nil, err
+	}
+	hash.Write(curve.MarshalG1(proof.Commitments[0].G1El)...)
+	for _, wire := range key.PublicAndCommitmentCommitted[0] {
+		if wire < 1 || wire > 2 {
+			return nil, nil, errors.New("the wrapper commitment transcript selects an unexpected public input")
+		}
+		limb := new(big.Int).SetBytes(c.Instance[16*(wire-1) : 16*wire])
+		hash.Write(curve.MarshalScalar(*field.NewElement(limb))...)
+	}
+	return curve, field.FromBits(api.ToBinary(hash.Sum())...), nil
+}
+
+func (c *wrappedReleaseCircuit) proofPairing(api frontend.API) *sw_bls12377.Pairing {
+	proof := &c.Proof
+	pairing := sw_bls12377.NewPairing(api)
+	pairing.AssertIsOnG1(&proof.Ar)
+	pairing.AssertIsOnG1(&proof.Krs)
+	pairing.AssertIsOnG2(&proof.Bs)
+	return pairing
+}
+
+func wrapperInstancePoint(instance digest, vk *groth377.VerifyingKey) bls12377.G1Affine {
 	input := vk.G1.K[0]
 	for i := range 2 {
 		var term bls12377.G1Affine
 		term.ScalarMultiplication(&vk.G1.K[i+1], new(big.Int).SetBytes(instance[16*i:16*(i+1)]))
 		input.Add(&input, &term)
 	}
+	return input
+}
+
+func wrapperShape(instance digest, vk *groth377.VerifyingKey, key segmentKey, placeholder segmentProof) *wrappedReleaseCircuit {
+	input := wrapperInstancePoint(instance, vk)
 	var alphaNeg bls12377.G1Affine
 	alphaNeg.Neg(&vk.G1.Alpha)
 	return &wrappedReleaseCircuit{
