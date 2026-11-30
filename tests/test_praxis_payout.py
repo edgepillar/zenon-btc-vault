@@ -110,7 +110,8 @@ class PraxisPayoutTests(unittest.TestCase):
             arguments = (work, receipt, raw, "journal", proof_a_sha)
             result = native_release.replay_registered_proof(*arguments, praxis=True)
             self.assertEqual(result, {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening})
-            witness_block.assert_called_once_with(receipt["bitcoin"])
+            witness_block.assert_called_once_with(receipt["bitcoin"], pre_proof_height=105,
+                                                  pre_proof_block=pins["preProofBlock"])
             layout.assert_called_once_with(work, seal, records=archive)
             verify.assert_called_once_with(work / "release-proof", archive / "accepted-release-proof.json",
                                            proof_b_sha, key_sha, instance)

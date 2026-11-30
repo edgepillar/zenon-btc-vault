@@ -4,12 +4,15 @@ from hashlib import sha256
 from struct import pack
 
 from regtest import COIN, require
+from regtest_taproot import REFUND_DELAY
 
 from .proofs import digest32
 
 
 PRAXIS_REWARD_DESCRIPTOR = "raw(51)"
 WITNESS_COMMITMENT_PREFIX = bytes.fromhex("6a24aa21a9ed")
+REGTEST_BITS = pack("<I", 0x207fffff)
+REGTEST_TARGET = 0x7fffff << (8 * (0x20 - 3))
 
 
 def _hash256(data):
@@ -37,16 +40,42 @@ def _regtest_coinbase(height, reward, commitment):
     return pack("<I", 2) + b"\x01" + coinbase_input + b"\x02" + reward_output + commitment_output + pack("<I", height - 1)
 
 
-def verify_witness_block(bitcoin):
+def _witness_window(bitcoin, pre_proof_height):
+    funding_height, height = bitcoin["fundingHeight"], bitcoin["height"]
+    require(type(funding_height) is int and type(height) is int and type(pre_proof_height) is int and
+            0 < funding_height < pre_proof_height < height < funding_height + REFUND_DELAY,
+            "The Praxis Bitcoin header ancestry is outside the registered release window")
+    return funding_height, height
+
+
+def _verify_witness_headers(bitcoin, proof, pre_proof_height, pre_proof_block):
+    funding_height, height = _witness_window(bitcoin, pre_proof_height)
+    preceding = proof["precedingHeaders"]
+    require(isinstance(preceding, list) and len(preceding) == height - funding_height - 1,
+            "The Praxis witness header count differs from the registered release window")
+    previous = digest32(bitcoin["fundingTip"])[::-1]
+    hashes = []
+    for raw_header in (*preceding, proof["header"]):
+        require(isinstance(raw_header, str) and len(raw_header) == 160, "Expected an 80-byte Praxis regtest header")
+        header = bytes.fromhex(raw_header)
+        require(header.hex() == raw_header and header[4:36] == previous,
+                "The Praxis witness headers do not extend the recorded funding block")
+        previous = _hash256(header)
+        require(header[72:76] == REGTEST_BITS and int.from_bytes(previous, "little") <= REGTEST_TARGET,
+                "The Praxis witness header has invalid regtest proof of work")
+        hashes.append(previous[::-1])
+    require(hashes[pre_proof_height - funding_height - 1] == digest32(pre_proof_block),
+            "The Praxis witness headers differ from the pre-proof checkpoint")
+    require(hashes[-1] == digest32(bitcoin["block"]), "The Praxis witness header differs from the recorded block")
+    return header
+
+
+def verify_witness_block(bitcoin, *, pre_proof_height, pre_proof_block):
     wtxid = digest32(bitcoin["wtxid"])[::-1]
     require(wtxid == sha256(digest32(bitcoin["signedBytesSha256"])).digest(),
             "The confirmed witness ID differs from the signed payout commitment")
     proof = bitcoin["witnessBlock"]
-    raw_header = proof["header"]
-    require(len(raw_header) == 160, "Expected an 80-byte Praxis regtest header")
-    header = bytes.fromhex(raw_header)
-    require(header.hex() == raw_header and _hash256(header)[::-1] == digest32(bitcoin["block"]),
-            "The Praxis witness header differs from the recorded block")
+    header = _verify_witness_headers(bitcoin, proof, pre_proof_height, pre_proof_block)
     sponsor_wtxid = digest32(proof["sponsorWtxid"])[::-1]
     root = _three_leaf_root(bytes(32), wtxid, sponsor_wtxid)
     commitment = WITNESS_COMMITMENT_PREFIX + _hash256(root + bytes(32))
@@ -55,7 +84,8 @@ def verify_witness_block(bitcoin):
     require(tx_root == header[36:68], "The Praxis witness commitment differs from the block transaction root")
 
 
-def capture_witness_block(rpc, bitcoin):
+def capture_witness_block(rpc, bitcoin, *, pre_proof_height, pre_proof_block):
+    funding_height, height = _witness_window(bitcoin, pre_proof_height)
     block = rpc.call("getblock", bitcoin["block"], 2)
     require(block["hash"] == bitcoin["block"] and block["confirmations"] == bitcoin["confirmations"] and
             block["height"] == bitcoin["height"] and
@@ -66,13 +96,18 @@ def capture_witness_block(rpc, bitcoin):
             "The Praxis block differs from the selected package and regtest coinbase")
     satoshis = coinbase["vout"][0]["value"] * COIN
     require(satoshis == int(satoshis), "The Praxis coinbase reward must be in whole satoshis")
+    preceding = []
+    for block_height in range(funding_height + 1, height):
+        block_hash = rpc.call("getblockhash", block_height)
+        preceding.append(rpc.call("getblockheader", block_hash, False))
     proof = {
         "wtxid": payout["hash"],
         "witnessBlock": {
+            "precedingHeaders": preceding,
             "header": rpc.call("getblockheader", bitcoin["block"], False),
             "coinbaseRewardSats": int(satoshis),
             "sponsorWtxid": sponsor["hash"],
         },
     }
-    verify_witness_block({**bitcoin, **proof})
+    verify_witness_block({**bitcoin, **proof}, pre_proof_height=pre_proof_height, pre_proof_block=pre_proof_block)
     return proof

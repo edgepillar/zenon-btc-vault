@@ -10,7 +10,7 @@ from regtest import RegtestError, require, start_regtest
 from vault_evidence.bitcoin_witness import verify_witness_block
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
-from vault_evidence import native_proof_regtest, regtest_release
+from vault_evidence import native_proof_regtest, native_release, regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
 
@@ -79,7 +79,7 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
                 print("PASS: the Praxis regtest check accepts the anchored tip and refuses a changed checkpoint")
                 registration.pop("signed")
                 write_private(work / SEAL, b"{\"fixture\":\"synthetic-opening\"}\n")
-                proof_guard = Mock(return_value={"praxisCiphertext": {"signedBytesSha256": signed_digest}})
+                proof_guard = Mock(return_value={**intent, "praxisCiphertext": {"signedBytesSha256": signed_digest}})
                 require_refusal(release, "The Praxis release requires the opened payout")
                 require_refusal(lambda: release(proof_guard=proof_guard, signed_payout=b"changed payout"),
                                 "The opened payout differs from the proof-gated commitment")
@@ -101,7 +101,7 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
                     "The closed window changed the mempool or spent the vault")
         print("PASS: the staged Taproot release stops at CSV maturity even with an accepted synthetic checkpoint")
     else:
-        receipt = read_json(work / "release.json")
+        receipt = read_json(work / "release.json", native_release.ARCHIVES["result"]["release.json"])
         bitcoin = receipt["bitcoin"]
         require(receipt["schema"] == 2 and bitcoin["profile"] == regtest_release.TAPROOT_PROFILE and
                 bitcoin["fundingHeight"] == funding_height and bitcoin["releaseTipHeight"] == funding_height + 2 and
@@ -113,18 +113,33 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
         if opened:
             require(receipt["releaseProof"]["praxisCiphertext"]["signedBytesSha256"] == signed_digest,
                     "The release receipt does not pin the opened payout")
-            verify_witness_block(bitcoin)
+            checkpoint = {"pre_proof_height": intent["preProofHeight"], "pre_proof_block": intent["preProofBlock"]}
+            verify_witness_block(bitcoin, **checkpoint)
             with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
                 mined = rpc.call("getrawtransaction", bitcoin["txid"], 1, bitcoin["block"])
                 require(mined["in_active_chain"] and mined["hash"] == bitcoin["wtxid"],
                         "Bitcoin Core reports a different confirmed witness ID")
-            require_refusal(lambda: verify_witness_block({**bitcoin, "signedBytesSha256": "00" * 32}),
+            require_refusal(lambda: verify_witness_block({**bitcoin, "signedBytesSha256": "00" * 32}, **checkpoint),
                             "The confirmed witness ID differs from the signed payout commitment")
             changed_witness = {**bitcoin["witnessBlock"], "sponsorWtxid": "00" * 32}
-            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": changed_witness}),
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": changed_witness}, **checkpoint),
                             "The Praxis witness commitment differs from the block transaction root")
-            require_refusal(lambda: verify_witness_block({**bitcoin, "block": "00" * 32}),
+            require_refusal(lambda: verify_witness_block({**bitcoin, "block": "00" * 32}, **checkpoint),
                             "The Praxis witness header differs from the recorded block")
+            require_refusal(lambda: verify_witness_block({**bitcoin, "fundingTip": "00" * 32}, **checkpoint),
+                            "The Praxis witness headers do not extend the recorded funding block")
+            wrong_checkpoint = {**checkpoint, "pre_proof_block": "00" * 32}
+            require_refusal(lambda: verify_witness_block(bitcoin, **wrong_checkpoint),
+                            "The Praxis witness headers differ from the pre-proof checkpoint")
+            witness = bitcoin["witnessBlock"]
+            shortened = {**witness, "precedingHeaders": witness["precedingHeaders"][:-1]}
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": shortened}, **checkpoint),
+                            "The Praxis witness header count differs from the registered release window")
+            header = witness["header"]
+            invalid_work = {**witness, "header": header[:144] + "00000000" + header[152:]}
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": invalid_work}, **checkpoint),
+                            "The Praxis witness header has invalid regtest proof of work")
+            print("PASS: the Praxis Bitcoin headers connect the funding block and pre-proof checkpoint to the payout")
             print("PASS: the Praxis witness commitment verifies against the mined Bitcoin Core block")
             print("PASS: the staged Bitcoin Core payout uses only the supplied opening under a synthetic proof gate")
         else:

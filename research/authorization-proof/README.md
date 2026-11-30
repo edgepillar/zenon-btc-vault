@@ -742,9 +742,13 @@ The Praxis receipt also binds the confirmed `wtxid` to the signed-byte
 SHA-256 and the BIP141 witness commitment to the recorded regtest block
 header. That block pays its coinbase reward to the fixed `raw(51)` script.
 Archive replay reconstructs the coinbase and the transaction Merkle root
-from the recorded header, reward and transaction identifiers. The opened
-transaction and its witness remain in the isolated workspace.
-[BIP141 witness commitments](https://bips.dev/141/#commitment-structure)
+from the recorded header, reward and transaction identifiers. It checks
+the linked regtest headers and their proof of work from the registered
+funding block through the pre-proof Bitcoin checkpoint to the payout
+block. The opened transaction and its witness remain in the isolated
+workspace.
+[BIP141 witness commitments](https://bips.dev/141/#commitment-structure) ·
+[Bitcoin Core regtest parameters](https://github.com/bitcoin/bitcoin/blob/v32.1/src/kernel/chainparams.cpp)
 
 Run `46330057127` attempt 1 at `28212eecdb5c7f8f2aa3180590e1badcd551892f`
 passed 50 unit tests and the Bitcoin Core 32.1 control. With the signed

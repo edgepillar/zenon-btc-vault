@@ -268,7 +268,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=
                         "signedBytesSha256": sha256(bytes.fromhex(confirmed)).hexdigest(), **bitcoin_details},
         }
         if signed_payout is not None:
-            result["bitcoin"].update(capture_witness_block(rpc, result["bitcoin"]))
+            result["bitcoin"].update(capture_witness_block(
+                rpc, result["bitcoin"], pre_proof_height=proof["preProofHeight"], pre_proof_block=proof["preProofBlock"]))
         if checkpoint is not None:
             result["nativeCheckpoint"] = checkpoint
         if proof is not None:
