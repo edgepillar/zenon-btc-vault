@@ -1,6 +1,8 @@
 package praxis
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"math/big"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fp"
 )
 
 func TestBabyStepTableCollision(t *testing.T) {
@@ -117,6 +120,30 @@ func TestSignedSearchParallelRounds(t *testing.T) {
 	}
 }
 
+func TestSignedSearchFingerprintPaths(t *testing.T) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var accumulated bw6.GT
+	accumulated.SetOne()
+	for exponent := range int64(128) {
+		var powered, decoded, inverse bw6.GT
+		powered.Exp(base, big.NewInt(exponent))
+		encoded := powered.Bytes()
+		if err := decoded.SetBytes(encoded[:]); err != nil {
+			t.Fatal(err)
+		}
+		inverse.Inverse(&decoded)
+		want := searchFingerprint(&accumulated)
+		if searchFingerprint(&powered) != want || searchFingerprint(&decoded) != want || searchFingerprint(&inverse) != want {
+			t.Fatalf("power, product, decoded point and inverse differ for exponent %d", exponent)
+		}
+		accumulated.Mul(&accumulated, &base)
+	}
+}
+
 func TestSignedSearchWindowBoundaries(t *testing.T) {
 	_, _, g1, g2 := bw6.Generators()
 	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
@@ -182,5 +209,39 @@ func TestSignedSearchProductionTable(t *testing.T) {
 			t.Fatalf("the full table did not recover the expected offset %d: %v, %v", offset, found, err)
 		}
 		t.Logf("PRAXIS_FULL_TABLE_SCAN giant_round_budget=%d fixture_sign=%d elapsed_ms=%d", rounds, want.Sign(), time.Since(started).Milliseconds())
+	}
+}
+
+func BenchmarkPraxisSearchFingerprint(b *testing.B) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		b.Fatal(err)
+	}
+	var points [128]bw6.GT
+	points[0].SetOne()
+	for i := 1; i < len(points); i++ {
+		points[i].Mul(&points[i-1], &base)
+	}
+	for _, variant := range []struct {
+		name string
+		hash func(*bw6.GT) uint64
+	}{
+		{"field-bytes", func(point *bw6.GT) uint64 {
+			var encoded [3 * fp.Bytes]byte
+			a0, a1, a2 := point.B0.A0.Bytes(), point.B0.A1.Bytes(), point.B0.A2.Bytes()
+			copy(encoded[:fp.Bytes], a0[:])
+			copy(encoded[fp.Bytes:2*fp.Bytes], a1[:])
+			copy(encoded[2*fp.Bytes:], a2[:])
+			digest := sha256.Sum256(encoded[:])
+			return binary.BigEndian.Uint64(digest[:8])
+		}},
+		{"montgomery-words", searchFingerprint},
+	} {
+		b.Run(variant.name, func(b *testing.B) {
+			for i := 0; b.Loop(); i++ {
+				variant.hash(&points[i%len(points)])
+			}
+		})
 	}
 }

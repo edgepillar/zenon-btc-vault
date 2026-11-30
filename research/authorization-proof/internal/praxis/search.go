@@ -84,14 +84,17 @@ func (t wideBabyStepTable) match(fingerprint uint64, verify func(int) bool) {
 }
 
 func searchFingerprint(point *bw6.GT) uint64 {
-	// On GT, inversion is conjugation, which fixes the B0 coefficients.
-	// This indexes both signs. A match still requires exact exponentiation.
+	// Inversion fixes B0 in the target subgroup. Hash its reduced Montgomery
+	// coefficients directly for the in-memory index of both signs. A match
+	// still requires exact exponentiation.
 	var encoded [3 * fp.Bytes]byte
-	a0, a1, a2 := point.B0.A0.Bytes(), point.B0.A1.Bytes(), point.B0.A2.Bytes()
-	copy(encoded[:fp.Bytes], a0[:])
-	copy(encoded[fp.Bytes:2*fp.Bytes], a1[:])
-	copy(encoded[2*fp.Bytes:], a2[:])
-	digest := sha256.Sum256(encoded[:])
+	words := encoded[:0]
+	for _, coefficient := range [3]*fp.Element{&point.B0.A0, &point.B0.A1, &point.B0.A2} {
+		for _, limb := range coefficient {
+			words = binary.LittleEndian.AppendUint64(words, limb)
+		}
+	}
+	digest := sha256.Sum256(words)
 	return binary.BigEndian.Uint64(digest[:8])
 }
 
