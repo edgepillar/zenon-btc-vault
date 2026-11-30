@@ -35,7 +35,9 @@ func (c *wrappedReleaseCircuit) Define(api frontend.API) error {
 	key, proof := &c.Key, &c.Proof
 	linear := curve.ScalarMul(&key.G1.K[3], challenge, algopts.WithNoSubgroupMembershipCheck())
 	linear = curve.AddUnified(curve.AddUnified(linear, &c.InstancePoint), &proof.Commitments[0].G1El)
-	pairing := c.proofPairing(api)
+	pairing := sw_bls12377.NewPairing(api)
+	c.checkProofG1(pairing)
+	pairing.AssertIsOnG2(&proof.Bs)
 	return pairing.PairingCheck(
 		[]*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear, &c.AlphaNeg},
 		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg, &c.Beta},
@@ -85,13 +87,9 @@ func (c *wrappedReleaseCircuit) checkPedersen(api frontend.API) error {
 	return commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, c.Key.CommitmentKeys[0], pedersen.WithSubgroupCheck())
 }
 
-func (c *wrappedReleaseCircuit) proofPairing(api frontend.API) *sw_bls12377.Pairing {
-	proof := &c.Proof
-	pairing := sw_bls12377.NewPairing(api)
-	pairing.AssertIsOnG1(&proof.Ar)
-	pairing.AssertIsOnG1(&proof.Krs)
-	pairing.AssertIsOnG2(&proof.Bs)
-	return pairing
+func (c *wrappedReleaseCircuit) checkProofG1(pairing *sw_bls12377.Pairing) {
+	pairing.AssertIsOnG1(&c.Proof.Ar)
+	pairing.AssertIsOnG1(&c.Proof.Krs)
 }
 
 func wrapperInstancePoint(instance digest, vk *groth377.VerifyingKey) bls12377.G1Affine {

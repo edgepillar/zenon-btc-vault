@@ -33,6 +33,10 @@ func TestPraxisCompactWrapperPairing(t *testing.T) {
 	t.Run("seeded_miller", func(t *testing.T) {
 		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{groupFixedLines: true, seededMiller: true})
 	})
+	t.Run("shared_g2", func(t *testing.T) {
+		checkPraxisCompactWrapper(t, instance, key, proof,
+			compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true})
+	})
 }
 
 func compactPairingTestOptions() compactPairingOptions {
@@ -49,6 +53,12 @@ func TestPraxisCompactWrapperQuotients(t *testing.T) {
 	instance, key, proof := wrapperLayoutProof(t)
 	options := compactPairingTestOptions()
 	statement, packed := checkPraxisCompactWrapper(t, instance, key, proof, options)
+	checkPraxisCompactQuotients(t, instance, key, options, statement, packed)
+}
+
+func checkPraxisCompactQuotients(t *testing.T, instance digest, key *groth377.VerifyingKey, options compactPairingOptions,
+	statement *bqs.WideLinkedSystem, packed []byte) {
+	t.Helper()
 	start := time.Now()
 	point := *new(bw6fr.Element).SetUint64(5)
 	qap, err := statement.BuildUnpaddedKeyQuotient(packed, point)
@@ -191,7 +201,7 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	if err := cs.IsSolved(bad); err == nil {
 		t.Fatal("the compact verifier accepted a changed commitment opening")
 	}
-	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t seeded_miller=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
-		options.groupFixedLines, options.compressedSquares, options.seededMiller, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t seeded_miller=%t shared_g2=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
+		options.groupFixedLines, options.compressedSquares, options.seededMiller, options.reuseMillerG2, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
 	return statement, packed
 }

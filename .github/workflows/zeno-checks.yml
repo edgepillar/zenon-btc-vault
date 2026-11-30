@@ -377,6 +377,7 @@ jobs:
           RELEASE_RELATION_PROFILE: native-taproot
           RELEASE_PRAXIS_GROUP_FIXED_LINES: 'true'
           RELEASE_PRAXIS_COMPRESSED_SQUARES: 'true'
+          RELEASE_PRAXIS_COMPACT_QAP: 'true'
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -384,7 +385,7 @@ jobs:
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
           timeout --kill-after=5s 3m go test -mod=readonly -count=1 -timeout 2m -v \
-            -run '^TestPraxisCompactWrapperPairing$/^seeded_miller$' ./cmd/release-proof
+            -run '^TestPraxis(CompactWrapperPairing|BLS377MillerG2Membership)$/^(seeded_miller|shared_g2)$' ./cmd/release-proof
           format='PRAXIS_NATIVE_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 43m -v -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof

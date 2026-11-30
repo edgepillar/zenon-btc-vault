@@ -107,7 +107,7 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT, compress
 }
 
 type compactPairingOptions struct {
-	groupFixedLines, compressedSquares, seededMiller bool
+	groupFixedLines, compressedSquares, seededMiller, reuseMillerG2 bool
 }
 
 type compactWrappedReleaseCircuit struct {
@@ -136,7 +136,7 @@ func (c *compactWrappedReleaseCircuit) checkPairingProduct(api frontend.API, g1 
 			return err
 		}
 	}
-	miller, err := bls377PolynomialMiller(api, g1, g2, c.Options.groupFixedLines, seed)
+	miller, err := bls377PolynomialMiller(api, g1, g2, c.Options, seed)
 	if err != nil {
 		return err
 	}
@@ -159,7 +159,11 @@ func (c *compactWrappedReleaseCircuit) Define(api frontend.API) error {
 	key, proof := &c.Wrapper.Key, &c.Wrapper.Proof
 	linear := curve.ScalarMul(&key.G1.K[3], challenge, algopts.WithNoSubgroupMembershipCheck())
 	linear = curve.AddUnified(linear, &proof.Commitments[0].G1El)
-	c.Wrapper.proofPairing(api)
+	pairing := sw_bls12377.NewPairing(api)
+	c.Wrapper.checkProofG1(pairing)
+	if !c.Options.reuseMillerG2 || proof.Bs.Lines != nil {
+		pairing.AssertIsOnG2(&proof.Bs)
+	}
 	return c.checkPairingProduct(api, []*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear},
 		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg}, &c.FixedMiller)
 }

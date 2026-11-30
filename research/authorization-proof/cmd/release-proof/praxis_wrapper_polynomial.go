@@ -176,10 +176,11 @@ func bls377FixedLineProduct(api frontend.API, monomials [8]frontend.Variable, li
 	return result, nil
 }
 
-// The caller checks the point subgroups. Only the first G2 point may
-// need line evaluation inside the circuit. All other tables are fixed.
+// Only the first G2 point may need line evaluation in the circuit. Its
+// curve and order checks can share the trace below. The caller supplies
+// fixed tables and checks the other points.
 func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine,
-	groupFixedLines bool, seed *sw_bls12377.GT) (sw_bls12377.GT, error) {
+	options compactPairingOptions, seed *sw_bls12377.GT) (sw_bls12377.GT, error) {
 	if len(g1) == 0 || len(g1) != len(g2) {
 		return sw_bls12377.GT{}, errors.New("the polynomial Miller loop requires matching nonempty point lists")
 	}
@@ -196,21 +197,28 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 	}
 	var point affineBLS377Twist
 	variableLines := g2[0].Lines == nil
+	checkOrder := variableLines && options.reuseMillerG2
 	if variableLines {
 		q := &g2[0].P
 		infinity := api.And(q.X.IsZero(api), q.Y.IsZero(api))
-		_, _, _, generator := bls12377.Generators()
-		finite := sw_bls12377.NewG2Affine(generator)
-		point.x.Select(api, infinity, finite.P.X, q.X)
-		point.y.Select(api, infinity, finite.P.Y, q.Y)
-		inverseY[0] = api.Mul(api.Sub(1, infinity), inverseY[0])
+		if checkOrder {
+			sw_bls12377.NewPairing(api).AssertIsOnTwist(g2[0])
+			api.AssertIsEqual(infinity, 0)
+			point = affineBLS377Twist{x: q.X, y: q.Y}
+		} else {
+			_, _, _, generator := bls12377.Generators()
+			finite := sw_bls12377.NewG2Affine(generator)
+			point.x.Select(api, infinity, finite.P.X, q.X)
+			point.y.Select(api, infinity, finite.P.Y, q.Y)
+			inverseY[0] = api.Mul(api.Sub(1, infinity), inverseY[0])
+		}
 	}
 	for i, p := range g1 {
 		negXOverY[i] = api.Neg(api.Mul(p.X, inverseY[i]))
 	}
 	var monomials [8]frontend.Variable
 	steps := len(g1)
-	if groupFixedLines {
+	if options.groupFixedLines {
 		if steps < 2 || g2[steps-2].Lines == nil || g2[steps-1].Lines == nil {
 			return sw_bls12377.GT{}, errors.New("the combined Miller step requires two fixed G2 tables")
 		}
@@ -261,7 +269,7 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 		for i := range steps {
 			for j := range lines {
 				var line sw_bls12377.GT
-				if groupFixedLines && i == steps-1 {
+				if options.groupFixedLines && i == steps-1 {
 					a, b := (*g2[i].Lines)[j][bit], (*g2[i+1].Lines)[j][bit]
 					line, err = bls377FixedLineProduct(api, monomials, [4]fields.E2{a.R0, a.R1, b.R0, b.R1})
 					if err != nil {
@@ -281,6 +289,16 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 				}
 			}
 		}
+	}
+	if checkOrder {
+		// Checked affine operations leave current = [x]Q. On the twist,
+		// psi(Q) = [x]Q is the BLS12-377 G2 prime-order criterion.
+		// These are the twist Frobenius coefficients from the pinned gnark G2.
+		var x, y fields.E2
+		x.Conjugate(api, point.x).MulByFp(api, x, "80949648264912719408558363140637477264845294720710499478137287262712535938301461879813459410946")
+		y.Conjugate(api, point.y).MulByFp(api, y, "216465761340224619389371505802605247630151569547285782856803747159100223055385581702401816380679166954762214499")
+		current.x.AssertIsEqual(api, x)
+		current.y.AssertIsEqual(api, y)
 	}
 	return acc, nil
 }

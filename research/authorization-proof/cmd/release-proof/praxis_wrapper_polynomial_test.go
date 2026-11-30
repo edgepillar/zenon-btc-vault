@@ -90,3 +90,54 @@ func TestPraxisBLS377PolynomialMultiplication(t *testing.T) {
 		t.Fatal("the polynomial multiplication accepted a changed product coefficient")
 	}
 }
+
+type bls377MillerG2Circuit struct{ Point sw_bls12377.G2Affine }
+
+func (c *bls377MillerG2Circuit) Define(api frontend.API) error {
+	var infinity bls12377.G1Affine
+	p := sw_bls12377.NewG1Affine(infinity)
+	_, err := bls377PolynomialMiller(api, []*sw_bls12377.G1Affine{&p}, []*sw_bls12377.G2Affine{&c.Point},
+		compactPairingOptions{reuseMillerG2: true}, nil)
+	return err
+}
+
+func TestPraxisBLS377MillerG2Membership(t *testing.T) {
+	cs, err := compilePath(ecc.BW6_761, "praxis-bls377-miller-g2", &bls377MillerG2Circuit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, generator := bls12377.Generators()
+	var doubled, outside bls12377.G2Affine
+	doubled.Double(&generator)
+	twistB, rhs := generator.X, generator.Y
+	twistB.Square(&generator.X).Mul(&twistB, &generator.X)
+	rhs.Square(&generator.Y)
+	twistB.Sub(&rhs, &twistB)
+	for x := uint64(1); x <= 32; x++ {
+		outside.X.A0.SetUint64(x)
+		outside.X.A1.SetOne()
+		rhs.Square(&outside.X).Mul(&rhs, &outside.X).Add(&rhs, &twistB)
+		if rhs.Legendre() == 1 {
+			outside.Y.Sqrt(&rhs)
+			if outside.IsOnCurve() && !outside.IsInSubGroup() {
+				break
+			}
+		}
+	}
+	if !outside.IsOnCurve() || outside.IsInSubGroup() {
+		t.Fatal("expected a finite point on the twist outside G2")
+	}
+	offCurve := generator
+	offCurve.Y.SetZero()
+	for _, point := range []bls12377.G2Affine{generator, doubled, outside, offCurve, {}} {
+		witness, err := frontend.NewWitness(&bls377MillerG2Circuit{Point: sw_bls12377.NewG2Affine(point)}, ecc.BW6_761.ScalarField())
+		if err != nil {
+			t.Fatal(err)
+		}
+		allowed := point.IsInSubGroup() && !point.IsInfinity()
+		if err := cs.IsSolved(witness); (err == nil) != allowed {
+			t.Fatalf("Miller trace membership disagreed with native finite G2 validation: %v", err)
+		}
+	}
+	t.Log("PRAXIS_MILLER_G2_MEMBERSHIP subgroup_points=accepted outside_subgroup=rejected off_curve=rejected infinity=rejected")
+}
