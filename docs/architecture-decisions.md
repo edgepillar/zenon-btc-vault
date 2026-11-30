@@ -1469,6 +1469,31 @@ authenticated the fixture payload. The whole process took 1,895.80 seconds
 and peaked at 6,110,772 KiB RSS. Each native fixture samples its own exponent.
 [arm64 trace search with native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46390286861/job/141750750254)
 
+The schema 5 opening measurement derives a pinned registration from the
+retained pre-Settlement record and packs the wrapper proof under that
+registration. It serializes 16 coordinate records and reads them with the
+production windowed decoder. The selected suffix coordinates are folded
+over the scalar field using the same encryption coins. The decoder sums
+and the suffix contribution are combined with the encoded auxiliary
+section before the production search and payload authentication.
+[Honest combination identities in Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+Linux arm64 run `46423678399` attempt 1 at
+`456fac29486b7f3c336eea6c00f4f0c28ca45ed0` reverified the archived native
+Proof B from run `46318402491` and packed its wrapper proof into the
+registered schema 5 statement. The witness used 3,502,969 bits. The
+encoded prefix occupied 874,730 bytes including the header and encrypted
+fixture payload. The reader combined it with the folded suffix and the
+126,891,552-byte auxiliary section.
+
+With the production budget of 268,435,456 baby steps and 34,359,738,368
+giant-step intervals, the signed search recovered the sampled exponent
+in 1,101.763 seconds and authenticated the fixture payload. The test
+process took 2,301.12 seconds and peaked at 6,090,204 KiB RSS, including
+wrapper setup and proving. The same-attempt devnet release requires the
+complete encrypted coordinate stream and the original payout bytes.
+[Registered schema 5 opening measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46423678399/job/141865054431)
+
 At `c4fe3c1fb7a8a18b4e207b1a319bdffc44ba3407` the payout decryptor
 checks the stream's pinned SHA-256 before starting the signed search.
 The opening tests checked digest mismatch, a changed byte in an
