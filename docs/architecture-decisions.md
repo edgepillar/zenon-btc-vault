@@ -809,6 +809,48 @@ coordinate section projects to 3.25 runner-days. The estimated size
 for the 35-byte fixture is still 1,036,821,135,147 bytes.
 [Fixed-base coordinate sampling job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331151944/job/141561030435)
 
+The signed search at `3fc4135f36756fc54ef7fa66199fa3e2ffe4d10e` stores
+64-bit fingerprints and one-based step indices in two slices. It retains
+equal fingerprints across the probe sequence and checks each candidate
+against the full BW6-761 target-group element. At 262,144 baby steps the
+backing slices occupy 4,194,312 bytes. The former map needed at least
+10,485,760 bytes for keys and indices. The hosted searches recovered the
+negative offset in 909 and 914 ms, and the collision and complete
+small-ciphertext controls passed.
+[Signed search qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46332873869) ·
+[Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)
+
+At `f404f3e4a82ed1fe6648c6c2fd889ce2392c4c34`, decryption decodes
+group points in bounded parallel windows. The coordinate reader checks
+the canonical compressed encodings and preserves the point order.
+The registered prefix's 7,952 points took 2.499 seconds with one Go
+worker and 1.091 seconds with four in the same Linux job. The complete
+small-ciphertext check exercised the auxiliary base windows and
+refused a malformed point before returning that coordinate.
+[Registered decode timing](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333728485/job/141569180748) ·
+[Complete ciphertext controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333731623)
+
+At `eea776f9b83647d2c2b149d63d183c57c5aaf5eb`, both retained
+BN254 Proof B profiles verified inside a BLS12-377 Groth16 wrapper.
+Each 292-byte wrapper proof verified under its own test key. The wrapper
+refused a changed instance and a changed commitment opening. The
+signed Taproot setup took 507.312 seconds and proving took 22.624
+seconds. The archive setup took 704.110 seconds and proving took
+33.689 seconds.
+[Signed Taproot wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584225) ·
+[Archived wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584482)
+
+Both wrapper proofs satisfied a native BW6-761 verifier with 33,413 raw
+rows and zero external commitments. After Booleanity and product
+reduction it used 29,978 rows and 11,109,344 witness bits. With the same
+Praxis parameters and 35-byte fixture, the size projection fell to
+530,272,355,499 bytes. Each job encoded and reread the first 16
+coordinates. The wrapper keys and proofs in these runs qualify the
+retained cases. Pre-Settlement wrapper registration and a complete
+ciphertext remain open.
+[Native verifier and signed prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584225) ·
+[Native verifier and archived prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331633132/job/141562584482)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
