@@ -790,6 +790,25 @@ through the 21,711,509 coordinates. End-to-end timing also includes
 setup, the remaining group elements, and storage I/O.
 [Coordinate sampling job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330270583/job/141558239762)
 
+At `180d52cbe9ee0be26c501ee796e26fa9c2d24c08`, encryption builds a
+table of generator multiples for every scalar byte position and reuses
+it across G1 and G2 batches. Batch inversion converts the G2 results to
+affine coordinates. The archived relation job compared both compressed
+encodings for 4,476 scalars against gnark-crypto, including zero,
+`q - 1` and each individual bit position. The outputs matched. Table
+setup took 74 ms. The reference multiplication took 1,964 ms and the
+fixed-base multiplication took 322 ms in that job. The lookup indexes
+depend on the scalars. Qualification used isolated hosted runners.
+[Group encoding and complete small-ciphertext controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331155296/job/141561040184)
+
+The same revision measured the same 128-coordinate sample shape
+against the registered devnet instance and key. Its 63,616 points took
+1.655 seconds, an 8.67-fold increase in point throughput across the
+two hosted runs. With constant throughput at this rate, the full
+coordinate section projects to 3.25 runner-days. The estimated size
+for the 35-byte fixture is still 1,036,821,135,147 bytes.
+[Fixed-base coordinate sampling job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46331151944/job/141561030435)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
