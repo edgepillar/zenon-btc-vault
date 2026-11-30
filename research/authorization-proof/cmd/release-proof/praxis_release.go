@@ -106,10 +106,18 @@ func (r praxisRegistration) publicStatement() (*bqs.WideLinkedSystem, error) {
 	return system.SubstituteProducts(wideReleaseProductBudget)
 }
 
-func planReleasePraxis(directory, pin, length string) error {
+func praxisPayoutLength(length string) (int, error) {
 	payloadBytes, err := strconv.Atoi(length)
 	if err != nil || payloadBytes <= 0 || payloadBytes > maxPraxisPayoutBytes {
-		return errors.New("invalid Praxis payout length")
+		return 0, errors.New("invalid Praxis payout length")
+	}
+	return payloadBytes, nil
+}
+
+func planReleasePraxis(directory, pin, length string) error {
+	payloadBytes, err := praxisPayoutLength(length)
+	if err != nil {
+		return err
 	}
 	selected, err := loadPraxisRegistration(directory, pin)
 	if err != nil {
@@ -169,7 +177,103 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	if err := errors.Join(err, file.Close()); err != nil || written != size {
 		return fmt.Errorf("incomplete Praxis ciphertext after %d reported bytes: %v", written, err)
 	}
-	fmt.Printf("PRAXIS_CIPHERTEXT_COMPLETE instance=%x registration_sha256=%x signed_bytes_sha256=%s ciphertext_bytes=%d ciphertext_sha256=%x\n",
-		selected.instance, selected.binding, selected.record.SignedBytesSHA256, written, hash.Sum(nil))
+	fmt.Printf("PRAXIS_CIPHERTEXT_COMPLETE instance=%x registration_sha256=%x signed_bytes_sha256=%s payload_bytes=%d ciphertext_bytes=%d ciphertext_sha256=%x\n",
+		selected.instance, selected.binding, selected.record.SignedBytesSHA256, len(payload), written, hash.Sum(nil))
+	return nil
+}
+
+func (r praxisRegistration) verifyProof(path, pin string) (releaseCertificate, error) {
+	cert, err := readReleaseCertificate(path, pin, r.record.VerifyingKeySHA256, r.record.Instance)
+	if err != nil {
+		return cert, err
+	}
+	return cert, verifyPublic(&cert.proof, &cert.key, cert.instance)
+}
+
+func packPraxisRelease(cert *releaseCertificate) (*bqs.WideLinkedSystem, []byte, error) {
+	link, err := assembleLinkedRelease(cert, true, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	wider, _, err := compileWideStages(link)
+	if err != nil {
+		return nil, nil, err
+	}
+	system, shared, _, err := newWideBooleanRelease(link, cert.instance, wider)
+	if err != nil {
+		return nil, nil, err
+	}
+	statement, err := system.SubstituteProducts(wideReleaseProductBudget)
+	if err != nil {
+		return nil, nil, err
+	}
+	packed, err := statement.Pack(shared)
+	return statement, packed, err
+}
+
+func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofSHA, ciphertextPath, ciphertextSHA,
+	length, babySteps, giantSteps, output string) error {
+	payloadBytes, err := praxisPayoutLength(length)
+	if err != nil {
+		return err
+	}
+	baby, babyErr := strconv.Atoi(babySteps)
+	giant, giantErr := strconv.Atoi(giantSteps)
+	if babyErr != nil || giantErr != nil || baby <= 0 || giant <= 0 {
+		return errors.New("invalid Praxis signed search limits")
+	}
+	if _, err := decodeDigest(ciphertextSHA); err != nil {
+		return err
+	}
+	selected, err := loadPraxisRegistration(directory, pin)
+	if err != nil {
+		return err
+	}
+	cert, err := selected.verifyProof(proofPath, proofSHA)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(ciphertextPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("could not read the selected Praxis ciphertext file")
+	}
+	statement, packed, err := packPraxisRelease(&cert)
+	if err != nil {
+		return err
+	}
+	parameters := releasePraxisParameters()
+	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
+	if err != nil {
+		return err
+	}
+	if info.Size() != size {
+		return fmt.Errorf("the selected Praxis ciphertext must contain %d bytes", size)
+	}
+	src, err := os.Open(ciphertextPath)
+	if err != nil {
+		return errors.New("could not open the selected Praxis ciphertext file")
+	}
+	defer src.Close()
+	opened, err := src.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != size {
+		return errors.New("the selected Praxis ciphertext file changed before opening")
+	}
+	hash := sha256.New()
+	payload, err := praxis.Decrypt(ctx, parameters, statement, [32]byte(selected.binding), packed,
+		payloadBytes, io.TeeReader(src, hash), size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant})
+	if err != nil {
+		return err
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != ciphertextSHA {
+		return errors.New("the opened ciphertext differs from its pinned SHA-256")
+	}
+	if shaHex(payload) != selected.record.SignedBytesSHA256 {
+		return errors.New("the opened signed transaction differs from its registration")
+	}
+	if err := writeProofArtifact(output, payload); err != nil {
+		return err
+	}
+	fmt.Printf("PRAXIS_PAYOUT_OPENED instance=%x registration_sha256=%x ciphertext_sha256=%s signed_bytes_sha256=%s\n",
+		selected.instance, selected.binding, ciphertextSHA, selected.record.SignedBytesSHA256)
 	return nil
 }

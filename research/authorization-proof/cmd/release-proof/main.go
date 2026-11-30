@@ -33,6 +33,10 @@ func run(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5])
+	case len(args) == 11 && args[0] == "praxis-decrypt":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return decryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10])
 	case len(args) == 7 && args[0] == "prove-registered":
 		return writeRegisteredProof(args[1], args[2], args[3], args[4], args[5], args[6])
 	case len(args) == 5 && args[0] == "prove-accepted":

@@ -267,17 +267,25 @@ func writeProofArtifact(path string, raw []byte) error {
 }
 
 func readReleaseProof(path, bundleSHA, keySHA, instance string) error {
-	raw, err := readPinned(path, bundleSHA, 16_384)
+	cert, err := readReleaseCertificate(path, bundleSHA, keySHA, instance)
 	if err != nil {
 		return err
 	}
-	var bundle releaseBundle
-	if err := json.Unmarshal(raw, &bundle); err != nil {
-		return errors.New("invalid release proof bundle")
-	}
-	if err := verifyReleaseBundle(bundle, instance, keySHA); err != nil {
+	if err := verifyPublic(&cert.proof, &cert.key, cert.instance); err != nil {
 		return err
 	}
 	fmt.Printf("RELEASE_PROOF_VERIFIED instance=%s bundle_sha256=%s\n", instance, bundleSHA)
 	return nil
+}
+
+func readReleaseCertificate(path, bundleSHA, keySHA, instance string) (releaseCertificate, error) {
+	raw, err := readPinned(path, bundleSHA, 16_384)
+	if err != nil {
+		return releaseCertificate{}, err
+	}
+	var bundle releaseBundle
+	if err := json.Unmarshal(raw, &bundle); err != nil {
+		return releaseCertificate{}, errors.New("invalid release proof bundle")
+	}
+	return decodeReleaseBundle(bundle, instance, keySHA)
 }

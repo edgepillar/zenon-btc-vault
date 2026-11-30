@@ -458,7 +458,7 @@ and passed checked group decoding.
 [Pre-Settlement ciphertext job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326445115/job/141546230123) ·
 [Group ciphertext design](../../docs/architecture-decisions.md#group-ciphertext-and-public-statement)
 
-### Registered Praxis encryption
+### Registered Praxis payout
 
 Build from this directory. The registration directory contains
 `native-proof-registration.json`, `setup/setup.json` and
@@ -471,6 +471,9 @@ go build -mod=readonly -trimpath -o "$RELEASE_PROOF" ./cmd/release-proof
 "$RELEASE_PROOF" praxis-plan "$REGISTRATION_DIR" "$REGISTRATION_SHA256" "$PAYOUT_BYTES"
 "$RELEASE_PROOF" praxis-encrypt "$REGISTRATION_DIR" "$REGISTRATION_SHA256" \
   "$SIGNED_PAYOUT_FILE" "$CIPHERTEXT_BYTE_BUDGET" "$CIPHERTEXT_FILE"
+"$RELEASE_PROOF" praxis-decrypt "$REGISTRATION_DIR" "$REGISTRATION_SHA256" \
+  "$PROOF_B_BUNDLE" "$PROOF_B_SHA256" "$CIPHERTEXT_FILE" "$CIPHERTEXT_SHA256" \
+  "$PAYOUT_BYTES" "$BABY_STEPS" "$GIANT_STEPS" "$OPENED_PAYOUT_FILE"
 ```
 
 The plan reports the compiled statement digest and required ciphertext
@@ -479,3 +482,9 @@ creating a new private file. A complete result includes the byte count
 and SHA-256 after syncing the output. An interruption can leave a partial
 ciphertext at the requested path. The experimental profile uses the
 isolated regtest registration and the parameters measured above.
+
+The decryptor verifies Proof B under the registered instance and key.
+It uses the proof to reconstruct the linked witness and opens the
+registered ciphertext with explicit search limits. It checks both the
+ciphertext digest and the recovered signed transaction digest before
+creating the payout file. Transaction submission is a separate step.

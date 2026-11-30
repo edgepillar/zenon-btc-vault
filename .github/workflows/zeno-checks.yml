@@ -563,7 +563,7 @@ jobs:
               for member, limit in limits.items():
                   write_private(output / member, read_member(archive, member, limit))
           ' "$REGISTRATION_BYTES" "$REGISTRATION_ARCHIVE_SHA" "$work"
-      - name: Plan the registered Praxis stream and refuse mismatched payout bytes
+      - name: Plan the Praxis stream and check registration binding
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 9
@@ -582,6 +582,18 @@ jobs:
           [[ "$wrong" == *'the payout bytes differ from the registered signed transaction' ]]
           test ! -e "$work/wrong-ciphertext"
           printf '%s\n' 'PRAXIS_PAYOUT_BYTES_REFUSED output_created=false'
+          wrong_proof="$work/changed-instance.json"
+          jq -nc --arg key "$(base64 -w 0 "$work/setup/release-bn254.vk")" \
+            '{schema:"zenon-btc-vault/release-proof-bn254-v1", instance:("0" * 64), verifyingKey:$key, proof:""}' > "$wrong_proof"
+          wrong_proof_sha="$(sha256sum < "$wrong_proof" | cut -d ' ' -f 1)"
+          if wrong="$(timeout 15s "$work/release-proof" praxis-decrypt "$work" "$REGISTRATION_RECORD_SHA" \
+            "$wrong_proof" "$wrong_proof_sha" "$work/wrong-ciphertext" "$REGISTRATION_ARCHIVE_SHA" \
+            35 1 1 "$work/wrong-payout" 2>&1)"; then
+            exit 1
+          fi
+          [[ "$wrong" == *'the bundle differs from the verifier-selected instance or key' ]]
+          test ! -e "$work/wrong-payout"
+          printf '%s\n' 'PRAXIS_PROOF_INSTANCE_REFUSED output_created=false'
       - name: Encode a bounded Praxis prefix from the registered instance and key
         shell: bash
         working-directory: research/authorization-proof
