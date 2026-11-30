@@ -7,6 +7,9 @@ case "$mode" in
     name=zeno-validity-release-proposal
     limit=102400
     wait_seconds=4500
+    if [[ "${PRAXIS_RELEASE:-false}" == true ]]; then
+      wait_seconds=6720
+    fi
     ;;
   groth16)
     name=zeno-validity-release-groth16

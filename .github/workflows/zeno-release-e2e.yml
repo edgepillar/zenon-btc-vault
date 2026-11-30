@@ -4,10 +4,22 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select a native release, proof-gated release, capture, or Groth16 recovery
+        description: Select the native release, Praxis release, capture, or Groth16 recovery
         type: choice
-        options: [full, proof-gated, registered-proof-gated, capture, wrapper-replay]
+        options: [full, proof-gated, registered-proof-gated, praxis-proof-gated, capture, wrapper-replay]
         default: full
+      praxis_byte_budget:
+        description: Ciphertext byte budget on the isolated Praxis runner
+        type: string
+        default: '281521206824'
+      praxis_baby_steps:
+        description: Baby-step table limit for the Praxis opening
+        type: string
+        default: '268435456'
+      praxis_giant_steps:
+        description: Total giant-step interval limit for the Praxis opening
+        type: string
+        default: '34359738368'
       replay_source:
         description: Select the archived attempt for wrapper recovery
         type: choice
@@ -34,10 +46,11 @@ env:
   GIT_CONFIG_VALUE_1: 'git@github.com:'
   RAYON_NUM_THREADS: '4'
   ZKM_IMM_WRAP_VK: 'false'
+  PRAXIS_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' }}
 
 jobs:
   tools:
-    if: inputs.mode == 'full' || inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+    if: inputs.mode == 'full' || inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
     runs-on: ubuntu-24.04
     timeout-minutes: 62
     env:
@@ -100,11 +113,38 @@ jobs:
     name: Isolated devnet and regtest
     needs: tools
     if: ${{ !cancelled() && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 350
+    runs-on: ${{ fromJSON(inputs.mode == 'praxis-proof-gated' && '["self-hosted","linux","zeno-praxis-isolated"]' || '["ubuntu-24.04"]') }}
+    timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 6600 || 350 }}
     env:
-      NATIVE_REGISTRATION: ${{ inputs.mode == 'registered-proof-gated' }}
+      NATIVE_REGISTRATION: ${{ inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated' }}
+      PRAXIS_BYTE_BUDGET: ${{ inputs.praxis_byte_budget }}
+      PRAXIS_BABY_STEPS: ${{ inputs.praxis_baby_steps }}
+      PRAXIS_GIANT_STEPS: ${{ inputs.praxis_giant_steps }}
     steps:
+      - name: Allocate the source and regtest workspace
+        shell: bash
+        run: |
+          umask 077
+          root="$RUNNER_TEMP"
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            test "$GITHUB_RUN_ATTEMPT" = 1
+            root="${SPV_TASK_SCRATCH:?The Praxis runner requires a managed scratch allocation}"
+            [[ "$root" != *$'\n'* && "$root" != *$'\r'* ]]
+            printf '::add-mask::%s\n' "${root//%/%25}"
+            test -d "$root"
+            test "$(realpath -e -- "$root")" = "$root"
+            test "$(stat -c '%u:%a' "$root")" = "$(id -u):700"
+            [[ "$PRAXIS_BYTE_BUDGET" =~ ^[1-9][0-9]{0,12}$ && "$PRAXIS_BABY_STEPS" =~ ^[1-9][0-9]{0,9}$ && "$PRAXIS_GIANT_STEPS" =~ ^[1-9][0-9]{0,14}$ ]]
+            available="$(df -PB1 "$root" | awk 'NR == 2 { print $4 }')"
+            required="$((PRAXIS_BYTE_BUDGET + 24 * 1024 * 1024 * 1024))"
+            if ((available < required)); then
+              printf 'Praxis workspace requires at least %s available bytes before setup.\n' "$required" >&2
+              exit 1
+            fi
+          fi
+          work="$(mktemp -d "$root/zeno-validity-release.XXXXXX")"
+          printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -116,13 +156,6 @@ jobs:
         with:
           node-version: 24.17.0
           package-manager-cache: false
-
-      - name: Allocate the source and regtest workspace
-        shell: bash
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/zeno-validity-release.XXXXXX")"
-          printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
 
       - name: Fund and register the fixed regtest output
         timeout-minutes: 6
@@ -164,13 +197,13 @@ jobs:
           timeout --kill-after=30s 25m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
 
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         with:
           go-version: '1.26.8'
           cache: false
 
       - name: Build the native release prover and the offline validity verifier
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         timeout-minutes: 13
         shell: bash
         run: |
@@ -182,8 +215,8 @@ jobs:
           timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
 
       - name: Register the proof instance and verifying key before Settlement submission
-        if: inputs.mode == 'registered-proof-gated'
-        timeout-minutes: 115
+        if: inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
+        timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 140 || 115 }}
         shell: bash
         env:
           GOMAXPROCS: '4'
@@ -194,17 +227,52 @@ jobs:
           test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((24 * 1024 * 1024 * 1024))"
           format='NATIVE_REGISTERED_SETUP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 110m /usr/bin/time -f "$format" "$work/release-proof" prepare-registered "$work/setup"
-          python3 -B -m vault_evidence.native_proof_regtest register "$work" "$work/bitcoind"
+          args=("$work" "$work/bitcoind")
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            key_sha="$(jq -er '.Stages["release-bn254"].VerifyKey.SHA256 | select(test("^[0-9a-f]{64}$"))' "$work/setup/setup.json")"
+            timeout --kill-after=10s 24m "$work/release-proof" praxis-prepare-wrapper \
+              "$work/setup/release-bn254.vk" "$key_sha" "$work/praxis-wrapper"
+            args+=(--praxis-optimized-wrapper --praxis-wrapper-setup-sha256 \
+              "$(sha256sum < "$work/praxis-wrapper/setup.json" | cut -d ' ' -f 1)")
+          fi
+          python3 -B -m vault_evidence.native_proof_regtest register "${args[@]}"
           printf 'NATIVE_REGISTRATION_SHA=%s\n' "$(sha256sum < "$work/native-proof-registration.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         with:
           name: zeno-validity-release-registered-instance
           path: |
             ${{ env.VALIDITY_WORK }}/native-proof-registration.json
             ${{ env.VALIDITY_WORK }}/setup/setup.json
             ${{ env.VALIDITY_WORK }}/setup/release-bn254.vk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Seal the complete Praxis ciphertext before Settlement submission
+        if: inputs.mode == 'praxis-proof-gated'
+        shell: bash
+        env:
+          GOMEMLIMIT: 10GiB
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((PRAXIS_BYTE_BUDGET + 21 * 1024 * 1024 * 1024))"
+          format='NATIVE_PRAXIS_SEAL_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=30s 16h /usr/bin/time -f "$format" python3 -B -m vault_evidence.native_proof_regtest seal-praxis \
+            "$work" "$work/bitcoind" --registration-sha256 "$NATIVE_REGISTRATION_SHA" \
+            --praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-byte-budget "$PRAXIS_BYTE_BUDGET"
+          printf 'PRAXIS_SEAL_SHA=%s\n' "$(sha256sum < "$work/native-praxis-seal.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+
+      - name: Upload the public Praxis seal and wrapper verifier
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'praxis-proof-gated'
+        with:
+          name: zeno-validity-release-praxis-seal
+          path: |
+            ${{ env.VALIDITY_WORK }}/native-praxis-seal.json
+            ${{ env.VALIDITY_WORK }}/praxis-wrapper/setup.json
+            ${{ env.VALIDITY_WORK }}/praxis-wrapper/praxis-release-wrapper.vk
           if-no-files-found: error
           retention-days: 90
 
@@ -229,7 +297,7 @@ jobs:
 
       - name: Apply the native checkpoint gate before the registered regtest release
         if: inputs.mode != 'capture'
-        timeout-minutes: 54
+        timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 180 || 54 }}
         shell: bash
         env:
           RESUME_MODE: ${{ inputs.mode == 'full' && 'resume-native-release' || 'resume-native-checkpoint' }}
@@ -242,7 +310,13 @@ jobs:
           )
           GOPROXY=off GOSUMDB=off go build -trimpath -o "$VALIDITY_WORK/verify-signatures" \
             research/zeno-native-checkpoint/verify-signatures.go
-          timeout --kill-after=30s 52m bash research/zeno-validity-devnet/run-devnet.sh "$RESUME_MODE" "$VALIDITY_WORK"
+          script=research/zeno-validity-devnet/run-devnet.sh
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            timeout --kill-after=30s 175m bash "$script" resume-praxis-checkpoint "$VALIDITY_WORK" \
+              "$NATIVE_REGISTRATION_SHA" "$PRAXIS_SEAL_SHA" "$VALIDITY_WORK/praxis-ciphertext.bin"
+          else
+            timeout --kill-after=30s 52m bash "$script" "$RESUME_MODE" "$VALIDITY_WORK"
+          fi
 
       - name: Find the retained Settlement and checkpoint records
         if: ${{ !cancelled() && inputs.mode != 'capture' }}
@@ -286,7 +360,7 @@ jobs:
         run: python3 -B -m vault_evidence.native_checkpoint "$VALIDITY_WORK" --replay "$VALIDITY_WORK/verify-signatures"
 
       - name: Select the native release instance and check refusal without Proof B
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         timeout-minutes: 4
         shell: bash
         run: |
@@ -297,7 +371,14 @@ jobs:
           if [[ "$NATIVE_REGISTRATION" == true ]]; then
             args+=(--registration-sha256 "$NATIVE_REGISTRATION_SHA")
           fi
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            args+=(--praxis-seal-sha256 "$PRAXIS_SEAL_SHA")
+          fi
           "${module[@]}" prepare "${args[@]}"
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            args+=(--praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-opened-payout "$work/praxis-opened-payout.bin"
+              --praxis-baby-steps "$PRAXIS_BABY_STEPS" --praxis-giant-steps "$PRAXIS_GIANT_STEPS")
+          fi
           status=0
           refusal="$(timeout 30s "${module[@]}" confirm "${args[@]}" 2>&1)" || status=$?
           test "$status" -eq 1
@@ -305,7 +386,7 @@ jobs:
           printf 'NATIVE_PROOF_RELEASE_REFUSED missing_proof\n'
 
       - name: Prove the native release statement before the Bitcoin spend
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         timeout-minutes: 122
         shell: bash
         env:
@@ -329,19 +410,29 @@ jobs:
           fi
 
       - name: Verify Proof B and confirm the registered Taproot payout
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
-        timeout-minutes: 4
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         shell: bash
+        env:
+          GOMEMLIMIT: 10GiB
         run: |
           umask 077
           work="$VALIDITY_WORK"
           args=("$work" "$work/bitcoind")
+          duration=230s
           key="$work/release-key.bin"
           if [[ "$NATIVE_REGISTRATION" == true ]]; then
             args+=(--registration-sha256 "$NATIVE_REGISTRATION_SHA")
             key="$work/setup/release-bn254.vk"
           fi
-          python3 -B -m vault_evidence.native_proof_regtest confirm "${args[@]}"
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            duration=80h
+            args+=(--praxis-seal-sha256 "$PRAXIS_SEAL_SHA"
+              --praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-opened-payout "$work/praxis-opened-payout.bin"
+              --praxis-baby-steps "$PRAXIS_BABY_STEPS" --praxis-giant-steps "$PRAXIS_GIANT_STEPS")
+          fi
+          format='NATIVE_RELEASE_CONFIRM_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s "$duration" /usr/bin/time -f "$format" \
+            python3 -B -m vault_evidence.native_proof_regtest confirm "${args[@]}"
           jq -e --slurpfile intent "$work/native-proof-intent.json" \
             --arg proof "$(sha256sum < "$work/accepted-release-proof.json" | cut -d ' ' -f 1)" \
             --arg key "$(sha256sum < "$key" | cut -d ' ' -f 1)" \
@@ -359,9 +450,24 @@ jobs:
               .releaseProof.registrationSha256 == $selected.registrationSha256 and
               .bitcoin.signedBytesSha256 == $selected.signedBytesSha256 and .bitcoin.payoutSats == 1000000
             ' "$work/release.json" >/dev/null
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            jq -e --slurpfile acceptance "$work/acceptance.json" --slurpfile intent "$work/native-proof-intent.json" \
+              --slurpfile seal "$work/native-praxis-seal.json" --arg seal_sha "$PRAXIS_SEAL_SHA" \
+              --arg opened "$(sha256sum < "$work/praxis-opened-payout.bin" | cut -d ' ' -f 1)" '
+                $seal[0] as $sealed |
+                $acceptance[0].praxisSealSha256 == $seal_sha and
+                $intent[0].praxisSealSha256 == $seal_sha and
+                $intent[0].ciphertextSha256 == $sealed.ciphertextSha256 and
+                $opened == $sealed.signedBytesSha256 and $opened == .bitcoin.signedBytesSha256 and
+                .releaseProof.praxisCiphertext == {
+                  sealSha256: $seal_sha, ciphertextSha256: $sealed.ciphertextSha256,
+                  ciphertextBytes: $sealed.ciphertextBytes, signedBytesSha256: $opened
+                }
+              ' "$work/release.json" >/dev/null
+          fi
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated'
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         with:
           name: zeno-validity-release-proof-b
           path: |
@@ -416,7 +522,7 @@ jobs:
   core:
     needs: tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 215
+    timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 260 || 215 }}
     outputs:
       sha256: ${{ steps.core.outputs.sha256 }}
       journal: ${{ steps.statement.outputs.journal }}
@@ -440,7 +546,7 @@ jobs:
 
       - name: Wait for the qualified proposal from the same run
         id: proposal
-        timeout-minutes: 77
+        timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 115 || 77 }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

@@ -314,6 +314,8 @@ jobs:
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '.registeredProofB // empty | "- Reverified the registered Proof B bundle \(.bundleSha256) under key \(.verifyingKeySha256) for instance \(.instance)"' \
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.registeredProofB.praxisCiphertext // empty | "- Replayed the recorded Praxis seal \(.sealSha256) for the \(.ciphertextBytes)-byte ciphertext and matching payout commitment"' \
+            "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

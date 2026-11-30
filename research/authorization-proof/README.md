@@ -639,6 +639,36 @@ Settlement. The 35-byte fixture projects to 281,521,190,475 bytes.
 
 ### Settlement submission with a registered ciphertext
 
+The `praxis-proof-gated` mode of the Zeno release workflow captures the
+pending proposal, prepares the schema 4 registration, seals
+the full ciphertext, and uses the same workflow attempt's Proof A for
+native Settlement. The release job then replays the checkpoint, creates
+the registered Proof B, decrypts the ciphertext and confirms the opened
+Taproot parent in Bitcoin Core regtest. [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
+
+This mode uses a disposable Linux runner labeled `zeno-praxis-isolated`
+for the release job. Provision the runner with Docker Compose, `gh`, `jq`
+and an owned storage allocation exposed as `SPV_TASK_SCRATCH`. Use a
+dedicated runner identity and a private workspace. The default ciphertext
+budget is 281,521,206,824 bytes, sized for the measured schema 4 layout
+with a 16,384-byte payload cap. After setup, the workflow requires that
+budget plus 21 GiB of free space before encryption. The isolated runner
+retains the ciphertext, proving keys and opened transaction. The upload
+lists contain the public registration, seal, verifier material and release
+evidence. [GitHub self-hosted runner reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners)
+
+The default opening budget uses 268,435,456 baby steps and 34,359,738,368
+total giant-step intervals. The baby-step table alone accounts for about
+4 GiB. The coordinate encoding and opening throughputs still require
+complete-run measurements. The seal upload must precede the native
+checkpoint gate in the same attempt. The archive replay checks that
+ordering, both proof bindings, the signed checkpoint, and the seal and
+payout digests. Reopening the ciphertext requires its retained bytes and
+the prepared wrapper proving key.
+
+The same phases are available as individual commands for an already
+captured proposal.
+
 With the pending native devnet proposal captured and the Proof B key
 registered, record the complete ciphertext before submitting Proof A.
 Use the isolated Linux runner and a managed ciphertext allocation sized

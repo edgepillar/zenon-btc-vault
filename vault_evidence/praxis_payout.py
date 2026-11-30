@@ -94,9 +94,10 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     print(f"NATIVE_PRAXIS_SEALED {sha256(encoded).hexdigest()} {ciphertext_sha} {size}")
 
 
-def load_seal(work, registration_sha, seal_sha, *, accepted):
-    seal = pinned_record(work, SEAL, seal_sha)
-    registration = pinned_record(work, REGISTRATION, registration_sha)
+def load_seal(work, registration_sha, seal_sha, *, accepted, records=None):
+    directory = work if records is None else records
+    seal = pinned_record(directory, SEAL, seal_sha)
+    registration = pinned_record(directory, REGISTRATION, registration_sha)
     digest32(seal["ciphertextSha256"])
     require(seal["schema"] == SCHEMA and seal["registrationSha256"] == registration_sha and
             seal["instance"] == registration["instance"] and seal["signedBytesSha256"] == registration["signedBytesSha256"] and
@@ -112,8 +113,9 @@ def load_seal(work, registration_sha, seal_sha, *, accepted):
     return seal
 
 
-def verify_layout(work, seal):
-    run = subprocess.run([str(work / "release-proof"), "praxis-plan", str(work), seal["registrationSha256"],
+def verify_layout(work, seal, *, records=None):
+    directory = work if records is None else records
+    run = subprocess.run([str(work / "release-proof"), "praxis-plan", str(directory), seal["registrationSha256"],
                           str(seal["payloadBytes"])], capture_output=True, check=True, timeout=120)
     prefix = f"PRAXIS_PLAN instance={seal['instance']} registration_sha256={seal['registrationSha256']} ".encode("ascii")
     suffix = f" payload_bytes={seal['payloadBytes']} ciphertext_bytes={seal['ciphertextBytes']}".encode("ascii")
