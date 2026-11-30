@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"os"
+	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -26,7 +28,8 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 	if *registeredPraxisSampleBatches < 1 || *registeredPraxisSampleBatches > maxPraxisSampleBatches {
 		t.Fatal("the registered Praxis sample batch count exceeds its limits")
 	}
-	selection, err := loadPraxisRegistration(directory, os.Getenv("REGISTRATION_RECORD_SHA"))
+	pin := os.Getenv("REGISTRATION_RECORD_SHA")
+	selection, err := loadPraxisRegistration(directory, pin)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +43,31 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_REGISTERED instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x",
 		selection.instance, selection.binding, selection.record.VerifyingKeySHA256, statementID)
-	checkWidePraxisCiphertext(t, statement, selection.parameters(), [32]byte(selection.binding), *registeredPraxisSampleBatches)
+	prefix := checkWidePraxisCiphertext(t, statement, selection.parameters(), [32]byte(selection.binding), *registeredPraxisSampleBatches)
+	if selection.record.Schema == fusedPraxisRegistration {
+		header := prefix[:min(len(prefix), 32<<10)]
+		tool := exec.CommandContext(t.Context(), os.Getenv("RELEASE_PRAXIS_PROOF_TOOL"), "praxis-check-header", directory, pin, "35")
+		tool.Stdin = bytes.NewReader(header)
+		if output, err := tool.Output(); err != nil || !bytes.HasPrefix(output, []byte("PRAXIS_PLAN instance=")) {
+			t.Fatalf("the registered Praxis header command did not accept the selected header: %v", err)
+		}
+		legacy := selection
+		legacy.record.Schema = optimizedPraxisRegistration
+		oldStatement, err := legacy.publicStatement()
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldSize, err := praxis.CiphertextSize(legacy.parameters(), oldStatement, 35)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = praxis.OpenCiphertext(legacy.parameters(), oldStatement, [32]byte(selection.binding), 35,
+			bytes.NewReader(header), oldSize)
+		if err == nil || !strings.Contains(err.Error(), "equations or parameters differ from the selected statement") {
+			t.Fatalf("expected the schema 4 statement to refuse the schema 5 header: %v", err)
+		}
+		t.Log("PRAXIS_REGISTRATION_HEADER schema=5 selected_header=accepted schema_4_statement=rejected")
+	}
 }
 
 var errPraxisPrefix = errors.New("finished the bounded Praxis coordinate sample")
@@ -77,7 +104,7 @@ func (p *praxisPrefix) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, p praxis.Parameters, binding [32]byte, sampleBatches int) {
+func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, p praxis.Parameters, binding [32]byte, sampleBatches int) []byte {
 	t.Helper()
 	payload := []byte("retained Proof B ciphertext fixture")
 	budget, err := praxis.CiphertextSize(p, system, len(payload))
@@ -113,6 +140,7 @@ func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, p pra
 		t.Logf("WIDE_RELEASE_PRAXIS_DECODE group_points=%d workers=%d serial_ms=%d parallel_ms=%d",
 			coordinates*(2*p.LeftLegs+1+12*p.RightLegs), workers, serialTime.Milliseconds(), decodeTime.Milliseconds())
 	}
+	return prefix.Bytes()
 }
 
 func readPraxisPrefix(t *testing.T, p praxis.Parameters, system *bqs.WideLinkedSystem, binding [32]byte,

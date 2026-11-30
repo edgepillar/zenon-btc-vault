@@ -13,10 +13,14 @@ on:
         type: choice
         options: [ubuntu-24.04, ubuntu-24.04-arm]
         default: ubuntu-24.04
+      praxis_registration_schema:
+        description: Registration schema for the isolated Praxis release
+        type: choice
+        options: ['4', '5']
+        default: '4'
       praxis_byte_budget:
-        description: Ciphertext byte budget on the isolated Praxis runner
+        description: Optional ciphertext byte budget override for the selected Praxis schema
         type: string
-        default: '281521206824'
       praxis_baby_steps:
         description: Baby-step table limit for the Praxis opening
         type: string
@@ -124,7 +128,8 @@ jobs:
     timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 6600 || 350 }}
     env:
       NATIVE_REGISTRATION: ${{ inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated' }}
-      PRAXIS_BYTE_BUDGET: ${{ inputs.praxis_byte_budget }}
+      PRAXIS_REGISTRATION_SCHEMA: ${{ inputs.praxis_registration_schema }}
+      PRAXIS_BYTE_BUDGET: ${{ inputs.praxis_byte_budget || (inputs.praxis_registration_schema == '5' && '191473141928' || '281521206824') }}
       PRAXIS_BABY_STEPS: ${{ inputs.praxis_baby_steps }}
       PRAXIS_GIANT_STEPS: ${{ inputs.praxis_giant_steps }}
     steps:
@@ -259,7 +264,12 @@ jobs:
             key_sha="$(jq -er '.Stages["release-bn254"].VerifyKey.SHA256 | select(test("^[0-9a-f]{64}$"))' "$work/setup/setup.json")"
             timeout --kill-after=10s 24m "$work/release-proof" praxis-prepare-wrapper \
               "$work/setup/release-bn254.vk" "$key_sha" "$work/praxis-wrapper"
-            args+=(--praxis-optimized-wrapper --praxis-wrapper-setup-sha256 \
+            case "$PRAXIS_REGISTRATION_SCHEMA" in
+              4) args+=(--praxis-optimized-wrapper) ;;
+              5) args+=(--praxis-fused-wrapper) ;;
+              *) exit 2 ;;
+            esac
+            args+=(--praxis-wrapper-setup-sha256 \
               "$(sha256sum < "$work/praxis-wrapper/setup.json" | cut -d ' ' -f 1)")
           fi
           python3 -B -m vault_evidence.native_proof_regtest register "${args[@]}"

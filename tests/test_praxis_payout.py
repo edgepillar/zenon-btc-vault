@@ -42,6 +42,11 @@ class PraxisPayoutTests(unittest.TestCase):
             praxis.run_praxis(command, timeout=0.2)
 
     def test_archived_praxis_release_binds_the_pre_settlement_seal(self):
+        for schema in (4, 5):
+            with self.subTest(schema=schema):
+                self.check_archived_praxis_release(schema)
+
+    def check_archived_praxis_release(self, schema):
         work = Path("/regtest-fixture")
         archive = work / native_release.REGISTERED_SOURCE
         instance, signed_sha = "10" * 32, "30" * 32
@@ -53,7 +58,7 @@ class PraxisPayoutTests(unittest.TestCase):
             "Stages": {"release-bn254": {"VerifyKey": {"Bytes": 3, "SHA256": key_sha}}},
         }).encode("ascii")
         registered = {
-            "schema": 4, "instance": instance, "contract": "contract", "target": "target",
+            "schema": schema, "instance": instance, "contract": "contract", "target": "target",
             "signedBytesSha256": signed_sha, "verifyingKeySha256": key_sha,
             "setupSha256": sha256(setup).hexdigest(), "praxisWrapperSetupSha256": "70" * 32,
         }
@@ -152,11 +157,12 @@ class PraxisPayoutTests(unittest.TestCase):
                 praxis.load_seal(work, registration_sha, seal_sha, accepted=True)
 
     def test_sealed_ciphertext_rejects_same_size_substitution(self):
-        original = b"original ciphertext"
+        work = Path("/regtest-fixture")
+        original = b"original ciphertext" * 4096
         record = {"ciphertextBytes": len(original), "ciphertextSha256": sha256(original).hexdigest()}
         info = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(original), st_dev=1, st_ino=2,
                                st_mtime_ns=0, st_ctime_ns=0)
-        for data in (original, b"x" + original[1:]):
+        for data in (original, b"x" + original[1:], original[:-1] + b"x"):
             with self.subTest(changed=data != original):
                 path = Mock()
                 path.lstat.return_value = info
@@ -165,14 +171,16 @@ class PraxisPayoutTests(unittest.TestCase):
                     patch.object(praxis.os, "fdopen", return_value=BytesIO(data)),
                     patch.object(praxis.os, "fstat", return_value=info),
                     patch.object(praxis.os, "fsync") as sync,
+                    patch.object(praxis, "verify_layout") as layout,
                 ):
                     if data == original:
-                        praxis.verify_ciphertext(path, record, durable=True)
+                        praxis.verify_ciphertext(path, record, durable=True, work=work)
                         sync.assert_called_once_with(42)
                     else:
                         with self.assertRaisesRegex(RegtestError, "ciphertext digest differs"):
-                            praxis.verify_ciphertext(path, record, durable=True)
+                            praxis.verify_ciphertext(path, record, durable=True, work=work)
                         sync.assert_not_called()
+                    layout.assert_called_once_with(work, record, prefix=data[:32 << 10])
 
     def test_recovery_rejects_a_replaced_ciphertext_after_hashing(self):
         data = b"original ciphertext"
@@ -246,15 +254,13 @@ class PraxisPayoutTests(unittest.TestCase):
                 patch.object(praxis, "read_member", return_value=json.dumps(completion).encode("ascii")),
                 patch.object(praxis, "proposal_digest", return_value=proposal_sha) as proposal,
                 patch.object(praxis.subprocess, "run", side_effect=finish_then_time_out) as run,
-                patch.object(praxis, "verify_layout") as layout,
                 patch.object(praxis, "verify_ciphertext") as verify,
                 patch.object(praxis, "sync_directory") as sync,
                 patch.object(praxis, "write_private") as write,
                 patch("builtins.print") as log,
             ):
                 praxis.write_seal(work, registration_sha, raw, ciphertext, 1024, encrypt_timeout=16)
-                layout.assert_called_once_with(work, completion)
-                verify.assert_called_once_with(ciphertext, completion, durable=True)
+                verify.assert_called_once_with(ciphertext, completion, durable=True, work=work)
                 self.assertEqual(write.call_args.args[0], work / praxis.SEAL)
                 self.assertEqual(json.loads(write.call_args.args[1]), {**completion, "schema": praxis.SCHEMA})
                 self.assertEqual(write.call_args.kwargs, {"durable": True})

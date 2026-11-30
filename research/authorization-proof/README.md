@@ -640,11 +640,19 @@ Settlement. The 35-byte fixture projects to 281,521,190,475 bytes.
 ### Settlement submission with a registered ciphertext
 
 The `praxis-proof-gated` mode of the Zeno release workflow captures the
-pending proposal, prepares the schema 4 registration, seals
-the full ciphertext, and uses the same workflow attempt's Proof A for
-native Settlement. The release job then replays the checkpoint, creates
+pending proposal, prepares the selected registration, and seals the
+full ciphertext before sending that attempt's Proof A to native Settlement.
+The release job then replays the checkpoint, creates
 the registered Proof B, decrypts the ciphertext and confirms the opened
 Taproot parent in Bitcoin Core regtest. [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
+
+The workflow defaults to registration schema 4. Select
+`praxis_registration_schema=5` for the experimental verifier with the
+shared G2 trace and fused Miller step. The manual registration command
+selects the same statement with `--praxis-fused-wrapper`. The schema,
+source verifying key and wrapper setup are bound by the registration
+digest and select the equations used for planning, encryption and opening.
+[Fused verifier measurements](../../docs/architecture-decisions.md#shared-g2-membership-trace-and-fused-miller-square)
 
 This mode uses a disposable Linux runner labeled `zeno-praxis-isolated`
 for the release job. Provision Docker Compose, `gh` and `jq` with a
@@ -656,8 +664,9 @@ the runner with mode `0700`. The roots must be disjoint.
 [GitHub self-hosted runner reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners) ·
 [npm executable links](https://docs.npmjs.com/cli/v11/using-npm/config/#bin-links)
 
-The default ciphertext budget is 281,521,206,824 bytes for a 16,384-byte
-payload cap. With both roots on one filesystem, allow the ciphertext
+The default ciphertext budget for a 16,384-byte payload cap is
+281,521,206,824 bytes for schema 4 and 191,473,141,928 bytes for schema 5.
+With both roots on one filesystem, allow the ciphertext
 budget plus 24 GiB before setup and plus 21 GiB at sealing. On separate
 filesystems, allow the ciphertext budget plus 10 GiB for its allocation
 and 24 GiB for the devnet workspace before setup. The devnet workspace
@@ -694,16 +703,17 @@ bash research/zeno-validity-devnet/run-devnet.sh resume-praxis-checkpoint \
   "$WORK" "$REGISTRATION_SHA256" "$SEAL_SHA256" "$CIPHERTEXT_FILE"
 ```
 
-The resume step plans the expected layout and checks the full ciphertext
-file's SHA-256 before sending Proof A. The acceptance record carries the
-seal digest. Preserve that digest from before submission.
+The resume step checks the ciphertext header against the pinned
+registration and layout before sending Proof A. It hashes the header
+and the rest of the file through the same open descriptor. The acceptance
+record carries the seal digest from before submission.
 
 The pending encryptor records the size and SHA-256 after writing the
 complete stream and before syncing the ciphertext. If the process exits
 before creating the seal, repeat `seal-praxis` with the same pending proposal
 and ciphertext. Recovery checks the completion record against the
-registration and payout, verifies the layout and hashes every ciphertext
-byte. It syncs the verified file and its directory before writing the seal.
+registration and payout, then verifies the header and complete ciphertext
+digest. It syncs the verified file and its directory before writing the seal.
 Preserve any output left without a valid completion record for inspection.
 
 The workflow gives the native encryptor 16 hours within the 17-hour

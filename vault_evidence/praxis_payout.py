@@ -15,6 +15,7 @@ from .proofs import digest32, read_json, write_private
 
 
 REGISTRATION = "native-proof-registration.json"
+WRAPPER_REGISTRATION_SCHEMAS = (2, 3, 4, 5)
 COMPLETION = "native-praxis-completion.json"
 COMPLETION_SCHEMA = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 SEAL = "native-praxis-seal.json"
@@ -108,8 +109,7 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_
     ciphertext_sha = completion["ciphertextSha256"]
     digest32(ciphertext_sha)
     if recovered:
-        verify_layout(work, completion)
-        verify_ciphertext(ciphertext, completion, durable=True)
+        verify_ciphertext(ciphertext, completion, durable=True, work=work)
     else:
         info = ciphertext.lstat()
         require(reported == (registration["instance"], registration_sha, registration["signedBytesSha256"],
@@ -148,13 +148,14 @@ def load_seal(work, registration_sha, seal_sha, *, accepted, records=None):
     return seal
 
 
-def verify_layout(work, seal, *, records=None):
+def verify_layout(work, seal, *, records=None, prefix=None):
     directory = work if records is None else records
-    run = subprocess.run([str(work / "release-proof"), "praxis-plan", str(directory), seal["registrationSha256"],
-                          str(seal["payloadBytes"])], capture_output=True, check=True, timeout=120)
-    prefix = f"PRAXIS_PLAN instance={seal['instance']} registration_sha256={seal['registrationSha256']} ".encode("ascii")
+    command = "praxis-plan" if prefix is None else "praxis-check-header"
+    run = subprocess.run([str(work / "release-proof"), command, str(directory), seal["registrationSha256"],
+                          str(seal["payloadBytes"])], input=prefix, capture_output=True, check=True, timeout=120)
+    binding = f"PRAXIS_PLAN instance={seal['instance']} registration_sha256={seal['registrationSha256']} ".encode("ascii")
     suffix = f" payload_bytes={seal['payloadBytes']} ciphertext_bytes={seal['ciphertextBytes']}".encode("ascii")
-    require(sum(line.startswith(prefix) and line.endswith(suffix) for line in run.stdout.splitlines()) == 1,
+    require(sum(line.startswith(binding) and line.endswith(suffix) for line in run.stdout.splitlines()) == 1,
             "The sealed ciphertext size differs from the registered Praxis statement")
 
 
@@ -162,7 +163,7 @@ def ciphertext_identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def verify_ciphertext(ciphertext, seal, *, durable=False):
+def verify_ciphertext(ciphertext, seal, *, durable=False, work=None):
     size = seal["ciphertextBytes"]
     info = ciphertext.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_size == size, "The sealed ciphertext size or type differs")
@@ -172,6 +173,12 @@ def verify_ciphertext(ciphertext, seal, *, durable=False):
     with os.fdopen(descriptor, "rb") as stream:
         require(ciphertext_identity(os.fstat(descriptor)) == expected, "The sealed ciphertext changed before opening")
         remaining = size
+        if work is not None:
+            # This window covers the fixed header and the capped encrypted payload.
+            prefix = stream.read(min(remaining, 32 << 10))
+            verify_layout(work, seal, prefix=prefix)
+            digest.update(prefix)
+            remaining -= len(prefix)
         while remaining:
             block = stream.read(min(remaining, 4 << 20))
             require(block, "The sealed ciphertext ended early")

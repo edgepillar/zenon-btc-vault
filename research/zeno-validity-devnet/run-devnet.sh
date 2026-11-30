@@ -36,8 +36,7 @@ elif [[ "$capture" = false && "$mode" != preflight* ]]; then
   fi
   registration="$work/native-proof-registration.json"
   if [[ -f "$registration" ]]; then
-    registration_schema="$(jq -er '.schema | select(. == 1 or . == 2 or . == 3 or . == 4)' "$registration")"
-    if [[ "$registration_schema" != 1 ]]; then
+    if ! jq -e '.schema == 1' "$registration" >/dev/null; then
       printf '%s\n' 'The registered Praxis wrapper requires resume-praxis-checkpoint with the original seal.' >&2
       exit 1
     fi

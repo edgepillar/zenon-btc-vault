@@ -1199,7 +1199,7 @@ The fused QAP used 5,600,123 selected points in a domain of 8,388,608.
 The quotient identities and the sums of both public factors matched
 direct evaluation at field element 5. The factor-stream digest changed
 with the instance. Each 103-row layout wrote and read a 16-coordinate
-prefix. Both experiment options are selected by the qualification tests.
+prefix. Experimental registration schema 5 selects the fused verifier.
 [Native Proof B, QAP and ciphertext prefix run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46413689607/job/141830856845)
 
 ### Bounded coordinate opening measurements

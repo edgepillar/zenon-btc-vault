@@ -163,8 +163,11 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
     require(result.returncode == 0, "Could not derive the retained Proof B instance")
     instance = digest32(result.stdout.strip()).hex()
     original_registration = json.loads(registration_bytes)
+    schema = original_registration.get("schema")
+    require(type(schema) is int and schema in ((4, 5) if praxis else (1,)),
+            "The retained Proof B registration schema differs from the release mode")
     registration = {
-        "schema": 4 if praxis else 1, "instance": instance, "contract": contract, "target": receipt["target"],
+        "schema": schema, "instance": instance, "contract": contract, "target": receipt["target"],
         "signedBytesSha256": signed_digest, "setupSha256": sha256(setup_bytes).hexdigest(),
         "verifyingKeySha256": key_sha,
     }

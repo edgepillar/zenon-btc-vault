@@ -26,6 +26,7 @@ const (
 	wrappedPraxisRegistration   = 2
 	compactPraxisRegistration   = 3
 	optimizedPraxisRegistration = 4
+	fusedPraxisRegistration     = 5
 	praxisCompletionFile        = "native-praxis-completion.json"
 	praxisCompletionSchema      = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 )
@@ -68,7 +69,7 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	}
 	record := &selected.record
 	if err := json.Unmarshal(raw, record); err != nil || record.Schema < directPraxisRegistration ||
-		record.Schema > optimizedPraxisRegistration ||
+		record.Schema > fusedPraxisRegistration ||
 		(record.Schema >= wrappedPraxisRegistration) != (record.PraxisWrapperSetupSHA256 != "") {
 		return selected, errors.New("invalid release registration")
 	}
@@ -123,7 +124,7 @@ func releasePraxisParameters() praxis.Parameters {
 
 func (r praxisRegistration) parameters() praxis.Parameters {
 	parameters := releasePraxisParameters()
-	if r.record.Schema == optimizedPraxisRegistration {
+	if r.record.Schema == optimizedPraxisRegistration || r.record.Schema == fusedPraxisRegistration {
 		parameters.MatrixRows = 103
 		parameters.LeftLegs = 128
 		parameters.RightLegs = 26
@@ -158,7 +159,7 @@ func praxisPayoutLength(length string) (int, error) {
 	return payloadBytes, nil
 }
 
-func planReleasePraxis(directory, pin, length string) error {
+func planReleasePraxis(directory, pin, length string, header io.Reader) error {
 	payloadBytes, err := praxisPayoutLength(length)
 	if err != nil {
 		return err
@@ -171,9 +172,15 @@ func planReleasePraxis(directory, pin, length string) error {
 	if err != nil {
 		return err
 	}
-	size, err := praxis.CiphertextSize(selected.parameters(), statement, payloadBytes)
+	parameters := selected.parameters()
+	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
 	if err != nil {
 		return err
+	}
+	if header != nil {
+		if _, err := praxis.OpenCiphertext(parameters, statement, [32]byte(selected.binding), payloadBytes, header, size); err != nil {
+			return err
+		}
 	}
 	statementID, err := statement.StatementDigest()
 	if err != nil {

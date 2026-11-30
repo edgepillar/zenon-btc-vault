@@ -180,6 +180,10 @@ func (w *praxisWrapper) publicStatement(instance digest, registrationSchema int)
 		cs, err = compileCompactWrappedRelease(instance, &w.key, compactPairingOptions{})
 	case optimizedPraxisRegistration:
 		cs, err = compileCompactWrappedRelease(instance, &w.key, compactPairingOptions{groupFixedLines: true, compressedSquares: true})
+	case fusedPraxisRegistration:
+		cs, err = compileCompactWrappedRelease(instance, &w.key, compactPairingOptions{
+			groupFixedLines: true, seededMiller: true, reuseMillerG2: true, fuseMillerSquare: true,
+		})
 	case wrappedPraxisRegistration:
 		cs, err = compileWrappedRelease(instance, &w.key)
 	default:

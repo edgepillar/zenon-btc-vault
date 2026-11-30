@@ -30,7 +30,9 @@ func run(args []string) error {
 	case len(args) == 4 && args[0] == "praxis-prepare-wrapper":
 		return preparePraxisWrapper(args[1], args[2], args[3])
 	case len(args) == 4 && args[0] == "praxis-plan":
-		return planReleasePraxis(args[1], args[2], args[3])
+		return planReleasePraxis(args[1], args[2], args[3], nil)
+	case len(args) == 4 && args[0] == "praxis-check-header":
+		return planReleasePraxis(args[1], args[2], args[3], os.Stdin)
 	case len(args) == 6 && args[0] == "praxis-encrypt", len(args) == 7 && args[0] == "praxis-encrypt-pending":
 		progress, closeProgress := openPraxisProgress()
 		defer closeProgress()
