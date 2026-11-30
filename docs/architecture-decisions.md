@@ -1000,6 +1000,23 @@ across 5,990,416 coordinates. Interpolation took 63.028 seconds. The
 whole quotient check took 96.72 seconds at 4,013,084 KiB peak RSS.
 [Compact quotient and factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46340215322/job/141589854289)
 
+### Numerical checks for the compact Praxis parameters
+
+The compact profile has 5,990,415 Boolean coordinates and 10,184,721
+selected evaluation points. Using these dimensions, the BW6-761 scalar
+modulus and the published choices of search range and threshold, exact
+rational arithmetic satisfies the numerical inequalities (P1)–(P5) at
+`lambda = 100`. For (P3), the check exhibits constants for (I1)–(I6)
+with the integer norm bound `beta = 2^269`. The upper bound `E(2)` is
+about `2^-123`, and the endpoint margin at `2^101` is about `8.34e-7`.
+This supplies a candidate Module-SIS instance over the degree-64 ring
+with 77 rows and 93,601 columns. Concrete hardness for that instance
+and the correspondence between the proof model and the implemented
+ciphertext format require separate qualification.
+[Reproducible arithmetic](../research/authorization-proof/praxis_parameter_check.py) ·
+[Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
+[Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
