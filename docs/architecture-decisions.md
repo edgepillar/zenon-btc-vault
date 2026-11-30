@@ -1251,6 +1251,27 @@ Both platforms also passed the collision and concurrent insertion controls.
 [amd64 signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46379574361/job/141715165430) ·
 [arm64 signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46379593664/job/141715232454)
 
+At `081dc92a6b325abea395f1347672c2602e9e30b7`, the signed search advances
+only the `B0` coefficients needed by the lookup index. For a step `s` in
+the checked target subgroup, `s + s^-1 = 2*s.B0` lies in the cubic
+subfield. The recurrence `z[n+1] = (s + s^-1)*z[n] - z[n-1]` therefore
+holds on `B0` and uses one cubic-field multiplication per step. The
+search checks candidate exponents in the full target group.
+[Pinned BW6-761 target-group arithmetic](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bw6-761/internal/fptower/e6.go)
+
+| Hosted Linux runner | Full-group traversal | Cubic-field traversal | Full table build | Positive scan | Negative scan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 2,803 ns/op | 1,062 ns/op | 124.383 s | 0.499 s | 0.514 s |
+| arm64 | 4,220 ns/op | 1,551 ns/op | 126.309 s | 0.566 s | 0.500 s |
+
+The traversal columns are medians of three runs that advance and hash
+one value per iteration. Each full fixture built the 268,435,456-step
+table with four workers and recovered both signs under the 1,048,576
+interval budget. The controls also checked exact coefficient equality
+for both traversal directions, interval boundaries and collision handling.
+[amd64 trace qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46390286635/job/141750748803) ·
+[arm64 trace qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46390286664/job/141750750485)
+
 The hosted `capture` mode passed the three-call proposal capture, the
 Bitcoin regtest target check and the persisted devnet preflight on
 Linux amd64 at `74c81ccabd03fda36c3d9ad8cbbcec347418f23f` and Linux
@@ -1298,6 +1319,16 @@ target exponent and authenticated the fixture payload. This sample
 took 2,014.766 seconds for table construction and search together. The
 whole test process took 3,307.12 seconds with 6,129,252 KiB peak RSS.
 [ARM64 signed search with native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367101785/job/141675230331)
+
+Run `46390286861` attempt 1 at `081dc92a6b325abea395f1347672c2602e9e30b7`
+reverified the same archived Proof B on Linux arm64 and opened the auxiliary
+fixture with the cubic-field traversal. The fixture folded the coordinate
+contributions from a 5,151,213-bit schema 4 witness and combined the
+141,276,192-byte auxiliary section. The signed search recovered the sampled
+exponent with the default table and interval budget in 595.470 seconds and
+authenticated the fixture payload. The whole process took 1,895.80 seconds
+and peaked at 6,110,772 KiB RSS. Each native fixture samples its own exponent.
+[arm64 trace search with native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46390286861/job/141750750254)
 
 At `c4fe3c1fb7a8a18b4e207b1a319bdffc44ba3407` the payout decryptor
 checks the stream's pinned SHA-256 before starting the signed search.
