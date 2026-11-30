@@ -28,10 +28,11 @@ type babyStepIndex interface {
 }
 
 // Steps are stored one-based so that a zero step marks an empty slot.
-// Separate slices avoid padding between a fingerprint and its step index.
+// The full digest prefix selects the first slot. A shorter tag filters
+// occupied slots before the exact group check.
 type babyStepTable[I babyStepIndex] struct {
-	fingerprints []uint64
-	steps        []I
+	tags  []uint32
+	steps []I
 }
 
 func (t babyStepTable[I]) next(slot int) int {
@@ -47,12 +48,13 @@ func (t babyStepTable[I]) insert(fingerprint uint64, step int) {
 	for t.steps[slot] != 0 {
 		slot = t.next(slot)
 	}
-	t.fingerprints[slot], t.steps[slot] = fingerprint, I(step+1)
+	t.tags[slot], t.steps[slot] = uint32(fingerprint>>32), I(step+1)
 }
 
 func (t babyStepTable[I]) match(fingerprint uint64, verify func(int) bool) {
+	tag := uint32(fingerprint >> 32)
 	for slot := int(fingerprint % uint64(len(t.steps))); t.steps[slot] != 0; slot = t.next(slot) {
-		if t.fingerprints[slot] == fingerprint && verify(int(t.steps[slot])-1) {
+		if t.tags[slot] == tag && verify(int(t.steps[slot])-1) {
 			return
 		}
 	}
@@ -125,7 +127,7 @@ func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, 
 }
 
 func buildBabyStepTable[I babyStepIndex](ctx context.Context, base bw6.GT, count, slots int) (babyStepTable[I], error) {
-	table := babyStepTable[I]{make([]uint64, slots), make([]I, slots)}
+	table := babyStepTable[I]{make([]uint32, slots), make([]I, slots)}
 	var value bw6.GT
 	value.SetOne()
 	for i := range count {

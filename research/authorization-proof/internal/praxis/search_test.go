@@ -13,20 +13,23 @@ import (
 )
 
 func TestBabyStepTableCollision(t *testing.T) {
-	table := babyStepTable[uint32]{make([]uint64, 5), make([]uint32, 5)}
-	table.insert(4, 0)
-	table.insert(9, 1)
-	table.insert(4, 2)
+	table := babyStepTable[uint32]{make([]uint32, 5), make([]uint32, 5)}
+	const first = 1<<32 + 3
+	const sameTag = first + 5
+	const differentTag = first + (5 << 32)
+	table.insert(first, 0)
+	table.insert(differentTag, 1)
+	table.insert(sameTag, 2)
 	var visited []int
-	table.match(4, func(step int) bool {
+	table.match(sameTag, func(step int) bool {
 		visited = append(visited, step)
 		return step == 2
 	})
 	if !slices.Equal(visited, []int{0, 2}) {
 		t.Fatalf("the wrapped probe must retain each matching step, got %v", visited)
 	}
-	table.match(14, func(int) bool {
-		t.Fatal("a different fingerprint was returned")
+	table.match(differentTag+(5<<32), func(int) bool {
+		t.Fatal("a different tag was returned")
 		return false
 	})
 }
@@ -132,7 +135,7 @@ func TestSignedSearchProductionTable(t *testing.T) {
 	const babySteps, rounds = 1 << 28, 1 << 20
 	const slots = babySteps + babySteps/3 + 1
 	t.Logf("PRAXIS_FULL_TABLE_START baby_steps=%d slots=%d table_bytes=%d workers=%d",
-		babySteps, slots, 12*int64(slots), runtime.GOMAXPROCS(0))
+		babySteps, slots, 8*int64(slots), runtime.GOMAXPROCS(0))
 	started := time.Now()
 	table, err := buildBabyStepTable[uint32](t.Context(), base, babySteps, slots)
 	if err != nil {

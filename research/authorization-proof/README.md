@@ -666,8 +666,8 @@ ciphertext, proving keys and opened transaction. The upload lists contain
 the public registration, seal, verifier material and release evidence.
 
 The default opening budget uses 268,435,456 baby steps and 34,359,738,368
-total giant-step intervals. The baby-step table alone accounts for about
-4 GiB. The coordinate encoding and opening throughputs still require
+total giant-step intervals. The baby-step table has about 2.67 GiB of
+backing arrays. The coordinate encoding and opening throughputs still require
 complete-run measurements. The seal upload must precede the native
 checkpoint gate in the same attempt. The archive replay checks that
 ordering, both proof bindings, the signed checkpoint, and the seal and
