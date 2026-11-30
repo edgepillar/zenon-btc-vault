@@ -9,6 +9,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	groth377 "github.com/consensys/gnark/backend/groth16/bls12-377"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/std/algebra/emulated/sw_bn254"
 	stdgroth16 "github.com/consensys/gnark/std/recursion/groth16"
@@ -118,5 +119,10 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	binding := sha256.New()
 	binding.Write(cert.instance[:])
 	binding.Write(manifest)
-	checkWidePraxisCiphertext(t, statement, [32]byte(binding.Sum(nil)), 0)
+	bindingDigest := [32]byte(binding.Sum(nil))
+	checkWidePraxisCiphertext(t, statement, bindingDigest, 0)
+	t.Run("PolynomialPairings", func(t *testing.T) {
+		compact := checkPraxisFoldedWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), foldedPolynomialBoth)
+		checkWidePraxisCiphertext(t, compact, bindingDigest, 8)
+	})
 }

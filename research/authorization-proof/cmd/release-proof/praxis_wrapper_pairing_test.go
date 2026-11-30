@@ -19,6 +19,7 @@ import (
 	"github.com/consensys/gnark/std/commitments/pedersen"
 	stdgroth16 "github.com/consensys/gnark/std/recursion/groth16"
 
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
@@ -200,7 +201,7 @@ func TestPraxisFoldedWrapperPairing(t *testing.T) {
 	}
 }
 
-func checkPraxisFoldedWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof, mode foldedPairingMode) {
+func checkPraxisFoldedWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof, mode foldedPairingMode) *bqs.WideLinkedSystem {
 	t.Helper()
 	witness, err := wrappedPraxisWitness(proof)
 	if err != nil {
@@ -249,4 +250,5 @@ func checkPraxisFoldedWrapper(t *testing.T, instance digest, key *groth377.Verif
 	}
 	t.Logf("PRAXIS_FOLDED_WRAPPER mode=%s raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
 		mode, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	return statement
 }
