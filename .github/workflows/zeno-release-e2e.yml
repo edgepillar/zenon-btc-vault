@@ -289,11 +289,15 @@ jobs:
       - name: Wait for the same-run Groth16 artifact
         if: inputs.mode != 'capture'
         id: wrapped
-        timeout-minutes: 292
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
+        run: |
+          limit=292m
+          if [[ "$PRAXIS_RELEASE" == true ]]; then
+            limit=16h
+          fi
+          timeout --kill-after=10s "$limit" bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
 
       - name: Download the selected Groth16 evidence
         if: inputs.mode != 'capture'
@@ -922,7 +926,7 @@ jobs:
   groth16-retry:
     needs: [tools, core, outer, groth16]
     if: >-
-      ${{ !cancelled() && (inputs.mode == 'full' || inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated') &&
+      ${{ !cancelled() && (inputs.mode == 'full' || inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated') &&
       needs.tools.result == 'success' && needs.core.result == 'success' && needs.outer.result == 'success' && needs.groth16.result == 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120

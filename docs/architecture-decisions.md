@@ -1324,6 +1324,41 @@ scan by selected records. The 5,690-point benchmark medians moved from
 [amd64 G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46401659427/job/141789396663) ·
 [arm64 G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46401659605/job/141789396606)
 
+### Registered schema 5 coordinate throughput
+
+At `1216a77a6eb9592f7c72b30e34f5cb01f74e7f03`, the hosted measurement
+replayed native Proof B from run `46318402491`, attempt 1, derived the
+schema 5 registration, and packed the wrapper witness. The same
+offline check used before sealing verified the retained Proof A
+fixture at SHA-256
+`21fa3c02516d039151c7132c338028054ce1720363c07858366c4294ec56a9a3`.
+The artifact selector returned the original attempt's Groth16 recovery
+archive, artifact `15343838808`, after the primary runner's recorded
+communication failure.
+[Original Groth16 recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141603716348)
+
+Each job encodes 1,024 coordinates in memory using four Go workers and
+the full 3,502,969-bit statement. The prefix includes the header and
+35-byte encrypted fixture payload and occupies 55,935,723 bytes.
+The windowed decoder matches the prefix digest and the sums selected
+by the per-record reference. The complete ciphertext plan is
+191,473,125,579 bytes with this payload.
+
+| Hosted Linux runner | Selected prefix records | Selected full records | Prefix encode | Windowed read | Projected coordinate encode | Projected coordinate read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| arm64 | 519 | 1,638,366 | 12.235 s | 34.409 s | 11.63 h | 30.17 h |
+| amd64 | 510 | 1,638,828 | 15.726 s | 57.492 s | 14.94 h | 51.32 h |
+
+The encode projection scales by all coordinates including the constant
+coordinate. The read projection scales by the selected records. These
+estimates use in-memory timings. The measured amd64 encode rate projects
+to about one hour below the 16-hour encryptor limit. Full sealing and
+opening also include storage I/O, auxiliary processing and signed
+search, so the isolated runner still needs its own end-to-end elapsed
+times and receipts.
+[arm64 schema 5 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46432167468/job/141894502198) ·
+[amd64 schema 5 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46432167326/job/141894500644)
+
 ### Signed opening search at the default table size
 
 In the BW6-761 pairing subgroup, conjugation gives the inverse and

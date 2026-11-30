@@ -645,9 +645,14 @@ downloads the same-attempt Proof A and checks it against the captured
 journal with the pinned offline verifier before encoding the ciphertext.
 It seals the complete ciphertext and checks the verified proof fixture's
 digest again before sending Proof A to native Settlement. The release job
-then replays the checkpoint, creates
-the registered Proof B, decrypts the ciphertext and confirms the opened
-Taproot parent in Bitcoin Core regtest. [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
+then replays the checkpoint, creates the registered Proof B, decrypts the
+ciphertext and confirms the opened Taproot parent in Bitcoin Core regtest.
+[Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
+
+The Praxis job allows up to 16 hours for the Proof A producer chain,
+including the existing recovery for a confirmed hosted runner
+communication failure. Any recovered proof must come from the same
+attempt and pass the same offline check.
 
 The workflow defaults to registration schema 4. Select
 `praxis_registration_schema=5` for the experimental verifier with the
@@ -687,6 +692,12 @@ ciphertext, proving keys and opened transaction. The upload lists contain
 the public registration, seal, verifier material and release evidence.
 The job logs bounded progress counters for ciphertext writes and reads.
 The seal and payout receipts record completion and authentication.
+
+In the registered Linux amd64 source run `46318402491`, the setup and
+Proof B processes peaked at 12,892,164 KiB and 11,387,852 KiB RSS,
+respectively. The isolated runner also needs memory for the operating
+system and container services.
+[Registered setup and Proof B run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822)
 
 The default opening budget uses 268,435,456 baby steps and 34,359,738,368
 total giant-step intervals. The baby-step table has about 2.67 GiB of

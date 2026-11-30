@@ -15,6 +15,9 @@ case "$mode" in
     name=zeno-validity-release-groth16
     limit=12288
     wait_seconds=17400
+    if [[ "${PRAXIS_RELEASE:-false}" == true ]]; then
+      wait_seconds=57480
+    fi
     ;;
   *) exit 2 ;;
 esac
