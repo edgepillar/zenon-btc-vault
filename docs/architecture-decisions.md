@@ -952,6 +952,16 @@ seconds to encode, which projects to 21.6 hours for the coordinate
 section at steady throughput.
 [Compact registered plan and prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339892463/job/141588812461)
 
+Run `46339422208` attempt 1 at `05ab4ea1fa7fb429f30881a045343f3f9211de4b`
+checked the polynomial pairing equations with the wrappers for both
+retained Proof B profiles. Each packed witness satisfied the 16,414
+retained rows. The changed instance and changed commitment opening were
+refused. Both jobs encoded and read the 16-coordinate prefix at the
+285,993,340,779-byte full-size projection. The next 128 coordinates took
+2.412 seconds for signed Taproot and 2.158 seconds for archive P2WPKH.
+[Compact signed Taproot proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339422208/job/141587285366) ·
+[Compact archived P2WPKH proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339422208/job/141587285675)
+
 Run `46340215322` attempt 1 at `8f53550b1ec179be016a840650bd1a2248a84b43`
 interpolated the compact fixture on an ambient domain of 16,777,216
 points. The key quotient, other-copy quotient and remainder had
