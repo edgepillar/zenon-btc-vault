@@ -1,8 +1,9 @@
 """Check the order of the release proof gate at the Bitcoin boundary."""
 
+from hashlib import sha256
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from regtest import RegtestError
 from vault_evidence import native_proof_regtest as gate
@@ -48,3 +49,68 @@ class NativeProofReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RegtestError, "original proof registration differs"):
                 gate.proof_selection(Path("/regtest-fixture"), {}, "cd" * 32)
         choose.assert_not_called()
+
+    def test_sealed_workspace_requires_the_original_seal(self):
+        work = Path("/regtest-fixture")
+        with patch.object(Path, "exists", lambda path: path == work / gate.praxis_payout.SEAL):
+            with self.assertRaisesRegex(RegtestError, "requires the pre-Settlement seal"):
+                gate.selected_seal(work, "ab" * 32, None)
+        with (
+            patch.object(Path, "exists", lambda path: path == work / "acceptance.json"),
+            patch.object(gate.praxis_payout, "read_json", return_value={"praxisSealSha256": "cd" * 32}),
+        ):
+            with self.assertRaisesRegex(RegtestError, "requires the pre-Settlement seal"):
+                gate.selected_seal(work, "ab" * 32, None)
+
+    def test_praxis_confirmation_uses_only_the_opened_payout(self):
+        work = Path("/regtest-fixture")
+        raw = b"control payout"
+        seal = {
+            "signedBytesSha256": sha256(raw).hexdigest(), "ciphertextSha256": "01" * 32,
+            "ciphertextBytes": 1024,
+        }
+        registration, seal_sha = "02" * 32, "03" * 32
+        verified = {
+            "instance": "04" * 32, "registrationSha256": registration, "verifyingKeySha256": "05" * 32,
+        }
+        selection = dict.fromkeys(("inputSha256", "checkpointSha256", "proofASha256", "cut"), "06" * 32)
+        intent = {**selection, **verified, "praxisSealSha256": seal_sha, "ciphertextSha256": seal["ciphertextSha256"],
+                  "preProofHeight": 20, "preProofBlock": "07" * 32}
+
+        for rejected in (False, True):
+            with (
+                self.subTest(open_rejected=rejected),
+                patch.object(Path, "is_file", return_value=True),
+                patch.object(Path, "exists", return_value=False),
+                patch.object(gate, "regtest_registration", return_value={"height": 19}),
+                patch.object(gate, "selected_seal", return_value=seal),
+                patch.object(gate, "read_json", return_value=intent),
+                patch.object(gate, "authenticated_witness", return_value=(None, {}, b"", selection.copy())) as witness,
+                patch.object(gate, "proof_selection", return_value=verified),
+                patch.object(gate, "artifact_digest", return_value="08" * 32),
+                patch.object(gate, "verify_selected_proof") as verify,
+                patch.object(gate, "release") as release,
+            ):
+                def open_payout(*_):
+                    verify.assert_called_once()
+                    if rejected:
+                        raise RegtestError("The ciphertext was refused")
+                    return raw
+
+                def confirm():
+                    gate.confirm(work, None, registration, seal_sha=seal_sha, ciphertext=work / "ciphertext",
+                                 opened_payout=work / "payout", baby_steps=1, giant_steps=1)
+
+                with patch.object(gate.praxis_payout, "open_payout", side_effect=open_payout):
+                    if rejected:
+                        with self.assertRaisesRegex(RegtestError, "ciphertext was refused"):
+                            confirm()
+                        release.assert_not_called()
+                    else:
+                        confirm()
+                        self.assertEqual(release.call_args.kwargs["signed_payout"], raw)
+                        result = release.call_args.kwargs["proof_guard"](
+                            Mock(call=Mock(side_effect=[20, intent["preProofBlock"]])), None,
+                        )
+                        self.assertEqual(result["praxisCiphertext"]["sealSha256"], seal_sha)
+                self.assertEqual(witness.call_args.kwargs["signed_digest"], seal["signedBytesSha256"])

@@ -575,8 +575,8 @@ jobs:
           plan="$(timeout --kill-after=5s 90s "$work/release-proof" praxis-plan "$work" "$REGISTRATION_RECORD_SHA" 35)"
           printf '%s\n' "$plan"
           [[ "$plan" == *'statement_sha256=33be303d9194c3c0204f6ee77eff144196f9b716bba870e0862f185a76f2ba50 payload_bytes=35 ciphertext_bytes=1036821135147' ]]
-          if wrong="$(timeout 15s "$work/release-proof" praxis-encrypt "$work" "$REGISTRATION_RECORD_SHA" \
-            "$work/native-proof-registration.json" 1 "$work/wrong-ciphertext" 2>&1)"; then
+          if wrong="$(printf '%s' 'mismatched payout bytes' | timeout 15s "$work/release-proof" praxis-encrypt \
+            "$work" "$REGISTRATION_RECORD_SHA" - 1 "$work/wrong-ciphertext" 2>&1)"; then
             exit 1
           fi
           [[ "$wrong" == *'the payout bytes differ from the registered signed transaction' ]]

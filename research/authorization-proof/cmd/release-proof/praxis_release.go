@@ -149,8 +149,14 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	if err != nil {
 		return err
 	}
-	payload, err := readPinned(signedPath, selected.record.SignedBytesSHA256, maxPraxisPayoutBytes)
-	if err != nil || len(payload) == 0 {
+	var payload []byte
+	if signedPath == "-" {
+		payload, err = io.ReadAll(io.LimitReader(os.Stdin, maxPraxisPayoutBytes+1))
+	} else {
+		payload, err = readInput(signedPath, maxPraxisPayoutBytes)
+	}
+	if err != nil || len(payload) == 0 || len(payload) > maxPraxisPayoutBytes ||
+		shaHex(payload) != selected.record.SignedBytesSHA256 {
 		return errors.New("the payout bytes differ from the registered signed transaction")
 	}
 	statement, err := selected.publicStatement()

@@ -7,7 +7,8 @@ from unittest.mock import Mock, patch
 
 from mock_release import Withdrawal
 from regtest import RegtestError, require, start_regtest
-from vault_evidence.proofs import read_json
+from vault_evidence.praxis_payout import SEAL
+from vault_evidence.proofs import read_json, write_private
 from vault_evidence import regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
@@ -21,10 +22,12 @@ def require_refusal(action, reason):
         raise RegtestError(f"Expected refusal with reason '{reason}'")
 
 
-def run_release_control(work, bitcoind, *, mature):
+def run_release_control(work, bitcoind, *, mature, opened=False):
     work.mkdir(mode=0o700)
     regtest_release.prepare(work, bitcoind, taproot=True)
     registration = read_json(work / "registration.json")
+    signed = bytes.fromhex(registration["signed"])
+    signed_digest = sha256(signed).hexdigest()
     withdrawal = Withdrawal(**registration["withdrawal"])
     target = encode_bitcoin_target(withdrawal, REGTEST_GENESIS)
     require(len(target) == 112 and target[76:80] == b"\x00\x22\x51\x20", "Expected a Taproot target")
@@ -48,8 +51,8 @@ def run_release_control(work, bitcoind, *, mature):
             blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
-        def release():
-            regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard)
+        def release(**options):
+            regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard, **options)
 
         if mature:
             require_refusal(release, "The release window has closed")
@@ -62,7 +65,21 @@ def run_release_control(work, bitcoind, *, mature):
                         "A rejected checkpoint changed the mempool or spent the vault")
             print("PASS: the staged Taproot payout remains unspent after the checkpoint gate refuses release")
             guard.reset_mock(side_effect=True)
-            release()
+            if opened:
+                registration.pop("signed")
+                write_private(work / SEAL, b"{\"fixture\":\"synthetic-opening\"}\n")
+                proof_guard = Mock(return_value={"praxisCiphertext": {"signedBytesSha256": signed_digest}})
+                require_refusal(release, "The Praxis release requires the opened payout")
+                require_refusal(lambda: release(proof_guard=proof_guard, signed_payout=b"changed payout"),
+                                "The opened payout differs from the proof-gated commitment")
+                require(not (work / "release.json").exists(), "A rejected payout produced a release receipt")
+                with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
+                    require(not rpc.call("getrawmempool") and rpc.call("gettxout", withdrawal.txid, withdrawal.vout, True),
+                            "A rejected payout changed the mempool or spent the vault")
+                guard.reset_mock()
+                release(proof_guard=proof_guard, signed_payout=signed)
+            else:
+                release()
         require(guard.call_count == 1 and guard.call_args.args == (eligible,),
                 "The staged release did not pass its selected checkpoint to the gate")
 
@@ -80,9 +97,14 @@ def run_release_control(work, bitcoind, *, mature):
                 bitcoin["height"] == funding_height + 3 and bitcoin["height"] < bitcoin["refundHeight"],
                 "The release receipt does not preserve the staged Bitcoin heights")
         require(bitcoin["payoutSats"] == withdrawal.amount_sats and bitcoin["sponsorFeeSats"] == 5_000 and
-                bitcoin["signedBytesSha256"] == sha256(bytes.fromhex(registration["signed"])).hexdigest(),
+                bitcoin["signedBytesSha256"] == signed_digest,
                 "The release receipt does not bind the registered payout and sponsor")
-        print("PASS: the staged Taproot release confirms the exact registered payout with a fresh sponsor")
+        if opened:
+            require(receipt["releaseProof"]["praxisCiphertext"]["signedBytesSha256"] == signed_digest,
+                    "The release receipt does not pin the opened payout")
+            print("PASS: the staged Bitcoin Core payout uses only the supplied opening under a synthetic proof gate")
+        else:
+            print("PASS: the staged Taproot release confirms the exact registered payout with a fresh sponsor")
 
 
 def main():
@@ -92,6 +114,7 @@ def main():
     args = parser.parse_args()
     run_release_control(args.work / "open", args.bitcoind, mature=False)
     run_release_control(args.work / "closed", args.bitcoind, mature=True)
+    run_release_control(args.work / "opened-payout", args.bitcoind, mature=False, opened=True)
 
 
 if __name__ == "__main__":

@@ -19,11 +19,20 @@ umask 077
 
 case "$mode" in
   capture|capture-release|capture-native-release) capture=true ;;
-  preflight|submit|submit-native|preflight-release|resume-release|resume-native-release|resume-native-checkpoint) capture=false ;;
+  preflight|submit|submit-native|preflight-release|resume-release|resume-native-release|resume-native-checkpoint|resume-praxis-checkpoint) capture=false ;;
   *) exit 2 ;;
 esac
 test -n "${GITHUB_ACTIONS:-}" && test "$(uname -s)" = Linux
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
+if [[ "$mode" = resume-praxis-checkpoint ]]; then
+  test "$#" -eq 5
+  registration_sha="$3"
+  seal_sha="$4"
+  ciphertext="$(realpath -- "$5")"
+elif [[ "$capture" = false && "$mode" != preflight* && -e "$work/native-praxis-seal.json" ]]; then
+  printf '%s\n' 'Use resume-praxis-checkpoint for a sealed proposal.' >&2
+  exit 1
+fi
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
 
 devnet_command() (
@@ -49,25 +58,35 @@ stop_owned_devnet() {
   exit "$result"
 }
 
-if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resume-native-* ]]; then
+if [[ "$mode" = preflight-release || "$mode" = resume-* ]]; then
   test "$(git -C "$devnet" rev-parse HEAD)" = "$devnet_revision"
   test "$(git -C "$node" rev-parse HEAD)" = "$node_revision"
   test -s "$work/pending.json"
-  if [[ "$mode" = resume-native-* ]]; then
+  if [[ "$mode" = resume-native-* || "$mode" = resume-praxis-checkpoint ]]; then
     test -x "$work/verify-signatures"
     cmp "$research/zeno-native-checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/native_checkpoint_devnet.go"
+  fi
+  if [[ "$mode" = resume-praxis-checkpoint ]]; then
+    cmp "$source_dir/submit.ts" "$devnet/flows/validity-submit.ts"
+    (
+      cd "$(dirname "$research")"
+      python3 -B -m vault_evidence.native_proof_regtest check-praxis "$work" "$work/bitcoind" \
+        --registration-sha256 "$registration_sha" --praxis-seal-sha256 "$seal_sha" --praxis-ciphertext "$ciphertext"
+    )
   fi
   trap stop_owned_devnet EXIT
   timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
   timeout 15m python3 -B "$research/zeno-withdrawal/bootstrap.py"
   if [[ "$mode" = preflight-release ]]; then
     devnet_command 5m preflight "$work"
+  elif [[ "$mode" = resume-praxis-checkpoint ]]; then
+    devnet_command 20m submit-release "$work" "$seal_sha"
   else
     devnet_command 20m submit-release "$work"
   fi
   if [[ "$mode" = resume-native-release ]]; then
     checkpoint_command --bitcoind "$work/bitcoind" --verifier "$work/verify-signatures"
-  elif [[ "$mode" = resume-native-checkpoint ]]; then
+  elif [[ "$mode" = resume-native-checkpoint || "$mode" = resume-praxis-checkpoint ]]; then
     checkpoint_command
   fi
   exit

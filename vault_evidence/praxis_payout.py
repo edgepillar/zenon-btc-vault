@@ -1,0 +1,132 @@
+"""Pin a complete Praxis ciphertext before Settlement and open its exact payout."""
+
+from hashlib import sha256
+import json
+import os
+import re
+import stat
+import subprocess
+
+from regtest import require
+
+from .archives import read_member
+from .proofs import digest32, read_json, write_private
+
+
+REGISTRATION = "native-proof-registration.json"
+SEAL = "native-praxis-seal.json"
+SCHEMA = "zenon-btc-vault/praxis-seal-v1"
+MAX_PAYOUT_BYTES = 16_384
+COMPLETE = re.compile(
+    rb"PRAXIS_CIPHERTEXT_COMPLETE instance=([0-9a-f]{64}) registration_sha256=([0-9a-f]{64}) "
+    rb"signed_bytes_sha256=([0-9a-f]{64}) payload_bytes=([0-9]{1,5}) "
+    rb"ciphertext_bytes=([0-9]{1,19}) ciphertext_sha256=([0-9a-f]{64})"
+)
+
+
+def pinned_record(work, name, expected_sha):
+    raw = read_member(work, name, 4096)
+    require(sha256(raw).digest() == digest32(expected_sha), "The pinned Praxis record differs")
+    return json.loads(raw)
+
+
+def proposal_digest(work):
+    return sha256(read_member(work, "proposal.json", 49_152)).hexdigest()
+
+
+def requires_payout_opening(work):
+    acceptance = work / "acceptance.json"
+    return (work / SEAL).exists() or (acceptance.exists() and "praxisSealSha256" in read_json(acceptance))
+
+
+def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
+    require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
+    require(not (work / SEAL).exists(), "A Praxis ciphertext seal already exists")
+    registration = pinned_record(work, REGISTRATION, registration_sha)
+    require(0 < len(raw) <= MAX_PAYOUT_BYTES and sha256(raw).hexdigest() == registration["signedBytesSha256"],
+            "The signed payout differs from its registration")
+    captured_proposal = proposal_digest(work)
+    run = subprocess.run([str(work / "release-proof"), "praxis-encrypt", str(work), registration_sha, "-",
+                          str(byte_budget), str(ciphertext)], input=raw, capture_output=True, check=True)
+    markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
+    require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
+    instance, bound_registration, signed_digest, payload_bytes, ciphertext_bytes, ciphertext_sha = (
+        part.decode("ascii") for part in markers[0].groups()
+    )
+    size = int(ciphertext_bytes)
+    info = ciphertext.stat()
+    require((instance, bound_registration, signed_digest, int(payload_bytes)) ==
+            (registration["instance"], registration_sha, registration["signedBytesSha256"], len(raw)) and
+            stat.S_ISREG(info.st_mode) and 0 < size == info.st_size <= byte_budget and size > len(raw),
+            "The completed ciphertext differs from the registered payout or byte budget")
+    require(proposal_digest(work) == captured_proposal and not (work / "acceptance.json").exists(),
+            "The pending proposal changed during Praxis encryption")
+    seal = {
+        "schema": SCHEMA, "instance": instance, "registrationSha256": bound_registration,
+        "signedBytesSha256": signed_digest, "payloadBytes": len(raw), "proposalSha256": captured_proposal,
+        "ciphertextBytes": size, "ciphertextSha256": ciphertext_sha,
+    }
+    encoded = (json.dumps(seal, separators=(",", ":")) + "\n").encode("ascii")
+    write_private(work / SEAL, encoded)
+    print(f"NATIVE_PRAXIS_SEALED {sha256(encoded).hexdigest()} {ciphertext_sha} {size}")
+
+
+def load_seal(work, registration_sha, seal_sha, *, accepted):
+    seal = pinned_record(work, SEAL, seal_sha)
+    registration = pinned_record(work, REGISTRATION, registration_sha)
+    digest32(seal["ciphertextSha256"])
+    require(seal["schema"] == SCHEMA and seal["registrationSha256"] == registration_sha and
+            seal["instance"] == registration["instance"] and seal["signedBytesSha256"] == registration["signedBytesSha256"] and
+            seal["proposalSha256"] == proposal_digest(work) and
+            type(seal["payloadBytes"]) is int and 0 < seal["payloadBytes"] <= MAX_PAYOUT_BYTES and
+            type(seal["ciphertextBytes"]) is int and seal["payloadBytes"] < seal["ciphertextBytes"] < 1 << 63,
+            "The Praxis seal differs from the selected pending proposal or registration")
+    if accepted:
+        acceptance = read_json(work / "acceptance.json")
+        require(acceptance.get("praxisSealSha256") == seal_sha, "Settlement acceptance lacks the selected Praxis seal")
+    else:
+        require(not (work / "acceptance.json").exists(), "The Praxis seal requires a pending Settlement proposal")
+    return seal
+
+
+def verify_layout(work, seal):
+    run = subprocess.run([str(work / "release-proof"), "praxis-plan", str(work), seal["registrationSha256"],
+                          str(seal["payloadBytes"])], capture_output=True, check=True, timeout=120)
+    prefix = f"PRAXIS_PLAN instance={seal['instance']} registration_sha256={seal['registrationSha256']} ".encode("ascii")
+    suffix = f" payload_bytes={seal['payloadBytes']} ciphertext_bytes={seal['ciphertextBytes']}".encode("ascii")
+    require(sum(line.startswith(prefix) and line.endswith(suffix) for line in run.stdout.splitlines()) == 1,
+            "The sealed ciphertext size differs from the registered Praxis statement")
+
+
+def verify_ciphertext(ciphertext, seal):
+    size = seal["ciphertextBytes"]
+    expected = ciphertext.stat()
+    require(stat.S_ISREG(expected.st_mode) and expected.st_size == size, "The sealed ciphertext size differs")
+    digest = sha256()
+    with ciphertext.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        require(os.path.samestat(expected, opened) and opened.st_size == size, "The sealed ciphertext changed before opening")
+        remaining = size
+        while remaining:
+            block = stream.read(min(remaining, 4 << 20))
+            require(block, "The sealed ciphertext ended early")
+            digest.update(block)
+            remaining -= len(block)
+        require(not stream.read(1), "The sealed ciphertext has trailing bytes")
+    require(digest.hexdigest() == seal["ciphertextSha256"], "The sealed ciphertext digest differs")
+
+
+def open_payout(work, bundle, bundle_sha, seal, ciphertext, output, baby_steps, giant_steps):
+    require(ciphertext.stat().st_size == seal["ciphertextBytes"], "The sealed ciphertext size differs")
+    run = subprocess.run([
+        str(work / "release-proof"), "praxis-decrypt", str(work), seal["registrationSha256"],
+        str(bundle), bundle_sha, str(ciphertext), seal["ciphertextSha256"], str(seal["payloadBytes"]),
+        str(baby_steps), str(giant_steps), str(output),
+    ], capture_output=True, check=True)
+    expected = (f"PRAXIS_PAYOUT_OPENED instance={seal['instance']} registration_sha256={seal['registrationSha256']} "
+                f"ciphertext_sha256={seal['ciphertextSha256']} signed_bytes_sha256={seal['signedBytesSha256']}")
+    require(run.stdout.splitlines().count(expected.encode("ascii")) == 1, "The decryptor did not report the selected payout")
+    raw = read_member(output.parent, output.name, MAX_PAYOUT_BYTES)
+    require(len(raw) == seal["payloadBytes"] and sha256(raw).hexdigest() == seal["signedBytesSha256"],
+            "The opened payout differs from the signed transaction commitment")
+    return raw

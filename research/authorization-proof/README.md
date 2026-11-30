@@ -508,3 +508,45 @@ a different instance. Both refusals occurred before output creation.
 The full-size ciphertext and payout recovery remain open.
 [Command qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46328420313/job/141552426532) ·
 [Retained Proof B regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46327991377)
+
+### Settlement submission with a registered ciphertext
+
+With the pending native devnet proposal captured and the Proof B key
+registered, record the complete ciphertext before submitting Proof A.
+Use the isolated Linux runner and a managed ciphertext allocation sized
+by `praxis-plan`. The seal binds the ciphertext digest and size, the
+original proposal, the registered instance and the signed payout digest.
+
+```sh
+python3 -B -m vault_evidence.native_proof_regtest seal-praxis "$WORK" "$BITCOIND" \
+  --registration-sha256 "$REGISTRATION_SHA256" --praxis-ciphertext "$CIPHERTEXT_FILE" \
+  --praxis-byte-budget "$CIPHERTEXT_BYTE_BUDGET"
+SEAL_SHA256="$(sha256sum < "$WORK/native-praxis-seal.json" | cut -d ' ' -f 1)"
+bash research/zeno-validity-devnet/run-devnet.sh resume-praxis-checkpoint \
+  "$WORK" "$REGISTRATION_SHA256" "$SEAL_SHA256" "$CIPHERTEXT_FILE"
+```
+
+The resume step plans the expected layout and checks the full ciphertext
+file's SHA-256 before sending Proof A. The acceptance record carries the
+seal digest. Preserve that digest from before submission.
+
+After the native checkpoint replay, pass both pins to `prepare`. Use
+the existing `prove-registered` command to write
+`accepted-release-proof.json` for that intent. Confirm with the same
+pins and the encrypted file.
+
+```sh
+python3 -B -m vault_evidence.native_proof_regtest prepare "$WORK" "$BITCOIND" \
+  --registration-sha256 "$REGISTRATION_SHA256" --praxis-seal-sha256 "$SEAL_SHA256"
+python3 -B -m vault_evidence.native_proof_regtest confirm "$WORK" "$BITCOIND" \
+  --registration-sha256 "$REGISTRATION_SHA256" --praxis-seal-sha256 "$SEAL_SHA256" \
+  --praxis-ciphertext "$CIPHERTEXT_FILE" --praxis-opened-payout "$OPENED_PAYOUT_FILE" \
+  --praxis-baby-steps "$BABY_STEPS" --praxis-giant-steps "$GIANT_STEPS"
+```
+
+Confirmation verifies the selected proof and opens the payload before
+starting the Bitcoin release. The Taproot parent comes from the opened
+bytes. The confirmed receipt binds the seal, ciphertext and transaction
+digests. The staged Bitcoin Core control uses a synthetic opening to
+check this transaction boundary. Qualification of the full ciphertext
+route requires a same-run native Settlement proof and complete decryption.

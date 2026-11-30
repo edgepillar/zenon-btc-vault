@@ -28,6 +28,7 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
+from .praxis_payout import requires_payout_opening
 from .proofs import b64, check_proof, digest32, read_json, read_leaf, word, write_private
 from .regtest_capture import prepare_registration
 
@@ -180,7 +181,7 @@ def check_pending(work, bitcoind, registration):
     print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
 
 
-def confirm_taproot_release(rpc, withdrawal, registration):
+def confirm_taproot_release(rpc, withdrawal, registration, raw):
     funding = taproot_funding_block(registration)
     opened_at = require_open_window(rpc, withdrawal, funding)
     require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
@@ -189,7 +190,6 @@ def confirm_taproot_release(rpc, withdrawal, registration):
     if "relayer" not in wallets:
         rpc.call("loadwallet", "relayer")
 
-    raw = registration["signed"]
     parent = rpc.call("decoderawtransaction", raw)["txid"]
     child_fee = 5_000
     child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
@@ -205,11 +205,14 @@ def confirm_taproot_release(rpc, withdrawal, registration):
                            "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
 
 
-def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=None):
+def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=None, signed_payout=None):
     profile = registration.get("profile")
     require(profile is None or profile == TAPROOT_PROFILE, "Unknown Bitcoin release profile")
     require(profile is None or checkpoint_guard is not None, "The Taproot release requires a native checkpoint gate")
     require(proof_guard is None or profile == TAPROOT_PROFILE, "The release proof requires the Taproot profile")
+    require(signed_payout is not None or not requires_payout_opening(work), "The Praxis release requires the opened payout")
+    require(signed_payout is None or (profile == TAPROOT_PROFILE and proof_guard is not None and
+            isinstance(signed_payout, bytes) and signed_payout), "The opened payout requires a verified Taproot proof")
     withdrawal, target, commitment, proposal, pending = verify_contract(work, registration)
     accepted, eligible = verify_eligible_batch(work, proposal, pending)
     source = {"txid": withdrawal.txid, "vout": withdrawal.vout}
@@ -219,11 +222,14 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=
         checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
         proof = None if proof_guard is None else proof_guard(rpc, eligible)
         require(proof_guard is None or proof is not None, "The release proof gate did not return its selection")
+        if signed_payout is not None:
+            require(proof.get("praxisCiphertext", {}).get("signedBytesSha256") == sha256(signed_payout).hexdigest(),
+                    "The opened payout differs from the proof-gated commitment")
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
-        signed = registration["signed"]
+        signed = registration["signed"] if signed_payout is None else signed_payout.hex()
         if profile == TAPROOT_PROFILE:
             require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
-            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration)
+            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, signed)
         else:
             tip = rpc.call("getblockchaininfo")
             require(tip["bestblockhash"] == registration["tip"] and tip["blocks"] ==

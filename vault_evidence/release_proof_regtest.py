@@ -125,7 +125,7 @@ def confirm(work, bitcoind, tool, fixture):
         require(height >= intent["preProofHeight"] == funding.height + 1 and
                 rpc.call("getblockhash", intent["preProofHeight"]) == intent["preProofBlock"] and
                 not rpc.call("getrawmempool"), "The regtest chain differs from its pre-proof checkpoint")
-        txid, block, details = confirm_taproot_release(rpc, withdrawal, registration)
+        txid, block, details = confirm_taproot_release(rpc, withdrawal, registration, registration["signed"])
         confirmed = rpc.call("getrawtransaction", txid, False, block)
         payout = rpc.call("gettxout", txid, 0, False)
         require(confirmed == registration["signed"] and payout["confirmations"] == 1 and

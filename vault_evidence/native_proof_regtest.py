@@ -10,6 +10,7 @@ from regtest import RegtestError, require, start_regtest
 from regtest_taproot import require_open_window
 from withdrawal_authorization import REGTEST_GENESIS
 
+from . import praxis_payout
 from .native_checkpoint import GENESIS, MAX_RECORD, SUCCESSORS
 from .native_release import encode_accepted_input, replay_signed_checkpoint, verify_execution
 from .proofs import digest32, read_json, write_private
@@ -20,7 +21,7 @@ from .release_proof_regtest import MISSING_PROOF, artifact_digest, proof_command
 INPUT = "accepted-release-input.json"
 INTENT = "native-proof-intent.json"
 BUNDLE = "accepted-release-proof.json"
-REGISTRATION = "native-proof-registration.json"
+REGISTRATION = praxis_payout.REGISTRATION
 
 
 def registered_statement(work, contract, target, signed_digest):
@@ -53,14 +54,42 @@ def regtest_registration(work):
     return registration
 
 
-def authenticated_witness(work, registration):
+def seal_praxis(work, registration_sha, ciphertext, byte_budget):
+    require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
+    registration = regtest_registration(work)
+    _, target = registered_target(work, registration)
+    _, _, pending, _ = verify_proposed_authorization(work, target)
+    raw = bytes.fromhex(registration["signed"])
+    statement = registered_statement(work, pending["contract"], target.hex(), sha256(raw).hexdigest())
+    require(pending["genesis"] == GENESIS and statement == praxis_payout.pinned_record(work, REGISTRATION, registration_sha),
+            "The pending authorization differs from the selected Proof B registration")
+    praxis_payout.write_seal(work, registration_sha, raw, ciphertext, byte_budget)
+
+
+def check_praxis(work, registration_sha, seal_sha, ciphertext):
+    seal = praxis_payout.load_seal(work, registration_sha, seal_sha, accepted=False)
+    praxis_payout.verify_layout(work, seal)
+    praxis_payout.verify_ciphertext(ciphertext, seal)
+    print(f"NATIVE_PRAXIS_SUBMISSION_CHECKED {seal_sha} {seal['ciphertextSha256']}")
+
+
+def selected_seal(work, registration_sha, seal_sha):
+    if seal_sha is None:
+        require(not praxis_payout.requires_payout_opening(work), "The Praxis payout requires the pre-Settlement seal")
+        return None
+    require(registration_sha is not None, "The Praxis payout requires the pre-Settlement proof registration")
+    return praxis_payout.load_seal(work, registration_sha, seal_sha, accepted=True)
+
+
+def authenticated_witness(work, registration, *, signed_digest=None):
     withdrawal, target = registered_target(work, registration)
     _, commitment, pending, contract_paths = verify_proposed_authorization(work, target)
     checker = work / "checker"
     _, eligible, journal, proof_a = verify_execution(
         work, commitment, pending, checker / "verify-groth16", checker / "groth16_vk.bin")
     checkpoint, _ = replay_signed_checkpoint(work, eligible, work / "verify-signatures")
-    signed_digest = sha256(bytes.fromhex(registration["signed"])).hexdigest()
+    if signed_digest is None:
+        signed_digest = sha256(bytes.fromhex(registration["signed"])).hexdigest()
     payload = encode_accepted_input(eligible, contract_paths, target, signed_digest)
     selected = {
         "schema": 1,
@@ -94,11 +123,13 @@ def proof_selection(work, selected, registration_sha):
     }
 
 
-def prepare(work, bitcoind, registration_sha=None):
+def prepare(work, bitcoind, registration_sha=None, *, seal_sha=None):
     require(not any((work / name).exists() for name in (INPUT, INTENT, BUNDLE, "release.json")),
             "The native proof workspace already contains release evidence")
     registration = regtest_registration(work)
-    withdrawal, _, payload, selected = authenticated_witness(work, registration)
+    seal = selected_seal(work, registration_sha, seal_sha)
+    withdrawal, _, payload, selected = authenticated_witness(
+        work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
     funding = taproot_funding_block(registration)
     with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
         height = require_open_window(rpc, withdrawal, funding)
@@ -107,18 +138,25 @@ def prepare(work, bitcoind, registration_sha=None):
         block = rpc.call("getbestblockhash")
     write_private(work / INPUT, payload)
     selected.update(proof_selection(work, selected, registration_sha), preProofHeight=height, preProofBlock=block)
+    if seal is not None:
+        selected.update(praxisSealSha256=seal_sha, ciphertextSha256=seal["ciphertextSha256"])
     write_private(work / INTENT, (json.dumps(selected, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"NATIVE_PROOF_SELECTED {selected['instance']} {selected['inputSha256']}")
 
 
-def confirm(work, bitcoind, registration_sha=None):
+def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=None, opened_payout=None,
+            baby_steps=None, giant_steps=None):
     bundle = work / BUNDLE
     require(bundle.is_file(), MISSING_PROOF)
     require(not (work / "release.json").exists(), "The regtest release already has a receipt")
     registration = regtest_registration(work)
-    _, eligible, _, selected = authenticated_witness(work, registration)
+    seal = selected_seal(work, registration_sha, seal_sha)
+    _, eligible, _, selected = authenticated_witness(
+        work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
     intent = read_json(work / INTENT, 4096)
     selected.update(proof_selection(work, selected, registration_sha))
+    if seal is not None:
+        selected.update(praxisSealSha256=seal_sha, ciphertextSha256=seal["ciphertextSha256"])
     require(all(intent.get(key) == value for key, value in selected.items()),
             "The persisted native proof selection differs")
     instance = selected["instance"]
@@ -127,6 +165,9 @@ def confirm(work, bitcoind, registration_sha=None):
                else selected["verifyingKeySha256"])
     verify_selected_proof(work / "release-proof", bundle, bundle_sha, key_sha, instance)
     print(f"NATIVE_PROOF_VERIFIED {instance} {bundle_sha}", flush=True)
+    payout = None
+    if seal is not None:
+        payout = praxis_payout.open_payout(work, bundle, bundle_sha, seal, ciphertext, opened_payout, baby_steps, giant_steps)
 
     def checkpoint_guard(view):
         require(view == eligible, "Settlement changed after proof verification")
@@ -144,26 +185,60 @@ def confirm(work, bitcoind, registration_sha=None):
         }
         if registration_sha is not None:
             receipt["registrationSha256"] = selected["registrationSha256"]
+        if seal is not None:
+            receipt["praxisCiphertext"] = {
+                "sealSha256": seal_sha, "ciphertextSha256": seal["ciphertextSha256"],
+                "ciphertextBytes": seal["ciphertextBytes"], "signedBytesSha256": seal["signedBytesSha256"],
+            }
         return receipt
 
-    release(work, bitcoind, registration, checkpoint_guard=checkpoint_guard, proof_guard=proof_guard)
+    release(work, bitcoind, registration, checkpoint_guard=checkpoint_guard, proof_guard=proof_guard, signed_payout=payout)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("register", "prepare", "confirm"))
+    parser.add_argument("mode", choices=("register", "seal-praxis", "check-praxis", "prepare", "confirm"))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--registration-sha256")
+    parser.add_argument("--praxis-seal-sha256")
+    parser.add_argument("--praxis-ciphertext", type=Path)
+    parser.add_argument("--praxis-byte-budget", type=int)
+    parser.add_argument("--praxis-opened-payout", type=Path)
+    parser.add_argument("--praxis-baby-steps", type=int)
+    parser.add_argument("--praxis-giant-steps", type=int)
     args = parser.parse_args()
     if args.mode == "register" and args.registration_sha256 is not None:
         parser.error("register produces the initial registration")
+    if args.mode in ("seal-praxis", "check-praxis") and (not args.registration_sha256 or args.praxis_ciphertext is None):
+        parser.error("the Praxis command requires the proof registration digest and ciphertext path")
+    if args.mode == "seal-praxis" and not 0 < (args.praxis_byte_budget or 0) < 1 << 63:
+        parser.error("seal-praxis requires a positive ciphertext byte budget")
+    if args.mode == "check-praxis" and not args.praxis_seal_sha256:
+        parser.error("check-praxis requires the original seal digest")
+    if args.mode == "confirm" and args.praxis_seal_sha256 is not None and (
+        args.praxis_ciphertext is None or args.praxis_opened_payout is None or
+        min(args.praxis_baby_steps or 0, args.praxis_giant_steps or 0) <= 0
+    ):
+        parser.error("the Praxis confirmation requires a ciphertext, payout path and positive search limits")
+    if args.mode == "confirm" and args.praxis_seal_sha256 is None and any(
+        value is not None for value in (args.praxis_ciphertext, args.praxis_opened_payout,
+                                       args.praxis_baby_steps, args.praxis_giant_steps, args.praxis_byte_budget)
+    ):
+        parser.error("the Praxis confirmation requires the original seal digest")
     try:
         if args.mode == "register":
             register(args.work)
+        elif args.mode == "seal-praxis":
+            seal_praxis(args.work, args.registration_sha256, args.praxis_ciphertext, args.praxis_byte_budget)
+        elif args.mode == "check-praxis":
+            check_praxis(args.work, args.registration_sha256, args.praxis_seal_sha256, args.praxis_ciphertext)
+        elif args.mode == "prepare":
+            prepare(args.work, args.bitcoind, args.registration_sha256, seal_sha=args.praxis_seal_sha256)
         else:
-            operation = prepare if args.mode == "prepare" else confirm
-            operation(args.work, args.bitcoind, args.registration_sha256)
+            confirm(args.work, args.bitcoind, args.registration_sha256, seal_sha=args.praxis_seal_sha256,
+                    ciphertext=args.praxis_ciphertext, opened_payout=args.praxis_opened_payout,
+                    baby_steps=args.praxis_baby_steps, giant_steps=args.praxis_giant_steps)
     except (RegtestError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         details = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__
         parser.exit(1, f"Native proof release refused: {details}\n")

@@ -38,9 +38,12 @@ interface Proposal {
   inputs: { Ctx: { GlobalInputIndex: number; MomentumHeight: number; MomentumHash: string } }[]
 }
 
-async function readJson<T>(path: string, limit: number): Promise<T> {
+async function readJson<T>(path: string, limit: number, sha256?: string): Promise<T> {
   assert.ok((await stat(path)).size <= limit, "input exceeds its byte limit")
-  return JSON.parse(await readFile(path, "utf8")) as T
+  const raw = await readFile(path)
+  assert.ok(raw.length <= limit, "input exceeds its byte limit")
+  if (sha256 !== undefined) assert.equal(createHash("sha256").update(raw).digest("hex"), sha256)
+  return JSON.parse(raw.toString("utf8")) as T
 }
 
 async function checkpoint(ledger: LedgerApi, height: number) {
@@ -163,10 +166,20 @@ function withProof(commitment: Buffer, proof: Buffer): Buffer {
   return Buffer.concat([commitment.subarray(0, -4), length, proof])
 }
 
-async function main(mode: string, work: string) {
+async function main(mode: string, work: string, praxisSealSha256?: string) {
   assert.ok(mode === "preflight" || mode === "submit" || mode === "submit-release")
+  let proposalSha256: string | undefined
+  if (praxisSealSha256 !== undefined) {
+    assert.equal(mode, "submit-release")
+    assert.match(praxisSealSha256, /^[0-9a-f]{64}$/)
+    const seal = await readJson<{ schema: string; proposalSha256: string }>(
+      join(work, "native-praxis-seal.json"), 4096, praxisSealSha256)
+    assert.equal(seal.schema, "zenon-btc-vault/praxis-seal-v1")
+    assert.match(seal.proposalSha256, /^[0-9a-f]{64}$/)
+    proposalSha256 = seal.proposalSha256
+  }
   const pending = await readJson<Pending>(join(work, "pending.json"), 8192)
-  const proposal = await readJson<Proposal>(join(work, "proposal.json"), 49_152)
+  const proposal = await readJson<Proposal>(join(work, "proposal.json"), 49_152, proposalSha256)
   const statement = await readJson<{ journal: string; chainEnd: string }>(join(work, "statement.json"), 2048)
   assert.equal(pending.schema, 1)
   assert.equal(pending.chainId, CHAIN_ID)
@@ -247,13 +260,14 @@ async function main(mode: string, work: string) {
     journal: statement.journal, guestKey: GUEST_KEY, chainEnd: statement.chainEnd, commitment: proposal.commitment,
     proofSha256: createHash("sha256").update(proof).digest("hex"), inputSends: pending.sends,
     admitted, before, resumed, accepted, ...(eligible ? { eligible } : {}),
+    ...(praxisSealSha256 ? { praxisSealSha256 } : {}),
   }) + "\n"
   assert.ok(Buffer.byteLength(result) <= 96 * 1024)
   await writeFile(join(work, "acceptance.json"), result, { flag: "wx", mode: 0o600 })
   console.log(`VALIDITY_SUBMIT ${accepted.receiveCode} ${accepted.height} ${accepted.nextBatch} ${accepted.consumed}`)
 }
 
-const [mode, work] = process.argv.slice(2)
+const [mode, work, praxisSealSha256] = process.argv.slice(2)
 if (mode === "build-executor") {
   await compose("build", "executor", "gateway")
 } else if (mode === "start-executor") {
@@ -261,5 +275,5 @@ if (mode === "build-executor") {
 } else if (mode === "stop-devnet") {
   await compose("down")
 } else {
-  await main(mode, work)
+  await main(mode, work, praxisSealSha256)
 }
