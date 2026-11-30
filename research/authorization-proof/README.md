@@ -448,6 +448,15 @@ SHA-256 is
 [Pre-Settlement registration](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822) ·
 [Public instance and key archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15335352698)
 
+The same attempt generated and verified the Core proof in 4,473.94
+seconds at 15,473,256 KiB peak RSS. The Core archive contains
+146,349,598 bytes and has SHA-256
+`f7aab0a21aa6a4fe779c39f83eb4ea7f84a2b3e26382c5c691bba1e8e3fceb7d`.
+The compression job selected this proof from the same attempt.
+[Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291940) ·
+[Core archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15336524927) ·
+[Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141552942400)
+
 A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
 used that archive to encode the first 16 coordinates of a Praxis
 ciphertext for a fixture message. It verified the source run, registration
@@ -488,3 +497,14 @@ It uses the proof to reconstruct the linked witness and opens the
 registered ciphertext with explicit search limits. It checks both the
 ciphertext digest and the recovered signed transaction digest before
 creating the payout file. Transaction submission is a separate step.
+
+Run `46328420313` attempt 1 at `2788a4ec98017ed2eb1c7c0235f39f4ea240e700`
+built the release command and used the archived pre-Settlement record
+from run `46318402491`. For 35 payload bytes, the plan reported
+1,036,821,135,147 ciphertext bytes and matched the earlier statement
+digest. The encryptor refused bytes outside the signed transaction
+commitment. The decryptor refused a bundle with the registered key and
+a different instance. Both refusals occurred before output creation.
+The full-size ciphertext and payout recovery remain open.
+[Command qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46328420313/job/141552426532) ·
+[Retained Proof B regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46327991377)
