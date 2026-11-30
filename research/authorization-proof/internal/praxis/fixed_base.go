@@ -24,7 +24,7 @@ type jacobianPoint[A, J any] interface {
 	DoubleAssign() *J
 }
 
-const fixedBaseWindowBits = 12
+const fixedBaseWindowBits = 14
 
 // Each window stores positive multiples of the shifted generator. Signed
 // digits use point negation for the other half of the window.

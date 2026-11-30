@@ -963,6 +963,23 @@ against gnark-crypto for 4,488 scalars at four window widths.
 [Registered encoder sample](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46342174054/job/141596138490) ·
 [Fixed-base encoding controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46342173930/job/141596138297)
 
+Run `46344233290` attempt 1 compared three encoders on one Linux runner
+against the same schema 3 registration and statement. Each trial encoded
+and checked the 16-coordinate prefix, then timed the next 1,024
+coordinates. The 508,928 sampled points were discarded after counting.
+
+| Fixed-base window | Time for the 1,024 coordinates | Highest process RSS |
+| --- | ---: | ---: |
+| Unsigned 8-bit | 13.160–13.338 s | 220,488 KiB |
+| Signed 12-bit | 9.285–9.292 s | 289,896 KiB |
+| Signed 14-bit | 7.926–7.939 s | 368,900 KiB |
+
+The signed 14-bit timing supports its selection as the default. At the
+mean sampled rate, the coordinate section projects to 12.9 hours. The
+size remains 285,993,340,779 bytes. Complete encryption and opening
+require their own timings, including the trailing bases and storage I/O.
+[Same-run encoder comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46344233290/job/141602708061)
+
 Run `46339422208` attempt 1 at `05ab4ea1fa7fb429f30881a045343f3f9211de4b`
 checked the polynomial pairing equations with the wrappers for both
 retained Proof B profiles. Each packed witness satisfied the 16,414
