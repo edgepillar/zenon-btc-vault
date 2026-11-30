@@ -21,6 +21,18 @@ type bls377EvaluationTable struct {
 
 var bls377Evaluations = newBLS377EvaluationTable()
 
+var bls377TwistFrobenius = func() [2]*big.Int {
+	// The D-twist embeds (X,Y) as (w²X,w³Y), where w¹²=-5.
+	// Since p = 1 mod 12, the untwisted Frobenius scales are in Fp.
+	modulus := blsfp.Modulus()
+	order := new(big.Int).Sub(modulus, big.NewInt(1))
+	nonresidue := big.NewInt(-5)
+	return [2]*big.Int{
+		new(big.Int).Exp(nonresidue, new(big.Int).Quo(order, big.NewInt(6)), modulus),
+		new(big.Int).Exp(nonresidue, new(big.Int).Quo(order, big.NewInt(4)), modulus),
+	}
+}()
+
 func newBLS377EvaluationTable() bls377EvaluationTable {
 	var basis bls377EvaluationTable
 	modulus := blsfp.Modulus()
@@ -293,10 +305,9 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 	if checkOrder {
 		// Checked affine operations leave current = [x]Q. On the twist,
 		// psi(Q) = [x]Q is the BLS12-377 G2 prime-order criterion.
-		// These are the twist Frobenius coefficients from the pinned gnark G2.
 		var x, y fields.E2
-		x.Conjugate(api, point.x).MulByFp(api, x, "80949648264912719408558363140637477264845294720710499478137287262712535938301461879813459410946")
-		y.Conjugate(api, point.y).MulByFp(api, y, "216465761340224619389371505802605247630151569547285782856803747159100223055385581702401816380679166954762214499")
+		x.Conjugate(api, point.x).MulByFp(api, x, bls377TwistFrobenius[0])
+		y.Conjugate(api, point.y).MulByFp(api, y, bls377TwistFrobenius[1])
 		current.x.AssertIsEqual(api, x)
 		current.y.AssertIsEqual(api, y)
 	}
