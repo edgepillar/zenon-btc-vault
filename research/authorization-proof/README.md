@@ -415,6 +415,14 @@ Artifact `15332013531` is 1,422 bytes with archive SHA-256
 [Recovery job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315126844/job/141510182775) ·
 [Proof A archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46315126844/artifacts/15332013531)
 
+Run `46344930870` at `eda1a3aed78f387a4d007e7ce67e5490bc2dc655`
+replayed the same archive and journal with `GOMEMLIMIT=13GiB`. It
+produced a 256-byte proof and passed the independent verifier. Proving
+and verification took 644.87 seconds at 15,499,212 KiB peak RSS. The two
+hosted replays reported similar peak memory under the tested settings.
+[Go memory target replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46344930870/job/141604914768) ·
+[Verified archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46344930870/artifacts/15344028437)
+
 The live workflow allows one Groth16 retry after GitHub reports a runner
 communication failure. The retry reads the same attempt's pinned outer
 proof and wrapper. The live devnet accepts an artifact only after its
