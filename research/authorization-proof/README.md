@@ -491,6 +491,20 @@ proving, with archive SHA-256
 [Outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15340923330) ·
 [Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141586707370)
 
+GitHub recorded a communication loss in the primary Groth16 job. The
+same-attempt retry used the original outer proof and verified a
+256-byte Proof A for journal
+`1abed32c977f2cd9b76ea7dcc52a82b37ef0db65734ad98c64f10ee6c3e544da`.
+The proving and verification process took 707.91 seconds and peaked at
+15,398,448 KiB RSS. The fixture SHA-256 is
+`21fa3c02516d039151c7132c338028054ce1720363c07858366c4294ec56a9a3`.
+The 1,421-byte archive has SHA-256
+`26aac2fee651a54bc2c68091ad43a88e65292a01aa7a0369044824364afce344`.
+The devnet job selected the retry archive and entered the native
+checkpoint stage.
+[Same-attempt Groth16 retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141603716348) ·
+[Proof A archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15343838808)
+
 A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
 used that archive to encode the first 16 coordinates of a Praxis
 ciphertext for a fixture message. It verified the source run, registration
