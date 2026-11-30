@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -122,7 +123,8 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	bindingDigest := [32]byte(binding.Sum(nil))
 	checkWidePraxisCiphertext(t, statement, bindingDigest, 0)
 	t.Run("PolynomialPairings", func(t *testing.T) {
-		compact, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), false)
+		groupFixedLines := os.Getenv("RELEASE_PRAXIS_GROUP_FIXED_LINES") == "true"
+		compact, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), groupFixedLines)
 		checkWidePraxisCiphertext(t, compact, bindingDigest, 8)
 	})
 }

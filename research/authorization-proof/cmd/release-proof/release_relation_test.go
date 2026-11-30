@@ -48,6 +48,10 @@ func retainedReleaseCertificate(t *testing.T) releaseCertificate {
 		bundleSHA = "db2cfeed519391e81119adda9580270a5640045ac39443dd6a3b2eef858ec628"
 		keySHA = "89d90399d7b803734817b755e03ab1739539c3c34a449eb00f07ee6af50248d5"
 		instance = "bd3a4972cc062335dde57b1d7b3f3ec5271ef7d8515066a079f639651038d20b"
+	case "native-taproot":
+		bundleSHA = "394c8c0c53b5c747402f0144fedf8415fa1c85ade4a9abe6a9688f0d63f72c6d"
+		keySHA = "487f6737ecf814f0ff2a702c9cf4237d29ece7b6d68619807877555f3de1408d"
+		instance = "9434f48af2c964cda23b0db5c0afbfe81509d4ca776b7802bbcb7ab74685e14c"
 	default:
 		t.Fatalf("unknown retained release relation profile %q", profile)
 	}

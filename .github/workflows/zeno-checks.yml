@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-wrapper-layout, release-praxis-sis-reference]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -193,7 +193,7 @@ jobs:
           retention-days: 90
 
   accepted-release:
-    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered'
+    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered' || inputs.sprint_b == 'release-praxis-native-wrapper'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 220 || 145 }}
     permissions:
@@ -350,6 +350,24 @@ jobs:
           path: ${{ env.ACCEPTED_WORK }}/accepted-release-proof.json
           if-no-files-found: error
           retention-days: 90
+
+      - name: Verify the grouped Praxis witness using the native Proof B
+        if: inputs.sprint_b == 'release-praxis-native-wrapper'
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 46
+        env:
+          RELEASE_RELATION_PROFILE: native-taproot
+          RELEASE_PRAXIS_GROUP_FIXED_LINES: 'true'
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          jq -e '.registeredProofB | type == "object"' "$work/accepted-release-audit.json" >/dev/null
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
+          export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
+          format='PRAXIS_NATIVE_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 43m -v -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
 
   release-relation:
     if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt' || inputs.sprint_b == 'release-praxis-wrapper'
