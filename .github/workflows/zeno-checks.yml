@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-wrapper-layout]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-wrapper-layout]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -544,12 +544,12 @@ jobs:
               exit "$status"
             fi
           done
-          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(FoldedWrapperPairing|BLS377PolynomialMultiplication)$'
+          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(CompactWrapperPairing|BLS377PolynomialMultiplication|BLS377MillerResidue)$'
 
   registered-praxis-prefix:
-    if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper'
+    if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper' || inputs.sprint_b == 'release-praxis-registered-compact-wrapper'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-registered-wrapper' && 42 || 20 }}
+    timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-registered-prefix' && 20 || 42 }}
     permissions:
       actions: read
       contents: read
@@ -645,31 +645,39 @@ jobs:
           test ! -e "$work/wrong-payout"
           printf '%s\n' 'PRAXIS_PROOF_INSTANCE_REFUSED output_created=false'
       - name: Prepare and select the wrapper for the registered instance
-        if: inputs.sprint_b == 'release-praxis-registered-wrapper'
+        if: inputs.sprint_b != 'release-praxis-registered-prefix'
         shell: bash
         timeout-minutes: 21
+        env:
+          REGISTRATION_SCHEMA: ${{ inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '3' || '2' }}
+          EXPECTED_CIPHERTEXT_BYTES: ${{ inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '285993340779' || '396132588459' }}
         run: |
           umask 077
           work="$RELEASE_PRAXIS_REGISTRATION"
           wrapped="$work/wrapped"
-          mkdir -m 700 "$wrapped" "$wrapped/setup"
+          mkdir -m 700 "$wrapped" "$wrapped/setup" "$wrapped/praxis-wrapper"
           cp "$work/setup/setup.json" "$work/setup/release-bn254.vk" "$wrapped/setup/"
           key_sha="$(jq -er '.verifyingKeySha256' "$work/native-proof-registration.json")"
           format='REGISTERED_PRAXIS_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s 19m /usr/bin/time -f "$format" \
             "$work/release-proof" praxis-prepare-wrapper "$work/setup/release-bn254.vk" \
-            "$key_sha" "$wrapped/praxis-wrapper"
+            "$key_sha" "$work/prepared-wrapper"
+          cp "$work/prepared-wrapper/setup.json" "$work/prepared-wrapper/praxis-release-wrapper.vk" \
+            "$wrapped/praxis-wrapper/"
           setup_sha="$(sha256sum < "$wrapped/praxis-wrapper/setup.json" | cut -d ' ' -f 1)"
-          jq -c --arg pin "$setup_sha" '.schema = 2 | .praxisWrapperSetupSha256 = $pin' \
+          jq -c --argjson schema "$REGISTRATION_SCHEMA" --arg pin "$setup_sha" \
+            '.schema = $schema | .praxisWrapperSetupSha256 = $pin' \
             "$work/native-proof-registration.json" > "$wrapped/native-proof-registration.json"
           pin="$(sha256sum < "$wrapped/native-proof-registration.json" | cut -d ' ' -f 1)"
           plan="$(timeout --kill-after=5s 90s "$work/release-proof" praxis-plan "$wrapped" "$pin" 35)"
           printf '%s\n' "$plan"
-          [[ "$plan" == *' payload_bytes=35 ciphertext_bytes=396132588459' ]]
-          if timeout 15s "$work/release-proof" praxis-plan "$wrapped" "$REGISTRATION_RECORD_SHA" 35; then
+          [[ "$plan" == *" payload_bytes=35 ciphertext_bytes=$EXPECTED_CIPHERTEXT_BYTES" ]]
+          if refusal="$(timeout 15s "$work/release-proof" praxis-plan "$wrapped" "$REGISTRATION_RECORD_SHA" 35 2>&1)"; then
             exit 1
           fi
-          printf 'PRAXIS_WRAPPER_REGISTRATION_SELECTED registration_sha256=%s wrapper_setup_sha256=%s\n' "$pin" "$setup_sha"
+          [[ "$refusal" == *'the fixture differs from its pinned SHA-256' ]]
+          printf 'PRAXIS_WRAPPER_REGISTRATION_SELECTED schema=%s registration_sha256=%s wrapper_setup_sha256=%s\n' \
+            "$REGISTRATION_SCHEMA" "$pin" "$setup_sha"
           printf 'WRAPPED_PRAXIS_REGISTRATION=%s\nWRAPPED_REGISTRATION_SHA=%s\n' "$wrapped" "$pin" >> "$GITHUB_ENV"
       - name: Encode a bounded Praxis prefix from the registered instance and key
         shell: bash

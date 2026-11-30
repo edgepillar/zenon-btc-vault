@@ -140,7 +140,7 @@ func (w *praxisWrapper) prove(cert *releaseCertificate) (groth16.Proof, error) {
 		&releaseRelationCircuit{Instance: digestLimbs(cert.instance), Proof: proofB})
 }
 
-func compileWrappedRelease(instance digest, key *groth377.VerifyingKey, options ...frontend.CompileOption) (*bw6cs.R1CS, error) {
+func wrappedReleaseShape(instance digest, key *groth377.VerifyingKey) (*wrappedReleaseCircuit, error) {
 	if len(key.G1.K) != 4 || len(key.CommitmentKeys) != 1 || len(key.PublicAndCommitmentCommitted) != 1 {
 		return nil, errors.New("the native wrapper requires two public scalars and one commitment")
 	}
@@ -149,7 +149,15 @@ func compileWrappedRelease(instance digest, key *groth377.VerifyingKey, options 
 		return nil, err
 	}
 	placeholder := segmentProof{Commitments: make([]pedersen.Commitment[sw_bls12377.G1Affine], 1)}
-	cs, err := compilePath(ecc.BW6_761, "praxis-native-wrapper-verifier", wrapperShape(instance, key, fixed, placeholder), options...)
+	return wrapperShape(instance, key, fixed, placeholder), nil
+}
+
+func compileWrappedRelease(instance digest, key *groth377.VerifyingKey, options ...frontend.CompileOption) (*bw6cs.R1CS, error) {
+	shape, err := wrappedReleaseShape(instance, key)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := compilePath(ecc.BW6_761, "praxis-native-wrapper-verifier", shape, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -164,8 +172,14 @@ func wrappedPraxisBase(cs *bw6cs.R1CS) (*bqs.WideLinkedSystem, error) {
 	return bqs.NewWideLinkedSystem(len(inputs), []bqs.WideLinkedBlock{{Source: cs, Inputs: inputs}})
 }
 
-func (w *praxisWrapper) publicStatement(instance digest) (*bqs.WideLinkedSystem, error) {
-	cs, err := compileWrappedRelease(instance, &w.key)
+func (w *praxisWrapper) publicStatement(instance digest, compact bool) (*bqs.WideLinkedSystem, error) {
+	var cs *bw6cs.R1CS
+	var err error
+	if compact {
+		cs, err = compileCompactWrappedRelease(instance, &w.key)
+	} else {
+		cs, err = compileWrappedRelease(instance, &w.key)
+	}
 	if err != nil {
 		return nil, err
 	}

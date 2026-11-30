@@ -47,7 +47,7 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement, err := prepared.publicStatement(cert.instance)
+	statement, err := prepared.publicStatement(cert.instance, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	bindingDigest := [32]byte(binding.Sum(nil))
 	checkWidePraxisCiphertext(t, statement, bindingDigest, 0)
 	t.Run("PolynomialPairings", func(t *testing.T) {
-		compact := checkPraxisFoldedWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), foldedPolynomialBoth)
+		compact := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof))
 		checkWidePraxisCiphertext(t, compact, bindingDigest, 8)
 	})
 }

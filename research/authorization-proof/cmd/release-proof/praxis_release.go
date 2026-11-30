@@ -20,7 +20,12 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-const maxPraxisPayoutBytes = 16_384
+const (
+	maxPraxisPayoutBytes      = 16_384
+	directPraxisRegistration  = 1
+	wrappedPraxisRegistration = 2
+	compactPraxisRegistration = 3
+)
 
 type publicProofRegistration struct {
 	Schema                   int    `json:"schema"`
@@ -48,8 +53,9 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 		return selected, err
 	}
 	record := &selected.record
-	if err := json.Unmarshal(raw, record); err != nil || record.Schema < 1 || record.Schema > 2 ||
-		(record.Schema == 2) != (record.PraxisWrapperSetupSHA256 != "") {
+	if err := json.Unmarshal(raw, record); err != nil || record.Schema < directPraxisRegistration ||
+		record.Schema > compactPraxisRegistration ||
+		(record.Schema >= wrappedPraxisRegistration) != (record.PraxisWrapperSetupSHA256 != "") {
 		return selected, errors.New("invalid release registration")
 	}
 	instance, err := registrationInstance(record.Contract, record.Target, record.SignedBytesSHA256)
@@ -79,7 +85,7 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	if !acceptsReleaseKey(&selected.key) {
 		return selected, errors.New("the registered key requires a different release verifier")
 	}
-	if record.Schema == 2 {
+	if record.Schema >= wrappedPraxisRegistration {
 		wrapper, err := loadPraxisWrapper(filepath.Join(directory, praxisWrapperDirectory),
 			record.PraxisWrapperSetupSHA256, record.VerifyingKeySHA256)
 		if err != nil {
@@ -103,7 +109,7 @@ func releasePraxisParameters() praxis.Parameters {
 
 func (r praxisRegistration) publicStatement() (*bqs.WideLinkedSystem, error) {
 	if r.wrapper != nil {
-		return r.wrapper.publicStatement(r.instance)
+		return r.wrapper.publicStatement(r.instance, r.record.Schema == compactPraxisRegistration)
 	}
 	link, err := assemblePublicRelease(r.key, r.instance)
 	if err != nil {
