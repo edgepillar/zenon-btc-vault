@@ -27,10 +27,10 @@ COMPLETE = re.compile(
 )
 
 
-def run_praxis(arguments, *, payload=None):
+def run_praxis(arguments, *, payload=None, timeout=None):
     env = dict(os.environ)
     env.pop("PRAXIS_PROGRESS_FD", None)
-    options = {"input": payload, "capture_output": True, "check": True, "env": env}
+    options = {"input": payload, "capture_output": True, "check": True, "env": env, "timeout": timeout}
     if os.name != "posix" or os.environ.get("PRAXIS_LIVE_PROGRESS") != "true":
         return subprocess.run(arguments, **options)
     try:
@@ -67,7 +67,7 @@ def sync_directory(path):
         os.close(descriptor)
 
 
-def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
+def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_timeout=None):
     require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
     require(not (work / SEAL).exists(), "A Praxis ciphertext seal already exists")
     registration = pinned_record(work, REGISTRATION, registration_sha)
@@ -78,13 +78,20 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     recovered = completion_path.exists()
     if not recovered:
         require(not ciphertext.exists(), "The existing ciphertext has no completion record")
-        run = run_praxis([
-            str(work / "release-proof"), "praxis-encrypt-pending", str(work), registration_sha, "-",
-            str(byte_budget), str(ciphertext), captured_proposal,
-        ], payload=raw)
-        markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
-        require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
-        reported = tuple(part.decode("ascii") for part in markers[0].groups())
+        try:
+            run = run_praxis([
+                str(work / "release-proof"), "praxis-encrypt-pending", str(work), registration_sha, "-",
+                str(byte_budget), str(ciphertext), captured_proposal,
+            ], payload=raw, timeout=encrypt_timeout)
+        except subprocess.TimeoutExpired as exc:
+            print(f"NATIVE_PRAXIS_ENCRYPT_TIMEOUT timeout_seconds={exc.timeout}", flush=True)
+            recovered = completion_path.exists()
+            if not recovered:
+                raise
+        else:
+            markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
+            require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
+            reported = tuple(part.decode("ascii") for part in markers[0].groups())
 
     require(stat.S_ISREG(completion_path.lstat().st_mode), "The Praxis completion record must be a regular file")
     completion = json.loads(read_member(work, COMPLETION, 4096))

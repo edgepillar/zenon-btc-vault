@@ -5,7 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import stat
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, TimeoutExpired
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -35,6 +35,11 @@ class PraxisPayoutTests(unittest.TestCase):
             self.assertEqual(stream.read(), b"progress\n")
         self.assertEqual(result.stdout, b"ciphertext marker\n")
         self.assertEqual(result.stderr, b"private diagnostic\n")
+
+    def test_run_praxis_enforces_the_native_timeout(self):
+        command = [praxis.sys.executable, "-B", "-c", "import time; time.sleep(5)"]
+        with self.assertRaises(TimeoutExpired):
+            praxis.run_praxis(command, timeout=0.2)
 
     def test_archived_praxis_release_binds_the_pre_settlement_seal(self):
         work = Path("/regtest-fixture")
@@ -200,10 +205,14 @@ class PraxisPayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(RegtestError, "did not report one complete ciphertext"):
                 praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024)
             self.assertEqual(run.call_args.kwargs["input"], raw)
+            run.side_effect = TimeoutExpired(["release-proof"], 16)
+            with patch("builtins.print") as log, self.assertRaises(TimeoutExpired):
+                praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024, encrypt_timeout=16)
+            log.assert_called_once_with("NATIVE_PRAXIS_ENCRYPT_TIMEOUT timeout_seconds=16", flush=True)
             paths.add(ciphertext)
             with self.assertRaisesRegex(RegtestError, "existing ciphertext has no completion record"):
                 praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024)
-            self.assertEqual(run.call_count, 1)
+            self.assertEqual(run.call_count, 2)
             write.assert_not_called()
 
     def test_recovers_ciphertext_only_for_the_original_pending_proposal(self):
@@ -217,34 +226,45 @@ class PraxisPayoutTests(unittest.TestCase):
             "payloadBytes": len(raw), "proposalSha256": proposal_sha,
             "ciphertextBytes": 1024, "ciphertextSha256": ciphertext_sha,
         }
-        with (
-            patch.object(Path, "exists", lambda path: path.name == praxis.COMPLETION),
-            patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG)),
-            patch.object(praxis, "pinned_record", return_value=registration),
-            patch.object(praxis, "read_member", side_effect=lambda *args: json.dumps(completion).encode("ascii")),
-            patch.object(praxis, "proposal_digest", return_value=proposal_sha) as proposal,
-            patch.object(praxis.subprocess, "run") as run,
-            patch.object(praxis, "verify_layout") as layout,
-            patch.object(praxis, "verify_ciphertext") as verify,
-            patch.object(praxis, "sync_directory") as sync,
-            patch.object(praxis, "write_private") as write,
-            patch("builtins.print"),
-        ):
-            praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
-            layout.assert_called_once_with(work, completion)
-            verify.assert_called_once_with(ciphertext, completion, durable=True)
-            self.assertEqual(write.call_args.args[0], work / praxis.SEAL)
-            self.assertEqual(json.loads(write.call_args.args[1]), {**completion, "schema": praxis.SCHEMA})
-            self.assertEqual(write.call_args.kwargs, {"durable": True})
-            self.assertEqual([call.args for call in sync.call_args_list], [(ciphertext.parent,), (work,)])
-            write.reset_mock()
-            sync.reset_mock(side_effect=True)
-            sync.side_effect = OSError("ciphertext directory sync failed")
-            with self.assertRaisesRegex(OSError, "directory sync failed"):
-                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
-            write.assert_not_called()
-            proposal.return_value = "b8" * 32
-            with self.assertRaisesRegex(RegtestError, "differs from the pending proposal"):
-                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
-            write.assert_not_called()
-            run.assert_not_called()
+        for times_out in (False, True):
+            completion_path = work / praxis.COMPLETION
+            paths = set() if times_out else {completion_path}
+
+            def finish_then_time_out(arguments, *, timeout, **_):
+                self.assertEqual(timeout, 16)
+                paths.add(completion_path)
+                raise TimeoutExpired(arguments, timeout)
+
+            with (
+                self.subTest(times_out=times_out),
+                patch.object(Path, "exists", lambda path: path in paths),
+                patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG)),
+                patch.object(praxis, "pinned_record", return_value=registration),
+                patch.object(praxis, "read_member", return_value=json.dumps(completion).encode("ascii")),
+                patch.object(praxis, "proposal_digest", return_value=proposal_sha) as proposal,
+                patch.object(praxis.subprocess, "run", side_effect=finish_then_time_out) as run,
+                patch.object(praxis, "verify_layout") as layout,
+                patch.object(praxis, "verify_ciphertext") as verify,
+                patch.object(praxis, "sync_directory") as sync,
+                patch.object(praxis, "write_private") as write,
+                patch("builtins.print") as log,
+            ):
+                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024, encrypt_timeout=16)
+                layout.assert_called_once_with(work, completion)
+                verify.assert_called_once_with(ciphertext, completion, durable=True)
+                self.assertEqual(write.call_args.args[0], work / praxis.SEAL)
+                self.assertEqual(json.loads(write.call_args.args[1]), {**completion, "schema": praxis.SCHEMA})
+                self.assertEqual(write.call_args.kwargs, {"durable": True})
+                self.assertEqual([call.args for call in sync.call_args_list], [(ciphertext.parent,), (work,)])
+                if times_out:
+                    log.assert_any_call("NATIVE_PRAXIS_ENCRYPT_TIMEOUT timeout_seconds=16", flush=True)
+                write.reset_mock()
+                sync.side_effect = OSError("ciphertext directory sync failed")
+                with self.assertRaisesRegex(OSError, "directory sync failed"):
+                    praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+                write.assert_not_called()
+                proposal.return_value = "b8" * 32
+                with self.assertRaisesRegex(RegtestError, "differs from the pending proposal"):
+                    praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+                write.assert_not_called()
+                self.assertEqual(run.call_count, int(times_out))

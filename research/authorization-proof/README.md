@@ -706,6 +706,12 @@ registration and payout, verifies the layout and hashes every ciphertext
 byte. It syncs the verified file and its directory before writing the seal.
 Preserve any output left without a valid completion record for inspection.
 
+The workflow gives the native encryptor 16 hours within the 17-hour
+sealing command. A native timeout stops the encryptor and waits for it to
+exit. If it recorded completion, the same sealing command verifies and
+syncs the existing ciphertext before producing the seal. The workflow
+logs the timeout and continues only after the seal is ready.
+
 After the native checkpoint replay, pass both pins to `prepare`. Use
 the existing `prove-registered` command to write
 `accepted-release-proof.json` for that intent. The workflow retains the
