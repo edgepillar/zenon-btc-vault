@@ -615,6 +615,18 @@ release relation.
 [Praxis v1, Theorem 5.9](https://arxiv.org/pdf/2611.28552v1#page=34) ·
 [Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
 
+Run `46349824399` attempt 1 at `a18fb80e8305adbc50b591878078b51d3475b18e`
+estimated two unstructured SIS reference problems with 4,928 scalar rows
+and a norm bound of `2^269`. The degree-64 module instance expands to
+5,990,464 scalar columns. The MATZOV cost model with the geometric series
+assumption estimated `log2(rop)` at 83.608 with a 12,288-column cap and
+83.459 with a 16,384-column cap. Both selected a reduction block size of
+169. The candidate remains below the 100-bit research target in these
+reference estimates. The structured Module-SIS instance requires its own
+hardness assessment.
+[Linux SIS reference job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46349824399/job/141620545155) ·
+[Pinned estimator model](https://github.com/malb/lattice-estimator/blob/67e4e7d7f658b572128c22698a0fb6226e1e8358/docs/algorithms/sis-lattice.rst)
+
 The 377-bit subgroup order of BW6-761 clears this necessary inequality
 at `N = 13,091,689`. The Table 4 form count of 4,608 does not divide
 the new `q - 1`, as required in Section 5.1. With `d_R = 64` and `k = 77`,

@@ -1,16 +1,24 @@
 """Reproduce the numerical Praxis v1 checks for the compact BW6-761 profile."""
 
+from argparse import ArgumentParser
 from fractions import Fraction
 from json import dumps
 from math import comb, isqrt, log2
 
 
-def check_compact_profile():
+MATRIX_GRIDS = {
+    77: (104, 24),
+    103: (128, 26),
+    127: (128, 32),
+}
+
+
+def check_compact_profile(matrix_rows=77):
     # The dimensions come from the registered compact verifier and quotient runs.
     q = int("1ae3a4617c510eac63b05c06ca1493b1a22d9f300f5138f1ef3622fba094800170b5d44300000008508c00000000001", 16)
     witness_bits, row_points, coset = 5_990_415, 4_194_304, 128
-    ring_degree, matrix_rows = 64, 77
-    left_legs, right_legs = 104, 24
+    ring_degree = 64
+    left_legs, right_legs = MATRIX_GRIDS[matrix_rows]
     quotient_chunks, remainder_chunks = 11, 8
     search_range = 1_736_375_024_658_487
     forms = (matrix_rows + 1) * ring_degree
@@ -25,6 +33,7 @@ def check_compact_profile():
                  + 2 * (3 * right_legs + (3 * forms // 2) * (quotient_chunks + remainder_chunks)
                         + 3 * (forms - 1) + 5 * (2 * forms - 1)))
     labels = g1_labels + g2_labels + 2
+    ciphertext_bytes = 696 + 35 + 16 + 96 * (g1_labels + g2_labels - 2)
     label_bits = q.bit_length()
     query_bound = 2**100
     free_labels = 2**label_bits - labels - 6 * query_bound - 1
@@ -60,11 +69,10 @@ def check_compact_profile():
     early = generic_bound(2)
     slack = 1 - (generic_bound(2 * query_bound) - early)
     checks = {
-        "measured_layout": 696 + 35 + 16 + 96 * (g1_labels + g2_labels - 2) == 285_993_340_779,
         "section_5_1_dimensions": (q % (2 * ring_degree) == 1 and q % 4 == 1 and (q - 1) % forms == 0
                                    and (q - 1) % coset == 0 and row_points % (coset * remainder_chunks) == 0
                                    and 2 * left_legs * right_legs == forms and 2 * (witness_bits + 1) * (g + 1) + 1 < q
-                                   and all(pow(5, (q - 1) // p, q) != 1 for p in (2, 3, 13))),
+                                   and all(pow(5, (q - 1) // p, q) != 1 for p in (2, 3, 13) if forms % p == 0)),
         "P1": forms <= points <= quotient_chunks * quotient_width <= points + forms,
         "P2": 3 * (labels + 6 * query_bound + 1) <= q,
         "I1": b >= 7 and 2**b <= g < 2**254,
@@ -84,11 +92,16 @@ def check_compact_profile():
         "P4": 24 * beta**4 < q**3,
         "P5": early <= 1 / Fraction(query_bound) and slack >= 1 / Fraction(query_bound),
     }
+    if matrix_rows == 77:
+        checks["measured_layout"] = ciphertext_bytes == 285_993_340_779
     return {
         "witness_bits": witness_bits,
         "evaluation_points": points,
         "generic_model_labels": labels,
         "generic_model_label_bits": label_bits,
+        "forms": forms,
+        "grid_legs": [left_legs, right_legs],
+        "projected_ciphertext_bytes_for_35_byte_payload": ciphertext_bytes,
         "msis_input": {"modulus": q, "ring_degree": ring_degree, "rows": matrix_rows,
                        "columns": (witness_bits + ring_degree - 1) // ring_degree, "norm_bound": beta},
         "log2_e_at_two": log2(early.numerator) - log2(early.denominator),
@@ -98,6 +111,8 @@ def check_compact_profile():
 
 
 if __name__ == "__main__":
-    report = check_compact_profile()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--matrix-rows", type=int, choices=MATRIX_GRIDS, default=77)
+    report = check_compact_profile(parser.parse_args().matrix_rows)
     print(dumps(report, indent=2))
     raise SystemExit(0 if all(report["numeric_checks"].values()) else 1)

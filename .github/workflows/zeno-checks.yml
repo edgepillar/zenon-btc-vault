@@ -572,11 +572,14 @@ jobs:
             https://github.com/malb/lattice-estimator.git "$estimator"
           git -C "$work/estimator" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
-          python3 -B research/authorization-proof/praxis_parameter_check.py > "$work/params.json"
+          for rows in 77 103 127; do
+            python3 -B research/authorization-proof/praxis_parameter_check.py --matrix-rows "$rows" \
+              > "$work/params-$rows.json"
+            chmod a+r "$work/params-$rows.json"
+          done
           # The image's unprivileged sage user reads only these public inputs.
           chmod a+x "$work"
           chmod a+rx "$work/estimator"
-          chmod a+r "$work/params.json"
           chmod -R a+rX "$work/estimator/estimator"
           timeout --kill-after=10s 6m docker pull --platform linux/amd64 "$image"
           printf 'PRAXIS_SIS_INPUT source=%s estimator=%s sage=%s\n' "$GITHUB_SHA" "$estimator" "$image"
@@ -593,19 +596,23 @@ jobs:
           sys.path.insert(0, '/work/estimator')
           from estimator import RC, SIS, Simulator
 
-          with open('/work/params.json', encoding='ascii') as source:
-              parameters = load(source)['msis_input']
-          rows = ZZ(parameters['rows'] * parameters['ring_degree'])
-          available = parameters['columns'] * parameters['ring_degree']
-          for columns in (12_288, 16_384):
-              assert columns <= available
-              problem = SIS.Parameters(n=rows, q=ZZ(parameters['modulus']), m=ZZ(columns),
-                                       length_bound=ZZ(parameters['norm_bound']), norm=oo)
-              result = SIS.lattice(problem, red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
-              assert result['rop'] not in (0, oo), 'No finite SIS estimate was produced'
-              print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} available_columns={available} "
-                    f"sample_columns={columns} reduced_dimension={result['d']} block_size={result['beta']} "
-                    f"log2_rop={float(log(result['rop'], 2)):.3f}", flush=True)
+          for matrix_rows, caps in ((77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))):
+              with open(f'/work/params-{matrix_rows}.json', encoding='ascii') as source:
+                  report = load(source)
+              parameters = report['msis_input']
+              rows = ZZ(parameters['rows'] * parameters['ring_degree'])
+              available = parameters['columns'] * parameters['ring_degree']
+              print(f"PRAXIS_SIS_PROFILE matrix_rows={matrix_rows} forms={report['forms']} "
+                    f"ciphertext_bytes={report['projected_ciphertext_bytes_for_35_byte_payload']}", flush=True)
+              for columns in caps:
+                  assert columns <= available
+                  problem = SIS.Parameters(n=rows, q=ZZ(parameters['modulus']), m=ZZ(columns),
+                                           length_bound=ZZ(parameters['norm_bound']), norm=oo)
+                  result = SIS.lattice(problem, red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
+                  assert result['rop'] not in (0, oo), 'No finite SIS estimate was produced'
+                  print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} available_columns={available} "
+                        f"sample_columns={columns} reduced_dimension={result['d']} block_size={result['beta']} "
+                        f"log2_rop={float(log(result['rop'], 2)):.3f}", flush=True)
           PY
 
   registered-praxis-prefix:
