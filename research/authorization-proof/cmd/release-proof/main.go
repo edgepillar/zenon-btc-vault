@@ -32,6 +32,8 @@ func run(args []string) error {
 	case len(args) == 4 && args[0] == "praxis-plan":
 		return planReleasePraxis(args[1], args[2], args[3])
 	case len(args) == 6 && args[0] == "praxis-encrypt", len(args) == 7 && args[0] == "praxis-encrypt-pending":
+		progress, closeProgress := openPraxisProgress()
+		defer closeProgress()
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		proposalSHA := ""
@@ -41,11 +43,13 @@ func run(args []string) error {
 			}
 			proposalSHA = args[6]
 		}
-		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], proposalSHA)
+		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], proposalSHA, progress)
 	case len(args) == 11 && args[0] == "praxis-decrypt":
+		progress, closeProgress := openPraxisProgress()
+		defer closeProgress()
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return decryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10])
+		return decryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], args[10], progress)
 	case len(args) == 7 && args[0] == "prove-registered":
 		return writeRegisteredProof(args[1], args[2], args[3], args[4], args[5], args[6])
 	case len(args) == 5 && args[0] == "prove-accepted":

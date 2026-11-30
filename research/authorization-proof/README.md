@@ -664,6 +664,8 @@ and 24 GiB for the devnet workspace before setup. The devnet workspace
 still requires 21 GiB free at sealing. The isolated runner retains the
 ciphertext, proving keys and opened transaction. The upload lists contain
 the public registration, seal, verifier material and release evidence.
+The job logs bounded progress counters for ciphertext writes and reads.
+The seal and payout receipts record completion and authentication.
 
 The default opening budget uses 268,435,456 baby steps and 34,359,738,368
 total giant-step intervals. The baby-step table has about 2.67 GiB of

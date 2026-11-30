@@ -16,6 +16,27 @@ from vault_evidence import native_release, praxis_payout as praxis
 
 
 class PraxisPayoutTests(unittest.TestCase):
+    @unittest.skipUnless(praxis.os.name == "posix", "Progress descriptors require POSIX")
+    def test_live_progress_uses_a_separate_descriptor_from_protocol_output(self):
+        command = (
+            "import os, sys\n"
+            "assert sys.stdin.buffer.read() == b'payout'\n"
+            "os.write(int(os.environ['PRAXIS_PROGRESS_FD']), b'progress\\n')\n"
+            "print('ciphertext marker')\n"
+            "print('private diagnostic', file=sys.stderr)\n"
+        )
+        read_fd, write_fd = praxis.os.pipe()
+        with praxis.os.fdopen(read_fd, "rb") as stream:
+            with (
+                praxis.os.fdopen(write_fd, "wb") as output,
+                patch.object(praxis.sys, "stdout", output),
+                patch.dict(praxis.os.environ, {"PRAXIS_LIVE_PROGRESS": "true", "PRAXIS_PROGRESS_FD": "90"}),
+            ):
+                result = praxis.run_praxis([praxis.sys.executable, "-B", "-c", command], payload=b"payout")
+            self.assertEqual(stream.read(), b"progress\n")
+        self.assertEqual(result.stdout, b"ciphertext marker\n")
+        self.assertEqual(result.stderr, b"private diagnostic\n")
+
     def test_archived_praxis_release_binds_the_pre_settlement_seal(self):
         work = Path("/regtest-fixture")
         archive = work / native_release.REGISTERED_SOURCE

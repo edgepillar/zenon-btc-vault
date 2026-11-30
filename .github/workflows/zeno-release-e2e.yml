@@ -281,6 +281,7 @@ jobs:
         shell: bash
         env:
           GOMEMLIMIT: 10GiB
+          PRAXIS_LIVE_PROGRESS: 'true'
         run: |
           umask 077
           work="$VALIDITY_WORK"
@@ -457,6 +458,7 @@ jobs:
         shell: bash
         env:
           GOMEMLIMIT: 10GiB
+          PRAXIS_LIVE_PROGRESS: ${{ inputs.mode == 'praxis-proof-gated' }}
         run: |
           umask 077
           work="$VALIDITY_WORK"

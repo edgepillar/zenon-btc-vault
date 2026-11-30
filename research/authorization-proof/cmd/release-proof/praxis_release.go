@@ -211,7 +211,7 @@ func writePraxisCompletion(directory string, completion praxisCiphertextCompleti
 	return errors.Join(err, file.Close())
 }
 
-func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBytes, output, proposalSHA string) error {
+func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBytes, output, proposalSHA string, progress io.Writer) error {
 	budget, err := strconv.ParseInt(maxBytes, 10, 64)
 	if err != nil || budget <= 0 {
 		return errors.New("invalid Praxis ciphertext byte budget")
@@ -255,7 +255,8 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 		return errors.New("could not create the Praxis ciphertext exclusively")
 	}
 	hash := sha256.New()
-	written, err := praxis.Encrypt(ctx, parameters, statement, [32]byte(selected.binding), payload, io.MultiWriter(file, hash), budget)
+	written, err := praxis.Encrypt(ctx, parameters, statement, [32]byte(selected.binding), payload,
+		io.MultiWriter(file, hash, newPraxisProgress(progress, "write", size)), budget)
 	if err == nil && written == size {
 		err = file.Sync()
 	}
@@ -306,7 +307,7 @@ func packPraxisRelease(cert *releaseCertificate) (*bqs.WideLinkedSystem, []byte,
 }
 
 func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofSHA, ciphertextPath, ciphertextSHA,
-	length, babySteps, giantSteps, output string) error {
+	length, babySteps, giantSteps, output string, progress io.Writer) error {
 	payloadBytes, err := praxisPayoutLength(length)
 	if err != nil {
 		return err
@@ -378,8 +379,9 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 		fmt.Printf("PRAXIS_WRAPPER_PROOF_VERIFIED instance=%x wrapper_setup_sha256=%s proof_b_sha256=%s\n",
 			selected.instance, selected.record.PraxisWrapperSetupSHA256, proofSHA)
 	}
+	stream := io.TeeReader(src, newPraxisProgress(progress, "read", size))
 	payload, err := praxis.DecryptPinned(ctx, parameters, statement, [32]byte(selected.binding), packed,
-		payloadBytes, src, size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant}, expectedCiphertextSHA)
+		payloadBytes, stream, size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant}, expectedCiphertextSHA)
 	if err != nil {
 		return err
 	}

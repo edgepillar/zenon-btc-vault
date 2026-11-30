@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 
 from regtest import require
 
@@ -24,6 +25,23 @@ COMPLETE = re.compile(
     rb"signed_bytes_sha256=([0-9a-f]{64}) payload_bytes=([0-9]{1,5}) "
     rb"ciphertext_bytes=([0-9]{1,19}) ciphertext_sha256=([0-9a-f]{64})"
 )
+
+
+def run_praxis(arguments, *, payload=None):
+    env = dict(os.environ)
+    env.pop("PRAXIS_PROGRESS_FD", None)
+    options = {"input": payload, "capture_output": True, "check": True, "env": env}
+    if os.name != "posix" or os.environ.get("PRAXIS_LIVE_PROGRESS") != "true":
+        return subprocess.run(arguments, **options)
+    try:
+        progress = os.dup(sys.stdout.fileno())
+    except (AttributeError, OSError, ValueError):
+        return subprocess.run(arguments, **options)
+    try:
+        env["PRAXIS_PROGRESS_FD"] = str(progress)
+        return subprocess.run(arguments, pass_fds=(progress,), **options)
+    finally:
+        os.close(progress)
 
 
 def pinned_record(work, name, expected_sha):
@@ -52,10 +70,10 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     recovered = completion_path.exists()
     if not recovered:
         require(not ciphertext.exists(), "The existing ciphertext has no completion record")
-        run = subprocess.run([
+        run = run_praxis([
             str(work / "release-proof"), "praxis-encrypt-pending", str(work), registration_sha, "-",
             str(byte_budget), str(ciphertext), captured_proposal,
-        ], input=raw, capture_output=True, check=True)
+        ], payload=raw)
         markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
         require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
         reported = tuple(part.decode("ascii") for part in markers[0].groups())
@@ -143,11 +161,11 @@ def verify_ciphertext(ciphertext, seal):
 
 def open_payout(work, bundle, bundle_sha, seal, ciphertext, output, baby_steps, giant_steps):
     require(ciphertext.stat().st_size == seal["ciphertextBytes"], "The sealed ciphertext size differs")
-    run = subprocess.run([
+    run = run_praxis([
         str(work / "release-proof"), "praxis-decrypt", str(work), seal["registrationSha256"],
         str(bundle), bundle_sha, str(ciphertext), seal["ciphertextSha256"], str(seal["payloadBytes"]),
         str(baby_steps), str(giant_steps), str(output),
-    ], capture_output=True, check=True)
+    ])
     expected = (f"PRAXIS_PAYOUT_OPENED instance={seal['instance']} registration_sha256={seal['registrationSha256']} "
                 f"ciphertext_sha256={seal['ciphertextSha256']} signed_bytes_sha256={seal['signedBytesSha256']}")
     require(run.stdout.splitlines().count(expected.encode("ascii")) == 1, "The decryptor did not report the selected payout")
