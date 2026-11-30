@@ -85,6 +85,41 @@ func TestSignedSearchParallelRounds(t *testing.T) {
 	}
 }
 
+func TestSignedSearchWindowBoundaries(t *testing.T) {
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inverse bw6.GT
+	inverse.Inverse(&base)
+	if inverse.Equal(&base) || searchFingerprint(&inverse) != searchFingerprint(&base) {
+		t.Fatal("the lookup must associate both signs with the same fingerprint")
+	}
+	for _, fixture := range []struct{ baby, giant, bound, first, last int }{
+		{baby: 4, giant: 5, bound: 21, first: -16, last: 19},
+		{baby: 4, giant: 1, bound: 21, first: 0, last: 3},
+		{baby: 4, giant: 5, bound: 3, first: -3, last: 3},
+		{baby: 1, giant: 4, bound: 5, first: -3, last: 3},
+	} {
+		budget := SearchBudget{BabySteps: fixture.baby, GiantSteps: fixture.giant}
+		bound := big.NewInt(int64(fixture.bound))
+		for offset := fixture.first - 1; offset <= fixture.last+1; offset++ {
+			want := big.NewInt(int64(offset))
+			var target bw6.GT
+			target.Exp(base, want)
+			found, err := searchSigned(t.Context(), base, target, bound, budget)
+			if offset < fixture.first || offset > fixture.last {
+				if found != nil || !errors.Is(err, ErrSearchBudget) {
+					t.Fatalf("offset %d outside [%d, %d] was not refused: %v, %v", offset, fixture.first, fixture.last, found, err)
+				}
+			} else if err != nil || found == nil || found.Cmp(want) != 0 {
+				t.Fatalf("offset %d inside [%d, %d] was not recovered: %v, %v", offset, fixture.first, fixture.last, found, err)
+			}
+		}
+	}
+}
+
 func TestSignedSearchProductionTable(t *testing.T) {
 	if os.Getenv("PRAXIS_MEASURE_FULL_TABLE") != "true" {
 		t.Skip("The hosted opening-cost job provisions the full baby-step table")
@@ -99,7 +134,7 @@ func TestSignedSearchProductionTable(t *testing.T) {
 	t.Logf("PRAXIS_FULL_TABLE_START baby_steps=%d slots=%d table_bytes=%d workers=%d",
 		babySteps, slots, 12*int64(slots), runtime.GOMAXPROCS(0))
 	started := time.Now()
-	table, interval, err := buildBabyStepTable[uint32](t.Context(), base, babySteps, slots)
+	table, err := buildBabyStepTable[uint32](t.Context(), base, babySteps, slots)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +145,7 @@ func TestSignedSearchProductionTable(t *testing.T) {
 		var target bw6.GT
 		target.Exp(base, want)
 		started = time.Now()
-		found, err := scanGiantSteps(t.Context(), table, base, target, interval, bound, rounds, babySteps)
+		found, err := scanGiantSteps(t.Context(), table, base, target, bound, rounds, babySteps)
 		if err != nil || found == nil || found.Cmp(want) != 0 {
 			t.Fatalf("the full table did not recover the expected offset %d: %v, %v", offset, found, err)
 		}

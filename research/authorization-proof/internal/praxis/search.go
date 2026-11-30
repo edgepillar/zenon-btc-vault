@@ -12,10 +12,11 @@ import (
 	"sync"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fp"
 )
 
-// SearchBudget bounds the table size and the number of outward rounds in
-// the signed search. Each round after the first visits both signs.
+// SearchBudget bounds the baby table and the signed exponent interval.
+// For a table of b steps and g intervals, it covers [-b(g-1), bg-1].
 type SearchBudget struct {
 	BabySteps, GiantSteps int
 }
@@ -58,7 +59,13 @@ func (t babyStepTable[I]) match(fingerprint uint64, verify func(int) bool) {
 }
 
 func searchFingerprint(point *bw6.GT) uint64 {
-	encoded := point.Bytes()
+	// On GT, inversion is conjugation, which fixes the B0 coefficients.
+	// This indexes both signs. A match still requires exact exponentiation.
+	var encoded [3 * fp.Bytes]byte
+	a0, a1, a2 := point.B0.A0.Bytes(), point.B0.A1.Bytes(), point.B0.A2.Bytes()
+	copy(encoded[:fp.Bytes], a0[:])
+	copy(encoded[fp.Bytes:2*fp.Bytes], a1[:])
+	copy(encoded[2*fp.Bytes:], a2[:])
 	digest := sha256.Sum256(encoded[:])
 	return binary.BigEndian.Uint64(digest[:8])
 }
@@ -89,6 +96,9 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if base.IsZero() || target.IsZero() || !base.IsInSubGroup() || !target.IsInSubGroup() {
+		return nil, errors.New("Praxis signed search requires elements in the target subgroup")
+	}
 	count := limits.BabySteps
 	if bound.IsInt64() && bound.Int64() < int64(count) {
 		count = int(bound.Int64()) + 1
@@ -107,32 +117,60 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 
 func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, bound *big.Int,
 	giantSteps, count, slots int) (*big.Int, error) {
-	table, interval, err := buildBabyStepTable[I](ctx, base, count, slots)
+	table, err := buildBabyStepTable[I](ctx, base, count, slots)
 	if err != nil {
 		return nil, err
 	}
-	return scanGiantSteps(ctx, table, base, target, interval, bound, giantSteps, count)
+	return scanGiantSteps(ctx, table, base, target, bound, giantSteps, count)
 }
 
-func buildBabyStepTable[I babyStepIndex](ctx context.Context, base bw6.GT, count, slots int) (babyStepTable[I], bw6.GT, error) {
+func buildBabyStepTable[I babyStepIndex](ctx context.Context, base bw6.GT, count, slots int) (babyStepTable[I], error) {
 	table := babyStepTable[I]{make([]uint64, slots), make([]I, slots)}
 	var value bw6.GT
 	value.SetOne()
 	for i := range count {
 		if i%4096 == 0 {
 			if err := ctx.Err(); err != nil {
-				return babyStepTable[I]{}, bw6.GT{}, err
+				return babyStepTable[I]{}, err
 			}
 		}
 		table.insert(searchFingerprint(&value), i)
 		value.Mul(&value, &base)
 	}
-	return table, value, nil
+	return table, nil
 }
 
-func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target, interval bw6.GT,
+type giantSearch struct {
+	base, target, factor bw6.GT
+	width, lower, upper  big.Int
+	rounds               int
+}
+
+func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target bw6.GT,
 	bound *big.Int, giantSteps, count int) (*big.Int, error) {
-	workers := min(runtime.GOMAXPROCS(0), max(1, giantSteps/4096))
+	search := giantSearch{base: base, target: target}
+	size := big.NewInt(int64(count))
+	var limit big.Int
+	limit.SetInt64(int64(giantSteps)).Mul(&limit, size)
+	search.lower.Sub(&limit, size)
+	if search.lower.Cmp(bound) > 0 {
+		search.lower.Set(bound)
+	}
+	search.lower.Neg(&search.lower)
+	search.upper.Sub(&limit, big.NewInt(1))
+	if search.upper.Cmp(bound) > 0 {
+		search.upper.Set(bound)
+	}
+
+	// Each anchor covers b-1 steps in either direction, so successive
+	// anchors can be separated by 2b-1 with the same table and bounds.
+	width := int64(count)*2 - 1
+	search.width.SetInt64(width)
+	search.factor.Exp(base, &search.width)
+	var rounds big.Int
+	rounds.SetInt64(int64(count)-1).Add(&rounds, &search.upper).Quo(&rounds, &search.width)
+	search.rounds = int(rounds.Int64()) + 1
+	workers := min(runtime.GOMAXPROCS(0), max(1, search.rounds/4096))
 	searchContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var found *big.Int
@@ -140,7 +178,7 @@ func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I]
 	var done sync.WaitGroup
 	for start := range workers {
 		done.Go(func() {
-			candidate := searchGiantRounds(searchContext, table, base, target, interval, bound, giantSteps, count, start, workers)
+			candidate := searchGiantRounds(searchContext, table, &search, start, workers)
 			if candidate != nil {
 				finish.Do(func() {
 					found = candidate
@@ -161,58 +199,53 @@ func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I]
 
 // Each worker owns every interval at its starting index modulo workers.
 // It advances both signs and reads the shared, immutable baby-step table.
-func searchGiantRounds[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target, interval bw6.GT,
-	bound *big.Int, giantSteps, count, start, workers int,
-) *big.Int {
-	width := big.NewInt(int64(count))
+func searchGiantRounds[I babyStepIndex](ctx context.Context, table babyStepTable[I], search *giantSearch, start, workers int) *big.Int {
 	stride := big.NewInt(int64(workers))
 	var forward, backward bw6.GT
-	forward.Exp(interval, stride)
-	backward.Inverse(&forward)
-	upper, lower := target, target
-	var offset, negative, lastNegative big.Int
+	forward.Exp(search.factor, stride)
+	backward.Conjugate(&forward)
+	upper, lower := search.target, search.target
+	var offset, negative big.Int
 	if start > 0 {
 		var initial bw6.GT
 		offset.SetInt64(int64(start))
-		initial.Exp(interval, &offset)
+		initial.Exp(search.factor, &offset)
 		lower.Mul(&lower, &initial)
-		upper.Mul(&upper, initial.Inverse(&initial))
-		offset.Mul(&offset, width)
+		upper.Mul(&upper, initial.Conjugate(&initial))
+		offset.Mul(&offset, &search.width)
 	}
-	stride.Mul(stride, width)
-	find := func(point *bw6.GT, start *big.Int) *big.Int {
+	stride.Mul(stride, &search.width)
+	verify := func(candidate *big.Int) bool {
+		if candidate.Cmp(&search.lower) < 0 || candidate.Cmp(&search.upper) > 0 {
+			return false
+		}
+		var check bw6.GT
+		return check.Exp(search.base, candidate).Equal(&search.target)
+	}
+	find := func(point *bw6.GT, anchor *big.Int) *big.Int {
 		var found *big.Int
 		table.match(searchFingerprint(point), func(i int) bool {
-			candidate := new(big.Int).Add(start, big.NewInt(int64(i)))
-			var magnitude big.Int
-			if magnitude.Abs(candidate).Cmp(bound) > 0 {
-				return false
+			step := big.NewInt(int64(i))
+			candidate := new(big.Int).Add(anchor, step)
+			if verify(candidate) || (i > 0 && verify(candidate.Sub(anchor, step))) {
+				found = candidate
+				return true
 			}
-			var check bw6.GT
-			if !check.Exp(base, candidate).Equal(&target) {
-				return false
-			}
-			found = candidate
-			return true
+			return false
 		})
 		return found
 	}
-	for round := uint64(start); round < uint64(giantSteps); round += uint64(workers) {
+	for round := uint64(start); round < uint64(search.rounds); round += uint64(workers) {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if offset.Cmp(bound) <= 0 {
-			if found := find(&upper, &offset); found != nil {
-				return found
-			}
+		if found := find(&upper, &offset); found != nil {
+			return found
 		}
 		if round > 0 {
 			if found := find(&lower, negative.Neg(&offset)); found != nil {
 				return found
 			}
-		}
-		if lastNegative.Sub(&offset, width).Cmp(bound) >= 0 {
-			break
 		}
 		upper.Mul(&upper, &backward)
 		lower.Mul(&lower, &forward)
