@@ -683,6 +683,7 @@ jobs:
             "$REGISTRATION_SCHEMA" "$pin" "$setup_sha"
           printf 'WRAPPED_PRAXIS_REGISTRATION=%s\nWRAPPED_REGISTRATION_SHA=%s\n' "$wrapped" "$pin" >> "$GITHUB_ENV"
       - name: Encode a bounded Praxis prefix from the registered instance and key
+        if: inputs.sprint_b != 'release-praxis-registered-compact-wrapper'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 15
@@ -694,6 +695,51 @@ jobs:
           format='REGISTERED_PRAXIS_PREFIX_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s 14m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 13m -v -run '^TestRegisteredPraxisCiphertext$' ./cmd/release-proof
+      - name: Compare compact Praxis encoders on the same registered statement
+        if: inputs.sprint_b == 'release-praxis-registered-compact-wrapper'
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 15
+        run: |
+          umask 077
+          work="$RELEASE_PRAXIS_REGISTRATION"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache"
+          export RELEASE_PRAXIS_REGISTRATION="$WRAPPED_PRAXIS_REGISTRATION"
+          export REGISTRATION_RECORD_SHA="$WRAPPED_REGISTRATION_SHA"
+          baseline=5f3d57bcda0341149ad540da5cf783c6b3c564a9
+          if ! git cat-file -e "$baseline^{commit}"; then
+            timeout --kill-after=5s 45s git fetch --no-tags --depth=1 origin "$baseline"
+          fi
+          source="$PWD/internal/praxis"
+          variants="$work/encoder-comparison"
+          mkdir -m 700 "$variants" "$variants/byte8" "$variants/signed12" "$variants/signed14"
+          for member in fixed_base.go encrypt.go; do
+            git show "$baseline:research/authorization-proof/internal/praxis/$member" > "$variants/byte8/$member"
+          done
+          jq -n --arg source "$source" --arg dir "$variants/byte8" \
+            '{Replace:{($source + "/fixed_base.go"):($dir + "/fixed_base.go"),($source + "/encrypt.go"):($dir + "/encrypt.go")}}' \
+            > "$variants/byte8/overlay.json"
+          for width in 12 14; do
+            dir="$variants/signed$width"
+            sed -E "s/^const fixedBaseWindowBits = [0-9]+$/const fixedBaseWindowBits = $width/" \
+              "$source/fixed_base.go" > "$dir/fixed_base.go"
+            grep -Fxq "const fixedBaseWindowBits = $width" "$dir/fixed_base.go"
+            jq -n --arg source "$source" --arg dir "$dir" \
+              '{Replace:{($source + "/fixed_base.go"):($dir + "/fixed_base.go")}}' > "$dir/overlay.json"
+          done
+          printf 'PRAXIS_ENCODER_SOURCE baseline=%s candidate=%s\n' "$baseline" "$GITHUB_SHA"
+          for profile in byte8 signed12 signed14; do
+            timeout --kill-after=5s 3m go test -mod=readonly -overlay "$variants/$profile/overlay.json" -c \
+              -o "$variants/$profile.test" ./cmd/release-proof
+          done
+          trial=0
+          for profile in byte8 signed12 signed14 signed14 signed12 byte8; do
+            trial=$((trial + 1))
+            printf 'PRAXIS_ENCODER_ATTEMPT trial=%d profile=%s\n' "$trial" "$profile"
+            format="PRAXIS_ENCODER_PROCESS trial=$trial profile=$profile elapsed_seconds=%e peak_rss_kib=%M exit=%x"
+            timeout --kill-after=5s 2m /usr/bin/time -f "$format" "$variants/$profile.test" \
+              -test.timeout=110s -test.v -test.run '^TestRegisteredPraxisCiphertext$' -praxis-registered-sample-batches=64
+          done
 
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')

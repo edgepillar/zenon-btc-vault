@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"flag"
 	"os"
 	"runtime"
 	"testing"
@@ -13,10 +14,17 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
+const maxPraxisSampleBatches = 64
+
+var registeredPraxisSampleBatches = flag.Int("praxis-registered-sample-batches", 8, "coordinate batches measured after the retained prefix")
+
 func TestRegisteredPraxisCiphertext(t *testing.T) {
 	directory := os.Getenv("RELEASE_PRAXIS_REGISTRATION")
 	if directory == "" {
 		t.Skip("The hosted job supplies the pinned registration archive")
+	}
+	if *registeredPraxisSampleBatches < 1 || *registeredPraxisSampleBatches > maxPraxisSampleBatches {
+		t.Fatal("the registered Praxis sample batch count exceeds its limits")
 	}
 	selection, err := loadPraxisRegistration(directory, os.Getenv("REGISTRATION_RECORD_SHA"))
 	if err != nil {
@@ -32,7 +40,7 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_REGISTERED instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x",
 		selection.instance, selection.binding, selection.record.VerifyingKeySHA256, statementID)
-	checkWidePraxisCiphertext(t, statement, [32]byte(selection.binding), 8)
+	checkWidePraxisCiphertext(t, statement, [32]byte(selection.binding), *registeredPraxisSampleBatches)
 }
 
 var errPraxisPrefix = errors.New("finished the bounded Praxis coordinate sample")
@@ -49,7 +57,7 @@ func (p *praxisPrefix) Write(data []byte) (int, error) {
 		return 0, errPraxisPrefix
 	}
 	if p.writes >= 3 {
-		if len(data) != p.batchBytes || p.sampleBytes+len(data) > 7<<20 {
+		if len(data) != p.batchBytes || p.sampleBytes+len(data) > 48<<20 {
 			return 0, errors.New("invalid size in the bounded Praxis sample")
 		}
 		p.writes++
