@@ -1220,11 +1220,23 @@ sum and authenticated the fixture payload.
 
 Execution took 1,374.38 seconds on amd64 and 1,291.10 seconds on arm64,
 including the wrapper setup and prover. The recorded timings use folded
-coordinate sums and a known search target exponent. The full ciphertext
-stream and the signed search still require the same-attempt devnet run.
+coordinate sums and a known search target exponent. The registered
+payout still requires the complete ciphertext in the same-attempt
+devnet run.
 [amd64 auxiliary measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363179235/job/141662766428) ·
 [arm64 auxiliary measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363178946/job/141662766100) ·
 [Praxis v1, Lemma 5.4](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+Run `46367101785` at `2b6e3b18059e22b3fb5c2fd52825189f83cb2ca1`
+extended the ARM64 fixture through the production signed search. It
+reverified the same archived Proof B, built the schema 4 witness,
+folded its selected coordinates, and combined the 141,276,192-byte
+auxiliary section. With 268,435,456 baby steps and a budget of
+34,359,738,368 giant-step intervals, the search recovered the sampled
+target exponent and authenticated the fixture payload. This sample
+took 2,014.766 seconds for table construction and search together. The
+whole test process took 3,307.12 seconds with 6,129,252 KiB peak RSS.
+[ARM64 signed search with native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367101785/job/141675230331)
 
 At `c4fe3c1fb7a8a18b4e207b1a319bdffc44ba3407` the payout decryptor
 checks the stream's pinned SHA-256 before starting the signed search.
