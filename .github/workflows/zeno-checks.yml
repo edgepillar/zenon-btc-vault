@@ -581,12 +581,14 @@ jobs:
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
             --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 \
-            --env PYTHONPATH=/work/estimator \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
-          from estimator import RC, SIS, Simulator
+          import sys
           from sage.all import ZZ, log, oo
+
+          sys.path.insert(0, '/work/estimator')
+          from estimator import RC, SIS, Simulator
 
           with open('/work/params.json', encoding='ascii') as source:
               parameters = load(source)['msis_input']
