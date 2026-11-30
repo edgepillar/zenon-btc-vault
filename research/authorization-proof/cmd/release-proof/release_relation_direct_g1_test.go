@@ -12,7 +12,6 @@ import (
 	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
-	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
 func TestRetainedReleaseProofDirectG1(t *testing.T) {

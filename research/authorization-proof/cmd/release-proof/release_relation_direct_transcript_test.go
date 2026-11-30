@@ -3,8 +3,6 @@ package main
 import (
 	"crypto/sha256"
 	"errors"
-	"math/big"
-	"slices"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -12,12 +10,9 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
-	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 
-	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bitsha256"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
-	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
 func TestRetainedReleaseProofDirectTranscript(t *testing.T) {

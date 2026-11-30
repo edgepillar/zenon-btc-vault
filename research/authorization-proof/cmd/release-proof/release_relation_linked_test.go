@@ -8,7 +8,6 @@ import (
 	"os"
 	"runtime/debug"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,10 +21,8 @@ import (
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	bw6cs "github.com/consensys/gnark/constraint/bw6-761"
-	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
-	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
