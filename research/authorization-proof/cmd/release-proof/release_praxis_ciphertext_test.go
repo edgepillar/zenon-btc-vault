@@ -31,28 +31,44 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_REGISTERED instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x",
 		selection.instance, selection.binding, selection.record.VerifyingKeySHA256, statementID)
-	checkWidePraxisCiphertext(t, statement, [32]byte(selection.binding))
+	checkWidePraxisCiphertext(t, statement, [32]byte(selection.binding), 8)
 }
 
-var errPraxisPrefix = errors.New("retained the first Praxis coordinate batch")
+var errPraxisPrefix = errors.New("finished the bounded Praxis coordinate sample")
 
 type praxisPrefix struct {
 	bytes.Buffer
-	writes int
+	writes, sampleBatches   int
+	batchBytes, sampleBytes int
+	firstBatch, lastBatch   time.Time
 }
 
 func (p *praxisPrefix) Write(data []byte) (int, error) {
-	if p.writes == 3 {
+	if p.writes == 3+p.sampleBatches {
 		return 0, errPraxisPrefix
+	}
+	if p.writes >= 3 {
+		if len(data) != p.batchBytes || p.sampleBytes+len(data) > 7<<20 {
+			return 0, errors.New("invalid size in the bounded Praxis sample")
+		}
+		p.writes++
+		p.sampleBytes += len(data)
+		p.lastBatch = time.Now()
+		return len(data), nil
 	}
 	if p.Len()+len(data) > 1<<20 {
 		return 0, errors.New("Praxis qualification exceeds the prefix cap")
 	}
 	p.writes++
-	return p.Buffer.Write(data)
+	n, err := p.Buffer.Write(data)
+	if p.writes == 3 {
+		p.batchBytes = n
+		p.firstBatch = time.Now()
+	}
+	return n, err
 }
 
-func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, binding [32]byte) {
+func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, binding [32]byte, sampleBatches int) {
 	t.Helper()
 	p := releasePraxisParameters()
 	payload := []byte("retained Proof B ciphertext fixture")
@@ -60,13 +76,14 @@ func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, bindi
 	if err != nil {
 		t.Fatal(err)
 	}
-	var prefix praxisPrefix
+	prefix := praxisPrefix{sampleBatches: sampleBatches}
 	started := time.Now()
 	written, err := praxis.Encrypt(t.Context(), p, system, binding, payload, &prefix, budget)
-	if !errors.Is(err, errPraxisPrefix) || written != int64(prefix.Len()) {
+	if !errors.Is(err, errPraxisPrefix) || written != int64(prefix.Len()+prefix.sampleBytes) ||
+		prefix.sampleBytes != prefix.batchBytes*sampleBatches {
 		t.Fatalf("expected the prefix writer to stop the stream, got %d bytes and %v", written, err)
 	}
-	elapsed := time.Since(started)
+	elapsed := prefix.firstBatch.Sub(started)
 	input := bytes.NewReader(prefix.Bytes())
 	opened, err := praxis.OpenCiphertext(p, system, binding, len(payload), input, budget)
 	if err != nil {
@@ -87,6 +104,12 @@ func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, bindi
 		t.Fatalf("wrong number of encoded coordinates %d", coordinates)
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_ENCRYPT_PREFIX witness_bits=%d coordinates=%d group_points=%d bytes=%d full_size=%d elapsed_ms=%d sha256=%x complete=false",
-		system.WitnessBits(), coordinates, coordinates*(2*p.LeftLegs+1+12*p.RightLegs), written, budget,
+		system.WitnessBits(), coordinates, coordinates*(2*p.LeftLegs+1+12*p.RightLegs), prefix.Len(), budget,
 		elapsed.Milliseconds(), sha256.Sum256(prefix.Bytes()))
+	if sampleBatches > 0 {
+		sampleCoordinates := coordinates * sampleBatches
+		t.Logf("WIDE_RELEASE_PRAXIS_COORDINATE_RATE coordinates=%d group_points=%d bytes=%d elapsed_ms=%d retained_bytes=0",
+			sampleCoordinates, sampleCoordinates*(2*p.LeftLegs+1+12*p.RightLegs), prefix.sampleBytes,
+			prefix.lastBatch.Sub(prefix.firstBatch).Milliseconds())
+	}
 }

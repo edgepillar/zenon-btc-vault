@@ -440,7 +440,7 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 			t.Fatal(err)
 		}
 		t.Logf("WIDE_RELEASE_PRAXIS_PUBLIC_STATEMENT coordinates=%d sha256=%x matches_witness_verifier=true", publicSystem.WitnessBits()+1, publicStatement)
-		checkWidePraxisCiphertext(t, publicSystem, binding)
+		checkWidePraxisCiphertext(t, publicSystem, binding, 0)
 	}
 }
 
