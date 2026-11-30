@@ -119,6 +119,9 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
                 mined = rpc.call("getrawtransaction", bitcoin["txid"], 1, bitcoin["block"])
                 require(mined["in_active_chain"] and mined["hash"] == bitcoin["wtxid"],
                         "Bitcoin Core reports a different confirmed witness ID")
+                funding_proof = rpc.call("gettxoutproof", [withdrawal.txid], bitcoin["fundingTip"])
+                require(rpc.call("verifytxoutproof", funding_proof) == [bitcoin["vaultTxid"]],
+                        "Bitcoin Core reports a different vault transaction inclusion")
             require_refusal(lambda: verify_witness_block({**bitcoin, "signedBytesSha256": "00" * 32}, **checkpoint),
                             "The confirmed witness ID differs from the signed payout commitment")
             changed_witness = {**bitcoin["witnessBlock"], "sponsorWtxid": "00" * 32}
@@ -139,6 +142,16 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
             invalid_work = {**witness, "header": header[:144] + "00000000" + header[152:]}
             require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": invalid_work}, **checkpoint),
                             "The Praxis witness header has invalid regtest proof of work")
+            require_refusal(lambda: verify_witness_block({**bitcoin, "vaultTxid": "00" * 32}, **checkpoint),
+                            "The Praxis funding block does not commit to the registered vault transaction")
+            funding = witness["fundingProof"]
+            changed_sibling = {**witness, "fundingProof": {**funding, "coinbaseTxid": "00" * 32}}
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": changed_sibling}, **checkpoint),
+                            "The Praxis funding block does not commit to the registered vault transaction")
+            wrong_funding_header = {**witness, "fundingProof": {**funding, "header": header}}
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": wrong_funding_header}, **checkpoint),
+                            "The Praxis funding header differs from the registered funding block")
+            print("PASS: the Praxis funding receipt proves vault transaction inclusion in the recorded block")
             print("PASS: the Praxis Bitcoin headers connect the funding block and pre-proof checkpoint to the payout")
             print("PASS: the Praxis witness commitment verifies against the mined Bitcoin Core block")
             print("PASS: the staged Bitcoin Core payout uses only the supplied opening under a synthetic proof gate")

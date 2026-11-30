@@ -1,4 +1,4 @@
-"""Record the BIP141 commitment of the three-transaction Praxis regtest block."""
+"""Record funding inclusion and payout witness commitments for Praxis regtest."""
 
 from hashlib import sha256
 from struct import pack
@@ -48,6 +48,16 @@ def _witness_window(bitcoin, pre_proof_height):
     return funding_height, height
 
 
+def _verified_header(raw_header):
+    require(isinstance(raw_header, str) and len(raw_header) == 160, "Expected an 80-byte Praxis regtest header")
+    header = bytes.fromhex(raw_header)
+    require(header.hex() == raw_header, "Expected a canonical Praxis regtest header")
+    block_hash = _hash256(header)
+    require(header[72:76] == REGTEST_BITS and int.from_bytes(block_hash, "little") <= REGTEST_TARGET,
+            "The Praxis witness header has invalid regtest proof of work")
+    return header, block_hash
+
+
 def _verify_witness_headers(bitcoin, proof, pre_proof_height, pre_proof_block):
     funding_height, height = _witness_window(bitcoin, pre_proof_height)
     preceding = proof["precedingHeaders"]
@@ -56,18 +66,26 @@ def _verify_witness_headers(bitcoin, proof, pre_proof_height, pre_proof_block):
     previous = digest32(bitcoin["fundingTip"])[::-1]
     hashes = []
     for raw_header in (*preceding, proof["header"]):
-        require(isinstance(raw_header, str) and len(raw_header) == 160, "Expected an 80-byte Praxis regtest header")
-        header = bytes.fromhex(raw_header)
-        require(header.hex() == raw_header and header[4:36] == previous,
+        header, block_hash = _verified_header(raw_header)
+        require(header[4:36] == previous,
                 "The Praxis witness headers do not extend the recorded funding block")
-        previous = _hash256(header)
-        require(header[72:76] == REGTEST_BITS and int.from_bytes(previous, "little") <= REGTEST_TARGET,
-                "The Praxis witness header has invalid regtest proof of work")
+        previous = block_hash
         hashes.append(previous[::-1])
     require(hashes[pre_proof_height - funding_height - 1] == digest32(pre_proof_block),
             "The Praxis witness headers differ from the pre-proof checkpoint")
     require(hashes[-1] == digest32(bitcoin["block"]), "The Praxis witness header differs from the recorded block")
     return header
+
+
+def _verify_funding_block(bitcoin, proof):
+    header, block_hash = _verified_header(proof["header"])
+    require(block_hash[::-1] == digest32(bitcoin["fundingTip"]),
+            "The Praxis funding header differs from the registered funding block")
+    # The isolated registration mines a coinbase followed by the vault deposit.
+    coinbase = digest32(proof["coinbaseTxid"])[::-1]
+    vault = digest32(bitcoin["vaultTxid"])[::-1]
+    require(coinbase != vault and _hash256(coinbase + vault) == header[36:68],
+            "The Praxis funding block does not commit to the registered vault transaction")
 
 
 def verify_witness_block(bitcoin, *, pre_proof_height, pre_proof_block):
@@ -76,6 +94,7 @@ def verify_witness_block(bitcoin, *, pre_proof_height, pre_proof_block):
             "The confirmed witness ID differs from the signed payout commitment")
     proof = bitcoin["witnessBlock"]
     header = _verify_witness_headers(bitcoin, proof, pre_proof_height, pre_proof_block)
+    _verify_funding_block(bitcoin, proof["fundingProof"])
     sponsor_wtxid = digest32(proof["sponsorWtxid"])[::-1]
     root = _three_leaf_root(bytes(32), wtxid, sponsor_wtxid)
     commitment = WITNESS_COMMITMENT_PREFIX + _hash256(root + bytes(32))
@@ -86,6 +105,11 @@ def verify_witness_block(bitcoin, *, pre_proof_height, pre_proof_block):
 
 def capture_witness_block(rpc, bitcoin, *, pre_proof_height, pre_proof_block):
     funding_height, height = _witness_window(bitcoin, pre_proof_height)
+    funding = rpc.call("getblock", bitcoin["fundingTip"], 1)
+    require(funding["hash"] == bitcoin["fundingTip"] and funding["height"] == funding_height and
+            funding["confirmations"] == height - funding_height + bitcoin["confirmations"] and
+            len(funding["tx"]) == 2 and funding["tx"][1] == bitcoin["vaultTxid"],
+            "Expected the confirmed two-transaction Praxis funding block")
     block = rpc.call("getblock", bitcoin["block"], 2)
     require(block["hash"] == bitcoin["block"] and block["confirmations"] == bitcoin["confirmations"] and
             block["height"] == bitcoin["height"] and
@@ -103,6 +127,10 @@ def capture_witness_block(rpc, bitcoin, *, pre_proof_height, pre_proof_block):
     proof = {
         "wtxid": payout["hash"],
         "witnessBlock": {
+            "fundingProof": {
+                "header": rpc.call("getblockheader", bitcoin["fundingTip"], False),
+                "coinbaseTxid": funding["tx"][0],
+            },
             "precedingHeaders": preceding,
             "header": rpc.call("getblockheader", bitcoin["block"], False),
             "coinbaseRewardSats": int(satoshis),
