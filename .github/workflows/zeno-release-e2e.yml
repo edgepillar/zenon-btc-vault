@@ -286,6 +286,34 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Wait for the same-run Groth16 artifact
+        if: inputs.mode != 'capture'
+        id: wrapped
+        timeout-minutes: 292
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
+
+      - name: Download the selected Groth16 evidence
+        if: inputs.mode != 'capture'
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          artifact-ids: ${{ steps.wrapped.outputs.id }}
+          path: ${{ env.VALIDITY_WORK }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
+
+      - name: Verify the same-run Proof A before sealing
+        if: inputs.mode == 'praxis-proof-gated'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          proof_a_fixture_sha="$(bash research/zeno-validity-devnet/check-pending-proof-a.sh "$VALIDITY_WORK")"
+          printf 'PRAXIS_PROOF_A_FIXTURE_SHA=%s\n' "$proof_a_fixture_sha" >> "$GITHUB_ENV"
+
       - name: Seal the complete Praxis ciphertext before Settlement submission
         if: inputs.mode == 'praxis-proof-gated'
         shell: bash
@@ -316,25 +344,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Wait for the same-run Groth16 artifact
-        if: inputs.mode != 'capture'
-        id: wrapped
-        timeout-minutes: 292
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
-      - name: Download the selected Groth16 evidence
-        if: inputs.mode != 'capture'
-        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
-        with:
-          digest-mismatch: error
-          artifact-ids: ${{ steps.wrapped.outputs.id }}
-          path: ${{ env.VALIDITY_WORK }}
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ github.run_id }}
-
       - name: Apply the native checkpoint gate before the registered regtest release
         if: inputs.mode != 'capture'
         timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 180 || 54 }}
@@ -352,6 +361,10 @@ jobs:
             research/zeno-native-checkpoint/verify-signatures.go
           script=research/zeno-validity-devnet/run-devnet.sh
           if [[ "$PRAXIS_RELEASE" == true ]]; then
+            if [[ "$(sha256sum < "$VALIDITY_WORK/fixture.json" | cut -d ' ' -f 1)" != "$PRAXIS_PROOF_A_FIXTURE_SHA" ]]; then
+              printf '%s\n' 'The locally verified Proof A fixture changed before Settlement submission.' >&2
+              exit 1
+            fi
             timeout --kill-after=30s 175m bash "$script" resume-praxis-checkpoint "$VALIDITY_WORK" \
               "$NATIVE_REGISTRATION_SHA" "$PRAXIS_SEAL_SHA" "$PRAXIS_CIPHERTEXT"
           else

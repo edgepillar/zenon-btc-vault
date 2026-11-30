@@ -640,9 +640,12 @@ Settlement. The 35-byte fixture projects to 281,521,190,475 bytes.
 ### Settlement submission with a registered ciphertext
 
 The `praxis-proof-gated` mode of the Zeno release workflow captures the
-pending proposal, prepares the selected registration, and seals the
-full ciphertext before sending that attempt's Proof A to native Settlement.
-The release job then replays the checkpoint, creates
+pending proposal and prepares the selected registration. The release job
+downloads the same-attempt Proof A and checks it against the captured
+journal with the pinned offline verifier before encoding the ciphertext.
+It seals the complete ciphertext and checks the verified proof fixture's
+digest again before sending Proof A to native Settlement. The release job
+then replays the checkpoint, creates
 the registered Proof B, decrypts the ciphertext and confirms the opened
 Taproot parent in Bitcoin Core regtest. [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 

@@ -22,7 +22,7 @@ on:
         options: [ubuntu-24.04, ubuntu-24.04-arm]
         default: ubuntu-24.04
       praxis_opening_schema:
-        description: Select the registered Praxis schema for auxiliary opening and signed search measurements
+        description: Select the registered Praxis schema for coordinate, auxiliary and signed search measurements
         type: choice
         options: ['4', '5']
         default: '4'
@@ -402,10 +402,12 @@ jobs:
         timeout-minutes: 46
         env:
           RELEASE_RELATION_PROFILE: native-taproot
+          RELEASE_PRAXIS_OPENING_SCHEMA: ${{ inputs.praxis_opening_schema }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
           jq -e '.registeredProofB | type == "object"' "$work/accepted-release-audit.json" >/dev/null
+          bash "$GITHUB_WORKSPACE/research/zeno-validity-devnet/check-pending-proof-a.sh" "$work" >/dev/null
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
           timeout --kill-after=5s 2m go test -mod=readonly -tags=praxis_measurement -count=1 -v \

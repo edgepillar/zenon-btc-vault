@@ -93,32 +93,47 @@ func loadRetainedFusedPraxisRegistration(t *testing.T, prepared *praxisWrapper, 
 	return selection
 }
 
+func retainedPraxisOpeningSchema(t *testing.T) int {
+	t.Helper()
+	switch os.Getenv("RELEASE_PRAXIS_OPENING_SCHEMA") {
+	case "", "4":
+		return optimizedPraxisRegistration
+	case "5":
+		return fusedPraxisRegistration
+	default:
+		t.Fatal("invalid retained Praxis opening schema")
+		return 0
+	}
+}
+
 func TestRetainedPraxisCoordinateOpening(t *testing.T) {
-	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t, optimizedPraxisRegistration)
+	schema := retainedPraxisOpeningSchema(t)
+	expectedBits, expectedBytes := 5_151_213, int64(281_521_190_475)
+	if schema == fusedPraxisRegistration {
+		expectedBits, expectedBytes = 3_502_969, 191_473_125_579
+	}
+	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t, schema)
 	const records = 1024
 	payload := []byte("retained Proof B ciphertext fixture")
 	report, err := praxis.MeasureCoordinateOpening(t.Context(), parameters, statement, binding, packed, payload, records)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if statement.WitnessBits() != 5_151_213 || report.PlannedBytes != 281_521_190_475 {
-		t.Fatalf("the schema 4 coordinate fixture dimensions changed: bits=%d bytes=%d", statement.WitnessBits(), report.PlannedBytes)
+	if statement.WitnessBits() != expectedBits || report.PlannedBytes != expectedBytes {
+		t.Fatalf("the schema %d coordinate fixture dimensions changed: bits=%d bytes=%d", schema, statement.WitnessBits(), report.PlannedBytes)
 	}
-	t.Logf("PRAXIS_COORDINATE_COST rows=%d witness_bits=%d records=%d prefix_selected=%d full_selected=%d prefix_bytes=%d full_bytes=%d prefix_sha256=%x encode_ms=%d gnark_g2_read_ms=%d windowed_read_ms=%d per_record_check_ms=%d complete=false",
-		statement.Constraints(), statement.WitnessBits(), records, report.SelectedPrefix, report.SelectedFull,
+	t.Logf("PRAXIS_COORDINATE_COST schema=%d rows=%d witness_bits=%d records=%d prefix_selected=%d full_selected=%d prefix_bytes=%d full_bytes=%d prefix_sha256=%x encode_ms=%d gnark_g2_read_ms=%d windowed_read_ms=%d per_record_check_ms=%d complete=false",
+		schema, statement.Constraints(), statement.WitnessBits(), records, report.SelectedPrefix, report.SelectedFull,
 		report.PrefixBytes, report.PlannedBytes, report.PrefixSHA256, report.Encode.Milliseconds(),
 		report.GnarkG2Read.Milliseconds(), report.WindowedRead.Milliseconds(),
 		report.PerRecordCheck.Milliseconds())
 }
 
 func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
-	schema, expectedBits, expectedBytes := optimizedPraxisRegistration, 5_151_213, int64(141_276_192)
-	switch os.Getenv("RELEASE_PRAXIS_OPENING_SCHEMA") {
-	case "", "4":
-	case "5":
-		schema, expectedBits, expectedBytes = fusedPraxisRegistration, 3_502_969, 126_891_552
-	default:
-		t.Fatal("invalid retained Praxis opening schema")
+	schema := retainedPraxisOpeningSchema(t)
+	expectedBits, expectedBytes := 5_151_213, int64(141_276_192)
+	if schema == fusedPraxisRegistration {
+		expectedBits, expectedBytes = 3_502_969, 126_891_552
 	}
 	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t, schema)
 	payload := []byte("retained Proof B auxiliary fixture")
