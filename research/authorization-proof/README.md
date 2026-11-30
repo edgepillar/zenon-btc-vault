@@ -500,10 +500,48 @@ The proving and verification process took 707.91 seconds and peaked at
 `21fa3c02516d039151c7132c338028054ce1720363c07858366c4294ec56a9a3`.
 The 1,421-byte archive has SHA-256
 `26aac2fee651a54bc2c68091ad43a88e65292a01aa7a0369044824364afce344`.
-The devnet job selected the retry archive and entered the native
-checkpoint stage.
+The devnet job selected the same-attempt retry archive for Settlement.
 [Same-attempt Groth16 retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141603716348) ·
 [Proof A archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15343838808)
+
+Settlement accepted Proof A at Momentum 121 and the entry became eligible
+at Momentum 150. The two-node checkpoint cut was at Momentum 180. After
+stopping the devnet nodes, the native job replayed 31 Momentum signatures
+and six cut-state paths. The registered payout was refused before Proof B
+was available. The 6,771-byte Settlement acceptance archive has SHA-256
+`8a07351d13aad276fcc07ef067e208f323454497dc159375ca66f337332ed643`.
+The 8,710-byte checkpoint archive has SHA-256
+`65a06eb6bca05aa4876a44a4b1b075e568ae5ecb1d70ad5f85f1d725c7d0b0eb`.
+[Native release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141523291822) ·
+[Settlement acceptance](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15343929900) ·
+[Signed checkpoint](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15344602474)
+
+The same native job produced a 196-byte BN254 Proof B over four complete
+256-level paths. Proving took 1,584.56 seconds and peaked at 11,387,852
+KiB RSS. The job verified the bundle using the key and payout instance
+registered before Settlement. The bundle SHA-256 is
+`394c8c0c53b5c747402f0144fedf8415fa1c85ade4a9abe6a9688f0d63f72c6d`.
+Bitcoin Core confirmed the exact 1,000,000-satoshi sponsored Taproot
+payout in regtest block 107. The transaction ID is
+`b5d222b19df3015fcb8d87831d7cda8d92f244ee7b751480a6b6ac25921c3168`.
+The native job finished successfully. The workflow attempt retains the
+failure conclusion from the original Groth16 runner communication loss.
+The 4,454-byte Proof B archive has SHA-256
+`84892dfbebe866e16496dda987e462091c9db84048347170f6af6d20b40c0a86`.
+The 11,228-byte payout receipt archive has SHA-256
+`2a55e4f04dd3ee7949cd5c37c45a06c82583bf38997b32a8221287ff4779411f`.
+[Proof B archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15345708251) ·
+[Bitcoin payout receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15346046643)
+
+Run `46350394268` attempt 1 at `7a59b1d36007a415b9e7ec3dde2a996dea318c93`
+selected the original archives, including the same-attempt Proof A retry.
+It reverified Proof A, replayed the signed checkpoint, reproduced the
+accepted input byte for byte and reverified Proof B under the registered
+key. It checked the archived Bitcoin receipt against the captured target.
+The 4,032-byte replay archive has SHA-256
+`bc7bcc49a13466d27ac3e8a85321ddb78f07240549884594ec5827790bdcbb96`.
+[Independent archive replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46350394268/job/141622355066) ·
+[Replay archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46350394268/artifacts/15346505503)
 
 A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
 used that archive to encode the first 16 coordinates of a Praxis

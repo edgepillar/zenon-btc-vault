@@ -627,6 +627,25 @@ hardness assessment.
 [Linux SIS reference job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46349824399/job/141620545155) ·
 [Pinned estimator model](https://github.com/malb/lattice-estimator/blob/67e4e7d7f658b572128c22698a0fb6226e1e8358/docs/algorithms/sis-lattice.rst)
 
+Run `46350266004` attempt 1 at `7a59b1d36007a415b9e7ec3dde2a996dea318c93`
+reproduced the 77-row estimates and compared two larger row counts with
+the same modulus, witness dimensions and norm bound. The numerical
+checks passed for all three cases. The size estimates use a 35-byte
+payload.
+
+| Module rows | Scalar column caps | Reference `log2(rop)` | Projected ciphertext bytes |
+| ---: | ---: | ---: | ---: |
+| 77 | 12,288 and 16,384 | 83.608 and 83.459 | 285,993,340,779 |
+| 103 | 16,384 and 24,576 | 111.524 and 110.565 | 327,412,356,075 |
+| 127 | 20,480 and 32,768 | 138.737 and 138.733 | 368,830,353,771 |
+
+The 103-row case is the smallest checked layout whose two reference
+estimates exceed 100. It raises the projected ciphertext size by 14.5
+percent. The encoder benchmark applies to the 77-row layout. Concrete
+Module-SIS hardness, reduction costs and full encryption and opening
+remain open for the 103-row candidate.
+[Same-run parameter comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46350266004/job/141621942277)
+
 The 377-bit subgroup order of BW6-761 clears this necessary inequality
 at `N = 13,091,689`. The Table 4 form count of 4,608 does not divide
 the new `q - 1`, as required in Section 5.1. With `d_R = 64` and `k = 77`,
