@@ -8,6 +8,8 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
+	"runtime"
+	"sync"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
 )
@@ -117,12 +119,54 @@ func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, 
 		table.insert(searchFingerprint(&value), i)
 		value.Mul(&value, &base)
 	}
-	stride := big.NewInt(int64(count))
+	workers := min(runtime.GOMAXPROCS(0), max(1, giantSteps/4096))
+	searchContext, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var found *big.Int
+	var finish sync.Once
+	var done sync.WaitGroup
+	for start := range workers {
+		done.Go(func() {
+			candidate := searchGiantRounds(searchContext, table, base, target, value, bound, giantSteps, count, start, workers)
+			if candidate != nil {
+				finish.Do(func() {
+					found = candidate
+					cancel()
+				})
+			}
+		})
+	}
+	done.Wait()
+	if found != nil {
+		return found, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return nil, ErrSearchBudget
+}
+
+// Each worker owns every interval at its starting index modulo workers.
+// It advances both signs and reads the shared, immutable baby-step table.
+func searchGiantRounds[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target, interval bw6.GT,
+	bound *big.Int, giantSteps, count, start, workers int,
+) *big.Int {
+	width := big.NewInt(int64(count))
+	stride := big.NewInt(int64(workers))
 	var forward, backward bw6.GT
-	forward.Set(&value)
+	forward.Exp(interval, stride)
 	backward.Inverse(&forward)
 	upper, lower := target, target
 	var offset, negative, lastNegative big.Int
+	if start > 0 {
+		var initial bw6.GT
+		offset.SetInt64(int64(start))
+		initial.Exp(interval, &offset)
+		lower.Mul(&lower, &initial)
+		upper.Mul(&upper, initial.Inverse(&initial))
+		offset.Mul(&offset, width)
+	}
+	stride.Mul(stride, width)
 	find := func(point *bw6.GT, start *big.Int) *big.Int {
 		var found *big.Int
 		table.match(searchFingerprint(point), func(i int) bool {
@@ -140,26 +184,26 @@ func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, 
 		})
 		return found
 	}
-	for i := 0; i < giantSteps; i++ {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	for round := uint64(start); round < uint64(giantSteps); round += uint64(workers) {
+		if ctx.Err() != nil {
+			return nil
 		}
 		if offset.Cmp(bound) <= 0 {
 			if found := find(&upper, &offset); found != nil {
-				return found, nil
+				return found
 			}
 		}
-		if i > 0 {
+		if round > 0 {
 			if found := find(&lower, negative.Neg(&offset)); found != nil {
-				return found, nil
+				return found
 			}
 		}
-		if lastNegative.Sub(&offset, stride).Cmp(bound) >= 0 {
+		if lastNegative.Sub(&offset, width).Cmp(bound) >= 0 {
 			break
 		}
 		upper.Mul(&upper, &backward)
 		lower.Mul(&lower, &forward)
 		offset.Add(&offset, stride)
 	}
-	return nil, ErrSearchBudget
+	return nil
 }
