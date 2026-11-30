@@ -647,15 +647,23 @@ the registered Proof B, decrypts the ciphertext and confirms the opened
 Taproot parent in Bitcoin Core regtest. [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 
 This mode uses a disposable Linux runner labeled `zeno-praxis-isolated`
-for the release job. Provision the runner with Docker Compose, `gh`, `jq`
-and an owned storage allocation exposed as `SPV_TASK_SCRATCH`. Use a
-dedicated runner identity and a private workspace. The default ciphertext
-budget is 281,521,206,824 bytes, sized for the measured schema 4 layout
-with a 16,384-byte payload cap. After setup, the workflow requires that
-budget plus 21 GiB of free space before encryption. The isolated runner
-retains the ciphertext, proving keys and opened transaction. The upload
-lists contain the public registration, seal, verifier material and release
-evidence. [GitHub self-hosted runner reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners)
+for the release job. Provision Docker Compose, `gh` and `jq` with a
+dedicated runner identity. Supply an owned ciphertext allocation in
+`SPV_TASK_SCRATCH` and a separately reviewed devnet fixture workspace in
+`ZENO_DEVNET_FIXTURE_ROOT`. npm creates executable links in the fixture
+workspace. Each root must be an absolute, canonical directory owned by
+the runner with mode `0700`. The roots must be disjoint.
+[GitHub self-hosted runner reference](https://docs.github.com/en/actions/reference/runners/self-hosted-runners) ·
+[npm executable links](https://docs.npmjs.com/cli/v11/using-npm/config/#bin-links)
+
+The default ciphertext budget is 281,521,206,824 bytes for a 16,384-byte
+payload cap. With both roots on one filesystem, allow the ciphertext
+budget plus 24 GiB before setup and plus 21 GiB at sealing. On separate
+filesystems, allow the ciphertext budget plus 10 GiB for its allocation
+and 24 GiB for the devnet workspace before setup. The devnet workspace
+still requires 21 GiB free at sealing. The isolated runner retains the
+ciphertext, proving keys and opened transaction. The upload lists contain
+the public registration, seal, verifier material and release evidence.
 
 The default opening budget uses 268,435,456 baby steps and 34,359,738,368
 total giant-step intervals. The baby-step table alone accounts for about

@@ -128,19 +128,39 @@ jobs:
           root="$RUNNER_TEMP"
           if [[ "$PRAXIS_RELEASE" == true ]]; then
             test "$GITHUB_RUN_ATTEMPT" = 1
-            root="${SPV_TASK_SCRATCH:?The Praxis runner requires a managed scratch allocation}"
-            [[ "$root" != *$'\n'* && "$root" != *$'\r'* ]]
-            printf '::add-mask::%s\n' "${root//%/%25}"
-            test -d "$root"
-            test "$(realpath -e -- "$root")" = "$root"
-            test "$(stat -c '%u:%a' "$root")" = "$(id -u):700"
-            [[ "$PRAXIS_BYTE_BUDGET" =~ ^[1-9][0-9]{0,12}$ && "$PRAXIS_BABY_STEPS" =~ ^[1-9][0-9]{0,9}$ && "$PRAXIS_GIANT_STEPS" =~ ^[1-9][0-9]{0,14}$ ]]
-            available="$(df -PB1 "$root" | awk 'NR == 2 { print $4 }')"
-            required="$((PRAXIS_BYTE_BUDGET + 24 * 1024 * 1024 * 1024))"
-            if ((available < required)); then
-              printf 'Praxis workspace requires at least %s available bytes before setup.\n' "$required" >&2
+            ciphertext_root="${SPV_TASK_SCRATCH:?The Praxis runner requires a managed ciphertext allocation}"
+            root="${ZENO_DEVNET_FIXTURE_ROOT:?The Praxis runner requires a separately reviewed devnet workspace}"
+            for directory in "$root" "$ciphertext_root"; do
+              [[ "$directory" != *$'\n'* && "$directory" != *$'\r'* ]]
+              printf '::add-mask::%s\n' "${directory//%/%25}"
+              test -d "$directory"
+              test "$(realpath -e -- "$directory")" = "$directory"
+              test "$(stat -c '%u:%a' -- "$directory")" = "$(id -u):700"
+            done
+            if [[ "$root/" == "$ciphertext_root/"* || "$ciphertext_root/" == "$root/"* ]] ||
+               [[ "$(stat -c '%d:%i' -- "$root")" == "$(stat -c '%d:%i' -- "$ciphertext_root")" ]]; then
+              printf '%s\n' 'Praxis requires distinct, nonoverlapping ciphertext and devnet workspaces.' >&2
               exit 1
             fi
+            [[ "$PRAXIS_BYTE_BUDGET" =~ ^[1-9][0-9]{0,12}$ && "$PRAXIS_BABY_STEPS" =~ ^[1-9][0-9]{0,9}$ && "$PRAXIS_GIANT_STEPS" =~ ^[1-9][0-9]{0,14}$ ]]
+            ciphertext_available="$(df -PB1 "$ciphertext_root" | awk 'NR == 2 { print $4 }')"
+            fixture_available="$(df -PB1 "$root" | awk 'NR == 2 { print $4 }')"
+            gib="$((1024 * 1024 * 1024))"
+            fixture_required="$((24 * gib))"
+            ciphertext_required="$((PRAXIS_BYTE_BUDGET + 10 * gib))"
+            seal_reserve="$((10 * gib))"
+            if [[ "$(stat -c %d -- "$root")" == "$(stat -c %d -- "$ciphertext_root")" ]]; then
+              ciphertext_required="$((PRAXIS_BYTE_BUDGET + fixture_required))"
+              seal_reserve="$((21 * gib))"
+            fi
+            if ((ciphertext_available < ciphertext_required || fixture_available < fixture_required)); then
+              printf 'Praxis requires %s available ciphertext workspace bytes and %s available devnet workspace bytes before setup.\n' \
+                "$ciphertext_required" "$fixture_required" >&2
+              exit 1
+            fi
+            ciphertext_dir="$(mktemp -d "$ciphertext_root/zeno-praxis.XXXXXX")"
+            printf 'PRAXIS_CIPHERTEXT=%s/praxis-ciphertext.bin\nPRAXIS_SEAL_RESERVE=%s\n' \
+              "$ciphertext_dir" "$seal_reserve" >> "$GITHUB_ENV"
           fi
           work="$(mktemp -d "$root/zeno-validity-release.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
@@ -257,11 +277,12 @@ jobs:
         run: |
           umask 077
           work="$VALIDITY_WORK"
-          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((PRAXIS_BYTE_BUDGET + 21 * 1024 * 1024 * 1024))"
+          test "$(df -PB1 "$(dirname -- "$PRAXIS_CIPHERTEXT")" | awk 'NR == 2 { print $4 }')" -ge "$((PRAXIS_BYTE_BUDGET + PRAXIS_SEAL_RESERVE))"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
           format='NATIVE_PRAXIS_SEAL_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=30s 16h /usr/bin/time -f "$format" python3 -B -m vault_evidence.native_proof_regtest seal-praxis \
             "$work" "$work/bitcoind" --registration-sha256 "$NATIVE_REGISTRATION_SHA" \
-            --praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-byte-budget "$PRAXIS_BYTE_BUDGET"
+            --praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-byte-budget "$PRAXIS_BYTE_BUDGET"
           printf 'PRAXIS_SEAL_SHA=%s\n' "$(sha256sum < "$work/native-praxis-seal.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
 
       - name: Upload the public Praxis seal and wrapper verifier
@@ -313,7 +334,7 @@ jobs:
           script=research/zeno-validity-devnet/run-devnet.sh
           if [[ "$PRAXIS_RELEASE" == true ]]; then
             timeout --kill-after=30s 175m bash "$script" resume-praxis-checkpoint "$VALIDITY_WORK" \
-              "$NATIVE_REGISTRATION_SHA" "$PRAXIS_SEAL_SHA" "$VALIDITY_WORK/praxis-ciphertext.bin"
+              "$NATIVE_REGISTRATION_SHA" "$PRAXIS_SEAL_SHA" "$PRAXIS_CIPHERTEXT"
           else
             timeout --kill-after=30s 52m bash "$script" "$RESUME_MODE" "$VALIDITY_WORK"
           fi
@@ -376,7 +397,7 @@ jobs:
           fi
           "${module[@]}" prepare "${args[@]}"
           if [[ "$PRAXIS_RELEASE" == true ]]; then
-            args+=(--praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-opened-payout "$work/praxis-opened-payout.bin"
+            args+=(--praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-opened-payout "$work/praxis-opened-payout.bin"
               --praxis-baby-steps "$PRAXIS_BABY_STEPS" --praxis-giant-steps "$PRAXIS_GIANT_STEPS")
           fi
           status=0
@@ -427,7 +448,7 @@ jobs:
           if [[ "$PRAXIS_RELEASE" == true ]]; then
             duration=80h
             args+=(--praxis-seal-sha256 "$PRAXIS_SEAL_SHA"
-              --praxis-ciphertext "$work/praxis-ciphertext.bin" --praxis-opened-payout "$work/praxis-opened-payout.bin"
+              --praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-opened-payout "$work/praxis-opened-payout.bin"
               --praxis-baby-steps "$PRAXIS_BABY_STEPS" --praxis-giant-steps "$PRAXIS_GIANT_STEPS")
           fi
           format='NATIVE_RELEASE_CONFIRM_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
