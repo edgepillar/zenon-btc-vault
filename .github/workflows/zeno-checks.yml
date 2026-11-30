@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-wrapper-layout]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -513,6 +513,28 @@ jobs:
           timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 43m -v \
             -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
+
+  praxis-wrapper-layout:
+    if: inputs.sprint_b == 'release-praxis-wrapper-layout'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Measure rank-one linear compression with a fixed wrapper layout
+        shell: bash
+        working-directory: research/authorization-proof
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/praxis-wrapper-layout.XXXXXX")"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
+          export GOMAXPROCS=4 GOMEMLIMIT=4GiB
+          go test -mod=readonly -count=1 -timeout 4m -v -run '^TestPraxisWrapperLinearCompression$' ./cmd/release-proof
 
   registered-praxis-prefix:
     if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper'

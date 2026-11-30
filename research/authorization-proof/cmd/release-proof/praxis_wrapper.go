@@ -140,7 +140,7 @@ func (w *praxisWrapper) prove(cert *releaseCertificate) (groth16.Proof, error) {
 		&releaseRelationCircuit{Instance: digestLimbs(cert.instance), Proof: proofB})
 }
 
-func compileWrappedRelease(instance digest, key *groth377.VerifyingKey) (*bw6cs.R1CS, error) {
+func compileWrappedRelease(instance digest, key *groth377.VerifyingKey, options ...frontend.CompileOption) (*bw6cs.R1CS, error) {
 	if len(key.G1.K) != 4 || len(key.CommitmentKeys) != 1 || len(key.PublicAndCommitmentCommitted) != 1 {
 		return nil, errors.New("the native wrapper requires two public scalars and one commitment")
 	}
@@ -149,7 +149,7 @@ func compileWrappedRelease(instance digest, key *groth377.VerifyingKey) (*bw6cs.
 		return nil, err
 	}
 	placeholder := segmentProof{Commitments: make([]pedersen.Commitment[sw_bls12377.G1Affine], 1)}
-	cs, err := compilePath(ecc.BW6_761, "praxis-native-wrapper-verifier", wrapperShape(instance, key, fixed, placeholder))
+	cs, err := compilePath(ecc.BW6_761, "praxis-native-wrapper-verifier", wrapperShape(instance, key, fixed, placeholder), options...)
 	if err != nil {
 		return nil, err
 	}
