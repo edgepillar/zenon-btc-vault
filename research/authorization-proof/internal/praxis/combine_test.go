@@ -80,6 +80,7 @@ func sumOneRecordAtATime(ctx context.Context, r *CiphertextReader, packed []byte
 
 func TestPraxisCoordinateWindows(t *testing.T) {
 	l, encoded := coordinateFixture(43)
+	decoders := coordinateDecoders{decodeCoordinateG1, decodeCoordinateG2}
 	// The middle window is entirely skipped. The first and partial final
 	// windows each contain selected and unselected records.
 	packed := []byte{1, 1, 2, 0, 0, 1}
@@ -90,7 +91,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 	src := bytes.NewReader(append(bytes.Clone(encoded), 0xaa))
 	hash := sha256.New()
 	reader := coordinateReader(io.TeeReader(src, hash), l)
-	got, err := reader.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1)
+	got, err := reader.sumCoordinates(t.Context(), packed, l.bits+1, decoders)
 	if err != nil || !reflect.DeepEqual(want, got) {
 		t.Fatalf("windowed sums differ from the one-record traversal: %v", err)
 	}
@@ -107,7 +108,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 			bad[offset+i] = 0xff
 		}
 		badReader := coordinateReader(bytes.NewReader(bad), l)
-		if _, err := badReader.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1); err == nil {
+		if _, err := badReader.sumCoordinates(t.Context(), packed, l.bits+1, decoders); err == nil {
 			t.Fatal("a malformed selected point in the final window was accepted")
 		}
 		if _, _, err := badReader.ReadCoordinate(); err == nil {
@@ -115,14 +116,26 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 		}
 	}
 	short := coordinateReader(bytes.NewReader(encoded[:len(encoded)-1]), l)
-	if _, err := short.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := short.sumCoordinates(t.Context(), packed, l.bits+1, decoders); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("a truncated unselected record must fail the complete scan: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	input := bytes.NewReader(encoded)
-	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed, l.bits+1, decodeCoordinateG1); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
+	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed, l.bits+1, decoders); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
 		t.Fatalf("a canceled scan consumed the ciphertext: %v", err)
+	}
+}
+
+func checkCoordinateDecoder[P comparable](t *testing.T, name string, encoded []byte, accepted bool,
+	reference, coordinate func([]byte, *P) error) {
+	t.Helper()
+	var original, decoded P
+	referenceErr := reference(encoded, &original)
+	coordinateErr := coordinate(encoded, &decoded)
+	if (referenceErr == nil) != accepted || (coordinateErr == nil) != accepted ||
+		(accepted && original != decoded) {
+		t.Fatalf("%s: canonical decoder error %v, coordinate decoder error %v", name, referenceErr, coordinateErr)
 	}
 }
 
@@ -134,13 +147,7 @@ func TestPraxisCoordinateG1(t *testing.T) {
 	mixed.Add(&generator, &torsion)
 	check := func(name string, encoded []byte, accepted bool) {
 		t.Helper()
-		var gnark, coordinate bw6.G1Affine
-		gnarkErr := decodeG1(encoded, &gnark)
-		coordinateErr := decodeCoordinateG1(encoded, &coordinate)
-		if (gnarkErr == nil) != accepted || (coordinateErr == nil) != accepted ||
-			(accepted && gnark != coordinate) {
-			t.Fatalf("%s: canonical decoder error %v, coordinate decoder error %v", name, gnarkErr, coordinateErr)
-		}
+		checkCoordinateDecoder(t, name, encoded, accepted, decodeG1, decodeCoordinateG1)
 	}
 	for _, fixture := range []struct {
 		name     string
@@ -170,6 +177,62 @@ func TestPraxisCoordinateG1(t *testing.T) {
 	check("noncanonical identity", infinity[:], false)
 }
 
+func TestPraxisCoordinateG2(t *testing.T) {
+	_, _, _, generator := bw6.Generators()
+	var identity, negative, torsion, mixed bw6.G2Affine
+	negative.Neg(&generator)
+	torsion.Y.SetUint64(2) // (0,2) is an on-curve point of order three.
+	mixed.Add(&generator, &torsion)
+	for _, fixture := range []struct {
+		name     string
+		point    bw6.G2Affine
+		accepted bool
+	}{
+		{"identity", identity, true},
+		{"generator", generator, true},
+		{"negative generator", negative, true},
+		{"torsion", torsion, false},
+		{"generator plus torsion", mixed, false},
+	} {
+		if !fixture.point.IsOnCurve() {
+			t.Fatalf("%s fixture is off the curve", fixture.name)
+		}
+		encoded := fixture.point.Bytes()
+		checkCoordinateDecoder(t, fixture.name, encoded[:], fixture.accepted, decodeG2, decodeCoordinateG2)
+	}
+	encoded := generator.Bytes()
+	checkCoordinateDecoder(t, "short point", encoded[:len(encoded)-1], false, decodeG2, decodeCoordinateG2)
+	checkCoordinateDecoder(t, "trailing byte", append(encoded[:], 0), false, decodeG2, decodeCoordinateG2)
+	checkCoordinateDecoder(t, "invalid tag", bytes.Repeat([]byte{0xff}, len(encoded)), false, decodeG2, decodeCoordinateG2)
+	raw := generator.RawBytes()
+	checkCoordinateDecoder(t, "uncompressed point", raw[:], false, decodeG2, decodeCoordinateG2)
+	infinity := identity.Bytes()
+	infinity[len(infinity)-1] = 1
+	checkCoordinateDecoder(t, "noncanonical identity", infinity[:], false, decodeG2, decodeCoordinateG2)
+}
+
+func TestPraxisCoordinateG2Doubling(t *testing.T) {
+	_, generator, _, _ := bw6.Generators()
+	var identity, projective, torsion bw6.G2Jac
+	identity.FromAffine(&bw6.G2Affine{})
+	projective.Double(&generator)
+	var orderThree bw6.G2Affine
+	orderThree.Y.SetUint64(2)
+	torsion.FromAffine(&orderThree)
+	for index, point := range []bw6.G2Jac{identity, generator, projective, torsion} {
+		for _, count := range []int{0, 1, 2, 3, 5, 7, 46} {
+			expected, actual := point, point
+			for range count {
+				expected.DoubleAssign()
+			}
+			doubleG2Repeated(&actual, count)
+			if actual != expected {
+				t.Fatalf("fixture %d differs after %d doublings", index, count)
+			}
+		}
+	}
+}
+
 func BenchmarkPraxisCoordinateSums(b *testing.B) {
 	l, encoded := coordinateFixture(65)
 	packed := bytes.Repeat([]byte{0x55}, l.bits/8)
@@ -179,7 +242,7 @@ func BenchmarkPraxisCoordinateSums(b *testing.B) {
 	}{
 		{"per-record", sumOneRecordAtATime},
 		{"windowed", func(ctx context.Context, r *CiphertextReader, packed []byte) (witnessSums, error) {
-			return r.sumCoordinates(ctx, packed, r.layout.bits+1, decodeCoordinateG1)
+			return r.sumCoordinates(ctx, packed, r.layout.bits+1, coordinateDecoders{decodeCoordinateG1, decodeCoordinateG2})
 		}},
 	} {
 		b.Run(variant.name, func(b *testing.B) {
@@ -224,13 +287,17 @@ func BenchmarkPraxisCoordinateColumns(b *testing.B) {
 		add  func([]byte, []int, []bw6.G1Jac, []bw6.G2Jac) error
 	}{
 		{"contiguous", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
-			return decodePointBatch(len(left)+len(right), coordinateColumnAdder(batch, selected, left, right, decodeG1))
+			decode := coordinateDecoders{decodeG1, decodeG2}
+			return decodePointBatch(len(left)+len(right), coordinateColumnAdder(batch, selected, left, right, decode))
 		}},
 		{"mixed-groups", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
-			return accumulateCoordinateWindow(batch, selected, left, right, decodeG1)
+			return accumulateCoordinateWindow(batch, selected, left, right, coordinateDecoders{decodeG1, decodeG2})
 		}},
 		{"shared-g1-seed", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
-			return accumulateCoordinateWindow(batch, selected, left, right, decodeCoordinateG1)
+			return accumulateCoordinateWindow(batch, selected, left, right, coordinateDecoders{decodeCoordinateG1, decodeG2})
+		}},
+		{"repeated-g2-doubling", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+			return accumulateCoordinateWindow(batch, selected, left, right, coordinateDecoders{decodeCoordinateG1, decodeCoordinateG2})
 		}},
 	} {
 		b.Run(variant.name, func(b *testing.B) {

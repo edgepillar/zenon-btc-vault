@@ -401,9 +401,9 @@ jobs:
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
           timeout --kill-after=5s 2m go test -mod=readonly -tags=praxis_measurement -count=1 -v \
-            -run '^TestPraxis(CiphertextLayout|Coordinate(OpeningFixture|Windows|G1))$' ./internal/praxis
+            -run '^TestPraxis(CiphertextLayout|Coordinate(OpeningFixture|Windows|G1|G2|G2Doubling))$' ./internal/praxis
           timeout --kill-after=5s 2m go test -mod=readonly -run '^$' -count=3 \
-            -bench '^BenchmarkPraxisCoordinateColumns$/^(mixed-groups|shared-g1-seed)$' \
+            -bench '^BenchmarkPraxisCoordinateColumns$/^(shared-g1-seed|repeated-g2-doubling)$' \
             -benchtime=2x ./internal/praxis
           format='PRAXIS_COORDINATE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 42m /usr/bin/time -f "$format" go test -mod=readonly \

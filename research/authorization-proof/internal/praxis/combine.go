@@ -47,10 +47,13 @@ type witnessSums struct {
 
 const coordinateWindowBytes = 1 << 20
 
-type g1Decoder func([]byte, *bw6.G1Affine) error
+type coordinateDecoders struct {
+	g1 func([]byte, *bw6.G1Affine) error
+	g2 func([]byte, *bw6.G2Affine) error
+}
 
 // end is the exclusive coordinate index in the authenticated layout.
-func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte, end int, decode g1Decoder) (witnessSums, error) {
+func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte, end int, decode coordinateDecoders) (witnessSums, error) {
 	if r.err != nil {
 		return witnessSums{}, r.err
 	}
@@ -109,7 +112,7 @@ func (l cipherLayout) coordinateSums(left []bw6.G1Jac, right []bw6.G2Jac) witnes
 	return sums
 }
 
-func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac, decode g1Decoder) error {
+func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac, decode coordinateDecoders) error {
 	addColumn := coordinateColumnAdder(batch, selected, left, right, decode)
 	leftColumns := len(left)
 	columns := leftColumns + len(right)
@@ -125,7 +128,7 @@ func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, 
 	})
 }
 
-func coordinateColumnAdder(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac, decode g1Decoder) func(int) error {
+func coordinateColumnAdder(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac, decode coordinateDecoders) func(int) error {
 	firstG2 := len(left) * bw6.SizeOfG1AffineCompressed
 	return func(column int) error {
 		if column < len(left) {
@@ -133,7 +136,7 @@ func coordinateColumnAdder(batch []byte, selected []int, left []bw6.G1Jac, right
 			var point bw6.G1Affine
 			for _, base := range selected {
 				at := base + column*size
-				if err := decode(batch[at:at+size], &point); err != nil {
+				if err := decode.g1(batch[at:at+size], &point); err != nil {
 					return err
 				}
 				left[column].AddMixed(&point)
@@ -145,7 +148,7 @@ func coordinateColumnAdder(batch []byte, selected []int, left []bw6.G1Jac, right
 		var point bw6.G2Affine
 		for _, base := range selected {
 			at := base + firstG2 + column*size
-			if err := decodeG2(batch[at:at+size], &point); err != nil {
+			if err := decode.g2(batch[at:at+size], &point); err != nil {
 				return err
 			}
 			right[column].AddMixed(&point)
@@ -242,7 +245,7 @@ func (r *CiphertextReader) sumPairedBases(ctx context.Context, scalars fr.Vector
 }
 
 func (r *CiphertextReader) combine(ctx context.Context, packed []byte, qap bqs.WideKeyQAP, weights Weights) (combinedCiphertext, error) {
-	sums, err := r.sumCoordinates(ctx, packed, r.layout.bits+1, decodeCoordinateG1)
+	sums, err := r.sumCoordinates(ctx, packed, r.layout.bits+1, coordinateDecoders{decodeCoordinateG1, decodeCoordinateG2})
 	if err != nil {
 		return combinedCiphertext{}, err
 	}

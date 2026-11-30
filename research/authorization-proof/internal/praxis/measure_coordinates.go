@@ -18,10 +18,10 @@ import (
 )
 
 type CoordinateOpeningMeasurement struct {
-	PrefixBytes, PlannedBytes                               int64
-	PrefixSHA256                                            [sha256.Size]byte
-	SelectedPrefix, SelectedFull                            int
-	Encode, WindowedRead, GnarkWindowedRead, PerRecordCheck time.Duration
+	PrefixBytes, PlannedBytes                         int64
+	PrefixSHA256                                      [sha256.Size]byte
+	SelectedPrefix, SelectedFull                      int
+	Encode, WindowedRead, GnarkG2Read, PerRecordCheck time.Duration
 }
 
 var errCoordinateSampleComplete = errors.New("finished the bounded Praxis coordinate sample")
@@ -88,11 +88,11 @@ func MeasureCoordinateOpening(ctx context.Context, p Parameters, statement *bqs.
 	input := bytes.NewReader(encoded.Bytes())
 	var windowedSums [2]witnessSums
 	for i, variant := range []struct {
-		decode  g1Decoder
+		decode  coordinateDecoders
 		elapsed *time.Duration
 	}{
-		{decodeG1, &result.GnarkWindowedRead},
-		{decodeCoordinateG1, &result.WindowedRead},
+		{coordinateDecoders{decodeCoordinateG1, decodeG2}, &result.GnarkG2Read},
+		{coordinateDecoders{decodeCoordinateG1, decodeCoordinateG2}, &result.WindowedRead},
 	} {
 		input.Reset(encoded.Bytes())
 		digest := sha256.New()
