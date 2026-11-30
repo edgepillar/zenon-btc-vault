@@ -436,6 +436,21 @@ jobs:
               "$work/release-proof" prove-accepted "$work/accepted-release-input.json" "$input_sha" \
               "$work/accepted-release-proof.json" "$work/release-key.bin"
           fi
+          proof_b_sha="$(sha256sum < "$work/accepted-release-proof.json" | cut -d ' ' -f 1)"
+          [[ "$proof_b_sha" =~ ^[0-9a-f]{64}$ ]]
+          printf 'NATIVE_PROOF_B_SHA=%s\n' "$proof_b_sha" >> "$GITHUB_ENV"
+
+      - name: Retain the verified native Proof B
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
+        with:
+          name: zeno-validity-release-proof-b
+          path: |
+            ${{ env.VALIDITY_WORK }}/accepted-release-input.json
+            ${{ env.VALIDITY_WORK }}/accepted-release-proof.json
+            ${{ env.VALIDITY_WORK }}/native-proof-intent.json
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Verify Proof B and confirm the registered Taproot payout
         if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
@@ -445,7 +460,7 @@ jobs:
         run: |
           umask 077
           work="$VALIDITY_WORK"
-          args=("$work" "$work/bitcoind")
+          args=("$work" "$work/bitcoind" --proof-b-sha256 "$NATIVE_PROOF_B_SHA")
           duration=230s
           key="$work/release-key.bin"
           if [[ "$NATIVE_REGISTRATION" == true ]]; then
@@ -469,7 +484,8 @@ jobs:
               $intent[0] as $selected |
               .releaseProof.instance == $selected.instance and
               .releaseProof.inputSha256 == $input and $input == $selected.inputSha256 and
-              .releaseProof.bundleSha256 == $proof and .releaseProof.verifyingKeySha256 == $key and
+              .releaseProof.bundleSha256 == $proof and $proof == env.NATIVE_PROOF_B_SHA and
+              .releaseProof.verifyingKeySha256 == $key and
               .releaseProof.checkpointSha256 == $checkpoint and $checkpoint == $selected.checkpointSha256 and
               .releaseProof.proofASha256 == $selected.proofASha256 and .nativeCheckpoint.cut == $selected.cut and
               .zeno.eligibleMomentum == $selected.eligibleMomentum and
@@ -493,17 +509,6 @@ jobs:
                 }
               ' "$work/release.json" >/dev/null
           fi
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
-        with:
-          name: zeno-validity-release-proof-b
-          path: |
-            ${{ env.VALIDITY_WORK }}/accepted-release-input.json
-            ${{ env.VALIDITY_WORK }}/accepted-release-proof.json
-            ${{ env.VALIDITY_WORK }}/native-proof-intent.json
-          if-no-files-found: error
-          retention-days: 90
 
       - name: Bind the published release receipt to the native checkpoint
         if: inputs.mode != 'capture'

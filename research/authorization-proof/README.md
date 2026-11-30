@@ -705,8 +705,10 @@ output left without a valid completion record for inspection.
 
 After the native checkpoint replay, pass both pins to `prepare`. Use
 the existing `prove-registered` command to write
-`accepted-release-proof.json` for that intent. Confirm with the same
-pins and the encrypted file.
+`accepted-release-proof.json` for that intent. The workflow retains the
+verified Proof B bundle and its intent before opening starts. The
+payout receipt binds the same proof digest. Confirm with the same pins
+and the encrypted file.
 
 ```sh
 python3 -B -m vault_evidence.native_proof_regtest prepare "$WORK" "$BITCOIND" \

@@ -41,6 +41,25 @@ class NativeProofReleaseTests(unittest.TestCase):
         verify.assert_called_once()
         release.assert_not_called()
 
+    def test_changed_retained_proof_refused_before_replaying_checkpoint(self):
+        work = Path("/regtest-fixture")
+        with (
+            patch.object(Path, "is_file", return_value=True),
+            patch.object(Path, "exists", return_value=False),
+            patch.object(gate, "artifact_digest", return_value="ab" * 32) as digest,
+            patch.object(gate, "authenticated_witness") as replay,
+            patch.object(gate, "verify_selected_proof") as verify,
+            patch.object(gate.praxis_payout, "open_payout") as opening,
+            patch.object(gate, "release") as release,
+        ):
+            with self.assertRaisesRegex(RegtestError, "retained Proof B digest differs"):
+                gate.confirm(work, None, proof_b_sha="cd" * 32)
+        digest.assert_called_once_with(work / gate.BUNDLE, 16_384)
+        replay.assert_not_called()
+        verify.assert_not_called()
+        opening.assert_not_called()
+        release.assert_not_called()
+
     def test_replaced_registration_refused_before_selecting_a_key(self):
         with (
             patch.object(gate, "artifact_digest", return_value="ab" * 32),
@@ -139,7 +158,7 @@ class NativeProofReleaseTests(unittest.TestCase):
 
                 def confirm():
                     gate.confirm(work, None, registration, seal_sha=seal_sha, ciphertext=work / "ciphertext",
-                                 opened_payout=work / "payout", baby_steps=1, giant_steps=1)
+                                 opened_payout=work / "payout", baby_steps=1, giant_steps=1, proof_b_sha="08" * 32)
 
                 with patch.object(gate.praxis_payout, "open_payout", side_effect=open_payout):
                     if rejected:
@@ -153,4 +172,5 @@ class NativeProofReleaseTests(unittest.TestCase):
                             Mock(call=Mock(side_effect=[20, intent["preProofBlock"]])), None,
                         )
                         self.assertEqual(result["praxisCiphertext"]["sealSha256"], seal_sha)
+                        self.assertEqual(result["bundleSha256"], "08" * 32)
                 self.assertEqual(witness.call_args.kwargs["signed_digest"], seal["signedBytesSha256"])

@@ -169,10 +169,13 @@ def prepare(work, bitcoind, registration_sha=None, *, seal_sha=None):
 
 
 def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=None, opened_payout=None,
-            baby_steps=None, giant_steps=None):
+            baby_steps=None, giant_steps=None, proof_b_sha=None):
     bundle = work / BUNDLE
     require(bundle.is_file(), MISSING_PROOF)
     require(not (work / "release.json").exists(), "The regtest release already has a receipt")
+    bundle_sha = artifact_digest(bundle, 16_384)
+    if proof_b_sha is not None:
+        require(bundle_sha == digest32(proof_b_sha).hex(), "The retained Proof B digest differs")
     registration = regtest_registration(work)
     seal = selected_seal(work, registration_sha, seal_sha)
     _, eligible, _, selected = authenticated_witness(
@@ -184,7 +187,6 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
     require(all(intent.get(key) == value for key, value in selected.items()),
             "The persisted native proof selection differs")
     instance = selected["instance"]
-    bundle_sha = artifact_digest(bundle, 16_384)
     key_sha = (artifact_digest(work / "release-key.bin", 4096) if registration_sha is None
                else selected["verifyingKeySha256"])
     verify_selected_proof(work / "release-proof", bundle, bundle_sha, key_sha, instance)
@@ -235,11 +237,14 @@ def main():
     parser.add_argument("--praxis-opened-payout", type=Path)
     parser.add_argument("--praxis-baby-steps", type=int)
     parser.add_argument("--praxis-giant-steps", type=int)
+    parser.add_argument("--proof-b-sha256")
     args = parser.parse_args()
     if args.mode == "register" and args.registration_sha256 is not None:
         parser.error("register produces the initial registration")
     if args.mode != "register" and args.praxis_wrapper_setup_sha256 is not None:
         parser.error("the Praxis wrapper setup is selected during registration")
+    if args.mode != "confirm" and args.proof_b_sha256 is not None:
+        parser.error("the retained Proof B digest is selected during confirmation")
     if (args.praxis_compact_wrapper or args.praxis_optimized_wrapper) and (
         args.mode != "register" or not args.praxis_wrapper_setup_sha256
     ):
@@ -273,7 +278,7 @@ def main():
         else:
             confirm(args.work, args.bitcoind, args.registration_sha256, seal_sha=args.praxis_seal_sha256,
                     ciphertext=args.praxis_ciphertext, opened_payout=args.praxis_opened_payout,
-                    baby_steps=args.praxis_baby_steps, giant_steps=args.praxis_giant_steps)
+                    baby_steps=args.praxis_baby_steps, giant_steps=args.praxis_giant_steps, proof_b_sha=args.proof_b_sha256)
     except (RegtestError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         details = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__
         parser.exit(1, f"Native proof release refused: {details}\n")
