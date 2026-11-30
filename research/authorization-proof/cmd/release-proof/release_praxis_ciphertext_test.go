@@ -48,8 +48,13 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 		header := prefix[:min(len(prefix), 32<<10)]
 		tool := exec.CommandContext(t.Context(), os.Getenv("RELEASE_PRAXIS_PROOF_TOOL"), "praxis-check-header", directory, pin, "35")
 		tool.Stdin = bytes.NewReader(header)
-		if output, err := tool.Output(); err != nil || !bytes.HasPrefix(output, []byte("PRAXIS_PLAN instance=")) {
-			t.Fatalf("the registered Praxis header command did not accept the selected header: %v", err)
+		output, err := tool.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker := []byte("PRAXIS_PLAN instance=" + selection.record.Instance + " registration_sha256=" + pin + " ")
+		if bytes.Count(output, marker) != 1 {
+			t.Fatal("the Praxis header command did not report the selected registration once")
 		}
 		legacy := selection
 		legacy.record.Schema = optimizedPraxisRegistration
