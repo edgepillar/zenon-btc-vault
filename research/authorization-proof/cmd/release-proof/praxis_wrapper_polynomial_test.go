@@ -141,19 +141,39 @@ func bls377LineValue(api frontend.API, slope, intercept fields.E2, negXOverY, in
 	return line
 }
 
-func bls377PolynomialMiller(api frontend.API, g1 [3]*sw_bls12377.G1Affine, g2 [3]*sw_bls12377.G2Affine) (sw_bls12377.GT, error) {
-	var negXOverY, inverseY [3]frontend.Variable
+// The caller checks the point subgroups. Only the first G2 point may
+// need line evaluation inside the circuit. All other tables are fixed.
+func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine) (sw_bls12377.GT, error) {
+	if len(g1) == 0 || len(g1) != len(g2) {
+		return sw_bls12377.GT{}, errors.New("the polynomial Miller loop requires matching nonempty point lists")
+	}
+	for _, q := range g2[1:] {
+		if q.Lines == nil {
+			return sw_bls12377.GT{}, errors.New("only the first pairing may use variable G2 lines")
+		}
+	}
+	negXOverY := make([]frontend.Variable, len(g1))
+	inverseY := make([]frontend.Variable, len(g1))
 	for i, p := range g1 {
 		isInfinity := api.IsZero(p.Y)
 		inverseY[i] = api.Mul(api.Sub(1, isInfinity), api.Inverse(api.Select(isInfinity, 1, p.Y)))
-		negXOverY[i] = api.Neg(api.Mul(p.X, inverseY[i]))
 	}
-	if g2[1].Lines == nil || g2[2].Lines == nil {
-		return sw_bls12377.GT{}, errors.New("the polynomial Miller loop requires two fixed G2 line tables")
+	var point affineBLS377Twist
+	variableLines := g2[0].Lines == nil
+	if variableLines {
+		q := &g2[0].P
+		infinity := api.And(q.X.IsZero(api), q.Y.IsZero(api))
+		_, _, _, generator := bls12377.Generators()
+		finite := sw_bls12377.NewG2Affine(generator)
+		point.x.Select(api, infinity, finite.P.X, q.X)
+		point.y.Select(api, infinity, finite.P.Y, q.Y)
+		inverseY[0] = api.Mul(api.Sub(1, infinity), inverseY[0])
+	}
+	for i, p := range g1 {
+		negXOverY[i] = api.Neg(api.Mul(p.X, inverseY[i]))
 	}
 	var acc sw_bls12377.GT
 	acc.SetOne()
-	point := affineBLS377Twist{x: g2[0].P.X, y: g2[0].P.Y}
 	current := point
 	for bit := 62; bit >= 0; bit-- {
 		var err error
@@ -168,16 +188,20 @@ func bls377PolynomialMiller(api frontend.API, g1 [3]*sw_bls12377.G1Affine, g2 [3
 		var slope, intercept [2]fields.E2
 		if add {
 			lines = 2
-			intermediate, s, b := advanceBLS377Line(api, current, point, false)
-			slope[0], intercept[0] = s, b
-			current, slope[1], intercept[1] = advanceBLS377Line(api, current, intermediate, false)
-		} else {
-			current, slope[0], intercept[0] = advanceBLS377Line(api, current, current, true)
+		}
+		if variableLines {
+			if add {
+				intermediate, s, b := advanceBLS377Line(api, current, point, false)
+				slope[0], intercept[0] = s, b
+				current, slope[1], intercept[1] = advanceBLS377Line(api, current, intermediate, false)
+			} else {
+				current, slope[0], intercept[0] = advanceBLS377Line(api, current, current, true)
+			}
 		}
 		for i := range g1 {
 			for j := range lines {
 				s, b := slope[j], intercept[j]
-				if i != 0 {
+				if g2[i].Lines != nil {
 					fixed := (*g2[i].Lines)[j][bit]
 					s, b = fixed.R0, fixed.R1
 				}

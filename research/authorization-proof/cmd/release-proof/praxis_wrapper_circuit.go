@@ -28,7 +28,7 @@ type wrappedReleaseCircuit struct {
 
 func (c *wrappedReleaseCircuit) Define(api frontend.API) error {
 	api = binaryRangeAPI{api}
-	curve, challenge, err := c.commitmentChallenge(api)
+	curve, challenge, err := c.commitmentChallenge(api, c.checkPedersen)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,7 @@ func (c *wrappedReleaseCircuit) Define(api frontend.API) error {
 	)
 }
 
-func (c *wrappedReleaseCircuit) commitmentChallenge(api frontend.API) (*sw_bls12377.Curve, *sw_bls12377.Scalar, error) {
+func (c *wrappedReleaseCircuit) commitmentChallenge(api frontend.API, checkCommitment func(frontend.API) error) (*sw_bls12377.Curve, *sw_bls12377.Scalar, error) {
 	curve, err := sw_bls12377.NewCurve(api)
 	if err != nil {
 		return nil, nil, err
@@ -56,11 +56,7 @@ func (c *wrappedReleaseCircuit) commitmentChallenge(api frontend.API) (*sw_bls12
 		len(key.PublicAndCommitmentCommitted) != 1 {
 		return nil, nil, errors.New("the native wrapper requires two public scalars and one commitment")
 	}
-	commitment, err := pedersen.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, key.CommitmentKeys[0], pedersen.WithSubgroupCheck()); err != nil {
+	if err := checkCommitment(api); err != nil {
 		return nil, nil, err
 	}
 
@@ -78,6 +74,15 @@ func (c *wrappedReleaseCircuit) commitmentChallenge(api frontend.API) (*sw_bls12
 		hash.Write(curve.MarshalScalar(*field.NewElement(limb))...)
 	}
 	return curve, field.FromBits(api.ToBinary(hash.Sum())...), nil
+}
+
+func (c *wrappedReleaseCircuit) checkPedersen(api frontend.API) error {
+	commitment, err := pedersen.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
+	if err != nil {
+		return err
+	}
+	proof := &c.Proof
+	return commitment.AssertCommitment(proof.Commitments[0], proof.CommitmentPok, c.Key.CommitmentKeys[0], pedersen.WithSubgroupCheck())
 }
 
 func (c *wrappedReleaseCircuit) proofPairing(api frontend.API) *sw_bls12377.Pairing {
