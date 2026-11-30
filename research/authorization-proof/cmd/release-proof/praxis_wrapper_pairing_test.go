@@ -110,6 +110,7 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT) error {
 type foldedWrapperCircuit struct {
 	Wrapper     wrappedReleaseCircuit
 	FixedMiller sw_bls12377.GT `gnark:"-"`
+	Polynomial  bool           `gnark:"-"`
 }
 
 func (c *foldedWrapperCircuit) Define(api frontend.API) error {
@@ -122,16 +123,26 @@ func (c *foldedWrapperCircuit) Define(api frontend.API) error {
 	linear := curve.ScalarMul(&key.G1.K[3], challenge, algopts.WithNoSubgroupMembershipCheck())
 	linear = curve.AddUnified(linear, &proof.Commitments[0].G1El)
 	pairing := c.Wrapper.proofPairing(api)
-	miller, err := pairing.MillerLoop([]*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear},
-		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg})
+	g1 := [3]*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear}
+	g2 := [3]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg}
+	var miller sw_bls12377.GT
+	if c.Polynomial {
+		miller, err = bls377PolynomialMiller(api, g1, g2)
+	} else {
+		var loop *sw_bls12377.GT
+		loop, err = pairing.MillerLoop(g1[:], g2[:])
+		if err == nil {
+			miller = *loop
+		}
+	}
 	if err != nil {
 		return err
 	}
-	miller.Mul(api, *miller, c.FixedMiller)
-	return assertBLS377MillerResidue(api, *miller)
+	miller.Mul(api, miller, c.FixedMiller)
+	return assertBLS377MillerResidue(api, miller)
 }
 
-func compileFoldedWrapper(instance digest, key *groth377.VerifyingKey) (*bw6cs.R1CS, error) {
+func compileFoldedWrapper(instance digest, key *groth377.VerifyingKey, polynomial bool) (*bw6cs.R1CS, error) {
 	fixed, err := stdgroth16.ValueOfVerifyingKeyFixed[sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](key)
 	if err != nil {
 		return nil, err
@@ -148,7 +159,7 @@ func compileFoldedWrapper(instance digest, key *groth377.VerifyingKey) (*bw6cs.R
 		return nil, err
 	}
 	cs, err := compilePath(ecc.BW6_761, "praxis-folded-wrapper", &foldedWrapperCircuit{
-		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller),
+		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller), Polynomial: polynomial,
 	})
 	if err != nil {
 		return nil, err
@@ -158,11 +169,17 @@ func compileFoldedWrapper(instance digest, key *groth377.VerifyingKey) (*bw6cs.R
 
 func TestPraxisFoldedWrapperPairing(t *testing.T) {
 	instance, key, proof := wrapperLayoutProof(t)
+	t.Run("NativeMillerLoop", func(t *testing.T) { checkPraxisFoldedWrapper(t, instance, key, proof, false) })
+	t.Run("PolynomialMillerLoop", func(t *testing.T) { checkPraxisFoldedWrapper(t, instance, key, proof, true) })
+}
+
+func checkPraxisFoldedWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof, polynomial bool) {
+	t.Helper()
 	witness, err := wrappedPraxisWitness(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := compileFoldedWrapper(instance, key)
+	cs, err := compileFoldedWrapper(instance, key, polynomial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +204,7 @@ func TestPraxisFoldedWrapperPairing(t *testing.T) {
 	}
 	changed := instance
 	changed[31] ^= 1
-	wrong, err := compileFoldedWrapper(changed, key)
+	wrong, err := compileFoldedWrapper(changed, key, polynomial)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +220,6 @@ func TestPraxisFoldedWrapperPairing(t *testing.T) {
 	if err := cs.IsSolved(bad); err == nil {
 		t.Fatal("the folded pairing accepted a changed commitment opening")
 	}
-	t.Logf("PRAXIS_FOLDED_WRAPPER raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
-		cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	t.Logf("PRAXIS_FOLDED_WRAPPER polynomial_miller=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
+		polynomial, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
 }
