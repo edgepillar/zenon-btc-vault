@@ -208,7 +208,14 @@ func writePraxisCompletion(directory string, completion praxisCiphertextCompleti
 	if err == nil {
 		err = file.Sync()
 	}
-	return errors.Join(err, file.Close())
+	if err := errors.Join(err, file.Close()); err != nil {
+		return err
+	}
+	parent, err := os.Open(directory)
+	if err != nil {
+		return err
+	}
+	return errors.Join(parent.Sync(), parent.Close())
 }
 
 func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBytes, output, proposalSHA string, progress io.Writer) error {
@@ -257,23 +264,29 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	hash := sha256.New()
 	written, err := praxis.Encrypt(ctx, parameters, statement, [32]byte(selected.binding), payload,
 		io.MultiWriter(file, hash, newPraxisProgress(progress, "write", size)), budget)
-	if err == nil && written == size {
-		err = file.Sync()
+	if err == nil && written != size {
+		err = io.ErrShortWrite
 	}
-	if err := errors.Join(err, file.Close()); err != nil || written != size {
-		return fmt.Errorf("incomplete Praxis ciphertext after %d reported bytes: %v", written, err)
+	if err != nil {
+		return fmt.Errorf("incomplete Praxis ciphertext after %d reported bytes: %w", written, errors.Join(err, file.Close()))
 	}
+	ciphertextSHA := hex.EncodeToString(hash.Sum(nil))
 	if proposalSHA != "" {
-		if err := writePraxisCompletion(directory, praxisCiphertextCompletion{
+		// A restart can verify the complete stream if the final ciphertext sync is interrupted.
+		err = writePraxisCompletion(directory, praxisCiphertextCompletion{
 			Schema: praxisCompletionSchema, Instance: selected.record.Instance, RegistrationSHA256: pin,
 			SignedBytesSHA256: selected.record.SignedBytesSHA256, PayloadBytes: len(payload), ProposalSHA256: proposalSHA,
-			CiphertextBytes: written, CiphertextSHA256: hex.EncodeToString(hash.Sum(nil)),
-		}); err != nil {
-			return err
-		}
+			CiphertextBytes: written, CiphertextSHA256: ciphertextSHA,
+		})
 	}
-	fmt.Printf("PRAXIS_CIPHERTEXT_COMPLETE instance=%x registration_sha256=%x signed_bytes_sha256=%s payload_bytes=%d ciphertext_bytes=%d ciphertext_sha256=%x\n",
-		selected.instance, selected.binding, selected.record.SignedBytesSHA256, len(payload), written, hash.Sum(nil))
+	if err == nil {
+		err = file.Sync()
+	}
+	if err := errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("could not finalize the Praxis ciphertext: %w", err)
+	}
+	fmt.Printf("PRAXIS_CIPHERTEXT_COMPLETE instance=%x registration_sha256=%x signed_bytes_sha256=%s payload_bytes=%d ciphertext_bytes=%d ciphertext_sha256=%s\n",
+		selected.instance, selected.binding, selected.record.SignedBytesSHA256, len(payload), written, ciphertextSHA)
 	return nil
 }
 

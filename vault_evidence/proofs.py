@@ -15,10 +15,13 @@ BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 MAX_EVIDENCE = 96 * 1024
 
 
-def write_private(path, content):
+def write_private(path, content, *, durable=False):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "wb") as out:
         out.write(content)
+        if durable:
+            out.flush()
+            os.fsync(out.fileno())
 
 
 def read_json(path, maximum=MAX_EVIDENCE):

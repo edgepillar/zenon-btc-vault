@@ -698,12 +698,13 @@ The resume step plans the expected layout and checks the full ciphertext
 file's SHA-256 before sending Proof A. The acceptance record carries the
 seal digest. Preserve that digest from before submission.
 
-The pending encryptor syncs and closes the ciphertext before recording
-its completion. If sealing stops before creating the seal, repeat
-`seal-praxis` with the same pending proposal and ciphertext. Recovery
-checks the completion record against the registration and payout, then
-checks the full ciphertext's layout, size and SHA-256. Preserve any
-output left without a valid completion record for inspection.
+The pending encryptor records the size and SHA-256 after writing the
+complete stream and before syncing the ciphertext. If the process exits
+before creating the seal, repeat `seal-praxis` with the same pending proposal
+and ciphertext. Recovery checks the completion record against the
+registration and payout, verifies the layout and hashes every ciphertext
+byte. It syncs the verified file and its directory before writing the seal.
+Preserve any output left without a valid completion record for inspection.
 
 After the native checkpoint replay, pass both pins to `prepare`. Use
 the existing `prove-registered` command to write

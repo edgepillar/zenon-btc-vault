@@ -59,6 +59,14 @@ def requires_payout_opening(work):
     return (work / SEAL).exists() or (acceptance.exists() and "praxisSealSha256" in read_json(acceptance))
 
 
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
     require(not (work / SEAL).exists(), "A Praxis ciphertext seal already exists")
@@ -94,19 +102,21 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     digest32(ciphertext_sha)
     if recovered:
         verify_layout(work, completion)
-        verify_ciphertext(ciphertext, completion)
+        verify_ciphertext(ciphertext, completion, durable=True)
     else:
-        info = ciphertext.stat()
+        info = ciphertext.lstat()
         require(reported == (registration["instance"], registration_sha, registration["signedBytesSha256"],
                              str(len(raw)), str(size), ciphertext_sha) and
                 stat.S_ISREG(info.st_mode) and info.st_size == size,
                 "The encryptor output differs from its completion record")
 
+    sync_directory(ciphertext.parent)
     require(proposal_digest(work) == captured_proposal and not (work / "acceptance.json").exists(),
             "The pending proposal changed during Praxis encryption")
     seal = {**expected, "schema": SCHEMA, "ciphertextBytes": size, "ciphertextSha256": ciphertext_sha}
     encoded = (json.dumps(seal, separators=(",", ":")) + "\n").encode("ascii")
-    write_private(work / SEAL, encoded)
+    write_private(work / SEAL, encoded, durable=True)
+    sync_directory(work)
     if recovered:
         print(f"NATIVE_PRAXIS_COMPLETION_REUSED {ciphertext_sha} {size}")
     print(f"NATIVE_PRAXIS_SEALED {sha256(encoded).hexdigest()} {ciphertext_sha} {size}")
@@ -141,14 +151,19 @@ def verify_layout(work, seal, *, records=None):
             "The sealed ciphertext size differs from the registered Praxis statement")
 
 
-def verify_ciphertext(ciphertext, seal):
+def ciphertext_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def verify_ciphertext(ciphertext, seal, *, durable=False):
     size = seal["ciphertextBytes"]
-    expected = ciphertext.stat()
-    require(stat.S_ISREG(expected.st_mode) and expected.st_size == size, "The sealed ciphertext size differs")
+    info = ciphertext.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_size == size, "The sealed ciphertext size or type differs")
+    expected = ciphertext_identity(info)
     digest = sha256()
-    with ciphertext.open("rb") as stream:
-        opened = os.fstat(stream.fileno())
-        require(os.path.samestat(expected, opened) and opened.st_size == size, "The sealed ciphertext changed before opening")
+    descriptor = os.open(ciphertext, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        require(ciphertext_identity(os.fstat(descriptor)) == expected, "The sealed ciphertext changed before opening")
         remaining = size
         while remaining:
             block = stream.read(min(remaining, 4 << 20))
@@ -156,7 +171,11 @@ def verify_ciphertext(ciphertext, seal):
             digest.update(block)
             remaining -= len(block)
         require(not stream.read(1), "The sealed ciphertext has trailing bytes")
-    require(digest.hexdigest() == seal["ciphertextSha256"], "The sealed ciphertext digest differs")
+        require(digest.hexdigest() == seal["ciphertextSha256"], "The sealed ciphertext digest differs")
+        if durable:
+            os.fsync(descriptor)
+        require(ciphertext_identity(os.fstat(descriptor)) == expected == ciphertext_identity(ciphertext.lstat()),
+                "The sealed ciphertext changed during verification")
 
 
 def open_payout(work, bundle, bundle_sha, seal, ciphertext, output, baby_steps, giant_steps):

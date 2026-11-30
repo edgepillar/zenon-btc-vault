@@ -1,6 +1,5 @@
 """Exercise the ciphertext pins and the pre-Settlement seal."""
 
-from contextlib import nullcontext
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -147,41 +146,70 @@ class PraxisPayoutTests(unittest.TestCase):
     def test_sealed_ciphertext_rejects_same_size_substitution(self):
         original = b"original ciphertext"
         record = {"ciphertextBytes": len(original), "ciphertextSha256": sha256(original).hexdigest()}
-        info = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(original), st_dev=1, st_ino=2)
+        info = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(original), st_dev=1, st_ino=2,
+                               st_mtime_ns=0, st_ctime_ns=0)
         for data in (original, b"x" + original[1:]):
             with self.subTest(changed=data != original):
-                stream = BytesIO(data)
-                stream.fileno = lambda: 1
                 path = Mock()
-                path.stat.return_value = info
-                path.open.return_value = nullcontext(stream)
-                with patch.object(praxis.os, "fstat", return_value=info):
+                path.lstat.return_value = info
+                with (
+                    patch.object(praxis.os, "open", return_value=42),
+                    patch.object(praxis.os, "fdopen", return_value=BytesIO(data)),
+                    patch.object(praxis.os, "fstat", return_value=info),
+                    patch.object(praxis.os, "fsync") as sync,
+                ):
                     if data == original:
-                        praxis.verify_ciphertext(path, record)
+                        praxis.verify_ciphertext(path, record, durable=True)
+                        sync.assert_called_once_with(42)
                     else:
                         with self.assertRaisesRegex(RegtestError, "ciphertext digest differs"):
-                            praxis.verify_ciphertext(path, record)
+                            praxis.verify_ciphertext(path, record, durable=True)
+                        sync.assert_not_called()
+
+    def test_recovery_rejects_a_replaced_ciphertext_after_hashing(self):
+        data = b"original ciphertext"
+        record = {"ciphertextBytes": len(data), "ciphertextSha256": sha256(data).hexdigest()}
+        original = SimpleNamespace(st_mode=stat.S_IFREG, st_size=len(data), st_dev=1, st_ino=2,
+                                   st_mtime_ns=0, st_ctime_ns=0)
+        replaced = SimpleNamespace(**{**vars(original), "st_ino": 3})
+        path = Mock()
+        path.lstat.side_effect = [original, replaced]
+        with (
+            patch.object(praxis.os, "open", return_value=42),
+            patch.object(praxis.os, "fdopen", return_value=BytesIO(data)),
+            patch.object(praxis.os, "fstat", return_value=original),
+            patch.object(praxis.os, "fsync") as sync,
+        ):
+            with self.assertRaisesRegex(RegtestError, "ciphertext changed during verification"):
+                praxis.verify_ciphertext(path, record, durable=True)
+            sync.assert_called_once_with(42)
 
     def test_incomplete_encryption_cannot_write_the_seal(self):
         raw = b"payout"
         registration = {"instance": "a4" * 32, "signedBytesSha256": sha256(raw).hexdigest()}
         work = Path("/regtest-fixture")
+        ciphertext = work / "partial-ciphertext"
+        paths = set()
         with (
-            patch.object(Path, "exists", return_value=False),
+            patch.object(Path, "exists", lambda path: path in paths),
             patch.object(praxis, "pinned_record", return_value=registration),
             patch.object(praxis, "proposal_digest", return_value="a5" * 32),
             patch.object(praxis.subprocess, "run", return_value=CompletedProcess([], 0, b"prefix only")) as run,
             patch.object(praxis, "write_private") as write,
         ):
             with self.assertRaisesRegex(RegtestError, "did not report one complete ciphertext"):
-                praxis.write_seal(work, "a6" * 32, raw, work / "partial-ciphertext", 1024)
-        self.assertEqual(run.call_args.kwargs["input"], raw)
-        write.assert_not_called()
+                praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024)
+            self.assertEqual(run.call_args.kwargs["input"], raw)
+            paths.add(ciphertext)
+            with self.assertRaisesRegex(RegtestError, "existing ciphertext has no completion record"):
+                praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024)
+            self.assertEqual(run.call_count, 1)
+            write.assert_not_called()
 
     def test_recovers_ciphertext_only_for_the_original_pending_proposal(self):
         raw = b"payout"
         work = Path("/regtest-fixture")
-        ciphertext = work / "praxis-ciphertext"
+        ciphertext = Path("/ciphertext-fixture/praxis-ciphertext")
         registration_sha, proposal_sha, ciphertext_sha = ("a6" * 32, "a5" * 32, "b7" * 32)
         registration = {"instance": "a4" * 32, "signedBytesSha256": sha256(raw).hexdigest()}
         completion = {
@@ -198,15 +226,23 @@ class PraxisPayoutTests(unittest.TestCase):
             patch.object(praxis.subprocess, "run") as run,
             patch.object(praxis, "verify_layout") as layout,
             patch.object(praxis, "verify_ciphertext") as verify,
+            patch.object(praxis, "sync_directory") as sync,
             patch.object(praxis, "write_private") as write,
             patch("builtins.print"),
         ):
             praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
             layout.assert_called_once_with(work, completion)
-            verify.assert_called_once_with(ciphertext, completion)
+            verify.assert_called_once_with(ciphertext, completion, durable=True)
             self.assertEqual(write.call_args.args[0], work / praxis.SEAL)
             self.assertEqual(json.loads(write.call_args.args[1]), {**completion, "schema": praxis.SCHEMA})
+            self.assertEqual(write.call_args.kwargs, {"durable": True})
+            self.assertEqual([call.args for call in sync.call_args_list], [(ciphertext.parent,), (work,)])
             write.reset_mock()
+            sync.reset_mock(side_effect=True)
+            sync.side_effect = OSError("ciphertext directory sync failed")
+            with self.assertRaisesRegex(OSError, "directory sync failed"):
+                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+            write.assert_not_called()
             proposal.return_value = "b8" * 32
             with self.assertRaisesRegex(RegtestError, "differs from the pending proposal"):
                 praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
