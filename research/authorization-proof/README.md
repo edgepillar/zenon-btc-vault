@@ -467,6 +467,15 @@ became the input for the BN254 outer stage in the same attempt.
 [Compressed proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15340851275) ·
 [BN254 outer job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141580694440)
 
+The BN254 outer step constructed and verified its proof in 18 minutes
+and 44 seconds. Its proof SHA-256 is
+`ea44018926176ccb2ffc3b5e68d6ff3a19340efb9036427ead4bad2cdc14a17d`.
+The same attempt selected its 353,354-byte archive for final Groth16
+proving, with archive SHA-256
+`4c004cd2b042c472b8b0d27fa03fc5b7bb12d3ad8a9afe0cc4524ad7e9403ab8`.
+[Outer proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15340923330) ·
+[Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141586707370)
+
 A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
 used that archive to encode the first 16 coordinates of a Praxis
 ciphertext for a fixture message. It verified the source run, registration

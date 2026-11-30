@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	bls12377 "github.com/consensys/gnark-crypto/ecc/bls12-377"
@@ -17,6 +20,48 @@ import (
 func TestPraxisCompactWrapperPairing(t *testing.T) {
 	instance, key, proof := wrapperLayoutProof(t)
 	checkPraxisCompactWrapper(t, instance, key, proof)
+}
+
+func TestPraxisCompactWrapperQuotients(t *testing.T) {
+	if os.Getenv("RELEASE_PRAXIS_COMPACT_QAP") != "true" {
+		t.Skip("The hosted quotient qualification allocates the full interpolation domain")
+	}
+	instance, key, proof := wrapperLayoutProof(t)
+	statement, packed := checkPraxisCompactWrapper(t, instance, key, proof)
+	start := time.Now()
+	point := *new(bw6fr.Element).SetUint64(5)
+	qap, err := statement.BuildUnpaddedKeyQuotient(packed, point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	interpolation := time.Since(start)
+	domain, rowPoints := bqs.QuadraticDomainSize(statement.Constraints(), statement.WitnessBits(), statement.CosetSize())
+	selectedPoints := rowPoints + statement.WitnessBits() + 2
+	if len(qap.Coefficients) != selectedPoints-1 || len(qap.Remainder) != rowPoints {
+		t.Fatal("the compact verifier quotients differ from the selected domain")
+	}
+	hash := sha256.New()
+	for _, coefficient := range qap.Coefficients {
+		encoded := coefficient.Bytes()
+		hash.Write(encoded[:])
+	}
+	changed := instance
+	changed[15] ^= 1
+	cs, err := compileCompactWrappedRelease(changed, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, err := wrappedPraxisBase(cs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alternate, err := base.SubstituteProducts(wideReleaseProductBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkWideQAPFactors(t, statement, alternate, packed, point, qap.Left, qap.Right)
+	t.Logf("PRAXIS_COMPACT_QUOTIENTS ambient=%d selected_points=%d key_coefficients=%d other_coefficients=%d remainder_coefficients=%d interpolate_ms=%d direct_evaluation=matched sha256=%x",
+		domain, selectedPoints, len(qap.Coefficients), len(qap.Coefficients)+1, len(qap.Remainder), interpolation.Milliseconds(), hash.Sum(nil))
 }
 
 type bls377ResidueCircuit struct{ Miller sw_bls12377.GT }
@@ -57,7 +102,7 @@ func TestPraxisBLS377MillerResidue(t *testing.T) {
 	}
 }
 
-func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof) *bqs.WideLinkedSystem {
+func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof) (*bqs.WideLinkedSystem, []byte) {
 	t.Helper()
 	witness, err := wrappedPraxisWitness(proof)
 	if err != nil {
@@ -106,5 +151,5 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	}
 	t.Logf("PRAXIS_COMPACT_WRAPPER raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
 		cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
-	return statement
+	return statement, packed
 }

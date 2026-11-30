@@ -122,7 +122,7 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	bindingDigest := [32]byte(binding.Sum(nil))
 	checkWidePraxisCiphertext(t, statement, bindingDigest, 0)
 	t.Run("PolynomialPairings", func(t *testing.T) {
-		compact := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof))
+		compact, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof))
 		checkWidePraxisCiphertext(t, compact, bindingDigest, 8)
 	})
 }
