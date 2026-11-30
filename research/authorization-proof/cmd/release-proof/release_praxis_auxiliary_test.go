@@ -4,7 +4,9 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -13,20 +15,31 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-func retainedPraxisOpeningFixture(t *testing.T) (praxis.Parameters, *bqs.WideLinkedSystem, [32]byte, []byte) {
+func retainedPraxisOpeningFixture(t *testing.T, schema int) (praxis.Parameters, *bqs.WideLinkedSystem, [32]byte, []byte) {
 	t.Helper()
 	cert := retainedReleaseCertificate(t)
 	prepared, manifest := prepareRetainedPraxisWrapper(t, &cert)
 	selection := praxisRegistration{
-		record:   publicProofRegistration{Schema: optimizedPraxisRegistration},
+		record:   publicProofRegistration{Schema: schema},
 		instance: cert.instance,
 		wrapper:  prepared,
+	}
+	if schema == fusedPraxisRegistration {
+		selection = loadRetainedFusedPraxisRegistration(t, prepared, manifest)
+		if selection.instance != cert.instance {
+			t.Fatal("the registered opening instance differs from the retained Proof B")
+		}
+	} else {
+		binding := sha256.New()
+		binding.Write(cert.instance[:])
+		binding.Write(manifest)
+		selection.binding = digest(binding.Sum(nil))
 	}
 	statement, err := selection.publicStatement()
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, err := prepared.prove(&cert)
+	proof, err := selection.wrapper.prove(&cert)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,14 +51,50 @@ func retainedPraxisOpeningFixture(t *testing.T) (praxis.Parameters, *bqs.WideLin
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := sha256.New()
-	binding.Write(cert.instance[:])
-	binding.Write(manifest)
-	return selection.parameters(), statement, [32]byte(binding.Sum(nil)), packed
+	return selection.parameters(), statement, [32]byte(selection.binding), packed
+}
+
+func loadRetainedFusedPraxisRegistration(t *testing.T, prepared *praxisWrapper, wrapperManifest []byte) praxisRegistration {
+	t.Helper()
+	const recordName = "native-proof-registration.json"
+	const archivedPin = "d6738a18c89a50ed1d91d8bdd1ebe83d96b2ee333f65e5dac0a6a1d22110f976"
+	source := filepath.Dir(os.Getenv("RELEASE_RELATION_BUNDLE"))
+	raw, err := readPinned(filepath.Join(source, recordName), archivedPin, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record publicProofRegistration
+	if err := json.Unmarshal(raw, &record); err != nil || record.Schema != directPraxisRegistration {
+		t.Fatalf("expected the retained native registration: %v", err)
+	}
+	directory := filepath.Dir(prepared.directory)
+	setup, err := readPinned(filepath.Join(source, "setup", preparedSetupFile), record.SetupSHA256, 8192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProofArtifact(filepath.Join(directory, "setup", preparedSetupFile), setup); err != nil {
+		t.Fatal(err)
+	}
+	record.Schema = fusedPraxisRegistration
+	record.PraxisWrapperSetupSHA256 = shaHex(wrapperManifest)
+	raw, err = json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProofArtifact(filepath.Join(directory, recordName), raw); err != nil {
+		t.Fatal(err)
+	}
+	selection, err := loadPraxisRegistration(directory, shaHex(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PRAXIS_OPENING_REGISTRATION schema=%d archived_registration_sha256=%s registration_sha256=%x wrapper_setup_sha256=%s",
+		record.Schema, archivedPin, selection.binding, record.PraxisWrapperSetupSHA256)
+	return selection
 }
 
 func TestRetainedPraxisCoordinateOpening(t *testing.T) {
-	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t)
+	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t, optimizedPraxisRegistration)
 	const records = 1024
 	payload := []byte("retained Proof B ciphertext fixture")
 	report, err := praxis.MeasureCoordinateOpening(t.Context(), parameters, statement, binding, packed, payload, records)
@@ -63,7 +112,15 @@ func TestRetainedPraxisCoordinateOpening(t *testing.T) {
 }
 
 func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
-	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t)
+	schema, expectedBits, expectedBytes := optimizedPraxisRegistration, 5_151_213, int64(141_276_192)
+	switch os.Getenv("RELEASE_PRAXIS_OPENING_SCHEMA") {
+	case "", "4":
+	case "5":
+		schema, expectedBits, expectedBytes = fusedPraxisRegistration, 3_502_969, 126_891_552
+	default:
+		t.Fatal("invalid retained Praxis opening schema")
+	}
+	parameters, statement, binding, packed := retainedPraxisOpeningFixture(t, schema)
 	payload := []byte("retained Proof B auxiliary fixture")
 	var search *praxis.SearchBudget
 	if os.Getenv("RELEASE_PRAXIS_MEASURE_NATIVE_SEARCH") == "true" {
@@ -78,11 +135,14 @@ func TestRetainedPraxisAuxiliaryOpening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if statement.WitnessBits() != 5_151_213 || report.Bytes != 141_276_192 {
-		t.Fatalf("the schema 4 auxiliary fixture dimensions changed: bits=%d bytes=%d", statement.WitnessBits(), report.Bytes)
+	if statement.WitnessBits() != expectedBits || report.Bytes != expectedBytes ||
+		report.PrefixRecords != 16 || report.PrefixBytes != 874_730 {
+		t.Fatalf("the schema %d opening fixture dimensions changed: bits=%d auxiliary=%d prefix=%d",
+			schema, statement.WitnessBits(), report.Bytes, report.PrefixBytes)
 	}
-	t.Logf("PRAXIS_AUXILIARY_COST rows=%d witness_bits=%d auxiliary_bytes=%d witness_ms=%d fold_ms=%d encode_ms=%d quotient_ms=%d combination_ms=%d search_ms=%d fixture_authenticated=true coordinate_stream=false signed_search=%t",
-		statement.Constraints(), statement.WitnessBits(), report.Bytes, report.WitnessPreparation.Milliseconds(),
+	t.Logf("PRAXIS_AUXILIARY_COST schema=%d rows=%d witness_bits=%d auxiliary_bytes=%d prefix_records=%d prefix_bytes=%d prefix_sha256=%x prefix_read_ms=%d witness_ms=%d fold_ms=%d encode_ms=%d quotient_ms=%d combination_ms=%d search_ms=%d fixture_authenticated=true complete_stream=false signed_search=%t",
+		schema, statement.Constraints(), statement.WitnessBits(), report.Bytes, report.PrefixRecords,
+		report.PrefixBytes, report.PrefixSHA256, report.ReadPrefix.Milliseconds(), report.WitnessPreparation.Milliseconds(),
 		report.Fold.Milliseconds(), report.Encode.Milliseconds(), report.Quotient.Milliseconds(), report.Combination.Milliseconds(),
 		report.Search.Milliseconds(), search != nil)
 }

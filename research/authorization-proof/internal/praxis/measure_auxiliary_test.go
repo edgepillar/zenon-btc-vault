@@ -19,8 +19,9 @@ func TestPraxisAuxiliaryOpeningFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Bytes <= 0 || report.Search <= 0 {
-		t.Fatal("the fixture did not encode auxiliary bases and run the signed search")
+	if report.Bytes <= 0 || report.PrefixRecords != 16 || report.PrefixBytes <= 0 ||
+		report.ReadPrefix <= 0 || report.Search <= 0 {
+		t.Fatal("the fixture must read its coordinate prefix and combine the auxiliary bases before search")
 	}
 }
 

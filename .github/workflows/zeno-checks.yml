@@ -21,6 +21,11 @@ on:
         type: choice
         options: [ubuntu-24.04, ubuntu-24.04-arm]
         default: ubuntu-24.04
+      praxis_opening_schema:
+        description: Select the registered Praxis schema for auxiliary opening and signed search measurements
+        type: choice
+        options: ['4', '5']
+        default: '4'
       accepted_release_run:
         description: Completed devnet and regtest source run ID
         type: string
@@ -420,6 +425,7 @@ jobs:
         env:
           RELEASE_RELATION_PROFILE: native-taproot
           RELEASE_PRAXIS_MEASURE_NATIVE_SEARCH: ${{ inputs.sprint_b == 'release-praxis-native-search' }}
+          RELEASE_PRAXIS_OPENING_SCHEMA: ${{ inputs.praxis_opening_schema }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"

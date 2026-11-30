@@ -24,11 +24,15 @@ func prepareRetainedPraxisWrapper(t *testing.T, cert *releaseCertificate) (*prax
 		t.Fatal(err)
 	}
 	work := t.TempDir()
+	setup := filepath.Join(work, "setup")
+	if err := os.Mkdir(setup, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	var key bytes.Buffer
 	if _, err := cert.key.WriteTo(&key); err != nil {
 		t.Fatal(err)
 	}
-	keyPath, keySHA := filepath.Join(work, "release-bn254.vk"), shaHex(key.Bytes())
+	keyPath, keySHA := filepath.Join(setup, "release-bn254.vk"), shaHex(key.Bytes())
 	if err := writeProofArtifact(keyPath, key.Bytes()); err != nil {
 		t.Fatal(err)
 	}
