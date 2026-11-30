@@ -1120,6 +1120,29 @@ projection and completed the 16-coordinate prefix. The proof, setup and
 prefix process took 813.39 seconds and peaked at 4,640,784 KiB RSS.
 [Schema 4 witness from the native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353139584/job/141630998675)
 
+### Bounded coordinate opening measurements
+
+Both Linux jobs at `f84a5829c92471c89d00db29825b80752408f384`, attempt 1,
+compared the previous one-record traversal with a windowed reader. The
+fixture used 65 coordinate records at the schema 4 point counts with
+33 selected records and four Go workers. The correctness test matched
+the one-record traversal's sums and the SHA-256 over the coordinate
+bytes on a separate 43-record fixture. The controls covered a
+wholly skipped window, a partial final window, invalid selected points
+in both groups and a truncated unselected record.
+
+| Hosted Linux runner | Record traversal | Windowed traversal | Allocations per scan |
+| --- | ---: | ---: | ---: |
+| amd64 | 3.472 s | 3.357 s | 452 to 63 |
+| arm64 | 2.430 s | 2.393 s | 453 to 65 |
+
+These are medians from three trials with two scans each. The reader
+uses about 1 MiB of additional buffering. The full ciphertext and
+opening time still require measurements of all coordinates, auxiliary
+bases and the registered signed search.
+[Linux amd64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236069/job/141644079481) ·
+[Linux arm64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236091/job/141644079746)
+
 ### Numerical checks for the compact Praxis parameters
 
 The compact profile has 5,990,415 Boolean coordinates and 10,184,721

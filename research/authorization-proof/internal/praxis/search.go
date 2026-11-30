@@ -107,18 +107,31 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 
 func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, bound *big.Int,
 	giantSteps, count, slots int) (*big.Int, error) {
+	table, interval, err := buildBabyStepTable[I](ctx, base, count, slots)
+	if err != nil {
+		return nil, err
+	}
+	return scanGiantSteps(ctx, table, base, target, interval, bound, giantSteps, count)
+}
+
+func buildBabyStepTable[I babyStepIndex](ctx context.Context, base bw6.GT, count, slots int) (babyStepTable[I], bw6.GT, error) {
 	table := babyStepTable[I]{make([]uint64, slots), make([]I, slots)}
 	var value bw6.GT
 	value.SetOne()
 	for i := range count {
 		if i%4096 == 0 {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return babyStepTable[I]{}, bw6.GT{}, err
 			}
 		}
 		table.insert(searchFingerprint(&value), i)
 		value.Mul(&value, &base)
 	}
+	return table, value, nil
+}
+
+func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target, interval bw6.GT,
+	bound *big.Int, giantSteps, count int) (*big.Int, error) {
 	workers := min(runtime.GOMAXPROCS(0), max(1, giantSteps/4096))
 	searchContext, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -127,7 +140,7 @@ func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, 
 	var done sync.WaitGroup
 	for start := range workers {
 		done.Go(func() {
-			candidate := searchGiantRounds(searchContext, table, base, target, value, bound, giantSteps, count, start, workers)
+			candidate := searchGiantRounds(searchContext, table, base, target, interval, bound, giantSteps, count, start, workers)
 			if candidate != nil {
 				finish.Do(func() {
 					found = candidate

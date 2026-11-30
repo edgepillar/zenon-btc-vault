@@ -3,6 +3,7 @@ package praxis
 import (
 	"errors"
 	"math/big"
+	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -81,5 +82,38 @@ func TestSignedSearchParallelRounds(t *testing.T) {
 	beyond.Exp(base, big.NewInt(width*(rounds+1)))
 	if found, err := searchSigned(t.Context(), base, beyond, bound, budget); found != nil || !errors.Is(err, ErrSearchBudget) {
 		t.Fatalf("expected the shared round budget to stop the search, got %v: %v", found, err)
+	}
+}
+
+func TestSignedSearchProductionTable(t *testing.T) {
+	if os.Getenv("PRAXIS_MEASURE_FULL_TABLE") != "true" {
+		t.Skip("The hosted opening-cost job provisions the full baby-step table")
+	}
+	_, _, g1, g2 := bw6.Generators()
+	base, err := bw6.Pair([]bw6.G1Affine{g1}, []bw6.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const babySteps, rounds = 1 << 28, 1 << 20
+	const slots = babySteps + babySteps/3 + 1
+	t.Logf("PRAXIS_FULL_TABLE_START baby_steps=%d slots=%d table_bytes=%d workers=%d",
+		babySteps, slots, 12*int64(slots), runtime.GOMAXPROCS(0))
+	started := time.Now()
+	table, interval, err := buildBabyStepTable[uint32](t.Context(), base, babySteps, slots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("PRAXIS_FULL_TABLE_BUILT elapsed_ms=%d", time.Since(started).Milliseconds())
+	bound := big.NewInt(int64(babySteps) * (rounds + 1))
+	for _, offset := range []int64{int64(babySteps)*(rounds-1) + 47, -int64(babySteps)*(rounds-2) + 3} {
+		want := big.NewInt(offset)
+		var target bw6.GT
+		target.Exp(base, want)
+		started = time.Now()
+		found, err := scanGiantSteps(t.Context(), table, base, target, interval, bound, rounds, babySteps)
+		if err != nil || found == nil || found.Cmp(want) != 0 {
+			t.Fatalf("the full table did not recover the expected offset %d: %v, %v", offset, found, err)
+		}
+		t.Logf("PRAXIS_FULL_TABLE_SCAN giant_round_budget=%d fixture_sign=%d elapsed_ms=%d", rounds, want.Sign(), time.Since(started).Milliseconds())
 	}
 }

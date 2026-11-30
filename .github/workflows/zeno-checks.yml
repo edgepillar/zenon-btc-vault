@@ -10,14 +10,14 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference, release-praxis-opening-cost]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
         type: boolean
         default: false
       praxis_layout_runner:
-        description: Select the hosted Linux runner for the Praxis wrapper layout
+        description: Select the hosted Linux runner for Praxis layout and opening measurements
         type: choice
         options: [ubuntu-24.04, ubuntu-24.04-arm]
         default: ubuntu-24.04
@@ -580,6 +580,30 @@ jobs:
           RELEASE_PRAXIS_COMPACT_QAP=true RELEASE_PRAXIS_GROUP_FIXED_LINES=true RELEASE_PRAXIS_COMPRESSED_SQUARES=true \
             /usr/bin/time -f 'PRAXIS_COMPACT_QAP_PROCESS grouped_fixed_lines=true compressed_squares=true elapsed_seconds=%e peak_rss_kib=%M exit=%x' \
             "$work/release-proof.test" -test.timeout=3m -test.v -test.run '^TestPraxisCompactWrapperQuotients$'
+
+  praxis-opening-cost:
+    if: inputs.sprint_b == 'release-praxis-opening-cost'
+    runs-on: ${{ inputs.praxis_layout_runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Measure the default Praxis baby-step table and a bounded signed scan
+        shell: bash
+        working-directory: research/authorization-proof
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/praxis-opening-cost.XXXXXX")"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
+          export GOMAXPROCS=4 GOMEMLIMIT=8GiB PRAXIS_MEASURE_FULL_TABLE=true
+          format='PRAXIS_FULL_TABLE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 61m /usr/bin/time -f "$format" go test -mod=readonly \
+            -count=1 -timeout 59m -v -run '^TestSignedSearchProductionTable$' ./internal/praxis
 
   praxis-sis-reference:
     if: inputs.sprint_b == 'release-praxis-sis-reference'
