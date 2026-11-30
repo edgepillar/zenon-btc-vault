@@ -40,10 +40,11 @@ func releaseTranscriptHash(api frontend.API, parts ...[]uints.U8) ([]uints.U8, e
 
 // The retained key commits no public witness scalars into its transcript.
 // Hash the two uncompressed coordinates with RFC 9380 SHA-256 XMD as used
-// by the pinned BN254 backend. The outer circuit uses the same scalar field.
-func releaseCommitmentScalar(api frontend.API, bits []frontend.Variable) (frontend.Variable, error) {
-	if len(bits) != 512 || api.Compiler().Field().Cmp(ecc.BN254.ScalarField()) != 0 {
-		return nil, errors.New("the transcript requires a BN254 G1 point over its scalar field")
+// by the pinned BN254 backend. Reduce in the BN254 scalar field.
+func releaseCommitmentScalar(api frontend.API, scalar *emulated.Field[sw_bn254.ScalarField],
+	bits []frontend.Variable) (*sw_bn254.Scalar, error) {
+	if len(bits) != 512 {
+		return nil, errors.New("the transcript requires a 512-bit BN254 G1 encoding")
 	}
 	bytesAPI, err := uints.NewBytes(api)
 	if err != nil {
@@ -76,13 +77,19 @@ func releaseCommitmentScalar(api frontend.API, bits []frontend.Variable) (fronte
 	if err != nil {
 		return nil, err
 	}
-	var reduced frontend.Variable = 0
-	for _, block := range [][]uints.U8{b1, b2[:expandedBytes-len(b1)]} {
-		for _, b := range block {
-			reduced = api.Add(api.Mul(reduced, 256), bytesAPI.Value(b))
+	uniform := append(b1, b2[:expandedBytes-len(b1)]...)
+	if api.Compiler().Field().Cmp(ecc.BN254.ScalarField()) == 0 {
+		var reduced frontend.Variable = 0
+		for _, octet := range uniform {
+			reduced = api.Add(api.Mul(reduced, 256), bytesAPI.Value(octet))
 		}
+		return scalar.FromBits(api.ToBinary(reduced)...), nil
 	}
-	return reduced, nil
+	littleEndian := make([]frontend.Variable, 0, 8*len(uniform))
+	for i := len(uniform) - 1; i >= 0; i-- {
+		littleEndian = append(littleEndian, api.ToBinary(bytesAPI.Value(uniform[i]), 8)...)
+	}
+	return scalar.ReduceStrict(scalar.FromBits(littleEndian...)), nil
 }
 
 func (c *releaseRelationCircuit) Define(api frontend.API) error {
@@ -111,7 +118,7 @@ func (c *releaseRelationCircuit) Define(api frontend.API) error {
 		return err
 	}
 	raw := curve.MarshalG1(*commitment, algopts.WithCanonicalBitRepresentation())
-	commitmentScalar, err := releaseCommitmentScalar(api, raw)
+	commitmentScalar, err := releaseCommitmentScalar(api, scalar, raw)
 	if err != nil {
 		return err
 	}
@@ -119,7 +126,7 @@ func (c *releaseRelationCircuit) Define(api frontend.API) error {
 	inputs := []*sw_bn254.Scalar{
 		scalar.FromBits(api.ToBinary(c.Instance[0], 128)...),
 		scalar.FromBits(api.ToBinary(c.Instance[1], 128)...),
-		scalar.FromBits(api.ToBinary(commitmentScalar)...),
+		commitmentScalar,
 	}
 	linear, err := curve.MultiScalarMul(points, inputs, algopts.WithNoSubgroupMembershipCheck())
 	if err != nil {

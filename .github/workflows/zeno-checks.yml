@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -349,9 +349,9 @@ jobs:
           retention-days: 90
 
   release-relation:
-    if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt'
+    if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt' || inputs.sprint_b == 'release-praxis-wrapper'
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ (inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt') && 55 || 16 }}
+    timeout-minutes: ${{ (inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt' || inputs.sprint_b == 'release-praxis-wrapper') && 55 || 16 }}
     strategy:
       fail-fast: false
       matrix:
@@ -436,6 +436,7 @@ jobs:
               write_private(Path(destination) / member, read_member(archive, member, limit))
           ' "$RELATION_BYTES" "$RELATION_ARCHIVE_SHA" "$work"
       - name: Check the Groth16 verifier and measure its Boolean reduction
+        if: inputs.sprint_b != 'release-praxis-wrapper'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: ${{ inputs.sprint_b == 'release-qap' && 45 || 11 }}
@@ -457,6 +458,7 @@ jobs:
             -run '^(TestPreparedSetupKeys|TestLinkedQAPEvaluation|TestLinkedQuadraticProducts|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked))$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation
+        if: inputs.sprint_b != 'release-praxis-wrapper'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 9
@@ -469,6 +471,7 @@ jobs:
             go test -mod=readonly -count=1 -v -run '^TestRetainedReleaseProofDirectG2$' ./cmd/release-proof
 
       - name: Check the linked release relation over the BW6-761 scalar field
+        if: inputs.sprint_b != 'release-praxis-wrapper'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: ${{ (inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt') && 38 || 8 }}
@@ -495,6 +498,20 @@ jobs:
           format='WIDE_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout "$go_timeout" -v -run '^TestRetainedReleaseProofWideLinked$' ./cmd/release-proof
+
+      - name: Prove and measure the native BLS12-377 wrapper for the retained Proof B
+        if: inputs.sprint_b == 'release-praxis-wrapper'
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 46
+        run: |
+          umask 077
+          export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
+          export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
+          format='PRAXIS_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 43m -v \
+            -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
 
   registered-praxis-prefix:
     if: inputs.sprint_b == 'release-praxis-registered-prefix'
