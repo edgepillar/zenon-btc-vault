@@ -571,11 +571,15 @@ jobs:
           git -C "$work/estimator" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
           python3 -B research/authorization-proof/praxis_parameter_check.py > "$work/params.json"
+          # The image's unprivileged sage user reads only these public inputs.
+          chmod a+x "$work" "$work/estimator"
+          chmod a+r "$work/params.json"
+          chmod -R a+rX "$work/estimator/estimator"
           timeout --kill-after=10s 6m docker pull --platform linux/amd64 "$image"
           printf 'PRAXIS_SIS_INPUT source=%s estimator=%s sage=%s\n' "$GITHUB_SHA" "$estimator" "$image"
           timeout --kill-after=10s 9m docker run --rm -i --platform linux/amd64 \
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
-            --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            --user sage --cap-drop ALL --security-opt no-new-privileges \
             --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 \
             --env PYTHONPATH=/work/estimator \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
