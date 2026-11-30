@@ -457,3 +457,25 @@ was bound to the registration record's SHA-256
 and passed checked group decoding.
 [Pre-Settlement ciphertext job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46326445115/job/141546230123) ·
 [Group ciphertext design](../../docs/architecture-decisions.md#group-ciphertext-and-public-statement)
+
+### Registered Praxis encryption
+
+Build from this directory. The registration directory contains
+`native-proof-registration.json`, `setup/setup.json` and
+`setup/release-bn254.vk`. Use the SHA-256 of the registration record
+selected before Settlement. The payout file contains the binary
+transaction bytes whose digest appears in that registration.
+
+```sh
+go build -mod=readonly -trimpath -o "$RELEASE_PROOF" ./cmd/release-proof
+"$RELEASE_PROOF" praxis-plan "$REGISTRATION_DIR" "$REGISTRATION_SHA256" "$PAYOUT_BYTES"
+"$RELEASE_PROOF" praxis-encrypt "$REGISTRATION_DIR" "$REGISTRATION_SHA256" \
+  "$SIGNED_PAYOUT_FILE" "$CIPHERTEXT_BYTE_BUDGET" "$CIPHERTEXT_FILE"
+```
+
+The plan reports the compiled statement digest and required ciphertext
+bytes. The encryptor checks the signed payout digest and budget before
+creating a new private file. A complete result includes the byte count
+and SHA-256 after syncing the output. An interruption can leave a partial
+ciphertext at the requested path. The experimental profile uses the
+isolated regtest registration and the parameters measured above.

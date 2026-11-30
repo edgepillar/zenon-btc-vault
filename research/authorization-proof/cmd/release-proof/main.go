@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 func run(args []string) error {
@@ -24,6 +27,12 @@ func run(args []string) error {
 		return printRegistrationInstance(args[1], args[2], args[3])
 	case len(args) == 2 && args[0] == "prepare-registered":
 		return prepareRegisteredSetup(args[1])
+	case len(args) == 4 && args[0] == "praxis-plan":
+		return planReleasePraxis(args[1], args[2], args[3])
+	case len(args) == 6 && args[0] == "praxis-encrypt":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5])
 	case len(args) == 7 && args[0] == "prove-registered":
 		return writeRegisteredProof(args[1], args[2], args[3], args[4], args[5], args[6])
 	case len(args) == 5 && args[0] == "prove-accepted":

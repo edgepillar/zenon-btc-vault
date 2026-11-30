@@ -15,37 +15,6 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-type directG1Membership struct {
-	X, Y  directfp.Limbs
-	Curve directfp.G1Witness
-}
-
-func (c *directG1Membership) Define(api frontend.API) error {
-	return directfp.AssertFiniteG1(api, c.X, c.Y, c.Curve)
-}
-
-func directG1Assignment(point bn254.G1Affine) *directG1Membership {
-	var square, cube, ySquare fp.Element
-	square.Square(&point.X)
-	cube.Mul(&square, &point.X)
-	ySquare.Square(&point.Y)
-	cubeInteger := cube.BigInt(new(big.Int))
-	wrap := 0
-	if new(big.Int).Add(cubeInteger, big.NewInt(3)).Cmp(fp.Modulus()) >= 0 {
-		wrap = 1
-	}
-	return &directG1Membership{
-		X: baseFieldLimbs(point.X.BigInt(new(big.Int))),
-		Y: baseFieldLimbs(point.Y.BigInt(new(big.Int))),
-		Curve: directfp.G1Witness{
-			XSquare: baseFieldLimbs(square.BigInt(new(big.Int))),
-			XCube:   baseFieldLimbs(cubeInteger),
-			YSquare: baseFieldLimbs(ySquare.BigInt(new(big.Int))),
-			Wrap:    wrap,
-		},
-	}
-}
-
 func TestRetainedReleaseProofDirectG1(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	cs, err := compilePath(ecc.BN254, "release-finite-g1-membership", &directG1Membership{})

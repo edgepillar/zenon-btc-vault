@@ -510,6 +510,7 @@ jobs:
       REGISTRATION_SOURCE: cfbd74fc84a1afc5572b607832516f75d4c7bc2e
       REGISTRATION_BYTES: '1887'
       REGISTRATION_ARCHIVE_SHA: 7c7df86fd690f2532ec7daaa903ac3fc5fb3e35eadc98641565c4ed81cbd885d
+      REGISTRATION_RECORD_SHA: d6738a18c89a50ed1d91d8bdd1ebe83d96b2ee333f65e5dac0a6a1d22110f976
       GOMAXPROCS: '4'
       GOMEMLIMIT: 10GiB
     steps:
@@ -562,6 +563,25 @@ jobs:
               for member, limit in limits.items():
                   write_private(output / member, read_member(archive, member, limit))
           ' "$REGISTRATION_BYTES" "$REGISTRATION_ARCHIVE_SHA" "$work"
+      - name: Plan the registered Praxis stream and refuse mismatched payout bytes
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 9
+        run: |
+          umask 077
+          work="$RELEASE_PRAXIS_REGISTRATION"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache"
+          timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          plan="$(timeout --kill-after=5s 90s "$work/release-proof" praxis-plan "$work" "$REGISTRATION_RECORD_SHA" 35)"
+          printf '%s\n' "$plan"
+          [[ "$plan" == *'statement_sha256=33be303d9194c3c0204f6ee77eff144196f9b716bba870e0862f185a76f2ba50 payload_bytes=35 ciphertext_bytes=1036821135147' ]]
+          if wrong="$(timeout 15s "$work/release-proof" praxis-encrypt "$work" "$REGISTRATION_RECORD_SHA" \
+            "$work/native-proof-registration.json" 1 "$work/wrong-ciphertext" 2>&1)"; then
+            exit 1
+          fi
+          [[ "$wrong" == *'the payout bytes differ from the registered signed transaction' ]]
+          test ! -e "$work/wrong-ciphertext"
+          printf '%s\n' 'PRAXIS_PAYOUT_BYTES_REFUSED output_created=false'
       - name: Encode a bounded Praxis prefix from the registered instance and key
         shell: bash
         working-directory: research/authorization-proof

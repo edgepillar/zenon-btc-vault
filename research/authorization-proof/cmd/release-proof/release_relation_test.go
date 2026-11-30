@@ -27,17 +27,11 @@ func checkReleasePairing(t *testing.T, cert *releaseCertificate, scalars [3]fr.E
 
 func releasePairingInputs(t *testing.T, cert *releaseCertificate, scalars [3]fr.Element) ([4]bn254.G1Affine, [4]bn254.G2Affine) {
 	t.Helper()
-	proof, vk := &cert.proof, &cert.key
-	var linear, alphaNeg bn254.G1Affine
-	if _, err := linear.MultiExp(vk.G1.K[1:], scalars[:], ecc.MultiExpConfig{}); err != nil {
+	points, twists, err := releasePairingPoints(cert, scalars)
+	if err != nil {
 		t.Fatal(err)
 	}
-	linear.Add(&linear, &vk.G1.K[0]).Add(&linear, &proof.Commitments[0])
-	alphaNeg.Neg(&vk.G1.Alpha)
-	var deltaNeg, gammaNeg bn254.G2Affine
-	deltaNeg.Neg(&vk.G2.Delta)
-	gammaNeg.Neg(&vk.G2.Gamma)
-	return [4]bn254.G1Affine{proof.Ar, proof.Krs, linear, alphaNeg}, [4]bn254.G2Affine{proof.Bs, deltaNeg, gammaNeg, vk.G2.Beta}
+	return points, twists
 }
 
 func retainedReleaseCertificate(t *testing.T) releaseCertificate {
@@ -128,14 +122,11 @@ func TestRetainedReleaseProofRelation(t *testing.T) {
 	})
 }
 
-func releasePairingScalars(t *testing.T, cert *releaseCertificate) (scalars [3]fr.Element) {
+func releasePairingScalars(t *testing.T, cert *releaseCertificate) [3]fr.Element {
 	t.Helper()
-	derived, err := fr.Hash(cert.proof.Commitments[0].Marshal(), []byte(constraint.CommitmentDst), 1)
+	scalars, err := commitmentScalars(cert)
 	if err != nil {
 		t.Fatal(err)
 	}
-	scalars[0].SetBytes(cert.instance[:16])
-	scalars[1].SetBytes(cert.instance[16:])
-	scalars[2] = derived[0]
 	return scalars
 }

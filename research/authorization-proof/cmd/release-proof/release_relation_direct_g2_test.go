@@ -15,12 +15,6 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-type directG2Membership struct{ Point directfp.G2Point }
-
-func (c *directG2Membership) Define(api frontend.API) error {
-	return directfp.AssertFiniteG2(api, c.Point)
-}
-
 func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	cs, err := compilePath(ecc.BN254, "release-finite-g2-membership", &directG2Membership{})

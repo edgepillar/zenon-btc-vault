@@ -15,12 +15,6 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-type directTargetMultiplication struct{ Left, Right, Product directfp.Fp12 }
-
-func (c *directTargetMultiplication) Define(api frontend.API) error {
-	return directfp.AssertTargetMul(api, c.Left, c.Right, c.Product)
-}
-
 func TestRetainedReleaseProofDirectFp12(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	key := cert.key.CommitmentKeys[0]

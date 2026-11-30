@@ -22,15 +22,6 @@ func (c *directFpMultiplication) Define(api frontend.API) error {
 	return directfp.AssertMul(api, c.Left, c.Right, c.Product)
 }
 
-func baseFieldLimbs(value *big.Int) (limbs directfp.Limbs) {
-	word := new(big.Int).Set(value)
-	for i := range limbs {
-		limbs[i] = word.Uint64()
-		word.Rsh(word, 64)
-	}
-	return limbs
-}
-
 func TestRetainedReleaseProofDirectFp(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
 	cs, err := compilePath(ecc.BN254, "release-base-field-multiplication", &directFpMultiplication{})

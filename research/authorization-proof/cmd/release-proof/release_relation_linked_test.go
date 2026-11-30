@@ -29,149 +29,6 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-type releasePort struct{ field, shared string }
-
-func sharedReleasePort(field, shared string) releasePort {
-	return releasePort{field: field, shared: shared}
-}
-
-// Fixed ports are reserved for the retained key, loop constants and identities.
-func fixedReleasePort(field string) releasePort { return releasePort{field: field} }
-
-type releaseWireInput struct {
-	wire  int // -1 selects the fixed field value.
-	fixed fr.Element
-}
-
-type releaseStage struct {
-	name   string
-	source *bn254cs.R1CS
-	inputs []releaseWireInput
-}
-
-type linkedRelease struct {
-	wires       map[string]int
-	values      fr.Vector
-	stages      []releaseStage
-	instanceKey [3]bn254.G1Affine
-	rows        int
-	private     int
-	shapes      map[*bn254cs.R1CS]frontend.Circuit
-	publicOnly  bool
-}
-
-func (r *linkedRelease) compileStage(t *testing.T, label string, circuit frontend.Circuit) constraint.ConstraintSystem {
-	t.Helper()
-	source := compileDirectRelation(t, label, circuit)
-	if r != nil && r.shapes != nil {
-		r.shapes[source.(*bn254cs.R1CS)] = circuit
-	}
-	return source
-}
-
-// addStage maps every public and private frontend input to a shared wire or
-// a declared constant. gnark allocates public wires first, with wire 0 set to
-// one. Each stage retains its own disjoint block of internal wires.
-func (r *linkedRelease) addStage(t *testing.T, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) {
-	t.Helper()
-	source, ok := cs.(*bn254cs.R1CS)
-	if !ok || len(source.GetCommitments().CommitmentIndexes()) != 0 {
-		t.Fatalf("%s requires a BN254 R1CS without backend commitments", name)
-	}
-	w, err := frontend.NewWitness(assignment, fr.Modulus())
-	if err != nil {
-		t.Fatalf("%s witness: %v", name, err)
-	}
-	fields := slices.Concat(source.Public[1:], source.Secret)
-	values := w.Vector().(fr.Vector)
-	if len(values) != len(fields) {
-		t.Fatalf("%s witness length differs from the source input count", name)
-	}
-	stage := releaseStage{name: name, source: source, inputs: make([]releaseWireInput, len(fields))}
-	used := make([]bool, len(ports))
-	for i, field := range fields {
-		matched := false
-		for j, port := range ports {
-			if field != port.field && !strings.HasPrefix(field, port.field+"_") {
-				continue
-			}
-			if matched {
-				t.Fatalf("%s input %s has multiple bindings", name, field)
-			}
-			matched, used[j] = true, true
-			if port.shared == "" {
-				stage.inputs[i] = releaseWireInput{wire: -1, fixed: values[i]}
-				continue
-			}
-			key := port.shared + strings.TrimPrefix(field, port.field)
-			wire, exists := r.wires[key]
-			if !exists {
-				wire = len(r.values)
-				r.wires[key] = wire
-				value := values[i]
-				if r.publicOnly {
-					value.SetZero()
-				}
-				r.values = append(r.values, value)
-			} else if !r.publicOnly && r.values[wire] != values[i] {
-				t.Fatalf("%s input %s differs on shared wire %s", name, field, key)
-			}
-			stage.inputs[i].wire = wire
-		}
-		if !matched {
-			t.Fatalf("%s input %s requires an explicit binding", name, field)
-		}
-	}
-	for i, port := range ports {
-		if !used[i] {
-			t.Fatalf("%s binding %s did not select an input", name, port.field)
-		}
-	}
-	r.stages = append(r.stages, stage)
-	r.rows += source.GetNbConstraints()
-	r.private += source.GetNbInternalVariables()
-}
-
-type releaseStageError struct {
-	stage string
-	err   error
-}
-
-func (e *releaseStageError) Error() string { return fmt.Sprintf("%s: %v", e.stage, e.err) }
-func (e *releaseStageError) Unwrap() error { return e.err }
-
-func (r *linkedRelease) instanceWires() (indices [2][len(directfp.Limbs{})]int, err error) {
-	for i, coordinate := range [...]string{"X", "Y"} {
-		for j := range indices[i] {
-			name := fmt.Sprintf("instance.point_%s_%d", coordinate, j)
-			wire, ok := r.wires[name]
-			if !ok {
-				return indices, fmt.Errorf("missing public instance coordinate %s", name)
-			}
-			indices[i][j] = wire
-		}
-	}
-	return indices, nil
-}
-
-func (r *linkedRelease) bindInstance(instance [32]byte, values fr.Vector) (fr.Vector, error) {
-	if len(values) != len(r.values) {
-		return nil, errors.New("linked release witness has the wrong length")
-	}
-	indices, err := r.instanceWires()
-	if err != nil {
-		return nil, err
-	}
-	values = slices.Clone(values)
-	point := directG1Point(releaseInstancePoint(r.instanceKey, instance))
-	for i, coordinate := range [...]directfp.Limbs{point.X, point.Y} {
-		for j, limb := range coordinate {
-			values[indices[i][j]].SetUint64(limb.(uint64))
-		}
-	}
-	return values, nil
-}
-
 // check evaluates the same assignment against every block of gnark rows.
 // Solving the blocks in order bounds peak memory by the largest stage.
 func (r *linkedRelease) check(instance [32]byte, values fr.Vector) error {
@@ -216,48 +73,6 @@ func (r *linkedRelease) checkUsing(instance [32]byte, values fr.Vector, replacem
 		}
 	}
 	return nil
-}
-
-func (r *linkedRelease) booleanBlocks(instance [32]byte) ([]bqs.LinkedBlock, fr.Vector, []int, error) {
-	values, err := r.bindInstance(instance, r.values)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	public := make([]bool, len(values))
-	indices, err := r.instanceWires()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	for _, coordinate := range indices {
-		for _, wire := range coordinate {
-			public[wire] = true
-		}
-	}
-	sharedIndex := make([]int, len(values))
-	var shared fr.Vector
-	for wire, value := range values {
-		if public[wire] {
-			sharedIndex[wire] = -1
-		} else {
-			sharedIndex[wire] = len(shared)
-			shared = append(shared, value)
-		}
-	}
-	blocks := make([]bqs.LinkedBlock, 0, len(r.stages))
-	for _, stage := range r.stages {
-		inputs := make([]bqs.LinkedInput, len(stage.inputs))
-		for i, input := range stage.inputs {
-			inputs[i] = bqs.LinkedInput{Shared: -1, Fixed: input.fixed}
-			if input.wire >= 0 {
-				inputs[i].Shared = sharedIndex[input.wire]
-				if inputs[i].Shared == -1 {
-					inputs[i].Fixed = values[input.wire]
-				}
-			}
-		}
-		blocks = append(blocks, bqs.LinkedBlock{Source: stage.source, Inputs: inputs})
-	}
-	return blocks, shared, sharedIndex, nil
 }
 
 func (r *linkedRelease) booleanSystem(instance [32]byte) (*bqs.LinkedSystem, fr.Vector, []int, error) {
@@ -382,54 +197,22 @@ func (r *linkedRelease) reportTemplateWitnessBits(t *testing.T, widths []int) {
 	}
 }
 
-func solveOrLinkReleaseStage(t *testing.T, link *linkedRelease, name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {
-	t.Helper()
-	if link == nil {
-		return solveDirectRelation(t, cs, assignment)
-	}
-	link.addStage(t, name, cs, assignment, ports...)
-	return nil
-}
-
-func linkReleaseProofInputs(t *testing.T, link *linkedRelease, cert *releaseCertificate, challenge fr.Element) {
-	t.Helper()
-	point := directG1Assignment(cert.proof.Commitments[0])
-	transcript := link.compileStage(t, "linked-release-transcript", &directReleaseTranscript{})
-	link.addStage(t, "transcript", transcript, &directReleaseTranscript{
-		X: point.X, Y: point.Y, Curve: point.Curve, Challenge: challenge,
-	}, sharedReleasePort("X", "proof.commitment_X"), sharedReleasePort("Y", "proof.commitment_Y"),
-		sharedReleasePort("Curve", "transcript.curve"), sharedReleasePort("Challenge", "transcript.challenge"))
-	membership := link.compileStage(t, "linked-release-g2-membership", &directG2Membership{})
-	link.addStage(t, "g2-membership", membership, &directG2Membership{directG2Point(cert.proof.Bs)},
-		sharedReleasePort("Point", "proof.B"))
-}
-
 func buildLinkedRelease(t *testing.T, cert *releaseCertificate, keepShapes, publicOnly bool) *linkedRelease {
 	t.Helper()
-	scalars := releasePairingScalars(t, cert)
-	link := &linkedRelease{wires: make(map[string]int), instanceKey: [3]bn254.G1Affine(cert.key.G1.K[:3]), publicOnly: publicOnly}
-	if keepShapes {
-		link.shapes = make(map[*bn254cs.R1CS]frontend.Circuit)
+	link, err := assembleLinkedRelease(cert, keepShapes, publicOnly)
+	if err != nil {
+		t.Fatal(err)
 	}
-	linkReleaseProofInputs(t, link, cert, scalars[2])
-	qualifyDirectGroth16(t, cert, scalars, link)
-	qualifyDirectPedersen(t, cert, link)
 	return link
 }
 
-// Only the key and instance enter the registration-side assembler. The
-// generator placeholders provide typed frontend assignments and do not
-// supply any of the shared wires to the public statement.
 func buildPublicLinkedRelease(t *testing.T, key groth254.VerifyingKey, instance digest) *linkedRelease {
 	t.Helper()
-	_, _, g1, g2 := bn254.Generators()
-	placeholder := releaseCertificate{key: key, instance: instance}
-	placeholder.proof.Ar = g1
-	placeholder.proof.Krs = g1
-	placeholder.proof.Bs = g2
-	placeholder.proof.Commitments = []bn254.G1Affine{g1}
-	placeholder.proof.CommitmentPok = g1
-	return buildLinkedRelease(t, &placeholder, true, true)
+	link, err := assemblePublicRelease(key, instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return link
 }
 
 func TestRetainedReleaseProofLinked(t *testing.T) {
@@ -474,31 +257,11 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 
 func compileWideRelease(t *testing.T, link *linkedRelease) (map[*bn254cs.R1CS]constraint.ConstraintSystem, int) {
 	t.Helper()
-	wider := make(map[*bn254cs.R1CS]constraint.ConstraintSystem, len(link.shapes))
-	rows := 0
-	for _, stage := range link.stages {
-		source, found := wider[stage.source]
-		if !found {
-			shape := link.shapes[stage.source]
-			if shape == nil {
-				t.Fatalf("missing circuit shape for %s", stage.name)
-			}
-			cs, err := compilePath(ecc.BW6_761, "wide-"+stage.name, shape)
-			if err != nil {
-				t.Fatal(err)
-			}
-			wide, ok := cs.(*bw6cs.R1CS)
-			if !ok || len(wide.GetCommitments().CommitmentIndexes()) != 0 {
-				t.Fatalf("%s requires a BW6-761 R1CS without backend commitments", stage.name)
-			}
-			if !slices.Equal(stage.source.Public, wide.Public) || !slices.Equal(stage.source.Secret, wide.Secret) {
-				t.Fatalf("%s changed its original wire bindings", stage.name)
-			}
-			source, wider[stage.source] = wide, wide
-		}
-		rows += source.GetNbConstraints()
+	compiled, rows, err := compileWideStages(link)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return wider, rows
+	return compiled, rows
 }
 
 func TestRetainedReleaseProofWideLinked(t *testing.T) {
@@ -562,34 +325,12 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 func wideBooleanSystem(t *testing.T, link *linkedRelease, instance [32]byte,
 	wider map[*bn254cs.R1CS]constraint.ConstraintSystem) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
 	t.Helper()
-	blocks, values, indices, err := link.booleanBlocks(instance)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wideBlocks := make([]bqs.WideLinkedBlock, len(blocks))
-	var integer big.Int
-	for i, block := range blocks {
-		inputs := make([]bqs.WideLinkedInput, len(block.Inputs))
-		for j, input := range block.Inputs {
-			inputs[j].Shared = input.Shared
-			if input.Shared == -1 {
-				inputs[j].Fixed.SetBigInt(input.Fixed.BigInt(&integer))
-			}
-		}
-		wideBlocks[i] = bqs.WideLinkedBlock{Source: wider[block.Source].(*bw6cs.R1CS), Inputs: inputs}
-	}
-	shared := make(bw6fr.Vector, len(values))
-	for i, value := range values {
-		shared[i].SetBigInt(value.BigInt(&integer))
-	}
-	system, err := bqs.NewWideLinkedSystem(len(shared), wideBlocks)
+	system, shared, indices, err := newWideBooleanRelease(link, instance, wider)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return system, shared, indices
 }
-
-const wideReleaseProductBudget = 128
 
 func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed, binding [32]byte,
 	wider map[*bn254cs.R1CS]constraint.ConstraintSystem, key *groth254.VerifyingKey) {
