@@ -90,7 +90,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 	src := bytes.NewReader(append(bytes.Clone(encoded), 0xaa))
 	hash := sha256.New()
 	reader := coordinateReader(io.TeeReader(src, hash), l)
-	got, err := reader.sumCoordinates(t.Context(), packed, l.bits+1)
+	got, err := reader.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1)
 	if err != nil || !reflect.DeepEqual(want, got) {
 		t.Fatalf("windowed sums differ from the one-record traversal: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 			bad[offset+i] = 0xff
 		}
 		badReader := coordinateReader(bytes.NewReader(bad), l)
-		if _, err := badReader.sumCoordinates(t.Context(), packed, l.bits+1); err == nil {
+		if _, err := badReader.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1); err == nil {
 			t.Fatal("a malformed selected point in the final window was accepted")
 		}
 		if _, _, err := badReader.ReadCoordinate(); err == nil {
@@ -115,15 +115,59 @@ func TestPraxisCoordinateWindows(t *testing.T) {
 		}
 	}
 	short := coordinateReader(bytes.NewReader(encoded[:len(encoded)-1]), l)
-	if _, err := short.sumCoordinates(t.Context(), packed, l.bits+1); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if _, err := short.sumCoordinates(t.Context(), packed, l.bits+1, decodeCoordinateG1); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("a truncated unselected record must fail the complete scan: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	input := bytes.NewReader(encoded)
-	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed, l.bits+1); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
+	if _, err := coordinateReader(input, l).sumCoordinates(ctx, packed, l.bits+1, decodeCoordinateG1); !errors.Is(err, context.Canceled) || input.Len() != len(encoded) {
 		t.Fatalf("a canceled scan consumed the ciphertext: %v", err)
 	}
+}
+
+func TestPraxisCoordinateG1(t *testing.T) {
+	_, _, generator, _ := bw6.Generators()
+	var identity, negative, torsion, mixed bw6.G1Affine
+	negative.Neg(&generator)
+	torsion.X.SetOne() // (1,0) is an on-curve point of order two.
+	mixed.Add(&generator, &torsion)
+	check := func(name string, encoded []byte, accepted bool) {
+		t.Helper()
+		var gnark, coordinate bw6.G1Affine
+		gnarkErr := decodeG1(encoded, &gnark)
+		coordinateErr := decodeCoordinateG1(encoded, &coordinate)
+		if (gnarkErr == nil) != accepted || (coordinateErr == nil) != accepted ||
+			(accepted && gnark != coordinate) {
+			t.Fatalf("%s: canonical decoder error %v, coordinate decoder error %v", name, gnarkErr, coordinateErr)
+		}
+	}
+	for _, fixture := range []struct {
+		name     string
+		point    bw6.G1Affine
+		accepted bool
+	}{
+		{"identity", identity, true},
+		{"generator", generator, true},
+		{"negative generator", negative, true},
+		{"torsion", torsion, false},
+		{"generator plus torsion", mixed, false},
+	} {
+		if !fixture.point.IsOnCurve() {
+			t.Fatalf("%s fixture is off the curve", fixture.name)
+		}
+		encoded := fixture.point.Bytes()
+		check(fixture.name, encoded[:], fixture.accepted)
+	}
+	encoded := generator.Bytes()
+	check("short point", encoded[:len(encoded)-1], false)
+	check("trailing byte", append(encoded[:], 0), false)
+	check("invalid tag", bytes.Repeat([]byte{0xff}, len(encoded)), false)
+	raw := generator.RawBytes()
+	check("uncompressed point", raw[:], false)
+	infinity := identity.Bytes()
+	infinity[len(infinity)-1] = 1
+	check("noncanonical identity", infinity[:], false)
 }
 
 func BenchmarkPraxisCoordinateSums(b *testing.B) {
@@ -135,7 +179,7 @@ func BenchmarkPraxisCoordinateSums(b *testing.B) {
 	}{
 		{"per-record", sumOneRecordAtATime},
 		{"windowed", func(ctx context.Context, r *CiphertextReader, packed []byte) (witnessSums, error) {
-			return r.sumCoordinates(ctx, packed, r.layout.bits+1)
+			return r.sumCoordinates(ctx, packed, r.layout.bits+1, decodeCoordinateG1)
 		}},
 	} {
 		b.Run(variant.name, func(b *testing.B) {
@@ -180,9 +224,14 @@ func BenchmarkPraxisCoordinateColumns(b *testing.B) {
 		add  func([]byte, []int, []bw6.G1Jac, []bw6.G2Jac) error
 	}{
 		{"contiguous", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
-			return decodePointBatch(len(left)+len(right), coordinateColumnAdder(batch, selected, left, right))
+			return decodePointBatch(len(left)+len(right), coordinateColumnAdder(batch, selected, left, right, decodeG1))
 		}},
-		{"mixed-groups", accumulateCoordinateWindow},
+		{"mixed-groups", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+			return accumulateCoordinateWindow(batch, selected, left, right, decodeG1)
+		}},
+		{"shared-g1-seed", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+			return accumulateCoordinateWindow(batch, selected, left, right, decodeCoordinateG1)
+		}},
 	} {
 		b.Run(variant.name, func(b *testing.B) {
 			left := make([]bw6.G1Jac, l.g1PerCoordinate)

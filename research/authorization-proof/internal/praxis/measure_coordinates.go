@@ -18,10 +18,10 @@ import (
 )
 
 type CoordinateOpeningMeasurement struct {
-	PrefixBytes, PlannedBytes            int64
-	PrefixSHA256                         [sha256.Size]byte
-	SelectedPrefix, SelectedFull         int
-	Encode, WindowedRead, PerRecordCheck time.Duration
+	PrefixBytes, PlannedBytes                               int64
+	PrefixSHA256                                            [sha256.Size]byte
+	SelectedPrefix, SelectedFull                            int
+	Encode, WindowedRead, GnarkWindowedRead, PerRecordCheck time.Duration
 }
 
 var errCoordinateSampleComplete = errors.New("finished the bounded Praxis coordinate sample")
@@ -86,20 +86,30 @@ func MeasureCoordinateOpening(ctx context.Context, p Parameters, statement *bqs.
 	}
 
 	input := bytes.NewReader(encoded.Bytes())
-	digest := sha256.New()
-	reader, err := OpenCiphertext(p, statement, binding, len(payload), io.TeeReader(input, digest), planned)
-	if err != nil {
-		return result, err
-	}
-	reader.src = bufio.NewReaderSize(reader.src, 128<<10)
-	started = time.Now()
-	sums, err := reader.sumCoordinates(ctx, packed, records)
-	result.WindowedRead = time.Since(started)
-	if err != nil {
-		return result, err
-	}
-	if input.Len() != 0 || reader.coordinates != records || [sha256.Size]byte(digest.Sum(nil)) != result.PrefixSHA256 {
-		return result, errors.New("the Praxis coordinate scan differs from its encoded prefix")
+	var windowedSums [2]witnessSums
+	for i, variant := range []struct {
+		decode  g1Decoder
+		elapsed *time.Duration
+	}{
+		{decodeG1, &result.GnarkWindowedRead},
+		{decodeCoordinateG1, &result.WindowedRead},
+	} {
+		input.Reset(encoded.Bytes())
+		digest := sha256.New()
+		reader, err := OpenCiphertext(p, statement, binding, len(payload), io.TeeReader(input, digest), planned)
+		if err != nil {
+			return result, err
+		}
+		reader.src = bufio.NewReaderSize(reader.src, 128<<10)
+		started = time.Now()
+		windowedSums[i], err = reader.sumCoordinates(ctx, packed, records, variant.decode)
+		*variant.elapsed = time.Since(started)
+		if err != nil {
+			return result, err
+		}
+		if input.Len() != 0 || reader.coordinates != records || [sha256.Size]byte(digest.Sum(nil)) != result.PrefixSHA256 {
+			return result, errors.New("the Praxis coordinate scan differs from its encoded prefix")
+		}
 	}
 
 	input.Reset(encoded.Bytes())
@@ -113,7 +123,7 @@ func MeasureCoordinateOpening(ctx context.Context, p Parameters, statement *bqs.
 	if err != nil {
 		return result, err
 	}
-	if input.Len() != 0 || !reflect.DeepEqual(expected, sums) {
+	if input.Len() != 0 || !reflect.DeepEqual(expected, windowedSums[0]) || !reflect.DeepEqual(expected, windowedSums[1]) {
 		return result, errors.New("the Praxis coordinate sums differ from the per-record check")
 	}
 	result.SelectedPrefix = selected

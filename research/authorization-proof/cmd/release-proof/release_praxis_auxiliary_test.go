@@ -55,9 +55,10 @@ func TestRetainedPraxisCoordinateOpening(t *testing.T) {
 	if statement.WitnessBits() != 5_151_213 || report.PlannedBytes != 281_521_190_475 {
 		t.Fatalf("the schema 4 coordinate fixture dimensions changed: bits=%d bytes=%d", statement.WitnessBits(), report.PlannedBytes)
 	}
-	t.Logf("PRAXIS_COORDINATE_COST rows=%d witness_bits=%d records=%d prefix_selected=%d full_selected=%d prefix_bytes=%d full_bytes=%d prefix_sha256=%x encode_ms=%d windowed_read_ms=%d per_record_check_ms=%d complete=false",
+	t.Logf("PRAXIS_COORDINATE_COST rows=%d witness_bits=%d records=%d prefix_selected=%d full_selected=%d prefix_bytes=%d full_bytes=%d prefix_sha256=%x encode_ms=%d gnark_windowed_read_ms=%d windowed_read_ms=%d per_record_check_ms=%d complete=false",
 		statement.Constraints(), statement.WitnessBits(), records, report.SelectedPrefix, report.SelectedFull,
-		report.PrefixBytes, report.PlannedBytes, report.PrefixSHA256, report.Encode.Milliseconds(), report.WindowedRead.Milliseconds(),
+		report.PrefixBytes, report.PlannedBytes, report.PrefixSHA256, report.Encode.Milliseconds(),
+		report.GnarkWindowedRead.Milliseconds(), report.WindowedRead.Milliseconds(),
 		report.PerRecordCheck.Milliseconds())
 }
 
