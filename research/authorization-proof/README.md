@@ -698,3 +698,10 @@ pre-Settlement registration, including refusal of mismatched transaction
 bytes on standard input.
 [Bitcoin Core control](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330057127/job/141557562228) ·
 [Registered Praxis check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46330065802/job/141557593906)
+
+The Bitcoin regtest suite at `9f12c9da525cf45932ea5b67bd8c5c0d8ca40e3a`
+passed 53 unit tests and the Bitcoin Core 32.1 regtest integrations on
+Linux arm64. The runner loaded the pinned Linux arm64 release archive.
+The same source passed the default Linux amd64 regtest job.
+[Linux arm64 regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353290642/job/141631484713) ·
+[Linux amd64 regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353290024)

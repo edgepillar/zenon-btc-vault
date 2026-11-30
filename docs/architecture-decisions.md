@@ -1066,6 +1066,15 @@ projection was 256,301,372,235 bytes for the 35-byte fixture. These results
 measure the circuit and selected polynomial domain.
 [Grouped Miller qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46351708532/job/141626520147)
 
+Run `46351881502` attempt 1 at `5602140efc3485b208198d79dfe6ce05a769df8d`
+reverified the native Proof B from run `46318402491` and generated a
+292-byte BLS12-377 proof for it. The grouped verifier accepted the
+resulting 5,369,119-bit witness and refused a changed instance and
+commitment opening. The job encoded and checked the first 16 coordinate
+records using a 35-byte fixture message. It took 812.86 seconds overall
+and peaked at 4,821,408 KiB RSS with setup and proof verification included.
+[Grouped verifier with the native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46351881502/job/141627065716)
+
 Run `46352317847` attempt 1 at `7eeed1f64f5058cfeee6a5e117a99ae08b1fe94b`
 also applied gnark's compressed curve-seed exponentiation in both residue
 checks. It used 14,188 retained rows and 5,151,213 witness bits. Both

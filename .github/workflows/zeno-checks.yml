@@ -16,6 +16,11 @@ on:
         description: Replay the recorded Taproot capture archive
         type: boolean
         default: false
+      praxis_layout_runner:
+        description: Select the hosted Linux runner for the Praxis wrapper layout
+        type: choice
+        options: [ubuntu-24.04, ubuntu-24.04-arm]
+        default: ubuntu-24.04
       accepted_release_run:
         description: Completed devnet and regtest source run ID
         type: string
@@ -538,7 +543,7 @@ jobs:
 
   praxis-wrapper-layout:
     if: inputs.sprint_b == 'release-praxis-wrapper-layout'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.praxis_layout_runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
