@@ -654,6 +654,15 @@ source verifying key and wrapper setup are bound by the registration
 digest and select the equations used for planning, encryption and opening.
 [Fused verifier measurements](../../docs/architecture-decisions.md#shared-g2-membership-trace-and-fused-miller-square)
 
+Run `46420446258` attempt 1 at `fba8d11f5b45bb3c91de1430b58bb2e16c871575`
+derived the schema 5 registration from the retained pre-Settlement
+record. The planner reproduced the byte counts for the 35-byte fixture
+and the 16,384-byte payload cap under one statement digest. The bounded
+test wrote and read 16 coordinates. The header command accepted the
+schema 5 stream, and the schema 4 reader refused it with the registration
+binding held fixed.
+[Registered schema 5 qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46420446258/job/141853943458)
+
 This mode uses a disposable Linux runner labeled `zeno-praxis-isolated`
 for the release job. Provision Docker Compose, `gh` and `jq` with a
 dedicated runner identity. Supply an owned ciphertext allocation in
