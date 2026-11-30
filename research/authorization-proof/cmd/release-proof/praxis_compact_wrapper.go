@@ -61,7 +61,7 @@ func bls377ResidueRoot(_ *big.Int, input, output []*big.Int) error {
 	return nil
 }
 
-func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT) error {
+func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT, compressedSquares bool) error {
 	// Project M into the order-p^4-p^2+1 cyclotomic group using
 	// t = M^((p^6-1)(p^2+1)). The checked inverse requires M != 0.
 	var inverse, conjugate, easy, easyP2 sw_bls12377.GT
@@ -89,11 +89,16 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT) error {
 
 	// gcd(p-x, p^4-p^2+1)=r. Thus t = w^(p-x) for a nonzero
 	// cyclotomic w is exactly the condition that t has trivial pairing.
-	power := root
-	for bit := 62; bit >= 0; bit-- {
-		power.CyclotomicSquare(api, power)
-		if bls377Seed&(1<<bit) != 0 {
-			power.Mul(api, power, root)
+	var power sw_bls12377.GT
+	if compressedSquares {
+		power.ExpX0(api, root)
+	} else {
+		power = root
+		for bit := 62; bit >= 0; bit-- {
+			power.CyclotomicSquare(api, power)
+			if bls377Seed&(1<<bit) != 0 {
+				power.Mul(api, power, root)
+			}
 		}
 	}
 	rootP.Frobenius(api, root)
@@ -101,10 +106,14 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT) error {
 	return nil
 }
 
+type compactPairingOptions struct {
+	groupFixedLines, compressedSquares bool
+}
+
 type compactWrappedReleaseCircuit struct {
-	Wrapper         wrappedReleaseCircuit
-	FixedMiller     sw_bls12377.GT `gnark:"-"`
-	GroupFixedLines bool           `gnark:"-"`
+	Wrapper     wrappedReleaseCircuit
+	FixedMiller sw_bls12377.GT        `gnark:"-"`
+	Options     compactPairingOptions `gnark:"-"`
 }
 
 func (c *compactWrappedReleaseCircuit) checkPolynomialPedersen(api frontend.API) error {
@@ -114,11 +123,11 @@ func (c *compactWrappedReleaseCircuit) checkPolynomialPedersen(api frontend.API)
 	pairing.AssertIsOnG1(commitment)
 	pairing.AssertIsOnG1(opening)
 	miller, err := bls377PolynomialMiller(api, []*sw_bls12377.G1Affine{commitment, opening},
-		[]*sw_bls12377.G2Affine{&key.GSigmaNeg, &key.G}, c.GroupFixedLines)
+		[]*sw_bls12377.G2Affine{&key.GSigmaNeg, &key.G}, c.Options.groupFixedLines)
 	if err != nil {
 		return err
 	}
-	return assertBLS377MillerResidue(api, miller)
+	return assertBLS377MillerResidue(api, miller, c.Options.compressedSquares)
 }
 
 func (c *compactWrappedReleaseCircuit) Define(api frontend.API) error {
@@ -132,15 +141,15 @@ func (c *compactWrappedReleaseCircuit) Define(api frontend.API) error {
 	linear = curve.AddUnified(linear, &proof.Commitments[0].G1El)
 	c.Wrapper.proofPairing(api)
 	miller, err := bls377PolynomialMiller(api, []*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear},
-		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg}, c.GroupFixedLines)
+		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg}, c.Options.groupFixedLines)
 	if err != nil {
 		return err
 	}
 	miller.Mul(api, miller, c.FixedMiller)
-	return assertBLS377MillerResidue(api, miller)
+	return assertBLS377MillerResidue(api, miller, c.Options.compressedSquares)
 }
 
-func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey, groupFixedLines bool) (*bw6cs.R1CS, error) {
+func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey, options compactPairingOptions) (*bw6cs.R1CS, error) {
 	shape, err := wrappedReleaseShape(instance, key)
 	if err != nil {
 		return nil, err
@@ -155,7 +164,7 @@ func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey, g
 		return nil, err
 	}
 	cs, err := compilePath(ecc.BW6_761, "praxis-compact-wrapper", &compactWrappedReleaseCircuit{
-		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller), GroupFixedLines: groupFixedLines,
+		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller), Options: options,
 	})
 	if err != nil {
 		return nil, err

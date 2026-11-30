@@ -20,11 +20,21 @@ import (
 func TestPraxisCompactWrapperPairing(t *testing.T) {
 	instance, key, proof := wrapperLayoutProof(t)
 	t.Run("separate_lines", func(t *testing.T) {
-		checkPraxisCompactWrapper(t, instance, key, proof, false)
+		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{})
 	})
 	t.Run("grouped_fixed_lines", func(t *testing.T) {
-		checkPraxisCompactWrapper(t, instance, key, proof, true)
+		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{groupFixedLines: true})
 	})
+	t.Run("compressed_squares", func(t *testing.T) {
+		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{groupFixedLines: true, compressedSquares: true})
+	})
+}
+
+func compactPairingTestOptions() compactPairingOptions {
+	return compactPairingOptions{
+		groupFixedLines:   os.Getenv("RELEASE_PRAXIS_GROUP_FIXED_LINES") == "true",
+		compressedSquares: os.Getenv("RELEASE_PRAXIS_COMPRESSED_SQUARES") == "true",
+	}
 }
 
 func TestPraxisCompactWrapperQuotients(t *testing.T) {
@@ -32,8 +42,8 @@ func TestPraxisCompactWrapperQuotients(t *testing.T) {
 		t.Skip("The hosted quotient qualification allocates the full interpolation domain")
 	}
 	instance, key, proof := wrapperLayoutProof(t)
-	groupFixedLines := os.Getenv("RELEASE_PRAXIS_GROUP_FIXED_LINES") == "true"
-	statement, packed := checkPraxisCompactWrapper(t, instance, key, proof, groupFixedLines)
+	options := compactPairingTestOptions()
+	statement, packed := checkPraxisCompactWrapper(t, instance, key, proof, options)
 	start := time.Now()
 	point := *new(bw6fr.Element).SetUint64(5)
 	qap, err := statement.BuildUnpaddedKeyQuotient(packed, point)
@@ -53,7 +63,7 @@ func TestPraxisCompactWrapperQuotients(t *testing.T) {
 	}
 	changed := instance
 	changed[15] ^= 1
-	cs, err := compileCompactWrappedRelease(changed, key, groupFixedLines)
+	cs, err := compileCompactWrappedRelease(changed, key, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,10 +80,13 @@ func TestPraxisCompactWrapperQuotients(t *testing.T) {
 		domain, selectedPoints, len(qap.Coefficients), len(qap.Coefficients)+1, len(qap.Remainder), interpolation.Milliseconds(), hash.Sum(nil))
 }
 
-type bls377ResidueCircuit struct{ Miller sw_bls12377.GT }
+type bls377ResidueCircuit struct {
+	Miller            sw_bls12377.GT
+	CompressedSquares bool `gnark:"-"`
+}
 
 func (c *bls377ResidueCircuit) Define(api frontend.API) error {
-	return assertBLS377MillerResidue(api, c.Miller)
+	return assertBLS377MillerResidue(api, c.Miller, c.CompressedSquares)
 }
 
 func TestPraxisBLS377MillerResidue(t *testing.T) {
@@ -91,32 +104,36 @@ func TestPraxisBLS377MillerResidue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := compilePath(ecc.BW6_761, "praxis-bls377-residue", &bls377ResidueCircuit{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []bls12377.GT{valid, invalid, {}} {
-		native := value
-		pairing := bls12377.FinalExponentiation(&native)
-		witness, err := frontend.NewWitness(&bls377ResidueCircuit{Miller: sw_bls12377.NewGTEl(value)}, ecc.BW6_761.ScalarField())
+	var identity bls12377.GT
+	identity.SetOne()
+	for _, compressed := range []bool{false, true} {
+		cs, err := compilePath(ecc.BW6_761, "praxis-bls377-residue", &bls377ResidueCircuit{CompressedSquares: compressed})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := cs.IsSolved(witness); (err == nil) != pairing.IsOne() {
-			t.Fatalf("the residue check disagreed with final exponentiation: %v", err)
+		for _, value := range []bls12377.GT{valid, invalid, identity, {}} {
+			native := value
+			pairing := bls12377.FinalExponentiation(&native)
+			witness, err := frontend.NewWitness(&bls377ResidueCircuit{Miller: sw_bls12377.NewGTEl(value)}, ecc.BW6_761.ScalarField())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cs.IsSolved(witness); (err == nil) != pairing.IsOne() {
+				t.Fatalf("the residue check disagreed with final exponentiation with compressed squares %t: %v", compressed, err)
+			}
 		}
 	}
 }
 
 func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.VerifyingKey, proof *groth377.Proof,
-	groupFixedLines bool,
+	options compactPairingOptions,
 ) (*bqs.WideLinkedSystem, []byte) {
 	t.Helper()
 	witness, err := wrappedPraxisWitness(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs, err := compileCompactWrappedRelease(instance, key, groupFixedLines)
+	cs, err := compileCompactWrappedRelease(instance, key, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +158,7 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	}
 	changed := instance
 	changed[31] ^= 1
-	wrong, err := compileCompactWrappedRelease(changed, key, groupFixedLines)
+	wrong, err := compileCompactWrappedRelease(changed, key, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +174,7 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	if err := cs.IsSolved(bad); err == nil {
 		t.Fatal("the compact verifier accepted a changed commitment opening")
 	}
-	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
-		groupFixedLines, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
+		options.groupFixedLines, options.compressedSquares, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
 	return statement, packed
 }

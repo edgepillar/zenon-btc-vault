@@ -1044,6 +1044,28 @@ across 5,990,416 coordinates. Interpolation took 63.028 seconds. The
 whole quotient check took 96.72 seconds at 4,013,084 KiB peak RSS.
 [Compact quotient and factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46340215322/job/141589854289)
 
+### Grouped fixed Miller line factors
+
+The circuit precomputes the four cross-products of the coordinate
+ratios used to evaluate the two fixed G2 lines. At each Miller step two
+fixed-G2 lines are multiplied using coefficients in the same BLS12-377
+extension field. This reduces the number of intermediate words. Each
+Groth16 and Pedersen pairing product keeps its own residue check.
+
+Run `46351708532` attempt 1 at `6ac9bc3aa2d25319c3ea371753d89d1933bebbc9`
+measured 14,766 retained rows and 5,369,119 witness bits with grouped
+lines. The equivalent circuit with individual line factors used 16,414
+rows and 5,990,415 bits. Both accepted the same wrapper proof and refused
+a changed instance and commitment opening. The direct fixed-line control
+matched the native field product, including identity-line inputs.
+
+On the grouped layout, the full quotient used an 8,388,608-point FFT
+domain and 7,466,273 selected points. Its independent evaluation matched,
+and the process peaked at 2,055,024 KiB RSS. The 77-row ciphertext
+projection was 256,301,372,235 bytes for the 35-byte fixture. These results
+measure the circuit and selected polynomial domain.
+[Grouped Miller qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46351708532/job/141626520147)
+
 ### Numerical checks for the compact Praxis parameters
 
 The compact profile has 5,990,415 Boolean coordinates and 10,184,721
