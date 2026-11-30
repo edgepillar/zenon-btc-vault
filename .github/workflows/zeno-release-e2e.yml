@@ -330,10 +330,18 @@ jobs:
           test "$(df -PB1 "$(dirname -- "$PRAXIS_CIPHERTEXT")" | awk 'NR == 2 { print $4 }')" -ge "$((PRAXIS_BYTE_BUDGET + PRAXIS_SEAL_RESERVE))"
           test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
           format='NATIVE_PRAXIS_SEAL_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=30s 17h /usr/bin/time -f "$format" python3 -B -m vault_evidence.native_proof_regtest seal-praxis \
+          seal=(python3 -B -m vault_evidence.native_proof_regtest seal-praxis \
             "$work" "$work/bitcoind" --registration-sha256 "$NATIVE_REGISTRATION_SHA" \
-            --praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-byte-budget "$PRAXIS_BYTE_BUDGET" \
-            --praxis-encrypt-timeout 57600
+            --praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-byte-budget "$PRAXIS_BYTE_BUDGET")
+          seal_exit=0
+          timeout --kill-after=30s 17h /usr/bin/time -f "$format" "${seal[@]}" --praxis-encrypt-timeout 57600 || seal_exit=$?
+          if ((seal_exit != 0)); then
+            printf 'NATIVE_PRAXIS_SEAL_ATTEMPT_EXIT status=%s\n' "$seal_exit" >&2
+            if ((seal_exit != 124)); then
+              exit "$seal_exit"
+            fi
+            timeout --kill-after=30s 45m "${seal[@]}" --praxis-recover-seal
+          fi
           printf 'PRAXIS_SEAL_SHA=%s\n' "$(sha256sum < "$work/native-praxis-seal.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
 
       - name: Upload the public Praxis seal and wrapper verifier

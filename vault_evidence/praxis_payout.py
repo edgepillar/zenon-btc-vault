@@ -68,9 +68,27 @@ def sync_directory(path):
         os.close(descriptor)
 
 
-def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_timeout=None):
+def file_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def sync_retained_seal(path, encoded):
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(descriptor)
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and stream.read(len(encoded) + 1) == encoded,
+                "The retained Praxis seal differs from the native completion record")
+        os.fsync(descriptor)
+        expected = file_identity(info)
+        require(file_identity(os.fstat(descriptor)) == expected == file_identity(path.lstat()),
+                "The retained Praxis seal changed during recovery")
+
+
+def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_timeout=None, recover_only=False):
     require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
-    require(not (work / SEAL).exists(), "A Praxis ciphertext seal already exists")
+    seal_path = work / SEAL
+    retained_seal = seal_path.exists() or seal_path.is_symlink()
+    require(not retained_seal or recover_only, "A Praxis ciphertext seal already exists")
     registration = pinned_record(work, REGISTRATION, registration_sha)
     require(0 < len(raw) <= MAX_PAYOUT_BYTES and sha256(raw).hexdigest() == registration["signedBytesSha256"],
             "The signed payout differs from its registration")
@@ -78,6 +96,7 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_
     completion_path = work / COMPLETION
     recovered = completion_path.exists()
     if not recovered:
+        require(not recover_only, "Praxis seal recovery requires the native completion record")
         require(not ciphertext.exists(), "The existing ciphertext has no completion record")
         try:
             run = run_praxis([
@@ -122,7 +141,10 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget, *, encrypt_
             "The pending proposal changed during Praxis encryption")
     seal = {**expected, "schema": SCHEMA, "ciphertextBytes": size, "ciphertextSha256": ciphertext_sha}
     encoded = (json.dumps(seal, separators=(",", ":")) + "\n").encode("ascii")
-    write_private(work / SEAL, encoded, durable=True)
+    if retained_seal:
+        sync_retained_seal(seal_path, encoded)
+    else:
+        write_private(seal_path, encoded, durable=True)
     sync_directory(work)
     if recovered:
         print(f"NATIVE_PRAXIS_COMPLETION_REUSED {ciphertext_sha} {size}")
@@ -159,19 +181,15 @@ def verify_layout(work, seal, *, records=None, prefix=None):
             "The sealed ciphertext size differs from the registered Praxis statement")
 
 
-def ciphertext_identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
-
-
 def verify_ciphertext(ciphertext, seal, *, durable=False, work=None):
     size = seal["ciphertextBytes"]
     info = ciphertext.lstat()
     require(stat.S_ISREG(info.st_mode) and info.st_size == size, "The sealed ciphertext size or type differs")
-    expected = ciphertext_identity(info)
+    expected = file_identity(info)
     digest = sha256()
     descriptor = os.open(ciphertext, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
-        require(ciphertext_identity(os.fstat(descriptor)) == expected, "The sealed ciphertext changed before opening")
+        require(file_identity(os.fstat(descriptor)) == expected, "The sealed ciphertext changed before opening")
         remaining = size
         if work is not None:
             # This window covers the fixed header and the capped encrypted payload.
@@ -188,7 +206,7 @@ def verify_ciphertext(ciphertext, seal, *, durable=False, work=None):
         require(digest.hexdigest() == seal["ciphertextSha256"], "The sealed ciphertext digest differs")
         if durable:
             os.fsync(descriptor)
-        require(ciphertext_identity(os.fstat(descriptor)) == expected == ciphertext_identity(ciphertext.lstat()),
+        require(file_identity(os.fstat(descriptor)) == expected == file_identity(ciphertext.lstat()),
                 "The sealed ciphertext changed during verification")
 
 

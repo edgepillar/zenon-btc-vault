@@ -732,18 +732,21 @@ and the rest of the file through the same open descriptor. The acceptance
 record carries the seal digest from before submission.
 
 The pending encryptor records the size and SHA-256 after writing the
-complete stream and before syncing the ciphertext. If the process exits
-before creating the seal, repeat `seal-praxis` with the same pending proposal
-and ciphertext. Recovery checks the completion record against the
-registration and payout, then verifies the header and complete ciphertext
-digest. It syncs the verified file and its directory before writing the seal.
-Preserve any output left without a valid completion record for inspection.
+complete stream and before syncing the ciphertext. Use `--praxis-recover-seal`
+with `seal-praxis` and the original pending proposal and ciphertext to
+recover after the sealing command exits. This mode requires the
+native completion record and verifies the registered header, byte count
+and full ciphertext digest. It syncs the ciphertext and directory, then
+creates the seal or reuses an existing byte-identical seal. Preserve any
+output left without a valid completion record for inspection.
 
 The workflow gives the native encryptor 16 hours within the 17-hour
 sealing command. A native timeout stops the encryptor and waits for it to
-exit. If it recorded completion, the same sealing command verifies and
-syncs the existing ciphertext before producing the seal. The workflow
-logs the timeout and continues only after the seal is ready.
+exit. If it recorded completion, the sealing command verifies and syncs
+the existing ciphertext. If the outer 17-hour deadline is reached, the
+workflow records that attempt's timeout and gives the recovery command
+up to 45 minutes in the same attempt. Settlement remains gated on the
+verified seal.
 
 After the native checkpoint replay, pass both pins to `prepare`. Use
 the existing `prove-registered` command to write

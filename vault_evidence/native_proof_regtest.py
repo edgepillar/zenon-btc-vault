@@ -75,7 +75,7 @@ def regtest_registration(work):
     return registration
 
 
-def seal_praxis(work, registration_sha, ciphertext, byte_budget, *, encrypt_timeout=None):
+def seal_praxis(work, registration_sha, ciphertext, byte_budget, *, encrypt_timeout=None, recover_only=False):
     require(not (work / "acceptance.json").exists(), "Praxis sealing requires the pending devnet proposal")
     registration = regtest_registration(work)
     _, target = registered_target(work, registration)
@@ -86,7 +86,8 @@ def seal_praxis(work, registration_sha, ciphertext, byte_budget, *, encrypt_time
                                      original.get("praxisWrapperSetupSha256"), schema=original["schema"])
     require(pending["genesis"] == GENESIS and statement == original,
             "The pending authorization differs from the selected Proof B registration")
-    praxis_payout.write_seal(work, registration_sha, raw, ciphertext, byte_budget, encrypt_timeout=encrypt_timeout)
+    praxis_payout.write_seal(work, registration_sha, raw, ciphertext, byte_budget,
+                            encrypt_timeout=encrypt_timeout, recover_only=recover_only)
 
 
 def check_praxis(work, registration_sha, seal_sha, ciphertext):
@@ -256,7 +257,10 @@ def main():
     parser.add_argument("--praxis-seal-sha256")
     parser.add_argument("--praxis-ciphertext", type=Path)
     parser.add_argument("--praxis-byte-budget", type=int)
-    parser.add_argument("--praxis-encrypt-timeout", type=int, help="Seconds to wait for the native encryptor")
+    sealing = parser.add_mutually_exclusive_group()
+    sealing.add_argument("--praxis-encrypt-timeout", type=int, help="Seconds to wait for the native encryptor")
+    sealing.add_argument("--praxis-recover-seal", action="store_true",
+                         help="Verify a completed ciphertext without starting encryption")
     parser.add_argument("--praxis-opened-payout", type=Path)
     parser.add_argument("--praxis-baby-steps", type=int)
     parser.add_argument("--praxis-giant-steps", type=int)
@@ -278,6 +282,8 @@ def main():
         parser.error("seal-praxis requires a positive ciphertext byte budget")
     if args.praxis_encrypt_timeout is not None and (args.mode != "seal-praxis" or args.praxis_encrypt_timeout <= 0):
         parser.error("the Praxis encryption timeout requires seal-praxis and a positive number of seconds")
+    if args.praxis_recover_seal and args.mode != "seal-praxis":
+        parser.error("Praxis seal recovery requires seal-praxis")
     if args.mode == "check-praxis" and not args.praxis_seal_sha256:
         parser.error("check-praxis requires the original seal digest")
     if args.mode == "confirm" and args.praxis_seal_sha256 is not None and (
@@ -295,7 +301,7 @@ def main():
             register(args.work, args.praxis_wrapper_setup_sha256, schema=args.registration_schema)
         elif args.mode == "seal-praxis":
             seal_praxis(args.work, args.registration_sha256, args.praxis_ciphertext, args.praxis_byte_budget,
-                        encrypt_timeout=args.praxis_encrypt_timeout)
+                        encrypt_timeout=args.praxis_encrypt_timeout, recover_only=args.praxis_recover_seal)
         elif args.mode == "check-praxis":
             check_praxis(args.work, args.registration_sha256, args.praxis_seal_sha256, args.praxis_ciphertext)
         elif args.mode == "prepare":

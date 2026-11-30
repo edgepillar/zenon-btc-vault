@@ -223,6 +223,8 @@ class PraxisPayoutTests(unittest.TestCase):
             paths.add(ciphertext)
             with self.assertRaisesRegex(RegtestError, "existing ciphertext has no completion record"):
                 praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024)
+            with self.assertRaisesRegex(RegtestError, "recovery requires the native completion record"):
+                praxis.write_seal(work, "a6" * 32, raw, ciphertext, 1024, recover_only=True)
             self.assertEqual(run.call_count, 2)
             write.assert_not_called()
 
@@ -277,3 +279,70 @@ class PraxisPayoutTests(unittest.TestCase):
                     praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
                 write.assert_not_called()
                 self.assertEqual(run.call_count, int(times_out))
+
+    def test_recovery_reuses_a_written_seal_without_restarting_encryption(self):
+        raw = b"payout"
+        work = Path("/regtest-fixture")
+        ciphertext = Path("/ciphertext-fixture/praxis-ciphertext")
+        registration_sha, proposal_sha = "a6" * 32, "a5" * 32
+        registration = {"instance": "a4" * 32, "signedBytesSha256": sha256(raw).hexdigest()}
+        completion = {
+            "schema": praxis.COMPLETION_SCHEMA, **registration, "registrationSha256": registration_sha,
+            "payloadBytes": len(raw), "proposalSha256": proposal_sha,
+            "ciphertextBytes": 1024, "ciphertextSha256": "b7" * 32,
+        }
+        paths = {work / praxis.COMPLETION, work / praxis.SEAL}
+        with (
+            patch.object(Path, "exists", lambda path: path in paths),
+            patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG)),
+            patch.object(praxis, "pinned_record", return_value=registration),
+            patch.object(praxis, "proposal_digest", return_value=proposal_sha),
+            patch.object(praxis, "read_member", return_value=json.dumps(completion).encode("ascii")),
+            patch.object(praxis, "run_praxis") as run,
+            patch.object(praxis, "verify_ciphertext") as verify,
+            patch.object(praxis, "sync_directory") as sync,
+            patch.object(praxis, "write_private") as write,
+            patch.object(praxis, "sync_retained_seal") as retained,
+            patch("builtins.print") as log,
+        ):
+            with self.assertRaisesRegex(RegtestError, "ciphertext seal already exists"):
+                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+            praxis.write_seal(work, registration_sha, raw, ciphertext, 1024, recover_only=True)
+            verify.assert_called_once_with(ciphertext, completion, durable=True, work=work)
+            path, encoded = retained.call_args.args
+            self.assertEqual(path, work / praxis.SEAL)
+            self.assertEqual(json.loads(encoded), {**completion, "schema": praxis.SCHEMA})
+            self.assertEqual([call.args for call in sync.call_args_list], [(ciphertext.parent,), (work,)])
+            log.assert_any_call(f"NATIVE_PRAXIS_SEALED {sha256(encoded).hexdigest()} {'b7' * 32} 1024")
+            verify.side_effect = lambda *args, **kwargs: paths.add(work / "acceptance.json")
+            with self.assertRaisesRegex(RegtestError, "pending proposal changed"):
+                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024, recover_only=True)
+            retained.assert_called_once()
+            run.assert_not_called()
+            write.assert_not_called()
+
+    def test_retained_seal_recovery_checks_exact_bytes_and_identity(self):
+        expected = b"completed seal\n"
+        info = SimpleNamespace(st_mode=stat.S_IFREG, st_nlink=1, st_size=len(expected), st_dev=1, st_ino=2,
+                               st_mtime_ns=0, st_ctime_ns=0)
+        other = SimpleNamespace(**{**vars(info), "st_ino": 3})
+        for data, after, error in (
+            (expected, info, None),
+            (b"x" + expected[1:], info, "seal differs from the native completion record"),
+            (expected, other, "seal changed during recovery"),
+        ):
+            with (
+                self.subTest(error=error),
+                patch.object(praxis.os, "open", return_value=42),
+                patch.object(praxis.os, "fdopen", return_value=BytesIO(data)),
+                patch.object(praxis.os, "fstat", return_value=info),
+                patch.object(praxis.os, "fsync") as sync,
+            ):
+                path = Mock()
+                path.lstat.return_value = after
+                if error is None:
+                    praxis.sync_retained_seal(path, expected)
+                else:
+                    with self.assertRaisesRegex(RegtestError, error):
+                        praxis.sync_retained_seal(path, expected)
+                self.assertEqual(sync.call_count, int(data == expected))
