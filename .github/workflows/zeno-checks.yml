@@ -198,6 +198,7 @@ jobs:
     timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 220 || 145 }}
     permissions:
       actions: read
+      checks: read
       contents: read
     env:
       GOMAXPROCS: '4'

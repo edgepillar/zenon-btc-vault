@@ -17,42 +17,68 @@ else
   event=workflow_dispatch
 fi
 
-check_run() {
-  timeout 20s gh api "$1" | jq -e --arg workflow "$workflow" --arg event "$event" '
-    .id == (env.SOURCE_RUN | tonumber) and .run_attempt == 1 and
+source_conclusion() {
+  timeout 20s gh api "$1" | jq -er --arg workflow "$workflow" --arg event "$event" --arg profile "$profile" '
+    select(.id == (env.SOURCE_RUN | tonumber) and .run_attempt == 1 and
     .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and
     .head_repository.id == .repository.id and .head_sha == env.SOURCE_SHA and
-    .path == $workflow and .event == $event and .status == "completed" and .conclusion == "success"
-  ' >/dev/null
+    .path == $workflow and .event == $event and .status == "completed" and
+    (.conclusion == "success" or ($profile == "signed" and .conclusion == "failure"))) | .conclusion
+  '
 }
-check_run "$run"
-check_run "$run/attempts/1"
+conclusion="$(source_conclusion "$run")"
+[[ "$(source_conclusion "$run/attempts/1")" == "$conclusion" ]]
 
-jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg profile "$profile" '
-  def successful($name):
-    [.jobs[] | select(.name == $name and .head_sha == env.SOURCE_SHA and .conclusion == "success")] |
-    if length == 1 then .[0] else error("Expected a unique successful source job") end;
+jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg profile "$profile" --arg conclusion "$conclusion" '
+  def source_job($name; $result):
+    [.jobs[] | select(.name == $name)] |
+    if length == 1 then .[0] else error("Expected a unique source job") end |
+    select(.head_sha == env.SOURCE_SHA and .status == "completed" and .conclusion == $result);
   def passed($name):
     any(.steps[]; .name == $name and .conclusion == "success");
-  successful("groth16") as $proof |
-  successful("Isolated devnet and regtest") as $release |
+  source_job("Isolated devnet and regtest"; "success") as $release |
   select($release | passed("Apply the native checkpoint gate before the registered regtest release") and
     passed("Bind the published release receipt to the native checkpoint") and
     ($profile == "observed" or passed("Replay the signed checkpoint after stopping the devnet"))) |
-  select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
-  {groth16: $proof.id, release: $release.id}
+  if $conclusion == "success" then
+    source_job("groth16"; "success") as $proof |
+    select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
+    {groth16: $proof.id, release: $release.id}
+  else
+    source_job("groth16"; "failure") as $primary |
+    source_job("groth16-retry"; "success") as $proof |
+    select($profile == "signed" and ($release | passed("Wait for the same-run Groth16 artifact")) and
+      ($proof | passed("Confirm the runner communication failure on this attempt") and
+        passed("Generate and verify the Groth16 proof for the same journal"))) |
+    select(.total_count == (.jobs | length) and all(.jobs[];
+      .head_sha == env.SOURCE_SHA and .status == "completed" and
+      (.id == $primary.id or .conclusion == "success" or .conclusion == "skipped"))) |
+    select(. as $attempt | all(["tools", "core", "compress", "outer"][]; . as $name |
+      any($attempt.jobs[]; .name == $name and .conclusion == "success"))) |
+    {groth16: $proof.id, primaryGroth16: $primary.id, release: $release.id}
+  end
 ')"
 
-archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profile "$profile" '
+proof_archive=groth16
+if [[ "$conclusion" == failure ]]; then
+  primary="$(jq -er '.primaryGroth16 | tostring | select(test("^[1-9][0-9]{0,13}$"))' <<<"$jobs")"
+  timeout 20s gh api "repos/$GITHUB_REPOSITORY/check-runs/$primary/annotations?per_page=20" | jq -e '
+    any(.[]; .annotation_level == "failure" and (.message | startswith("The hosted runner lost communication with the server.")))
+  ' >/dev/null
+  proof_archive=groth16-retry
+fi
+
+archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profile "$profile" --arg proofArchive "$proof_archive" '
   def required($name):
-    [.artifacts[] | select(.name == ("zeno-validity-release-" + $name))] |
+    (if $name == "groth16" then $proofArchive else $name end) as $variant |
+    [.artifacts[] | select(.name == ("zeno-validity-release-" + $variant))] |
     if length == 1 then .[0] else error("Expected a unique source artifact") end |
     select(.expired == false and .size_in_bytes > 0 and .size_in_bytes <= 102400 and
       (.digest | test("^sha256:[0-9a-f]{64}$")) and
       .workflow_run.id == (env.SOURCE_RUN | tonumber) and
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
       .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == env.SOURCE_SHA) |
-    {name: $name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))};
+    {name: $name, artifactName: .name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))};
   [required("proposal"), required("groth16"), required("acceptance"), required("result")] |
   select(length == 4) |
   select($profile == "signed" or map(.id) == [15251742907, 15258302605, 15258627316, 15258602477])
@@ -64,8 +90,9 @@ while IFS=$'\t' read -r name artifact bytes digest; do
     python3 -B -m vault_evidence.native_release unpack "$work" "$name" "$profile" "$bytes" "$digest"
 done < <(jq -r '.[] | [.name, .id, .bytes, .sha256] | @tsv' <<<"$archives")
 
-check_run "$run"
-jq -cn --arg profile "$profile" --arg workflow "$workflow" --argjson jobs "$jobs" --argjson archives "$archives" '
+[[ "$(source_conclusion "$run")" == "$conclusion" ]]
+jq -cn --arg profile "$profile" --arg workflow "$workflow" --arg conclusion "$conclusion" --argjson jobs "$jobs" --argjson archives "$archives" '
   {runId: (env.SOURCE_RUN | tonumber), runAttempt: 1, headSha: env.SOURCE_SHA, profile: $profile,
-   repositoryId: (env.GITHUB_REPOSITORY_ID | tonumber), workflow: $workflow, jobs: $jobs, archives: $archives}
+   repositoryId: (env.GITHUB_REPOSITORY_ID | tonumber), workflow: $workflow, runConclusion: $conclusion,
+   jobs: $jobs, archives: $archives}
 ' > "$work/source.json"

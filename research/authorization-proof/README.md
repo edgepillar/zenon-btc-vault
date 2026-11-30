@@ -422,6 +422,13 @@ corresponding job succeeds and the artifact matches the original run and
 source revision. Submission still checks the Groth16 proof against the
 registered journal.
 
+The offline release replay records the original run conclusion and the
+Groth16 producer. It can select the same-attempt retry archive when GitHub
+records a communication loss for the primary job and the release job
+completes the native checkpoint and payout receipt gates. The replay
+checks the source metadata, archive digests and the proof for the journal
+committed by the accepted Settlement entry.
+
 Attempt 1 of `46315613831` stopped during devnet configuration. The
 configured domain had accepted `setApprovedDAModes`. The subsequent
 `setAssetConfig` send was published and its receive was unobserved at the
