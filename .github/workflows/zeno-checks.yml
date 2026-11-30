@@ -572,7 +572,8 @@ jobs:
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
           python3 -B research/authorization-proof/praxis_parameter_check.py > "$work/params.json"
           # The image's unprivileged sage user reads only these public inputs.
-          chmod a+x "$work" "$work/estimator"
+          chmod a+x "$work"
+          chmod a+rx "$work/estimator"
           chmod a+r "$work/params.json"
           chmod -R a+rX "$work/estimator/estimator"
           timeout --kill-after=10s 6m docker pull --platform linux/amd64 "$image"
