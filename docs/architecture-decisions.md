@@ -898,6 +898,70 @@ The threshold of 2 exited with a solver panic. The workflow records
 the exit of each layout attempt separately.
 [Linear compression comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46336573357/job/141578176186)
 
+### Compact Groth16 and Pedersen pairing equations
+
+The compact verifier combines the fixed instance contribution and the
+fixed alpha–beta pairing in one Miller value at compilation. It evaluates
+the remaining Groth16 and Pedersen line products separately. In the
+BLS12-377 tower, the degree-12 generator satisfies `w^12 = -5`.
+Multiplication evaluates the two degree-11 operands at all 24 roots of
+unity, multiplies the evaluations, and recovers the result modulo
+`X^12 + 5`. Each recovered coefficient has an equality constraint.
+The Boolean reduction substitutes the intermediate evaluation products
+in those linear equations, which reduces the number of retained field
+words even as the raw rank-one row count grows.
+[Polynomial arithmetic](../research/authorization-proof/cmd/release-proof/praxis_wrapper_polynomial.go)
+
+The residue check projects each Miller value into the cyclotomic
+subgroup of order `p^4 - p^2 + 1`. With curve seed `x`, the scalar
+order `r` is the gcd of that order and `p - x`. The circuit checks a
+nonzero cyclotomic witness `w` and enforces that its `(p - x)`-th power
+equals the projected Miller value. The two pairing identities therefore
+have independent residue witnesses. The verifier checks subgroup
+membership for the proof and commitment points.
+[Compact verifier](../research/authorization-proof/cmd/release-proof/praxis_compact_wrapper.go)
+
+Run `46339251628` attempt 1 at `d4d12a565095646135b49739832e3ff98c42d292`
+used one wrapper-shaped fixture across the three folded variants. Each
+variant accepted the valid proof and refused a changed instance and
+changed commitment opening.
+
+| Verifier | Retained rows | Witness bits | 35-byte ciphertext projection |
+| --- | ---: | ---: | ---: |
+| Fixed-instance baseline | 22,502 | 8,298,411 | 396,132,588,459 bytes |
+| Folded with native Miller arithmetic | 23,653 | 8,726,304 | 416,551,953,579 bytes |
+| Polynomial Groth16 Miller loop | 18,708 | 6,862,039 | 327,587,872,011 bytes |
+| Polynomial Groth16 and Pedersen Miller loops | 16,414 | 5,990,415 | 285,993,340,779 bytes |
+
+Run `46339892497` attempt 1 at `5f3d57bcda0341149ad540da5cf783c6b3c564a9`
+reproduced the compact dimensions from the registered implementation.
+The field multiplication matched gnark-crypto. The residue control
+agreed with final exponentiation on a valid product, a nonidentity
+pairing and zero. Registration schema 3 binds this statement selection
+before ciphertext generation.
+[Pairing layout measurements](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339251628/job/141586734302) ·
+[Registered implementation controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339892497/job/141588812261)
+
+Run `46339892463` attempt 1 at the registered implementation revision
+derived a schema 3 record from the archived pending devnet registration.
+The planner used the public records and keys and selected
+285,993,340,779 bytes for the 35-byte fixture. It refused the earlier
+registration digest. The prefix test matched the planner's statement
+digest and read 7,952 points. The additional 128 coordinates took 1.665
+seconds to encode, which projects to 21.6 hours for the coordinate
+section at steady throughput.
+[Compact registered plan and prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339892463/job/141588812461)
+
+Run `46340215322` attempt 1 at `8f53550b1ec179be016a840650bd1a2248a84b43`
+interpolated the compact fixture on an ambient domain of 16,777,216
+points. The key quotient, other-copy quotient and remainder had
+10,184,720, 10,184,721 and 4,194,304 coefficients respectively. Direct
+evaluation matched the three polynomials. Summing the public factors
+selected by the witness matched both interpolated witness factors
+across 5,990,416 coordinates. Interpolation took 63.028 seconds. The
+whole quotient check took 96.72 seconds at 4,013,084 KiB peak RSS.
+[Compact quotient and factor qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46340215322/job/141589854289)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.
