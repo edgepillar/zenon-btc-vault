@@ -3,7 +3,9 @@ package praxis
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"errors"
+	"math"
 	"math/big"
 	"math/bits"
 
@@ -17,6 +19,47 @@ type SearchBudget struct {
 }
 
 var ErrSearchBudget = errors.New("Praxis signed search exhausted its budget")
+
+type babyStepIndex interface {
+	~uint32 | ~uint64
+}
+
+// Steps are stored one-based so that a zero step marks an empty slot.
+// Separate slices avoid padding between a fingerprint and its step index.
+type babyStepTable[I babyStepIndex] struct {
+	fingerprints []uint64
+	steps        []I
+}
+
+func (t babyStepTable[I]) next(slot int) int {
+	slot++
+	if slot == len(t.steps) {
+		return 0
+	}
+	return slot
+}
+
+func (t babyStepTable[I]) insert(fingerprint uint64, step int) {
+	slot := int(fingerprint % uint64(len(t.steps)))
+	for t.steps[slot] != 0 {
+		slot = t.next(slot)
+	}
+	t.fingerprints[slot], t.steps[slot] = fingerprint, I(step+1)
+}
+
+func (t babyStepTable[I]) match(fingerprint uint64, verify func(int) bool) {
+	for slot := int(fingerprint % uint64(len(t.steps))); t.steps[slot] != 0; slot = t.next(slot) {
+		if t.fingerprints[slot] == fingerprint && verify(int(t.steps[slot])-1) {
+			return
+		}
+	}
+}
+
+func searchFingerprint(point *bw6.GT) uint64 {
+	encoded := point.Bytes()
+	digest := sha256.Sum256(encoded[:])
+	return binary.BigEndian.Uint64(digest[:8])
+}
 
 func searchCenter(packed []byte, count int, width uint64) (center, bound *big.Int) {
 	weight := 0
@@ -38,14 +81,31 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 	if target.IsOne() {
 		return new(big.Int), nil
 	}
-	if base.IsOne() || limits.BabySteps <= 0 || limits.GiantSteps <= 0 {
+	if base.IsOne() || bound.Sign() < 0 || limits.BabySteps <= 0 || limits.GiantSteps <= 0 {
 		return nil, ErrSearchBudget
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	count := limits.BabySteps
 	if bound.IsInt64() && bound.Int64() < int64(count) {
 		count = int(bound.Int64()) + 1
 	}
-	table := make(map[[32]byte]int, count)
+	// Keep the table below 75 percent occupancy and check its maximum
+	// backing size before allocating either slice.
+	slots := uint64(count) + uint64(count)/3 + 1
+	if slots > uint64(math.MaxInt/16) {
+		return nil, ErrSearchBudget
+	}
+	if uint64(count) <= math.MaxUint32 {
+		return searchWithTable[uint32](ctx, base, target, bound, limits.GiantSteps, count, int(slots))
+	}
+	return searchWithTable[uint64](ctx, base, target, bound, limits.GiantSteps, count, int(slots))
+}
+
+func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, bound *big.Int,
+	giantSteps, count, slots int) (*big.Int, error) {
+	table := babyStepTable[I]{make([]uint64, slots), make([]I, slots)}
 	var value bw6.GT
 	value.SetOne()
 	for i := range count {
@@ -54,8 +114,7 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 				return nil, err
 			}
 		}
-		encoded := value.Bytes()
-		table[sha256.Sum256(encoded[:])] = i
+		table.insert(searchFingerprint(&value), i)
 		value.Mul(&value, &base)
 	}
 	stride := big.NewInt(int64(count))
@@ -64,34 +123,34 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 	backward.Inverse(&forward)
 	upper, lower := target, target
 	var offset, negative, lastNegative big.Int
-	find := func(point bw6.GT, start *big.Int) *big.Int {
-		encoded := point.Bytes()
-		i, found := table[sha256.Sum256(encoded[:])]
-		if !found {
-			return nil
-		}
-		candidate := new(big.Int).Add(start, big.NewInt(int64(i)))
-		var magnitude big.Int
-		if magnitude.Abs(candidate).Cmp(bound) > 0 {
-			return nil
-		}
-		var check bw6.GT
-		if check.Exp(base, candidate).Equal(&target) {
-			return candidate
-		}
-		return nil
+	find := func(point *bw6.GT, start *big.Int) *big.Int {
+		var found *big.Int
+		table.match(searchFingerprint(point), func(i int) bool {
+			candidate := new(big.Int).Add(start, big.NewInt(int64(i)))
+			var magnitude big.Int
+			if magnitude.Abs(candidate).Cmp(bound) > 0 {
+				return false
+			}
+			var check bw6.GT
+			if !check.Exp(base, candidate).Equal(&target) {
+				return false
+			}
+			found = candidate
+			return true
+		})
+		return found
 	}
-	for i := 0; i < limits.GiantSteps; i++ {
+	for i := 0; i < giantSteps; i++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if offset.Cmp(bound) <= 0 {
-			if found := find(upper, &offset); found != nil {
+			if found := find(&upper, &offset); found != nil {
 				return found, nil
 			}
 		}
 		if i > 0 {
-			if found := find(lower, negative.Neg(&offset)); found != nil {
+			if found := find(&lower, negative.Neg(&offset)); found != nil {
 				return found, nil
 			}
 		}
