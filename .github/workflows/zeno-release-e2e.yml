@@ -13,6 +13,10 @@ on:
         type: choice
         options: [consolidation, proof-gated-46287467338, registered-proof-gated-46290258346]
         default: consolidation
+      replay_memory_limit:
+        description: Test a 13 GiB Go memory limit during archived recovery
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -716,7 +720,10 @@ jobs:
       - name: Generate and verify the Groth16 proof for the same journal
         id: groth16
         shell: bash
+        env:
+          GOMEMLIMIT: ${{ inputs.mode == 'wrapper-replay' && inputs.replay_memory_limit && '13GiB' || '' }}
         run: |
+          printf 'VALIDITY_GROTH16_GO_MEMORY_LIMIT %s\n' "${GOMEMLIMIT:-default}"
           bash research/zeno-validity-devnet/prove.sh groth16 "$VALIDITY_WORK"
           (
             cd "$VALIDITY_WORK"
