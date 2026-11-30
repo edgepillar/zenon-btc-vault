@@ -851,6 +851,15 @@ small-ciphertext controls passed.
 [Signed search qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46332873869) ·
 [Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)
 
+At `3c791c04e919e03fd8990cf7fbb914f7d2e2987e`, the signed search distributed
+giant intervals among workers sharing the same read-only table. The global
+round limit and exact group-element check applied to both signs. Two searches
+near the end of a 131,072-round budget took 2.319 seconds with one worker
+and 0.995 seconds with four on amd64. They took 2.948 and 0.739 seconds
+on arm64. Both jobs also refused an offset beyond the shared round budget.
+[Linux amd64 search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353929046/job/141633505218) ·
+[Linux arm64 search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353929108/job/141633504657)
+
 At `f404f3e4a82ed1fe6648c6c2fd889ce2392c4c34`, decryption decodes
 group points in bounded parallel windows. The coordinate reader checks
 the canonical compressed encodings and preserves the point order.
@@ -1091,6 +1100,25 @@ that projection using `--matrix-rows 103 --witness-bits 5151213 --row-points 209
 The modulus, row count, norm bound and two column caps for the sampled SIS
 reference carry over. The concrete structured security assessment and full
 encrypted release require further qualification.
+
+Run `46353139612` attempt 1 at `0d8b33232492175a1527d4004bbfe2fb8f94fb42`
+derived a schema 4 registration from the native public instance and key.
+The planner selected 281,521,190,475 bytes and refused the original
+registration digest for the derived record. The test encoded and read
+9,104 points in the 16-coordinate prefix. The next 128 coordinates took
+0.635 seconds to encode, projecting to about 7.10 hours for the coordinate
+section on that runner. Sealing, I/O, auxiliary bases and opening have
+additional costs.
+[Schema 4 registration and bounded encoding](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353139612/job/141630998701)
+
+Run `46353139584` attempt 1 at the same revision reverified the native
+Proof B from run `46318402491` and produced a 292-byte wrapper proof.
+The schema 4 statement accepted the resulting witness with the optimized
+checks. The changed instance and commitment opening were refused. The
+103-row encoder and checked reader reproduced the 281,521,190,475-byte
+projection and completed the 16-coordinate prefix. The proof, setup and
+prefix process took 813.39 seconds and peaked at 4,640,784 KiB RSS.
+[Schema 4 witness from the native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353139584/job/141630998675)
 
 ### Numerical checks for the compact Praxis parameters
 
