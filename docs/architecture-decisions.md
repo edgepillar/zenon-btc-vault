@@ -1162,6 +1162,29 @@ auxiliary bases and signed search.
 [Linux amd64 comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46378085081/job/141710307158) ·
 [Linux arm64 comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46378108790/job/141710392964)
 
+The `release-praxis-coordinate-cost` jobs at
+`86a3333c0cfb61252598f887d754d95cc452645c` replayed 31 header signatures and
+six cut state paths from run `46318402491`, attempt 1. Both reverified
+registered Proof B `394c8c0c53b5c747402f0144fedf8415fa1c85ade4a9abe6a9688f0d63f72c6d`
+and packed a schema 4 wrapper witness with 5,151,213 bits. The production
+encoder wrote 1,024 coordinate records from that statement. Each
+55,935,723-byte prefix includes the header and 35-byte fixture payload.
+The windowed reader hashed the prefix and used the wrapper witness to
+select points. A per-record decoder checked every point in the prefix and
+produced the same sums for the selected records.
+
+| Hosted Linux runner | Selected prefix records | Selected full records | Prefix encode | Windowed read | Per-record check | Projected coordinate read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 509 | 2,447,210 | 10.228 s | 38.120 s | 80.335 s | 50.9 h |
+| arm64 | 483 | 2,446,099 | 12.122 s | 35.274 s | 82.133 s | 49.6 h |
+
+The projection scales the in-memory windowed read by the total selected
+record count at the sampled rate. The full opening adds storage I/O,
+auxiliary combination and signed search. Both jobs used four Go workers
+and planned 281,521,190,475 ciphertext bytes for the complete stream.
+[amd64 native witness measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46381951703/job/141722929242) ·
+[arm64 native witness measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46381975596/job/141723004439)
+
 ### Signed opening search at the default table size
 
 In the BW6-761 pairing subgroup, conjugation gives the inverse and
