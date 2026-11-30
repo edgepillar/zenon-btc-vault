@@ -1120,6 +1120,43 @@ projection and completed the 16-coordinate prefix. The proof, setup and
 prefix process took 813.39 seconds and peaked at 4,640,784 KiB RSS.
 [Schema 4 witness from the native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46353139584/job/141630998675)
 
+### Ciphertext size bound and seeded Miller verifier
+
+The 103-row profile has 6,656 forms. Its rectangular factor grid obeys
+`L*R = 3328` and encodes `2*L + 1 + 12*R` points per coordinate. Among
+the 18 ordered factor pairs, `L=128` and `R=26` minimize the record at
+569 points or 54,624 bytes. At this record width, a 19 GiB allocation
+holds at most 373,481 witness bits plus the constant coordinate before
+the auxiliary section and header are counted.
+[Reproducible layout calculation](../research/authorization-proof/praxis_parameter_check.py)
+
+The seeded Miller experiment starts each loop with a field element `H`
+and incorporates its powers in the same squaring sequence as the lines.
+For original Miller product `M` the accumulator is `M*H^x`. A checked
+inverse and the Frobenius maps impose `(H^p/(M*H^x))^e = 1`, where
+`e=(p^6-1)(p^2+1)`. For the cyclotomic order `n=p^4-p^2+1`,
+`gcd(p-x,n)=r`, and `e*(p-x)` is invertible modulo `n/r`. This tests
+the original nonzero residue condition for each pairing product
+independently with a single Miller squaring sequence per product.
+[On Proving Pairings](https://eprint.iacr.org/2024/640.pdf)
+
+Run `46406265846` attempt 1 at `c77e90e76f66f692fe8930b469f3cc282d3df9f5`
+reverified the archived native Proof B and tested both verifiers on its
+292-byte wrapper proof. The seeded verifier refused a changed instance,
+a changed commitment opening and an all-zero seed. Both layouts used
+the 103-row matrix and encoded and read a 16-record prefix.
+
+| Verifier | Retained rows | Witness bits | Planned ciphertext bytes |
+| --- | ---: | ---: | ---: |
+| Schema 4 | 14,188 | 5,151,213 | 281,521,190,475 |
+| Seeded Miller experiment | 11,960 | 4,320,305 | 236,126,420,331 |
+
+The numerical checks reproduced the candidate size using
+`--matrix-rows 103 --witness-bits 4320305 --row-points 2097152`.
+The measurement uses a 35-byte fixture and selects the candidate in
+the test harness.
+[Native Proof B comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46406265846/job/141805301394)
+
 ### Bounded coordinate opening measurements
 
 Both Linux jobs at `f84a5829c92471c89d00db29825b80752408f384`, attempt 1,

@@ -15,6 +15,11 @@ COMPACT_WITNESS_BITS = 5_990_415
 COMPACT_ROW_POINTS = 4_194_304
 
 
+def coordinate_points(grid):
+    left, right = grid
+    return 2 * left + 1 + 12 * right
+
+
 def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, row_points=COMPACT_ROW_POINTS):
     q = int("1ae3a4617c510eac63b05c06ca1493b1a22d9f300f5138f1ef3622fba094800170b5d44300000008508c00000000001", 16)
     coset = 128
@@ -36,7 +41,13 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
                  + 2 * (3 * right_legs + (3 * forms // 2) * (quotient_chunks + remainder_chunks)
                         + 3 * (forms - 1) + 5 * (2 * forms - 1)))
     labels = g1_labels + g2_labels + 2
-    ciphertext_bytes = 696 + 35 + 16 + 96 * (g1_labels + g2_labels - 2)
+    point_bytes = 96
+    ciphertext_bytes = 696 + 35 + 16 + point_bytes * (g1_labels + g2_labels - 2)
+    half_forms = forms // 2
+    grids = [(left, half_forms // left) for left in range(1, half_forms + 1) if half_forms % left == 0]
+    smallest_grid = min(grids, key=coordinate_points)
+    record_bytes = point_bytes * coordinate_points((left_legs, right_legs))
+    minimum_record_bytes = point_bytes * coordinate_points(smallest_grid)
     label_bits = q.bit_length()
     query_bound = 2**100
     free_labels = 2**label_bits - labels - 6 * query_bound - 1
@@ -105,6 +116,15 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
         "generic_model_label_bits": label_bits,
         "forms": forms,
         "grid_legs": [left_legs, right_legs],
+        "coordinate_layout": {
+            "records": witness_bits + 1,
+            "record_bytes": record_bytes,
+            "coordinate_bytes": (witness_bits + 1) * record_bytes,
+            "grid_options": len(grids),
+            "minimum_record_grid_legs": list(smallest_grid),
+            "minimum_record_bytes": minimum_record_bytes,
+            "minimum_coordinate_bytes": (witness_bits + 1) * minimum_record_bytes,
+        },
         "projected_ciphertext_bytes_for_35_byte_payload": ciphertext_bytes,
         "msis_input": {"modulus": q, "ring_degree": ring_degree, "rows": matrix_rows,
                        "columns": (witness_bits + ring_degree - 1) // ring_degree, "norm_bound": beta},
