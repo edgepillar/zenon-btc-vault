@@ -556,9 +556,9 @@ seal at native submission and payout.
 Add `--praxis-compact-wrapper` to the registration command to select
 schema 3 and the polynomial BW6-761 verification equations. The
 registration digest fixes that selection for `praxis-plan`,
-`praxis-encrypt`, `praxis-encrypt-pending`, and `praxis-decrypt`. The record binds the BN254
-Proof B key and the BLS12-377 setup digest. The compact circuit checks
-the Groth16 and Pedersen pairing products
+`praxis-encrypt`, `praxis-encrypt-pending`, and `praxis-decrypt`. The
+record binds the BN254 Proof B key and the BLS12-377 setup digest. The
+compact circuit checks the Groth16 and Pedersen pairing products
 independently. It computes the two fully fixed Groth16 terms when
 compiling the statement.
 

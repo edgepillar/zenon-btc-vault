@@ -952,6 +952,17 @@ seconds to encode, which projects to 21.6 hours for the coordinate
 section at steady throughput.
 [Compact registered plan and prefix](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46339892463/job/141588812461)
 
+Run `46342174054` attempt 1 at `b9777ef7e481c328d1b05fb0ff952c698443dd3b`
+used signed 12-bit fixed-base windows. It encoded and read the first
+7,952 points from the registered statement and measured the next 128
+coordinates in 1.673 seconds. This projects to 21.7 hours for the
+coordinate section at steady throughput. The two separate runners
+reported similar sample times. The full size remained 285,993,340,779
+bytes. A separate Linux test matched both groups' compressed encodings
+against gnark-crypto for 4,488 scalars at four window widths.
+[Registered encoder sample](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46342174054/job/141596138490) ·
+[Fixed-base encoding controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46342173930/job/141596138297)
+
 Run `46339422208` attempt 1 at `05ab4ea1fa7fb429f30881a045343f3f9211de4b`
 checked the polynomial pairing equations with the wrappers for both
 retained Proof B profiles. Each packed witness satisfied the 16,414
