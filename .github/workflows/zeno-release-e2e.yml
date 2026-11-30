@@ -8,6 +8,11 @@ on:
         type: choice
         options: [full, proof-gated, registered-proof-gated, praxis-proof-gated, capture, wrapper-replay]
         default: full
+      capture_runner:
+        description: Hosted Linux runner for capture mode
+        type: choice
+        options: [ubuntu-24.04, ubuntu-24.04-arm]
+        default: ubuntu-24.04
       praxis_byte_budget:
         description: Ciphertext byte budget on the isolated Praxis runner
         type: string
@@ -113,7 +118,9 @@ jobs:
     name: Isolated devnet and regtest
     needs: tools
     if: ${{ !cancelled() && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
-    runs-on: ${{ fromJSON(inputs.mode == 'praxis-proof-gated' && '["self-hosted","linux","zeno-praxis-isolated"]' || '["ubuntu-24.04"]') }}
+    runs-on: >-
+      ${{ fromJSON(inputs.mode == 'praxis-proof-gated' && '["self-hosted","linux","zeno-praxis-isolated"]' ||
+          (inputs.mode == 'capture' && inputs.capture_runner == 'ubuntu-24.04-arm' && '["ubuntu-24.04-arm"]' || '["ubuntu-24.04"]')) }}
     timeout-minutes: ${{ inputs.mode == 'praxis-proof-gated' && 6600 || 350 }}
     env:
       NATIVE_REGISTRATION: ${{ inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated' }}
