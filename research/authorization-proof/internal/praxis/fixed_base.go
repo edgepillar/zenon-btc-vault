@@ -14,7 +14,6 @@ import (
 type affinePoint[A, J any] interface {
 	*A
 	FromJacobian(*J) *A
-	Neg(*A) *A
 }
 
 type jacobianPoint[A, J any] interface {
@@ -26,9 +25,11 @@ type jacobianPoint[A, J any] interface {
 
 const fixedBaseWindowBits = 14
 
+type bw6AffineCoordinates struct{ X, Y fp.Element }
+
 // Each window stores positive multiples of the shifted generator. Signed
 // digits use point negation for the other half of the window.
-func fixedBaseMultiplier[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]](
+func fixedBaseMultiplier[A ~struct{ X, Y fp.Element }, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]](
 	ctx context.Context, base A, normalize func([]J) []A, windowBits int,
 ) (func(fr.Vector) []A, error) {
 	if windowBits < 8 || windowBits > 14 {
@@ -57,42 +58,106 @@ func fixedBaseMultiplier[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]]
 	}
 
 	return func(scalars fr.Vector) []A {
-		points := make([]J, len(scalars))
+		points := make([]A, len(scalars))
 		workers := min(runtime.GOMAXPROCS(0), len(scalars))
 		var done sync.WaitGroup
 		for worker := range workers {
 			start := worker * len(scalars) / workers
 			end := (worker + 1) * len(scalars) / workers
 			done.Go(func() {
-				var opposite A
-				for i := start; i < end; i++ {
-					words := scalars[i].Bits()
-					carry := 0
-					for j, table := range windows {
-						offset := j * windowBits
-						word, shift := offset/64, offset%64
-						value := words[word] >> shift
-						if shift+windowBits > 64 && word+1 < len(words) {
-							value |= words[word+1] << (64 - shift)
+				count := end - start
+				words := make([][fr.Limbs]uint64, count)
+				carries := make([]int, count)
+				sums := make([]bw6AffineCoordinates, count)
+				addends := make([]bw6AffineCoordinates, count)
+				additions := make([]affineAddition, 0, count)
+				for i := range words {
+					words[i] = scalars[start+i].Bits()
+				}
+				for j, table := range windows {
+					offset := j * windowBits
+					word, shift := offset/64, offset%64
+					for i, scalar := range words {
+						value := scalar[word] >> shift
+						if shift+windowBits > 64 && word+1 < len(scalar) {
+							value |= scalar[word+1] << (64 - shift)
 						}
-						digit := int(value&mask) + carry
-						carry = 0
+						digit := int(value&mask) + carries[i]
+						carries[i] = 0
 						if digit >= radius {
 							digit -= 2 * radius
-							carry = 1
+							carries[i] = 1
 						}
 						if digit < 0 {
-							JP(&points[i]).AddMixed(AP(&opposite).Neg(&table[-digit]))
-						} else if digit > 0 {
-							JP(&points[i]).AddMixed(&table[digit])
+							addends[i] = bw6AffineCoordinates(table[-digit])
+							addends[i].Y.Neg(&addends[i].Y)
+						} else {
+							addends[i] = bw6AffineCoordinates(table[digit])
 						}
 					}
+					addAffineBatch(sums, addends, additions)
+				}
+				for i, sum := range sums {
+					points[start+i] = A(sum)
 				}
 			})
 		}
 		done.Wait()
-		return normalize(points)
+		return points
 	}, nil
+}
+
+type affineAddition struct {
+	index                          int
+	numerator, denominator, prefix fp.Element
+}
+
+// addAffineBatch applies one window to each scalar. The two BW6-761 curves
+// have a zero linear coefficient, so their affine addition and doubling use
+// the same formulas. One inversion serves every nonzero denominator.
+func addAffineBatch(points, addends []bw6AffineCoordinates, additions []affineAddition) {
+	additions = additions[:0]
+	product := fp.One()
+	for i := range points {
+		left, right := &points[i], &addends[i]
+		if right.X.IsZero() && right.Y.IsZero() {
+			continue
+		}
+		if left.X.IsZero() && left.Y.IsZero() {
+			*left = *right
+			continue
+		}
+		step := affineAddition{index: i, prefix: product}
+		step.denominator.Sub(&right.X, &left.X)
+		if step.denominator.IsZero() {
+			if !left.Y.Equal(&right.Y) || left.Y.IsZero() {
+				*left = bw6AffineCoordinates{}
+				continue
+			}
+			var square fp.Element
+			square.Square(&left.X)
+			step.numerator.Double(&square).Add(&step.numerator, &square)
+			step.denominator.Double(&left.Y)
+		} else {
+			step.numerator.Sub(&right.Y, &left.Y)
+		}
+		product.Mul(&product, &step.denominator)
+		additions = append(additions, step)
+	}
+	if len(additions) == 0 {
+		return
+	}
+	product.Inverse(&product)
+	for i := len(additions) - 1; i >= 0; i-- {
+		step := &additions[i]
+		left, right := &points[step.index], &addends[step.index]
+		var slope, x, y fp.Element
+		slope.Mul(&product, &step.prefix).Mul(&slope, &step.numerator)
+		product.Mul(&product, &step.denominator)
+		x.Square(&slope).Sub(&x, &left.X).Sub(&x, &right.X)
+		y.Sub(&left.X, &x).Mul(&y, &slope).Sub(&y, &left.Y)
+		*left = bw6AffineCoordinates{X: x, Y: y}
+	}
 }
 
 func batchAffineG2(points []bw6.G2Jac) []bw6.G2Affine {

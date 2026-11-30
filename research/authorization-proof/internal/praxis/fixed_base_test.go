@@ -9,8 +9,40 @@ import (
 	"time"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fp"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 )
+
+func TestAffineBatchAddition(t *testing.T) {
+	_, _, g1, g2 := bw6.Generators()
+	var twiceG1, inverseG1 bw6.G1Affine
+	twiceG1.Add(&g1, &g1)
+	inverseG1.Neg(&g1)
+	orderTwo := bw6.G1Affine{X: fp.One()}
+	left := []bw6.G1Affine{{}, g1, g1, g1, twiceG1, orderTwo}
+	right := []bw6.G1Affine{g1, {}, g1, inverseG1, g1, orderTwo}
+	sums, addends := make([]bw6AffineCoordinates, len(left)), make([]bw6AffineCoordinates, len(right))
+	for i := range left {
+		sums[i], addends[i] = bw6AffineCoordinates(left[i]), bw6AffineCoordinates(right[i])
+	}
+	addAffineBatch(sums, addends, make([]affineAddition, 0, len(sums)))
+	for i, sum := range sums {
+		var want bw6.G1Affine
+		want.Add(&left[i], &right[i])
+		if got := bw6.G1Affine(sum); got.Bytes() != want.Bytes() {
+			t.Fatalf("affine batch addition differs at G1 pair %d", i)
+		}
+	}
+	var twiceG2, threeG2 bw6.G2Affine
+	twiceG2.Add(&g2, &g2)
+	threeG2.Add(&g2, &twiceG2)
+	got := []bw6AffineCoordinates{bw6AffineCoordinates(g2), bw6AffineCoordinates(g2)}
+	addAffineBatch(got, []bw6AffineCoordinates{bw6AffineCoordinates(g2), bw6AffineCoordinates(twiceG2)}, nil)
+	first, second := bw6.G2Affine(got[0]), bw6.G2Affine(got[1])
+	if first.Bytes() != twiceG2.Bytes() || second.Bytes() != threeG2.Bytes() {
+		t.Fatal("affine batch addition differs for G2")
+	}
+}
 
 func TestFixedBaseGroupEncoding(t *testing.T) {
 	scalars := fr.Vector{fr.Element{}, fr.One()}
