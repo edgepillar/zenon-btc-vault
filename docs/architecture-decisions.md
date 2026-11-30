@@ -1157,6 +1157,51 @@ The measurement uses a 35-byte fixture and selects the candidate in
 the test harness.
 [Native Proof B comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46406265846/job/141805301394)
 
+### Shared G2 membership trace and fused Miller square
+
+For the variable G2 point, the Miller loop and the subgroup check use
+the same BLS12-377 curve seed `x`. Starting from a finite on-twist point
+`Q`, each affine step uses a checked denominator. The final point is
+`[x]Q`, which the experiment equates to the twist Frobenius `psi(Q)`.
+The Frobenius scales are `(-5)^((p-1)/6)` and `(-5)^((p-1)/4)` in the base
+field, from the twist embedding `(w²X,w³Y)` with `w^12=-5`.
+[Pinned gnark membership check](https://github.com/Consensys-Incorporated/gnark/blob/6c651a19662077489e8ac7a4b356d05a45a2ca46/std/algebra/native/sw_bls12377/pairing2.go#L489-L521) ·
+[Pinned native Frobenius](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bls12-377/g2.go#L703-L710)
+
+The fused experiment constrains the next accumulator with
+`next*conj(line)=acc^2`. Each line has the form `1+w*h` with `h` in Fp6,
+or is a product of two such lines. Both forms are nonzero. The original
+update `acc^2*line` and the fused update differ by `line*conj(line)` in
+Fp6. Those factors stay in Fp6 through the later squarings and map to
+one in the residue check. Each coefficient equality compares two
+quadratic products and removes the intermediate squared accumulator.
+[Polynomial multiplication and Miller steps](../research/authorization-proof/cmd/release-proof/praxis_wrapper_polynomial.go)
+
+All four layouts use the 103-row matrix and a 35-byte payload in the
+comparison. The numerical checks reproduce the fused size with
+`--matrix-rows 103 --witness-bits 3502969 --row-points 2097152`.
+
+| Verifier | Retained rows | Witness bits | Planned ciphertext bytes |
+| --- | ---: | ---: | ---: |
+| Schema 4 | 14,188 | 5,151,213 | 281,521,190,475 |
+| Seeded Miller experiment | 11,960 | 4,320,305 | 236,126,420,331 |
+| Seeded Miller with shared G2 check | 11,305 | 4,072,993 | 222,615,091,275 |
+| Shared G2 check with fused square and line | 9,793 | 3,502,969 | 191,473,125,579 |
+
+Run `46413689607` attempt 1 at `0408f7f74dcb3991f31770b8cc8d7c34b1dd4db3`
+reverified the archived native Proof B and exercised each layout with
+its BLS12-377 wrapper proof. The fused witness refused a changed
+instance, changed commitment opening and zero seed. The G2 membership
+control accepted finite subgroup points and refused points outside the
+subgroup, off-curve points and infinity.
+
+The fused QAP used 5,600,123 selected points in a domain of 8,388,608.
+The quotient identities and the sums of both public factors matched
+direct evaluation at field element 5. The factor-stream digest changed
+with the instance. Each 103-row layout wrote and read a 16-coordinate
+prefix. Both experiment options are selected by the qualification tests.
+[Native Proof B, QAP and ciphertext prefix run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46413689607/job/141830856845)
+
 ### Bounded coordinate opening measurements
 
 Both Linux jobs at `f84a5829c92471c89d00db29825b80752408f384`, attempt 1,
