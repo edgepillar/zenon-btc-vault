@@ -221,11 +221,15 @@ func (r *CiphertextReader) sumPairedBases(ctx context.Context, scalars fr.Vector
 }
 
 func (r *CiphertextReader) combine(ctx context.Context, packed []byte, qap bqs.WideKeyQAP, weights Weights) (combinedCiphertext, error) {
-	l := r.layout
 	sums, err := r.sumCoordinates(ctx, packed)
 	if err != nil {
 		return combinedCiphertext{}, err
 	}
+	return r.combineBases(ctx, sums, qap, weights)
+}
+
+func (r *CiphertextReader) combineBases(ctx context.Context, sums witnessSums, qap bqs.WideKeyQAP, weights Weights) (combinedCiphertext, error) {
+	l := r.layout
 	quotients := make([]polynomialSum, 2*l.QuotientChunks)
 	for j := range l.QuotientChunks {
 		offset := j * l.quotientWidth
@@ -321,6 +325,7 @@ func (r *CiphertextReader) combine(ctx context.Context, packed []byte, qap bqs.W
 		var base bw6.G2Affine
 		base.FromJacobian(&cancel[i])
 		lambda[i].sub(sums.cancel, base)
+		var err error
 		result.lambda[i], err = lambda[i].evaluate()
 		if err != nil {
 			return combinedCiphertext{}, err

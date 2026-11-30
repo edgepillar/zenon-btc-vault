@@ -17,8 +17,8 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
-	cert := retainedReleaseCertificate(t)
+func prepareRetainedPraxisWrapper(t *testing.T, cert *releaseCertificate) (*praxisWrapper, []byte) {
+	t.Helper()
 	if err := verifyPublic(&cert.proof, &cert.key, cert.instance); err != nil {
 		t.Fatal(err)
 	}
@@ -47,6 +47,12 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return prepared, manifest
+}
+
+func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
+	cert := retainedReleaseCertificate(t)
+	prepared, manifest := prepareRetainedPraxisWrapper(t, &cert)
 	statement, err := prepared.publicStatement(cert.instance, wrappedPraxisRegistration)
 	if err != nil {
 		t.Fatal(err)

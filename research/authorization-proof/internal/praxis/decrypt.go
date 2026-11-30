@@ -57,21 +57,31 @@ func Decrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 		return nil, err
 	}
 	center, bound := searchCenter(packed, r.layout.bits, p.SearchRange)
-	var term, target bw6.GT
-	weight := weights.U[0].BigInt(new(big.Int))
-	term.Exp(r.alphaKey, new(big.Int).Neg(weight))
-	target.Mul(&combined.lambda[1], &term)
-	term.Exp(combined.psi[1], new(big.Int).Neg(center))
-	target.Mul(&target, &term)
+	weight := weights.U[0]
+	target := r.signedSearchTarget(combined, weight, center)
 	delta, err := searchSigned(ctx, combined.psi[1], target, bound, search)
 	if err != nil {
 		return nil, err
 	}
-	var key bw6.GT
-	term.Exp(combined.psi[0], delta.Add(delta, center).Neg(delta))
+	return r.openPayload(combined, weight, delta.Add(delta, center))
+}
+
+func (r *CiphertextReader) signedSearchTarget(combined combinedCiphertext, weight fr.Element, center *big.Int) bw6.GT {
+	var term, target bw6.GT
+	negativeWeight := weight.BigInt(new(big.Int))
+	term.Exp(r.alphaKey, negativeWeight.Neg(negativeWeight))
+	target.Mul(&combined.lambda[1], &term)
+	term.Exp(combined.psi[1], new(big.Int).Neg(center))
+	target.Mul(&target, &term)
+	return target
+}
+
+func (r *CiphertextReader) openPayload(combined combinedCiphertext, weight fr.Element, randomizer *big.Int) ([]byte, error) {
+	var term, key bw6.GT
+	term.Exp(combined.psi[0], new(big.Int).Neg(randomizer))
 	key.Mul(&combined.lambda[0], &term)
 	var inverseWeight fr.Element
-	inverseWeight.Inverse(&weights.U[0])
+	inverseWeight.Inverse(&weight)
 	key.Exp(key, inverseWeight.BigInt(new(big.Int)))
 	aead, err := payloadCipher(key)
 	if err != nil {

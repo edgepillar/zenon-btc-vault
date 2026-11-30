@@ -123,6 +123,14 @@ func TestPraxisCiphertextLayout(t *testing.T) {
 	if err != nil || !bytes.Equal(recovered, message) {
 		t.Fatalf("valid witness did not authenticate the original payload: %v", err)
 	}
+	truncated := bytes.NewReader(encoded.Bytes()[:encoded.Len()-1])
+	if _, err := Decrypt(t.Context(), p, statement, binding, packed, len(message), truncated, size, search); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a truncated auxiliary section must fail to open: %v", err)
+	}
+	trailing := io.MultiReader(bytes.NewReader(encoded.Bytes()), bytes.NewReader([]byte{0}))
+	if _, err := Decrypt(t.Context(), p, statement, binding, packed, len(message), trailing, size, search); err == nil {
+		t.Fatal("trailing bytes after the auxiliary section were accepted")
+	}
 	invalid := make([]byte, len(packed))
 	if _, err := Decrypt(t.Context(), p, statement, binding, invalid, len(message),
 		bytes.NewReader(encoded.Bytes()), size, search); err == nil {

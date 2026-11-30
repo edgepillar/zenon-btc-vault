@@ -22,6 +22,19 @@ type pointWriter struct {
 	limit   int64
 }
 
+func newPointWriter(ctx context.Context, dst io.Writer, limit int64, alpha fr.Element) (*pointWriter, error) {
+	_, _, g1, g2 := bw6.Generators()
+	mulG1, err := fixedBaseMultiplier[bw6.G1Affine, bw6.G1Jac, *bw6.G1Affine, *bw6.G1Jac](ctx, g1, bw6.BatchJacobianToAffineG1, fixedBaseWindowBits)
+	if err != nil {
+		return nil, err
+	}
+	mulG2, err := fixedBaseMultiplier[bw6.G2Affine, bw6.G2Jac, *bw6.G2Affine, *bw6.G2Jac](ctx, g2, batchAffineG2, fixedBaseWindowBits)
+	if err != nil {
+		return nil, err
+	}
+	return &pointWriter{ctx: ctx, dst: dst, g1: g1, g2: g2, mulG1: mulG1, mulG2: mulG2, alpha: alpha, limit: limit}, nil
+}
+
 func (w *pointWriter) write(p []byte) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
