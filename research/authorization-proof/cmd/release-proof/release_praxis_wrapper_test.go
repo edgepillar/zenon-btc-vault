@@ -144,5 +144,21 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 			parameters = selected.parameters()
 		}
 		checkWidePraxisCiphertext(t, compact, parameters, bindingDigest, 8)
+		if options.groupFixedLines && options.compressedSquares {
+			candidate, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof),
+				compactPairingOptions{groupFixedLines: true, seededMiller: true})
+			baselineBytes, err := praxis.CiphertextSize(parameters, compact, 35)
+			if err != nil {
+				t.Fatal(err)
+			}
+			candidateBytes, err := praxis.CiphertextSize(parameters, candidate, 35)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("PRAXIS_MILLER_SEED_LAYOUT matrix_rows=%d baseline_rows=%d candidate_rows=%d baseline_bits=%d candidate_bits=%d baseline_bytes=%d candidate_bytes=%d",
+				parameters.MatrixRows, compact.Constraints(), candidate.Constraints(), compact.WitnessBits(), candidate.WitnessBits(),
+				baselineBytes, candidateBytes)
+			checkWidePraxisCiphertext(t, candidate, parameters, bindingDigest, 0)
+		}
 	})
 }

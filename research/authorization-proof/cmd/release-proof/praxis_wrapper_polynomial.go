@@ -178,7 +178,8 @@ func bls377FixedLineProduct(api frontend.API, monomials [8]frontend.Variable, li
 
 // The caller checks the point subgroups. Only the first G2 point may
 // need line evaluation inside the circuit. All other tables are fixed.
-func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine, groupFixedLines bool) (sw_bls12377.GT, error) {
+func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine,
+	groupFixedLines bool, seed *sw_bls12377.GT) (sw_bls12377.GT, error) {
 	if len(g1) == 0 || len(g1) != len(g2) {
 		return sw_bls12377.GT{}, errors.New("the polynomial Miller loop requires matching nonempty point lists")
 	}
@@ -224,16 +225,25 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 	}
 	var acc sw_bls12377.GT
 	acc.SetOne()
+	if seed != nil {
+		acc = *seed
+	}
 	current := point
 	for bit := 62; bit >= 0; bit-- {
 		var err error
-		if bit < 62 {
+		if bit < 62 || seed != nil {
 			acc, err = multiplyBLS377Polynomials(api, &acc, &acc)
 			if err != nil {
 				return sw_bls12377.GT{}, err
 			}
 		}
 		add := bls377Seed&(1<<bit) != 0
+		if add && seed != nil {
+			acc, err = multiplyBLS377Polynomials(api, &acc, seed)
+			if err != nil {
+				return sw_bls12377.GT{}, err
+			}
+		}
 		lines := 1
 		var slope, intercept [2]fields.E2
 		if add {

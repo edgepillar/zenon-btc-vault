@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"math/big"
 	"os"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	bls12377 "github.com/consensys/gnark-crypto/ecc/bls12-377"
 	bw6fr "github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	groth377 "github.com/consensys/gnark/backend/groth16/bls12-377"
+	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/std/algebra/native/sw_bls12377"
 
@@ -27,6 +29,9 @@ func TestPraxisCompactWrapperPairing(t *testing.T) {
 	})
 	t.Run("compressed_squares", func(t *testing.T) {
 		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{groupFixedLines: true, compressedSquares: true})
+	})
+	t.Run("seeded_miller", func(t *testing.T) {
+		checkPraxisCompactWrapper(t, instance, key, proof, compactPairingOptions{groupFixedLines: true, seededMiller: true})
 	})
 }
 
@@ -152,6 +157,18 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	if err := statement.CheckRows(packed); err != nil {
 		t.Fatal(err)
 	}
+	if options.seededMiller {
+		zeroSeed := solver.OverrideHint(solver.GetHintID(bls377MillerSeedHint), func(_ *big.Int, _, outputs []*big.Int) error {
+			for _, value := range outputs {
+				value.SetInt64(0)
+			}
+			return nil
+		})
+		if err := cs.IsSolved(witness, zeroSeed); err == nil {
+			t.Fatal("the seeded Miller verifier accepted a zero seed")
+		}
+		t.Log("PRAXIS_MILLER_ZERO_SEED rejected=true")
+	}
 	size, err := praxis.CiphertextSize(releasePraxisParameters(), statement, 35)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +191,7 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	if err := cs.IsSolved(bad); err == nil {
 		t.Fatal("the compact verifier accepted a changed commitment opening")
 	}
-	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
-		options.groupFixedLines, options.compressedSquares, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t seeded_miller=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
+		options.groupFixedLines, options.compressedSquares, options.seededMiller, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
 	return statement, packed
 }

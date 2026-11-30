@@ -383,6 +383,8 @@ jobs:
           jq -e '.registeredProofB | type == "object"' "$work/accepted-release-audit.json" >/dev/null
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
+          timeout --kill-after=5s 3m go test -mod=readonly -count=1 -timeout 2m -v \
+            -run '^TestPraxisCompactWrapperPairing$/^seeded_miller$' ./cmd/release-proof
           format='PRAXIS_NATIVE_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 43m -v -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
