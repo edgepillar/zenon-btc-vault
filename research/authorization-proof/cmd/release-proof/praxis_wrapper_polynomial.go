@@ -139,9 +139,46 @@ func bls377LineValue(api frontend.API, slope, intercept fields.E2, negXOverY, in
 	return line
 }
 
+// Each line is 1 + a*s + b*t. For two fixed G2 points, a and b are
+// constants. Their product is linear in s, t and four shared products
+// of the G1 coordinates. The constant coefficients are multiplied in
+// Fp12 before being embedded in the circuit.
+func bls377FixedLineProduct(api frontend.API, monomials [8]frontend.Variable, lines [4]fields.E2) (sw_bls12377.GT, error) {
+	var coefficients [8]bls12377.GT
+	components := [4][2]*blsfp.Element{
+		{&coefficients[0].C1.B0.A0, &coefficients[0].C1.B0.A1},
+		{&coefficients[1].C1.B1.A0, &coefficients[1].C1.B1.A1},
+		{&coefficients[2].C1.B0.A0, &coefficients[2].C1.B0.A1},
+		{&coefficients[3].C1.B1.A0, &coefficients[3].C1.B1.A1},
+	}
+	for i, line := range lines {
+		for j, component := range []frontend.Variable{line.A0, line.A1} {
+			value, ok := api.Compiler().ConstantValue(component)
+			if !ok {
+				return sw_bls12377.GT{}, errors.New("the combined BLS12-377 Miller lines require fixed coefficients")
+			}
+			components[i][j].SetBigInt(value)
+		}
+	}
+	for i := range 2 {
+		for j := range 2 {
+			coefficients[4+2*i+j].Mul(&coefficients[i], &coefficients[2+j])
+		}
+	}
+	var result sw_bls12377.GT
+	result.SetOne()
+	for i, variable := range monomials {
+		constant := nativeBLS377GTCoordinates(&coefficients[i])
+		for j, output := range bls377GTCoordinates(&result) {
+			*output = api.Add(*output, api.Mul(variable, constant[j].BigInt(new(big.Int))))
+		}
+	}
+	return result, nil
+}
+
 // The caller checks the point subgroups. Only the first G2 point may
 // need line evaluation inside the circuit. All other tables are fixed.
-func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine) (sw_bls12377.GT, error) {
+func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*sw_bls12377.G2Affine, groupFixedLines bool) (sw_bls12377.GT, error) {
 	if len(g1) == 0 || len(g1) != len(g2) {
 		return sw_bls12377.GT{}, errors.New("the polynomial Miller loop requires matching nonempty point lists")
 	}
@@ -170,6 +207,21 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 	for i, p := range g1 {
 		negXOverY[i] = api.Neg(api.Mul(p.X, inverseY[i]))
 	}
+	var monomials [8]frontend.Variable
+	steps := len(g1)
+	if groupFixedLines {
+		if steps < 2 || g2[steps-2].Lines == nil || g2[steps-1].Lines == nil {
+			return sw_bls12377.GT{}, errors.New("the combined Miller step requires two fixed G2 tables")
+		}
+		steps--
+		monomials[0], monomials[1] = negXOverY[steps-1], inverseY[steps-1]
+		monomials[2], monomials[3] = negXOverY[steps], inverseY[steps]
+		for i := range 2 {
+			for j := range 2 {
+				monomials[4+2*i+j] = api.Mul(monomials[i], monomials[2+j])
+			}
+		}
+	}
 	var acc sw_bls12377.GT
 	acc.SetOne()
 	current := point
@@ -196,14 +248,23 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 				current, slope[0], intercept[0] = advanceBLS377Line(api, current, current, true)
 			}
 		}
-		for i := range g1 {
+		for i := range steps {
 			for j := range lines {
-				s, b := slope[j], intercept[j]
-				if g2[i].Lines != nil {
-					fixed := (*g2[i].Lines)[j][bit]
-					s, b = fixed.R0, fixed.R1
+				var line sw_bls12377.GT
+				if groupFixedLines && i == steps-1 {
+					a, b := (*g2[i].Lines)[j][bit], (*g2[i+1].Lines)[j][bit]
+					line, err = bls377FixedLineProduct(api, monomials, [4]fields.E2{a.R0, a.R1, b.R0, b.R1})
+					if err != nil {
+						return sw_bls12377.GT{}, err
+					}
+				} else {
+					s, b := slope[j], intercept[j]
+					if g2[i].Lines != nil {
+						fixed := (*g2[i].Lines)[j][bit]
+						s, b = fixed.R0, fixed.R1
+					}
+					line = bls377LineValue(api, s, b, negXOverY[i], inverseY[i])
 				}
-				line := bls377LineValue(api, s, b, negXOverY[i], inverseY[i])
 				acc, err = multiplyBLS377Polynomials(api, &acc, &line)
 				if err != nil {
 					return sw_bls12377.GT{}, err

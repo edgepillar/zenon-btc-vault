@@ -176,7 +176,7 @@ func (w *praxisWrapper) publicStatement(instance digest, compact bool) (*bqs.Wid
 	var cs *bw6cs.R1CS
 	var err error
 	if compact {
-		cs, err = compileCompactWrappedRelease(instance, &w.key)
+		cs, err = compileCompactWrappedRelease(instance, &w.key, false)
 	} else {
 		cs, err = compileWrappedRelease(instance, &w.key)
 	}

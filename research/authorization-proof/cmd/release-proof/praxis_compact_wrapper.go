@@ -102,8 +102,9 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT) error {
 }
 
 type compactWrappedReleaseCircuit struct {
-	Wrapper     wrappedReleaseCircuit
-	FixedMiller sw_bls12377.GT `gnark:"-"`
+	Wrapper         wrappedReleaseCircuit
+	FixedMiller     sw_bls12377.GT `gnark:"-"`
+	GroupFixedLines bool           `gnark:"-"`
 }
 
 func (c *compactWrappedReleaseCircuit) checkPolynomialPedersen(api frontend.API) error {
@@ -113,7 +114,7 @@ func (c *compactWrappedReleaseCircuit) checkPolynomialPedersen(api frontend.API)
 	pairing.AssertIsOnG1(commitment)
 	pairing.AssertIsOnG1(opening)
 	miller, err := bls377PolynomialMiller(api, []*sw_bls12377.G1Affine{commitment, opening},
-		[]*sw_bls12377.G2Affine{&key.GSigmaNeg, &key.G})
+		[]*sw_bls12377.G2Affine{&key.GSigmaNeg, &key.G}, c.GroupFixedLines)
 	if err != nil {
 		return err
 	}
@@ -131,7 +132,7 @@ func (c *compactWrappedReleaseCircuit) Define(api frontend.API) error {
 	linear = curve.AddUnified(linear, &proof.Commitments[0].G1El)
 	c.Wrapper.proofPairing(api)
 	miller, err := bls377PolynomialMiller(api, []*sw_bls12377.G1Affine{&proof.Ar, &proof.Krs, linear},
-		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg})
+		[]*sw_bls12377.G2Affine{&proof.Bs, &key.G2.DeltaNeg, &key.G2.GammaNeg}, c.GroupFixedLines)
 	if err != nil {
 		return err
 	}
@@ -139,7 +140,7 @@ func (c *compactWrappedReleaseCircuit) Define(api frontend.API) error {
 	return assertBLS377MillerResidue(api, miller)
 }
 
-func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey) (*bw6cs.R1CS, error) {
+func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey, groupFixedLines bool) (*bw6cs.R1CS, error) {
 	shape, err := wrappedReleaseShape(instance, key)
 	if err != nil {
 		return nil, err
@@ -154,7 +155,7 @@ func compileCompactWrappedRelease(instance digest, key *groth377.VerifyingKey) (
 		return nil, err
 	}
 	cs, err := compilePath(ecc.BW6_761, "praxis-compact-wrapper", &compactWrappedReleaseCircuit{
-		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller),
+		Wrapper: *shape, FixedMiller: sw_bls12377.NewGTEl(miller), GroupFixedLines: groupFixedLines,
 	})
 	if err != nil {
 		return nil, err

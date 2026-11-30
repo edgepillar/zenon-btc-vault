@@ -548,8 +548,9 @@ jobs:
               exit "$status"
             fi
           done
-          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(CompactWrapperPairing|BLS377PolynomialMultiplication|BLS377MillerResidue|CompletionRecord)$'
-          RELEASE_PRAXIS_COMPACT_QAP=true /usr/bin/time -f 'PRAXIS_COMPACT_QAP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x' \
+          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(CompactWrapperPairing|BLS377PolynomialMultiplication|BLS377FixedLineProduct|BLS377MillerResidue|CompletionRecord)$'
+          RELEASE_PRAXIS_COMPACT_QAP=true RELEASE_PRAXIS_GROUP_FIXED_LINES=true \
+            /usr/bin/time -f 'PRAXIS_COMPACT_QAP_PROCESS grouped_fixed_lines=true elapsed_seconds=%e peak_rss_kib=%M exit=%x' \
             "$work/release-proof.test" -test.timeout=3m -test.v -test.run '^TestPraxisCompactWrapperQuotients$'
 
   praxis-sis-reference:
