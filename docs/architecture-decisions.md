@@ -863,6 +863,41 @@ Both bounded 16-coordinate ciphertext checks passed.
 [Fixed-instance signed Taproot wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333368224/job/141568042620) ·
 [Fixed-instance archived wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46333368224/job/141568042914)
 
+Run `46335894357` attempt 1 at `2f3c77b420fba9be21e1ec7f5827c3d1a19d883b`
+loaded the archived BN254 instance and key from the pending devnet
+registration. It prepared and saved a new wrapper setup in 514.95 seconds
+at 4,596,408 KiB peak RSS. The derived registration left the original
+archive intact and selected the wrapper setup by SHA-256. The command
+projected 396,132,588,459 bytes and refused the derived registration
+when given the original registration digest. The hosted prefix test
+matched the command's statement digest and read 7,952 group points.
+Its additional 128 coordinates took 1.651 seconds to encode, which
+projects to 29.7 hours for the full coordinate section at steady
+throughput. The job retained a bounded prefix measurement.
+[Registered wrapper qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46335894357/job/141576031626)
+
+Run `46335894162` attempt 1 at the same revision used the saved
+wrapper setup to produce a 292-byte proof from each retained BN254
+Proof B. Both profiles checked the packed BW6-761 witness against the
+selected statement and refused a different source key, a changed instance,
+and a changed commitment opening. Each saved wrapper proving key occupied
+1,359,559,687 bytes and its verifying key occupied 832 bytes. Proving
+took 22.729 seconds for signed Taproot and 33.557 seconds for the
+archived payout after reopening the prepared keys.
+[Signed Taproot wrapper with saved setup](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46335894162/job/141576032049) ·
+[Archived wrapper with saved setup](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46335894162/job/141576032368)
+
+Run `46336573357` at `5b42d5726f51b6c78a4617a2008ffce938caf48f`
+compared gnark linear expression compression thresholds on the native
+verifier of a small BLS12-377 circuit with two public scalars and one
+commitment. Eight configurations packed their valid witnesses and
+refused a changed instance. The default threshold of 300 retained
+8,298,411 witness bits and the 396,132,588,459-byte projection. The
+smallest successful alternative projected to 481,138,713,003 bytes.
+The threshold of 2 exited with a solver panic. The workflow records
+the exit of each layout attempt separately.
+[Linear compression comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46336573357/job/141578176186)
+
 The `praxis-demo` project reports 2,411,777 witness bits for its direct
 BN254 Groth16 encoding at `1fe8bf12fe4da42db937c37c8fa6454573bc1fed`.
 Its compiler takes a fixed public input sum and a three-point proof.

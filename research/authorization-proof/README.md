@@ -457,6 +457,16 @@ The compression job selected this proof from the same attempt.
 [Core archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15336524927) ·
 [Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141552942400)
 
+That compression step completed in 88 minutes and 6 seconds. It verified
+the 290,588-byte compressed proof against the original journal and refused
+an altered journal. The proof SHA-256 is
+`94aa9cb6dd50eae7eea716a03586aac5cc2b8da236e28f73b31474b1b0dca31e`.
+Its 290,730-byte archive, SHA-256
+`c5fdcb104de4ac82ddd9a673e5367f9687e89c168a9bcfe0a4a067d6dae032ca`,
+became the input for the BN254 outer stage in the same attempt.
+[Compressed proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/artifacts/15340851275) ·
+[BN254 outer job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46318402491/job/141580694440)
+
 A separate qualification at `ad576ae8b60f92039eeef33b59727b2e4fe08ba8`
 used that archive to encode the first 16 coordinates of a Praxis
 ciphertext for a fixture message. It verified the source run, registration
