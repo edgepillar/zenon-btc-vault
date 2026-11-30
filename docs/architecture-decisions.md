@@ -1066,6 +1066,23 @@ projection was 256,301,372,235 bytes for the 35-byte fixture. These results
 measure the circuit and selected polynomial domain.
 [Grouped Miller qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46351708532/job/141626520147)
 
+Run `46352317847` attempt 1 at `7eeed1f64f5058cfeee6a5e117a99ae08b1fe94b`
+also applied gnark's compressed curve-seed exponentiation in both residue
+checks. It used 14,188 retained rows and 5,151,213 witness bits. Both
+versions of the residue check agreed with final exponentiation for a
+pairing product, a nonidentity result, the identity and zero. The full
+quotient had 7,248,367 selected points on the 8,388,608-point domain. The
+quotient and factor checks used 48.28 seconds and 2,009,944 KiB peak RSS.
+[Compressed-square qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46352317847/job/141628420905) ·
+[Pinned curve-seed exponentiation](https://github.com/Consensys/gnark/blob/v0.16.5/std/algebra/native/fields_bls12377/e12_pairing.go#L192-L213)
+
+The measured optimized circuit with 103 rows projects to
+281,521,190,475 bytes for a 35-byte payload. The arithmetic checks reproduce
+that projection using `--matrix-rows 103 --witness-bits 5151213 --row-points 2097152`.
+The modulus, row count, norm bound and two column caps for the sampled SIS
+reference carry over. The concrete structured security assessment and full
+encrypted release require further qualification.
+
 ### Numerical checks for the compact Praxis parameters
 
 The compact profile has 5,990,415 Boolean coordinates and 10,184,721

@@ -47,7 +47,7 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement, err := prepared.publicStatement(cert.instance, false)
+	statement, err := prepared.publicStatement(cert.instance, wrappedPraxisRegistration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +120,23 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 	binding.Write(cert.instance[:])
 	binding.Write(manifest)
 	bindingDigest := [32]byte(binding.Sum(nil))
-	checkWidePraxisCiphertext(t, statement, bindingDigest, 0)
+	checkWidePraxisCiphertext(t, statement, releasePraxisParameters(), bindingDigest, 0)
 	t.Run("PolynomialPairings", func(t *testing.T) {
-		compact, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), compactPairingTestOptions())
-		checkWidePraxisCiphertext(t, compact, bindingDigest, 8)
+		options := compactPairingTestOptions()
+		compact, packed := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), options)
+		parameters := releasePraxisParameters()
+		if options.groupFixedLines && options.compressedSquares {
+			selected := praxisRegistration{record: publicProofRegistration{Schema: optimizedPraxisRegistration}, instance: cert.instance, wrapper: prepared}
+			registered, err := selected.publicStatement()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := registered.CheckRows(packed); err != nil {
+				t.Fatal(err)
+			}
+			compact = registered
+			parameters = selected.parameters()
+		}
+		checkWidePraxisCiphertext(t, compact, parameters, bindingDigest, 8)
 	})
 }

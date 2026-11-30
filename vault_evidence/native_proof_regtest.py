@@ -24,8 +24,10 @@ BUNDLE = "accepted-release-proof.json"
 REGISTRATION = praxis_payout.REGISTRATION
 
 
-def registered_statement(work, contract, target, signed_digest, wrapper_setup_sha=None, *, compact=False):
-    require(not compact or wrapper_setup_sha is not None, "The compact Praxis registration requires the wrapper setup digest")
+def registered_statement(work, contract, target, signed_digest, wrapper_setup_sha=None, *, compact=False, optimized=False):
+    require(not (compact and optimized), "Select one Praxis wrapper layout")
+    require(not (compact or optimized) or wrapper_setup_sha is not None,
+            "The selected Praxis registration requires the wrapper setup digest")
     result = proof_command(work / "release-proof", "select-registration", contract, target, signed_digest)
     require(result.returncode == 0, "Could not select the registered release instance")
     statement = {
@@ -42,11 +44,12 @@ def registered_statement(work, contract, target, signed_digest, wrapper_setup_sh
                 artifact_digest(directory / "praxis-release-wrapper.vk", 64 * 1024) ==
                 wrapper["Stage"]["VerifyKey"]["SHA256"],
                 "The Praxis wrapper setup differs from the registered verification keys")
-        statement.update(schema=3 if compact else 2, praxisWrapperSetupSha256=wrapper_setup_sha)
+        schema = 4 if optimized else 3 if compact else 2
+        statement.update(schema=schema, praxisWrapperSetupSha256=wrapper_setup_sha)
     return statement
 
 
-def register(work, wrapper_setup_sha=None, *, compact=False):
+def register(work, wrapper_setup_sha=None, *, compact=False, optimized=False):
     registration = regtest_registration(work)
     _, target = registered_target(work, registration)
     _, _, pending, _ = verify_proposed_authorization(work, target)
@@ -54,7 +57,7 @@ def register(work, wrapper_setup_sha=None, *, compact=False):
             "The proof registration requires the pending devnet proposal")
     signed_digest = sha256(bytes.fromhex(registration["signed"])).hexdigest()
     statement = registered_statement(work, pending["contract"], target.hex(), signed_digest,
-                                     wrapper_setup_sha, compact=compact)
+                                     wrapper_setup_sha, compact=compact, optimized=optimized)
     write_private(work / REGISTRATION, (json.dumps(statement, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"NATIVE_INSTANCE_REGISTERED {statement['instance']} {statement['verifyingKeySha256']}")
 
@@ -73,8 +76,9 @@ def seal_praxis(work, registration_sha, ciphertext, byte_budget):
     _, _, pending, _ = verify_proposed_authorization(work, target)
     raw = bytes.fromhex(registration["signed"])
     original = praxis_payout.pinned_record(work, REGISTRATION, registration_sha)
+    schema = original.get("schema")
     statement = registered_statement(work, pending["contract"], target.hex(), sha256(raw).hexdigest(),
-                                     original.get("praxisWrapperSetupSha256"), compact=original.get("schema") == 3)
+                                     original.get("praxisWrapperSetupSha256"), compact=schema == 3, optimized=schema == 4)
     require(pending["genesis"] == GENESIS and statement == original,
             "The pending authorization differs from the selected Proof B registration")
     praxis_payout.write_seal(work, registration_sha, raw, ciphertext, byte_budget)
@@ -91,7 +95,7 @@ def selected_seal(work, registration_sha, seal_sha):
     if seal_sha is None:
         require(not praxis_payout.requires_payout_opening(work), "The Praxis payout requires the pre-Settlement seal")
         if (work / REGISTRATION).exists():
-            require(read_json(work / REGISTRATION, 4096).get("schema") not in (2, 3),
+            require(read_json(work / REGISTRATION, 4096).get("schema") not in (2, 3, 4),
                     "The registered Praxis wrapper requires the pre-Settlement seal")
         return None
     require(registration_sha is not None, "The Praxis payout requires the pre-Settlement proof registration")
@@ -131,8 +135,9 @@ def proof_selection(work, selected, registration_sha):
         return {"instance": digest32(result.stdout.strip()).hex()}
     require(artifact_digest(work / REGISTRATION, 4096) == registration_sha, "The original proof registration differs")
     original = praxis_payout.pinned_record(work, REGISTRATION, registration_sha)
+    schema = original.get("schema")
     registered = registered_statement(work, selected["contract"], selected["target"], selected["signedBytesSha256"],
-                                      original.get("praxisWrapperSetupSha256"), compact=original.get("schema") == 3)
+                                      original.get("praxisWrapperSetupSha256"), compact=schema == 3, optimized=schema == 4)
     require(registered == original and
             artifact_digest(work / INPUT, 48 * 1024) == selected["inputSha256"],
             "The accepted witness differs from the registered proof statement")
@@ -221,7 +226,9 @@ def main():
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--registration-sha256")
     parser.add_argument("--praxis-wrapper-setup-sha256")
-    parser.add_argument("--praxis-compact-wrapper", action="store_true")
+    layouts = parser.add_mutually_exclusive_group()
+    layouts.add_argument("--praxis-compact-wrapper", action="store_true")
+    layouts.add_argument("--praxis-optimized-wrapper", action="store_true")
     parser.add_argument("--praxis-seal-sha256")
     parser.add_argument("--praxis-ciphertext", type=Path)
     parser.add_argument("--praxis-byte-budget", type=int)
@@ -233,8 +240,10 @@ def main():
         parser.error("register produces the initial registration")
     if args.mode != "register" and args.praxis_wrapper_setup_sha256 is not None:
         parser.error("the Praxis wrapper setup is selected during registration")
-    if args.praxis_compact_wrapper and (args.mode != "register" or not args.praxis_wrapper_setup_sha256):
-        parser.error("the compact Praxis wrapper requires register and the wrapper setup digest")
+    if (args.praxis_compact_wrapper or args.praxis_optimized_wrapper) and (
+        args.mode != "register" or not args.praxis_wrapper_setup_sha256
+    ):
+        parser.error("the selected Praxis wrapper requires register and the wrapper setup digest")
     if args.mode in ("seal-praxis", "check-praxis") and (not args.registration_sha256 or args.praxis_ciphertext is None):
         parser.error("the Praxis command requires the proof registration digest and ciphertext path")
     if args.mode == "seal-praxis" and not 0 < (args.praxis_byte_budget or 0) < 1 << 63:
@@ -253,7 +262,8 @@ def main():
         parser.error("the Praxis confirmation requires the original seal digest")
     try:
         if args.mode == "register":
-            register(args.work, args.praxis_wrapper_setup_sha256, compact=args.praxis_compact_wrapper)
+            register(args.work, args.praxis_wrapper_setup_sha256,
+                     compact=args.praxis_compact_wrapper, optimized=args.praxis_optimized_wrapper)
         elif args.mode == "seal-praxis":
             seal_praxis(args.work, args.registration_sha256, args.praxis_ciphertext, args.praxis_byte_budget)
         elif args.mode == "check-praxis":

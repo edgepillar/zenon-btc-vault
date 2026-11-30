@@ -172,13 +172,18 @@ func wrappedPraxisBase(cs *bw6cs.R1CS) (*bqs.WideLinkedSystem, error) {
 	return bqs.NewWideLinkedSystem(len(inputs), []bqs.WideLinkedBlock{{Source: cs, Inputs: inputs}})
 }
 
-func (w *praxisWrapper) publicStatement(instance digest, compact bool) (*bqs.WideLinkedSystem, error) {
+func (w *praxisWrapper) publicStatement(instance digest, registrationSchema int) (*bqs.WideLinkedSystem, error) {
 	var cs *bw6cs.R1CS
 	var err error
-	if compact {
+	switch registrationSchema {
+	case compactPraxisRegistration:
 		cs, err = compileCompactWrappedRelease(instance, &w.key, compactPairingOptions{})
-	} else {
+	case optimizedPraxisRegistration:
+		cs, err = compileCompactWrappedRelease(instance, &w.key, compactPairingOptions{groupFixedLines: true, compressedSquares: true})
+	case wrappedPraxisRegistration:
 		cs, err = compileWrappedRelease(instance, &w.key)
+	default:
+		return nil, errors.New("invalid Praxis wrapper registration schema")
 	}
 	if err != nil {
 		return nil, err

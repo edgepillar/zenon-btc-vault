@@ -40,7 +40,7 @@ func TestRegisteredPraxisCiphertext(t *testing.T) {
 	}
 	t.Logf("WIDE_RELEASE_PRAXIS_REGISTERED instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x",
 		selection.instance, selection.binding, selection.record.VerifyingKeySHA256, statementID)
-	checkWidePraxisCiphertext(t, statement, [32]byte(selection.binding), *registeredPraxisSampleBatches)
+	checkWidePraxisCiphertext(t, statement, selection.parameters(), [32]byte(selection.binding), *registeredPraxisSampleBatches)
 }
 
 var errPraxisPrefix = errors.New("finished the bounded Praxis coordinate sample")
@@ -57,7 +57,7 @@ func (p *praxisPrefix) Write(data []byte) (int, error) {
 		return 0, errPraxisPrefix
 	}
 	if p.writes >= 3 {
-		if len(data) != p.batchBytes || p.sampleBytes+len(data) > 48<<20 {
+		if len(data) != p.batchBytes || p.sampleBytes+len(data) > 56<<20 {
 			return 0, errors.New("invalid size in the bounded Praxis sample")
 		}
 		p.writes++
@@ -77,9 +77,8 @@ func (p *praxisPrefix) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, binding [32]byte, sampleBatches int) {
+func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, p praxis.Parameters, binding [32]byte, sampleBatches int) {
 	t.Helper()
-	p := releasePraxisParameters()
 	payload := []byte("retained Proof B ciphertext fixture")
 	budget, err := praxis.CiphertextSize(p, system, len(payload))
 	if err != nil {

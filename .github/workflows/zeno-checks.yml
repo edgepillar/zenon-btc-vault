@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -351,7 +351,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Verify the grouped Praxis witness using the native Proof B
+      - name: Verify the optimized Praxis witness using the native Proof B
         if: inputs.sprint_b == 'release-praxis-native-wrapper'
         shell: bash
         working-directory: research/authorization-proof
@@ -359,6 +359,7 @@ jobs:
         env:
           RELEASE_RELATION_PROFILE: native-taproot
           RELEASE_PRAXIS_GROUP_FIXED_LINES: 'true'
+          RELEASE_PRAXIS_COMPRESSED_SQUARES: 'true'
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -635,7 +636,7 @@ jobs:
           PY
 
   registered-praxis-prefix:
-    if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper' || inputs.sprint_b == 'release-praxis-registered-compact-wrapper'
+    if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper' || inputs.sprint_b == 'release-praxis-registered-compact-wrapper' || inputs.sprint_b == 'release-praxis-registered-optimized-wrapper'
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-registered-prefix' && 20 || 42 }}
     permissions:
@@ -737,8 +738,8 @@ jobs:
         shell: bash
         timeout-minutes: 21
         env:
-          REGISTRATION_SCHEMA: ${{ inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '3' || '2' }}
-          EXPECTED_CIPHERTEXT_BYTES: ${{ inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '285993340779' || '396132588459' }}
+          REGISTRATION_SCHEMA: ${{ inputs.sprint_b == 'release-praxis-registered-optimized-wrapper' && '4' || inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '3' || '2' }}
+          EXPECTED_CIPHERTEXT_BYTES: ${{ inputs.sprint_b == 'release-praxis-registered-optimized-wrapper' && '281521190475' || inputs.sprint_b == 'release-praxis-registered-compact-wrapper' && '285993340779' || '396132588459' }}
         run: |
           umask 077
           work="$RELEASE_PRAXIS_REGISTRATION"

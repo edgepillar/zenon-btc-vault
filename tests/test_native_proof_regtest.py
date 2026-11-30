@@ -64,7 +64,7 @@ class NativeProofReleaseTests(unittest.TestCase):
 
     def test_registered_wrapper_requires_a_seal_before_release(self):
         work = Path("/regtest-fixture")
-        for schema in (2, 3):
+        for schema in (2, 3, 4):
             with (
                 self.subTest(schema=schema),
                 patch.object(Path, "exists", lambda path: path == work / gate.REGISTRATION),
@@ -93,8 +93,11 @@ class NativeProofReleaseTests(unittest.TestCase):
             pinned.assert_called_once_with(work / "praxis-wrapper", "setup.json", wrapper_pin)
             compact = gate.registered_statement(work, "contract", "target", "signed", wrapper_pin, compact=True)
             self.assertEqual(compact, {**wrapped, "schema": 3})
-            with self.assertRaisesRegex(RegtestError, "requires the wrapper setup digest"):
-                gate.registered_statement(work, "contract", "target", "signed", compact=True)
+            optimized = gate.registered_statement(work, "contract", "target", "signed", wrapper_pin, optimized=True)
+            self.assertEqual(optimized, {**wrapped, "schema": 4})
+            for options in ({"compact": True}, {"optimized": True}):
+                with self.assertRaisesRegex(RegtestError, "requires the wrapper setup digest"):
+                    gate.registered_statement(work, "contract", "target", "signed", **options)
             manifest["SourceVerifyingKeySHA256"] = "06" * 32
             with self.assertRaisesRegex(RegtestError, "differs from the registered verification keys"):
                 gate.registered_statement(work, "contract", "target", "signed", wrapper_pin)

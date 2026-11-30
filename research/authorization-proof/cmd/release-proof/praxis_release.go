@@ -21,12 +21,13 @@ import (
 )
 
 const (
-	maxPraxisPayoutBytes      = 16_384
-	directPraxisRegistration  = 1
-	wrappedPraxisRegistration = 2
-	compactPraxisRegistration = 3
-	praxisCompletionFile      = "native-praxis-completion.json"
-	praxisCompletionSchema    = "zenon-btc-vault/praxis-ciphertext-completion-v1"
+	maxPraxisPayoutBytes        = 16_384
+	directPraxisRegistration    = 1
+	wrappedPraxisRegistration   = 2
+	compactPraxisRegistration   = 3
+	optimizedPraxisRegistration = 4
+	praxisCompletionFile        = "native-praxis-completion.json"
+	praxisCompletionSchema      = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 )
 
 type publicProofRegistration struct {
@@ -67,7 +68,7 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	}
 	record := &selected.record
 	if err := json.Unmarshal(raw, record); err != nil || record.Schema < directPraxisRegistration ||
-		record.Schema > compactPraxisRegistration ||
+		record.Schema > optimizedPraxisRegistration ||
 		(record.Schema >= wrappedPraxisRegistration) != (record.PraxisWrapperSetupSHA256 != "") {
 		return selected, errors.New("invalid release registration")
 	}
@@ -120,9 +121,19 @@ func releasePraxisParameters() praxis.Parameters {
 	}
 }
 
+func (r praxisRegistration) parameters() praxis.Parameters {
+	parameters := releasePraxisParameters()
+	if r.record.Schema == optimizedPraxisRegistration {
+		parameters.MatrixRows = 103
+		parameters.LeftLegs = 128
+		parameters.RightLegs = 26
+	}
+	return parameters
+}
+
 func (r praxisRegistration) publicStatement() (*bqs.WideLinkedSystem, error) {
 	if r.wrapper != nil {
-		return r.wrapper.publicStatement(r.instance, r.record.Schema == compactPraxisRegistration)
+		return r.wrapper.publicStatement(r.instance, r.record.Schema)
 	}
 	link, err := assemblePublicRelease(r.key, r.instance)
 	if err != nil {
@@ -160,7 +171,7 @@ func planReleasePraxis(directory, pin, length string) error {
 	if err != nil {
 		return err
 	}
-	size, err := praxis.CiphertextSize(releasePraxisParameters(), statement, payloadBytes)
+	size, err := praxis.CiphertextSize(selected.parameters(), statement, payloadBytes)
 	if err != nil {
 		return err
 	}
@@ -223,7 +234,7 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	if err != nil {
 		return err
 	}
-	parameters := releasePraxisParameters()
+	parameters := selected.parameters()
 	size, err := praxis.CiphertextSize(parameters, statement, len(payload))
 	if err != nil {
 		return err
@@ -330,7 +341,7 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	if err != nil {
 		return err
 	}
-	parameters := releasePraxisParameters()
+	parameters := selected.parameters()
 	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
 	if err != nil {
 		return err

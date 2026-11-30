@@ -11,18 +11,21 @@ MATRIX_GRIDS = {
     103: (128, 26),
     127: (128, 32),
 }
+COMPACT_WITNESS_BITS = 5_990_415
+COMPACT_ROW_POINTS = 4_194_304
 
 
-def check_compact_profile(matrix_rows=77):
-    # The dimensions come from the registered compact verifier and quotient runs.
+def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, row_points=COMPACT_ROW_POINTS):
     q = int("1ae3a4617c510eac63b05c06ca1493b1a22d9f300f5138f1ef3622fba094800170b5d44300000008508c00000000001", 16)
-    witness_bits, row_points, coset = 5_990_415, 4_194_304, 128
+    coset = 128
     ring_degree = 64
     left_legs, right_legs = MATRIX_GRIDS[matrix_rows]
     quotient_chunks, remainder_chunks = 11, 8
     search_range = 1_736_375_024_658_487
     forms = (matrix_rows + 1) * ring_degree
     points = witness_bits + 2 + row_points
+    if witness_bits < 1 or points > 1 << 26 or row_points < coset * remainder_chunks or row_points & (row_points - 1):
+        raise ValueError("Expected a positive witness size and a supported power-of-two row domain")
     quotient_width = (points + quotient_chunks - 1) // quotient_chunks
     remainder_width = row_points // remainder_chunks
 
@@ -92,10 +95,11 @@ def check_compact_profile(matrix_rows=77):
         "P4": 24 * beta**4 < q**3,
         "P5": early <= 1 / Fraction(query_bound) and slack >= 1 / Fraction(query_bound),
     }
-    if matrix_rows == 77:
+    if (matrix_rows, witness_bits, row_points) == (77, COMPACT_WITNESS_BITS, COMPACT_ROW_POINTS):
         checks["measured_layout"] = ciphertext_bytes == 285_993_340_779
     return {
         "witness_bits": witness_bits,
+        "row_points": row_points,
         "evaluation_points": points,
         "generic_model_labels": labels,
         "generic_model_label_bits": label_bits,
@@ -113,6 +117,12 @@ def check_compact_profile(matrix_rows=77):
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--matrix-rows", type=int, choices=MATRIX_GRIDS, default=77)
-    report = check_compact_profile(parser.parse_args().matrix_rows)
+    parser.add_argument("--witness-bits", type=int, default=COMPACT_WITNESS_BITS)
+    parser.add_argument("--row-points", type=int, default=COMPACT_ROW_POINTS)
+    args = parser.parse_args()
+    try:
+        report = check_compact_profile(args.matrix_rows, witness_bits=args.witness_bits, row_points=args.row_points)
+    except ValueError as exc:
+        parser.error(str(exc))
     print(dumps(report, indent=2))
     raise SystemExit(0 if all(report["numeric_checks"].values()) else 1)

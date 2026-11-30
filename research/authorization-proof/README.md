@@ -629,6 +629,14 @@ compact circuit checks the Groth16 and Pedersen pairing products
 independently. It computes the two fully fixed Groth16 terms when
 compiling the statement.
 
+Use `--praxis-optimized-wrapper` during registration to select schema 4.
+This binds the setup pins and selects the layout with grouped fixed
+Miller lines, compressed cyclotomic squares and 103 Module-SIS rows.
+Planning, encryption and opening derive the parameters from the pinned
+registration. The full payout requires a ciphertext seal before
+Settlement. The 35-byte fixture projects to 281,521,190,475 bytes.
+[Optimized verifier measurement](../../docs/architecture-decisions.md#grouped-fixed-miller-line-factors)
+
 ### Settlement submission with a registered ciphertext
 
 With the pending native devnet proposal captured and the Proof B key
