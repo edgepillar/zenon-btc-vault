@@ -29,9 +29,19 @@ if [[ "$mode" = resume-praxis-checkpoint ]]; then
   registration_sha="$3"
   seal_sha="$4"
   ciphertext="$(realpath -- "$5")"
-elif [[ "$capture" = false && "$mode" != preflight* && -e "$work/native-praxis-seal.json" ]]; then
-  printf '%s\n' 'Use resume-praxis-checkpoint for a sealed proposal.' >&2
-  exit 1
+elif [[ "$capture" = false && "$mode" != preflight* ]]; then
+  if [[ -e "$work/native-praxis-seal.json" ]]; then
+    printf '%s\n' 'Use resume-praxis-checkpoint for a sealed proposal.' >&2
+    exit 1
+  fi
+  registration="$work/native-proof-registration.json"
+  if [[ -f "$registration" ]]; then
+    registration_schema="$(jq -er '.schema | select(. == 1 or . == 2)' "$registration")"
+    if [[ "$registration_schema" = 2 ]]; then
+      printf '%s\n' 'The registered Praxis wrapper requires resume-praxis-checkpoint with the original seal.' >&2
+      exit 1
+    fi
+  fi
 fi
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
 

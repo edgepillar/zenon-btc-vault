@@ -62,6 +62,37 @@ class NativeProofReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RegtestError, "requires the pre-Settlement seal"):
                 gate.selected_seal(work, "ab" * 32, None)
 
+    def test_registered_wrapper_requires_a_seal_before_release(self):
+        work = Path("/regtest-fixture")
+        with (
+            patch.object(Path, "exists", lambda path: path == work / gate.REGISTRATION),
+            patch.object(gate, "read_json", return_value={"schema": 2}),
+        ):
+            with self.assertRaisesRegex(RegtestError, "registered Praxis wrapper requires the pre-Settlement seal"):
+                gate.selected_seal(work, "ab" * 32, None)
+
+    def test_registration_pins_the_wrapper_against_the_native_key(self):
+        work = Path("/regtest-fixture")
+        native_key, wrapper_key, wrapper_pin = "01" * 32, "02" * 32, "03" * 32
+        manifest = {
+            "Schema": "zenon-btc-vault/praxis-wrapper-setup-v1", "SourceVerifyingKeySHA256": native_key,
+            "Stage": {"VerifyKey": {"SHA256": wrapper_key}},
+        }
+        with (
+            patch.object(gate, "proof_command", return_value=Mock(returncode=0, stdout="04" * 32)),
+            patch.object(gate, "artifact_digest", side_effect=lambda path, _: {
+                "setup.json": "05" * 32, "release-bn254.vk": native_key, "praxis-release-wrapper.vk": wrapper_key,
+            }[path.name]),
+            patch.object(gate.praxis_payout, "pinned_record", return_value=manifest) as pinned,
+        ):
+            direct = gate.registered_statement(work, "contract", "target", "signed")
+            wrapped = gate.registered_statement(work, "contract", "target", "signed", wrapper_pin)
+            self.assertEqual(wrapped, {**direct, "schema": 2, "praxisWrapperSetupSha256": wrapper_pin})
+            pinned.assert_called_once_with(work / "praxis-wrapper", "setup.json", wrapper_pin)
+            manifest["SourceVerifyingKeySHA256"] = "06" * 32
+            with self.assertRaisesRegex(RegtestError, "differs from the registered verification keys"):
+                gate.registered_statement(work, "contract", "target", "signed", wrapper_pin)
+
     def test_praxis_confirmation_uses_only_the_opened_payout(self):
         work = Path("/regtest-fixture")
         raw = b"control payout"

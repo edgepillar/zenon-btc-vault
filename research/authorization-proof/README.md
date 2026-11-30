@@ -509,6 +509,31 @@ The full-size ciphertext and payout recovery remain open.
 [Command qualification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46328420313/job/141552426532) ·
 [Retained Proof B regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46327991377)
 
+### BLS12-377 setup for the registered Praxis statement
+
+The wrapped profile records an additional setup digest before Settlement.
+Prepare the wrapper from the selected BN254 key after `prepare-registered`
+and before the initial native proof registration. The wrapper setup needs
+the release verifier key alone. It verifies the original two public
+instance scalars and the proof's Pedersen opening.
+
+```sh
+RELEASE_KEY_SHA256="$(sha256sum < "$WORK/setup/release-bn254.vk" | cut -d ' ' -f 1)"
+"$WORK/release-proof" praxis-prepare-wrapper "$WORK/setup/release-bn254.vk" \
+  "$RELEASE_KEY_SHA256" "$WORK/praxis-wrapper"
+WRAPPER_SETUP_SHA256="$(sha256sum < "$WORK/praxis-wrapper/setup.json" | cut -d ' ' -f 1)"
+python3 -B -m vault_evidence.native_proof_regtest register "$WORK" "$BITCOIND" \
+  --praxis-wrapper-setup-sha256 "$WRAPPER_SETUP_SHA256"
+```
+
+Keep the registration, original BN254 verifier key and wrapper manifest
+with its BLS12-377 verifier key. Planning and encryption use those public
+files. Opening uses the exact prepared wrapper proving key and prover
+executable to turn a verified BN254 Proof B into the registered BW6-761
+witness. The wrapper has the same trusted setup requirement as the
+existing release prover. A wrapped registration requires the ciphertext
+seal at native submission and payout.
+
 ### Settlement submission with a registered ciphertext
 
 With the pending native devnet proposal captured and the Proof B key

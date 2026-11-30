@@ -27,6 +27,8 @@ func run(args []string) error {
 		return printRegistrationInstance(args[1], args[2], args[3])
 	case len(args) == 2 && args[0] == "prepare-registered":
 		return prepareRegisteredSetup(args[1])
+	case len(args) == 4 && args[0] == "praxis-prepare-wrapper":
+		return preparePraxisWrapper(args[1], args[2], args[3])
 	case len(args) == 4 && args[0] == "praxis-plan":
 		return planReleasePraxis(args[1], args[2], args[3])
 	case len(args) == 6 && args[0] == "praxis-encrypt":

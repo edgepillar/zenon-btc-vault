@@ -23,13 +23,14 @@ import (
 const maxPraxisPayoutBytes = 16_384
 
 type publicProofRegistration struct {
-	Schema             int    `json:"schema"`
-	Instance           string `json:"instance"`
-	Contract           string `json:"contract"`
-	Target             string `json:"target"`
-	SignedBytesSHA256  string `json:"signedBytesSha256"`
-	SetupSHA256        string `json:"setupSha256"`
-	VerifyingKeySHA256 string `json:"verifyingKeySha256"`
+	Schema                   int    `json:"schema"`
+	Instance                 string `json:"instance"`
+	Contract                 string `json:"contract"`
+	Target                   string `json:"target"`
+	SignedBytesSHA256        string `json:"signedBytesSha256"`
+	SetupSHA256              string `json:"setupSha256"`
+	VerifyingKeySHA256       string `json:"verifyingKeySha256"`
+	PraxisWrapperSetupSHA256 string `json:"praxisWrapperSetupSha256,omitempty"`
 }
 
 type praxisRegistration struct {
@@ -37,6 +38,7 @@ type praxisRegistration struct {
 	binding  digest
 	instance digest
 	key      groth254.VerifyingKey
+	wrapper  *praxisWrapper
 }
 
 func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
@@ -46,7 +48,8 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 		return selected, err
 	}
 	record := &selected.record
-	if err := json.Unmarshal(raw, record); err != nil || record.Schema != 1 {
+	if err := json.Unmarshal(raw, record); err != nil || record.Schema < 1 || record.Schema > 2 ||
+		(record.Schema == 2) != (record.PraxisWrapperSetupSHA256 != "") {
 		return selected, errors.New("invalid release registration")
 	}
 	instance, err := registrationInstance(record.Contract, record.Target, record.SignedBytesSHA256)
@@ -76,6 +79,14 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	if !acceptsReleaseKey(&selected.key) {
 		return selected, errors.New("the registered key requires a different release verifier")
 	}
+	if record.Schema == 2 {
+		wrapper, err := loadPraxisWrapper(filepath.Join(directory, praxisWrapperDirectory),
+			record.PraxisWrapperSetupSHA256, record.VerifyingKeySHA256)
+		if err != nil {
+			return selected, err
+		}
+		selected.wrapper = wrapper
+	}
 	selected.instance = instance
 	selected.binding = sha256.Sum256(raw)
 	return selected, nil
@@ -91,6 +102,9 @@ func releasePraxisParameters() praxis.Parameters {
 }
 
 func (r praxisRegistration) publicStatement() (*bqs.WideLinkedSystem, error) {
+	if r.wrapper != nil {
+		return r.wrapper.publicStatement(r.instance)
+	}
 	link, err := assemblePublicRelease(r.key, r.instance)
 	if err != nil {
 		return nil, err
@@ -243,7 +257,13 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("could not read the selected Praxis ciphertext file")
 	}
-	statement, packed, err := packPraxisRelease(&cert)
+	var statement *bqs.WideLinkedSystem
+	var packed []byte
+	if selected.wrapper == nil {
+		statement, packed, err = packPraxisRelease(&cert)
+	} else {
+		statement, err = selected.publicStatement()
+	}
 	if err != nil {
 		return err
 	}
@@ -263,6 +283,25 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	opened, err := src.Stat()
 	if err != nil || !os.SameFile(info, opened) || opened.Size() != size {
 		return errors.New("the selected Praxis ciphertext file changed before opening")
+	}
+	if selected.wrapper != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		proof, err := selected.wrapper.prove(&cert)
+		if err != nil {
+			return err
+		}
+		witness, err := wrappedPraxisWitness(proof)
+		if err != nil {
+			return err
+		}
+		packed, err = statement.Pack(witness.Vector().(fr.Vector))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("PRAXIS_WRAPPER_PROOF_VERIFIED instance=%x wrapper_setup_sha256=%s proof_b_sha256=%s\n",
+			selected.instance, selected.record.PraxisWrapperSetupSHA256, proofSHA)
 	}
 	hash := sha256.New()
 	payload, err := praxis.Decrypt(ctx, parameters, statement, [32]byte(selected.binding), packed,

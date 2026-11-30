@@ -140,27 +140,35 @@ func (m setupManifest) prepareStage(directory, label string, shape frontend.Circ
 	if err != nil {
 		return nil, nil, err
 	}
+	stage, vk, err := savePreparedStage(directory, label, cs)
+	if err != nil {
+		return nil, nil, err
+	}
+	m.Stages[label] = stage
+	return cs, vk, nil
+}
+
+func savePreparedStage(directory, label string, cs constraint.ConstraintSystem) (setupStage, groth16.VerifyingKey, error) {
 	done := timer(label + "-setup")
 	pk, vk, err := groth16.Setup(cs)
 	done()
 	if err != nil {
-		return nil, nil, err
+		return setupStage{}, nil, err
 	}
 	done = timer(label + "-save-prepared-key")
 	// Checked decoding of raw coordinates avoids decompressing every point
 	// when reopening the locally generated proving keys.
 	proving, err := writeSetupKey(filepath.Join(directory, label+".pk"), pk.WriteRawTo, setupProvingLimit)
 	if err != nil {
-		return nil, nil, err
+		return setupStage{}, nil, err
 	}
 	verifying, err := writeSetupKey(filepath.Join(directory, label+".vk"), vk.WriteTo, setupVerifyingLimit)
 	done()
 	if err != nil {
-		return nil, nil, err
+		return setupStage{}, nil, err
 	}
-	m.Stages[label] = setupStage{Constraints: cs.GetNbConstraints(), ProvingKey: proving, VerifyKey: verifying}
 	fmt.Printf("RELEASE_SETUP_KEYS %s proving_key_bytes=%d verifying_key_bytes=%d\n", label, proving.Bytes, verifying.Bytes)
-	return cs, vk, nil
+	return setupStage{Constraints: cs.GetNbConstraints(), ProvingKey: proving, VerifyKey: verifying}, vk, nil
 }
 
 func prepareRegisteredSetup(directory string) error {

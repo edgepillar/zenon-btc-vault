@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -508,15 +508,16 @@ jobs:
           umask 077
           export GOMODCACHE="$RELATION_WORK/modules" GOCACHE="$RELATION_WORK/go-cache"
           export RELEASE_RELATION_BUNDLE="$RELATION_WORK/accepted-release-proof.json"
+          export TMPDIR="$RELATION_WORK"
           format='PRAXIS_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 43m -v \
             -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
 
   registered-praxis-prefix:
-    if: inputs.sprint_b == 'release-praxis-registered-prefix'
+    if: inputs.sprint_b == 'release-praxis-registered-prefix' || inputs.sprint_b == 'release-praxis-registered-wrapper'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-registered-wrapper' && 42 || 20 }}
     permissions:
       actions: read
       contents: read
@@ -611,6 +612,33 @@ jobs:
           [[ "$wrong" == *'the bundle differs from the verifier-selected instance or key' ]]
           test ! -e "$work/wrong-payout"
           printf '%s\n' 'PRAXIS_PROOF_INSTANCE_REFUSED output_created=false'
+      - name: Prepare and select the wrapper for the registered instance
+        if: inputs.sprint_b == 'release-praxis-registered-wrapper'
+        shell: bash
+        timeout-minutes: 21
+        run: |
+          umask 077
+          work="$RELEASE_PRAXIS_REGISTRATION"
+          wrapped="$work/wrapped"
+          mkdir -m 700 "$wrapped" "$wrapped/setup"
+          cp "$work/setup/setup.json" "$work/setup/release-bn254.vk" "$wrapped/setup/"
+          key_sha="$(jq -er '.verifyingKeySha256' "$work/native-proof-registration.json")"
+          format='REGISTERED_PRAXIS_WRAPPER_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=5s 19m /usr/bin/time -f "$format" \
+            "$work/release-proof" praxis-prepare-wrapper "$work/setup/release-bn254.vk" \
+            "$key_sha" "$wrapped/praxis-wrapper"
+          setup_sha="$(sha256sum < "$wrapped/praxis-wrapper/setup.json" | cut -d ' ' -f 1)"
+          jq -c --arg pin "$setup_sha" '.schema = 2 | .praxisWrapperSetupSha256 = $pin' \
+            "$work/native-proof-registration.json" > "$wrapped/native-proof-registration.json"
+          pin="$(sha256sum < "$wrapped/native-proof-registration.json" | cut -d ' ' -f 1)"
+          plan="$(timeout --kill-after=5s 90s "$work/release-proof" praxis-plan "$wrapped" "$pin" 35)"
+          printf '%s\n' "$plan"
+          [[ "$plan" == *' payload_bytes=35 ciphertext_bytes=396132588459' ]]
+          if timeout 15s "$work/release-proof" praxis-plan "$wrapped" "$REGISTRATION_RECORD_SHA" 35; then
+            exit 1
+          fi
+          printf 'PRAXIS_WRAPPER_REGISTRATION_SELECTED registration_sha256=%s wrapper_setup_sha256=%s\n' "$pin" "$setup_sha"
+          printf 'WRAPPED_PRAXIS_REGISTRATION=%s\nWRAPPED_REGISTRATION_SHA=%s\n' "$wrapped" "$pin" >> "$GITHUB_ENV"
       - name: Encode a bounded Praxis prefix from the registered instance and key
         shell: bash
         working-directory: research/authorization-proof
@@ -618,6 +646,8 @@ jobs:
         run: |
           umask 077
           export GOMODCACHE="$RELEASE_PRAXIS_REGISTRATION/modules" GOCACHE="$RELEASE_PRAXIS_REGISTRATION/go-cache"
+          export RELEASE_PRAXIS_REGISTRATION="${WRAPPED_PRAXIS_REGISTRATION:-$RELEASE_PRAXIS_REGISTRATION}"
+          export REGISTRATION_RECORD_SHA="${WRAPPED_REGISTRATION_SHA:-$REGISTRATION_RECORD_SHA}"
           format='REGISTERED_PRAXIS_PREFIX_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s 14m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 13m -v -run '^TestRegisteredPraxisCiphertext$' ./cmd/release-proof
