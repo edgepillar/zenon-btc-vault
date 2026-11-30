@@ -1188,6 +1188,40 @@ workspace for the dependency and container setup.
 [amd64 proposal capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46358415625/job/141647802236) ·
 [arm64 proposal capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359149648/job/141650103071)
 
+### Auxiliary opening with the retained native Proof B
+
+The `release-praxis-auxiliary-cost` jobs at
+`26c247f2adbdec07667d3226c17921a34bd96ab0` replayed the signed native
+checkpoint and reverified the registered Proof B from run `46318402491`,
+attempt 1. Both jobs prepared a BLS12-377 wrapper and packed its witness
+into the schema 4 statement with 14,188 retained rows and 5,151,213 bits.
+The experiment folded selected coordinates in the scalar field using
+the encryptor's coins. It encoded and read the entire 141,276,192-byte
+auxiliary section with the normal opening arithmetic. The resulting
+pairings matched the signed-search equation at the sampled randomizer
+sum and authenticated the fixture payload.
+
+| Hosted Linux runner | Witness preparation | Scalar fold | Auxiliary encoding | QAP quotient | Auxiliary combination | Process peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 45.569 s | 13.148 s | 12.518 s | 29.754 s | 507.734 s | 4,839,076 KiB |
+| arm64 | 31.349 s | 16.975 s | 12.970 s | 30.583 s | 497.811 s | 4,841,504 KiB |
+
+Execution took 1,374.38 seconds on amd64 and 1,291.10 seconds on arm64,
+including the wrapper setup and prover. The recorded timings use folded
+coordinate sums and a known search target exponent. The full ciphertext
+stream and the signed search still require the same-attempt devnet run.
+[amd64 auxiliary measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363179235/job/141662766428) ·
+[arm64 auxiliary measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363178946/job/141662766100) ·
+[Praxis v1, Lemma 5.4](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+At `c4fe3c1fb7a8a18b4e207b1a319bdffc44ba3407` the payout decryptor
+checks the stream's pinned SHA-256 before starting the signed search.
+The opening tests checked digest mismatch, a changed byte in an
+unselected coordinate, a truncated auxiliary section and trailing
+bytes after the stream. Both Linux jobs passed.
+[amd64 opening controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363645956/job/141664218522) ·
+[arm64 opening controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46363645839/job/141664218358)
+
 ### Numerical checks for the compact Praxis parameters
 
 The compact profile has 5,990,415 Boolean coordinates and 10,184,721
