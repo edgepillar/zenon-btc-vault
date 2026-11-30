@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"runtime"
+	"sync"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
@@ -19,6 +21,7 @@ type CiphertextReader struct {
 	seed        [32]byte
 	alphaKey    bw6.GT
 	payload     []byte
+	record      []byte
 	left        []bw6.G1Affine
 	right       []bw6.G2Affine
 	coordinates int
@@ -75,6 +78,7 @@ func OpenCiphertext(p Parameters, statement *bqs.WideLinkedSystem, binding [32]b
 	}
 	reader.left = make([]bw6.G1Affine, layout.g1PerCoordinate)
 	reader.right = make([]bw6.G2Affine, layout.g2PerCoordinate)
+	reader.record = make([]byte, layout.g1PerCoordinate*bw6.SizeOfG1AffineCompressed+layout.g2PerCoordinate*bw6.SizeOfG2AffineCompressed)
 	return reader, nil
 }
 
@@ -87,20 +91,56 @@ func (r *CiphertextReader) ReadCoordinate() ([]bw6.G1Affine, []bw6.G2Affine, err
 	if r.coordinates == r.layout.bits+1 {
 		return nil, nil, io.EOF
 	}
-	for i := range r.left {
-		if err := readG1(r.src, &r.left[i]); err != nil {
-			r.err = err
-			return nil, nil, err
-		}
+	if _, err := io.ReadFull(r.src, r.record); err != nil {
+		r.err = err
+		return nil, nil, err
 	}
-	for i := range r.right {
-		if err := readG2(r.src, &r.right[i]); err != nil {
-			r.err = err
-			return nil, nil, err
+	first := len(r.left) * bw6.SizeOfG1AffineCompressed
+	err := decodePointBatch(len(r.left)+len(r.right), func(i int) error {
+		if i < len(r.left) {
+			at := i * bw6.SizeOfG1AffineCompressed
+			return decodeG1(r.record[at:at+bw6.SizeOfG1AffineCompressed], &r.left[i])
 		}
+		j := i - len(r.left)
+		at := first + j*bw6.SizeOfG2AffineCompressed
+		return decodeG2(r.record[at:at+bw6.SizeOfG2AffineCompressed], &r.right[j])
+	})
+	if err != nil {
+		r.err = err
+		return nil, nil, err
 	}
 	r.coordinates++
 	return r.left, r.right, nil
+}
+
+func decodePointBatch(count int, decode func(int) error) error {
+	decodeRange := func(start, end int) error {
+		for i := start; i < end; i++ {
+			if err := decode(i); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	workers := min(runtime.GOMAXPROCS(0), max(1, count/32))
+	if workers == 1 {
+		return decodeRange(0, count)
+	}
+	var done sync.WaitGroup
+	failures := make([]error, workers)
+	for worker := range workers {
+		start, end := worker*count/workers, (worker+1)*count/workers
+		done.Go(func() {
+			failures[worker] = decodeRange(start, end)
+		})
+	}
+	done.Wait()
+	for _, err := range failures {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func readG1(src io.Reader, point *bw6.G1Affine) error {
@@ -108,11 +148,16 @@ func readG1(src io.Reader, point *bw6.G1Affine) error {
 	if _, err := io.ReadFull(src, encoded[:]); err != nil {
 		return err
 	}
-	n, err := point.SetBytes(encoded[:])
+	return decodeG1(encoded[:], point)
+}
+
+func decodeG1(encoded []byte, point *bw6.G1Affine) error {
+	n, err := point.SetBytes(encoded)
 	if err != nil {
 		return err
 	}
-	if n != len(encoded) || point.Bytes() != encoded {
+	canonical := point.Bytes()
+	if n != len(encoded) || !bytes.Equal(canonical[:], encoded) {
 		return errors.New("noncanonical Praxis G1 point")
 	}
 	return nil
@@ -123,11 +168,16 @@ func readG2(src io.Reader, point *bw6.G2Affine) error {
 	if _, err := io.ReadFull(src, encoded[:]); err != nil {
 		return err
 	}
-	n, err := point.SetBytes(encoded[:])
+	return decodeG2(encoded[:], point)
+}
+
+func decodeG2(encoded []byte, point *bw6.G2Affine) error {
+	n, err := point.SetBytes(encoded)
 	if err != nil {
 		return err
 	}
-	if n != len(encoded) || point.Bytes() != encoded {
+	canonical := point.Bytes()
+	if n != len(encoded) || !bytes.Equal(canonical[:], encoded) {
 		return errors.New("noncanonical Praxis G2 point")
 	}
 	return nil

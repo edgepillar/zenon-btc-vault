@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -84,22 +85,7 @@ func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, bindi
 		t.Fatalf("expected the prefix writer to stop the stream, got %d bytes and %v", written, err)
 	}
 	elapsed := prefix.firstBatch.Sub(started)
-	input := bytes.NewReader(prefix.Bytes())
-	opened, err := praxis.OpenCiphertext(p, system, binding, len(payload), input, budget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	coordinates := 0
-	for input.Len() > 0 {
-		g1, g2, err := opened.ReadCoordinate()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(g1) != 2*p.LeftLegs+1 || len(g2) != 12*p.RightLegs || g1[0].IsInfinity() {
-			t.Fatal("invalid Praxis coordinate batch")
-		}
-		coordinates++
-	}
+	coordinates, decodeTime := readPraxisPrefix(t, p, system, binding, len(payload), prefix.Bytes(), budget)
 	if coordinates != 16 {
 		t.Fatalf("wrong number of encoded coordinates %d", coordinates)
 	}
@@ -111,5 +97,36 @@ func checkWidePraxisCiphertext(t *testing.T, system *bqs.WideLinkedSystem, bindi
 		t.Logf("WIDE_RELEASE_PRAXIS_COORDINATE_RATE coordinates=%d group_points=%d bytes=%d elapsed_ms=%d retained_bytes=0",
 			sampleCoordinates, sampleCoordinates*(2*p.LeftLegs+1+12*p.RightLegs), prefix.sampleBytes,
 			prefix.lastBatch.Sub(prefix.firstBatch).Milliseconds())
+		workers := runtime.GOMAXPROCS(1)
+		defer runtime.GOMAXPROCS(workers)
+		serialCoordinates, serialTime := readPraxisPrefix(t, p, system, binding, len(payload), prefix.Bytes(), budget)
+		if serialCoordinates != coordinates {
+			t.Fatal("parallel decoding changed the coordinate count")
+		}
+		t.Logf("WIDE_RELEASE_PRAXIS_DECODE group_points=%d workers=%d serial_ms=%d parallel_ms=%d",
+			coordinates*(2*p.LeftLegs+1+12*p.RightLegs), workers, serialTime.Milliseconds(), decodeTime.Milliseconds())
 	}
+}
+
+func readPraxisPrefix(t *testing.T, p praxis.Parameters, system *bqs.WideLinkedSystem, binding [32]byte,
+	payloadBytes int, data []byte, budget int64) (int, time.Duration) {
+	t.Helper()
+	input := bytes.NewReader(data)
+	opened, err := praxis.OpenCiphertext(p, system, binding, payloadBytes, input, budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	coordinates := 0
+	for input.Len() > 0 {
+		g1, g2, err := opened.ReadCoordinate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(g1) != 2*p.LeftLegs+1 || len(g2) != 12*p.RightLegs || g1[0].IsInfinity() {
+			t.Fatal("invalid Praxis coordinate batch")
+		}
+		coordinates++
+	}
+	return coordinates, time.Since(started)
 }

@@ -49,13 +49,12 @@ func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (w
 	l := r.layout
 	left := make([]bw6.G1Jac, l.g1PerCoordinate)
 	right := make([]bw6.G2Jac, l.g2PerCoordinate)
-	recordBytes := int64(l.g1PerCoordinate*bw6.SizeOfG1AffineCompressed + l.g2PerCoordinate*bw6.SizeOfG2AffineCompressed)
 	for i := 0; i <= l.bits; i++ {
 		if err := ctx.Err(); err != nil {
 			return witnessSums{}, err
 		}
 		if i > 0 && packed[(i-1)/8]&(1<<((i-1)%8)) == 0 {
-			if _, err := io.CopyN(io.Discard, r.src, recordBytes); err != nil {
+			if _, err := io.CopyN(io.Discard, r.src, int64(len(r.record))); err != nil {
 				return witnessSums{}, err
 			}
 			r.coordinates++
@@ -98,32 +97,39 @@ type polynomialSum struct {
 // their contributions to every requested polynomial chunk.
 func (r *CiphertextReader) sumPowers(ctx context.Context, width, omitStride int, sums []polynomialSum) error {
 	const window = 4096
-	points, exponents := make([]bw6.G1Affine, 0, window), make([]int, 0, window)
+	points, exponents := make([]bw6.G1Affine, window), make([]int, 0, window)
+	encoded := make([]byte, window*bw6.SizeOfG1AffineCompressed)
 	scalars := make(fr.Vector, window)
 	for k := 0; k < width; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		points, exponents = points[:0], exponents[:0]
-		for ; k < width && len(points) < window; k++ {
+		exponents = exponents[:0]
+		for ; k < width && len(exponents) < window; k++ {
 			if omitStride > 0 && k%omitStride == 0 {
 				continue
 			}
-			var point bw6.G1Affine
-			if err := readG1(r.src, &point); err != nil {
-				return err
-			}
-			points, exponents = append(points, point), append(exponents, k)
+			exponents = append(exponents, k)
 		}
-		if len(points) == 0 {
+		count := len(exponents)
+		if count == 0 {
 			continue
+		}
+		if _, err := io.ReadFull(r.src, encoded[:count*bw6.SizeOfG1AffineCompressed]); err != nil {
+			return err
+		}
+		if err := decodePointBatch(count, func(i int) error {
+			at := i * bw6.SizeOfG1AffineCompressed
+			return decodeG1(encoded[at:at+bw6.SizeOfG1AffineCompressed], &points[i])
+		}); err != nil {
+			return err
 		}
 		for i := range sums {
 			for j, k := range exponents {
 				scalars[j] = sums[i].coefficient(k)
 			}
 			var contribution bw6.G1Affine
-			if _, err := contribution.MultiExp(points, scalars[:len(points)], ecc.MultiExpConfig{}); err != nil {
+			if _, err := contribution.MultiExp(points[:count], scalars[:count], ecc.MultiExpConfig{}); err != nil {
 				return err
 			}
 			sums[i].point.AddMixed(&contribution)
@@ -138,18 +144,21 @@ func (r *CiphertextReader) sumPairedBases(ctx context.Context, scalars fr.Vector
 		make([]bw6.G2Affine, min(window, len(scalars))),
 		make([]bw6.G2Affine, min(window, len(scalars))),
 	}
+	encoded := make([]byte, 2*len(points[0])*bw6.SizeOfG2AffineCompressed)
 	var sums [2]bw6.G2Jac
 	for start := 0; start < len(scalars); start += window {
 		if err := ctx.Err(); err != nil {
 			return [2]bw6.G2Affine{}, err
 		}
 		count := min(window, len(scalars)-start)
-		for j := range count {
-			for i := range 2 {
-				if err := readG2(r.src, &points[i][j]); err != nil {
-					return [2]bw6.G2Affine{}, err
-				}
-			}
+		if _, err := io.ReadFull(r.src, encoded[:2*count*bw6.SizeOfG2AffineCompressed]); err != nil {
+			return [2]bw6.G2Affine{}, err
+		}
+		if err := decodePointBatch(2*count, func(i int) error {
+			at := i * bw6.SizeOfG2AffineCompressed
+			return decodeG2(encoded[at:at+bw6.SizeOfG2AffineCompressed], &points[i%2][i/2])
+		}); err != nil {
+			return [2]bw6.G2Affine{}, err
 		}
 		for i := range 2 {
 			var contribution bw6.G2Affine

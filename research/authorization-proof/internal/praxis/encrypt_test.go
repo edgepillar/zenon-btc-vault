@@ -128,6 +128,21 @@ func TestPraxisCiphertextLayout(t *testing.T) {
 		bytes.NewReader(encoded.Bytes()), size, search); err == nil {
 		t.Fatal("an invalid witness opened the ciphertext")
 	}
+	badPoint := bytes.Clone(encoded.Bytes())
+	firstG2 := headerBytes + len(message) + payloadTag + l.g1PerCoordinate*bw6.SizeOfG1AffineCompressed
+	for i := range bw6.SizeOfG2AffineCompressed {
+		badPoint[firstG2+i] = 0xff
+	}
+	malformed, err := OpenCiphertext(p, statement, binding, len(message), bytes.NewReader(badPoint), size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, right, err := malformed.ReadCoordinate(); err == nil || left != nil || right != nil {
+		t.Fatal("a malformed coordinate returned group points")
+	}
+	if _, _, err := malformed.ReadCoordinate(); err == nil {
+		t.Fatal("coordinate reads continued after a decoding error")
+	}
 	encoded.Bytes()[headerBytes] ^= 1
 	if _, err := Decrypt(t.Context(), p, statement, binding, packed, len(message),
 		bytes.NewReader(encoded.Bytes()), size, search); err == nil {
