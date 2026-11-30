@@ -13,6 +13,8 @@ type pointWriter struct {
 	dst     io.Writer
 	g1      bw6.G1Affine
 	g2      bw6.G2Affine
+	mulG1   func(fr.Vector) []bw6.G1Affine
+	mulG2   func(fr.Vector) []bw6.G2Affine
 	alpha   fr.Element
 	bytes   []byte
 	scalars fr.Vector
@@ -42,7 +44,7 @@ func (w *pointWriter) writeG1(scalars fr.Vector) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	for _, point := range bw6.BatchScalarMultiplicationG1(&w.g1, scalars) {
+	for _, point := range w.mulG1(scalars) {
 		encoded := point.Bytes()
 		w.bytes = append(w.bytes, encoded[:]...)
 	}
@@ -56,7 +58,7 @@ func (w *pointWriter) pairedG2(scalars fr.Vector) []bw6.G2Affine {
 		copyScalar.Mul(&scalars[i], &w.alpha)
 		w.scalars = append(w.scalars, scalars[i], copyScalar)
 	}
-	return bw6.BatchScalarMultiplicationG2(&w.g2, w.scalars)
+	return w.mulG2(w.scalars)
 }
 
 func (w *pointWriter) writeG2(scalars fr.Vector) error {
@@ -74,7 +76,7 @@ func (w *pointWriter) writeCoordinateBatch(l cipherLayout, left, right fr.Vector
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	first := bw6.BatchScalarMultiplicationG1(&w.g1, left)
+	first := w.mulG1(left)
 	second := w.pairedG2(right)
 	for i := range len(first) / l.g1PerCoordinate {
 		for _, point := range first[i*l.g1PerCoordinate : (i+1)*l.g1PerCoordinate] {

@@ -67,7 +67,15 @@ func Encrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 		return 0, err
 	}
 	_, _, g1, g2 := bw6.Generators()
-	writer := &pointWriter{ctx: ctx, dst: dst, g1: g1, g2: g2, alpha: coins.alpha, limit: size}
+	mulG1, err := fixedBaseMultiplier[bw6.G1Affine, bw6.G1Jac, *bw6.G1Affine, *bw6.G1Jac](ctx, g1, bw6.BatchJacobianToAffineG1)
+	if err != nil {
+		return 0, err
+	}
+	mulG2, err := fixedBaseMultiplier[bw6.G2Affine, bw6.G2Jac, *bw6.G2Affine, *bw6.G2Jac](ctx, g2, batchAffineG2)
+	if err != nil {
+		return 0, err
+	}
+	writer := &pointWriter{ctx: ctx, dst: dst, g1: g1, g2: g2, mulG1: mulG1, mulG2: mulG2, alpha: coins.alpha, limit: size}
 	if err := writePayload(writer, coins, binding, layout.digest(statementID), seed, payload); err != nil {
 		return writer.written, err
 	}
