@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 from mock_release import Withdrawal
 from regtest import RegtestError, require, start_regtest
+from vault_evidence.bitcoin_witness import verify_witness_block
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
 from vault_evidence import native_proof_regtest, regtest_release
@@ -112,6 +113,19 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
         if opened:
             require(receipt["releaseProof"]["praxisCiphertext"]["signedBytesSha256"] == signed_digest,
                     "The release receipt does not pin the opened payout")
+            verify_witness_block(bitcoin)
+            with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
+                mined = rpc.call("getrawtransaction", bitcoin["txid"], 1, bitcoin["block"])
+                require(mined["in_active_chain"] and mined["hash"] == bitcoin["wtxid"],
+                        "Bitcoin Core reports a different confirmed witness ID")
+            require_refusal(lambda: verify_witness_block({**bitcoin, "signedBytesSha256": "00" * 32}),
+                            "The confirmed witness ID differs from the signed payout commitment")
+            changed_witness = {**bitcoin["witnessBlock"], "sponsorWtxid": "00" * 32}
+            require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": changed_witness}),
+                            "The Praxis witness commitment differs from the block transaction root")
+            require_refusal(lambda: verify_witness_block({**bitcoin, "block": "00" * 32}),
+                            "The Praxis witness header differs from the recorded block")
+            print("PASS: the Praxis witness commitment verifies against the mined Bitcoin Core block")
             print("PASS: the staged Bitcoin Core payout uses only the supplied opening under a synthetic proof gate")
         else:
             print("PASS: the staged Taproot release confirms the exact registered payout with a fresh sponsor")

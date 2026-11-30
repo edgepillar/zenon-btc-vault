@@ -738,6 +738,14 @@ a synthetic opening to check this transaction boundary. Qualification of
 the full ciphertext route requires a same-run native Settlement proof
 and complete decryption.
 
+The Praxis receipt also binds the confirmed `wtxid` to the signed-byte
+SHA-256 and the BIP141 witness commitment to the recorded regtest block
+header. That block pays its coinbase reward to the fixed `raw(51)` script.
+Archive replay reconstructs the coinbase and the transaction Merkle root
+from the recorded header, reward and transaction identifiers. The opened
+transaction and its witness remain in the isolated workspace.
+[BIP141 witness commitments](https://bips.dev/141/#commitment-structure)
+
 Run `46330057127` attempt 1 at `28212eecdb5c7f8f2aa3180590e1badcd551892f`
 passed 50 unit tests and the Bitcoin Core 32.1 control. With the signed
 transaction field omitted from the registration passed to the release

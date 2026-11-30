@@ -28,6 +28,7 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
+from .bitcoin_witness import PRAXIS_REWARD_DESCRIPTOR, capture_witness_block
 from .praxis_payout import requires_payout_opening
 from .proofs import b64, check_proof, digest32, read_json, read_leaf, word, write_private
 from .regtest_capture import prepare_registration
@@ -190,7 +191,7 @@ def taproot_release_state(rpc, withdrawal, registration):
     return funding, height, wallets
 
 
-def confirm_taproot_release(rpc, withdrawal, registration, raw):
+def confirm_taproot_release(rpc, withdrawal, registration, raw, *, witness_receipt=False):
     funding, opened_at, wallets = taproot_release_state(rpc, withdrawal, registration)
     if "relayer" not in wallets:
         rpc.call("loadwallet", "relayer")
@@ -203,7 +204,10 @@ def confirm_taproot_release(rpc, withdrawal, registration, raw):
     txids = submit_release_package(rpc, raw, child, child_fee)
     require(len(txids) == 2 and parent in txids, "Expected the registered parent and its sponsor")
     sponsor_txid, = txids - {parent}
-    block, = rpc.call("generatetoaddress", 1, registration["miner"])
+    if witness_receipt:
+        block, = rpc.call("generatetodescriptor", 1, PRAXIS_REWARD_DESCRIPTOR)
+    else:
+        block, = rpc.call("generatetoaddress", 1, registration["miner"])
     require(set(rpc.call("getblock", block)["tx"][1:]) == txids, "The release package was not confirmed together")
     require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
     return parent, block, {"profile": TAPROOT_PROFILE, "fundingHeight": funding.height, "releaseTipHeight": opened_at,
@@ -234,7 +238,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=
         signed = registration["signed"] if signed_payout is None else signed_payout.hex()
         if profile == TAPROOT_PROFILE:
             require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
-            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, signed)
+            txid, block, bitcoin_details = confirm_taproot_release(
+                rpc, withdrawal, registration, signed, witness_receipt=signed_payout is not None)
         else:
             tip = rpc.call("getblockchaininfo")
             require(tip["bestblockhash"] == registration["tip"] and tip["blocks"] ==
@@ -262,6 +267,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=
                         "payoutSats": withdrawal.amount_sats, "confirmations": payout["confirmations"],
                         "signedBytesSha256": sha256(bytes.fromhex(confirmed)).hexdigest(), **bitcoin_details},
         }
+        if signed_payout is not None:
+            result["bitcoin"].update(capture_witness_block(rpc, result["bitcoin"]))
         if checkpoint is not None:
             result["nativeCheckpoint"] = checkpoint
         if proof is not None:

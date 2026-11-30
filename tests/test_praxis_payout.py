@@ -103,12 +103,14 @@ class PraxisPayoutTests(unittest.TestCase):
             patch.object(praxis, "read_json", return_value={"praxisSealSha256": seal_sha}) as acceptance,
             patch.object(native_release, "artifact_digest", side_effect=lambda path, _: file_digests[path.name]),
             patch.object(native_release, "proof_command", return_value=CompletedProcess([], 0, instance)),
+            patch.object(native_release, "verify_witness_block") as witness_block,
             patch.object(native_release, "verify_layout") as layout,
             patch.object(native_release, "verify_selected_proof") as verify,
         ):
             arguments = (work, receipt, raw, "journal", proof_a_sha)
             result = native_release.replay_registered_proof(*arguments, praxis=True)
             self.assertEqual(result, {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening})
+            witness_block.assert_called_once_with(receipt["bitcoin"])
             layout.assert_called_once_with(work, seal, records=archive)
             verify.assert_called_once_with(work / "release-proof", archive / "accepted-release-proof.json",
                                            proof_b_sha, key_sha, instance)

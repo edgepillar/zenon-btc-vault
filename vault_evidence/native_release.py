@@ -15,6 +15,7 @@ from regtest_taproot import REFUND_DELAY
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
 from .archives import checked_archive, read_member, verify_manifest
+from .bitcoin_witness import verify_witness_block
 from .capture_audit import MEMBER_LIMITS as CAPTURE_LIMITS
 from .native_checkpoint import (
     GENESIS, MAX_RECORD, NODE_REVISION, NODES, SUCCESSORS,
@@ -197,6 +198,7 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
         require(sealed == {"sealSha256": sealed["sealSha256"], "ciphertextSha256": seal["ciphertextSha256"],
                            "ciphertextBytes": seal["ciphertextBytes"], "signedBytesSha256": signed_digest},
                 "The Praxis seal differs from the recorded payout")
+        verify_witness_block(bitcoin)
         expected_intent.update(praxisSealSha256=sealed["sealSha256"], ciphertextSha256=seal["ciphertextSha256"])
         verify_layout(directory, seal, records=retained)
     bundle = retained / "accepted-release-proof.json"
