@@ -1143,6 +1143,25 @@ bases and the registered signed search.
 [Linux amd64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236069/job/141644079481) ·
 [Linux arm64 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357236091/job/141644079746)
 
+At `8dbd1286c790ca9f4a08e86828a5e70c01242f98` the coordinate reader assigns
+each worker a proportional mix of G1 and G2 columns. Each worker adds the
+selected records in order for the columns it owns. The comparison used
+one 19-record window with 10 selected records and 5,690 distinct nonidentity
+points. Both variants used four workers and the same canonical subgroup
+decoders. Values are medians of three trials with two operations each.
+
+| Hosted Linux runner | Contiguous columns | Mixed G1 and G2 columns | Median time reduction |
+| --- | ---: | ---: | ---: |
+| amd64 | 1.113836 s | 1.094731 s | 1.72% |
+| arm64 | 0.799754 s | 0.724883 s | 9.36% |
+
+Both jobs passed the coordinate window tests against the per-record sums
+and the original byte digest. The latency measurement covers this window's
+point decoding and summation. Full opening requires the complete ciphertext,
+auxiliary bases and signed search.
+[Linux amd64 comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46378085081/job/141710307158) ·
+[Linux arm64 comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46378108790/job/141710392964)
+
 ### Signed opening search at the default table size
 
 In the BW6-761 pairing subgroup, conjugation gives the inverse and
