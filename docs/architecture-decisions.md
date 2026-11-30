@@ -1166,17 +1166,29 @@ at `756d13d9ed3edd745633506c3058b7ea85fdd0f9` and 2,863,311,536 bytes at
 | Runner and table | Build | Positive search | Negative search | Peak RSS |
 | --- | ---: | ---: | ---: | ---: |
 | amd64 previous | 1,108.882 s | 3.534 s | 3.556 s | 4,212,640 KiB |
-| amd64 current | 991.083 s | 1.629 s | 1.549 s | 2,813,044 KiB |
+| amd64 serial compact | 991.083 s | 1.629 s | 1.549 s | 2,813,044 KiB |
+| amd64 parallel compact | 332.156 s | 1.339 s | 1.370 s | 2,890,760 KiB |
 | arm64 previous | 1,573.977 s | 3.237 s | 3.224 s | 4,211,444 KiB |
-| arm64 current | 1,368.191 s | 1.354 s | 1.439 s | 2,811,700 KiB |
+| arm64 serial compact | 1,368.191 s | 1.354 s | 1.439 s | 2,811,700 KiB |
+| arm64 parallel compact | 348.654 s | 1.390 s | 1.403 s | 2,888,436 KiB |
 
 All runs completed on attempt 1. The fixtures measured the signed search
 with the full table allocation. The registered payout opening still
 requires the complete sealed ciphertext and its native Proof B.
 [amd64 previous](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357884683/job/141646136751) ·
-[amd64 current](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493522/job/141651204008) ·
+[amd64 serial compact table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493522/job/141651204008) ·
 [arm64 previous](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46357884524/job/141646136180) ·
-[arm64 current](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493518/job/141651204215)
+[arm64 serial compact table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46359493518/job/141651204215)
+
+At `2b6e3b18059e22b3fb5c2fd52825189f83cb2ca1`, four workers build
+disjoint exponent ranges and atomically insert the tag and its one-based
+index into each slot. The default table still uses 2,863,311,536 bytes
+for its entries. The race detector checked collisions and simultaneous
+insertion, and the full-size table recovered both signed scan fixtures
+on each hosted runner. Exact target-group exponentiation checks each
+returned result.
+[amd64 parallel table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367102041/job/141675230309) ·
+[arm64 parallel table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367101810/job/141675229499)
 
 The hosted `capture` mode passed the three-call proposal capture, the
 Bitcoin regtest target check and the persisted devnet preflight on
