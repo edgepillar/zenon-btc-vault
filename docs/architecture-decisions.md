@@ -1185,6 +1185,37 @@ and planned 281,521,190,475 ciphertext bytes for the complete stream.
 [amd64 native witness measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46381951703/job/141722929242) ·
 [arm64 native witness measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46381975596/job/141723004439)
 
+The G1 coordinate decoder at `6c7cbe9faf4e528e71094d20e8816794dfd8953c`
+evaluates the pinned deterministic equation
+`phi([x^3-x^2+1]P) = -[x+1]P`. Applying the endomorphism after the scalar
+products lets both sides share `[x]P`. Each selected G1 point is checked
+for canonical encoding, curve membership and the full subgroup equation.
+[Pinned G1 subgroup equation](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bw6-761/g1.go#L638-L659) ·
+[Pinned seed and endomorphism](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bw6-761/bw6-761.go)
+
+Both hosted attempt 1 jobs reverified the archived native Proof B from
+run `46318402491` and encoded 1,024 records. On each runner the two
+windowed scans used the same 55,935,723-byte prefix and witness selection,
+matched its SHA-256, and produced the same group sums as the per-record
+decoder. The controls rejected malformed encodings and on-curve points
+outside the required subgroup, and opened a complete bounded fixture
+under its pinned SHA-256.
+
+| Hosted Linux runner | Selected prefix records | Selected full records | Gnark G1 read | Shared seed G1 read | Projected coordinate read |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 521 | 2,445,404 | 38.657 s | 35.686 s | 50.40 h to 46.53 h |
+| arm64 | 540 | 2,443,191 | 39.302 s | 36.301 s | 49.39 h to 45.62 h |
+
+The projection scales each in-memory scan by the selected record counts
+with four Go workers. The full opening also includes storage I/O,
+auxiliary bases and the signed search. The planned schema 4 ciphertext
+size is 281,521,190,475 bytes for this payload.
+The median comparison over 5,690 points took 0.741 s and 0.684 s on
+amd64 and 0.726 s and 0.673 s on arm64, with the gnark decoder measured
+first on each platform.
+[amd64 matched-prefix measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46397365274/job/141774694028) ·
+[arm64 matched-prefix measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46397365366/job/141774696146)
+
 ### Signed opening search at the default table size
 
 In the BW6-761 pairing subgroup, conjugation gives the inverse and
