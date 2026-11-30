@@ -150,3 +150,51 @@ func BenchmarkPraxisCoordinateSums(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkPraxisCoordinateColumns(b *testing.B) {
+	l, _ := coordinateFixture(1)
+	recordBytes := coordinateRecordSize(l)
+	records := coordinateWindowBytes / recordBytes
+	batch := make([]byte, 0, records*recordBytes)
+	selected := make([]int, 0, (records+1)/2)
+	_, _, g1, g2 := bw6.Generators()
+	p, q := g1, g2
+	for record := range records {
+		if record%2 == 0 {
+			selected = append(selected, len(batch))
+		}
+		for range l.g1PerCoordinate {
+			encoded := p.Bytes()
+			batch = append(batch, encoded[:]...)
+			p.Add(&p, &g1)
+		}
+		for range l.g2PerCoordinate {
+			encoded := q.Bytes()
+			batch = append(batch, encoded[:]...)
+			q.Add(&q, &g2)
+		}
+	}
+
+	for _, variant := range []struct {
+		name string
+		add  func([]byte, []int, []bw6.G1Jac, []bw6.G2Jac) error
+	}{
+		{"contiguous", func(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+			return decodePointBatch(len(left)+len(right), coordinateColumnAdder(batch, selected, left, right))
+		}},
+		{"mixed-groups", accumulateCoordinateWindow},
+	} {
+		b.Run(variant.name, func(b *testing.B) {
+			left := make([]bw6.G1Jac, l.g1PerCoordinate)
+			right := make([]bw6.G2Jac, l.g2PerCoordinate)
+			for b.Loop() {
+				clear(left)
+				clear(right)
+				if err := variant.add(batch, selected, left, right); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportMetric(float64(len(selected)*(len(left)+len(right))), "points/op")
+		})
+	}
+}

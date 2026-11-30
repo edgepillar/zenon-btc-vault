@@ -590,7 +590,7 @@ jobs:
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export GOMAXPROCS=4 GOMEMLIMIT=4GiB
           go test -mod=readonly -count=1 -timeout 90s -v ./internal/praxis
-          go test -mod=readonly -run '^$' -bench '^BenchmarkPraxisCoordinateSums$' \
+          go test -mod=readonly -run '^$' -bench '^BenchmarkPraxisCoordinate(Sums|Columns)$' \
             -benchtime=2x -count=3 -timeout 90s ./internal/praxis
           go test -mod=readonly -c -o "$work/release-proof.test" ./cmd/release-proof
           for threshold in 300 2 3 4 6 8 12 16 32; do

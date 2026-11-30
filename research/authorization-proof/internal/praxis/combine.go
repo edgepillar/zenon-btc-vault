@@ -45,6 +45,8 @@ type witnessSums struct {
 	cancel bw6.G1Affine
 }
 
+const coordinateWindowBytes = 1 << 20
+
 func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (witnessSums, error) {
 	if r.err != nil {
 		return witnessSums{}, r.err
@@ -52,9 +54,8 @@ func (r *CiphertextReader) sumCoordinates(ctx context.Context, packed []byte) (w
 	l := r.layout
 	left := make([]bw6.G1Jac, l.g1PerCoordinate)
 	right := make([]bw6.G2Jac, l.g2PerCoordinate)
-	const windowBytes = 1 << 20
 	recordBytes := len(r.record)
-	window := min(l.bits+1, max(1, windowBytes/recordBytes))
+	window := min(l.bits+1, max(1, coordinateWindowBytes/recordBytes))
 	batch := make([]byte, window*recordBytes)
 	selected := make([]int, 0, window)
 	for r.coordinates <= l.bits {
@@ -102,11 +103,25 @@ func (l cipherLayout) coordinateSums(left []bw6.G1Jac, right []bw6.G2Jac) witnes
 	return sums
 }
 
-// Each worker owns disjoint columns and adds their selected records in stream
-// order. Every selected point still passes the canonical subgroup decoder.
 func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) error {
+	addColumn := coordinateColumnAdder(batch, selected, left, right)
+	leftColumns := len(left)
+	columns := leftColumns + len(right)
+	// Give each worker a proportional mix of the two point groups. Each column
+	// remains owned by a single worker and is accumulated in stream order.
+	return decodePointBatch(columns, func(i int) error {
+		leftBefore := i * leftColumns / columns
+		leftAfter := (i + 1) * leftColumns / columns
+		if leftBefore < leftAfter {
+			return addColumn(leftBefore)
+		}
+		return addColumn(leftColumns + i - leftBefore)
+	})
+}
+
+func coordinateColumnAdder(batch []byte, selected []int, left []bw6.G1Jac, right []bw6.G2Jac) func(int) error {
 	firstG2 := len(left) * bw6.SizeOfG1AffineCompressed
-	return decodePointBatch(len(left)+len(right), func(column int) error {
+	return func(column int) error {
 		if column < len(left) {
 			size := bw6.SizeOfG1AffineCompressed
 			var point bw6.G1Affine
@@ -130,7 +145,7 @@ func accumulateCoordinateWindow(batch []byte, selected []int, left []bw6.G1Jac, 
 			right[column].AddMixed(&point)
 		}
 		return nil
-	})
+	}
 }
 
 type polynomialSum struct {
