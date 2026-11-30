@@ -25,6 +25,8 @@ const (
 	directPraxisRegistration  = 1
 	wrappedPraxisRegistration = 2
 	compactPraxisRegistration = 3
+	praxisCompletionFile      = "native-praxis-completion.json"
+	praxisCompletionSchema    = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 )
 
 type publicProofRegistration struct {
@@ -44,6 +46,17 @@ type praxisRegistration struct {
 	instance digest
 	key      groth254.VerifyingKey
 	wrapper  *praxisWrapper
+}
+
+type praxisCiphertextCompletion struct {
+	Schema             string `json:"schema"`
+	Instance           string `json:"instance"`
+	RegistrationSHA256 string `json:"registrationSha256"`
+	SignedBytesSHA256  string `json:"signedBytesSha256"`
+	PayloadBytes       int    `json:"payloadBytes"`
+	ProposalSHA256     string `json:"proposalSha256"`
+	CiphertextBytes    int64  `json:"ciphertextBytes"`
+	CiphertextSHA256   string `json:"ciphertextSha256"`
 }
 
 func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
@@ -160,7 +173,34 @@ func planReleasePraxis(directory, pin, length string) error {
 	return nil
 }
 
-func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBytes, output string) error {
+func checkPendingPraxisProposal(directory, proposalSHA string) error {
+	if _, err := os.Lstat(filepath.Join(directory, "acceptance.json")); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("Praxis ciphertext completion requires a pending Settlement proposal")
+	}
+	_, err := readPinned(filepath.Join(directory, "proposal.json"), proposalSHA, 49_152)
+	return err
+}
+
+func writePraxisCompletion(directory string, completion praxisCiphertextCompletion) error {
+	if err := checkPendingPraxisProposal(directory, completion.ProposalSHA256); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(completion)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(filepath.Join(directory, praxisCompletionFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return errors.New("could not create the Praxis ciphertext completion record exclusively")
+	}
+	_, err = file.Write(append(raw, '\n'))
+	if err == nil {
+		err = file.Sync()
+	}
+	return errors.Join(err, file.Close())
+}
+
+func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBytes, output, proposalSHA string) error {
 	budget, err := strconv.ParseInt(maxBytes, 10, 64)
 	if err != nil || budget <= 0 {
 		return errors.New("invalid Praxis ciphertext byte budget")
@@ -191,6 +231,14 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	if size > budget {
 		return fmt.Errorf("ciphertext needs %d bytes: %w", size, praxis.ErrCiphertextBudget)
 	}
+	if proposalSHA != "" {
+		if err := checkPendingPraxisProposal(directory, proposalSHA); err != nil {
+			return err
+		}
+		if _, err := os.Lstat(filepath.Join(directory, praxisCompletionFile)); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("the Praxis ciphertext completion path is already in use")
+		}
+	}
 	file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return errors.New("could not create the Praxis ciphertext exclusively")
@@ -202,6 +250,15 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 	}
 	if err := errors.Join(err, file.Close()); err != nil || written != size {
 		return fmt.Errorf("incomplete Praxis ciphertext after %d reported bytes: %v", written, err)
+	}
+	if proposalSHA != "" {
+		if err := writePraxisCompletion(directory, praxisCiphertextCompletion{
+			Schema: praxisCompletionSchema, Instance: selected.record.Instance, RegistrationSHA256: pin,
+			SignedBytesSHA256: selected.record.SignedBytesSHA256, PayloadBytes: len(payload), ProposalSHA256: proposalSHA,
+			CiphertextBytes: written, CiphertextSHA256: hex.EncodeToString(hash.Sum(nil)),
+		}); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("PRAXIS_CIPHERTEXT_COMPLETE instance=%x registration_sha256=%x signed_bytes_sha256=%s payload_bytes=%d ciphertext_bytes=%d ciphertext_sha256=%x\n",
 		selected.instance, selected.binding, selected.record.SignedBytesSHA256, len(payload), written, hash.Sum(nil))

@@ -556,7 +556,7 @@ seal at native submission and payout.
 Add `--praxis-compact-wrapper` to the registration command to select
 schema 3 and the polynomial BW6-761 verification equations. The
 registration digest fixes that selection for `praxis-plan`,
-`praxis-encrypt`, and `praxis-decrypt`. The record binds the BN254
+`praxis-encrypt`, `praxis-encrypt-pending`, and `praxis-decrypt`. The record binds the BN254
 Proof B key and the BLS12-377 setup digest. The compact circuit checks
 the Groth16 and Pedersen pairing products
 independently. It computes the two fully fixed Groth16 terms when
@@ -582,6 +582,13 @@ bash research/zeno-validity-devnet/run-devnet.sh resume-praxis-checkpoint \
 The resume step plans the expected layout and checks the full ciphertext
 file's SHA-256 before sending Proof A. The acceptance record carries the
 seal digest. Preserve that digest from before submission.
+
+The pending encryptor syncs and closes the ciphertext before recording
+its completion. If sealing stops before creating the seal, repeat
+`seal-praxis` with the same pending proposal and ciphertext. Recovery
+checks the completion record against the registration and payout, then
+checks the full ciphertext's layout, size and SHA-256. Preserve any
+output left without a valid completion record for inspection.
 
 After the native checkpoint replay, pass both pins to `prepare`. Use
 the existing `prove-registered` command to write

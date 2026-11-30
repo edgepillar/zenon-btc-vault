@@ -14,6 +14,8 @@ from .proofs import digest32, read_json, write_private
 
 
 REGISTRATION = "native-proof-registration.json"
+COMPLETION = "native-praxis-completion.json"
+COMPLETION_SCHEMA = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 SEAL = "native-praxis-seal.json"
 SCHEMA = "zenon-btc-vault/praxis-seal-v1"
 MAX_PAYOUT_BYTES = 16_384
@@ -46,28 +48,49 @@ def write_seal(work, registration_sha, raw, ciphertext, byte_budget):
     require(0 < len(raw) <= MAX_PAYOUT_BYTES and sha256(raw).hexdigest() == registration["signedBytesSha256"],
             "The signed payout differs from its registration")
     captured_proposal = proposal_digest(work)
-    run = subprocess.run([str(work / "release-proof"), "praxis-encrypt", str(work), registration_sha, "-",
-                          str(byte_budget), str(ciphertext)], input=raw, capture_output=True, check=True)
-    markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
-    require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
-    instance, bound_registration, signed_digest, payload_bytes, ciphertext_bytes, ciphertext_sha = (
-        part.decode("ascii") for part in markers[0].groups()
-    )
-    size = int(ciphertext_bytes)
-    info = ciphertext.stat()
-    require((instance, bound_registration, signed_digest, int(payload_bytes)) ==
-            (registration["instance"], registration_sha, registration["signedBytesSha256"], len(raw)) and
-            stat.S_ISREG(info.st_mode) and 0 < size == info.st_size <= byte_budget and size > len(raw),
-            "The completed ciphertext differs from the registered payout or byte budget")
+    completion_path = work / COMPLETION
+    recovered = completion_path.exists()
+    if not recovered:
+        require(not ciphertext.exists(), "The existing ciphertext has no completion record")
+        run = subprocess.run([
+            str(work / "release-proof"), "praxis-encrypt-pending", str(work), registration_sha, "-",
+            str(byte_budget), str(ciphertext), captured_proposal,
+        ], input=raw, capture_output=True, check=True)
+        markers = [match for line in run.stdout.splitlines() if (match := COMPLETE.fullmatch(line))]
+        require(len(markers) == 1, "The encryptor did not report one complete ciphertext")
+        reported = tuple(part.decode("ascii") for part in markers[0].groups())
+
+    require(stat.S_ISREG(completion_path.lstat().st_mode), "The Praxis completion record must be a regular file")
+    completion = json.loads(read_member(work, COMPLETION, 4096))
+    expected = {
+        "schema": COMPLETION_SCHEMA, "instance": registration["instance"], "registrationSha256": registration_sha,
+        "signedBytesSha256": registration["signedBytesSha256"], "payloadBytes": len(raw),
+        "proposalSha256": captured_proposal,
+    }
+    require(isinstance(completion, dict) and all(completion.get(key) == value for key, value in expected.items()) and
+            type(completion.get("payloadBytes")) is int and type(completion.get("ciphertextBytes")) is int and
+            len(raw) < completion["ciphertextBytes"] <= byte_budget,
+            "The completed ciphertext differs from the pending proposal, registered payout or byte budget")
+    size = completion["ciphertextBytes"]
+    ciphertext_sha = completion["ciphertextSha256"]
+    digest32(ciphertext_sha)
+    if recovered:
+        verify_layout(work, completion)
+        verify_ciphertext(ciphertext, completion)
+    else:
+        info = ciphertext.stat()
+        require(reported == (registration["instance"], registration_sha, registration["signedBytesSha256"],
+                             str(len(raw)), str(size), ciphertext_sha) and
+                stat.S_ISREG(info.st_mode) and info.st_size == size,
+                "The encryptor output differs from its completion record")
+
     require(proposal_digest(work) == captured_proposal and not (work / "acceptance.json").exists(),
             "The pending proposal changed during Praxis encryption")
-    seal = {
-        "schema": SCHEMA, "instance": instance, "registrationSha256": bound_registration,
-        "signedBytesSha256": signed_digest, "payloadBytes": len(raw), "proposalSha256": captured_proposal,
-        "ciphertextBytes": size, "ciphertextSha256": ciphertext_sha,
-    }
+    seal = {**expected, "schema": SCHEMA, "ciphertextBytes": size, "ciphertextSha256": ciphertext_sha}
     encoded = (json.dumps(seal, separators=(",", ":")) + "\n").encode("ascii")
     write_private(work / SEAL, encoded)
+    if recovered:
+        print(f"NATIVE_PRAXIS_COMPLETION_REUSED {ciphertext_sha} {size}")
     print(f"NATIVE_PRAXIS_SEALED {sha256(encoded).hexdigest()} {ciphertext_sha} {size}")
 
 

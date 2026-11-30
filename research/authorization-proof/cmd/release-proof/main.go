@@ -31,10 +31,17 @@ func run(args []string) error {
 		return preparePraxisWrapper(args[1], args[2], args[3])
 	case len(args) == 4 && args[0] == "praxis-plan":
 		return planReleasePraxis(args[1], args[2], args[3])
-	case len(args) == 6 && args[0] == "praxis-encrypt":
+	case len(args) == 6 && args[0] == "praxis-encrypt", len(args) == 7 && args[0] == "praxis-encrypt-pending":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5])
+		proposalSHA := ""
+		if len(args) == 7 {
+			if _, err := decodeDigest(args[6]); err != nil {
+				return err
+			}
+			proposalSHA = args[6]
+		}
+		return encryptReleasePraxis(ctx, args[1], args[2], args[3], args[4], args[5], proposalSHA)
 	case len(args) == 11 && args[0] == "praxis-decrypt":
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()

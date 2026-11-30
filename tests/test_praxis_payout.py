@@ -77,3 +77,38 @@ class PraxisPayoutTests(unittest.TestCase):
                 praxis.write_seal(work, "a6" * 32, raw, work / "partial-ciphertext", 1024)
         self.assertEqual(run.call_args.kwargs["input"], raw)
         write.assert_not_called()
+
+    def test_recovers_ciphertext_only_for_the_original_pending_proposal(self):
+        raw = b"payout"
+        work = Path("/regtest-fixture")
+        ciphertext = work / "praxis-ciphertext"
+        registration_sha, proposal_sha, ciphertext_sha = ("a6" * 32, "a5" * 32, "b7" * 32)
+        registration = {"instance": "a4" * 32, "signedBytesSha256": sha256(raw).hexdigest()}
+        completion = {
+            "schema": praxis.COMPLETION_SCHEMA, **registration, "registrationSha256": registration_sha,
+            "payloadBytes": len(raw), "proposalSha256": proposal_sha,
+            "ciphertextBytes": 1024, "ciphertextSha256": ciphertext_sha,
+        }
+        with (
+            patch.object(Path, "exists", lambda path: path.name == praxis.COMPLETION),
+            patch.object(Path, "lstat", return_value=SimpleNamespace(st_mode=stat.S_IFREG)),
+            patch.object(praxis, "pinned_record", return_value=registration),
+            patch.object(praxis, "read_member", side_effect=lambda *args: json.dumps(completion).encode("ascii")),
+            patch.object(praxis, "proposal_digest", return_value=proposal_sha) as proposal,
+            patch.object(praxis.subprocess, "run") as run,
+            patch.object(praxis, "verify_layout") as layout,
+            patch.object(praxis, "verify_ciphertext") as verify,
+            patch.object(praxis, "write_private") as write,
+            patch("builtins.print"),
+        ):
+            praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+            layout.assert_called_once_with(work, completion)
+            verify.assert_called_once_with(ciphertext, completion)
+            self.assertEqual(write.call_args.args[0], work / praxis.SEAL)
+            self.assertEqual(json.loads(write.call_args.args[1]), {**completion, "schema": praxis.SCHEMA})
+            write.reset_mock()
+            proposal.return_value = "b8" * 32
+            with self.assertRaisesRegex(RegtestError, "differs from the pending proposal"):
+                praxis.write_seal(work, registration_sha, raw, ciphertext, 1024)
+            write.assert_not_called()
+            run.assert_not_called()

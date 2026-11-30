@@ -545,7 +545,7 @@ jobs:
               exit "$status"
             fi
           done
-          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(CompactWrapperPairing|BLS377PolynomialMultiplication|BLS377MillerResidue)$'
+          "$work/release-proof.test" -test.timeout=90s -test.v -test.run '^TestPraxis(CompactWrapperPairing|BLS377PolynomialMultiplication|BLS377MillerResidue|CompletionRecord)$'
           RELEASE_PRAXIS_COMPACT_QAP=true /usr/bin/time -f 'PRAXIS_COMPACT_QAP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x' \
             "$work/release-proof.test" -test.timeout=3m -test.v -test.run '^TestPraxisCompactWrapperQuotients$'
 
