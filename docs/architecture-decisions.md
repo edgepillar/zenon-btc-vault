@@ -1216,6 +1216,32 @@ first on each platform.
 [amd64 matched-prefix measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46397365274/job/141774694028) ·
 [arm64 matched-prefix measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46397365366/job/141774696146)
 
+At `453749a848753baddea00eecc229b10b42a8bd3a`, the G2 coordinate decoder
+checks the pinned deterministic equation
+`[w]([x^2](phi(P)-P)+[2]P+phi(P)) = phi^2(P)`, where `w=(x-1)/3`.
+Substituting `V=2Y` into the Jacobian doubling formula lets consecutive
+doublings share the rescaling at the start and end of each sequence.
+The tests matched gnark's Jacobian coordinates, refused the order-three
+and mixed-order fixtures and opened the complete bounded ciphertext.
+[Pinned G2 subgroup equation](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bw6-761/g2.go#L645-L670) ·
+[Lange Jacobian doubling](https://www.hyperelliptic.org/EFD/g1p/auto-shortw-jacobian-0.html#doubling-dbl-2009-l)
+
+Both attempt 1 jobs reverified native Proof B from run `46318402491`.
+Each pair of scans used the same 1,024-record prefix, witness selection
+and shared seed G1 decoder. Both scans matched the prefix digest and the
+group sums from the per-record recheck.
+
+| Hosted Linux runner | Selected prefix records | Selected full records | Gnark G2 read | Repeated doubling G2 read | Projected coordinate read |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 525 | 2,444,878 | 32.106 s | 31.413 s | 41.53 h to 40.64 h |
+| arm64 | 519 | 2,443,987 | 34.952 s | 34.332 s | 45.72 h to 44.91 h |
+
+The projection uses four Go workers and scales the measured in-memory
+scan by selected records. The 5,690-point benchmark medians moved from
+0.609 s to 0.595 s on amd64 and from 0.671 s to 0.659 s on arm64.
+[amd64 G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46401659427/job/141789396663) ·
+[arm64 G2 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46401659605/job/141789396606)
+
 ### Signed opening search at the default table size
 
 In the BW6-761 pairing subgroup, conjugation gives the inverse and
