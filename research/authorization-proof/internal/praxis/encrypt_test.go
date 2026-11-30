@@ -123,6 +123,30 @@ func TestPraxisCiphertextLayout(t *testing.T) {
 	if err != nil || !bytes.Equal(recovered, message) {
 		t.Fatalf("valid witness did not authenticate the original payload: %v", err)
 	}
+	pin := sha256.Sum256(encoded.Bytes())
+	recovered, err = DecryptPinned(t.Context(), p, statement, binding, packed, len(message), bytes.NewReader(encoded.Bytes()), size, search, pin)
+	if err != nil || !bytes.Equal(recovered, message) {
+		t.Fatalf("the complete ciphertext digest did not authenticate the original payload: %v", err)
+	}
+	wrongPin := pin
+	wrongPin[0] ^= 1
+	if _, err := DecryptPinned(t.Context(), p, statement, binding, packed, len(message), bytes.NewReader(encoded.Bytes()), size,
+		search, wrongPin); !errors.Is(err, ErrCiphertextDigest) {
+		t.Fatalf("the changed ciphertext digest must refuse opening: %v", err)
+	}
+	skipped := 0
+	for skipped < l.bits && packed[skipped/8]&(1<<(skipped%8)) != 0 {
+		skipped++
+	}
+	if skipped == l.bits {
+		t.Fatal("the fixture needs an unselected coordinate")
+	}
+	changedUnselected := bytes.Clone(encoded.Bytes())
+	changedUnselected[headerBytes+len(message)+payloadTag+(skipped+1)*len(opened.record)] ^= 1
+	if _, err := DecryptPinned(t.Context(), p, statement, binding, packed, len(message), bytes.NewReader(changedUnselected),
+		size, search, pin); !errors.Is(err, ErrCiphertextDigest) {
+		t.Fatalf("the digest must include unselected coordinate bytes: %v", err)
+	}
 	truncated := bytes.NewReader(encoded.Bytes()[:encoded.Len()-1])
 	if _, err := Decrypt(t.Context(), p, statement, binding, packed, len(message), truncated, size, search); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("a truncated auxiliary section must fail to open: %v", err)

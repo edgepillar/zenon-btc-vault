@@ -3,7 +3,9 @@ package praxis
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"hash"
 	"io"
 	"math/big"
 
@@ -12,16 +14,35 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
+var ErrCiphertextDigest = errors.New("the opened ciphertext differs from its pinned SHA-256")
+
 // Decrypt checks the statement witness, combines the two pairing sectors,
 // and releases the payload after authentication. The search has explicit
 // memory and iteration bounds.
 func Decrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem, binding [32]byte,
 	packed []byte, payloadBytes int, src io.Reader, budget int64, search SearchBudget) ([]byte, error) {
+	return decrypt(ctx, p, statement, binding, packed, payloadBytes, src, budget, search, nil)
+}
+
+// DecryptPinned checks the digest of the complete stream before starting the
+// signed search, while retaining the payload authentication check.
+func DecryptPinned(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem, binding [32]byte,
+	packed []byte, payloadBytes int, src io.Reader, budget int64, search SearchBudget, ciphertextSHA [sha256.Size]byte) ([]byte, error) {
+	return decrypt(ctx, p, statement, binding, packed, payloadBytes, src, budget, search, &ciphertextSHA)
+}
+
+func decrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem, binding [32]byte,
+	packed []byte, payloadBytes int, src io.Reader, budget int64, search SearchBudget, ciphertextSHA *[sha256.Size]byte) ([]byte, error) {
 	if search.BabySteps <= 0 || search.GiantSteps <= 0 {
 		return nil, ErrSearchBudget
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	var streamHash hash.Hash
+	if ciphertextSHA != nil && src != nil {
+		streamHash = sha256.New()
+		src = io.TeeReader(src, streamHash)
 	}
 	r, err := OpenCiphertext(p, statement, binding, payloadBytes, src, budget)
 	if err != nil {
@@ -55,6 +76,9 @@ func Decrypt(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
 	combined, err := r.combine(ctx, packed, qap, weights)
 	if err != nil {
 		return nil, err
+	}
+	if streamHash != nil && [sha256.Size]byte(streamHash.Sum(nil)) != *ciphertextSHA {
+		return nil, ErrCiphertextDigest
 	}
 	center, bound := searchCenter(packed, r.layout.bits, p.SearchRange)
 	weight := weights.U[0]

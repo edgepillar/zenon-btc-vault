@@ -316,7 +316,8 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	if babyErr != nil || giantErr != nil || baby <= 0 || giant <= 0 {
 		return errors.New("invalid Praxis signed search limits")
 	}
-	if _, err := decodeDigest(ciphertextSHA); err != nil {
+	expectedCiphertextSHA, err := decodeDigest(ciphertextSHA)
+	if err != nil {
 		return err
 	}
 	selected, err := loadPraxisRegistration(directory, pin)
@@ -377,14 +378,10 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 		fmt.Printf("PRAXIS_WRAPPER_PROOF_VERIFIED instance=%x wrapper_setup_sha256=%s proof_b_sha256=%s\n",
 			selected.instance, selected.record.PraxisWrapperSetupSHA256, proofSHA)
 	}
-	hash := sha256.New()
-	payload, err := praxis.Decrypt(ctx, parameters, statement, [32]byte(selected.binding), packed,
-		payloadBytes, io.TeeReader(src, hash), size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant})
+	payload, err := praxis.DecryptPinned(ctx, parameters, statement, [32]byte(selected.binding), packed,
+		payloadBytes, src, size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant}, expectedCiphertextSHA)
 	if err != nil {
 		return err
-	}
-	if hex.EncodeToString(hash.Sum(nil)) != ciphertextSHA {
-		return errors.New("the opened ciphertext differs from its pinned SHA-256")
 	}
 	if shaHex(payload) != selected.record.SignedBytesSHA256 {
 		return errors.New("the opened signed transaction differs from its registration")

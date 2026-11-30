@@ -718,7 +718,8 @@ python3 -B -m vault_evidence.native_proof_regtest confirm "$WORK" "$BITCOIND" \
 ```
 
 Confirmation verifies the selected proof and opens the payload before
-starting the Bitcoin release. The Taproot parent comes from the opened
+starting the Bitcoin release. Opening checks the full stream's SHA-256
+before the signed search. The Taproot parent comes from the opened
 bytes. The confirmed receipt binds the seal, ciphertext and transaction
 digests. The staged Bitcoin Core control uses a synthetic opening to
 check this transaction boundary. Qualification of the full ciphertext
