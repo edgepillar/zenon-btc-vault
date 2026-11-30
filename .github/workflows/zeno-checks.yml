@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-auxiliary-cost]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -198,9 +198,9 @@ jobs:
           retention-days: 90
 
   accepted-release:
-    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered' || inputs.sprint_b == 'release-praxis-native-wrapper' || inputs.sprint_b == 'release-praxis-auxiliary-cost'
-    runs-on: ${{ inputs.sprint_b == 'release-praxis-auxiliary-cost' && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ inputs.sprint_b == 'release-registered' && 220 || 145 }}
+    if: inputs.sprint_b == 'release-accepted-input' || inputs.sprint_b == 'release-accepted' || inputs.sprint_b == 'release-registered' || inputs.sprint_b == 'release-praxis-native-wrapper' || inputs.sprint_b == 'release-praxis-auxiliary-cost' || inputs.sprint_b == 'release-praxis-native-search'
+    runs-on: ${{ (inputs.sprint_b == 'release-praxis-auxiliary-cost' || inputs.sprint_b == 'release-praxis-native-search') && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-native-search' && 335 || (inputs.sprint_b == 'release-registered' && 220 || 145) }}
     permissions:
       actions: read
       checks: read
@@ -318,7 +318,7 @@ jobs:
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.sprint_b != 'release-praxis-auxiliary-cost'
+        if: inputs.sprint_b != 'release-praxis-auxiliary-cost' && inputs.sprint_b != 'release-praxis-native-search'
         with:
           name: accepted-release-witness
           path: |
@@ -378,13 +378,14 @@ jobs:
           timeout --kill-after=10s 45m /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout 43m -v -run '^TestRetainedReleaseProofBLSWrapper$' ./cmd/release-proof
 
-      - name: Measure the Praxis auxiliary opening with the native Proof B
-        if: inputs.sprint_b == 'release-praxis-auxiliary-cost'
+      - name: Measure Praxis opening components with the native Proof B
+        if: inputs.sprint_b == 'release-praxis-auxiliary-cost' || inputs.sprint_b == 'release-praxis-native-search'
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: 65
+        timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-native-search' && 315 || 65 }}
         env:
           RELEASE_RELATION_PROFILE: native-taproot
+          RELEASE_PRAXIS_MEASURE_NATIVE_SEARCH: ${{ inputs.sprint_b == 'release-praxis-native-search' }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -393,8 +394,14 @@ jobs:
           export RELEASE_RELATION_BUNDLE="$work/registered-source/accepted-release-proof.json"
           timeout --kill-after=5s 2m go test -mod=readonly -tags=praxis_measurement -count=1 -v ./internal/praxis
           format='PRAXIS_AUXILIARY_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=10s 62m /usr/bin/time -f "$format" go test -mod=readonly \
-            -tags=praxis_measurement -count=1 -timeout 60m -v -run '^TestRetainedPraxisAuxiliaryOpening$' ./cmd/release-proof
+          process_timeout=62m
+          test_timeout=60m
+          if [[ "$RELEASE_PRAXIS_MEASURE_NATIVE_SEARCH" == true ]]; then
+            process_timeout=311m
+            test_timeout=307m
+          fi
+          timeout --kill-after=10s "$process_timeout" /usr/bin/time -f "$format" go test -mod=readonly \
+            -tags=praxis_measurement -count=1 -timeout "$test_timeout" -v -run '^TestRetainedPraxisAuxiliaryOpening$' ./cmd/release-proof
 
   release-relation:
     if: inputs.sprint_b == 'release-relation' || inputs.sprint_b == 'release-qap' || inputs.sprint_b == 'release-wide-qap' || inputs.sprint_b == 'release-praxis-weights' || inputs.sprint_b == 'release-praxis-encrypt' || inputs.sprint_b == 'release-praxis-wrapper'
@@ -620,6 +627,8 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/praxis-opening-cost.XXXXXX")"
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export GOMAXPROCS=4 GOMEMLIMIT=8GiB PRAXIS_MEASURE_FULL_TABLE=true
+          timeout --kill-after=5s 4m go test -mod=readonly -race -count=1 -timeout 75s -v \
+            -run '^TestBabyStepTable(Collision|ConcurrentBuild)$' ./internal/praxis
           format='PRAXIS_FULL_TABLE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 61m /usr/bin/time -f "$format" go test -mod=readonly \
             -count=1 -timeout 59m -v -run '^TestSignedSearchProductionTable$' ./internal/praxis

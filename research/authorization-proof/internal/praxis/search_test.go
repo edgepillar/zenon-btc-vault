@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,25 +14,53 @@ import (
 )
 
 func TestBabyStepTableCollision(t *testing.T) {
-	table := babyStepTable[uint32]{make([]uint32, 5), make([]uint32, 5)}
 	const first = 1<<32 + 3
 	const sameTag = first + 5
 	const differentTag = first + (5 << 32)
-	table.insert(first, 0)
-	table.insert(differentTag, 1)
-	table.insert(sameTag, 2)
-	var visited []int
-	table.match(sameTag, func(step int) bool {
-		visited = append(visited, step)
-		return step == 2
-	})
-	if !slices.Equal(visited, []int{0, 2}) {
-		t.Fatalf("the wrapped probe must retain each matching step, got %v", visited)
+	for _, table := range []interface {
+		babyStepLookup
+		insert(uint64, int)
+	}{make(compactBabyStepTable, 5), wideBabyStepTable{make([]uint32, 5), make([]uint64, 5)}} {
+		table.insert(first, 0)
+		table.insert(differentTag, 1)
+		table.insert(sameTag, 2)
+		var visited []int
+		table.match(sameTag, func(step int) bool {
+			visited = append(visited, step)
+			return step == 2
+		})
+		if !slices.Equal(visited, []int{0, 2}) {
+			t.Fatalf("the wrapped probe must retain each matching step, got %v", visited)
+		}
+		table.match(differentTag+(5<<32), func(int) bool {
+			t.Fatal("a different tag was returned")
+			return false
+		})
 	}
-	table.match(differentTag+(5<<32), func(int) bool {
-		t.Fatal("a different tag was returned")
+}
+
+func TestBabyStepTableConcurrentBuild(t *testing.T) {
+	const entries, slots = 64, 97
+	const fingerprint = slots - 1
+	table := make(compactBabyStepTable, slots)
+	var group sync.WaitGroup
+	for step := range entries {
+		group.Go(func() { table.insert(fingerprint, step) })
+	}
+	group.Wait()
+	var seen [entries]bool
+	table.match(fingerprint, func(step int) bool {
+		if step < 0 || step >= len(seen) || seen[step] {
+			t.Fatalf("invalid or duplicate step %d after concurrent insertion", step)
+		}
+		seen[step] = true
 		return false
 	})
+	for step, present := range seen {
+		if !present {
+			t.Fatalf("concurrent insertion lost step %d", step)
+		}
+	}
 }
 
 func TestSignedSearchLargeTable(t *testing.T) {
@@ -137,7 +166,7 @@ func TestSignedSearchProductionTable(t *testing.T) {
 	t.Logf("PRAXIS_FULL_TABLE_START baby_steps=%d slots=%d table_bytes=%d workers=%d",
 		babySteps, slots, 8*int64(slots), runtime.GOMAXPROCS(0))
 	started := time.Now()
-	table, err := buildBabyStepTable[uint32](t.Context(), base, babySteps, slots)
+	table, err := buildBabyStepTable(t.Context(), base, babySteps, slots)
 	if err != nil {
 		t.Fatal(err)
 	}

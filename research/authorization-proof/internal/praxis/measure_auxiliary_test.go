@@ -14,11 +14,12 @@ func TestPraxisAuxiliaryOpeningFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, err := MeasureAuxiliaryOpening(t.Context(), p, statement, binding, packed, []byte("auxiliary fixture"))
+	search := SearchBudget{BabySteps: 32, GiantSteps: 256}
+	report, err := MeasureAuxiliaryOpening(t.Context(), p, statement, binding, packed, []byte("auxiliary fixture"), &search)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Bytes <= 0 {
-		t.Fatal("the fixture did not encode auxiliary bases")
+	if report.Bytes <= 0 || report.Search <= 0 {
+		t.Fatal("the fixture did not encode auxiliary bases and run the signed search")
 	}
 }

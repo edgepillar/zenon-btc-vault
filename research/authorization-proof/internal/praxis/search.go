@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"runtime"
 	"sync"
+	"sync/atomic"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fp"
@@ -23,37 +24,59 @@ type SearchBudget struct {
 
 var ErrSearchBudget = errors.New("Praxis signed search exhausted its budget")
 
-type babyStepIndex interface {
-	~uint32 | ~uint64
+type babyStepLookup interface {
+	match(uint64, func(int) bool)
 }
 
-// Steps are stored one-based so that a zero step marks an empty slot.
-// The full digest prefix selects the first slot. A shorter tag filters
-// occupied slots before the exact group check.
-type babyStepTable[I babyStepIndex] struct {
+// Publish the tag and one-based step together. Zero denotes an empty
+// slot, and inserts never move or remove a slot claimed by a worker.
+type compactBabyStepTable []atomic.Uint64
+
+func (t compactBabyStepTable) insert(fingerprint uint64, step int) {
+	entry := (fingerprint & 0xffffffff00000000) | uint64(step+1)
+	for slot := int(fingerprint % uint64(len(t))); ; slot = nextBabyStepSlot(slot, len(t)) {
+		if t[slot].Load() == 0 && t[slot].CompareAndSwap(0, entry) {
+			return
+		}
+	}
+}
+
+func (t compactBabyStepTable) match(fingerprint uint64, verify func(int) bool) {
+	tag := fingerprint >> 32
+	for slot := int(fingerprint % uint64(len(t))); ; slot = nextBabyStepSlot(slot, len(t)) {
+		entry := t[slot].Load()
+		if entry == 0 || (entry>>32 == tag && verify(int(uint32(entry))-1)) {
+			return
+		}
+	}
+}
+
+// The wider table keeps the one-based index in a separate slice. Its
+// builder uses one worker.
+type wideBabyStepTable struct {
 	tags  []uint32
-	steps []I
+	steps []uint64
 }
 
-func (t babyStepTable[I]) next(slot int) int {
+func nextBabyStepSlot(slot, size int) int {
 	slot++
-	if slot == len(t.steps) {
+	if slot == size {
 		return 0
 	}
 	return slot
 }
 
-func (t babyStepTable[I]) insert(fingerprint uint64, step int) {
+func (t wideBabyStepTable) insert(fingerprint uint64, step int) {
 	slot := int(fingerprint % uint64(len(t.steps)))
 	for t.steps[slot] != 0 {
-		slot = t.next(slot)
+		slot = nextBabyStepSlot(slot, len(t.steps))
 	}
-	t.tags[slot], t.steps[slot] = uint32(fingerprint>>32), I(step+1)
+	t.tags[slot], t.steps[slot] = uint32(fingerprint>>32), uint64(step+1)
 }
 
-func (t babyStepTable[I]) match(fingerprint uint64, verify func(int) bool) {
+func (t wideBabyStepTable) match(fingerprint uint64, verify func(int) bool) {
 	tag := uint32(fingerprint >> 32)
-	for slot := int(fingerprint % uint64(len(t.steps))); t.steps[slot] != 0; slot = t.next(slot) {
+	for slot := int(fingerprint % uint64(len(t.steps))); t.steps[slot] != 0; slot = nextBabyStepSlot(slot, len(t.steps)) {
 		if t.tags[slot] == tag && verify(int(t.steps[slot])-1) {
 			return
 		}
@@ -106,40 +129,61 @@ func searchSigned(ctx context.Context, base, target bw6.GT, bound *big.Int, limi
 		count = int(bound.Int64()) + 1
 	}
 	// Keep the table below 75 percent occupancy and check its maximum
-	// backing size before allocating either slice.
+	// backing size before allocation.
 	slots := uint64(count) + uint64(count)/3 + 1
 	if slots > uint64(math.MaxInt/16) {
 		return nil, ErrSearchBudget
 	}
-	if uint64(count) <= math.MaxUint32 {
-		return searchWithTable[uint32](ctx, base, target, bound, limits.GiantSteps, count, int(slots))
-	}
-	return searchWithTable[uint64](ctx, base, target, bound, limits.GiantSteps, count, int(slots))
-}
-
-func searchWithTable[I babyStepIndex](ctx context.Context, base, target bw6.GT, bound *big.Int,
-	giantSteps, count, slots int) (*big.Int, error) {
-	table, err := buildBabyStepTable[I](ctx, base, count, slots)
+	table, err := buildBabyStepTable(ctx, base, count, int(slots))
 	if err != nil {
 		return nil, err
 	}
-	return scanGiantSteps(ctx, table, base, target, bound, giantSteps, count)
+	return scanGiantSteps(ctx, table, base, target, bound, limits.GiantSteps, count)
 }
 
-func buildBabyStepTable[I babyStepIndex](ctx context.Context, base bw6.GT, count, slots int) (babyStepTable[I], error) {
-	table := babyStepTable[I]{make([]uint32, slots), make([]I, slots)}
-	var value bw6.GT
-	value.SetOne()
-	for i := range count {
-		if i%4096 == 0 {
-			if err := ctx.Err(); err != nil {
-				return babyStepTable[I]{}, err
-			}
+func buildBabyStepTable(ctx context.Context, base bw6.GT, count, slots int) (babyStepLookup, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if uint64(count) > math.MaxUint32 {
+		table := wideBabyStepTable{make([]uint32, slots), make([]uint64, slots)}
+		fillBabySteps(ctx, base, 0, count, table.insert)
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		table.insert(searchFingerprint(&value), i)
-		value.Mul(&value, &base)
+		return table, nil
+	}
+	table := make(compactBabyStepTable, slots)
+	workers := min(runtime.GOMAXPROCS(0), max(1, count/4096))
+	batch, remainder := count/workers, count%workers
+	var group sync.WaitGroup
+	for worker := range workers {
+		start := worker*batch + min(worker, remainder)
+		end := start + batch
+		if worker < remainder {
+			end++
+		}
+		group.Go(func() { fillBabySteps(ctx, base, start, end, table.insert) })
+	}
+	group.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return table, nil
+}
+
+func fillBabySteps(ctx context.Context, base bw6.GT, start, end int, insert func(uint64, int)) {
+	var value bw6.GT
+	value.Exp(base, big.NewInt(int64(start)))
+	for i := start; i < end; i++ {
+		if (i-start)%4096 == 0 {
+			if ctx.Err() != nil {
+				return
+			}
+		}
+		insert(searchFingerprint(&value), i)
+		value.Mul(&value, &base)
+	}
 }
 
 type giantSearch struct {
@@ -148,7 +192,7 @@ type giantSearch struct {
 	rounds               int
 }
 
-func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I], base, target bw6.GT,
+func scanGiantSteps(ctx context.Context, table babyStepLookup, base, target bw6.GT,
 	bound *big.Int, giantSteps, count int) (*big.Int, error) {
 	search := giantSearch{base: base, target: target}
 	size := big.NewInt(int64(count))
@@ -201,7 +245,7 @@ func scanGiantSteps[I babyStepIndex](ctx context.Context, table babyStepTable[I]
 
 // Each worker owns every interval at its starting index modulo workers.
 // It advances both signs and reads the shared, immutable baby-step table.
-func searchGiantRounds[I babyStepIndex](ctx context.Context, table babyStepTable[I], search *giantSearch, start, workers int) *big.Int {
+func searchGiantRounds(ctx context.Context, table babyStepLookup, search *giantSearch, start, workers int) *big.Int {
 	stride := big.NewInt(int64(workers))
 	var forward, backward bw6.GT
 	forward.Exp(search.factor, stride)

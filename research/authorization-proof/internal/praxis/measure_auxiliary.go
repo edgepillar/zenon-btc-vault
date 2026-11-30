@@ -16,16 +16,18 @@ import (
 )
 
 type AuxiliaryOpeningMeasurement struct {
-	Bytes                                                   int64
-	WitnessPreparation, Fold, Encode, Quotient, Combination time.Duration
+	Bytes                                                           int64
+	WitnessPreparation, Fold, Encode, Quotient, Combination, Search time.Duration
 }
 
 // MeasureAuxiliaryOpening uses the encryptor's coins to fold selected
 // coordinates in Fr. It encodes and combines the real auxiliary section and
 // checks the signed-search equation against the sampled randomizer sum.
-// This fixture never emits a complete ciphertext or performs the search.
+// With a search budget, the fixture recovers the sum through the production
+// search before authenticating the payload. The coordinate stream is folded
+// before encoding.
 func MeasureAuxiliaryOpening(ctx context.Context, p Parameters, statement *bqs.WideLinkedSystem,
-	binding [32]byte, packed, payload []byte) (AuxiliaryOpeningMeasurement, error) {
+	binding [32]byte, packed, payload []byte, search *SearchBudget) (AuxiliaryOpeningMeasurement, error) {
 	var result AuxiliaryOpeningMeasurement
 	layout, err := newCipherLayout(p, statement)
 	if err != nil {
@@ -124,6 +126,18 @@ func MeasureAuxiliaryOpening(ctx context.Context, p Parameters, statement *bqs.W
 	var expected bw6.GT
 	if magnitude.Abs(&offset).Cmp(bound) > 0 || !expected.Exp(combined.psi[1], &offset).Equal(&target) {
 		return result, errors.New("the auxiliary pairing product differs from the sampled signed-search equation")
+	}
+	if search != nil {
+		started = time.Now()
+		found, err := searchSigned(ctx, combined.psi[1], target, bound, *search)
+		if err != nil {
+			return result, err
+		}
+		result.Search = time.Since(started)
+		if found == nil || found.Cmp(&offset) != 0 {
+			return result, errors.New("the signed search recovered a different exponent")
+		}
+		exponent = found.Add(found, center)
 	}
 	opened, err := reader.openPayload(combined, weight, exponent)
 	if err != nil || !bytes.Equal(opened, payload) {
