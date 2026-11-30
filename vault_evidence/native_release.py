@@ -20,19 +20,25 @@ from .native_checkpoint import (
     GENESIS, MAX_RECORD, NODE_REVISION, NODES, SUCCESSORS,
     checkpoint_summary, validate_segment, verify_checkpoint_record,
 )
+from .praxis_payout import REGISTRATION
 from .proofs import b64, digest32, read_json, write_private, zenon_address_bytes
 from .regtest_release import TAPROOT_PROFILE, verify_eligible_batch, verify_proposed_authorization
 from .release_audit import derive_journal
+from .release_proof_regtest import artifact_digest, proof_command, verify_selected_proof
 
 
 OBSERVED_RUN = 46115346873
 OBSERVED_REVISION = "e897ff850c35bddc57e8e094db10f45b7ab9dbdf"
+REGISTERED_SOURCE = "registered-source"
 ARCHIVES = {
     "proposal": CAPTURE_LIMITS,
     "groth16": {"fixture.json": 8192, "fixture.sha256": 1024},
     "acceptance": {"acceptance.json": 96 * 1024},
     "result": {"release.json": 4096, "release.sha256": 1024,
                "native-checkpoint.json": MAX_RECORD, "native-replay.json": 4096},
+    "registered-instance": {REGISTRATION: 4096, "setup/setup.json": 8192, "setup/release-bn254.vk": 64 * 1024},
+    "proof-b": {"accepted-release-input.json": 48 * 1024, "accepted-release-proof.json": 16_384,
+                "native-proof-intent.json": 4096},
 }
 
 
@@ -48,8 +54,12 @@ def unpack_archive(directory, name, profile, byte_count, digest):
     limits = member_limits(name, profile)
     with checked_archive(sys.stdin.buffer, byte_count, digest, limits) as root:
         data = {member: read_member(root, member, limit) for member, limit in limits.items()}
+    if name in ("registered-instance", "proof-b"):
+        directory /= REGISTERED_SOURCE
     for member, payload in data.items():
-        write_private(directory / member, payload)
+        destination = directory / member
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_private(destination, payload)
 
 
 def verify_observed_checkpoint(record, eligible):
@@ -129,6 +139,61 @@ def encode_accepted_input(eligible, contract_paths, target, signed_digest):
     return (json.dumps(proof_input, separators=(",", ":")) + "\n").encode("ascii")
 
 
+def replay_registered_proof(directory, receipt, payload, journal, proof_a):
+    retained = directory / REGISTERED_SOURCE
+    registration_limits = ARCHIVES["registered-instance"]
+    proof_limits = ARCHIVES["proof-b"]
+    registration_bytes = read_member(retained, REGISTRATION, registration_limits[REGISTRATION])
+    setup_bytes = read_member(retained, "setup/setup.json", registration_limits["setup/setup.json"])
+    key_bytes = read_member(retained, "setup/release-bn254.vk", registration_limits["setup/release-bn254.vk"])
+    key_sha = sha256(key_bytes).hexdigest()
+    setup = json.loads(setup_bytes)
+    require(setup["Schema"] == "zenon-btc-vault/registered-proof-setup-v1" and
+            setup["Stages"]["release-bn254"]["VerifyKey"] == {"Bytes": len(key_bytes), "SHA256": key_sha},
+            "The retained Proof B key differs from the pre-Settlement setup")
+
+    tool = directory / "release-proof"
+    bitcoin = receipt["bitcoin"]
+    contract = receipt["zeno"]["contract"]
+    signed_digest = bitcoin["signedBytesSha256"]
+    result = proof_command(tool, "select-registration", contract, receipt["target"], signed_digest)
+    require(result.returncode == 0, "Could not derive the retained Proof B instance")
+    instance = digest32(result.stdout.strip()).hex()
+    registration = {
+        "schema": 1, "instance": instance, "contract": contract, "target": receipt["target"],
+        "signedBytesSha256": signed_digest, "setupSha256": sha256(setup_bytes).hexdigest(),
+        "verifyingKeySha256": key_sha,
+    }
+    require(json.loads(registration_bytes) == registration, "The retained Proof B registration differs from the payout")
+
+    original = "accepted-release-input.json"
+    require(read_member(retained, original, proof_limits[original]) == payload,
+            "The retained Proof B input differs from the reconstructed Settlement input")
+    proof = receipt["releaseProof"]
+    intent = read_json(retained / "native-proof-intent.json", proof_limits["native-proof-intent.json"])
+    height = proof["preProofHeight"]
+    require(type(height) is int and bitcoin["fundingHeight"] < height <= bitcoin["releaseTipHeight"],
+            "The recorded pre-proof Bitcoin height is outside the release window")
+    digest32(proof["preProofBlock"])
+    pins = {
+        "instance": instance, "registrationSha256": sha256(registration_bytes).hexdigest(), "verifyingKeySha256": key_sha,
+        "proofASha256": proof_a, "inputSha256": sha256(payload).hexdigest(),
+        "checkpointSha256": artifact_digest(directory / "native-checkpoint.json", MAX_RECORD),
+        "preProofHeight": height, "preProofBlock": proof["preProofBlock"],
+    }
+    expected_intent = {
+        **registration, **pins, "journal": journal, "eligibleMomentum": receipt["zeno"]["eligibleMomentum"],
+        "cut": receipt["nativeCheckpoint"]["cut"], "fundingBlock": bitcoin["fundingTip"],
+    }
+    bundle = retained / "accepted-release-proof.json"
+    bundle_sha = artifact_digest(bundle, proof_limits[bundle.name])
+    require(all(proof.get(key) == value for key, value in pins.items()) and proof["bundleSha256"] == bundle_sha and
+            all(intent.get(key) == value for key, value in expected_intent.items()),
+            "The Proof B intent, bundle and recorded payout differ")
+    verify_selected_proof(tool, bundle, bundle_sha, key_sha, instance)
+    return {**pins, "bundleSha256": bundle_sha}
+
+
 def audit(directory, verifier, key, signature_verifier):
     source = read_json(directory / "source.json", 8192)
     profile = source["profile"]
@@ -168,14 +233,20 @@ def audit(directory, verifier, key, signature_verifier):
     selected = {field: eligible[field] for field in ("height", "hash", "root")}
     bitcoin = receipt["bitcoin"]
     payload = encode_accepted_input(eligible, contract_paths, target, bitcoin["signedBytesSha256"])
-    write_private(directory / "accepted-release-input.json", payload)
-    return {
+    result = {
         "schema": 1, "source": source, "inputSha256": sha256(payload).hexdigest(), "journal": journal,
         "proofASha256": proof_a, "acceptedHeight": accepted["height"], "checkpoint": selected,
         "cut": checkpoint["cut"], "headerSignaturesReplayed": replay["headerSignatures"],
         "cutStatePathsReplayed": replay["cutStatePaths"], "recordedRegtestTxid": bitcoin["txid"],
         "recordedPayoutSats": bitcoin["payoutSats"],
     }
+    registered = source["jobs"].get("registeredProofB", False)
+    require(registered == ("registrationSha256" in receipt.get("releaseProof", {})),
+            "The recorded Proof B registration differs from the source job")
+    if registered:
+        result["registeredProofB"] = replay_registered_proof(directory, receipt, payload, journal, proof_a)
+    write_private(directory / "accepted-release-input.json", payload)
+    return result
 
 
 def main():

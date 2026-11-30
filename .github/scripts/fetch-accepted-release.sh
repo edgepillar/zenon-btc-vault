@@ -40,7 +40,12 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
   select($release | passed("Apply the native checkpoint gate before the registered regtest release") and
     passed("Bind the published release receipt to the native checkpoint") and
     ($profile == "observed" or passed("Replay the signed checkpoint after stopping the devnet"))) |
-  if $conclusion == "success" then
+  ($release | passed("Register the proof instance and verifying key before Settlement submission")) as $registered |
+  select(($registered | not) or ($profile == "signed" and ($release |
+    passed("Select the native release instance and check refusal without Proof B") and
+    passed("Prove the native release statement before the Bitcoin spend") and
+    passed("Verify Proof B and confirm the registered Taproot payout")))) |
+  (if $conclusion == "success" then
     source_job("groth16"; "success") as $proof |
     select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
     {groth16: $proof.id, release: $release.id}
@@ -56,7 +61,7 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     select(. as $attempt | all(["tools", "core", "compress", "outer"][]; . as $name |
       any($attempt.jobs[]; .name == $name and .conclusion == "success"))) |
     {groth16: $proof.id, primaryGroth16: $primary.id, release: $release.id}
-  end
+  end) + {registeredProofB: $registered}
 ')"
 
 proof_archive=groth16
@@ -68,7 +73,8 @@ if [[ "$conclusion" == failure ]]; then
   proof_archive=groth16-retry
 fi
 
-archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profile "$profile" --arg proofArchive "$proof_archive" '
+archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profile "$profile" --arg proofArchive "$proof_archive" \
+  --argjson registered "$(jq -c '.registeredProofB' <<<"$jobs")" '
   def required($name):
     (if $name == "groth16" then $proofArchive else $name end) as $variant |
     [.artifacts[] | select(.name == ("zeno-validity-release-" + $variant))] |
@@ -79,8 +85,9 @@ archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profi
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
       .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == env.SOURCE_SHA) |
     {name: $name, artifactName: .name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))};
-  [required("proposal"), required("groth16"), required("acceptance"), required("result")] |
-  select(length == 4) |
+  ([required("proposal"), required("groth16"), required("acceptance"), required("result")] +
+    (if $registered then [required("registered-instance"), required("proof-b")] else [] end)) |
+  select(length == (if $registered then 6 else 4 end)) |
   select($profile == "signed" or map(.id) == [15251742907, 15258302605, 15258627316, 15258602477])
 ')"
 
