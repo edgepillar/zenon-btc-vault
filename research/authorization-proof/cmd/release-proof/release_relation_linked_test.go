@@ -559,38 +559,42 @@ func TestRetainedReleaseProofWideLinked(t *testing.T) {
 	checkWidePackedRelease(t, link, cert.instance, changed, binding, wider, &cert.key)
 }
 
+func wideBooleanSystem(t *testing.T, link *linkedRelease, instance [32]byte,
+	wider map[*bn254cs.R1CS]constraint.ConstraintSystem) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
+	t.Helper()
+	blocks, values, indices, err := link.booleanBlocks(instance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wideBlocks := make([]bqs.WideLinkedBlock, len(blocks))
+	var integer big.Int
+	for i, block := range blocks {
+		inputs := make([]bqs.WideLinkedInput, len(block.Inputs))
+		for j, input := range block.Inputs {
+			inputs[j].Shared = input.Shared
+			if input.Shared == -1 {
+				inputs[j].Fixed.SetBigInt(input.Fixed.BigInt(&integer))
+			}
+		}
+		wideBlocks[i] = bqs.WideLinkedBlock{Source: wider[block.Source].(*bw6cs.R1CS), Inputs: inputs}
+	}
+	shared := make(bw6fr.Vector, len(values))
+	for i, value := range values {
+		shared[i].SetBigInt(value.BigInt(&integer))
+	}
+	system, err := bqs.NewWideLinkedSystem(len(shared), wideBlocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return system, shared, indices
+}
+
+const wideReleaseProductBudget = 128
+
 func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed, binding [32]byte,
 	wider map[*bn254cs.R1CS]constraint.ConstraintSystem, key *groth254.VerifyingKey) {
 	t.Helper()
-	build := func(link *linkedRelease, instance [32]byte, wider map[*bn254cs.R1CS]constraint.ConstraintSystem) (*bqs.WideLinkedSystem, bw6fr.Vector, []int) {
-		t.Helper()
-		blocks, values, indices, err := link.booleanBlocks(instance)
-		if err != nil {
-			t.Fatal(err)
-		}
-		wideBlocks := make([]bqs.WideLinkedBlock, len(blocks))
-		var integer big.Int
-		for i, block := range blocks {
-			inputs := make([]bqs.WideLinkedInput, len(block.Inputs))
-			for j, input := range block.Inputs {
-				inputs[j].Shared = input.Shared
-				if input.Shared == -1 {
-					inputs[j].Fixed.SetBigInt(input.Fixed.BigInt(&integer))
-				}
-			}
-			wideBlocks[i] = bqs.WideLinkedBlock{Source: wider[block.Source].(*bw6cs.R1CS), Inputs: inputs}
-		}
-		shared := make(bw6fr.Vector, len(values))
-		for i, value := range values {
-			shared[i].SetBigInt(value.BigInt(&integer))
-		}
-		system, err := bqs.NewWideLinkedSystem(len(shared), wideBlocks)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return system, shared, indices
-	}
-	system, shared, indices := build(link, instance, wider)
+	system, shared, indices := wideBooleanSystem(t, link, instance, wider)
 	started := time.Now()
 	packed, err := system.Pack(shared)
 	if err != nil {
@@ -605,9 +609,8 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	baseRows, baseBits := system.Constraints(), system.WitnessBits()
 	t.Logf("WIDE_RELEASE_BOOLEAN rows_checked=%d witness_bits=%d witness_bytes=%d shared_bits=%d sha256=%x pack_ms=%d check_ms=%d",
 		baseRows, baseBits, len(packed), len(shared)*bw6fr.Bits, sha256.Sum256(packed), packTime.Milliseconds(), checkTime.Milliseconds())
-	const productBudget = 128
 	started = time.Now()
-	system, err = system.SubstituteProducts(productBudget)
+	system, err = system.SubstituteProducts(wideReleaseProductBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -637,8 +640,8 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 		t.Fatalf("the packed wider relation must reject a changed challenge: %v", err)
 	}
 	packed[position/8] ^= 1 << (position % 8)
-	alternate, _, _ := build(link, changed, wider)
-	alternate, err = alternate.SubstituteProducts(productBudget)
+	alternate, _, _ := wideBooleanSystem(t, link, changed, wider)
+	alternate, err = alternate.SubstituteProducts(wideReleaseProductBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -682,8 +685,8 @@ func checkWidePackedRelease(t *testing.T, link *linkedRelease, instance, changed
 	if os.Getenv("RELEASE_RELATION_PRAXIS_ENCRYPT") == "true" {
 		public := buildPublicLinkedRelease(t, *key, instance)
 		publicTemplates, _ := compileWideRelease(t, public)
-		publicSystem, _, _ := build(public, instance, publicTemplates)
-		publicSystem, err := publicSystem.SubstituteProducts(productBudget)
+		publicSystem, _, _ := wideBooleanSystem(t, public, instance, publicTemplates)
+		publicSystem, err := publicSystem.SubstituteProducts(wideReleaseProductBudget)
 		if err != nil {
 			t.Fatal(err)
 		}

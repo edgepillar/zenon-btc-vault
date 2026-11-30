@@ -3,14 +3,89 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
+	groth254 "github.com/consensys/gnark/backend/groth16/bn254"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
+
+type publicProofRegistration struct {
+	Schema             int    `json:"schema"`
+	Instance           string `json:"instance"`
+	Contract           string `json:"contract"`
+	Target             string `json:"target"`
+	SignedBytesSHA256  string `json:"signedBytesSha256"`
+	SetupSHA256        string `json:"setupSha256"`
+	VerifyingKeySHA256 string `json:"verifyingKeySha256"`
+}
+
+func TestRegisteredPraxisCiphertext(t *testing.T) {
+	directory := os.Getenv("RELEASE_PRAXIS_REGISTRATION")
+	if directory == "" {
+		t.Skip("The hosted job supplies the pinned registration archive")
+	}
+	raw, err := readInput(filepath.Join(directory, "native-proof-registration.json"), 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var registration publicProofRegistration
+	if err := json.Unmarshal(raw, &registration); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := registrationInstance(registration.Contract, registration.Target, registration.SignedBytesSHA256)
+	if err != nil || registration.Schema != 1 || len(registration.Target) != 2*taprootTargetSize ||
+		hex.EncodeToString(instance[:]) != registration.Instance {
+		t.Fatalf("invalid registered Taproot release instance: %v", err)
+	}
+	setup, err := readPinned(filepath.Join(directory, "setup", "setup.json"), registration.SetupSHA256, 8192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest setupManifest
+	if err := json.Unmarshal(setup, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	keyPin := manifest.Stages["release-bn254"].VerifyKey
+	rawKey, err := readPinned(filepath.Join(directory, "setup", "release-bn254.vk"), registration.VerifyingKeySHA256, setupVerifyingLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Schema != preparedSetupSchema || keyPin.SHA256 != registration.VerifyingKeySHA256 || int64(len(rawKey)) != keyPin.Bytes {
+		t.Fatal("the prepared verifying key differs from its registration")
+	}
+	input := bytes.NewReader(rawKey)
+	var key groth254.VerifyingKey
+	if _, err := key.ReadFrom(input); err != nil || input.Len() != 0 {
+		t.Fatalf("invalid registered verifying key encoding: %v", err)
+	}
+	if len(key.G1.K) != 4 || len(key.CommitmentKeys) != 1 ||
+		len(key.PublicAndCommitmentCommitted) != 1 || len(key.PublicAndCommitmentCommitted[0]) != 0 {
+		t.Fatal("the registered key requires a different release verifier")
+	}
+	link := buildPublicLinkedRelease(t, key, instance)
+	templates, _ := compileWideRelease(t, link)
+	system, _, _ := wideBooleanSystem(t, link, instance, templates)
+	stmt, err := system.SubstituteProducts(wideReleaseProductBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statementID, err := stmt.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := sha256.Sum256(raw)
+	t.Logf("WIDE_RELEASE_PRAXIS_REGISTERED instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x",
+		instance, binding, registration.VerifyingKeySHA256, statementID)
+	checkWidePraxisCiphertext(t, stmt, binding)
+}
 
 var errPraxisPrefix = errors.New("retained the first Praxis coordinate batch")
 

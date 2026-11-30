@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -495,6 +495,83 @@ jobs:
           format='WIDE_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" \
             go test -mod=readonly -count=1 -timeout "$go_timeout" -v -run '^TestRetainedReleaseProofWideLinked$' ./cmd/release-proof
+
+  registered-praxis-prefix:
+    if: inputs.sprint_b == 'release-praxis-registered-prefix'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    env:
+      REGISTRATION_RUN: '46318402491'
+      REGISTRATION_JOB: '141523291822'
+      REGISTRATION_ARTIFACT: '15335352698'
+      REGISTRATION_SOURCE: cfbd74fc84a1afc5572b607832516f75d4c7bc2e
+      REGISTRATION_BYTES: '1887'
+      REGISTRATION_ARCHIVE_SHA: 7c7df86fd690f2532ec7daaa903ac3fc5fb3e35eadc98641565c4ed81cbd885d
+      GOMAXPROCS: '4'
+      GOMEMLIMIT: 10GiB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Verify the public pre-Settlement registration
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/registered-praxis.XXXXXX")"
+          printf 'RELEASE_PRAXIS_REGISTRATION=%s\n' "$work" >> "$GITHUB_ENV"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$REGISTRATION_RUN/attempts/1"
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$REGISTRATION_ARTIFACT"
+          timeout 20s gh api "$run" | jq -e '
+            .id == (env.REGISTRATION_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.REGISTRATION_SOURCE and .event == "workflow_dispatch" and
+            .path == ".github/workflows/zeno-release-e2e.yml"
+          ' >/dev/null
+          timeout 20s gh api "$run/jobs?per_page=30" | jq -e '
+            any(.jobs[]; .id == (env.REGISTRATION_JOB | tonumber) and .head_sha == env.REGISTRATION_SOURCE and
+              any(.steps[]; .name == "Register the proof instance and verifying key before Settlement submission" and .conclusion == "success"))
+          ' >/dev/null
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.REGISTRATION_ARTIFACT | tonumber) and .name == "zeno-validity-release-registered-instance" and
+            .expired == false and .size_in_bytes == (env.REGISTRATION_BYTES | tonumber) and
+            .digest == ("sha256:" + env.REGISTRATION_ARCHIVE_SHA) and
+            .workflow_run.id == (env.REGISTRATION_RUN | tonumber) and
+            .workflow_run.head_sha == env.REGISTRATION_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout --kill-after=5s 30s gh api --allow-escape-sequences "$artifact/zip" | python3 -B -c '
+          from pathlib import Path
+          import sys
+          from vault_evidence.archives import checked_archive, read_member
+          from vault_evidence.proofs import write_private
+
+          size, sha256, directory = sys.argv[1:]
+          output = Path(directory)
+          limits = {"native-proof-registration.json": 4096, "setup/setup.json": 8192, "setup/release-bn254.vk": 64 * 1024}
+          with checked_archive(sys.stdin.buffer, int(size), sha256, limits) as archive:
+              (output / "setup").mkdir(mode=0o700)
+              for member, limit in limits.items():
+                  write_private(output / member, read_member(archive, member, limit))
+          ' "$REGISTRATION_BYTES" "$REGISTRATION_ARCHIVE_SHA" "$work"
+      - name: Encode a bounded Praxis prefix from the registered instance and key
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 15
+        run: |
+          umask 077
+          export GOMODCACHE="$RELEASE_PRAXIS_REGISTRATION/modules" GOCACHE="$RELEASE_PRAXIS_REGISTRATION/go-cache"
+          format='REGISTERED_PRAXIS_PREFIX_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=5s 14m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 13m -v -run '^TestRegisteredPraxisCiphertext$' ./cmd/release-proof
 
   taproot-capture:
     if: inputs.replay_taproot_capture && (inputs.sprint_b == '' || inputs.sprint_b == 'checks')

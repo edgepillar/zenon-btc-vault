@@ -89,24 +89,32 @@ func printAcceptedInstance(path, pinned string) error {
 }
 
 func printRegistrationInstance(contractHex, targetHex, signedHex string) error {
-	contract, err := decodeDigest(contractHex)
+	instance, err := registrationInstance(contractHex, targetHex, signedHex)
 	if err != nil {
 		return err
+	}
+	fmt.Printf("%x\n", instance)
+	return nil
+}
+
+func registrationInstance(contractHex, targetHex, signedHex string) (digest, error) {
+	contract, err := decodeDigest(contractHex)
+	if err != nil {
+		return digest{}, err
 	}
 	target, err := readAcceptedTarget(targetHex)
 	if err != nil {
-		return err
+		return digest{}, err
 	}
 	signed, err := decodeDigest(signedHex)
 	if err != nil {
-		return err
+		return digest{}, err
 	}
 	roster, err := testAuthorityRoster()
 	if err != nil {
-		return err
+		return digest{}, err
 	}
-	fmt.Printf("%x\n", releaseInstance(releaseCase{contract: contract, target: target, signed: signed}, roster.digest))
-	return nil
+	return releaseInstance(releaseCase{contract: contract, target: target, signed: signed}, roster.digest), nil
 }
 
 func writeRegisteredProof(directory, manifestSHA, input, inputSHA, expected, output string) error {
