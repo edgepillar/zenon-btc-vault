@@ -1209,6 +1209,25 @@ returned result.
 [amd64 parallel table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367102041/job/141675230309) ·
 [arm64 parallel table](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46367101810/job/141675229499)
 
+At `116890d6f425808a92079e670acb65f4414cabee`, the lookup hashes the reduced
+Montgomery words of the three `B0` coefficients directly. Conjugation
+leaves these coefficients fixed and exact exponentiation verifies each
+candidate. The controlled comparison used 128 target-group elements,
+with medians from three trials on each runner.
+
+| Hosted Linux runner | Field-byte digest | Montgomery-word digest | Full table build | Positive scan | Negative scan |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| amd64 | 413.6 ns | 224.3 ns | 304.303 s | 1.218 s | 1.201 s |
+| arm64 | 796.1 ns | 219.0 ns | 309.364 s | 1.235 s | 1.286 s |
+
+Each job built the 268,435,456-step table and recovered both fixture
+exponents under the 1,048,576-interval scan budget. The tests checked
+equivalence across multiplication, exponentiation, decoding and inversion.
+Both platforms also passed the collision and concurrent insertion controls.
+[Pinned BW6-761 field representation](https://github.com/Consensys-Incorporated/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bw6-761/fp/element.go) ·
+[amd64 signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46379574361/job/141715165430) ·
+[arm64 signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46379593664/job/141715232454)
+
 The hosted `capture` mode passed the three-call proposal capture, the
 Bitcoin regtest target check and the persisted devnet preflight on
 Linux amd64 at `74c81ccabd03fda36c3d9ad8cbbcec347418f23f` and Linux
