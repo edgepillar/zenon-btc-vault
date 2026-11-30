@@ -37,6 +37,10 @@ func TestPraxisCompactWrapperPairing(t *testing.T) {
 		checkPraxisCompactWrapper(t, instance, key, proof,
 			compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true})
 	})
+	t.Run("fused_square", func(t *testing.T) {
+		checkPraxisCompactWrapper(t, instance, key, proof,
+			compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true, fuseMillerSquare: true})
+	})
 }
 
 func compactPairingTestOptions() compactPairingOptions {
@@ -201,7 +205,8 @@ func checkPraxisCompactWrapper(t *testing.T, instance digest, key *groth377.Veri
 	if err := cs.IsSolved(bad); err == nil {
 		t.Fatal("the compact verifier accepted a changed commitment opening")
 	}
-	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t seeded_miller=%t shared_g2=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
-		options.groupFixedLines, options.compressedSquares, options.seededMiller, options.reuseMillerG2, cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
+	t.Logf("PRAXIS_COMPACT_WRAPPER grouped_fixed_lines=%t compressed_squares=%t seeded_miller=%t shared_g2=%t fused_square=%t raw_rows=%d retained_rows=%d witness_bits=%d ciphertext_bytes=%d changed_instance=rejected changed_opening=rejected",
+		options.groupFixedLines, options.compressedSquares, options.seededMiller, options.reuseMillerG2, options.fuseMillerSquare,
+		cs.GetNbConstraints(), statement.Constraints(), statement.WitnessBits(), size)
 	return statement, packed
 }

@@ -107,7 +107,8 @@ func assertBLS377MillerResidue(api frontend.API, miller sw_bls12377.GT, compress
 }
 
 type compactPairingOptions struct {
-	groupFixedLines, compressedSquares, seededMiller, reuseMillerG2 bool
+	groupFixedLines, compressedSquares, seededMiller bool
+	reuseMillerG2, fuseMillerSquare                  bool
 }
 
 type compactWrappedReleaseCircuit struct {

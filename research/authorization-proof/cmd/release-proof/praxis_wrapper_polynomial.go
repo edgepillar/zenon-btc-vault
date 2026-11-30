@@ -66,7 +66,7 @@ func newBLS377EvaluationTable() bls377EvaluationTable {
 	return basis
 }
 
-func init() { solver.RegisterHint(copyBLS377Coefficients) }
+func init() { solver.RegisterHint(copyBLS377Coefficients, bls377SquareThroughLineHint) }
 
 func copyBLS377Coefficients(_ *big.Int, inputs, outputs []*big.Int) error {
 	if len(inputs) != len(outputs) {
@@ -89,7 +89,7 @@ func evaluateBLS377Polynomial(api frontend.API, coordinates [12]*frontend.Variab
 // The pinned tower has w²=v, v³=u and u²=-5. Multiplying its degree-11
 // polynomials needs at most degree 22. The 24 evaluations therefore
 // determine the product and its reduction without an evaluation challenge.
-func multiplyBLS377Polynomials(api frontend.API, left, right *sw_bls12377.GT) (sw_bls12377.GT, error) {
+func bls377ProductCoefficients(api frontend.API, left, right *sw_bls12377.GT) [12]frontend.Variable {
 	leftCoefficients, rightCoefficients := bls377GTCoordinates(left), bls377GTCoordinates(right)
 	var products [bls377EvaluationCount]frontend.Variable
 	for point, weights := range bls377Evaluations.evaluate {
@@ -108,6 +108,11 @@ func multiplyBLS377Polynomials(api frontend.API, left, right *sw_bls12377.GT) (s
 		}
 		coefficients[coefficient] = api.Add(terms[0], terms[1], terms[2:]...)
 	}
+	return coefficients
+}
+
+func multiplyBLS377Polynomials(api frontend.API, left, right *sw_bls12377.GT) (sw_bls12377.GT, error) {
+	coefficients := bls377ProductCoefficients(api, left, right)
 	// Give each result coefficient one wire. The Boolean reduction can
 	// eliminate the evaluation products from these defining equations.
 	wires, err := api.Compiler().NewHint(copyBLS377Coefficients, len(coefficients), coefficients[:]...)
@@ -120,6 +125,56 @@ func multiplyBLS377Polynomials(api frontend.API, left, right *sw_bls12377.GT) (s
 		*coefficient = wires[i]
 	}
 	return result, nil
+}
+
+func bls377SquareThroughLineHint(_ *big.Int, input, output []*big.Int) error {
+	if len(input) != 24 || len(output) != 12 {
+		return errors.New("invalid BLS12-377 fused Miller step dimensions")
+	}
+	var acc, line bls12377.GT
+	for i, coordinate := range nativeBLS377GTCoordinates(&acc) {
+		coordinate.SetBigInt(input[i])
+	}
+	for i, coordinate := range nativeBLS377GTCoordinates(&line) {
+		coordinate.SetBigInt(input[12+i])
+	}
+	if line.IsZero() {
+		return errors.New("the BLS12-377 Miller line must be nonzero")
+	}
+	line.Conjugate(&line).Inverse(&line)
+	acc.Square(&acc).Mul(&acc, &line)
+	for i, coordinate := range nativeBLS377GTCoordinates(&acc) {
+		coordinate.BigInt(output[i])
+	}
+	return nil
+}
+
+// The line is a nonzero 1 + w*h or a product of two such lines, with h
+// in Fp6. Enforce next*conj(line) = acc^2 as quadratic equations. The
+// omitted line norm lies in Fp6 and maps to one in the pairing residue check.
+func bls377SquareThroughLine(api frontend.API, acc, line *sw_bls12377.GT) (sw_bls12377.GT, error) {
+	var input [24]frontend.Variable
+	for i, coordinate := range bls377GTCoordinates(acc) {
+		input[i] = *coordinate
+	}
+	for i, coordinate := range bls377GTCoordinates(line) {
+		input[12+i] = *coordinate
+	}
+	wires, err := api.Compiler().NewHint(bls377SquareThroughLineHint, 12, input[:]...)
+	if err != nil {
+		return sw_bls12377.GT{}, err
+	}
+	var next, conjugate sw_bls12377.GT
+	for i, coordinate := range bls377GTCoordinates(&next) {
+		*coordinate = wires[i]
+	}
+	conjugate.Conjugate(api, *line)
+	product := bls377ProductCoefficients(api, &next, &conjugate)
+	square := bls377ProductCoefficients(api, acc, acc)
+	for i := range product {
+		api.AssertIsEqual(product[i], square[i])
+	}
+	return next, nil
 }
 
 type affineBLS377Twist struct{ x, y fields.E2 }
@@ -251,14 +306,16 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 	current := point
 	for bit := 62; bit >= 0; bit-- {
 		var err error
-		if bit < 62 || seed != nil {
+		square := bit < 62 || seed != nil
+		fused := square && options.fuseMillerSquare
+		if square && !fused {
 			acc, err = multiplyBLS377Polynomials(api, &acc, &acc)
 			if err != nil {
 				return sw_bls12377.GT{}, err
 			}
 		}
 		add := bls377Seed&(1<<bit) != 0
-		if add && seed != nil {
+		if add && seed != nil && !fused {
 			acc, err = multiplyBLS377Polynomials(api, &acc, seed)
 			if err != nil {
 				return sw_bls12377.GT{}, err
@@ -295,10 +352,20 @@ func bls377PolynomialMiller(api frontend.API, g1 []*sw_bls12377.G1Affine, g2 []*
 					}
 					line = bls377LineValue(api, s, b, negXOverY[i], inverseY[i])
 				}
-				acc, err = multiplyBLS377Polynomials(api, &acc, &line)
+				if fused && i == 0 && j == 0 {
+					acc, err = bls377SquareThroughLine(api, &acc, &line)
+				} else {
+					acc, err = multiplyBLS377Polynomials(api, &acc, &line)
+				}
 				if err != nil {
 					return sw_bls12377.GT{}, err
 				}
+			}
+		}
+		if add && seed != nil && fused {
+			acc, err = multiplyBLS377Polynomials(api, &acc, seed)
+			if err != nil {
+				return sw_bls12377.GT{}, err
 			}
 		}
 	}

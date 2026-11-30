@@ -161,7 +161,7 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 				baselineBytes, candidateBytes)
 			checkWidePraxisCiphertext(t, candidate, parameters, bindingDigest, 0)
 			sharedOptions := compactPairingOptions{groupFixedLines: true, seededMiller: true, reuseMillerG2: true}
-			shared, sharedPacked := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), sharedOptions)
+			shared, _ := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), sharedOptions)
 			sharedBytes, err := praxis.CiphertextSize(parameters, shared, 35)
 			if err != nil {
 				t.Fatal(err)
@@ -171,10 +171,23 @@ func TestRetainedReleaseProofBLSWrapper(t *testing.T) {
 			}
 			t.Logf("PRAXIS_MILLER_SHARED_G2_LAYOUT matrix_rows=%d seeded_rows=%d shared_rows=%d seeded_bits=%d shared_bits=%d seeded_bytes=%d shared_bytes=%d",
 				parameters.MatrixRows, candidate.Constraints(), shared.Constraints(), candidate.WitnessBits(), shared.WitnessBits(), candidateBytes, sharedBytes)
-			if os.Getenv("RELEASE_PRAXIS_COMPACT_QAP") == "true" {
-				checkPraxisCompactQuotients(t, cert.instance, &prepared.key, sharedOptions, shared, sharedPacked)
-			}
 			checkWidePraxisCiphertext(t, shared, parameters, bindingDigest, 0)
+			fusedOptions := sharedOptions
+			fusedOptions.fuseMillerSquare = true
+			fused, fusedPacked := checkPraxisCompactWrapper(t, cert.instance, &prepared.key, wrapper.(*groth377.Proof), fusedOptions)
+			fusedBytes, err := praxis.CiphertextSize(parameters, fused, 35)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fusedBytes >= sharedBytes || fused.WitnessBits() >= shared.WitnessBits() {
+				t.Fatal("fusing Miller squares with lines did not reduce the Praxis ciphertext")
+			}
+			t.Logf("PRAXIS_MILLER_FUSED_LAYOUT matrix_rows=%d shared_rows=%d fused_rows=%d shared_bits=%d fused_bits=%d shared_bytes=%d fused_bytes=%d",
+				parameters.MatrixRows, shared.Constraints(), fused.Constraints(), shared.WitnessBits(), fused.WitnessBits(), sharedBytes, fusedBytes)
+			if os.Getenv("RELEASE_PRAXIS_COMPACT_QAP") == "true" {
+				checkPraxisCompactQuotients(t, cert.instance, &prepared.key, fusedOptions, fused, fusedPacked)
+			}
+			checkWidePraxisCiphertext(t, fused, parameters, bindingDigest, 0)
 		}
 	})
 }
