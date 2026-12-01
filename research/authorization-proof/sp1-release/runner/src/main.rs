@@ -20,6 +20,7 @@ async fn main() {
         .execute(elf.clone(), stdin.clone())
         .await
         .expect("execute registered Proof B verifier");
+    assert_eq!(report.exit_code, 0, "registered guest did not exit successfully");
     assert_eq!(public.as_slice(), expected.as_slice());
     println!(
         "RELEASE_SP1_EXECUTED cycles={} public_bytes={}",
@@ -33,8 +34,18 @@ async fn main() {
     changed[32 + 560 + 164] ^= 0x40;
     let mut rejected = SP1Stdin::new();
     rejected.write_vec(changed);
-    assert!(client.execute(elf.clone(), rejected).await.is_err());
-    println!("RELEASE_SP1_REFUSED changed_commitment_opening");
+    // SP1 separates executor errors from guest failure. A rejected
+    // input must exit unsuccessfully and leave the journal empty.
+    let (rejected_public, rejected_report) = client
+        .execute(elf.clone(), rejected)
+        .await
+        .expect("execute the changed commitment opening");
+    assert_ne!(rejected_report.exit_code, 0, "guest accepted the changed opening");
+    assert!(rejected_public.as_slice().is_empty(), "guest committed after rejection");
+    println!(
+        "RELEASE_SP1_REFUSED changed_commitment_opening exit_code={}",
+        rejected_report.exit_code
+    );
 
     if mode == "prove" {
         let pk = client.setup(elf).await.expect("set up SP1 wrapper");
