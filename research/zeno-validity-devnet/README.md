@@ -225,6 +225,19 @@ ciphertext file is excluded from those uploads.
 [Hosted release workflow](../../.github/workflows/zeno-release-e2e.yml) ·
 [GitHub-hosted runner lifecycle](https://docs.github.com/en/actions/how-tos/manage-runners/github-hosted-runners/use-github-hosted-runners)
 
+The fresh windowed run `46727004272`, attempt 1, at
+`198f80f44eb89c38b6e7382375c4ffa242602d5d` captured the three pending
+calls, checked the selected Bitcoin target, and verified the
+persisted devnet before the Core job began. The proposal archive
+`15536090416` is 7,649 bytes with SHA-256
+`1674cd4f1384484c396f514764c1399981f24403d3ff3ed4e4da17c11b17c279`.
+The cold checkpoint archive `15534623332` is 49,715,549 bytes with
+SHA-256 `0fe0b0164a5acae8c10345a027c5abd6c68f701b4632d219d7e468107d07c1d4`.
+The digests identify the uploaded archives. The Core job selected
+the proposal from that attempt and started Proof A generation.
+[Windowed capture and persistence checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282766) ·
+[Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282928)
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact
