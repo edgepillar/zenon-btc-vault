@@ -3507,6 +3507,28 @@ flat SIS estimates and computed ciphertext sizes. Complete opening
 time and structured Module-SIS security require separate evidence.
 [Five-profile reference results](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46736126693/job/142960378957)
 
+Run `46752978586`, attempt 1, at
+`27b38af3ffa304428b5f4cec5c030fc0ebd72e1e` used the same
+estimator for three intermediate limits. Each row uses `2^64-2`,
+the 11/8 chunk split and a projected frame for a 16,384-byte payout.
+
+| Witness coordinates | Forms | Module-SIS rows | Projected bytes | Flat reference log2 operations |
+| ---: | ---: | ---: | ---: | ---: |
+| 585,460 | 3,328 | 51 | 10,737,401,160 | 86.923, 88.425 |
+| 539,817 | 3,712 | 57 | 10,737,402,056 | 98.507, 96.998 |
+| 519,509 | 4,096 | 63 | 10,737,405,288 | 107.733, 107.359 |
+
+At each width ceiling, adding a coordinate drops the largest grid to
+the preceding form count. The 63-row comparison clears the counted
+`2^107.219169` monitor terms in both samples. The narrower margin
+allows about `2^103.926570` operations for terms outside that count.
+This design point requires 91,685 fewer coordinates than the measured
+611,194-coordinate verifier and a sufficient giant-step budget input
+of 84,595,275,078,874 for the `2^-100` honest exhaustion bound. These
+estimates leave the concrete opening time, full reduction cost and
+structured Module-SIS hardness open. The job uploaded zero artifacts.
+[Intermediate 10 GiB reference profiles](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46752978586/job/143020828755)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
