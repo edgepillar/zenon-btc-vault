@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-bn254-sis-frontier, release-praxis-opening-cost, release-sp1-frontier-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-bn254-sis-frontier, release-praxis-bn254-sis-budget, release-praxis-opening-cost, release-sp1-frontier-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -1042,7 +1042,7 @@ jobs:
     if: >-
       inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference' ||
       inputs.sprint_b == 'release-praxis-bn254-sis-intermediate' || inputs.sprint_b == 'release-sp1-window-sis-reference' ||
-      inputs.sprint_b == 'release-praxis-bn254-sis-frontier'
+      inputs.sprint_b == 'release-praxis-bn254-sis-frontier' || inputs.sprint_b == 'release-praxis-bn254-sis-budget'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -1081,6 +1081,14 @@ jobs:
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
                 --witness-bits "$coordinates" --bn254-search-range "$range" > "$work/params-$coordinates-$range.json"
             done
+          elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-budget ]]; then
+            for profile in 612288:5:18446744073709551614 612288:10:18446744073709551614 \
+                495940:10:1152921504606846976 495940:10:18446744073709551614 494684:10:18014398509481984; do
+              IFS=: read -r coordinates gib range <<< "$profile"
+              python3 -B "$parameter_check" --bn254-envelope --witness-bits "$coordinates" \
+                --bn254-budget-bytes "$((gib * 1024**3))" --bn254-payload-bytes 16384 \
+                --bn254-search-range "$range" > "$work/params-$coordinates-$gib-$range.json"
+            done
           elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-reference ]]; then
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 391693 > "$work/params-391693.json"
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 470755 > "$work/params-470755.json"
@@ -1109,6 +1117,7 @@ jobs:
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
+          from pathlib import Path
           import os
           import sys
           from sage.all import ZZ, log, oo
@@ -1126,6 +1135,10 @@ jobs:
           elif mode == 'release-praxis-bn254-sis-frontier':
               cases = [(f'494000-{search_range}', (12_288, 16_384))
                        for search_range in (9_007_199_254_740_992, 13_510_798_882_111_488, 18_014_398_509_481_984)]
+          elif mode == 'release-praxis-bn254-sis-budget':
+              cases = [(path.stem.removeprefix('params-'), (12_288, 16_384))
+                       for path in sorted(Path('/work').glob('params-*.json'))]
+              assert len(cases) == 5
           elif bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
                        (591_053, (12_288, 16_384, 32_768)),
@@ -1137,7 +1150,7 @@ jobs:
               with open(f'/work/params-{profile}.json', encoding='ascii') as source:
                   report = load(source)
               counted = None
-              if mode == 'release-praxis-bn254-sis-frontier':
+              if mode in ('release-praxis-bn254-sis-frontier', 'release-praxis-bn254-sis-budget'):
                   budget = report['reduction_monitor_at_lambda_100']['joint_query_budget']
                   counted = ZZ(budget['counted_operations_excluding_code_and_lifting'])
               if bn254:
@@ -1145,6 +1158,12 @@ jobs:
                   assert all(grid['extraction_numeric_checks'].values())
                   search_range = report['refined_i5_at_lambda_100']['selected_search_range']['search_range']
                   print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={report['witness_bits']} search_range={search_range}", flush=True)
+                  if mode == 'release-praxis-bn254-sis-budget':
+                      print(f"PRAXIS_SIS_ENVELOPE budget_bytes={report['budget_bytes']} "
+                            f"payload_bytes={report['payload_bytes']} "
+                            f"ciphertext_bytes={grid['projected_ciphertext_bytes']} "
+                            f"giant_step_budget_100={report['opening_window']['sufficient_giant_step_budget_for_2_to_minus_100_tail']}",
+                            flush=True)
                   report = grid
               parameters = report['msis_input']
               matrix_rows = parameters['rows']

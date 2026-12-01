@@ -18,6 +18,7 @@ SP1_ROW_POINTS = 8_388_608
 SP1_COSET_SIZE = 1_024
 SP1_FIXTURE_PAYLOAD_BYTES = 35
 SP1_MAX_PAYOUT_BYTES = 16_384
+SP1_MAX_CIPHERTEXT_BYTES = 10 * 1024**3
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
 MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
 BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -355,10 +356,11 @@ def bn254_projected_lift_bound(beta, witness_bits):
 
 
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
-                         payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES):
+                         payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES, budget=SP1_MAX_CIPHERTEXT_BYTES):
     q = BN254_SCALAR_MODULUS
     ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
-    budget = 10 * 1024**3
+    if not 1 <= budget <= SP1_MAX_CIPHERTEXT_BYTES:
+        raise ValueError("Expected a BN254 ciphertext budget from 1 byte through 10 GiB")
     query_budget = 1 << 100
     # Proposition B.15 counts the adversary and monitored calls separately
     # from the fixed setup and polynomial-time lifting costs.
@@ -562,13 +564,15 @@ if __name__ == "__main__":
     parser.add_argument("--matrix-rows", type=int, choices=MATRIX_GRIDS, default=77)
     parser.add_argument("--witness-bits", type=int)
     parser.add_argument("--row-points", type=int)
-    parser.add_argument("--bn254-envelope", action="store_true", help="check the SP1 layout's 10 GiB size envelope")
+    parser.add_argument("--bn254-envelope", action="store_true", help="check the SP1 layout's ciphertext envelope")
     parser.add_argument("--bn254-coset-size", type=int, default=SP1_COSET_SIZE,
                         help="quadratic row coset size for the BN254 envelope")
     parser.add_argument("--bn254-search-range", type=int, default=PRAXIS_SEARCH_RANGE,
                         help="search range for the BN254 inverse-theorem bounds")
     parser.add_argument("--bn254-payload-bytes", type=int,
                         help="bytes of signed Taproot payout in the BN254 ciphertext frame")
+    parser.add_argument("--bn254-budget-bytes", type=int,
+                        help="ciphertext byte cap for the BN254 envelope (default 10 GiB)")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -579,12 +583,13 @@ if __name__ == "__main__":
             payload_bytes = args.bn254_payload_bytes
             if payload_bytes is None:
                 payload_bytes = SP1_FIXTURE_PAYLOAD_BYTES
+            budget = SP1_MAX_CIPHERTEXT_BYTES if args.bn254_budget_bytes is None else args.bn254_budget_bytes
             report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
                                           coset=args.bn254_coset_size, search_range=args.bn254_search_range,
-                                          payload_bytes=payload_bytes)
+                                          payload_bytes=payload_bytes, budget=budget)
         else:
-            if args.bn254_payload_bytes is not None:
-                raise ValueError("A BN254 payout size requires --bn254-envelope")
+            if args.bn254_payload_bytes is not None or args.bn254_budget_bytes is not None:
+                raise ValueError("BN254 payload and budget sizes require --bn254-envelope")
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))
