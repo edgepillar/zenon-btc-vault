@@ -137,6 +137,8 @@ fi
 run_bounded_sp1() {
   local phase="$1" status=0 variable
   shift
+  local gib=1073741824
+  local memory_available_kib memory_max=$((11 * gib)) memory_high
   local -a service_env=()
   for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
       GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 \
@@ -148,6 +150,23 @@ run_bounded_sp1() {
   # Keep proving work queues short on the standard hosted runner. The
   # fixed recursion keys and the verifier's intermediate checks still apply.
   if [[ "$phase" == compress || "$phase" == prove ]]; then
+    # Account for the hosted runner and build caches before assigning
+    # memory to the prover. Keep a 2 GiB margin within measured headroom.
+    memory_available_kib="$(awk '$1 == "MemAvailable:" {print $2; exit}' /proc/meminfo)"
+    if [[ ! "$memory_available_kib" =~ ^[0-9]+$ ]]; then
+      echo 'The Linux runner did not report MemAvailable' >&2
+      return 1
+    fi
+    memory_max=$((memory_available_kib * 1024 - 2 * gib))
+    if (( memory_max <= 0 )); then
+      echo 'The Linux runner has no memory available above the 2 GiB margin' >&2
+      return 1
+    fi
+    if (( memory_max > 13 * gib )); then
+      memory_max=$((13 * gib))
+    fi
+    printf 'RELEASE_SP1_PROVING_MEMORY available_bytes=%d reserve_bytes=%d memory_max_bytes=%d\n' \
+      "$((memory_available_kib * 1024))" "$((2 * gib))" "$memory_max"
     for variable in NUM_SPLICING_WORKERS SPLICING_BUFFER_SIZE NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE \
         SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE NUM_CORE_WORKERS CORE_BUFFER_SIZE NUM_SETUP_WORKERS SETUP_BUFFER_SIZE \
         NUM_PREPARE_REDUCE_WORKERS PREPARE_REDUCE_BUFFER_SIZE NUM_RECURSION_EXECUTOR_WORKERS RECURSION_EXECUTOR_BUFFER_SIZE \
@@ -155,10 +174,12 @@ run_bounded_sp1() {
       service_env+=("--setenv=SP1_WORKER_$variable=1")
     done
   fi
+  memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
   echo "RELEASE_SP1_PHASE $phase"
   sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
-    --property=MemoryHigh=10G --property=MemoryMax=11G --property=MemorySwapMax=0 --property=CPUQuota=300% \
+    --property=MemoryAccounting=yes --property="MemoryHigh=$memory_high" --property="MemoryMax=$memory_max" \
+    --property=MemorySwapMax=0 --property=CPUQuota=300% \
     --setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=524288 --setenv=ELEMENT_THRESHOLD=67108864 \
     --setenv=HEIGHT_THRESHOLD=1048576 --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
     --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152 \
