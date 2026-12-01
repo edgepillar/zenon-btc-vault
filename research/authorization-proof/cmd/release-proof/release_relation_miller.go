@@ -40,7 +40,6 @@ type directMillerStep struct {
 	Before, After directfp.Fp12
 	Square        bool                  `gnark:"-"`
 	Lines         []directfp.MillerLine `gnark:",public"`
-	FixedLines    []directfp.MillerLine `gnark:"-"`
 	Scales        []directfp.MillerScale
 	ResidueFactor []directfp.Fp12
 }
@@ -50,7 +49,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, slices.Concat(c.Lines, c.FixedLines), residue)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -59,7 +58,7 @@ func bindDirectPedersen(cert *releaseCertificate, link *linkedRelease) error {
 	points := []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	pedersen := cert.key.CommitmentKeys[0]
 	tables := []millerLineTable{bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G)}
-	return bindMillerProduct("pedersen", points, tables, nil, []string{"proof.commitment", "proof.commitmentPok"}, link, false)
+	return bindMillerProduct("pedersen", points, tables, nil, []string{"proof.commitment", "proof.commitmentPok"}, link)
 }
 
 func bindDirectGroth16(cert *releaseCertificate, scalars [3]fr.Element, link *linkedRelease) error {
@@ -80,16 +79,13 @@ func bindDirectGroth16(cert *releaseCertificate, scalars [3]fr.Element, link *li
 		return err
 	}
 	tables := []millerLineTable{variable, bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2])}
-	return bindMillerProduct("groth16", points[:3], tables, &fixed, []string{"proof.A", "proof.Krs", "groth16.linear"}, link, false)
+	return bindMillerProduct("groth16", points[:3], tables, &fixed, []string{"proof.A", "proof.Krs", "groth16.linear"}, link)
 }
 
 func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLineTable, fixed *bn254.E12,
-	pointWires []string, link *linkedRelease, specializeFixedLines bool) error {
+	pointWires []string, link *linkedRelease) error {
 	if len(points) != len(pointWires) {
 		return errors.New("missing Miller normalization point bindings")
-	}
-	if specializeFixedLines && kind != "groth16" {
-		return errors.New("fixed line specialization requires the Groth16 pair layout")
 	}
 	publicOnly := link != nil && link.publicOnly
 	// The native fixed-Q implementation modifies the line tables in place.
@@ -168,27 +164,23 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 	}
 
-	compileStep := func(name string, square bool, lineCount, residueFactors int, fixedLines []directfp.MillerLine) (constraint.ConstraintSystem, error) {
+	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, ResidueFactor: make([]directfp.Fp12, residueFactors),
-			Lines: make([]directfp.MillerLine, lineCount), FixedLines: fixedLines,
-			Scales: make([]directfp.MillerScale, len(points)),
+			Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		})
 	}
-	var double, doubleAdd, tail constraint.ConstraintSystem
-	if !specializeFixedLines {
-		double, err = compileStep("double", true, len(points), 0, nil)
-		if err != nil {
-			return err
-		}
-		doubleAdd, err = compileStep("double-add", true, 2*len(points), 1, nil)
-		if err != nil {
-			return err
-		}
-		tail, err = compileStep("tail", false, 2*len(points), 0, nil)
-		if err != nil {
-			return err
-		}
+	double, err := compileStep("double", true, 1, 0)
+	if err != nil {
+		return err
+	}
+	doubleAdd, err := compileStep("double-add", true, 2, 1)
+	if err != nil {
+		return err
+	}
+	tail, err := compileStep("tail", false, 2, 0)
+	if err != nil {
+		return err
 	}
 	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
 		w, err := frontend.NewWitness(step, ecc.BN254.ScalarField())
@@ -238,7 +230,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			ports = append(ports, sharedReleasePort("ResidueFactor_0", factorWire))
 			accumulator.Mul(&accumulator, &factor)
 		}
-		var fixedLines []directfp.MillerLine
 		for pair := range tables {
 			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
 			for i := range lineCount {
@@ -249,16 +240,12 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				line := tables[pair][index][position]
 				slot := pair*lineCount + i
 				field := fmt.Sprintf("Lines_%d", slot)
-				switch {
-				case kind == "groth16" && pair == 0:
-					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
-					step.Lines[slot] = directMillerLine(line)
-				case specializeFixedLines:
-					fixedLines = append(fixedLines, directMillerLine(line))
-				default:
-					ports = append(ports, fixedReleasePort(field))
-					step.Lines[slot] = directMillerLine(line)
+				port := fixedReleasePort(field)
+				if kind == "groth16" && pair == 0 {
+					port = sharedReleasePort(field, variableLineWire(position, index))
 				}
+				ports = append(ports, port)
+				step.Lines[slot] = directMillerLine(line)
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
 				c4.MulByElement(&line.R1, &scales[pair].yInverse)
@@ -266,13 +253,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
-		if specializeFixedLines {
-			step.Lines = step.Lines[:lineCount]
-			cs, err = compileStep(fmt.Sprintf("round-%d", round), round >= 0, lineCount, len(step.ResidueFactor), fixedLines)
-			if err != nil {
-				return err
-			}
-		}
 		if link != nil {
 			if err := link.addStage(fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...); err != nil {
 				return err
