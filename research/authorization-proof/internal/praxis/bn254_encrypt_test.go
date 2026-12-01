@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 )
 
@@ -161,6 +162,27 @@ func TestBN254SignedSearch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("ProjectedRecurrence", func(t *testing.T) {
+		var projection bn254SearchProjection
+		for i := range projection {
+			projection[i].SetUint64(uint64(i) + 1)
+		}
+		for _, exponent := range []int64{0, 1, -91, 125_879} {
+			var step, value bn254.GT
+			step.Exp(base, big.NewInt(exponent))
+			value.Exp(base, big.NewInt(1619))
+			recurrence := bn254SearchRecurrence(step)
+			trace := newBN254SearchTrace(&value, &step, &projection)
+			for i := range 128 {
+				expected := projection.project(&value.C0)
+				if !trace.values[trace.index].Equal(&expected) {
+					t.Fatalf("projection for stride %d disagrees with group multiplication at step %d", exponent, i)
+				}
+				trace.advance(&recurrence)
+				value.Mul(&value, &step)
+			}
+		}
+	})
 	for _, exponent := range []int64{-48, -22, -7, 0, 9, 20, 55} {
 		var target bn254.GT
 		target.Exp(base, big.NewInt(exponent))
@@ -193,5 +215,54 @@ func TestBN254SignedSearch(t *testing.T) {
 				t.Fatalf("search for %d returned %v: %v", exponent, got, err)
 			}
 		}
+	})
+}
+
+var benchmarkBN254TraceFingerprint uint64
+
+func BenchmarkBN254SearchTrace(b *testing.B) {
+	_, _, g1, g2 := bn254.Generators()
+	base, err := bn254.Pair([]bn254.G1Affine{g1}, []bn254.G2Affine{g2})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Run("Fp6", func(b *testing.B) {
+		var previous, current, factor bn254.E6
+		previous = base.C0
+		current.SetOne()
+		factor.Double(&base.C0)
+		var fingerprint uint64
+		b.ReportAllocs()
+		for b.Loop() {
+			var encoded [6 * fp.Bytes]byte
+			data := encoded[:0]
+			for _, coordinate := range [6]*fp.Element{&current.B0.A0, &current.B0.A1, &current.B1.A0, &current.B1.A1, &current.B2.A0, &current.B2.A1} {
+				for _, limb := range coordinate {
+					data = binary.LittleEndian.AppendUint64(data, limb)
+				}
+			}
+			digest := sha256.Sum256(data)
+			fingerprint = binary.BigEndian.Uint64(digest[:8])
+			var next bn254.E6
+			next.Mul(&factor, &current).Sub(&next, &previous)
+			previous, current = current, next
+		}
+		benchmarkBN254TraceFingerprint = fingerprint
+	})
+	b.Run("Fp", func(b *testing.B) {
+		var projection bn254SearchProjection
+		for i := range projection {
+			projection[i].SetUint64(uint64(i) + 1)
+		}
+		identity := new(bn254.GT).SetOne()
+		trace := newBN254SearchTrace(identity, &base, &projection)
+		recurrence := bn254SearchRecurrence(base)
+		var fingerprint uint64
+		b.ReportAllocs()
+		for b.Loop() {
+			fingerprint = trace.fingerprint()
+			trace.advance(&recurrence)
+		}
+		benchmarkBN254TraceFingerprint = fingerprint
 	})
 }

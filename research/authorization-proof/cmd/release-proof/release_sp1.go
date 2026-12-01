@@ -175,7 +175,9 @@ func planSP1ReleasePraxis(keyPath, instanceText, proofBKeyText, length string) e
 	}
 	size, err := praxis.BN254CiphertextSize(sp1PraxisParameters(), public, payloadBytes)
 	if err != nil {
-		return err
+		domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
+		return fmt.Errorf("SP1 layout with %d coordinates, %d rows, %d row points and domain %d: %w",
+			public.WitnessBits(), public.Constraints(), rowPoints, domain, err)
 	}
 	fmt.Printf("SP1_PRAXIS_PLAN instance=%x proof_b_key_sha256=%x sp1_key_sha256=%s statement_sha256=%x witness_bits=%d payload_bytes=%d projected_ciphertext_bytes=%d within_10_gib=%t necessary_witness_limit=%d within_necessary_100_bit_bound=%t\n",
 		instance, proofBKey, sp1Groth16KeySHA, statementID, public.WitnessBits(), payloadBytes, size,

@@ -513,21 +513,29 @@ jobs:
           fi
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
             -run '^Test(BoundedProductSum|FoldedZeroProductSum|FoldedLiteralCancellation|BoundedMillerIntercept|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
+          plan_status=0
           if [[ "$RELEASE_SP1_BN254_AUXILIARY" == true ]]; then
+            timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
+              -run '^Test(BN254(AuxiliaryBases|CiphertextStream|SignedSearch|FixedBase)|FixedBaseGroupEncoding|SignedSearch(ParallelRounds|WindowBoundaries))$' ./internal/praxis
+            timeout --kill-after=5s 45s go test -mod=readonly -count=3 -run '^$' -benchtime=400ms \
+              -bench '^BenchmarkBN254SearchTrace$' ./internal/praxis
             RELEASE_SP1_PLAN="$(timeout --kill-after=5s 4m /usr/bin/time \
               -f 'SP1_PRAXIS_PLAN_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x' \
               "$work/release-proof" praxis-plan-sp1 \
-              "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
-            export RELEASE_SP1_PLAN
-            printf '%s\n' "$RELEASE_SP1_PLAN" | tee -a "$GITHUB_STEP_SUMMARY"
-            parameter_limit="$(python3 -B praxis_parameter_check.py --bn254-envelope |
-              jq -er '.refined_i5_at_lambda_100.selected_search_range.witness_bits_upper_bound')"
-            [[ "$RELEASE_SP1_PLAN" == *" necessary_witness_limit=$parameter_limit "* ]]
-            timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
-              -run '^Test(BN254(AuxiliaryBases|CiphertextStream|SignedSearch|FixedBase)|FixedBaseGroupEncoding|SignedSearch(ParallelRounds|WindowBoundaries))$' ./internal/praxis
+              "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)" || plan_status=$?
+            if (( plan_status == 0 )); then
+              export RELEASE_SP1_PLAN
+              printf '%s\n' "$RELEASE_SP1_PLAN" | tee -a "$GITHUB_STEP_SUMMARY"
+              parameter_limit="$(python3 -B praxis_parameter_check.py --bn254-envelope |
+                jq -er '.refined_i5_at_lambda_100.selected_search_range.witness_bits_upper_bound')"
+              [[ "$RELEASE_SP1_PLAN" == *" necessary_witness_limit=$parameter_limit "* ]]
+            else
+              export RELEASE_SP1_BN254_AUXILIARY=false
+            fi
           fi
           timeout --kill-after=5s 12m go test -mod=readonly -count=1 -timeout 11m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$plan_status"
 
       - name: Fetch the exact SP1 Groth16 proof after encoding the fixture
         if: inputs.sprint_b == 'release-sp1-ciphertext-open'
