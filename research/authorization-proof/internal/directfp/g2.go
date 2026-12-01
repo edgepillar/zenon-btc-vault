@@ -153,9 +153,17 @@ func (f field) addG2(a, b G2Point) G2Point {
 }
 
 func (f field) doubleSlopeG2(q G2Point) Fp2 {
-	xSquared := f.square2(q.X)
-	numerator := f.add2(f.add2(xSquared, xSquared), xSquared)
-	return f.div2(numerator, f.add2(q.Y, q.Y))
+	// Over the odd prime field, Y != 0 also implies 2Y != 0.
+	f.assertNonzero2(q.Y)
+	slope := f.quotientHint(g2DoubleSlopeWitness, q.X, q.Y)
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, q.Y.A0, 2}, {slope.A1, q.Y.A1, -2},
+		{q.X.A0, q.X.A0, -3}, {q.X.A1, q.X.A1, 3},
+	}, zero)
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, q.Y.A1, 2}, {slope.A1, q.Y.A0, 2}, {q.X.A0, q.X.A1, -6},
+	}, zero)
+	return slope
 }
 
 func (f field) addSlopeG2(a, b G2Point) Fp2 {

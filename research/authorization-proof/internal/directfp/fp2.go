@@ -5,6 +5,7 @@ import (
 	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/constraint/solver"
 	"github.com/consensys/gnark/frontend"
 )
@@ -12,7 +13,7 @@ import (
 // Fp2 holds the coefficients of a0 + a1*u, where u^2 = -1.
 type Fp2 struct{ A0, A1 Limbs }
 
-func init() { solver.RegisterHint(div2Witness) }
+func init() { solver.RegisterHint(div2Witness, g2DoubleSlopeWitness) }
 
 func ValueOfFp2(value bn254.E2) Fp2 {
 	real := words(value.A0.BigInt(new(big.Int)))
@@ -49,40 +50,74 @@ func (f field) assertEqual2(a, b Fp2) {
 	}
 }
 
-func (f field) div2(num, den Fp2) Fp2 {
-	// The eight canonical limb values sum to less than 2^67. An inverse
-	// constraint on the sum excludes a zero denominator.
-	f.api.AssertIsDifferent(f.api.Add(den.A0[0], den.A0[1], den.A0[2], den.A0[3],
-		den.A1[0], den.A1[1], den.A1[2], den.A1[3]), 0)
+// assertNonzero2 is valid after the input's limbs have been bounded.
+// Their sum is nonnegative and less than 2^67.
+func (f field) assertNonzero2(value Fp2) {
+	f.api.AssertIsDifferent(f.api.Add(value.A0[0], value.A0[1], value.A0[2], value.A0[3],
+		value.A1[0], value.A1[1], value.A1[2], value.A1[3]), 0)
+}
+
+func (f field) quotientHint(h solver.Hint, a, b Fp2) Fp2 {
 	var in [4 * limbCount]frontend.Variable
-	for i, limbs := range [4]Limbs{num.A0, num.A1, den.A0, den.A1} {
+	for i, limbs := range [...]Limbs{a.A0, a.A1, b.A0, b.A1} {
 		copy(in[i*limbCount:], limbs[:])
 	}
-	w := f.hint(div2Witness, 2*limbCount, in[:]...)
-	quotient := Fp2{Limbs(w[:limbCount]), Limbs(w[limbCount:])}
-	assertCanonical(f.api, quotient.A0, quotient.A1)
-	f.assertEqual2(f.mul2(den, quotient), num)
+	w := f.hint(h, 2*limbCount, in[:]...)
+	result := Fp2{Limbs(w[:limbCount]), Limbs(w[limbCount:])}
+	assertCanonical(f.api, result.A0, result.A1)
+	return result
+}
+
+func (f field) div2(num, den Fp2) Fp2 {
+	f.assertNonzero2(den)
+	quotient := f.quotientHint(div2Witness, num, den)
+	f.assertProductSum([]weightedProduct{{den.A0, quotient.A0, 1}, {den.A1, quotient.A1, -1}}, num.A0)
+	f.assertProductSum([]weightedProduct{{den.A0, quotient.A1, 1}, {den.A1, quotient.A0, 1}}, num.A1)
 	return quotient
+}
+
+func fp2Words(in []*big.Int) (value bn254.E2) {
+	value.A0.SetBigInt(fromWords(in[:limbCount]))
+	value.A1.SetBigInt(fromWords(in[limbCount:]))
+	return value
+}
+
+func assignFp2Words(out []*big.Int, value bn254.E2) {
+	for i, limb := range words(value.A0.BigInt(new(big.Int))) {
+		out[i].Set(limb)
+	}
+	for i, limb := range words(value.A1.BigInt(new(big.Int))) {
+		out[limbCount+i].Set(limb)
+	}
 }
 
 func div2Witness(_ *big.Int, in, out []*big.Int) error {
 	if len(in) != 4*limbCount || len(out) != 2*limbCount {
 		return errors.New("unexpected quadratic-extension division hint shape")
 	}
-	var num, den bn254.E2
-	num.A0.SetBigInt(fromWords(in[:limbCount]))
-	num.A1.SetBigInt(fromWords(in[limbCount : 2*limbCount]))
-	den.A0.SetBigInt(fromWords(in[2*limbCount : 3*limbCount]))
-	den.A1.SetBigInt(fromWords(in[3*limbCount:]))
+	num, den := fp2Words(in[:2*limbCount]), fp2Words(in[2*limbCount:])
 	var result bn254.E2
 	if !den.IsZero() {
 		result.Inverse(&den).Mul(&result, &num)
 	}
-	for i, limb := range words(result.A0.BigInt(new(big.Int))) {
-		out[i].Set(limb)
+	assignFp2Words(out, result)
+	return nil
+}
+
+func g2DoubleSlopeWitness(_ *big.Int, in, out []*big.Int) error {
+	if len(in) != 4*limbCount || len(out) != 2*limbCount {
+		return errors.New("unexpected BN254 doubling slope hint shape")
 	}
-	for i, limb := range words(result.A1.BigInt(new(big.Int))) {
-		out[limbCount+i].Set(limb)
+	x, y := fp2Words(in[:2*limbCount]), fp2Words(in[2*limbCount:])
+	var result bn254.E2
+	if !y.IsZero() {
+		var num, den bn254.E2
+		var three fp.Element
+		three.SetUint64(3)
+		num.Square(&x).MulByElement(&num, &three)
+		den.Add(&y, &y)
+		result.Inverse(&den).Mul(&result, &num)
 	}
+	assignFp2Words(out, result)
 	return nil
 }
