@@ -265,6 +265,54 @@ func TestSP1Groth16ProofEncoding(t *testing.T) {
 	}
 }
 
+func TestSP1Groth16LiteralMillerLines(t *testing.T) {
+	_, _, g1, g2 := bn254.Generators()
+	var doubledG1, negatedG1 bn254.G1Affine
+	var doubledG2 bn254.G2Affine
+	doubledG1.Add(&g1, &g1)
+	negatedG1.Neg(&g1)
+	doubledG2.Add(&g2, &g2)
+	// The two pairings cancel by bilinearity. Use distinct points so
+	// the checked variable trajectory differs from the fixed key lines.
+	link := &linkedRelease{wires: make(map[string]int)}
+	variable, err := bindVariableMillerLines(g2, doubledG1, link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindMillerProduct("groth16", []bn254.G1Affine{doubledG1, negatedG1},
+		[]millerLineTable{variable, bn254.PrecomputeLines(doubledG2)}, nil,
+		[]string{"proof.A", "proof.Krs"}, link); err != nil {
+		t.Fatal(err)
+	}
+	blocks, shared, indices := link.blocksWithFixedWires(link.values, make([]bool, len(link.values)))
+	system, err := bqs.NewLinkedSystem(len(shared), blocks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compact, err := system.SubstituteProducts(511)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := compact.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := compact.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+	// A changed accumulator must fail the same packed quadratic rows.
+	wire, ok := link.wires["groth16.miller.0_C0_B0_A0_0"]
+	if !ok {
+		t.Fatal("the fixture must bind the round-zero accumulator")
+	}
+	changed := append(fr.Vector(nil), shared...)
+	one := fr.One()
+	changed[indices[wire]].Add(&changed[indices[wire]], &one)
+	if altered, err := compact.Pack(changed); err == nil && compact.CheckRows(altered) == nil {
+		t.Fatal("the literal-line relation accepted a changed accumulator")
+	}
+}
+
 // Proposition 5.7 with Table 4's factor grid and quotient chunk count.
 // The vault's linked compiler pads row points to a power of two, so its
 // projection uses eight remainder chunks. Size alone does not qualify the

@@ -414,7 +414,7 @@ jobs:
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
             -run '^Test(BoundedProductSum|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
-          timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding)$' ./cmd/release-proof |
+          timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding|LiteralMillerLines)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
