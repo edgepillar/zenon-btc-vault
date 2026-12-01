@@ -75,6 +75,15 @@ timeout --kill-after=10s 12m cargo prove build --features guest --locked \
   --output-directory "$work/sp1-elf" --elf-name proof-b.elf
 sha256sum "$work/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA256 " $1}'
 
+# The SDK's host build generates its protobuf bindings.
+fetch_pinned https://github.com/protocolbuffers/protobuf/releases/download/v33.6/protoc-33.6-linux-x86_64.zip \
+  "$work/protoc.zip" 9c49962391ff8b5754342509efc3885db91dfe11a358e1e98c9a71518f0ad199 3561157
+mkdir -m 700 "$work/protoc"
+unzip -q "$work/protoc.zip" -d "$work/protoc" 'bin/protoc' 'include/*'
+export PROTOC="$work/protoc/bin/protoc" PROTOC_INCLUDE="$work/protoc/include"
+export SP1_GROTH16_CIRCUIT_PATH="$work/sp1-groth16"
+"$PROTOC" --version
+
 cd "$profile/runner"
 timeout --kill-after=5s 6m cargo +stable generate-lockfile
 timeout --kill-after=10s 38m cargo +stable build --locked --release
