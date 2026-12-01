@@ -305,6 +305,12 @@ Replay matches each seal or SP1 wrapper archive's creation timestamp
 to the upload step for that archive in the pinned attempt.
 [Source step selection](../../.github/scripts/fetch-accepted-release.sh)
 
+The live Proof A consumer selects the unique successful Groth16 job
+in the same attempt. It matches the archive's creation time to that
+job's upload step after proof verification. The recovery archive uses
+the same check with the recovery job and its separate artifact name.
+[Same-attempt artifact selection](wait-release-artifact.sh)
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact

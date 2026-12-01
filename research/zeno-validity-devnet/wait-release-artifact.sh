@@ -66,32 +66,38 @@ while ((SECONDS < deadline)); do
       printf 'Required job did not succeed: %s\n' "$failed" >&2
       exit 1
     fi
-    if producer="$(jq -er --arg mode "$mode" --arg head "$GITHUB_SHA" --arg job "$producer_job" --arg step "$producer_step" '
+    if producer="$(jq -er --arg mode "$mode" --arg head "$GITHUB_SHA" --arg job "$producer_job" \
+      --arg step "$producer_step" --arg archive "$name" '
+      def upload_window($archive):
+        if length == 1 then .[0] else empty end |
+        select(.conclusion == "success" and (.started_at | type) == "string" and
+          (.completed_at | type) == "string" and .started_at <= .completed_at) |
+        [$archive, .started_at, .completed_at] | @tsv;
       [.jobs[] | select(.head_sha == $head)] as $same |
       if $job != "" then
-        [$same[] | select(.name == $job) | .steps[] |
-          select(.name == $step and .conclusion == "success" and
-            (.started_at | type) == "string" and (.completed_at | type) == "string")] |
-        if length == 1 then .[0] | [.started_at, .completed_at] | @tsv else empty end
+        [$same[] | select(.name == $job) | .steps[] | select(.name == $step)] |
+        upload_window($archive)
       elif $mode == "proposal" then
         $same[] | select(.name == "Isolated devnet and regtest" and
-          any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success")) | .name
-      elif any($same[]; .name == "groth16" and .conclusion == "success") then "groth16"
-      elif any($same[]; .name == "groth16-retry" and .conclusion == "success") then "groth16-retry"
-      else empty end
+          any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success")) | $archive
+      else
+        [$same[] | select((.name == "groth16" or .name == "groth16-retry") and
+          .status == "completed" and .conclusion == "success")] |
+        if length == 1 then .[0] else empty end |
+        (if .name == "groth16-retry" then $archive + "-retry" else $archive end) as $variant |
+        [.steps[] | select(.name == "Generate and verify the Groth16 proof for the same journal" and
+          .conclusion == "success") | .completed_at] as $verified |
+        select(($verified | length) == 1 and ($verified[0] | type) == "string") |
+        [.steps[] | select(.name | startswith("Run actions/upload-artifact@")) |
+          select((.started_at | type) == "string" and .started_at >= $verified[0])] |
+        upload_window($variant)
+      end
     ' <<<"$jobs")" && artifacts="$(timeout 15s gh api "$endpoint/artifacts?per_page=20")"; then
-      selected_name="$name"
-      created_after= created_before=
-      if [[ -n "$producer_job" ]]; then
-        IFS=$'\t' read -r created_after created_before <<<"$producer"
-      fi
-      if [[ "$producer" == groth16-retry ]]; then
-        selected_name=zeno-validity-release-groth16-retry
-      fi
+      IFS=$'\t' read -r selected_name created_after created_before <<<"$producer"
       id="$(jq -r --arg name "$selected_name" --arg head "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --argjson limit "$limit" \
         --arg after "$created_after" --arg before "$created_before" '
         [.artifacts[] | select(.name == $name and .workflow_run.id == $run and .workflow_run.head_sha == $head and
-          ($after == "" or (.created_at >= $after and .created_at <= $before)) and
+          ($after == "" or ((.created_at | type) == "string" and .created_at >= $after and .created_at <= $before)) and
           .workflow_run.repository_id == .workflow_run.head_repository_id and
           .expired == false and .size_in_bytes > 0 and .size_in_bytes <= $limit and
           (.digest | type == "string" and test("^sha256:[0-9a-f]{64}$")))] |
