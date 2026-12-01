@@ -342,6 +342,22 @@ It also restored the cold native devnet and passed the ciphertext
 space reservation before starting registration.
 [Windowed regtest handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15547408940)
 
+The receiver completed registration at 23:34:42 UTC. It published
+the 2,008-byte archive `15552127086` at SHA-256
+`baab04b25728f5d1367afc8fba7faf9232b4e238f6450e245b5eb1d1e3725e01`
+and waited for the same-attempt Groth16 proof before sealing.
+[Windowed registration archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15552127086)
+
+The recovery job generated and verified a 256-byte proof for that
+journal in 597.28 seconds at 15,515,036 KiB peak RSS. The fixture
+SHA-256 is
+`896ae0e0a03fa423830d859053e6e054453b3de5b8c0fa6e5cab6a81dae8c2c0`.
+It published the 1,421-byte archive `15552886609` at SHA-256
+`496615e176847b3d99fb6bc253a04a0ef67dac89dfe6ddbb4c63c1f48553f050`.
+The windowed receiver selected that archive, ran the native Proof A
+precheck and started sealing.
+[Recovered windowed fixture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15552886609)
+
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
 registration determines the adaptive Miller verifier and the same
