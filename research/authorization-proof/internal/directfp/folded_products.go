@@ -344,13 +344,12 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 
 func foldedProductSum(api frontend.API, terms []foldedTerm, low bool) frontend.Variable {
 	// Terms with the same left operand share a right linear form per digit.
-	type productRows struct{ left, right []frontend.Variable }
+	type productRows struct {
+		left  []frontend.Variable
+		terms []foldedTerm
+	}
 	var groups []productRows
 	for _, term := range terms {
-		powers := term.high
-		if low {
-			powers = term.low
-		}
 		index := len(groups)
 		for i, group := range groups {
 			if reflect.DeepEqual(group.left, term.left) {
@@ -359,26 +358,32 @@ func foldedProductSum(api frontend.API, terms []foldedTerm, low bool) frontend.V
 			}
 		}
 		if index == len(groups) {
-			right := make([]frontend.Variable, len(term.left))
-			for i := range right {
-				right[i] = 0
-			}
-			groups = append(groups, productRows{left: term.left, right: right})
+			groups = append(groups, productRows{left: term.left})
 		}
-		group := &groups[index]
-		for i := range term.left {
-			for j, digit := range term.right {
-				group.right[i] = api.Add(group.right[i], api.Mul(powers[i+j], digit))
-			}
-		}
+		groups[index].terms = append(groups[index].terms, term)
 	}
-	var sum frontend.Variable = 0
+	var summands, products []frontend.Variable
 	for _, group := range groups {
 		for i, left := range group.left {
-			sum = api.Add(sum, api.Mul(left, group.right[i]))
+			if value, constant := api.Compiler().ConstantValue(left); constant && value.Sign() == 0 {
+				continue
+			}
+			summands = summands[:0]
+			for _, term := range group.terms {
+				powers := term.high
+				if low {
+					powers = term.low
+				}
+				for j, digit := range term.right {
+					if powers[i+j].Sign() != 0 {
+						summands = append(summands, api.Mul(powers[i+j], digit))
+					}
+				}
+			}
+			products = append(products, api.Mul(left, api.Add(0, 0, summands...)))
 		}
 	}
-	return sum
+	return api.Add(0, 0, products...)
 }
 
 func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
