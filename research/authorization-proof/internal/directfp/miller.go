@@ -22,7 +22,7 @@ type FixedMillerLine struct{ R0, R1 [2]MillerCoefficient }
 // FixedMillerLinePair is the product of two normalized lines with fixed
 // coefficients. The powers of the G1 scales are supplied separately.
 type FixedMillerLinePair struct {
-	Coefficients [5][2]MillerCoefficient
+	Coefficients [5][2]MillerCoefficient `gnark:"-"`
 	Powers       MillerScalePowers
 }
 
