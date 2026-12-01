@@ -2367,3 +2367,20 @@ bytes (9.38 GiB). The layout exceeds the necessary 100-bit bound by
 Proof B profiles passed on BN254 and BW6-761.
 [Mixed-line layout and bounds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46619675117/job/142545813081) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46619680489)
+
+#### BN254 ciphertext streaming
+
+The 512-form layout generated 64,655,904 compressed bytes of quotient,
+remainder and cancellation bases in 37.856 seconds. The runner hashed the
+bytes as they were written and kept the digest in its log. The framed
+size projection with a 35-byte payload is 10,072,346,859 bytes. The
+1,389,956-coordinate relation exceeds the necessary 100-bit bound of
+1,255,991 coordinates.
+[Auxiliary stream measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46623248780/job/142558206663)
+
+The full encoder produced a 12,637-byte ciphertext for a one-bit fixture.
+The check read its registration and layout digests and every compressed
+coordinate and auxiliary point. The BW6-761 encryption and opening fixture
+also passed. Full-size BN254 output and opening with the registered Proof B
+remain pending.
+[BN254 encoder and BW6-761 regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46623999671/job/142560817509)
