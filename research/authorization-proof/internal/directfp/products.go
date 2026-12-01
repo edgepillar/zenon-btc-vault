@@ -22,7 +22,7 @@ type productSumShape struct {
 	columns      int
 }
 
-func init() { solver.RegisterHint(productSumWitness) }
+func init() { solver.RegisterHint(productSumWitness, productSumQuotientWitness) }
 
 func newProductSumShape(weight, negativeWeight int64) productSumShape {
 	// The largest tower coefficient uses at most 120 unit-weight products.
@@ -51,6 +51,26 @@ func (s productSumShape) carryHints(modulus *big.Int) int {
 }
 
 func (f field) productSum(terms []weightedProduct) Limbs {
+	shape, inputs := productSumInputs(terms)
+	quotientLimbs := shape.quotientLimbs()
+	w := f.hint(productSumWitness, limbCount+quotientLimbs+shape.carryHints(f.api.Compiler().Field()), inputs...)
+	result := Limbs(w[:limbCount])
+	assertCanonical(f.api, result)
+	checkProductSum(f.api, terms, result, w[limbCount:limbCount+quotientLimbs], w[limbCount+quotientLimbs:], shape)
+	return result
+}
+
+// assertProductSum uses the output's existing limb representation. The
+// quotient and carry witnesses are constrained against that output.
+func (f field) assertProductSum(terms []weightedProduct, result Limbs) {
+	assertCanonical(f.api, result)
+	shape, inputs := productSumInputs(terms)
+	n := shape.quotientLimbs()
+	w := f.hint(productSumQuotientWitness, n+shape.carryHints(f.api.Compiler().Field()), inputs...)
+	checkProductSum(f.api, terms, result, w[:n], w[n:], shape)
+}
+
+func productSumInputs(terms []weightedProduct) (productSumShape, []frontend.Variable) {
 	var weight, negativeWeight int64
 	inputs := make([]frontend.Variable, 0, len(terms)*(1+2*limbCount))
 	for _, term := range terms {
@@ -64,13 +84,7 @@ func (f field) productSum(terms []weightedProduct) Limbs {
 		inputs = append(inputs, term.left[:]...)
 		inputs = append(inputs, term.right[:]...)
 	}
-	shape := newProductSumShape(weight, negativeWeight)
-	quotientLimbs := shape.quotientLimbs()
-	w := f.hint(productSumWitness, limbCount+quotientLimbs+shape.carryHints(f.api.Compiler().Field()), inputs...)
-	result := Limbs(w[:limbCount])
-	assertCanonical(f.api, result)
-	checkProductSum(f.api, terms, result, w[limbCount:limbCount+quotientLimbs], w[limbCount+quotientLimbs:], shape)
-	return result
+	return newProductSumShape(weight, negativeWeight), inputs
 }
 
 func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, quotient, carries []frontend.Variable, shape productSumShape) {
@@ -129,6 +143,19 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 
 func limbAt(value *big.Int, index int) uint64 {
 	return new(big.Int).Rsh(value, uint(limbBits*index)).Uint64()
+}
+
+// The carry calculation still uses the canonical remainder from division.
+// The circuit independently requires its bound output to satisfy both
+// congruences with the supplied quotient and carries.
+func productSumQuotientWitness(fieldModulus *big.Int, in, out []*big.Int) error {
+	var remainder [limbCount]big.Int
+	values := make([]*big.Int, limbCount+len(out))
+	for i := range remainder {
+		values[i] = &remainder[i]
+	}
+	copy(values[limbCount:], out)
+	return productSumWitness(fieldModulus, in, values)
 }
 
 func productSumWitness(fieldModulus *big.Int, in, out []*big.Int) error {

@@ -51,25 +51,29 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	for i, scale := range scales {
 		assertCanonical(api, scale.NegXOverY, scale.YInverse)
-		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
+		for j, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
 			assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
 			c3 := f.mul2ByBase(line.R0, scale.NegXOverY)
 			c4 := f.mul2ByBase(line.R1, scale.YInverse)
-			work = f.mul12ByLine(work, c3, c4)
+			factors := linePowers(c3, c4)
+			if i == len(scales)-1 && j == linesPerPair-1 {
+				f.convolveTower(work.powers(), factors, 6, false, after.powers())
+			} else {
+				work = f.mul12Sparse(work, factors)
+			}
 		}
 	}
-	f.assertEqual12(work, after)
 	return nil
 }
 
 func (f field) square12(a Fp12) Fp12 {
 	terms := a.powers()
-	return fp12FromPowers(f.convolveTower(terms, terms, 6, true))
+	return fp12FromPowers(f.convolveTower(terms, terms, 6, true, nil))
 }
 
-func (f field) mul12ByLine(a Fp12, c3, c4 Fp2) Fp12 {
+func linePowers(c3, c4 Fp2) []towerTerm {
 	one := Fp2{Limbs{1, 0, 0, 0}, zero}
-	return f.mul12Sparse(a, []towerTerm{{0, one}, {1, c3}, {3, c4}})
+	return []towerTerm{{0, one}, {1, c3}, {3, c4}}
 }
 
 func (f field) mul2ByBase(a Fp2, b Limbs) Fp2 {

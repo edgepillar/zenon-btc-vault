@@ -306,8 +306,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	finalStep.After = directfp.ValueOfFp12(accumulator)
 	_, _, err = solveStep(tail, &finalStep)
 	var rejected *bn254cs.UnsatisfiedConstraintError
-	if !errors.As(err, &rejected) || rejected.CID < tail.GetNbConstraints()-48 {
-		return fmt.Errorf("final accumulator equality must refuse the changed value: %v", err)
+	if !errors.As(err, &rejected) {
+		return fmt.Errorf("final accumulator constraints must refuse the changed value: %v", err)
 	}
 	return nil
 }

@@ -57,5 +57,11 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 
 func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine) {
 	f.assertEqual2(slope, want.R0)
-	f.assertEqual2(f.sub2(f.mul2(slope, point.X), point.Y), want.R1)
+	one := Limbs{1, 0, 0, 0}
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1},
+	}, want.R1.A0)
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1},
+	}, want.R1.A1)
 }

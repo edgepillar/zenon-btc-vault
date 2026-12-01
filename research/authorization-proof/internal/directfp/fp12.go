@@ -30,7 +30,7 @@ func AssertTargetMul(api frontend.API, a, b, result Fp12) error {
 	f := field{api}
 	f.assertCanonical12(a)
 	f.assertCanonical12(b)
-	f.assertEqual12(f.mul12(a, b), result)
+	f.convolveTower(a.powers(), b.powers(), 6, false, result.powers())
 	return nil
 }
 
@@ -59,7 +59,7 @@ func (a Fp12) powers() []towerTerm {
 }
 
 func (f field) mul12Sparse(a Fp12, b []towerTerm) Fp12 {
-	return fp12FromPowers(f.convolveTower(a.powers(), b, 6, false))
+	return fp12FromPowers(f.convolveTower(a.powers(), b, 6, false, nil))
 }
 
 func fp12FromPowers(product []Fp2) Fp12 {
@@ -69,7 +69,7 @@ func fp12FromPowers(product []Fp2) Fp12 {
 func (f field) mul6(a, b Fp6) Fp6 {
 	product := f.convolveTower(
 		[]towerTerm{{0, a.B0}, {1, a.B1}, {2, a.B2}},
-		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false,
+		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false, nil,
 	)
 	return Fp6{product[0], product[1], product[2]}
 }
@@ -81,7 +81,8 @@ type towerTerm struct {
 
 // convolveTower reduces the polynomial product modulo X^degree-(9+u).
 // Each base-field coefficient has one quotient and one set of carries.
-func (f field) convolveTower(a, b []towerTerm, degree int, square bool) []Fp2 {
+// When a target is supplied, the reductions bind directly to its coefficients.
+func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm) []Fp2 {
 	type terms struct{ real, imaginary []weightedProduct }
 	coefficients := make([]terms, degree)
 	for i, left := range a {
@@ -107,6 +108,14 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool) []Fp2 {
 			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight}, weightedProduct{x.A1, y.A1, -weight})
 			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})
 		}
+	}
+	if target != nil {
+		for _, term := range target {
+			coefficient := coefficients[term.power]
+			f.assertProductSum(coefficient.real, term.value.A0)
+			f.assertProductSum(coefficient.imaginary, term.value.A1)
+		}
+		return nil
 	}
 	product := make([]Fp2, degree)
 	for i, coefficient := range coefficients {
