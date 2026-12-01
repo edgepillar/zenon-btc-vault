@@ -1934,3 +1934,44 @@ changes the selected layout has 1,920,434 Boolean coordinates and
 23,419 constraints. Its point projection is 41,504,340,416 bytes
 (38.65 GiB) before the header and payout.
 [Updated layout and controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46595500666/job/142463482053)
+
+#### Evaluated variable lines and paired coefficients
+
+The linked G2 trace emits the evaluated line coefficients. It binds
+the constant coefficient `C4` directly through `Y*C4 = slope*X_G2 - Y_G2`,
+where `Y` is the same checked G1 coordinate used in Miller normalization.
+This removes the separate remainder for the unevaluated line intercept.
+At powers 1 and 3 of a paired line, the next tower product consumes the
+two canonical summands in place of a separately reduced coefficient.
+The integer hints and carry bounds account for each signed term.
+
+| Linked verifier | Boolean coordinates | Constraints | Evaluation points | Encoded point bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Evaluated variable lines | 1,776,818 | 20,163 | 33,554,432 | 38,411,008,448 |
+| With paired line sums folded into the next product | 1,694,010 | 15,675 | 16,777,216 | 36,569,522,336 |
+| With the evaluated intercept reused in G2 point updates | 1,693,614 | 15,675 | 16,777,216 | 36,560,992,928 |
+
+The last layout uses `y' = Y*C4 - slope*x'` to reuse the checked intercept
+in the G2 point update. A rejection control changes the output Y while
+preserving the checked line. All three layouts passed the archived signed
+Taproot and P2WPKH proof controls on BN254 and BW6-761. The last layout
+projects 34.05 GiB of encoded points before the header and payout. It
+still fails the necessary numeric bounds for the tracked Praxis profile
+and exceeds the 10 GiB target. The measurement compiled the relation
+and calculated its point count. A complete ciphertext remains to be
+generated.
+[Evaluated lines layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596615952/job/142467216335) ·
+[Evaluated lines regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596615848) ·
+[Paired sums layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596819400/job/142467891038) ·
+[Paired sums regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596820026) ·
+[Reused intercept layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46597227612/job/142469265352) ·
+[Reused intercept regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46597228012)
+
+The bounded SP1 attempt reproduced the pinned guest and executed the
+registered Proof B statement in 7,426,519 cycles. It rejected a changed
+opening and reached the 11 GiB service memory cap during compressed
+proof generation. The retry keeps the guest and statement pins, lowers
+the core and recursion worker counts and queue capacities, and reduces
+the trace chunk sizes under the same service cap.
+[Measured memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593879051/job/142458103772) ·
+[Single-worker retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596225815/job/142465918368)
