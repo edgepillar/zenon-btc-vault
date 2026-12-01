@@ -47,6 +47,10 @@ on:
         description: Measure a fixed unit terminal correction in release-sp1-window-layout
         type: boolean
         default: false
+      sp1_windowed_open:
+        description: Use the registered windowed verifier in release-sp1-ciphertext-open
+        type: boolean
+        default: false
       sp1_proving_swap:
         description: Allow bounded hosted swap for SP1 compression or wrapping
         type: boolean
@@ -516,6 +520,7 @@ jobs:
           RELEASE_SP1_WINDOW_LAYOUT: ${{ inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_SPLIT_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
+          REGISTERED_WINDOW_OPEN: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' && inputs.sp1_windowed_open }}
           SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
@@ -531,11 +536,13 @@ jobs:
           fi
           url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
-          if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true ]]; then
+          if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true || "$REGISTERED_WINDOW_OPEN" == true ]]; then
             export RELEASE_SP1_REGISTRATION_SOURCE="$work/registered-source"
             RELEASE_SP1_REGISTRATION_PIN="$(jq -er '.registeredProofB.registrationSha256 | select(test("^[0-9a-f]{64}$"))' \
               "$work/accepted-release-audit.json")"
             export RELEASE_SP1_REGISTRATION_PIN
+          fi
+          if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true ]]; then
             timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
               -run '^TestFoldedZeroProductSum$' ./internal/directfp
             timeout --kill-after=10s 33m go test -mod=readonly -count=1 -timeout 32m -v \
@@ -548,15 +555,27 @@ jobs:
             test_deadline=295m
             if [[ "$RETAIN_FOR_OPENING" == true ]]; then
               [[ "$SP1_OUTER_SOURCE" =~ ^[1-9][0-9]{0,13}:[1-9][0-9]{0,3}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
-              plan="$(timeout --kill-after=5s 4m "$work/release-proof" praxis-plan-sp1 \
-                "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
-              [[ "$plan" =~ projected_ciphertext_bytes=([1-9][0-9]{0,10})\ within_10_gib=true\  ]]
-              expected_bytes="${BASH_REMATCH[1]}"
+              test ! -e "$work/sp1-groth16-proof.bin"
+              if [[ "$REGISTERED_WINDOW_OPEN" == true ]]; then
+                export RELEASE_SP1_WINDOW_DIRECTORY="$work/sp1-window-registration"
+                reserved_bytes=10737418240
+              else
+                plan="$(timeout --kill-after=5s 4m "$work/release-proof" praxis-plan-sp1 \
+                  "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
+                [[ "$plan" =~ projected_ciphertext_bytes=([1-9][0-9]{0,10})\ within_10_gib=true\  ]]
+                expected_bytes="${BASH_REMATCH[1]}"
+                reserved_bytes="$expected_bytes"
+              fi
               free_bytes="$(df -PB1 "$work" | awk 'NR == 2 {print $4}')"
               [[ "$free_bytes" =~ ^[0-9]+$ ]]
-              printf 'SP1_PRAXIS_OPENING_DISK available_bytes=%d projected_bytes=%d reserve_bytes=10737418240\n' \
-                "$free_bytes" "$expected_bytes"
-              (( free_bytes >= expected_bytes + 10737418240 ))
+              if [[ "$REGISTERED_WINDOW_OPEN" == true ]]; then
+                printf 'SP1_WINDOW_OPENING_DISK available_bytes=%d frame_cap_bytes=%d reserve_bytes=10737418240\n' \
+                  "$free_bytes" "$reserved_bytes"
+              else
+                printf 'SP1_PRAXIS_OPENING_DISK available_bytes=%d projected_bytes=%d reserve_bytes=10737418240\n' \
+                  "$free_bytes" "$expected_bytes"
+              fi
+              (( free_bytes >= reserved_bytes + 10737418240 ))
               export RELEASE_SP1_CIPHERTEXT_FILE="$work/sp1-ciphertext.bin"
               deadline=29m
               test_deadline=27m
@@ -568,6 +587,14 @@ jobs:
               mapfile -t frames < <(sed -nE 's/^.*SP1_PRAXIS_CIPHERTEXT_MEASURED bytes=([0-9]+) sha256=([0-9a-f]{64}) elapsed_seconds=[0-9.]+ payload=public_fixture$/\1 \2/p' "$GITHUB_STEP_SUMMARY")
               [[ "${#frames[@]}" == 1 ]]
               read -r measured_bytes ciphertext_sha <<<"${frames[0]}"
+              if [[ "$REGISTERED_WINDOW_OPEN" == true ]]; then
+                mapfile -t plans < <(sed -nE 's/^.*SP1_WINDOW_PRAXIS_SEAL_PLAN registration_sha256=([0-9a-f]{64}) statement_sha256=[0-9a-f]{64} projected_bytes=([0-9]+)$/\1 \2/p' "$GITHUB_STEP_SUMMARY")
+                [[ "${#plans[@]}" == 1 ]]
+                read -r registration_sha expected_bytes <<<"${plans[0]}"
+                test "$(sha256sum < "$RELEASE_SP1_WINDOW_DIRECTORY/native-proof-registration.json" | cut -d ' ' -f 1)" = "$registration_sha"
+                printf 'RELEASE_SP1_WINDOW_DIRECTORY=%s\nRELEASE_SP1_WINDOW_REGISTRATION_SHA=%s\n' \
+                  "$RELEASE_SP1_WINDOW_DIRECTORY" "$registration_sha" >> "$GITHUB_ENV"
+              fi
               [[ "$measured_bytes" == "$expected_bytes" ]]
               printf 'RELEASE_SP1_CIPHERTEXT_SHA=%s\n' "$ciphertext_sha" >> "$GITHUB_ENV"
             fi
@@ -660,12 +687,14 @@ jobs:
         timeout-minutes: 292
         env:
           RELEASE_SP1_CIPHERTEXT_OPEN: 'true'
+          SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
           export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
           export RELEASE_SP1_GROTH16_KEY="$work/sp1-groth16.vk"
           export RELEASE_SP1_GROTH16_PROOF="$work/sp1-groth16-proof.bin"
+          export RELEASE_SP1_GROTH16_PROOF_SHA="${SP1_OUTER_SOURCE##*:}"
           export RELEASE_SP1_CIPHERTEXT_FILE="$work/sp1-ciphertext.bin"
           RELEASE_SP1_REGISTERED_INSTANCE="$(jq -er '.registeredProofB.instance' "$work/accepted-release-audit.json")"
           RELEASE_SP1_PROOF_B_KEY_SHA="$(jq -er '.registeredProofB.verifyingKeySha256' "$work/accepted-release-audit.json")"

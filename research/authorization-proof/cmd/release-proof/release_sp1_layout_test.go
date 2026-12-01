@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -242,25 +243,52 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_CIPHERTEXT_SIZE") != "true" {
 		t.Skip("the hosted size measurement is opt-in")
 	}
-	statement := retainedSP1Statement(t)
-	public, err := statement.publicStatement()
-	if err != nil {
-		t.Fatal(err)
-	}
-	statementID, err := public.StatementDigest()
-	if err != nil {
-		t.Fatal(err)
-	}
 	const limit = int64(10 << 30)
 	payload := []byte(sp1CiphertextFixturePayload)
-	binding := sp1CiphertextFixtureBinding(statementID)
-	parameters := sp1PraxisParameters()
-	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
-	if err != nil || size > limit {
-		t.Fatalf("SP1 ciphertext projection bytes=%d budget=%d error=%v", size, limit, err)
+	var encrypt func(context.Context, []byte, io.Writer, int64) (int64, error)
+	var size int64
+	var err error
+	if directory := os.Getenv("RELEASE_SP1_WINDOW_DIRECTORY"); directory != "" {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		registration := loadRetainedSP1WindowRegistration(t, directory)
+		plan, err := registration.sealingPlan(len(payload), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		statementID, err := plan.statementDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		size, encrypt = plan.size, plan.encrypt
+		t.Logf("SP1_WINDOW_PRAXIS_SEAL_PLAN registration_sha256=%x statement_sha256=%x projected_bytes=%d",
+			registration.binding, statementID, size)
+	} else {
+		statement := retainedSP1Statement(t)
+		public, err := statement.publicStatement()
+		if err != nil {
+			t.Fatal(err)
+		}
+		statementID, err := public.StatementDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		binding := sp1CiphertextFixtureBinding(statementID)
+		parameters := sp1PraxisParameters()
+		size, err = praxis.BN254CiphertextSize(parameters, public, len(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("SP1_PRAXIS_CIPHERTEXT_START statement_sha256=%x witness_bits=%d projected_bytes=%d budget_bytes=%d payload_bytes=%d",
+			statementID, public.WitnessBits(), size, limit, len(payload))
+		encrypt = func(ctx context.Context, payload []byte, output io.Writer, budget int64) (int64, error) {
+			return praxis.EncryptBN254(ctx, parameters, public, binding, payload, output, budget)
+		}
 	}
-	t.Logf("SP1_PRAXIS_CIPHERTEXT_START statement_sha256=%x witness_bits=%d projected_bytes=%d budget_bytes=%d payload_bytes=%d",
-		statementID, public.WitnessBits(), size, limit, len(payload))
+	if size > limit {
+		t.Fatalf("SP1 ciphertext projection bytes=%d budget=%d", size, limit)
+	}
 	measure := &sp1CiphertextSizeSink{digest: sha256.New()}
 	var output io.Writer = measure
 	var file *os.File
@@ -269,11 +297,15 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer file.Close()
+		defer func() {
+			if err := file.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
 		output = io.MultiWriter(file, measure)
 	}
 	start := time.Now()
-	written, err := praxis.EncryptBN254(t.Context(), parameters, public, binding, payload, output, limit)
+	written, err := encrypt(t.Context(), payload, output, limit)
 	if err != nil || written != size || written != measure.written {
 		t.Fatalf("SP1 ciphertext bytes=%d sink_bytes=%d projected_bytes=%d error=%v", written, measure.written, size, err)
 	}
@@ -289,6 +321,10 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 func TestSP1Groth16CiphertextOpen(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_CIPHERTEXT_OPEN") != "true" {
 		t.Skip("the complete opening is opt-in")
+	}
+	if directory := os.Getenv("RELEASE_SP1_WINDOW_DIRECTORY"); directory != "" {
+		openRegisteredSP1WindowFixture(t, directory)
+		return
 	}
 	statement := retainedSP1Statement(t)
 	raw, err := readInput(os.Getenv("RELEASE_SP1_GROTH16_PROOF"), sp1ProofBytes)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-func loadRetainedSP1WindowRegistration(t *testing.T) praxisRegistration {
+func loadRetainedSP1WindowRegistration(t *testing.T, directory string) praxisRegistration {
 	t.Helper()
 	const name = "native-proof-registration.json"
 	source := os.Getenv("RELEASE_SP1_REGISTRATION_SOURCE")
@@ -31,7 +32,6 @@ func loadRetainedSP1WindowRegistration(t *testing.T) praxisRegistration {
 	if err := json.Unmarshal(raw, &record); err != nil || record.Schema != directPraxisRegistration {
 		t.Fatalf("expected the retained native registration: %v", err)
 	}
-	directory := t.TempDir()
 	if err := os.Mkdir(filepath.Join(directory, "setup"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	var statement *sp1ReleaseStatement
 	var binding [32]byte
 	if layout == sp1MillerWindowed {
-		registration := loadRetainedSP1WindowRegistration(t)
+		registration := loadRetainedSP1WindowRegistration(t, t.TempDir())
 		statement = registration.sp1
 		binding = registration.binding
 	} else {
@@ -198,6 +198,37 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		t.Fatalf("windowed ciphertext stream bytes=%d sink_bytes=%d projected_bytes=%d: %v", written, sink.written, size, err)
 	}
 	t.Logf("SP1_WINDOW_CIPHERTEXT_MEASURED bytes=%d sha256=%x elapsed_seconds=%.3f", written, sink.digest.Sum(nil), time.Since(start).Seconds())
+}
+
+func openRegisteredSP1WindowFixture(t *testing.T, directory string) {
+	t.Helper()
+	registration, err := loadPraxisRegistration(directory, os.Getenv("RELEASE_SP1_WINDOW_REGISTRATION_SHA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if registration.sp1 == nil || registration.sp1.millerLayout != sp1MillerWindowed {
+		t.Fatal("the retained registration did not select the windowed verifier")
+	}
+	pin, err := decodeDigest(os.Getenv("RELEASE_SP1_CIPHERTEXT_SHA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	proofPath := os.Getenv("RELEASE_SP1_GROTH16_PROOF")
+	proofSHA := os.Getenv("RELEASE_SP1_GROTH16_PROOF_SHA")
+	ciphertext := os.Getenv("RELEASE_SP1_CIPHERTEXT_FILE")
+	payload := []byte(sp1CiphertextFixturePayload)
+	giantSteps := int64(1 << 35)
+	if int64(int(giantSteps)) != giantSteps {
+		t.Fatal("the complete opening requires a 64-bit runner")
+	}
+	budget := praxis.SearchBudget{BabySteps: 1 << 28, GiantSteps: int(giantSteps)}
+	started := time.Now()
+	got, err := registration.openSP1Praxis(t.Context(), proofPath, proofSHA, ciphertext, pin, len(payload), budget, os.Stdout)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("the registered windowed verifier did not open the exact test payload: %v", err)
+	}
+	t.Logf("SP1_WINDOW_PRAXIS_OPENED registration_sha256=%x proof_sha256=%s ciphertext_sha256=%x elapsed_seconds=%.3f payload=public_fixture",
+		registration.binding, proofSHA, pin, time.Since(started).Seconds())
 }
 
 func TestSP1Groth16WindowedMiller(t *testing.T) {
