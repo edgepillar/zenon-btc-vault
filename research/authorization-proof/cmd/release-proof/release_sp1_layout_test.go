@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
@@ -81,6 +82,22 @@ func TestSP1Groth16Layout(t *testing.T) {
 		if domain <= 1<<28 {
 			t.Logf("SP1_GROTH16_CIPHERTEXT_PROJECTION budget=%d encoded_point_bytes=%d",
 				budget, paperBN254PointBytes(bits, rowPoints, coset, 8))
+		}
+		if budget == 2047 {
+			var miller, variableG2, other int
+			for i, privateBits := range compact.BlockWitnessBits() {
+				name := link.stages[i].name
+				switch {
+				case strings.HasPrefix(name, "groth16-miller-"):
+					miller += privateBits
+				case strings.HasPrefix(name, "variable-line-"):
+					variableG2 += privateBits
+				default:
+					other += privateBits
+				}
+			}
+			t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
+				miller, variableG2, other, bits-miller-variableG2-other)
 		}
 	}
 	const paperBits, paperCoset, paperRows = 391_693, 2048, 1694
