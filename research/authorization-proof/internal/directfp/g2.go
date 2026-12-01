@@ -122,11 +122,10 @@ func (f field) frobeniusG2() func(G2Point) G2Point {
 	twist := g2Twist()
 	xFactor.Exp(twist, new(big.Int).Quo(orderMinusOne, big.NewInt(3)))
 	yFactor.Exp(twist, new(big.Int).Quo(orderMinusOne, big.NewInt(2)))
-	psiX, psiY := ValueOfFp2(xFactor), ValueOfFp2(yFactor)
 	return func(p G2Point) G2Point {
 		return G2Point{
-			X: f.mul2(Fp2{p.X.A0, f.sub(zero, p.X.A1)}, psiX),
-			Y: f.mul2(Fp2{p.Y.A0, f.sub(zero, p.Y.A1)}, psiY),
+			X: f.frobeniusCoefficient(p.X, xFactor, true),
+			Y: f.frobeniusCoefficient(p.Y, yFactor, true),
 		}
 	}
 }

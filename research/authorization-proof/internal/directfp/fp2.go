@@ -36,6 +36,34 @@ func (f field) mul2(a, b Fp2) Fp2 {
 	}
 }
 
+// frobeniusCoefficient applies a fixed tower coefficient after the
+// optional Fp2 conjugation. Fold the sign into the same reductions.
+func (f field) frobeniusCoefficient(value Fp2, coefficient bn254.E2, conjugate bool) Fp2 {
+	if coefficient.A1.IsZero() {
+		if coefficient.A0.IsOne() {
+			if conjugate {
+				value.A1 = f.sub(zero, value.A1)
+			}
+			return value
+		}
+		real := ValueOfFixedMultiplier(coefficient.A0)
+		imaginary := real
+		if conjugate {
+			coefficient.A0.Neg(&coefficient.A0)
+			imaginary = ValueOfFixedMultiplier(coefficient.A0)
+		}
+		return Fp2{f.mulFixed(value.A0, real, false, false), f.mulFixed(value.A1, imaginary, false, false)}
+	}
+	b := ValueOfFp2(coefficient)
+	if !conjugate {
+		return f.mul2(value, b)
+	}
+	return Fp2{
+		f.productSum([]weightedProduct{{value.A0, b.A0, 1}, {value.A1, b.A1, 1}}),
+		f.productSum([]weightedProduct{{value.A0, b.A1, 1}, {value.A1, b.A0, -1}}),
+	}
+}
+
 func (f field) square2(a Fp2) Fp2 {
 	return Fp2{
 		f.productSum([]weightedProduct{{a.A0, a.A0, 1}, {a.A1, a.A1, -1}}),
