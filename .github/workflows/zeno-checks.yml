@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-bn254-sis-frontier, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -974,7 +974,8 @@ jobs:
   praxis-sis-reference:
     if: >-
       inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference' ||
-      inputs.sprint_b == 'release-praxis-bn254-sis-intermediate' || inputs.sprint_b == 'release-sp1-window-sis-reference'
+      inputs.sprint_b == 'release-praxis-bn254-sis-intermediate' || inputs.sprint_b == 'release-sp1-window-sis-reference' ||
+      inputs.sprint_b == 'release-praxis-bn254-sis-frontier'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -1001,10 +1002,17 @@ jobs:
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
                 --witness-bits "$coordinates" --bn254-search-range 4503599627370496 > "$work/params-$coordinates.json"
             done
-          elif [[ "$PRAXIS_SIS_MODE" == release-sp1-window-sis-reference ]]; then
-            for range in 4503599627370496 18446744073709551614; do
+          elif [[ "$PRAXIS_SIS_MODE" == release-sp1-window-sis-reference || "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
+            if [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
+              coordinates=494000
+              ranges=(9007199254740992 18014398509481984)
+            else
+              coordinates=616336
+              ranges=(4503599627370496 18446744073709551614)
+            fi
+            for range in "${ranges[@]}"; do
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
-                --witness-bits 616336 --bn254-search-range "$range" > "$work/params-616336-$range.json"
+                --witness-bits "$coordinates" --bn254-search-range "$range" > "$work/params-$coordinates-$range.json"
             done
           elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-reference ]]; then
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 391693 > "$work/params-391693.json"
@@ -1048,6 +1056,9 @@ jobs:
           elif mode == 'release-sp1-window-sis-reference':
               cases = [(f'616336-{search_range}', (8_192, 12_288, 16_384))
                        for search_range in (4_503_599_627_370_496, 18_446_744_073_709_551_614)]
+          elif mode == 'release-praxis-bn254-sis-frontier':
+              cases = [(f'494000-{search_range}', (12_288, 16_384))
+                       for search_range in (9_007_199_254_740_992, 18_014_398_509_481_984)]
           elif bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
                        (591_053, (12_288, 16_384, 32_768)),
