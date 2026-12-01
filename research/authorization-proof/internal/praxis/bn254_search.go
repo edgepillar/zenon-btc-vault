@@ -162,15 +162,19 @@ func scanBN254GiantSteps(ctx context.Context, table compactBabyStepTable, base, 
 		upperTrace := newBN254SearchTrace(&upper, &backward, projection)
 		lowerTrace := newBN254SearchTrace(&lower, &forward, projection)
 		recurrence := bn254SearchRecurrence(forward)
-		var offset, negative, candidate, step big.Int
-		offset.Mul(&intervals.width, workerIndex)
-		stride := workerCount.Mul(&intervals.width, workerCount)
+		var index, anchor, candidate, step big.Int
 
-		find := func(trace *bn254SearchTrace, anchor *big.Int) bool {
+		find := func(trace *bn254SearchTrace, round uint64, negative bool) bool {
 			matched := false
 			table.match(trace.fingerprint(), func(baby int) bool {
+				// The recurrence and table use the round index. Compute the
+				// full signed exponent only for a possible table match.
+				anchor.Mul(&intervals.width, index.SetUint64(round))
+				if negative {
+					anchor.Neg(&anchor)
+				}
 				for _, signed := range [2]int{baby, -baby} {
-					candidate.Add(anchor, step.SetInt64(int64(signed)))
+					candidate.Add(&anchor, step.SetInt64(int64(signed)))
 					if candidate.Cmp(&intervals.lower) >= 0 && candidate.Cmp(&intervals.upper) <= 0 {
 						var actual bn254.GT
 						if actual.Exp(base, &candidate).Equal(&target) {
@@ -183,16 +187,15 @@ func scanBN254GiantSteps(ctx context.Context, table compactBabyStepTable, base, 
 			})
 			return matched
 		}
-		for round := uint64(start); round < uint64(intervals.rounds); round += uint64(workers) {
-			if ctx.Err() != nil {
+		for round, scanned := uint64(start), 0; round < uint64(intervals.rounds); round, scanned = round+uint64(workers), scanned+1 {
+			if scanned%256 == 0 && ctx.Err() != nil {
 				return nil
 			}
-			if find(&upperTrace, &offset) || (round != 0 && find(&lowerTrace, negative.Neg(&offset))) {
+			if find(&upperTrace, round, false) || (round != 0 && find(&lowerTrace, round, true)) {
 				return &candidate
 			}
 			upperTrace.advance(&recurrence)
 			lowerTrace.advance(&recurrence)
-			offset.Add(&offset, stride)
 		}
 		return nil
 	})

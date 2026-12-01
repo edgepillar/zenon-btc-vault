@@ -988,7 +988,8 @@ jobs:
           export GOMAXPROCS=4 GOMEMLIMIT=10GiB PRAXIS_MEASURE_BN254_FRONTIER_SEARCH=true
           format='SP1_FRONTIER_SEARCH_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 115m /usr/bin/time -f "$format" \
-            go test -mod=readonly -count=1 -timeout 113m -v -run '^TestBN254FrontierSearch$' ./internal/praxis |
+            go test -mod=readonly -count=1 -timeout 113m -v \
+            -run '^TestBN254(CiphertextStream|SignedSearch|FrontierSearch)$' ./internal/praxis |
             tee -a "$GITHUB_STEP_SUMMARY"
 
   praxis-sis-reference:
