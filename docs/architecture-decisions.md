@@ -3087,6 +3087,21 @@ before sealing. Sealing, header verification, opening and retained
 release replay use that registration digest. A schema 6 registration
 without a layout field selects the original verifier.
 
+Run `46724773161`, attempt 1, at
+`f6593e974006dd6943c6a06f7b01977bf95ff954` loaded a schema 6 windowed
+fixture derived from the pinned native registration and verifying key.
+Its registration digest was
+`1df07a77e74aeb99716177cb0689a2dead4f95e9adceefe82a8a533b6194dc3e`.
+The public and assigned relations matched at statement digest
+`0e2292bbe9c722d7a356a77b431899cc7824300241be655ea2370f9987490fad`.
+The same 356-byte SP1 proof satisfied its 5,179 rows, and the
+three changed table coordinates were rejected. The fixture streamed
+4,500,065,099 bytes in 386.230 seconds with SHA-256
+`417a6d4b84b6a151f9a65e1d15719959ece0741436570ba5a58b81ffe8ae86d9`.
+The job uploaded zero artifacts. This measurement uses the public
+payload fixture and the archived Proof B instance.
+[Windowed registration and complete stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46724773161/job/142919599613)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit
