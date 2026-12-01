@@ -16,13 +16,24 @@ import (
 
 func bn254Fixture(t *testing.T) (*bqs.LinkedQuadraticSystem, BN254Parameters) {
 	t.Helper()
+	return bn254RepeatedFixture(t, 1), BN254Parameters{RingDegree: 2, MatrixRows: 1, LeftLegs: 1, RightLegs: 2,
+		QuotientChunks: 2, RemainderChunks: 1, ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16}
+}
+
+func bn254RepeatedFixture(t *testing.T, repetitions int) *bqs.LinkedQuadraticSystem {
+	t.Helper()
 	source, err := frontend.Compile(fr.Modulus(), r1cs.NewBuilder, &ciphertextFixture{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	linked, err := bqs.NewLinkedSystem(1, []bqs.LinkedBlock{{Source: source.(*bn254cs.R1CS),
+	block := bqs.LinkedBlock{Source: source.(*bn254cs.R1CS),
 		Inputs: []bqs.LinkedInput{{Shared: 0}, {Shared: -1, Fixed: fr.One()}},
-	}})
+	}
+	blocks := make([]bqs.LinkedBlock, repetitions)
+	for i := range blocks {
+		blocks[i] = block
+	}
+	linked, err := bqs.NewLinkedSystem(1, blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,8 +41,7 @@ func bn254Fixture(t *testing.T) (*bqs.LinkedQuadraticSystem, BN254Parameters) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return statement, BN254Parameters{RingDegree: 2, MatrixRows: 1, LeftLegs: 1, RightLegs: 2,
-		QuotientChunks: 2, RemainderChunks: 1, ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16}
+	return statement
 }
 
 func TestBN254AuxiliaryBases(t *testing.T) {

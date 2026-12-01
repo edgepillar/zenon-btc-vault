@@ -13,10 +13,24 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
 func TestBN254CiphertextStream(t *testing.T) {
-	statement, p := bn254Fixture(t)
+	t.Run("Default", func(t *testing.T) {
+		statement, p := bn254Fixture(t)
+		checkBN254CiphertextStream(t, statement, p)
+	})
+	t.Run("AlternateChunks", func(t *testing.T) {
+		statement := bn254RepeatedFixture(t, 16)
+		p := BN254Parameters{RingDegree: 2, MatrixRows: 15, LeftLegs: 4, RightLegs: 4,
+			QuotientChunks: 22, RemainderChunks: 16, ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16}
+		checkBN254CiphertextStream(t, statement, p)
+	})
+}
+
+func checkBN254CiphertextStream(t *testing.T, statement *bqs.LinkedQuadraticSystem, p BN254Parameters) {
+	t.Helper()
 	binding := sha256.Sum256([]byte("bound BN254 fixture"))
 	payload := []byte("BN254 fixture payload")
 	size, err := BN254CiphertextSize(p, statement, len(payload))
@@ -42,6 +56,16 @@ func TestBN254CiphertextStream(t *testing.T) {
 	if err := CheckBN254CiphertextHeader(alteredLayout, statement, binding, len(payload),
 		bytes.NewReader(ciphertext[:prefixBytes]), size); err == nil {
 		t.Fatal("the public header accepted a different search range")
+	}
+	alteredLayout = p
+	alteredLayout.QuotientChunks = 1
+	alteredSize, err := BN254CiphertextSize(alteredLayout, statement, len(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckBN254CiphertextHeader(alteredLayout, statement, binding, len(payload),
+		bytes.NewReader(ciphertext[:prefixBytes]), alteredSize); err == nil {
+		t.Fatal("the public header accepted a different quotient split")
 	}
 	if err := CheckBN254CiphertextHeader(p, statement, binding, len(payload),
 		bytes.NewReader(ciphertext[:prefixBytes-1]), size); err == nil {
@@ -136,7 +160,8 @@ func TestBN254CiphertextStream(t *testing.T) {
 		t.Fatal("unexpected bytes after the full BN254 ciphertext")
 	}
 	checkBN254FormColumns(t, [32]byte(header[magicBytes+2*sha256.Size:magicBytes+3*sha256.Size]), layout)
-	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d opened=true tamper_rejected=true", size, statement.WitnessBits())
+	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d opened=true tamper_rejected=true quotient_chunks=%d remainder_chunks=%d",
+		size, statement.WitnessBits(), p.QuotientChunks, p.RemainderChunks)
 }
 
 func checkBN254FormColumns(t *testing.T, seed [32]byte, layout streamLayout[fr.Element]) {

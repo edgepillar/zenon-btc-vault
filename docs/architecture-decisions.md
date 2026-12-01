@@ -3246,7 +3246,7 @@ and 3,328. At 611,194 coordinates, a grid with at least 3,328 forms
 would already need at least 11,074,242,205 bytes for the coordinate
 records alone. This lower bound follows from `K1 * K2 = n / 2` and
 the per-coordinate cost `32 + 64*K1 + 768*K2`. These are size
-calculations. The hosted stream tests retain the 11/8 split.
+calculations. The 47-row stream test uses the 11/8 split.
 [Configurable BN254 envelope](../research/authorization-proof/praxis_parameter_check.py)
 
 Run `46740949791`, attempt 1, at
