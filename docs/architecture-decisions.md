@@ -3071,6 +3071,16 @@ both signs at the maximum representative. At the current search range
 the layout still exceeds the 470,755-coordinate design point.
 [Compiled eight-bit layout and witness-packing refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708844962/job/142862429063)
 
+Run `46709843807`, attempt 1, at
+`0cfdbbb8d59733363042e16d43c78106eaa4d8b5` verified the same retained
+356-byte SP1 proof against the windowed rows. It packed a 77,042-byte
+witness and rejected changes to the reused doubling point and two
+table outputs. The ciphertext for the 35-byte public fixture streamed
+4,500,065,099 bytes in 577.996 seconds, with SHA-256
+`d81ac613ddc84cc02255f9a8370172ce303ab3c327d6c6fa5ad0457051ab92ad`.
+The job used a counter and digest sink and uploaded zero artifacts.
+[Windowed proof and complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46709843807/job/142866015904)
+
 The regular release path at the linked-window integration revision
 `90bce04211b1aaf92c52174634be2fe716fe389c` reproduced the established
 statement digest `d77d030add2fe23bf90b3df1027f82fcacb0aa45762280aa9e14371ab08bf76b`
