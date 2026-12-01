@@ -53,45 +53,6 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue, c.LinkedInputs)
 }
 
-type directMillerClassStep struct {
-	Before, After directfp.MillerClass
-	Square        bool                  `gnark:"-"`
-	LinkedInputs  bool                  `gnark:"-"`
-	Lines         []directfp.MillerLine `gnark:",public"`
-	Scales        []directfp.MillerScale
-	ResidueFactor []directfp.MillerClass
-}
-
-func (c *directMillerClassStep) Define(api frontend.API) error {
-	var residue *directfp.MillerClass
-	if len(c.ResidueFactor) > 0 {
-		residue = &c.ResidueFactor[0]
-	}
-	return directfp.AssertMillerClassStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue, c.LinkedInputs)
-}
-
-type directMillerClassOf struct {
-	Value directfp.Fp12
-	Class directfp.MillerClass
-}
-
-func (c *directMillerClassOf) Define(api frontend.API) error {
-	return directfp.AssertMillerClassOf(api, c.Value, c.Class)
-}
-
-func bindMillerClass(link *linkedRelease, name string, value bn254.E12, valueWire, classWire string) error {
-	source, err := link.compileStage(name, &directMillerClassOf{})
-	if err != nil {
-		return err
-	}
-	class, err := directfp.ValueOfMillerClass(value)
-	if err != nil {
-		return err
-	}
-	return link.addStage(name, source, &directMillerClassOf{Value: directfp.ValueOfFp12(value), Class: class},
-		sharedReleasePort("Value", valueWire), sharedReleasePort("Class", classWire))
-}
-
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
 
 func bindDirectPedersen(cert *releaseCertificate, link *linkedRelease) error {
@@ -128,7 +89,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		return errors.New("missing Miller normalization point bindings")
 	}
 	publicOnly := link != nil && link.publicOnly
-	useClass := link != nil && link.millerClass
 	// The native fixed-Q implementation modifies the line tables in place.
 	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
 	if err != nil {
@@ -164,14 +124,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		Left: directfp.ValueOfFp12(residue.inverse), Right: directfp.ValueOfFp12(residue.root), Product: directfp.ValueOfFp12(unit),
 	}, sharedReleasePort("Left", inverseWire), sharedReleasePort("Right", rootWire), fixedReleasePort("Product")); err != nil {
 		return err
-	}
-	if useClass {
-		if err := bindMillerClass(link, kind+"-inverse-class", residue.inverse, inverseWire, inverseWire+".class"); err != nil {
-			return err
-		}
-		if err := bindMillerClass(link, kind+"-root-class", residue.root, rootWire, rootWire+".class"); err != nil {
-			return err
-		}
 	}
 	scales := make([]struct{ negXOverY, yInverse fp.Element }, len(points))
 	normalization := directMillerNormalization{
@@ -217,12 +169,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	// and residue factors, previous canonical outputs for later rounds,
 	// checked G1 scales and G2 line outputs, or fixed key line constants.
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
-		if useClass {
-			return link.compileStage("release-"+kind+"-miller-"+name, &directMillerClassStep{
-				Square: square, LinkedInputs: true, ResidueFactor: make([]directfp.MillerClass, residueFactors),
-				Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
-			})
-		}
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
@@ -240,7 +186,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	if err != nil {
 		return err
 	}
-	solveStep := func(cs constraint.ConstraintSystem, step frontend.Circuit) (witness.Witness, any, error) {
+	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
 		w, err := frontend.NewWitness(step, ecc.BN254.ScalarField())
 		if err != nil {
 			return nil, nil, err
@@ -254,11 +200,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		return errors.New("the Miller loop must start with one inverse-root factor")
 	}
 	accumulator := residue.inverse
-	var finalStep frontend.Circuit
+	var finalStep directMillerStep
 	beforePort := sharedReleasePort("Before", inverseWire)
-	if useClass {
-		beforePort = sharedReleasePort("Before", inverseWire+".class")
-	}
 	for round := last - 1; round >= -1; round-- {
 		cs, lineCount := doubleAdd, 2
 		var digit int8
@@ -270,9 +213,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				cs, lineCount = double, 1
 			}
 		}
-		before := accumulator
 		step := directMillerStep{
-			Before: directfp.ValueOfFp12(before),
+			Before: directfp.ValueOfFp12(accumulator),
 			Lines:  make([]directfp.MillerLine, len(points)*lineCount), Scales: normalization.Scales,
 		}
 		if round >= 0 {
@@ -282,21 +224,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		if round == -1 {
 			resultWire = kind + ".miller.result"
 		}
-		if useClass {
-			resultWire += ".class"
-		}
 		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire)}
-		var factor bn254.E12
 		if digit != 0 {
-			var factorWire string
-			factor, factorWire = residue.inverse, inverseWire
+			factor, factorWire := residue.inverse, inverseWire
 			if digit == -1 {
 				factor, factorWire = residue.root, rootWire
 			}
 			step.ResidueFactor = []directfp.Fp12{directfp.ValueOfFp12(factor)}
-			if useClass {
-				factorWire += ".class"
-			}
 			ports = append(ports, sharedReleasePort("ResidueFactor_0", factorWire))
 			accumulator.Mul(&accumulator, &factor)
 		}
@@ -323,33 +257,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
-		var assignment frontend.Circuit = &step
-		if useClass {
-			classBefore, err := directfp.ValueOfMillerClass(before)
-			if err != nil {
-				return err
-			}
-			classAfter, err := directfp.ValueOfMillerClass(accumulator)
-			if err != nil {
-				return err
-			}
-			classStep := &directMillerClassStep{Before: classBefore, After: classAfter, Lines: step.Lines, Scales: step.Scales}
-			if digit != 0 {
-				classFactor, err := directfp.ValueOfMillerClass(factor)
-				if err != nil {
-					return err
-				}
-				classStep.ResidueFactor = []directfp.MillerClass{classFactor}
-			}
-			assignment = classStep
-		}
 		if link != nil {
-			if err := link.addStage(fmt.Sprintf("%s-miller-%d", kind, round), cs, assignment, ports...); err != nil {
+			if err := link.addStage(fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...); err != nil {
 				return err
 			}
 		}
 		if !publicOnly && (link == nil || round == -1) {
-			w, solved, err := solveStep(cs, assignment)
+			w, solved, err := solveStep(cs, &step)
 			if err != nil {
 				return fmt.Errorf("retained Miller accumulator transition %d: %v", round, err)
 			}
@@ -357,7 +271,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				if err := checkFinalMillerRows(cs.(*bn254cs.R1CS), w, solved.(*bn254cs.R1CSSolution).W); err != nil {
 					return err
 				}
-				finalStep = assignment
+				finalStep = step
 			}
 		}
 		beforePort = sharedReleasePort("Before", resultWire)
@@ -370,11 +284,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}
 	product := accumulator
 	millerWire := kind + ".miller.result"
-	if useClass {
-		if err := bindMillerClass(link, kind+"-accumulator-class", accumulator, millerWire, millerWire+".class"); err != nil {
-			return err
-		}
-	}
 	if fixed != nil {
 		product.Mul(&product, fixed)
 		combinedWire := kind + ".miller.combined"
@@ -397,18 +306,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}
 	var one fp.Element
 	one.SetOne()
-	switch step := finalStep.(type) {
-	case *directMillerClassStep:
-		if step.After.Infinity == 0 {
-			step.After.Infinity = 1
-		} else {
-			step.After.Infinity = 0
-		}
-	case *directMillerStep:
-		accumulator.C1.B2.A1.Add(&accumulator.C1.B2.A1, &one)
-		step.After = directfp.ValueOfFp12(accumulator)
-	}
-	_, _, err = solveStep(tail, finalStep)
+	accumulator.C1.B2.A1.Add(&accumulator.C1.B2.A1, &one)
+	finalStep.After = directfp.ValueOfFp12(accumulator)
+	_, _, err = solveStep(tail, &finalStep)
 	var rejected *bn254cs.UnsatisfiedConstraintError
 	if !errors.As(err, &rejected) {
 		return fmt.Errorf("final accumulator constraints must refuse the changed value: %v", err)

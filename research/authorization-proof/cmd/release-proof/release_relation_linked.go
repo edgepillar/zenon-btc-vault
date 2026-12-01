@@ -46,7 +46,6 @@ type linkedRelease struct {
 	private     int
 	shapes      map[*bn254cs.R1CS]frontend.Circuit
 	publicOnly  bool
-	millerClass bool
 }
 
 func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1CS, error) {

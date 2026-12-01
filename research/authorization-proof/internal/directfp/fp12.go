@@ -79,10 +79,12 @@ type towerTerm struct {
 	value Fp2
 }
 
-type towerCoefficient struct{ real, imaginary []weightedProduct }
-
-func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient {
-	coefficients := make([]towerCoefficient, degree)
+// convolveTower reduces the polynomial product modulo X^degree-(9+u).
+// Each base-field coefficient has one quotient and one set of carries.
+// When a target is supplied, the reductions bind directly to its coefficients.
+func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm) []Fp2 {
+	type terms struct{ real, imaginary []weightedProduct }
+	coefficients := make([]terms, degree)
 	for i, left := range a {
 		for j, right := range b {
 			if square && j < i {
@@ -107,14 +109,6 @@ func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient
 			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})
 		}
 	}
-	return coefficients
-}
-
-// convolveTower reduces the polynomial product modulo X^degree-(9+u).
-// Each base-field coefficient has one quotient and one set of carries.
-// When a target is supplied, the reductions bind directly to its coefficients.
-func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm) []Fp2 {
-	coefficients := towerProducts(a, b, degree, square)
 	if target != nil {
 		for _, term := range target {
 			coefficient := coefficients[term.power]
