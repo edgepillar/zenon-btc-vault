@@ -78,7 +78,7 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
-	residue *Fp12, middle []Fp12, linkedInputs, foldFixed bool) error {
+	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -92,6 +92,11 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	if len(fixedPairs) > 0 && len(fixedLines) > 0 {
 		return errors.New("Miller transition requires a single fixed line shape")
 	}
+	if len(lead) > 1 || (len(lead) != 0 && (!foldFixed || !square)) ||
+		(len(axisScales) != 0 && (len(lead) == 0 || len(fixedLines) != 1 || len(axisScales) != 2)) ||
+		(len(lead) != 0 && len(fixedLines) != 0 && len(axisScales) != 2) {
+		return errors.New("unsupported rescaled Miller transition")
+	}
 	if foldFixed {
 		doubling := square && residue == nil && len(lines) == 1 && len(fixedLines) == 1
 		paired := len(lines) == 2 && len(fixedPairs) == 1 && (residue != nil || !square)
@@ -100,6 +105,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 	}
 	f := field{api}
+	for _, coefficient := range lead {
+		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
+	}
 	checkAccumulator := func(value Fp12) {
 		for _, coefficient := range value.components() {
 			f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
@@ -132,9 +140,21 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			f.foldedMillerTerm(1, scale.NegXOverY, line.R0),
 			f.foldedMillerTerm(3, scale.YInverse, line.R1),
 		}
-		coefficients := towerProducts(lines[0].powers(), fixed, 6, false, false)
-		factors := append(f.reducePairedLineProducts(coefficients, false), lines[0].powers()[1:]...)
-		factors = append(factors, fixed[1:]...)
+		variable := lines[0].powers()
+		if len(lead) != 0 {
+			variable[0].value = lead[0]
+		}
+		coefficients := towerProducts(variable, fixed, 6, false, false)
+		factors := append(f.reducePairedLineProducts(coefficients, false), variable[1:]...)
+		if len(lead) == 0 {
+			factors = append(factors, fixed[1:]...)
+		} else {
+			for i, component := range [2][2]MillerCoefficient{line.R0, line.R1} {
+				weight := axisScales[i]
+				f.checkMillerInputs(true, weight.A0, weight.A1)
+				factors = append(factors, f.foldedMillerAxisTerms(2*i+1, weight, component)...)
+			}
+		}
 		f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), factors, true, true, false)
 		return nil
 	}
@@ -175,7 +195,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
 	for i := 0; i < len(evaluated); i += 2 {
-		if i+1 < len(evaluated) {
+		if len(lead) != 0 {
+			factors = append(factors, f.rescaledMillerPair(lead[0], evaluated[i], evaluated[i+1]))
+		} else if i+1 < len(evaluated) {
 			bounded, last := f.pairLinePowers(evaluated[i], evaluated[i+1], false)
 			factors = append(factors, append(bounded, last...))
 		} else {

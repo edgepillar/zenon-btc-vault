@@ -297,13 +297,29 @@ func TestSP1Groth16CompactMiller(t *testing.T) {
 	doubledG1.Add(&g1, &g1)
 	negatedG1.Neg(&g1)
 	doubledG2.Add(&g2, &g2)
+	for _, fixture := range []struct {
+		name string
+		ar   bn254.G1Affine
+		q    bn254.G2Affine
+	}{
+		{"real-axis", doubledG1, doubledG2},
+		{"imaginary-axis", g1, g2},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			checkSP1CompactMiller(t, g1, negatedG1, g2, fixture.ar, fixture.q, fixture.name == "imaginary-axis")
+		})
+	}
+}
+
+func checkSP1CompactMiller(t *testing.T, g1, negatedG1 bn254.G1Affine, g2 bn254.G2Affine, ar bn254.G1Affine, fixed bn254.G2Affine, imaginary bool) {
+	t.Helper()
 	// The fixed and variable pairing pairs each cancel by bilinearity.
 	statement := sp1ReleaseStatement{publicKSum: negatedG1}
 	statement.key.G1.Alpha = g1
 	statement.key.G2.Beta = g2
 	statement.key.G2.Gamma = g2
-	statement.key.G2.Delta.Neg(&doubledG2)
-	proof := groth254.Proof{Ar: doubledG1, Bs: g2, Krs: negatedG1}
+	statement.key.G2.Delta.Neg(&fixed)
+	proof := groth254.Proof{Ar: ar, Bs: g2, Krs: negatedG1}
 	public, err := statement.publicStatement()
 	if err != nil {
 		t.Fatal(err)
@@ -315,6 +331,9 @@ func TestSP1Groth16CompactMiller(t *testing.T) {
 	system, link, shared, err := statement.relation(&proof)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if link.variableAxis.A0.IsZero() != imaginary {
+		t.Fatal("the fixture selected an unexpected square-root axis")
 	}
 	compact, err := system.SubstituteProducts(sp1PraxisProductBudget)
 	if err != nil {

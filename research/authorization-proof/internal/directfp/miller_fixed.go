@@ -66,6 +66,13 @@ func (f field) foldedMillerTerm(power int, scale Limbs, coefficients [2]MillerCo
 	return term
 }
 
+func (f field) foldedMillerAxisTerms(power int, scale Fp2, coefficients [2]MillerCoefficient) []towerTerm {
+	real := f.foldedMillerTerm(power, scale.A0, coefficients)
+	imaginary := f.foldedMillerTerm(power, scale.A1, coefficients)
+	imaginary.multipliers[0], imaginary.multipliers[1] = new(big.Int).Neg(imaginary.multipliers[1]), imaginary.multipliers[0]
+	return []towerTerm{real, imaginary}
+}
+
 func ValueOfMillerCoefficient(value fp.Element) MillerCoefficient {
 	return millerWords(value.BigInt(new(big.Int)))
 }

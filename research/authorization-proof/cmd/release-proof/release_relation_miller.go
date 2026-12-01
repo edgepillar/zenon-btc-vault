@@ -24,6 +24,8 @@ type directMillerNormalization struct {
 	Scales      []directfp.MillerScale
 	FixedPowers []directfp.MillerScalePowers
 	Shifted     [][5]directfp.MillerShiftedScale
+	AxisLead    []directfp.Fp2
+	AxisWeights []directfp.Fp2
 }
 
 func (c *directMillerNormalization) Define(api frontend.API) error {
@@ -46,6 +48,9 @@ func (c *directMillerNormalization) Define(api frontend.API) error {
 			}
 		}
 	}
+	if len(c.AxisLead) != 0 {
+		return directfp.AssertMillerAxisScales(api, c.AxisLead[0], c.Scales[len(c.Scales)-1], [2]directfp.Fp2(c.AxisWeights))
+	}
 	return nil
 }
 
@@ -61,6 +66,8 @@ type directMillerStep struct {
 	Shifted       [][]directfp.MillerShiftedScale
 	ResidueFactor []directfp.Fp12
 	Middle        []directfp.Fp12
+	AxisLead      []directfp.Fp2
+	AxisWeights   []directfp.Fp2
 }
 
 func (c *directMillerStep) Define(api frontend.API) error {
@@ -68,7 +75,8 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, c.Shifted, residue, c.Middle, c.LinkedInputs, c.FoldFixed)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, c.Shifted,
+		residue, c.Middle, c.AxisLead, c.AxisWeights, c.LinkedInputs, c.FoldFixed)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -234,10 +242,21 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 		}
 	}
+	if foldFixed {
+		if len(scales) != 2 || link.variableAxis.IsZero() {
+			return errors.New("compact Miller axis requires the bound variable and fixed pairings")
+		}
+		var scaledX, scaledY bn254.E2
+		scaledX.MulByElement(&link.variableAxis, &scales[1].negXOverY)
+		scaledY.MulByElement(&link.variableAxis, &scales[1].yInverse)
+		normalization.AxisLead = []directfp.Fp2{directfp.ValueOfFp2(link.variableAxis)}
+		normalization.AxisWeights = []directfp.Fp2{directfp.ValueOfFp2(scaledX), directfp.ValueOfFp2(scaledY)}
+	}
 	normalize, err := link.compileStage("release-"+kind+"-line-normalization", &directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		FixedPowers: make([]directfp.MillerScalePowers, len(normalization.FixedPowers)),
 		Shifted: make([][5]directfp.MillerShiftedScale, len(normalization.Shifted)),
+		AxisLead: make([]directfp.Fp2, len(normalization.AxisLead)), AxisWeights: make([]directfp.Fp2, len(normalization.AxisWeights)),
 	})
 	if err != nil {
 		return err
@@ -257,6 +276,10 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			normalizationPorts = append(normalizationPorts,
 				sharedReleasePort(fmt.Sprintf("Shifted_%d", i), fmt.Sprintf("%s.fixed-shifts.%d", kind, i)))
 		}
+	}
+	if foldFixed {
+		normalizationPorts = append(normalizationPorts, sharedReleasePort("AxisLead_0", "g2.miller-axis"),
+			sharedReleasePort("AxisWeights", "g2.miller-axis-weights"))
 	}
 	if err := link.bindStage(kind+"-normalization", normalize, &normalization, normalizationPorts...); err != nil {
 		return err
@@ -313,6 +336,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			FixedLines:    assignment.FixedLines,
 			FixedPairs:    fixedPairs,
 			Middle:        make([]directfp.Fp12, len(assignment.Middle)),
+			AxisLead:      make([]directfp.Fp2, len(assignment.AxisLead)),
+			AxisWeights:   make([]directfp.Fp2, len(assignment.AxisWeights)),
 		})
 	}
 	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
@@ -349,6 +374,15 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			resultWire = kind + ".miller.result"
 		}
 		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire)}
+		rescaled := foldFixed && round >= 0
+		if rescaled {
+			step.AxisLead = normalization.AxisLead
+			ports = append(ports, sharedReleasePort("AxisLead_0", "g2.miller-axis"))
+			if digit == 0 {
+				step.AxisWeights = normalization.AxisWeights
+				ports = append(ports, sharedReleasePort("AxisWeights", "g2.miller-axis-weights"))
+			}
+		}
 		var residueFactor *bn254.E12
 		if digit != 0 {
 			factor, factorWire := residue.inverse, inverseWire
@@ -388,7 +422,12 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				if pair < fixedStart {
 					field := fmt.Sprintf("Lines_%d", len(step.Lines))
 					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
-					step.Lines = append(step.Lines, directMillerLine(c3, c4))
+					if rescaled {
+						var x, y bn254.E2
+						step.Lines = append(step.Lines, directMillerLine(*x.Mul(&c3, &link.variableAxis), *y.Mul(&c4, &link.variableAxis)))
+					} else {
+						step.Lines = append(step.Lines, directMillerLine(c3, c4))
+					}
 				} else if !useFixedPair {
 					step.FixedLines = append(step.FixedLines, directfp.FixedMillerLine{R0: fixedFp2(line.R0), R1: fixedFp2(line.R1)})
 				}
@@ -407,6 +446,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					Powers:       normalization.FixedPowers[i],
 				})
 			}
+		}
+		if rescaled {
+			// In both round shapes the compact pair equals the native
+			// pair times e. The residue check already keeps its Fp6 class.
+			var lead bn254.E12
+			lead.C0.B0 = link.variableAxis
+			factors[0].Mul(&factors[0], &lead)
 		}
 		accumulator, step.Middle = fusedMillerTransition(accumulator, factors, residueFactor, round >= 0)
 		if len(step.Middle) != 0 {
