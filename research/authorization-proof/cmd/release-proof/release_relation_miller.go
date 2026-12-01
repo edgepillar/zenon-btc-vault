@@ -328,6 +328,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}
 	accumulator := residue.inverse
 	var finalStep directMillerStep
+	var finalSource constraint.ConstraintSystem
 	beforePort := sharedReleasePort("Before", inverseWire)
 	for round := last - 1; round >= -1; round-- {
 		lineCount := 2
@@ -431,6 +432,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					return err
 				}
 				finalStep = step
+				finalSource = cs
 			}
 		}
 		beforePort = sharedReleasePort("Before", resultWire)
@@ -472,7 +474,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	one.SetOne()
 	accumulator.C1.B2.A1.Add(&accumulator.C1.B2.A1, &one)
 	finalStep.After = directfp.ValueOfFp12(accumulator)
-	_, _, err = solveStep(tail, &finalStep)
+	_, _, err = solveStep(finalSource, &finalStep)
 	var rejected *bn254cs.UnsatisfiedConstraintError
 	if !errors.As(err, &rejected) {
 		return fmt.Errorf("final accumulator constraints must refuse the changed value: %v", err)
