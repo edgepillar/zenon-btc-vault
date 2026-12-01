@@ -58,7 +58,8 @@ func DecryptBN254Pinned(ctx context.Context, p BN254Parameters, statement *bqs.L
 	extension := layout.ExtensionConstant.Bytes()
 	digest := layout.layoutDigest(statementID, "zenon-btc-vault/praxis/bn254/layout/v1", extension[:])
 	hasher := sha256.New()
-	reader := bufio.NewReaderSize(io.TeeReader(src, hasher), 128<<10)
+	// Read at most the complete stream and one byte to detect trailing data.
+	reader := bufio.NewReaderSize(io.TeeReader(io.LimitReader(src, size+1), hasher), 128<<10)
 	var header [bn254HeaderBytes]byte
 	if _, err := io.ReadFull(reader, header[:]); err != nil {
 		return nil, err

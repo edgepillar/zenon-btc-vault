@@ -54,8 +54,11 @@ func TestBN254CiphertextStream(t *testing.T) {
 	if _, err := open(ciphertext[:len(ciphertext)-1], packed, pin); err == nil {
 		t.Fatal("a truncated BN254 ciphertext opened")
 	}
-	if _, err := open(append(bytes.Clone(ciphertext), 0), packed, pin); err == nil {
-		t.Fatal("a BN254 ciphertext with trailing bytes opened")
+	const trailingBytes = 4096
+	trailing := bytes.NewReader(append(bytes.Clone(ciphertext), make([]byte, trailingBytes)...))
+	if _, err := DecryptBN254Pinned(t.Context(), p, statement, binding, packed, len(payload), trailing, size, search, pin); err == nil ||
+		trailing.Len() != trailingBytes-1 {
+		t.Fatalf("expected trailing-data refusal after one extra byte, got %d bytes left: %v", trailing.Len(), err)
 	}
 	header := encoded.Next(bn254HeaderBytes)
 	const magicBytes = len(bn254StreamMagic)

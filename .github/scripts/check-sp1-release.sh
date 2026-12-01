@@ -233,6 +233,8 @@ format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 duration=70m
 if [[ "$mode" == execute ]]; then
   duration=5m
+elif [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+  duration=165m
 fi
 run_bounded_sp1 "$mode" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
   "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \

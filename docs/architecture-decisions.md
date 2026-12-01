@@ -2197,6 +2197,14 @@ memory and swap separately.
 [Memory breakdown and failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46609276255/job/142510026099) ·
 [Bounded-swap compression attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612853818)
 
+The bounded-swap service completed 38 logged normalizations before the
+70-minute deadline and exited with status 124. Peak cgroup memory was
+12,106,211,328 bytes and the final sample showed 3,729,195,008 bytes of
+swap. The run ended during normalization without a compressed proof.
+The next run allows 165 minutes for compression with the same bounded
+swap profile and verification controls.
+[Compression deadline and telemetry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612853818/job/142522243564)
+
 #### Fused fixed-line product equality
 
 When a Miller transition compares two products, the last fixed line pair
@@ -2384,3 +2392,11 @@ coordinate and auxiliary point. The BW6-761 encryption and opening fixture
 also passed. Full-size BN254 output and opening with the registered Proof B
 remain pending.
 [BN254 encoder and BW6-761 regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46623999671/job/142560817509)
+
+The BN254 reader opened the 12,637-byte fixture with its valid witness
+and exact SHA-256. It rejected an invalid witness, a changed payload,
+truncation and trailing bytes. The signed search recovered positive and
+negative exponents across multiple intervals and refused an exponent
+outside its supplied budget. The BW6-761 round trip passed on the same
+revision.
+[BN254 opening and BW6-761 regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46625938896/job/142567564178)

@@ -237,7 +237,9 @@ jobs:
       ${{ (inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search') && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' &&
       'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ inputs.sprint_b == 'release-praxis-native-search' && 335 || (inputs.sprint_b == 'release-registered' && 220 || 145) }}
+    timeout-minutes: >-
+      ${{ inputs.sprint_b == 'release-praxis-native-search' && 335 ||
+      ((inputs.sprint_b == 'release-registered' || (inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap)) && 220 || 145) }}
     permissions:
       actions: read
       checks: read
@@ -410,7 +412,7 @@ jobs:
       - name: Run the SP1 wrapper on the registered Proof B
         if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
         shell: bash
-        timeout-minutes: 137
+        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap && 210 || 137 }}
         env:
           SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-wrap' && 'wrap' || inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
           SP1_PROVING_SWAP: ${{ inputs.sp1_proving_swap }}
