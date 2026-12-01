@@ -207,6 +207,24 @@ and Core proof.
 [Fresh capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142838275321) ·
 [Verified Core proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142838275356)
 
+The compression job in the same attempt completed in 4,210.33
+seconds at 13,193,120 KiB peak RSS. It verified the compressed proof
+and reported raw SHA-256
+`e15e666538a9f751214d1df13de055dbbb2eb4c7e74f6f181946a95105855ce3`.
+Artifact `15531828978` retains it in a 290,730-byte archive for
+30 days. The next job uses that archived proof for the BN254 wrap.
+[Compression and verification job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142897570868)
+
+The hosted schema 6 release caps the ciphertext at 10 GiB. The
+release job also checks for 24 GiB of free workspace above the
+configured cap before restoring the cold devnet. The ciphertext
+and restored workspaces live on the per-job hosted virtual machine.
+The upload steps retain the seal metadata, proof and verifier, and
+the release receipt under their individual retention settings. The
+ciphertext file is excluded from those uploads.
+[Hosted release workflow](../../.github/workflows/zeno-release-e2e.yml) ·
+[GitHub-hosted runner lifecycle](https://docs.github.com/en/actions/how-tos/manage-runners/github-hosted-runners/use-github-hosted-runners)
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact
