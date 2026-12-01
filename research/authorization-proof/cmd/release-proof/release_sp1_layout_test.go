@@ -119,8 +119,8 @@ func TestSP1Groth16Layout(t *testing.T) {
 			t.Fatal(err)
 		}
 		if plan := os.Getenv("RELEASE_SP1_PLAN"); plan != "" {
-			expected := fmt.Sprintf(" statement_sha256=%x witness_bits=%d payload_bytes=35 projected_ciphertext_bytes=%d within_10_gib=%t within_necessary_100_bit_bound=%t",
-				statementDigest, selected.WitnessBits(), projectedBytes, projectedBytes <= 10<<30,
+			expected := fmt.Sprintf(" statement_sha256=%x witness_bits=%d payload_bytes=35 projected_ciphertext_bytes=%d within_10_gib=%t necessary_witness_limit=%d within_necessary_100_bit_bound=%t",
+				statementDigest, selected.WitnessBits(), projectedBytes, projectedBytes <= 10<<30, sp1PraxisWitnessLimit,
 				selected.WitnessBits() <= sp1PraxisWitnessLimit)
 			if !strings.HasSuffix(strings.TrimSpace(plan), expected) {
 				t.Fatal("the command-line plan differs from the selected relation")
@@ -168,6 +168,27 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
 		miller, variableG2, other, selected.WitnessBits()-miller-variableG2-other)
+	var accumulator, square, g2Points, lines, otherShared int
+	for name, wire := range link.wires {
+		width := system.SharedBitOffset(wire+1) - system.SharedBitOffset(wire)
+		switch {
+		case strings.HasPrefix(name, "groth16.miller.") && strings.Contains(name, ".square_"):
+			square += width
+		case strings.HasPrefix(name, "groth16.miller."):
+			accumulator += width
+		case strings.HasPrefix(name, "g2.line."):
+			lines += width
+		case strings.HasPrefix(name, "g2.state."), strings.HasPrefix(name, "g2.scaled-"):
+			g2Points += width
+		default:
+			otherShared += width
+		}
+	}
+	if accumulator+square+g2Points+lines+otherShared != system.SharedBits() {
+		t.Fatal("the shared wire breakdown does not cover every coordinate")
+	}
+	t.Logf("SP1_GROTH16_SHARED_BITS accumulators=%d square_intermediates=%d g2_points=%d g2_lines=%d other=%d",
+		accumulator, square, g2Points, lines, otherShared)
 	link.reportTemplateWitnessBits(t, blockBits)
 	const paperBits, paperCoset, paperRows = 391_693, 2048, 1694
 	reference := paperBN254PointBytes(paperBits, paperRows*paperCoset, paperCoset, 11)

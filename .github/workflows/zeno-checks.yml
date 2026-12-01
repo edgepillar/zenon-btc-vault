@@ -455,6 +455,9 @@ jobs:
               "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
             export RELEASE_SP1_PLAN
             printf '%s\n' "$RELEASE_SP1_PLAN" | tee -a "$GITHUB_STEP_SUMMARY"
+            parameter_limit="$(python3 -B praxis_parameter_check.py --bn254-envelope |
+              jq -er '.refined_i5_at_lambda_100.selected_search_range.witness_bits_upper_bound')"
+            [[ "$RELEASE_SP1_PLAN" == *" necessary_witness_limit=$parameter_limit "* ]]
             timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
               -run '^TestBN254(AuxiliaryBases|CiphertextStream|SignedSearch)$' ./internal/praxis
           fi

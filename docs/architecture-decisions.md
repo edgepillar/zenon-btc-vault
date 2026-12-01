@@ -2470,3 +2470,30 @@ The tracked layout exceeds both ceilings. Full admissibility still
 requires the remaining conditions and concrete Module-SIS analysis.
 [Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53) ·
 [Reproducible BN254 parameter check](../research/authorization-proof/praxis_parameter_check.py)
+
+#### BN254 inverse-theorem constants and a 10 GiB design point
+
+At the selected search range, (I2) implies `g^4*mu > xi`. Since
+`xi > 1` and `mu < 2^-201`, the third-rank coefficient obeys
+`Gamma_3 > g^4/(g^4 - 2^201)`. This strengthens all four lower bounds
+used in the rank tests. At `g = 1,736,375,024,658,487`, the necessary
+ceiling becomes 470,756 coordinates. The ceiling over supported search
+ranges remains 936,173.
+
+The parameter checker also constructs sufficient constants with
+rational upper bounds for the square roots and for pi. At 470,755
+coordinates and `2^23` row points, it finds a 4,992-form grid with 77
+Module-SIS rows, 7,356 columns and a 192-by-13 factor grid. It passes
+the numerical (P1)–(P5) checks, with a projected 10,585,525,451-byte
+frame for a 35-byte payload. The rational candidate reaches (I5)'s
+limit at the next coordinate. This design point needs a verifier of
+the stated size and concrete Module-SIS qualification.
+
+The retained Proof B wrapper uses 1,339,341 coordinates and fails
+(I5). Reaching the design point requires removing 868,586 coordinates.
+Dropping the Miller and variable G2 private allocations in their
+entirety would still leave 510,079 coordinates. The next arithmetic
+design needs to account for the shared accumulator and G2 trajectories
+as well as for the private reductions.
+[Praxis v1, Theorem 5.9 and Lemma B.7](https://arxiv.org/pdf/2611.28552v1) ·
+[Reproducible parameter check](../research/authorization-proof/praxis_parameter_check.py)

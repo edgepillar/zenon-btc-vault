@@ -28,7 +28,7 @@ const (
 
 	// Necessary Lemma B.7 (I5) limit at the fixed search range and lambda=100.
 	// Reproduced by praxis_parameter_check.py --bn254-envelope.
-	sp1PraxisWitnessLimit = 629_662
+	sp1PraxisWitnessLimit = 470_756
 )
 
 type sp1ReleaseStatement struct {
@@ -177,9 +177,9 @@ func planSP1ReleasePraxis(keyPath, instanceText, proofBKeyText, length string) e
 	if err != nil {
 		return err
 	}
-	fmt.Printf("SP1_PRAXIS_PLAN instance=%x proof_b_key_sha256=%x sp1_key_sha256=%s statement_sha256=%x witness_bits=%d payload_bytes=%d projected_ciphertext_bytes=%d within_10_gib=%t within_necessary_100_bit_bound=%t\n",
+	fmt.Printf("SP1_PRAXIS_PLAN instance=%x proof_b_key_sha256=%x sp1_key_sha256=%s statement_sha256=%x witness_bits=%d payload_bytes=%d projected_ciphertext_bytes=%d within_10_gib=%t necessary_witness_limit=%d within_necessary_100_bit_bound=%t\n",
 		instance, proofBKey, sp1Groth16KeySHA, statementID, public.WitnessBits(), payloadBytes, size,
-		size <= 10<<30, public.WitnessBits() <= sp1PraxisWitnessLimit)
+		size <= 10<<30, sp1PraxisWitnessLimit, public.WitnessBits() <= sp1PraxisWitnessLimit)
 	return nil
 }
 

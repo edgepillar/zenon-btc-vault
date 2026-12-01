@@ -17,11 +17,32 @@ SP1_WITNESS_BITS = 1_339_341
 SP1_ROW_POINTS = 8_388_608
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
 MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
+BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
 
 
 def coordinate_points(grid):
     left, right = grid
     return 2 * left + 1 + 12 * right
+
+
+def generic_extraction_bounds(q, points, forms, left_legs, g1_labels, g2_labels, theta):
+    """Return the two endpoint bounds from Definition B.1, at lambda=100."""
+    labels = g1_labels + g2_labels + 2
+    query_bound = 2**100
+    free_labels = 2**q.bit_length() - labels - 6 * query_bound - 1
+    epsilon = Fraction(3 * points + 2 * forms + 2 * left_legs + 67, q - points)
+
+    def generic_bound(u):
+        initial = (comb(g1_labels, 2) + comb(g2_labels, 2) + 1 + labels) * epsilon
+        comparisons = (u * labels + u * (u + 1) // 2) * (theta + epsilon)
+        guesses = (comb(labels + 3 * u, 2) + labels + 3 * u) * epsilon
+        return (initial + comparisons + guesses + (8 * u + 8) * epsilon
+                + Fraction(2 * labels + 4 * u + 4 * query_bound, free_labels)
+                + Fraction(4 * u, 2**126) + Fraction(1, 2**128))
+
+    early = generic_bound(2)
+    slack = 1 - (generic_bound(2 * query_bound) - early)
+    return early, slack
 
 
 def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, row_points=COMPACT_ROW_POINTS):
@@ -54,17 +75,7 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
     minimum_record_bytes = point_bytes * coordinate_points(smallest_grid)
     label_bits = q.bit_length()
     query_bound = 2**100
-    free_labels = 2**label_bits - labels - 6 * query_bound - 1
     theta = Fraction(2**20 - 1, 2**221)
-    epsilon = Fraction(3 * points + 2 * forms + 2 * left_legs + 67, q - points)
-
-    def generic_bound(u):
-        initial = (comb(g1_labels, 2) + comb(g2_labels, 2) + 1 + labels) * epsilon
-        comparisons = (u * labels + u * (u + 1) // 2) * (theta + epsilon)
-        guesses = (comb(labels + 3 * u, 2) + labels + 3 * u) * epsilon
-        return (initial + comparisons + guesses + (8 * u + 8) * epsilon
-                + Fraction(2 * labels + 4 * u + 4 * query_bound, free_labels)
-                + Fraction(4 * u, 2**126) + Fraction(1, 2**128))
 
     # Witness constants for Lemma B.7. Bound sqrt(2) and sqrt(3) by 2,
     # pi by 4, and the exponential in (I2) using e > 5/2 and R = 20.
@@ -84,8 +95,7 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
     gamma1 = a_inv * max(lambda1 * gamma2, lambda2 * gamma3) * p1
     h1, h2 = gamma1 / (g * mu), gamma2 / (g**2 * mu)
     beta = 2**269
-    early = generic_bound(2)
-    slack = 1 - (generic_bound(2 * query_bound) - early)
+    early, slack = generic_extraction_bounds(q, points, forms, left_legs, g1_labels, g2_labels, theta)
     checks = {
         "section_5_1_dimensions": (q % (2 * ring_degree) == 1 and q % 4 == 1 and (q - 1) % forms == 0
                                    and (q - 1) % coset == 0 and row_points % (coset * remainder_chunks) == 0
@@ -191,26 +201,95 @@ def bn254_inverse_limits(q, search_range):
     sqrt_6 = Fraction(2_449_489, 1_000_000)
     radius_cubed = 20**3
     p1, p2 = p_lower(2), p_lower(3)
-    # (I4) gives Gamma_3 > 1, A_inv > 1, Gamma_2 >= Lambda_1*P2,
-    # and Gamma_1 >= max(Lambda_1*Gamma_2, Lambda_2)*P1.
-    lambda_1_times_2 = 54 * sqrt_6 * pi * radius_cubed
-    limits = {
-        "rank_1_via_lambda_2": witness_limit(lambda_1_times_2 * p1),
-        "rank_1_via_lambda_1": witness_limit(24 * sqrt_3 * radius_cubed * p1 * p2),
-        "rank_2": witness_limit(lambda_1_times_2 * p2),
-        "rank_3": witness_limit(144 * sqrt_2 * pi * radius_cubed),
-    }
+    # I2 requires g^4 * mu > xi. With mu < 2^-201 and xi > 1,
+    # I4 then requires Gamma_3 >= xi*(1 + xi/(g^4*mu - xi))
+    # > g^4/(g^4 - 2^201). Every rank bound inherits this factor.
+    range_can_trim = search_range**4 > theta_denominator
+    if range_can_trim:
+        gamma_3 = Fraction(search_range**4, search_range**4 - theta_denominator)
+        lambda_1_times_2 = 54 * sqrt_6 * pi * radius_cubed
+        limits = {
+            "rank_1_via_lambda_2": witness_limit(lambda_1_times_2 * p1 * gamma_3),
+            "rank_1_via_lambda_1": witness_limit(24 * sqrt_3 * radius_cubed * p1 * p2 * gamma_3),
+            "rank_2": witness_limit(lambda_1_times_2 * p2 * gamma_3),
+            "rank_3": witness_limit(144 * sqrt_2 * pi * radius_cubed * gamma_3),
+        }
+    else:
+        limits = {}
     return {
         "search_range": search_range,
         "b_upper_bound": b,
-        "passes_necessary_search_range_minimum": search_range**4 > theta_denominator,
+        "passes_necessary_search_range_minimum": range_can_trim,
         "witness_bits_upper_bounds": limits,
-        "witness_bits_upper_bound": min(limits.values()),
+        "witness_bits_upper_bound": min(limits.values(), default=0),
+    }
+
+
+def ceiling_root(value, degree, scale=1):
+    """Round a nonnegative rational root up to a multiple of 1/scale."""
+    scaled = value * scale**degree
+    root = floor_nth_root(int(scaled), degree)
+    return Fraction(root + (root**degree < scaled), scale)
+
+
+def bn254_inverse_candidate(q, g, witness_bits):
+    """Exhibit sufficient constants for Lemma B.7 and the lifting inequality."""
+    b = g.bit_length() - 1
+    radius, eps = 20, Fraction(1, 2**240)
+    theta = Fraction(2**20 - 1, 2**221)
+    mu = theta - 100 * eps
+    xi = (1 + Fraction(2, g))**254
+    stable = g**3 * mu > xi / g
+    if not stable:
+        return {"norm_bound": None, "numeric_checks": {"I2": False}}
+
+    scale = 2**48
+    h3 = xi / (g**3 * mu - xi / g)
+    a_inv = ceiling_root(mu / (mu - eps), 1, scale)
+    p1_target = (Fraction(1, g**2) + 2 * eps) / mu
+    p2_target = (Fraction(1, g**3) + eps) / mu
+    p1 = ceiling_root(p1_target, b - 1, scale)
+    p2 = ceiling_root(p2_target, b - 1, scale)
+    root = ceiling_root(witness_bits, 2, scale)
+    sqrt2 = ceiling_root(2, 2, scale)
+    sqrt3 = ceiling_root(3, 2, scale)
+    pi_upper = Fraction(3_141_593, 1_000_000)
+    l1 = 2 * sqrt3 * radius * root
+    l2 = 27 * sqrt2 * pi_upper * radius**2 * witness_bits
+    l3 = 144 * sqrt2 * pi_upper * radius**3 * witness_bits * root
+    g3_target = xi * (1 + h3 / g)
+    g3 = ceiling_root(g3_target, 1, scale)
+    g2 = ceiling_root(max(a_inv * l1 * g3 * p2, ceiling_root(Fraction(1, g**2) / mu, b - 1, scale)), 1, scale)
+    g1 = ceiling_root(max(a_inv * max(l1 * g2, l2 * g3) * p1,
+                          ceiling_root(Fraction(1, g) / mu, b - 1, scale)), 1, scale)
+    h1, h2 = g1 / (g * mu), g2 / (g**2 * mu)
+    t_upper = radius * g * root / 3
+    beta = int(max(ceiling_root(h1, 1), ceiling_root(2 * h2 * q, 2),
+                   ceiling_root(6 * int(h3) * q**2, 3)))
+
+    return {
+        "norm_bound": beta,
+        "numeric_checks": {
+            "I1": b >= 7 and 2**b <= g < 2**254,
+            "I2": 1000 * Fraction(2, 5)**198 <= eps < mu,
+            # The upward roots and the rational pi bound overestimate every coefficient.
+            "I3": l1**2 >= 12 * radius**2 * witness_bits
+                  and l2**2 >= 27**2 * 2 * pi_upper**2 * radius**4 * witness_bits**2
+                  and l3**2 >= 144**2 * 2 * pi_upper**2 * radius**6 * witness_bits**3,
+            "I4": g3 >= g3_target and a_inv >= mu / (mu - eps)
+                  and p1**(b - 1) >= p1_target and p2**(b - 1) >= p2_target
+                  and g2**(b - 1) >= Fraction(1, g**2) / mu and g1**(b - 1) >= Fraction(1, g) / mu
+                  and g2 >= a_inv * l1 * g3 * p2 and g1 >= a_inv * max(l1 * g2, l2 * g3) * p1,
+            "I5": max(l1 * g1, l2 * g2, l3 * g3) < mu * q and Fraction(1, g**4) < mu
+                  and max(h1 * t_upper, 4 * h2 * t_upper**2, 54 * h3 * t_upper**3) < q,
+            "I6": 2 * beta < q and h1 <= beta and 2 * h2 * q <= beta**2 and 6 * int(h3) * q**2 <= beta**3,
+            "P4": 24 * beta**4 < q**3,
+        },
     }
 
 
 def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH_RANGE):
-    q = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+    q = BN254_SCALAR_MODULUS
     ring_degree, coset, quotient_chunks, remainder_chunks = 64, 512, 11, 8
     budget = 10 * 1024**3
     framing_bytes_for_35_byte_payload = 504 + 16 + 35
@@ -258,9 +337,36 @@ def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH
     i5_cube_bound = (q**2 - 1) // (2**402 * 4_838_400**2)
     search_limits = bn254_inverse_limits(q, search_range)
     search_limits["witness_bits_within_bound"] = witness_bits <= search_limits["witness_bits_upper_bound"]
-    # P1 and P2 lower bounds decrease as the supported range grows.
-    # The most permissive uint64 range gives a bound for every such range.
+    # The lower bounds on P1, P2 and Gamma_3 decrease as g grows,
+    # so the largest supported g gives an upper bound for the whole range.
     supported_limits = bn254_inverse_limits(q, MAX_BN254_SEARCH_RANGE)
+    largest_grid = max(grids, key=lambda grid: (grid["forms"], -grid["encoded_point_bytes"]), default=None)
+    candidate = bn254_inverse_candidate(q, search_range, witness_bits)
+    candidate["satisfies_i1_to_i6_and_p4"] = all(candidate["numeric_checks"].values())
+    if largest_grid is not None:
+        forms = largest_grid["forms"]
+        left, right = largest_grid["grid_legs"]
+        g1_labels = 1 + (2 * left + 1) * (witness_bits + 1) + quotient_width + remainder_width - remainder_width // coset
+        g2_labels = (1 + 12 * right * (witness_bits + 1)
+                     + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
+        theta = Fraction(2**20 - 1, 2**221)
+        early, slack = generic_extraction_bounds(q, points, forms, left, g1_labels, g2_labels, theta)
+        numeric = {
+            "P1": forms <= points <= quotient_chunks * quotient_width <= points + forms,
+            "P2": 3 * (g1_labels + g2_labels + 2 + 6 * 2**100 + 1) <= q,
+            "P3": all(candidate["numeric_checks"].get(f"I{i}", False) for i in range(1, 7)),
+            "P4": candidate["numeric_checks"].get("P4", False),
+            "P5": early <= Fraction(1, 2**100) <= slack,
+        }
+        largest_grid["extraction_numeric_checks"] = numeric
+        if all(numeric.values()):
+            largest_grid["msis_input"] = {
+                "modulus": q,
+                "ring_degree": ring_degree,
+                "rows": largest_grid["msis_rows"],
+                "columns": (witness_bits + ring_degree - 1) // ring_degree,
+                "norm_bound": candidate["norm_bound"],
+            }
     return {
         "witness_bits": witness_bits,
         "row_points": row_points,
@@ -268,7 +374,7 @@ def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH
         "forms_upper_bound_from_coordinate_records": maximum_forms,
         "grid_count_within_encoded_point_budget": point_grid_count,
         "grid_count_within_framed_budget": len(grids),
-        "largest_form_grid": max(grids, key=lambda grid: (grid["forms"], -grid["encoded_point_bytes"]), default=None),
+        "largest_form_grid": largest_grid,
         "necessary_i5_at_lambda_100": {
             "witness_bits_upper_bound": floor_nth_root(i5_cube_bound, 3),
             "witness_bits_within_bound": witness_bits**3 <= i5_cube_bound,
@@ -277,6 +383,7 @@ def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH
             "selected_search_range": search_limits,
             "any_supported_search_range_witness_bits_upper_bound": supported_limits["witness_bits_upper_bound"],
         },
+        "inverse_theorem_candidate_at_lambda_100": candidate,
     }
 
 
