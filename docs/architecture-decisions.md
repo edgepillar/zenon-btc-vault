@@ -2634,3 +2634,67 @@ variable paired-line remainders. The alternating chart therefore adds
 126 field words, or 32,004 Boolean coordinates, on those rounds alone.
 This comparison counts field representatives and leaves the chart
 conditions and modular carries to a complete encoding.
+
+
+#### Signed bounds for each folded product sum
+
+The BN254 reducer combines each literal operand, fixed coefficient and
+signed weight in the centered radix powers. Equal operand pairs share
+one multiplier modulo the base-field prime. The quotient interval is
+derived from the actual coefficient signs and per-column digit bounds.
+The low congruence uses centered coefficients and an independent signed
+carry interval. Both intervals include all values introduced by rounding
+their widths to whole bits. The compiler checks that the low equality
+cannot wrap in the scalar field.
+
+At `4b5c1482e79c4663a3b3ae43a88701ee292d2012`, the retained release
+statement uses 775,008 coordinates. The change removes 14,426 private
+Miller coordinates, 6,188 private G2 line coordinates and 1,998 other
+private coordinates. With 512 forms and a 35-byte payout, the layout
+streamed 33,920,896 auxiliary bytes and projects a 5,613,986,251-byte
+frame. The shared budget stays at 419,610 coordinates. The literal
+cancellation, wide products and changed accumulator controls passed.
+[Layout and arithmetic evidence](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641709441/job/142622299171)
+
+The retained Taproot and P2WPKH Proof B profiles passed their linked
+verifier tests over BN254 and BW6-761.
+[Retained Proof B controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641725389)
+
+The follow-up measurement traced folded hint outputs through the
+Boolean aliases and counted each retained coordinate once per block.
+
+| Private coordinates | Count |
+| --- | ---: |
+| Folded remainders | 143,256 |
+| Folded quotients | 81,187 |
+| Folded carries | 82,001 |
+| Other private coordinates | 48,954 |
+
+The measured draft would still have 611,820 coordinates if it omitted
+every quotient and carry coordinate. Reaching 470,755 needs reductions
+in the field representatives and shared trace as well as the reductions
+themselves.
+[Hint output accounting](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46642561782/job/142625248739)
+
+#### Verified compressed SP1 proof for the retained release
+
+Run `46626625232`, attempt 1, at
+`85435acab6a1742d2ae2e45f29d30a065fc46477` produced and verified
+a 1,272,633-byte compressed proof for the registered Proof B and
+its 64-byte journal. It used the pinned guest ELF at SHA-256
+`64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9`.
+The compression phase reported 4,830.30 seconds, 12,120,656 KiB peak
+RSS and exit status 0. Artifact `15484957526` carries the envelope at
+SHA-256 `4d5000fc839b4893ab21ffa4be6ad30aa665cef79da014d0ed6cfd4e1b96fd1c`.
+The wrap job accepted the attempt, source and envelope digest pins
+during artifact selection.
+[Compressed proof result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46626625232/job/142569955208) ·
+[Artifact selection for the wrap](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641776600/job/142622536451)
+
+
+The layout workflow can replay an archived native Groth16 result with
+`sp1_outer_source`. The selector pins the producing attempt, revision,
+archive and exact 356-byte proof. The producing SP1 step must have
+succeeded. A later Boolean check can fail while the native artifact
+remains available for a separate replay. Replay rechecks the native
+statement and the packed equations at the selected layout revision.
