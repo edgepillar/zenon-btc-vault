@@ -56,6 +56,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 type directMillerClassStep struct {
 	Before, After directfp.MillerClass
 	Square        bool                  `gnark:"-"`
+	LinkedInputs  bool                  `gnark:"-"`
 	Lines         []directfp.MillerLine `gnark:",public"`
 	Scales        []directfp.MillerScale
 	ResidueFactor []directfp.MillerClass
@@ -66,7 +67,7 @@ func (c *directMillerClassStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerClassStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue)
+	return directfp.AssertMillerClassStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue, c.LinkedInputs)
 }
 
 type directMillerClassOf struct {
@@ -218,7 +219,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
 		if useClass {
 			return link.compileStage("release-"+kind+"-miller-"+name, &directMillerClassStep{
-				Square: square, ResidueFactor: make([]directfp.MillerClass, residueFactors),
+				Square: square, LinkedInputs: true, ResidueFactor: make([]directfp.MillerClass, residueFactors),
 				Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
 			})
 		}

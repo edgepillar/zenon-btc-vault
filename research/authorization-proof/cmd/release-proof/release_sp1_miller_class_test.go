@@ -38,7 +38,7 @@ func TestSP1MillerClassControls(t *testing.T) {
 	scales := []directfp.MillerScale{{NegXOverY: directfp.Limbs{1, 0, 0, 0}, YInverse: directfp.Limbs{1, 0, 0, 0}}}
 	lines := []directfp.MillerLine{{R0: directfp.ValueOfFp2(bn254.E2{}), R1: directfp.ValueOfFp2(bn254.E2{})}}
 	step := compileDirectRelation(t, "miller-class-infinite-square", &directMillerClassStep{
-		Square: true, Lines: lines, Scales: scales,
+		Square: true, Lines: make([]directfp.MillerLine, len(lines)), Scales: make([]directfp.MillerScale, len(scales)),
 	})
 	assignment := &directMillerClassStep{Before: infinity, After: identity, Lines: lines, Scales: scales}
 	if err := solveDirectRelation(t, step, assignment); err != nil {

@@ -169,9 +169,10 @@ func millerClassProductWitness(_ *big.Int, input, output []*big.Int) error {
 
 // AssertMillerClassStep checks the same signed Miller transition in
 // Fp12*/Fp6*. The caller links residue and intermediate classes across
-// stages. Line and scale inputs are bounded here for the standalone relation.
+// stages. Linked inputs reuse the canonical constraints of their producers,
+// with explicit widths retained for the Boolean witness.
 func AssertMillerClassStep(api frontend.API, before, after MillerClass, square bool, scales []MillerScale,
-	lines []MillerLine, residue *MillerClass) error {
+	lines []MillerLine, residue *MillerClass, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -180,20 +181,39 @@ func AssertMillerClassStep(api frontend.API, before, after MillerClass, square b
 	}
 	linesPerPair := len(lines) / len(scales)
 	f := field{api}
-	f.assertMillerClass(before)
+	checkInput := func(elements ...Limbs) {
+		if !linkedInputs {
+			assertCanonical(api, elements...)
+			return
+		}
+		for _, element := range elements {
+			rangeLimbs(api, element)
+		}
+	}
+	checkClass := func(class MillerClass) {
+		if !linkedInputs {
+			f.assertMillerClass(class)
+			return
+		}
+		api.AssertIsBoolean(class.Infinity)
+		for _, coefficient := range class.Ratio.coefficients() {
+			checkInput(coefficient.A0, coefficient.A1)
+		}
+	}
+	checkClass(before)
 	f.assertMillerClass(after)
 	work := before
 	if square {
 		work = f.millerClassProduct(work, work, true)
 	}
 	if residue != nil {
-		f.assertMillerClass(*residue)
+		checkClass(*residue)
 		work = f.millerClassProduct(work, *residue, false)
 	}
 	for i, scale := range scales {
-		assertCanonical(api, scale.NegXOverY, scale.YInverse)
+		checkInput(scale.NegXOverY, scale.YInverse)
 		for j, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
-			assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
+			checkInput(line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
 			lineClass := MillerClass{Ratio: Fp6{
 				f.mul2ByBase(line.R0, scale.NegXOverY),
 				f.mul2ByBase(line.R1, scale.YInverse),
