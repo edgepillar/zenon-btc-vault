@@ -3268,9 +3268,20 @@ The latter raises the reference cost from 66.825 in the earlier
 the counted `2^107.219169` monitor cost. The `2^54` candidate
 requires a giant-step budget input of 89,606,373,833 for the
 `2^-100` exhaustion bound with a `2^28` baby-step table.
-The estimate job uploaded zero artifacts. The separate ciphertext
-job uses the `2^54` profile and a synthetic 16 KiB payload.
-[47-row reference estimates](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740949791/job/142977663563) ·
+The estimate job uploaded zero artifacts.
+[47-row reference estimates](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740949791/job/142977663563)
+
+Run `46740956440`, attempt 1, at the same revision verified the
+same archived SP1 proof and rejected altered table coordinates.
+It streamed 10,735,282,664 bytes for the `2^54` profile with a
+16,384-byte synthetic payload in 901.395 seconds. This matches
+the projection and leaves 2,135,576 bytes below the 10 GiB cap.
+The stream SHA-256 was
+`30d32b1bd95c3a38692edb60a2ddbafd5f86f809dcdc2b6a89877ec4439897e6`.
+The command took 1,169.29 seconds and peaked at 10,125,748 KiB RSS.
+It wrote to a counter and digest sink and uploaded zero artifacts.
+The run measured encryption using a retained proof and synthetic
+payload.
 [47-row ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740956440/job/142977684398)
 
 Run `46721351002`, attempt 1, at
