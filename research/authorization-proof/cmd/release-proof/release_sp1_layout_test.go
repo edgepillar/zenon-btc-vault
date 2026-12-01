@@ -99,7 +99,10 @@ func TestSP1Groth16Layout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, budget := range []int{2, 32, 128, 2047} {
+	var selected *bqs.LinkedQuadraticSystem
+	var selectedBudget, selectedDomain, selectedRowPoints int
+	var selectedBytes int64
+	for _, budget := range []int{2, 32, 128, 255, 511, 1023, 2047} {
 		compact, err := system.SubstituteProducts(budget)
 		if err != nil {
 			t.Fatal(err)
@@ -110,36 +113,43 @@ func TestSP1Groth16Layout(t *testing.T) {
 		t.Logf("SP1_GROTH16_BQS_LAYOUT budget=%d witness_bits=%d constraints=%d coset=%d domain=%d necessary_numeric_bounds=%t",
 			budget, bits, rows, coset, domain, eligible)
 		if domain <= 1<<28 {
-			t.Logf("SP1_GROTH16_CIPHERTEXT_PROJECTION budget=%d encoded_point_bytes=%d",
-				budget, paperBN254PointBytes(bits, rowPoints, coset, 8))
-		}
-		if budget == 2047 {
-			if proofPath != "" {
-				packed, err := compact.Pack(shared)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := compact.CheckRows(packed); err != nil {
-					t.Fatal(err)
-				}
-				t.Logf("SP1_GROTH16_BQS_VERIFIED witness_bytes=%d", len(packed))
+			pointBytes := paperBN254PointBytes(bits, rowPoints, coset, 8)
+			t.Logf("SP1_GROTH16_CIPHERTEXT_PROJECTION budget=%d encoded_point_bytes=%d", budget, pointBytes)
+			if selected == nil || pointBytes < selectedBytes || (pointBytes == selectedBytes && domain < selectedDomain) {
+				selected, selectedBudget = compact, budget
+				selectedDomain, selectedRowPoints, selectedBytes = domain, rowPoints, pointBytes
 			}
-			var miller, variableG2, other int
-			for i, privateBits := range compact.BlockWitnessBits() {
-				name := link.stages[i].name
-				switch {
-				case strings.HasPrefix(name, "groth16-miller-"):
-					miller += privateBits
-				case strings.HasPrefix(name, "variable-line-"):
-					variableG2 += privateBits
-				default:
-					other += privateBits
-				}
-			}
-			t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
-				miller, variableG2, other, bits-miller-variableG2-other)
 		}
 	}
+	if selected == nil {
+		t.Fatal("none of the measured layouts fit the BN254 evaluation domain")
+	}
+	t.Logf("SP1_GROTH16_SELECTED_LAYOUT budget=%d domain=%d row_points=%d encoded_point_bytes=%d quotient_buffer_fits=%t",
+		selectedBudget, selectedDomain, selectedRowPoints, selectedBytes, bqs.FitsLinkedQuotient(selectedDomain, selectedRowPoints))
+	if proofPath != "" {
+		packed, err := selected.Pack(shared)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := selected.CheckRows(packed); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("SP1_GROTH16_BQS_VERIFIED budget=%d witness_bytes=%d", selectedBudget, len(packed))
+	}
+	var miller, variableG2, other int
+	for i, privateBits := range selected.BlockWitnessBits() {
+		name := link.stages[i].name
+		switch {
+		case strings.HasPrefix(name, "groth16-miller-"):
+			miller += privateBits
+		case strings.HasPrefix(name, "variable-line-"):
+			variableG2 += privateBits
+		default:
+			other += privateBits
+		}
+	}
+	t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
+		miller, variableG2, other, selected.WitnessBits()-miller-variableG2-other)
 	const paperBits, paperCoset, paperRows = 391_693, 2048, 1694
 	reference := paperBN254PointBytes(paperBits, paperRows*paperCoset, paperCoset, 11)
 	if reference != 8_483_977_120 {

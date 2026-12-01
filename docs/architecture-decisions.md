@@ -1797,3 +1797,28 @@ profiles. The layout still exceeds the 10 GiB target and the necessary
 100-bit numerical bound.
 [Retained statement measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46588446147/job/142440004802) ·
 [Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46588222705)
+
+The next encoding moves line and residue factors across a product
+equality by conjugating them in `Fp12/Fp6`. For nonzero `L`, the
+representatives `L` and `1/conjugate(L)` differ by `L*conjugate(L)`
+in `Fp6*`. For example, one doubling round now checks
+`after*conjugate(L) = before²` with one bounded reduction per
+coefficient. This removes both the separate square output and the
+second reduction. With a residue factor, the circuit first fuses the
+square with that factor, then fuses two line products. Normalized
+lines are nonzero, and the linked inverse-product check ensures the
+residue factors are nonzero. The native trace checks the ratio to
+the former accumulator for membership in `Fp6*` and folds it into
+the terminal correction. The final-exponentiation predicate stays
+the same.
+
+With the original five public inputs and the same product budget,
+run `46589818293` measured 2,432,804 Boolean coordinates and 20,885
+constraints. Individually encoded points are projected at
+52,887,977,184 bytes (49.26 GiB) before the header and payout.
+The two retained proof profiles passed the linked BN254 and
+BW6-761 checks, including the changed-accumulator and zero-residue
+controls. The estimate exceeds the 10 GiB target and the necessary
+100-bit numerical bound. Full encryption and opening are pending.
+[Fused layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46589818293/job/142444617745) ·
+[Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46589818546)
