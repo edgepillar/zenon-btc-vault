@@ -56,7 +56,7 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	assertCanonical(api, interceptScale, first.A0, first.A1, second.A0, second.A1)
 	f.assertCanonicalG2(before)
 	f.assertCanonicalG2(addend)
-	f.assertAddSlopeG2(before, addend, f.sub2(addend.X, before.X), first)
+	f.assertAddSlopeG2(before, addend, first)
 	xTerms := g2SlopeX(before.X, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
 	f.assertDoubleAddSecondSlope(before, x3, first, second)
@@ -67,19 +67,14 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 
 // The second slope satisfies (first + second)*(x3 - x1) = -2*y1.
 func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2) {
-	den := f.sub2(x3, before.X)
-	f.assertNonzero2(den)
+	f.assertDistinct2(before.X, x3)
+	firstTerms := g2SlopeTimesXDifference(first, before.X, x3)
+	secondTerms := g2SlopeTimesXDifference(second, before.X, x3)
 	one := singleLimb(1)
-	f.assertProductSum([]weightedProduct{
-		{first.A0, den.A0, 1}, {first.A1, den.A1, -1},
-		{second.A0, den.A0, 1}, {second.A1, den.A1, -1},
-		{before.Y.A0, one, 2},
-	}, zero)
-	f.assertProductSum([]weightedProduct{
-		{first.A0, den.A1, 1}, {first.A1, den.A0, 1},
-		{second.A0, den.A1, 1}, {second.A1, den.A0, 1},
-		{before.Y.A1, one, 2},
-	}, zero)
+	for i, y := range [2]Limbs{before.Y.A0, before.Y.A1} {
+		terms := append(firstTerms[i], secondTerms[i]...)
+		f.assertProductSum(append(terms, weightedProduct{y, one, 2}), zero)
+	}
 }
 
 // AssertG2FrobeniusLines checks the last two additions on the scaled twist.
@@ -97,9 +92,9 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 	psi := f.frobeniusG2()
 	firstAddend := psi(base)
 	secondAddend := f.negG2(psi(firstAddend))
-	f.assertAddSlopeG2(before, firstAddend, f.sub2(firstAddend.X, before.X), first)
+	f.assertAddSlopeG2(before, firstAddend, first)
 	middle := f.applyG2Slope(before, firstAddend.X, first)
-	f.assertAddSlopeG2(middle, secondAddend, f.sub2(secondAddend.X, middle.X), second)
+	f.assertAddSlopeG2(middle, secondAddend, second)
 	f.assertMillerIntercept(before, lines[1], interceptScale)
 	f.assertG2LineStep(middle, secondAddend.X, after, lines[0], interceptScale)
 	return nil

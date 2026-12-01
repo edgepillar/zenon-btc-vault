@@ -171,23 +171,26 @@ func (f field) assertDoubleSlopeG2(q G2Point, slope Fp2) {
 }
 
 func (f field) addSlopeG2(a, b G2Point) Fp2 {
-	den := f.sub2(b.X, a.X)
-	slope := f.slopeHint(g2AddSlopeWitness, a.Y, b.Y, den)
-	f.assertAddSlopeG2(a, b, den, slope)
+	slope := f.slopeHint(g2AddSlopeWitness, a.X, b.X, a.Y, b.Y)
+	f.assertAddSlopeG2(a, b, slope)
 	return slope
 }
 
-func (f field) assertAddSlopeG2(a, b G2Point, den, slope Fp2) {
-	f.assertNonzero2(den)
+func (f field) assertAddSlopeG2(a, b G2Point, slope Fp2) {
+	f.assertDistinct2(a.X, b.X)
+	terms := g2SlopeTimesXDifference(slope, a.X, b.X)
 	one := singleLimb(1)
-	f.assertProductSum([]weightedProduct{
-		{slope.A0, den.A0, 1}, {slope.A1, den.A1, -1},
-		{a.Y.A0, one, 1}, {b.Y.A0, one, -1},
-	}, zero)
-	f.assertProductSum([]weightedProduct{
-		{slope.A0, den.A1, 1}, {slope.A1, den.A0, 1},
-		{a.Y.A1, one, 1}, {b.Y.A1, one, -1},
-	}, zero)
+	f.assertProductSum(append(terms[0], weightedProduct{a.Y.A0, one, 1}, weightedProduct{b.Y.A0, one, -1}), zero)
+	f.assertProductSum(append(terms[1], weightedProduct{a.Y.A1, one, 1}, weightedProduct{b.Y.A1, one, -1}), zero)
+}
+
+// g2SlopeTimesXDifference expands slope*(right-left) into products of
+// canonical limbs. The slope equations can reduce these terms together.
+func g2SlopeTimesXDifference(slope, left, right Fp2) [2][]weightedProduct {
+	return [2][]weightedProduct{
+		{{slope.A0, right.A0, 1}, {slope.A0, left.A0, -1}, {slope.A1, right.A1, -1}, {slope.A1, left.A1, 1}},
+		{{slope.A0, right.A1, 1}, {slope.A0, left.A1, -1}, {slope.A1, right.A0, 1}, {slope.A1, left.A0, -1}},
+	}
 }
 
 // g2SlopeX encodes x' = slope² - x1 - x2 in one reduction per

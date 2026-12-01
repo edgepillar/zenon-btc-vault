@@ -14,7 +14,7 @@ import (
 type Fp2 struct{ A0, A1 Limbs }
 
 func init() {
-	solver.RegisterHint(g2DoubleSlopeWitness, g2AddSlopeWitness)
+	solver.RegisterHint(g2DoubleSlopeWitness, g2AddSlopeWitness, selectDifferentLimb)
 }
 
 func ValueOfFp2(value bn254.E2) Fp2 {
@@ -56,13 +56,59 @@ func (f field) assertNonzero2(value Fp2) {
 	f.api.AssertIsDifferent(f.api.Add(f.sumLimbs(value.A0), f.sumLimbs(value.A1)), 0)
 }
 
-func (f field) slopeHint(h solver.Hint, elements ...Fp2) Fp2 {
+// assertDistinct2 requires a positive signed difference at a selected limb.
+// Canonical inputs are distinct in Fp2 exactly when a limb differs. Each
+// difference has magnitude below 2^limbBits, so the signed one-hot selection
+// and the range check agree as integers on both supported circuit fields.
+func (f field) assertDistinct2(a, b Fp2) {
+	const width = 2 * limbCount
+	inputs := fp2Inputs(a, b)
+	choices := f.hint(selectDifferentLimb, 2*width, inputs...)
+	var count, gap frontend.Variable = 0, 0
+	for i := range width {
+		positive, negative := choices[i], choices[i+width]
+		f.api.AssertIsBoolean(positive)
+		f.api.AssertIsBoolean(negative)
+		count = f.api.Add(count, positive, negative)
+		difference := f.api.Sub(inputs[i], inputs[i+width])
+		gap = f.api.Add(gap, f.api.Mul(f.api.Sub(positive, negative), difference))
+	}
+	f.api.AssertIsEqual(count, 1)
+	f.api.ToBinary(f.api.Sub(gap, 1), limbBits)
+}
+
+func selectDifferentLimb(_ *big.Int, in, out []*big.Int) error {
+	const width = 2 * limbCount
+	if len(in) != 2*width || len(out) != 2*width {
+		return errors.New("unexpected Fp2 limb selection hint shape")
+	}
+	for _, digit := range out {
+		digit.SetUint64(0)
+	}
+	for i := range width {
+		switch in[i].Cmp(in[i+width]) {
+		case 1:
+			out[i].SetUint64(1)
+			return nil
+		case -1:
+			out[i+width].SetUint64(1)
+			return nil
+		}
+	}
+	return nil
+}
+
+func fp2Inputs(elements ...Fp2) []frontend.Variable {
 	inputs := make([]frontend.Variable, 0, 2*limbCount*len(elements))
 	for _, element := range elements {
 		inputs = append(inputs, element.A0[:]...)
 		inputs = append(inputs, element.A1[:]...)
 	}
-	w := f.hint(h, 2*limbCount, inputs...)
+	return inputs
+}
+
+func (f field) slopeHint(h solver.Hint, elements ...Fp2) Fp2 {
+	w := f.hint(h, 2*limbCount, fp2Inputs(elements...)...)
 	result := Fp2{Limbs(w[:limbCount]), Limbs(w[limbCount:])}
 	assertCanonical(f.api, result.A0, result.A1)
 	return result
@@ -92,12 +138,14 @@ func fp2Quotient(num, den bn254.E2) (result bn254.E2) {
 
 func g2AddSlopeWitness(_ *big.Int, in, out []*big.Int) error {
 	const width = 2 * limbCount
-	if len(in) != 3*width || len(out) != width {
+	if len(in) != 4*width || len(out) != width {
 		return errors.New("unexpected BN254 addition slope hint shape")
 	}
-	leftY, rightY, den := fp2Words(in[:width]), fp2Words(in[width:2*width]), fp2Words(in[2*width:])
+	leftX, rightX := fp2Words(in[:width]), fp2Words(in[width:2*width])
+	leftY, rightY := fp2Words(in[2*width:3*width]), fp2Words(in[3*width:])
+	rightX.Sub(&rightX, &leftX)
 	rightY.Sub(&rightY, &leftY)
-	assignFp2Words(out, fp2Quotient(rightY, den))
+	assignFp2Words(out, fp2Quotient(rightY, rightX))
 	return nil
 }
 
