@@ -244,4 +244,5 @@ if [[ "$mode" == compress ]]; then
   sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
 elif [[ "$mode" == prove || "$mode" == wrap ]]; then
   test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
+  sha256sum "$RELEASE_SP1_GROTH16_PROOF" | awk '{print "RELEASE_SP1_GROTH16_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
 fi

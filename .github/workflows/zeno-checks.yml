@@ -37,6 +37,9 @@ on:
       sp1_compressed_source:
         description: Archived SP1 proof in run:attempt:commit:proof-sha256 format
         type: string
+      sp1_outer_source:
+        description: Archived Groth16 proof for layout replay in run:attempt:commit:proof-sha256 format
+        type: string
       sp1_proving_swap:
         description: Allow bounded hosted swap for SP1 compression
         type: boolean
@@ -406,8 +409,17 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
-          SP1_COMPRESSED_SOURCE: ${{ inputs.sp1_compressed_source }}
-        run: bash .github/scripts/fetch-sp1-compressed.sh "$ACCEPTED_WORK"
+          SP1_PROOF_SOURCE: ${{ inputs.sp1_compressed_source }}
+        run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" compressed
+
+      - name: Fetch the exact SP1 Groth16 proof for layout replay
+        if: inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != ''
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SP1_PROOF_SOURCE: ${{ inputs.sp1_outer_source }}
+        run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" groth16
 
       - name: Run the SP1 wrapper on the registered Proof B
         if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
@@ -426,13 +438,21 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
+        with:
+          name: sp1-release-groth16-proof
+          path: ${{ env.ACCEPTED_WORK }}/sp1-groth16-proof.bin
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Check the direct SP1 Groth16 relation and measure its layout
         if: inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 8
         env:
-          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' }}
+          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' || inputs.sp1_outer_source != '' }}
           RELEASE_SP1_BN254_AUXILIARY: ${{ inputs.sprint_b == 'release-sp1-layout' }}
         run: |
           umask 077
@@ -463,14 +483,6 @@ jobs:
           fi
           timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
-        with:
-          name: sp1-release-groth16-proof
-          path: ${{ env.ACCEPTED_WORK }}/sp1-groth16-proof.bin
-          if-no-files-found: error
-          retention-days: 90
 
       - name: Verify the optimized Praxis witness using the native Proof B
         if: inputs.sprint_b == 'release-praxis-native-wrapper'
