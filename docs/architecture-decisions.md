@@ -3127,6 +3127,19 @@ require their own evidence.
 [Centered sampler and search analysis, Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=48) ·
 [Search window calculation](../research/authorization-proof/praxis_parameter_check.py)
 
+Run `46717464512`, attempt 1, at
+`80e29e01a30925d8c94249c299c73571797cca83` measured the signed search on
+hosted Linux x86-64. It recovered the deterministic positive offset
+`1827529431941962806`, one standard-deviation-scale offset used by the
+test, with a `2^28`-entry baby-step table and a giant-step budget input
+of 80,558,834,299. The search took 1,114.329 seconds. The Go test command
+took 1,145.47 seconds and peaked at 2,814,344 KiB RSS. The test used a
+target group element derived from the known exponent and uploaded zero
+artifacts. The timing covers that offset and includes construction of
+the table. Complete opening and the time to exhaust the configured
+interval require separate measurements.
+[Frontier search timing](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46717464512/job/142893404642)
+
 For the same target, the explicit fixed terms of Proposition B.15
 contribute 149,439,957,786,789 operations in its model, excluding the
 code description and lifting. This leaves the counted log2 budget at
