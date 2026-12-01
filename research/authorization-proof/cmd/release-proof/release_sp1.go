@@ -114,6 +114,7 @@ const (
 	sp1MillerRegular sp1MillerLayout = iota
 	sp1MillerWindowed
 	sp1MillerSplitDigits
+	sp1MillerUnitResidue
 )
 
 func (s *sp1ReleaseStatement) relationWithMillerLayout(proof *groth254.Proof, layout sp1MillerLayout) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
@@ -144,7 +145,10 @@ func (s *sp1ReleaseStatement) relationWithMillerLayout(proof *groth254.Proof, la
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		link.millerWindow = &sp1MillerWindow{variable: variableWindow, fixed: fixedWindow, splitDigits: layout == sp1MillerSplitDigits}
+		link.millerWindow = &sp1MillerWindow{
+			variable: variableWindow, fixed: fixedWindow,
+			splitDigits: layout == sp1MillerSplitDigits, unitResidue: layout == sp1MillerUnitResidue,
+		}
 	}
 	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)
 	if err != nil {

@@ -139,6 +139,30 @@ func fusedMillerTransition(before bn254.E12, factors []bn254.E12, residue *bn254
 	return work, middle
 }
 
+func millerRoundFactors(tables []millerLineTable, scales []millerPointScale, round, lineCount int, axis *bn254.E2) []bn254.E12 {
+	factors := make([]bn254.E12, (len(tables)*lineCount+1)/2)
+	for i := range factors {
+		factors[i].SetOne()
+	}
+	for pair, table := range tables {
+		for index := range lineCount {
+			position, lineIndex := round, index
+			if round < 0 {
+				position, lineIndex = len(table[0])-1, 1-index
+			}
+			x, y := scales[pair].evaluate(table[lineIndex][position])
+			factors[(pair*lineCount+index)/2].MulBy34(&x, &y)
+		}
+	}
+	if axis != nil && round >= 0 {
+		// The compact pair equals the native pair times a subfield factor.
+		var lead bn254.E12
+		lead.C0.B0 = *axis
+		factors[0].Mul(&factors[0], &lead)
+	}
+	return factors
+}
+
 func bindDirectPedersen(cert *releaseCertificate, link *linkedRelease) error {
 	points := []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	pedersen := cert.key.CommitmentKeys[0]
@@ -357,6 +381,11 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 
 	digits := bn254.LoopCounter[:]
 	tailPosition := len(digits) - 1
+	var axis *bn254.E2
+	if foldFixed {
+		axis = &link.variableAxis
+	}
+	unitResidue := false
 	var windowAccumulators map[int8]millerWindowAccumulator
 	if link != nil && link.millerWindow != nil {
 		if !foldFixed || len(tables) != 2 {
@@ -370,6 +399,16 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 		}
 		tables, digits = windowTables, sp1WindowDigits[:]
+		unitResidue = window.unitResidue
+		if unitResidue && !publicOnly {
+			if fixed == nil || fixed.IsZero() {
+				return errors.New("the unit residue requires a finite fixed factor")
+			}
+			residue.inverse, err = window.normalizeResidue(residue.inverse, *fixed, tables, scales, axis)
+			if err != nil {
+				return err
+			}
+		}
 		windowAccumulators = map[int8]millerWindowAccumulator{1: {residue.inverse, inverseWire}}
 	}
 	last := len(digits) - 1
@@ -435,7 +474,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 			residueFactor = &factor
 		}
-		factors := make([]bn254.E12, 0, (len(tables)*lineCount+1)/2)
 		for pair := range tables {
 			useFixedPair := lineCount == 2 && pair >= fixedStart
 			if pair >= fixedStart {
@@ -459,9 +497,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					position, index = tailPosition, 1-i
 				}
 				line := tables[pair][index][position]
-				c3, c4 := scales[pair].evaluate(line)
 				pairLines[i] = line
 				if pair < fixedStart {
+					c3, c4 := scales[pair].evaluate(line)
 					field := fmt.Sprintf("Lines_%d", len(step.Lines))
 					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
 					if rescaled {
@@ -473,11 +511,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				} else if !useFixedPair {
 					step.FixedLines = append(step.FixedLines, directfp.FixedMillerLine{R0: fixedFp2(line.R0), R1: fixedFp2(line.R1)})
 				}
-				if (pair*lineCount+i)%2 == 0 {
-					var factor bn254.E12
-					factors = append(factors, *factor.SetOne())
-				}
-				factors[len(factors)-1].MulBy34(&c3, &c4)
 			}
 			if useFixedPair {
 				i := pair - fixedStart
@@ -489,13 +522,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				})
 			}
 		}
-		if rescaled {
-			// In both round shapes the compact pair equals the native
-			// pair times e. The residue check already keeps its Fp6 class.
-			var lead bn254.E12
-			lead.C0.B0 = link.variableAxis
-			factors[0].Mul(&factors[0], &lead)
-		}
+		factors := millerRoundFactors(tables, scales, round, lineCount, axis)
 		accumulator, step.Middle = fusedMillerTransition(accumulator, factors, residueFactor, round >= 0)
 		if len(step.Middle) != 0 {
 			ports = append(ports, sharedReleasePort("Middle_0", resultWire+".square"))
@@ -537,7 +564,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		if factor.IsZero() || !factor.C1.IsZero() {
 			return errors.New("direct trace differs from the native Miller loop and inverse-root power modulo Fp6*")
 		}
-		residue.correction.Mul(&residue.correction, &factor)
+		if unitResidue {
+			if correction := millerResidueCorrection(accumulator, residue.inverse, *fixed); !correction.IsOne() {
+				return errors.New("the normalized Miller correction must be one")
+			}
+		} else {
+			residue.correction.Mul(&residue.correction, &factor)
+		}
 	}
 	product := accumulator
 	millerWire := kind + ".miller.result"
@@ -561,7 +594,12 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 		millerWire = combinedWire
 	}
-	if err := bindMillerResidue(kind, millerWire, product, residue, fixedInverse, link); err != nil {
+	if unitResidue {
+		err = bindMillerUnitResidue(kind, millerWire, product, residue.inverse, *fixedInverse, link)
+	} else {
+		err = bindMillerResidue(kind, millerWire, product, residue, fixedInverse, link)
+	}
+	if err != nil {
 		return err
 	}
 	if publicOnly {

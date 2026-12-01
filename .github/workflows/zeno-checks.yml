@@ -43,6 +43,10 @@ on:
       sp1_outer_source:
         description: Archived Groth16 proof for layout replay, window measurement or opening in run:attempt:commit:proof-sha256 format
         type: string
+      sp1_window_unit_residue:
+        description: Measure a fixed unit terminal correction in release-sp1-window-layout
+        type: boolean
+        default: false
       sp1_proving_swap:
         description: Allow bounded hosted swap for SP1 compression or wrapping
         type: boolean
@@ -511,6 +515,7 @@ jobs:
           RETAIN_FOR_OPENING: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' }}
           RELEASE_SP1_WINDOW_LAYOUT: ${{ inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_SPLIT_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' }}
+          RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077

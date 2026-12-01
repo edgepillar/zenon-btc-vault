@@ -34,6 +34,12 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_WINDOW_SPLIT_DIGITS") == "true" {
 		layout = sp1MillerSplitDigits
 	}
+	if os.Getenv("RELEASE_SP1_WINDOW_UNIT_RESIDUE") == "true" {
+		if layout == sp1MillerSplitDigits {
+			t.Fatal("measure the unit residue independently of split digits")
+		}
+		layout = sp1MillerUnitResidue
+	}
 	publicSource, publicLink, _, err := statement.relationWithMillerLayout(nil, layout)
 	if err != nil {
 		t.Fatal(err)
@@ -57,8 +63,8 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t",
-		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits)
+	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t unit_residue=%t",
+		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits, layout == sp1MillerUnitResidue)
 	for i, width := range public.BlockWitnessBits() {
 		name := publicLink.stages[i].name
 		if strings.HasPrefix(name, "groth16.miller.window.") {
@@ -88,6 +94,14 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err := assigned.CheckRows(packed); err != nil {
 		t.Fatal(err)
 	}
+	if layout == sp1MillerUnitResidue {
+		for name := range link.wires {
+			if strings.HasPrefix(name, "groth16.residue.correction") {
+				t.Fatalf("the unit residue still includes a correction coordinate %s", name)
+			}
+		}
+		t.Log("SP1_WINDOW_UNIT_RESIDUE normalized_correction_one=true altered_terminal_accumulator=rejected correction_coordinates=0")
+	}
 	for _, name := range []string{"g2.state.63_Y_A0_0", "g2.window.5_X_A0_0", "groth16.miller.window.7_C0_B0_A0_0"} {
 		wire, ok := link.wires[name]
 		if !ok || assignedSource.SharedBitOffset(wire) == assignedSource.SharedBitOffset(wire+1) {
@@ -105,7 +119,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 
 	start := time.Now()
 	sink := &sp1CiphertextSizeSink{digest: sha256.New()}
-	written, err := praxis.EncryptBN254(t.Context(), parameters, public, sp1CiphertextFixtureBinding(statementID), payload, sink, capBytes)
+	written, err := praxis.EncryptBN254(t.Context(), parameters, assigned, sp1CiphertextFixtureBinding(statementID), payload, sink, capBytes)
 	if err != nil || written != size || written != sink.written {
 		t.Fatalf("windowed ciphertext stream bytes=%d sink_bytes=%d projected_bytes=%d: %v", written, sink.written, size, err)
 	}

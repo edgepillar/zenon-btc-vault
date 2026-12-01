@@ -23,9 +23,58 @@ type directMillerResidue struct {
 
 func (c *directMillerResidue) Define(api frontend.API) error {
 	if c.FoldFixed {
-		return directfp.AssertFoldedMillerResidue(api, c.Accumulator, c.Inverse, c.Correction, c.FixedInverse)
+		return directfp.AssertFoldedMillerResidue(api, c.Accumulator, c.Inverse, &c.Correction, c.FixedInverse)
 	}
 	return directfp.AssertMillerResidue(api, c.Accumulator, c.Inverse, c.Correction)
+}
+
+type directMillerUnitResidue struct {
+	Accumulator, Inverse directfp.Fp12
+	FixedInverse         bn254.E12 `gnark:"-"`
+}
+
+func (c *directMillerUnitResidue) Define(api frontend.API) error {
+	return directfp.AssertFoldedMillerResidue(api, c.Accumulator, c.Inverse, nil, c.FixedInverse)
+}
+
+func bindMillerUnitResidue(kind, millerWire string, accumulator, inverse, fixedInverse bn254.E12, link *linkedRelease) error {
+	shape := &directMillerUnitResidue{FixedInverse: fixedInverse}
+	terminal, err := link.compileStage("release-"+kind+"-residue-terminal", shape)
+	if err != nil {
+		return err
+	}
+	finish := *shape
+	finish.Accumulator = directfp.ValueOfFp12(accumulator)
+	finish.Inverse = directfp.ValueOfFp12(inverse)
+	if err := link.bindStage(kind+"-residue-terminal", terminal, &finish,
+		sharedReleasePort("Accumulator", millerWire), sharedReleasePort("Inverse", kind+".residue.inverse")); err != nil {
+		return err
+	}
+	if link.publicOnly {
+		return nil
+	}
+	var one fp.Element
+	one.SetOne()
+	accumulator.C0.B0.A0.Add(&accumulator.C0.B0.A0, &one)
+	if accumulator.IsZero() {
+		accumulator.C0.B0.A0.SetOne()
+	}
+	finish.Accumulator = directfp.ValueOfFp12(accumulator)
+	err = solveReleaseRelation(terminal, &finish)
+	var failure *bn254cs.UnsatisfiedConstraintError
+	if !errors.As(err, &failure) {
+		return fmt.Errorf("the unit residue equation must reject a changed accumulator: %v", err)
+	}
+	return nil
+}
+
+func millerResidueCorrection(accumulator, inverse, fixed bn254.E12) bn254.E12 {
+	var squared, factor, correction bn254.E12
+	squared.FrobeniusSquare(&inverse)
+	factor.Mul(&inverse, &squared).Frobenius(&factor)
+	squared.Inverse(&squared)
+	correction.Mul(&accumulator, &factor).Mul(&correction, &squared).Mul(&correction, &fixed)
+	return correction
 }
 
 type millerResidueWitness struct {

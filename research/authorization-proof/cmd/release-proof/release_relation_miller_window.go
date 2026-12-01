@@ -3,8 +3,10 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/frontend"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
@@ -28,6 +30,7 @@ type millerWindowPair struct {
 type sp1MillerWindow struct {
 	variable, fixed millerWindowPair
 	splitDigits     bool
+	unitResidue     bool
 }
 
 func buildMillerWindowPair(base bn254.G2Affine) (millerWindowPair, error) {
@@ -173,6 +176,76 @@ type millerWindowAccumulator struct {
 	wire  string
 }
 
+func (w *sp1MillerWindow) productLine(index int, scales []millerPointScale, axis bn254.E2) (bn254.E12, bn254.E2, bn254.E2) {
+	x, y := scales[0].evaluate(w.variable.additions[index])
+	fixedX, fixedY := scales[1].evaluate(w.fixed.additions[index])
+	var factor, lead bn254.E12
+	lead.C0.B0 = axis
+	factor.SetOne().MulBy34(&x, &y)
+	factor.MulBy34(&fixedX, &fixedY)
+	factor.Mul(&factor, &lead).Conjugate(&factor).Inverse(&factor)
+	return factor, *x.Mul(&x, &axis), *y.Mul(&y, &axis)
+}
+
+func (w *sp1MillerWindow) normalizeResidue(inverse, fixed bn254.E12, tables []millerLineTable, scales []millerPointScale, axis *bn254.E2) (bn254.E12, error) {
+	var table [8]bn254.E12
+	table[1] = inverse
+	work := inverse
+	last := len(sp1WindowDigits) - 1
+	// Scaling the starting inverse by s in Fp6* scales a table entry
+	// for d by s^d. Both signs divide by that same power because
+	// conjugation fixes s. The tail leaves the scale unchanged.
+	degree := big.NewInt(1)
+	var digitDegree big.Int
+	for round := last - 1; round >= 0; round-- {
+		if round == last-3 {
+			for i, operands := range sp1WindowAdditions {
+				left, right := &table[operands[0]], &table[operands[1]]
+				factor, _, _ := w.productLine(i, scales, *axis)
+				result := &table[operands[0]+operands[1]]
+				result.Mul(left, right).Mul(result, &factor)
+			}
+		}
+		digit := sp1WindowDigits[round]
+		magnitude := millerDigitMagnitude(digit)
+		degree.Lsh(degree, 1).Sub(degree, digitDegree.SetInt64(int64(magnitude)))
+		var residue *bn254.E12
+		lineCount := 1
+		if digit != 0 {
+			factor := table[magnitude]
+			if digit < 0 {
+				factor.Conjugate(&factor)
+			}
+			residue = &factor
+			lineCount = 2
+		}
+		work, _ = fusedMillerTransition(work, millerRoundFactors(tables, scales, round, lineCount, axis), residue, true)
+		if round >= last-2 {
+			table[1<<(last-round)] = work
+		}
+	}
+	work, _ = fusedMillerTransition(work, millerRoundFactors(tables, scales, -1, 2, axis), nil, false)
+	correction := millerResidueCorrection(work, inverse, fixed)
+	if correction.IsZero() || !correction.C1.IsZero() {
+		return bn254.E12{}, errors.New("the unscaled window correction is outside Fp6*")
+	}
+	p := fp.Modulus()
+	degree.Add(degree, new(big.Int).Exp(p, big.NewInt(3), nil))
+	degree.Sub(degree, new(big.Int).Mul(p, p)).Add(degree, p)
+	order := new(big.Int).Exp(p, big.NewInt(6), nil)
+	order.Sub(order, big.NewInt(1))
+	power := new(big.Int).ModInverse(degree, order)
+	if power == nil {
+		return bn254.E12{}, errors.New("the window correction scale is not invertible modulo p^6-1")
+	}
+	// This scale makes the terminal correction one. It preserves the
+	// original pairing relation in the quotient by Fp6*.
+	power.Neg(power).Mod(power, order)
+	var scale bn254.E12
+	scale.Exp(correction, power)
+	return *inverse.Mul(&inverse, &scale), nil
+}
+
 func bindMillerWindowProducts(link *linkedRelease, scales []millerPointScale, normalization *directMillerNormalization,
 	accumulators map[int8]millerWindowAccumulator) error {
 	for i, operands := range sp1WindowAdditions {
@@ -180,16 +253,9 @@ func bindMillerWindowProducts(link *linkedRelease, scales []millerPointScale, no
 		left, right := accumulators[operands[0]], accumulators[operands[1]]
 		fixedLine := link.millerWindow.fixed.additions[i]
 		fixed := directfp.FixedMillerLine{R0: fixedFp2(fixedLine.R0), R1: fixedFp2(fixedLine.R1)}
-		x, y := scales[0].evaluate(link.millerWindow.variable.additions[i])
-		var scaledX, scaledY bn254.E2
-		scaledLine := directMillerLine(*scaledX.Mul(&x, &link.variableAxis), *scaledY.Mul(&y, &link.variableAxis))
-		var factor, value bn254.E12
-		factor.SetOne().MulBy34(&x, &y)
-		x, y = scales[1].evaluate(fixedLine)
-		factor.MulBy34(&x, &y)
-		var lead bn254.E12
-		lead.C0.B0 = link.variableAxis
-		factor.Mul(&factor, &lead).Conjugate(&factor).Inverse(&factor)
+		factor, scaledX, scaledY := link.millerWindow.productLine(i, scales, link.variableAxis)
+		scaledLine := directMillerLine(scaledX, scaledY)
+		var value bn254.E12
 		value.Mul(&left.value, &right.value).Mul(&value, &factor)
 		wire := fmt.Sprintf("groth16.miller.window.%d", multiple)
 		shape, err := link.compileStage(wire, &directMillerWindowProduct{Fixed: fixed})

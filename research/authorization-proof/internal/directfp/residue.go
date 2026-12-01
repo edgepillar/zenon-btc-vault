@@ -35,8 +35,9 @@ func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction
 
 // AssertFoldedMillerResidue moves the fixed Miller value to the correction
 // side and folds the Frobenius maps into the adjoining products. Only
-// inverse * inverse^(p^2) requires a materialized field element.
-func AssertFoldedMillerResidue(api frontend.API, accumulator, inverse Fp12, correction Fp6, fixedInverse bn254.E12) error {
+// inverse * inverse^(p^2) requires a materialized field element. A nil
+// correction fixes the right-hand multiplier to the Fp6 unit.
+func AssertFoldedMillerResidue(api frontend.API, accumulator, inverse Fp12, correction *Fp6, fixedInverse bn254.E12) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -48,14 +49,17 @@ func AssertFoldedMillerResidue(api frontend.API, accumulator, inverse Fp12, corr
 	f.assertCanonical12(inverse)
 	f.assertNonzero12(accumulator)
 	f.assertNonzero12(inverse)
-	for _, coefficient := range [...]Fp2{correction.B0, correction.B1, correction.B2} {
-		assertCanonical(api, coefficient.A0, coefficient.A1)
+	even := []towerTerm{{power: 0, value: Fp2{ValueOfFp(big.NewInt(1)), zero}}}
+	if correction != nil {
+		for _, coefficient := range [...]Fp2{correction.B0, correction.B1, correction.B2} {
+			assertCanonical(api, coefficient.A0, coefficient.A1)
+		}
+		even = []towerTerm{{power: 0, value: correction.B0}, {power: 2, value: correction.B1}, {power: 4, value: correction.B2}}
 	}
 	squared := foldedTowerMap(inverse, func(a *bn254.E12) { a.FrobeniusSquare(a) })
 	product := fp12FromPowers(f.convolveTower(inverse.powers(), squared, 6, false, nil, true))
 	factor := foldedTowerMap(product, func(a *bn254.E12) { a.Frobenius(a) })
 	base := foldedTowerMap(inverse, func(a *bn254.E12) { a.FrobeniusSquare(a).Mul(a, &fixedInverse) })
-	even := []towerTerm{{power: 0, value: correction.B0}, {power: 2, value: correction.B1}, {power: 4, value: correction.B2}}
 	f.assertTowerProductEquality(accumulator.powers(), factor, even, base, false, false, false)
 	return nil
 }
