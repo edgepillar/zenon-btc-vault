@@ -32,16 +32,16 @@ func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points,
 }
 
 // AssertG2DoubleLine checks a doubling on the scaled twist. The evaluated
-// C3 coefficient is the slope on that curve. In a linked step, the
-// scaling stage or the preceding line step constrains the inputs.
+// C3 coefficient is the slope on that curve. Linked loop steps also
+// require a finite twist anchor and the validated Miller trajectory.
 func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, interceptScale Limbs, linked bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
-	assertCanonical(api, line.C3.A0, line.C3.A1)
-	f.assertDoubleSlopeG2(before, line.C3)
+	f.checkMillerInputs(linked, line.C3.A0, line.C3.A1)
+	f.assertDoubleSlopeG2(before, line.C3, !linked)
 	f.assertG2LineStep(before, before.X, after, line, interceptScale)
 	return nil
 }
@@ -56,11 +56,11 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	first, second := lines[0].C3, lines[1].C3
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
 		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
-	assertCanonical(api, first.A0, first.A1, second.A0, second.A1)
-	f.assertAddSlopeG2(before, addend, first)
+	f.checkMillerInputs(linked, first.A0, first.A1, second.A0, second.A1)
+	f.assertAddSlopeG2(before, addend, first, !linked)
 	xTerms := g2SlopeX(before.X, addend.X, first)
-	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
-	f.assertDoubleAddSecondSlope(before, x3, first, second)
+	x3 := Fp2{f.reduceProductSum(xTerms[0], nil, linked), f.reduceProductSum(xTerms[1], nil, linked)}
+	f.assertDoubleAddSecondSlope(before, x3, first, second, !linked)
 	f.assertMillerIntercept(before, lines[0], interceptScale)
 	f.assertG2LineStep(before, x3, after, lines[1], interceptScale)
 	return nil
@@ -78,14 +78,16 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
 		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
 	doubling, first, second := lines[0].C3, lines[1].C3, lines[2].C3
-	assertCanonical(api, doubling.A0, doubling.A1, first.A0, first.A1, second.A0, second.A1)
-	f.assertDoubleSlopeG2(before, doubling)
+	f.checkMillerInputs(linked, doubling.A0, doubling.A1, first.A0, first.A1, second.A0, second.A1)
+	f.assertDoubleSlopeG2(before, doubling, !linked)
 	f.assertMillerIntercept(before, lines[0], interceptScale)
 	xTerms := g2SlopeX(before.X, before.X, doubling)
-	middleX := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
+	middleX := Fp2{f.reduceProductSum(xTerms[0], nil, linked), f.reduceProductSum(xTerms[1], nil, linked)}
 	middleY := g2LineY(middleX, lines[0], interceptScale)
 
-	f.assertDistinct2(middleX, addend.X)
+	if !linked {
+		f.assertDistinct2(middleX, addend.X)
+	}
 	slopeTerms := g2SlopeTimesXDifference(first, middleX, addend.X)
 	one := singleLimb(1)
 	for i, y := range [2]Limbs{addend.Y.A0, addend.Y.A1} {
@@ -93,8 +95,10 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 		f.reduceProductSum(append(terms, weightedProduct{y, one, -1, nil}), &zero, true)
 	}
 	xTerms = g2SlopeX(middleX, addend.X, first)
-	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
-	f.assertDistinct2(middleX, x3)
+	x3 := Fp2{f.reduceProductSum(xTerms[0], nil, linked), f.reduceProductSum(xTerms[1], nil, linked)}
+	if !linked {
+		f.assertDistinct2(middleX, x3)
+	}
 	firstTerms := g2SlopeTimesXDifference(first, middleX, x3)
 	secondTerms := g2SlopeTimesXDifference(second, middleX, x3)
 	for i := range middleY {
@@ -120,8 +124,10 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 }
 
 // The second slope satisfies (first + second)*(x3 - x1) = -2*y1.
-func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2) {
-	f.assertDistinct2(before.X, x3)
+func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2, checkDenominator bool) {
+	if checkDenominator {
+		f.assertDistinct2(before.X, x3)
+	}
 	firstTerms := g2SlopeTimesXDifference(first, before.X, x3)
 	secondTerms := g2SlopeTimesXDifference(second, before.X, x3)
 	one := singleLimb(1)
@@ -142,11 +148,11 @@ func AssertG2FrobeniusLines(api frontend.API, base, before G2Point, lines [2]Mil
 	first, second := lines[1].C3, lines[0].C3
 	f.checkMillerInputs(linked, interceptScale, base.X.A0, base.X.A1, base.Y.A0, base.Y.A1,
 		before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
-	assertCanonical(api, first.A0, first.A1, second.A0, second.A1)
+	f.checkMillerInputs(linked, first.A0, first.A1, second.A0, second.A1)
 	psi := f.frobeniusG2()
 	firstAddend := psi(base)
 	secondAddend := f.negG2(psi(firstAddend))
-	f.assertAddSlopeG2(before, firstAddend, first)
+	f.assertAddSlopeG2(before, firstAddend, first, true)
 	f.assertMillerIntercept(before, lines[1], interceptScale)
 	xTerms := g2SlopeX(before.X, firstAddend.X, first)
 	middleX := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}

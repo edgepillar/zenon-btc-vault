@@ -69,8 +69,7 @@ func AssertG2SubgroupFromMillerLoop(api frontend.API, q, loop G2Point) error {
 	// The sextic twist has order r*(2*p-r) (eprint 2022/352, Ex. 1).
 	// Because multiplication by six is injective on that group,
 	// F([6*s]Q)=[6]Q is equivalent to F([s]Q)=Q.
-	order := new(big.Int).Lsh(fp.Modulus(), 1)
-	order.Sub(order, fr.Modulus()).Mul(order, fr.Modulus())
+	order := g2TwistOrder()
 	if new(big.Int).GCD(nil, nil, order, big.NewInt(6)).Cmp(big.NewInt(1)) != 0 {
 		return errors.New("six must be coprime to the BN254 twist order")
 	}
@@ -81,6 +80,49 @@ func AssertG2SubgroupFromMillerLoop(api frontend.API, q, loop G2Point) error {
 	scaledSeed := f.addG2(loop, f.negG2(doubled))
 	six := f.doubleG2(f.addG2(doubled, q))
 	f.assertEqualG2(f.subgroupEndomorphism(scaledSeed), six)
+	return nil
+}
+
+func g2TwistOrder() *big.Int {
+	r := fr.Modulus()
+	order := new(big.Int).Lsh(fp.Modulus(), 1)
+	return order.Sub(order, r).Mul(order, r)
+}
+
+// ValidateMillerG2Trajectory checks the affine denominators for the signed
+// loop on the entire BN254 twist. The linked verifier anchors the trace to
+// a finite point on that twist, then checks subgroup membership from its end.
+// The Frobenius additions use their own distinctness checks.
+func ValidateMillerG2Trajectory(digits [len(bn254.LoopCounter)]int8) error {
+	order := g2TwistOrder()
+	last := len(digits) - 1
+	if order.Bit(0) != 1 || digits[last] != 1 {
+		return errors.New("unexpected G2 twist order or Miller leading digit")
+	}
+	state, one := big.NewInt(1), big.NewInt(1)
+	for i := last - 1; i >= 0; i-- {
+		digit := digits[i]
+		if digit < -1 || digit > 1 {
+			return errors.New("invalid signed G2 Miller digit")
+		}
+		d := big.NewInt(int64(digit))
+		next := new(big.Int).Lsh(state, 1)
+		next.Add(next, d)
+		if digit != 0 {
+			// P and dQ have distinct X unless (n ± d)Q is zero.
+			// P and P+dQ are distinct up to sign unless dQ or
+			// (2n+d)Q is zero. A unit modulo the twist order
+			// cannot send a finite point to infinity.
+			for _, multiple := range [3]*big.Int{new(big.Int).Sub(state, d), new(big.Int).Add(state, d), next} {
+				if new(big.Int).GCD(nil, nil, order, multiple).Cmp(one) != 0 {
+					return errors.New("the G2 Miller loop may encounter an exceptional affine addition")
+				}
+			}
+		}
+		// In an odd-order group a finite point doubles to another
+		// finite point and has nonzero Y.
+		state = next
+	}
 	return nil
 }
 
@@ -153,13 +195,15 @@ func (f field) addG2(a, b G2Point) G2Point {
 
 func (f field) doubleSlopeG2(q G2Point) Fp2 {
 	slope := f.slopeHint(g2DoubleSlopeWitness, q.X, q.Y)
-	f.assertDoubleSlopeG2(q, slope)
+	f.assertDoubleSlopeG2(q, slope, true)
 	return slope
 }
 
-func (f field) assertDoubleSlopeG2(q G2Point, slope Fp2) {
+func (f field) assertDoubleSlopeG2(q G2Point, slope Fp2, checkDenominator bool) {
 	// Over the odd prime field, Y != 0 also implies 2Y != 0.
-	f.assertNonzero2(q.Y)
+	if checkDenominator {
+		f.assertNonzero2(q.Y)
+	}
 	f.assertProductSum([]weightedProduct{
 		{slope.A0, q.Y.A0, 2, nil}, {slope.A1, q.Y.A1, -2, nil},
 		{q.X.A0, q.X.A0, -3, nil}, {q.X.A1, q.X.A1, 3, nil},
@@ -171,12 +215,14 @@ func (f field) assertDoubleSlopeG2(q G2Point, slope Fp2) {
 
 func (f field) addSlopeG2(a, b G2Point) Fp2 {
 	slope := f.slopeHint(g2AddSlopeWitness, a.X, b.X, a.Y, b.Y)
-	f.assertAddSlopeG2(a, b, slope)
+	f.assertAddSlopeG2(a, b, slope, true)
 	return slope
 }
 
-func (f field) assertAddSlopeG2(a, b G2Point, slope Fp2) {
-	f.assertDistinct2(a.X, b.X)
+func (f field) assertAddSlopeG2(a, b G2Point, slope Fp2, checkDenominator bool) {
+	if checkDenominator {
+		f.assertDistinct2(a.X, b.X)
+	}
 	terms := g2SlopeTimesXDifference(slope, a.X, b.X)
 	one := singleLimb(1)
 	f.assertProductSum(append(terms[0], weightedProduct{a.Y.A0, one, 1, nil}, weightedProduct{b.Y.A0, one, -1, nil}), zero)

@@ -92,6 +92,11 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		// nonsquare and a finite G1 point cannot have X = 0.
 		return millerLineTable{}, errors.New("expected nonzero G1 coordinates for the scaled Miller trajectory")
 	}
+	if link != nil {
+		if err := directfp.ValidateMillerG2Trajectory(bn254.LoopCounter); err != nil {
+			return millerLineTable{}, err
+		}
+	}
 	scale := millerScaleOf(point)
 	var xScale, yScale, intercept fp.Element
 	xScale.Square(&scale.negXOverY)
@@ -110,8 +115,9 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		return link.bindStage(name, cs, assignment, append(ports,
 			sharedReleasePort("InterceptScale", "g2.intercept-scale"))...)
 	}
-	// The linked base, addends and scale are canonical at scaling or
-	// negation. Each line stage constrains its output point for the next.
+	// The membership stage constrains the unscaled base to the twist.
+	// Scaling anchors the linked trajectory there, and each line stage
+	// constrains its output point for the next.
 	double, err := link.compileStage("release-g2-miller-double-line", &directG2DoubleLine{LinkedInputs: link != nil})
 	if err != nil {
 		return millerLineTable{}, err
