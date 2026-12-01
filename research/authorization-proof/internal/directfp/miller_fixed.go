@@ -70,14 +70,36 @@ func AssertMillerShiftedScales(api frontend.API, scale MillerScale, powers Mille
 }
 
 func (f field) millerFixedMul(value Limbs, shifted MillerShiftedScale, coefficient MillerCoefficient, addOne, linked bool) Limbs {
+	f.checkMillerCoefficient(coefficient, linked)
+	values := [millerChunkCount]Limbs{value}
+	copy(values[1:], shifted[:])
+	return f.reduceMillerLinear(values[:], coefficient[:], addOne, nil)
+}
+
+func (f field) checkMillerCoefficient(coefficient MillerCoefficient, linked bool) {
 	if !linked {
 		for _, digit := range coefficient {
 			f.api.ToBinary(digit, millerChunkBits)
 		}
 	}
+}
+
+// millerFixedWide keeps the limbs as linear combinations of shifted
+// scales. Its result is used only by the wide product equality.
+func (f field) millerFixedWide(value Limbs, shifted MillerShiftedScale, coefficient MillerCoefficient, addOne, linked bool) Limbs {
+	f.checkMillerCoefficient(coefficient, linked)
 	values := [millerChunkCount]Limbs{value}
 	copy(values[1:], shifted[:])
-	return f.reduceMillerLinear(values[:], coefficient[:], addOne, nil)
+	result := zero
+	if addOne {
+		result[0] = 1
+	}
+	for i, scale := range values {
+		for j, limb := range scale {
+			result[j] = f.api.Add(result[j], f.api.Mul(coefficient[i], limb))
+		}
+	}
+	return result
 }
 
 // reduceMillerLinear checks sum(c[i]*x[i])+e = p*q+result. The coefficient

@@ -147,6 +147,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			factors = append(factors, evaluated[i].powers())
 		}
 	}
+	wideFinal := false
 	for i, pair := range fixedPairs {
 		scale := scales[i]
 		basis := shifted[i]
@@ -166,14 +167,22 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
 		order := [5]int{3, 0, 2, 1, 4}
 		terms := make([]towerTerm, len(weights))
+		evaluate := f.millerFixedMul
+		// The last factor can stay wide when the transition compares
+		// two products. Other factors can be used as divisors or inputs
+		// to the ordinary bounded tower reductions.
+		if i == len(fixedPairs)-1 && len(factors) > 0 && (!square || residue != nil || len(factors) > 1) {
+			wideFinal = true
+			evaluate = f.millerFixedWide
+		}
 		for power, coefficient := range pair.Coefficients {
 			shifts := basis[order[power]]
 			for _, shift := range shifts {
 				rangeLimbs(api, shift)
 			}
 			terms[power] = towerTerm{power, Fp2{
-				f.millerFixedMul(weights[power], shifts, coefficient[0], power == 0, linkedInputs),
-				f.millerFixedMul(weights[power], shifts, coefficient[1], false, linkedInputs),
+				evaluate(weights[power], shifts, coefficient[0], power == 0, linkedInputs),
+				evaluate(weights[power], shifts, coefficient[1], false, linkedInputs),
 			}}
 		}
 		factors = append(factors, terms)
@@ -191,7 +200,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 				return errors.New("Miller transition already binds the square quotient to its output")
 			}
 			checkAccumulator(after)
-			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true, true)
+			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true, true, false)
 			return nil
 		}
 		if len(middle) != 1 {
@@ -202,7 +211,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			rangeLimbs(api, coefficient.A0)
 			rangeLimbs(api, coefficient.A1)
 		}
-		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, true)
+		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, true, false)
 	}
 	if len(factors) == 1 {
 		f.convolveTower(work.powers(), factors[0], 6, false, after.powers(), true)
@@ -212,7 +221,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		work = fp12FromPowers(f.convolveTower(work.powers(), factor, 6, false, nil, true))
 	}
 	checkAccumulator(after)
-	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false, true)
+	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false, true, wideFinal)
 	return nil
 }
 

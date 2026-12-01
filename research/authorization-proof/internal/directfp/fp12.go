@@ -128,15 +128,21 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target [
 }
 
 // assertTowerProductEquality compares two products directly. An optional
-// conjugation changes the signs at odd powers in the last factor.
-func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square, conjugateD bool) {
+// conjugation changes the signs at odd powers in the last factor. That
+// factor can use the wider fixed-coefficient bounds.
+func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square, conjugateD, wideD bool) {
 	left := towerProducts(a, b, 6, square, false)
 	right := towerProducts(c, d, 6, false, conjugateD)
 	check := func(positive, negative []weightedProduct) {
 		for i := range negative {
 			negative[i].weight = -negative[i].weight
 		}
-		f.reduceProductSum(append(positive, negative...), &zero, true)
+		terms := append(positive, negative...)
+		if wideD {
+			f.assertMillerWideProductSum(terms)
+			return
+		}
+		f.reduceProductSum(terms, &zero, true)
 	}
 	for i, coefficient := range left {
 		check(coefficient.real, right[i].real)

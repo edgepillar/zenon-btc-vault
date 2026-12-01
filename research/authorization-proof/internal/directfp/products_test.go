@@ -106,3 +106,62 @@ func TestProductSumCarryBounds(t *testing.T) {
 		}
 	}
 }
+
+type millerWideProductCircuit struct {
+	Left, Scale, Result Limbs
+	Shifted             MillerShiftedScale
+	Coefficient         MillerCoefficient
+}
+
+func (c *millerWideProductCircuit) Define(api frontend.API) error {
+	for _, value := range []Limbs{c.Left, c.Scale, c.Result} {
+		rangeLimbs(api, value)
+	}
+	for _, shifted := range c.Shifted {
+		rangeLimbs(api, shifted)
+	}
+	f := field{api}
+	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
+	f.assertMillerWideProductSum([]weightedProduct{{c.Left, wide, 255}, {c.Result, singleLimb(1), -1}})
+	return nil
+}
+
+func TestMillerWideProduct(t *testing.T) {
+	const maxDigit = 1<<millerChunkBits - 1
+	one, p := big.NewInt(1), fp.Modulus()
+	maxValue := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
+	wide := new(big.Int).Mul(maxValue, big.NewInt(millerChunkCount*maxDigit))
+	wide.Add(wide, one)
+	result := new(big.Int).Mul(maxValue, wide)
+	result.Mul(result, big.NewInt(255)).Mod(result, p)
+	valid := millerWideProductCircuit{Left: ValueOfFp(maxValue), Scale: ValueOfFp(maxValue), Result: ValueOfFp(result)}
+	for i := range valid.Coefficient {
+		valid.Coefficient[i] = uint64(maxDigit)
+	}
+	for i := range valid.Shifted {
+		valid.Shifted[i] = valid.Scale
+	}
+	changed := valid
+	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(result, one), p))
+	for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
+		t.Run(curve.String(), func(t *testing.T) {
+			cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, &millerWideProductCircuit{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			solve := func(assignment *millerWideProductCircuit) error {
+				w, err := frontend.NewWitness(assignment, curve.ScalarField())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cs.IsSolved(w)
+			}
+			if err := solve(&valid); err != nil {
+				t.Fatalf("maximum wide coefficient failed: %v", err)
+			}
+			if err := solve(&changed); err == nil {
+				t.Fatal("wide product accepted a changed modular result")
+			}
+		})
+	}
+}
