@@ -41,7 +41,7 @@ on:
         description: Archived Groth16 proof for layout replay in run:attempt:commit:proof-sha256 format
         type: string
       sp1_proving_swap:
-        description: Allow bounded hosted swap for SP1 compression
+        description: Allow bounded hosted swap for SP1 compression or wrapping
         type: boolean
         default: false
 

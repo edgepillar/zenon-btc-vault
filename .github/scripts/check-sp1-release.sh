@@ -186,7 +186,7 @@ run_bounded_sp1() {
       --setenv=ELEMENT_THRESHOLD=67108864 --setenv=HEIGHT_THRESHOLD=1048576 \
       --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152)
   fi
-  if [[ "$phase" == compress ]]; then
+  if [[ "$phase" == compress || "$phase" == wrap ]]; then
     swap_max="${proving_swap_limit:-0}"
   fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
@@ -195,7 +195,8 @@ run_bounded_sp1() {
     # remaining within the hard cap and the host's independent reserve.
     memory_high=$memory_max
   fi
-  printf 'RELEASE_SP1_PHASE_LIMITS phase=%s memory_high_bytes=%d memory_max_bytes=%d\n' "$phase" "$memory_high" "$memory_max"
+  printf 'RELEASE_SP1_PHASE_LIMITS phase=%s memory_high_bytes=%d memory_max_bytes=%d swap_max_bytes=%d\n' \
+    "$phase" "$memory_high" "$memory_max" "$swap_max"
   echo "RELEASE_SP1_PHASE $phase"
   sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
@@ -214,9 +215,18 @@ if [[ -n "${worker_source:-}" ]]; then
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
 fi
-if [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+if [[ "$mode" == wrap ]]; then
+  mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
+  timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
+    --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
+fi
+if [[ ( "$mode" == compress || "$mode" == wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
-  enable_prover_swap "$build_root" 24
+  fit_swap_to_disk=false
+  if [[ "$mode" == wrap ]]; then
+    fit_swap_to_disk=true
+  fi
+  enable_prover_swap "$build_root" 24 "$fit_swap_to_disk"
   swap_available_kib="$(awk '$1 == "SwapFree:" {print $2; exit}' /proc/meminfo)"
   [[ "$swap_available_kib" =~ ^[0-9]+$ ]]
   proving_swap_limit=$((swap_available_kib * 1024 - 1073741824))
@@ -229,11 +239,6 @@ if [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   fi
   printf 'RELEASE_SP1_SWAP available_bytes=%d reserve_bytes=1073741824 service_max_bytes=%d\n' \
     "$((swap_available_kib * 1024))" "$proving_swap_limit"
-fi
-if [[ "$mode" == wrap ]]; then
-  mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
-  timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
-    --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
 fi
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 duration=70m

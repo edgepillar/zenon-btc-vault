@@ -2703,6 +2703,15 @@ hard limit and circuit installation disk reserve still apply. It records
 the worker phases, CPU use, memory throttling and OOM counters.
 [Wrap timeout and cgroup samples](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641776600/job/142622536451)
 
+The next attempt verified the same archived proof, reached
+`SHRINK_WRAP_START` and was killed at the 13,590,323,200-byte cgroup
+memory limit. It produced no native Groth16 proof. The opt-in recovery
+reuses that archive. It measures disk headroom after the 8,412,162,107-byte
+circuit installation, reserves 12 GiB of free disk and 1 GiB of system
+swap, and caps the wrapper's swap at 8 GiB. The 2 GiB host memory margin
+and the 165-minute wrap deadline still apply.
+[Shrink-wrap memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46655889624/job/142672119531)
+
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
 archive and exact 356-byte proof. The producing SP1 step must have
@@ -2809,6 +2818,11 @@ compiling partial linear expressions. The first trial reached the
 four-minute plan deadline after passing the arithmetic controls.
 [First eight-bit trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46653328827/job/142663060897)
 
+With batched sums and inline digit expressions the plan took 87.23
+seconds and peaked at 8,944,992 KiB. It produced the same coordinate
+count and size projection as the separate digit wires.
+[Batched inline digit comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46654497443/job/142667181218)
+
 At `aac933aff8d284af41b11bc310becee6fc70a028` the plan finished in
 32.61 seconds at 2,018,992 KiB peak RSS. The layout uses 684,947
 coordinates and saves 14,786 quotient and 14,902 carry coordinates.
@@ -2819,3 +2833,44 @@ complete 35-byte-payload ciphertext. Both compact Miller fixtures
 passed, as did the maximum representative and changed remainder
 controls. The necessary 100-bit witness limit remains 470,756.
 [Packed-digit layout and tests](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46655302789/job/142670019224)
+
+#### Reusing BN254 point multiplication tables
+
+The BN254 ciphertext writer now precomputes signed windows of both
+generators once per stream. Each subsequent batch uses mixed additions
+and a batch conversion to affine coordinates. The table lookups depend
+on the scalar digits.
+
+At `077275b64c44c269920edccd942148c4a3b1deec`, the compressed encodings
+matched gnark-crypto for 4,096 scalars in both groups. The input set
+included zero, `r-1`, each single-bit scalar and deterministic samples.
+Table construction took 48 ms. The two-group batches took 200 ms with
+the reference path and 26 ms with the retained tables. The 12,637-byte
+fixture opened with its valid witness and refused the altered payload.
+The auxiliary stream for the same compact layout took 4.339 seconds,
+compared with 44.336 seconds on the previous writer.
+[BN254 encoding and stream controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46658130700/job/142680055467)
+
+#### Five-bit Miller and four-bit G2 reduction digits
+
+The smaller G2 equations can use four-bit digits within the product
+budget. The Miller equations use five-bit digits. The first trial at
+`a09b11ec3f3aaaeeef3ecc42fc4ebaa2579921fb` saved 31,483 quotient and
+carry coordinates but added 55,880 other private coordinates. It used
+709,344 coordinates in total. The G2 compiler's linear sum compression
+introduced extra field words. The next revision keeps the products in
+their original quadratic rows, as the compact Miller compiler does.
+[Initial five- and four-bit trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46657414084/job/142677503111)
+
+At `f10e4fe98a52f13c3297c495ca2c8594e368f0e2`, the revised G2
+layout and both Miller fixtures passed. The plan took 60.88 seconds at
+4,197,864 KiB peak RSS. It used 654,480 witness coordinates, 30,467
+fewer than the eight-bit layout, with a 4,774,812,875-byte ciphertext
+projection for a 35-byte payload. The refitted 100-bit parameter screen
+still requires at most 470,756 coordinates at the tested row count and
+Gaussian parameter, leaving a gap of 183,724 coordinates.
+[Revised G2 layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46659628830/job/142685359090)
+
+The parameter checker takes the row coset size explicitly. The active
+SP1 layout uses 1,024. The archived unstructured SIS reference jobs
+pin 512 so their parameters remain reproducible.
