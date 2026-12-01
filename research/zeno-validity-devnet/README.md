@@ -312,6 +312,15 @@ The 290,730-byte archive `15545873017` has SHA-256
 The outer prover started on the same attempt.
 [Windowed BN254 outer proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143040646498)
 
+The outer proof completed in 1,280.09 seconds at 14,816,852 KiB peak
+RSS. The raw proof SHA-256 is
+`c7196940cc7f97b767373d2adfe8e14fa2966ee9f438ae5ce9e49da5853671b5`.
+Its 353,449-byte archive `15547813077` has SHA-256
+`8c75543ea5364f9b4dc68f77d586c75bd831e9422e17a25153da7620f6fd41e8`.
+The hosted release job and Proof A Groth16 job began on that attempt.
+[Windowed hosted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052866) ·
+[Windowed Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052724)
+
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
 registration determines the adaptive Miller verifier and the same
@@ -331,6 +340,19 @@ projection for a 16 KiB payload. The command took 375.65 seconds at
 10,070,408 KiB peak RSS. It ran in plan-only mode and uploaded zero
 artifacts.
 [Registered adaptive-47 plan and proof check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46745730290/job/142994825114)
+
+Run `46746175320`, attempt 1, at
+`b83cb60424d074ec3ed9133d812dde31c1829312` encrypted the 16 KiB
+fixture under the same registration and wrote a 10,735,282,664-byte
+ciphertext in 1,287.867 seconds. Its SHA-256 was
+`df97d56ea8bdc8fec1c3bbe4b516538119bab43a0c5009302daaca603cc70279`.
+After encryption, it fetched the retained 356-byte SP1 proof at SHA-256
+`50dd1922defb91978e9e5d199f436cf6ebcf37343bdf183260eab8bc0eb0826c`.
+The opener verified the proof and the full ciphertext digest, and
+authenticated all 16,384 original fixture bytes in 3,764.671 seconds.
+The opening command peaked at 10,498,932 KiB RSS. The ciphertext
+stayed on the hosted runner and the job uploaded zero artifacts.
+[Registered adaptive-47 round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46746175320/job/142996436947)
 
 The retained replay checks the successful source step timestamps
 for registration, Settlement, Proof B, Bitcoin confirmation and
