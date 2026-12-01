@@ -10,7 +10,7 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-func init() { solver.RegisterHint(foldedProductSumWitness) }
+func init() { solver.RegisterHint(foldedProductSumWitness, foldedWordWitness) }
 
 const compactFoldedBits = 8
 
@@ -89,12 +89,37 @@ func (f field) foldedWords(limbs Limbs) []frontend.Variable {
 	}
 	digits := Decompose(f.api, limbs)
 	words := make([]frontend.Variable, compactFoldedFormat.digits)
+	var expressions []frontend.Variable
+	var positions []int
 	for i := range words {
 		start := i * compactFoldedBits
 		words[i] = f.api.FromBinary(digits[start:min(start+compactFoldedBits, len(digits))]...)
+		if _, constant := f.api.Compiler().ConstantValue(words[i]); !constant {
+			expressions = append(expressions, words[i])
+			positions = append(positions, i)
+		}
+	}
+	if len(expressions) != 0 {
+		// Keep one circuit wire per digit when expanding large product
+		// rows. The Boolean lowering then substitutes its checked bits.
+		aliases := f.hint(foldedWordWitness, len(expressions), expressions...)
+		for j, i := range positions {
+			f.api.AssertIsEqual(aliases[j], words[i])
+			words[i] = aliases[j]
+		}
 	}
 	f.compactFold.values = append(f.compactFold.values, foldedOperand{limbs, words})
 	return words
+}
+
+func foldedWordWitness(_ *big.Int, in, out []*big.Int) error {
+	if len(in) != len(out) {
+		return errors.New("unexpected folded digit alias shape")
+	}
+	for i, value := range in {
+		out[i].Set(value)
+	}
+	return nil
 }
 
 func (f field) rangeFoldedLimbs(limbs Limbs) {
