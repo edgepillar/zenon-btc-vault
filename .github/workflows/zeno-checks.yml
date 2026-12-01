@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -49,6 +49,21 @@ env:
   GIT_CONFIG_VALUE_1: 'git@github.com:'
 
 jobs:
+  release-sp1-circuit-audit:
+    if: inputs.sprint_b == 'release-sp1-circuit-audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Stream and hash the published SP1 Groth16 circuit
+        shell: bash
+        timeout-minutes: 22
+        run: |
+          timeout --kill-after=10s 21m python3 -B research/zeno-settlement-proof/install-circuit.py --sp1-manifest |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
   settlement-smt-benchmark:
     if: inputs.sprint_b == 'settlement-benchmark'
     runs-on: ubuntu-24.04
