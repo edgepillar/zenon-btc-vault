@@ -256,6 +256,14 @@ that transition.
 [Registration and pre-seal verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315098) ·
 [Registration archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15544860293)
 
+The sealing step finished at 21:59:57 UTC on December 1, 2026. The
+same job published the seal and SP1 verifier as archive `15543302969`,
+1,111 bytes, with archive SHA-256
+`25b693faf7cfecda4973325bfdb11d5296732e980097713762a6a63aa037ab46`.
+The archive was created during the successful upload step. The native
+checkpoint gate started at 21:59:58 UTC after that upload.
+[Seal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15543302969)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext

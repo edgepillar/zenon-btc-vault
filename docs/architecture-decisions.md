@@ -3529,6 +3529,27 @@ estimates leave the concrete opening time, full reduction cost and
 structured Module-SIS hardness open. The job uploaded zero artifacts.
 [Intermediate 10 GiB reference profiles](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46752978586/job/143020828755)
 
+Run `46753970522`, attempt 1, at
+`fd1d095e7097fb940cd073e63c458f36a802a421` kept the 63-row frame at
+10,737,405,288 bytes and varied the search range. The two estimates
+use 12,288 and 16,384 sample columns.
+
+| Search range | Flat reference log2 operations | Sufficient giant-step budget input |
+| ---: | ---: | ---: |
+| `3 * 2^62` | 107.162, 106.789 | 63,446,456,309,156 |
+| `7 * 2^61` | 107.447, 107.076 | 74,020,865,694,015 |
+| `15 * 2^60` | 107.625, 107.086 | 79,308,070,386,444 |
+| `31 * 2^59` | 107.628, 107.356 | 81,951,672,732,659 |
+| `63 * 2^58` | 107.629, 107.358 | 83,273,473,905,767 |
+
+The smallest tested range where both references exceed the counted
+`2^107.219169` terms is `31 * 2^59`. It reduces the sufficient interval
+budget by 3.125 percent from `2^64-2`, and the smaller reference leaves
+about `2^103.885903` operations for the remaining terms. The interval
+budget is an analytic bound. Full opening and structured security
+remain unverified for this design point.
+[63-row opening range comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46753970522/job/143024383125)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
