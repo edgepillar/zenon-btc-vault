@@ -108,6 +108,30 @@ export SP1_GROTH16_CIRCUIT_PATH="$build_root/sp1-groth16"
 cd "$profile/runner"
 timeout --kill-after=5s 6m cargo +stable generate-lockfile
 
+# The SDK's default CPU builder shares four proof permits between the
+# core and recursive stages even with one worker per queue. Serialize
+# those stages in the host build. The guest ELF was built and pinned
+# before this isolated Cargo checkout is changed.
+if [[ "$mode" == compress || "$mode" == prove ]]; then
+  worker_source="$(python3 -B - "$CARGO_HOME" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+checkouts = pathlib.Path(sys.argv[1]) / "git" / "checkouts"
+sources = list(checkouts.glob("sp1-*/*/crates/prover/src/worker/builder.rs"))
+assert len(sources) == 1, "expected one pinned SP1 worker builder"
+source = sources[0]
+body = source.read_bytes()
+assert hashlib.sha256(body).hexdigest() == "81edc3216fd75880b2930fe7381fc13c39d1ebf85fff060ceb6fede1dc3a90c6"
+original = b"let prover_permits = ProverSemaphore::new(4);"
+assert body.count(original) == 1, "unexpected SP1 CPU semaphore declaration"
+source.write_bytes(body.replace(original, b"let prover_permits = ProverSemaphore::new(1);"))
+print(source)
+PY
+  )"
+fi
+
 # Keep Rust workers and their descendants inside a service so the hosted
 # runner can report failures even when the prover exhausts its budget.
 run_bounded_sp1() {
@@ -146,6 +170,11 @@ run_bounded_sp1() {
 }
 
 run_bounded_sp1 build /usr/bin/timeout --kill-after=10s 38m "$(command -v cargo)" +stable build --locked --release
+if [[ -n "${worker_source:-}" ]]; then
+  worker_sha="$(sha256sum < "$worker_source")"
+  test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
+  printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
+fi
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 duration=70m
 if [[ "$mode" == execute ]]; then
