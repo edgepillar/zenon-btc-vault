@@ -2134,3 +2134,31 @@ a 2 GiB margin for its proving cap. It keeps the same statement, guest
 and one common proving permit. The build stage still uses 11 GiB.
 [Shared-permit memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599520449/job/142476932438) ·
 [Measured-headroom retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603900565)
+
+#### Fused fixed-line product equality
+
+When a Miller transition compares two products, the last fixed line pair
+can enter the product as a linear form in the shared shifted scales.
+Its unreduced coordinates are below `2^289`. The other operands of the
+comparison use 254-bit bounds. The scalar equation and two 154-bit carry
+blocks check the signed product difference using a biased 299-bit
+quotient. The arithmetic test uses the largest supported aggregate
+coefficient weight and rejects a changed modular result on both fields.
+
+The first trial supplied the fixed coefficient digits as circuit inputs.
+The Boolean lowering retained intermediates for those products. Despite
+passing the arithmetic tests, that layout projected 213,938,569,824
+encoded point bytes. A paired stage now compiles the verified key's line
+digits as literals. Its shifted scales remain bound to the same
+normalization and the final accumulator controls use its own compiled
+tail relation.
+
+With literal coefficients, the compact SP1 layout uses 1,427,007 Boolean
+coordinates, 10,509 constraints and a 16,777,216-point evaluation domain.
+The private Miller stage count fell from 677,048 to 635,820 bits.
+The encoded points project 30,818,568,992 bytes (28.70 GiB) before the
+header and payout. The projected size and necessary Praxis bounds remain
+open against the 10 GiB target.
+[First fusion trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46604744971/job/142494569830) ·
+[Literal coefficient measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46605353846/job/142496628229) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46605354167)
