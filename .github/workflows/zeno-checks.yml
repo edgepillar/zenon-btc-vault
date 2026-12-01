@@ -828,6 +828,10 @@ jobs:
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 470755 > "$work/params-470755.json"
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 591053 \
               --bn254-search-range 2251799813685248 > "$work/params-591053.json"
+            for range in 4503599627370496 18446744073709551614; do
+              python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
+                --witness-bits 654480 --bn254-search-range "$range" > "$work/params-654480-$range.json"
+            done
           else
             for rows in 77 103 127; do
               python3 -B "$parameter_check" --matrix-rows "$rows" > "$work/params-$rows.json"
@@ -857,7 +861,9 @@ jobs:
           bn254 = os.environ['PRAXIS_SIS_BN254'] == 'true'
           if bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
-                       (591_053, (12_288, 16_384, 32_768))]
+                       (591_053, (12_288, 16_384, 32_768)),
+                       ('654480-4503599627370496', (8_192, 12_288, 16_384)),
+                       ('654480-18446744073709551614', (8_192, 12_288, 16_384))]
           else:
               cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
           for profile, caps in cases:
@@ -867,7 +873,7 @@ jobs:
                   grid = report['largest_form_grid']
                   assert all(grid['extraction_numeric_checks'].values())
                   search_range = report['refined_i5_at_lambda_100']['selected_search_range']['search_range']
-                  print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={profile} search_range={search_range}", flush=True)
+                  print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={report['witness_bits']} search_range={search_range}", flush=True)
                   report = grid
               parameters = report['msis_input']
               matrix_rows = parameters['rows']
@@ -891,7 +897,7 @@ jobs:
                   print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} available_columns={available} "
                         f"sample_columns={columns} reduced_dimension={result['d']} block_size={result['beta']} "
                         f"log2_rop={float(log(result['rop'], 2)):.3f}", flush=True)
-              assert finite_estimates >= 2, 'Expected finite SIS estimates at two column caps'
+              assert finite_estimates >= 2, f'Expected finite SIS estimates at two column caps for {profile}'
           PY
 
   registered-praxis-prefix:

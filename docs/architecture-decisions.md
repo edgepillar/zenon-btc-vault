@@ -2874,3 +2874,27 @@ Gaussian parameter, leaving a gap of 183,724 coordinates.
 The parameter checker takes the row coset size explicitly. The active
 SP1 layout uses 1,024. The archived unstructured SIS reference jobs
 pin 512 so their parameters remain reproducible.
+
+#### Complete BN254 ciphertext size measurement
+
+The size job streamed 4,774,812,875 bytes (4.45 GiB) in 575.685
+seconds for the 35-byte public fixture at
+`f10e4fe98a52f13c3297c495ca2c8594e368f0e2`. The stream's SHA-256 was
+`9219c38236b8287f9c7a6db271a3163881cdc7c55a85108c946e093e43e5a737`.
+The count matched the plan and stayed below the 10 GiB limit. Peak
+process RSS was 6,854,160 KiB. The job used a byte counter and digest
+sink, with zero uploaded artifacts. The earlier layout at
+`58f0c71e7de520e8c22d1502bd60c1b6eaa5e609` streamed 5,514,629,323 bytes
+in 4,863.935 seconds. The
+two runs differ in circuit layout and writer implementation. Opening
+with the native registered Proof B and the 100-bit gate remain pending.
+[Measured 4.45 GiB stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46659928456/job/142686408601) ·
+[Earlier complete stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46647666284/job/142643120904)
+
+At the same 654,480 coordinates, search ranges `2^52` and `2^64-2`
+pass the numerical extraction checks for the largest grid that fits
+under 10 GiB. This candidate has 2,496 forms, 38 Module-SIS rows and
+a projected 10,481,957,579-byte frame. These ranges are inputs to the
+unstructured SIS reference job. The active writer still uses the
+1,736,375,024,658,487 search range and the seven-row layout measured
+above. The larger ranges also require separate opening-cost evidence.
