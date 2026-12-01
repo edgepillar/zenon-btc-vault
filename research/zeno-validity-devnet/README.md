@@ -167,6 +167,17 @@ for the restored chain to advance with the batch still pending. The
 Bitcoin regtest data and signed transaction stay in the capture
 workspace. This check qualifies the native devnet handoff.
 
+Set `replay_sealed_regtest=true` with `capture` to qualify a separate
+Bitcoin regtest handoff. The receiving job generates a disposable
+private key and publishes its recipient certificate. The capture job
+seals the original signed registration, public blocks and its synthetic
+relayer backup to that certificate. The receiving job authenticates
+the handoff under the same proposal, restores the original block tip
+and validates the original Taproot parent with a new sponsor signature.
+The receiver validates the package against the original tip with an
+empty mempool.
+The certificate and encrypted handoff artifacts expire after one day.
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact

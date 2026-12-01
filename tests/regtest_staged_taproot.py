@@ -4,7 +4,6 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import subprocess
 from unittest.mock import Mock, patch
 
 from mock_release import Withdrawal
@@ -14,7 +13,9 @@ from vault_evidence.bitcoin_witness import verify_witness_block
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
 from vault_evidence.regtest_checkpoint import capture_blocks, restore_blocks
-from vault_evidence.regtest_handoff import MAX_REGISTRATION_BYTES, MAX_RELAYER_BACKUP_BYTES, open_handoff, seal_handoff
+from vault_evidence.regtest_handoff import (
+    MAX_REGISTRATION_BYTES, MAX_RELAYER_BACKUP_BYTES, PRIVATE_KEY, RECIPIENT, create_recipient, open_handoff, seal_handoff,
+)
 from vault_evidence import native_proof_regtest, native_release, regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
@@ -64,13 +65,8 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
         if opened:
-            recipient, private_key = work / "restore-recipient.pem", work / "restore-key.pem"
-            subprocess.run(
-                ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-noenc",
-                 "-subj", "/CN=zenon-btc-vault-regtest", "-days", "1",
-                 "-keyout", str(private_key), "-out", str(recipient)],
-                capture_output=True, check=True, timeout=30,
-            )
+            create_recipient(work)
+            recipient, private_key = work / RECIPIENT, work / PRIVATE_KEY
             binding = sha256(target).hexdigest()
             raw_registration = read_member(work, "registration.json", MAX_REGISTRATION_BYTES)
             envelope = seal_handoff(checkpoint, raw_registration,

@@ -17,6 +17,10 @@ on:
         description: Restore the pending native Settlement checkpoint on a second hosted runner in capture mode
         type: boolean
         default: false
+      replay_sealed_regtest:
+        description: Restore the confidential Bitcoin regtest state on a second hosted runner in capture mode
+        type: boolean
+        default: false
       praxis_registration_schema:
         description: Registration schema for the isolated Praxis release
         type: choice
@@ -146,6 +150,7 @@ jobs:
       PRAXIS_BABY_STEPS: ${{ inputs.praxis_baby_steps }}
       PRAXIS_GIANT_STEPS: ${{ inputs.praxis_giant_steps }}
       REPLAY_COLD_DEVNET: ${{ inputs.mode == 'capture' && inputs.replay_cold_devnet }}
+      REPLAY_SEALED_REGTEST: ${{ inputs.mode == 'capture' && inputs.replay_sealed_regtest }}
     steps:
       - name: Allocate the source and regtest workspace
         shell: bash
@@ -273,6 +278,41 @@ jobs:
         shell: bash
         run: |
           timeout --kill-after=30s 25m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
+
+      - name: Wait for the ephemeral regtest recipient
+        id: regtest_recipient
+        if: env.REPLAY_SEALED_REGTEST == 'true'
+        timeout-minutes: 46
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-validity-devnet/wait-release-artifact.sh regtest-recipient
+
+      - name: Download only the public recipient certificate
+        if: env.REPLAY_SEALED_REGTEST == 'true'
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ steps.regtest_recipient.outputs.id }}
+          digest-mismatch: error
+          path: ${{ env.VALIDITY_WORK }}
+
+      - name: Seal the captured regtest state for the receiver
+        if: env.REPLAY_SEALED_REGTEST == 'true'
+        timeout-minutes: 5
+        shell: bash
+        run: python3 -B -m vault_evidence.regtest_handoff seal "$VALIDITY_WORK" "$VALIDITY_WORK/bitcoind"
+
+      - name: Publish the sealed regtest handoff
+        if: env.REPLAY_SEALED_REGTEST == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: zeno-validity-release-regtest-handoff
+          path: |
+            ${{ env.VALIDITY_WORK }}/regtest-handoff.json
+            ${{ env.VALIDITY_WORK }}/regtest-handoff.der
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
 
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
@@ -740,6 +780,72 @@ jobs:
           test ! -e "$VALIDITY_WORK/acceptance.json"
           printf 'VALIDITY_COLD_REPLAY_VERIFIED bytes=%s checkpoint_sha256=%s manifest_sha256=%s\n' \
             "$COLD_CHECKPOINT_BYTES" "$COLD_CHECKPOINT_SHA" "$CAPTURE_MANIFEST_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  restore-sealed-regtest:
+    name: Restore the sealed Bitcoin regtest handoff
+    if: inputs.mode == 'capture' && inputs.replay_sealed_regtest
+    runs-on: ${{ inputs.capture_runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Create the disposable regtest recipient
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/zeno-regtest-restore.XXXXXX")"
+          printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          python3 -B -m vault_evidence.regtest_handoff recipient "$work"
+      - name: Publish the ephemeral regtest recipient
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: zeno-validity-release-regtest-recipient
+          path: ${{ env.VALIDITY_WORK }}/regtest-recipient.pem
+          if-no-files-found: error
+          retention-days: 1
+      - name: Install the pinned Bitcoin Core for replay
+        shell: bash
+        timeout-minutes: 4
+        run: bash .github/scripts/install-bitcoind.sh "$VALIDITY_WORK"
+      - name: Select the verified pending proposal
+        id: regtest_proposal
+        timeout-minutes: 76
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-validity-devnet/wait-release-artifact.sh proposal
+      - name: Download the selected proposal
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ steps.regtest_proposal.outputs.id }}
+          digest-mismatch: error
+          path: ${{ env.VALIDITY_WORK }}
+      - name: Select the sealed handoff for this recipient
+        id: regtest_handoff
+        timeout-minutes: 76
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-validity-devnet/wait-release-artifact.sh regtest-handoff
+      - name: Download the sealed regtest handoff
+        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ steps.regtest_handoff.outputs.id }}
+          digest-mismatch: error
+          path: ${{ env.VALIDITY_WORK }}
+      - name: Restore the pending Taproot registration and relayer
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          umask 077
+          (
+            cd "$VALIDITY_WORK"
+            cmp capture.sha256 <(sha256sum target.hex pending.json proposal.json statement.json authorization.json)
+          )
+          python3 -B -m vault_evidence.regtest_handoff restore "$VALIDITY_WORK" "$VALIDITY_WORK/bitcoind" |
+            tee -a "$GITHUB_STEP_SUMMARY"
 
   core:
     needs: tools
