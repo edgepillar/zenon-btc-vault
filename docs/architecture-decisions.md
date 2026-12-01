@@ -2698,3 +2698,20 @@ archive and exact 356-byte proof. The producing SP1 step must have
 succeeded. A later Boolean check can fail while the native artifact
 remains available for a separate replay. Replay rechecks the native
 statement and the packed equations at the selected layout revision.
+
+#### Terminal Frobenius line incidence
+
+The last two Miller factors use the lines through the Frobenius
+additions. The first line gives the intermediate point's Y as a
+linear combination of field products. The second line must pass
+through that point and the second addend, with distinct X coordinates.
+The terminal point has no consumer in the Miller verifier.
+
+At `3e01a231556710222fdacbd5a6d6003348cb7999` the SP1 layout uses
+772,808 coordinates, down by 1,184 private and 1,016 shared coordinates.
+The 512-form profile streamed 33,914,496 auxiliary bytes and projects
+a 5,598,139,851-byte frame with a 35-byte payout. The fixed search
+range still gives a necessary limit of 470,756 coordinates for the
+100-bit profile. This run exercised the public layout and the compact
+Miller fixture.
+[SP1 layout and arithmetic result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46644692895/job/142632713980)
