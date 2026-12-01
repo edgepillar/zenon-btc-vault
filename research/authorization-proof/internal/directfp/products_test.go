@@ -86,6 +86,8 @@ func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 		f.compactFold = &foldedOperandCache{format: &millerWindowFormat}
 	case millerSplitFormatCode:
 		f.compactFold = &foldedOperandCache{format: &millerSplitFormat}
+	case millerNarrowFormatCode:
+		f.compactFold = &foldedOperandCache{format: &millerNarrowFormat}
 	}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
@@ -99,7 +101,7 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits, millerWindowBits, millerSplitFormatCode} {
+	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits, millerWindowBits, millerSplitFormatCode, millerNarrowFormatCode} {
 		for _, sign := range []int64{1, -1} {
 			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Format: format})
 			if err != nil {

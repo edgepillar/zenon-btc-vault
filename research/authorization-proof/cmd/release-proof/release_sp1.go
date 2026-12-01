@@ -110,6 +110,7 @@ const (
 	sp1MillerWindowed
 	sp1MillerSplitDigits
 	sp1MillerUnitResidue
+	sp1MillerAdaptiveDigits
 )
 
 // relation compiles public parameters with placeholder points when proof is nil.
@@ -143,9 +144,16 @@ func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem
 		if err != nil {
 			return nil, nil, nil, err
 		}
+		digits := directfp.MillerDefaultDigits
+		switch layout {
+		case sp1MillerSplitDigits:
+			digits = directfp.MillerSplitDigits
+		case sp1MillerAdaptiveDigits:
+			digits = directfp.MillerAdaptiveDigits
+		}
 		link.millerWindow = &sp1MillerWindow{
 			variable: variableWindow, fixed: fixedWindow,
-			splitDigits: layout == sp1MillerSplitDigits, unitResidue: layout == sp1MillerUnitResidue,
+			digits: digits, unitResidue: layout == sp1MillerUnitResidue,
 		}
 	}
 	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)

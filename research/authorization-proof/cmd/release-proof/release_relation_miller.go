@@ -60,7 +60,7 @@ type directMillerStep struct {
 	LinkedInputs  bool                           `gnark:"-"`
 	FoldFixed     bool                           `gnark:"-"`
 	NegativeResidue bool                         `gnark:"-"`
-	SplitDigits     bool                         `gnark:"-"`
+	Digits          directfp.MillerDigits        `gnark:"-"`
 	Lines         []directfp.MillerLine          `gnark:",public"`
 	FixedLines    []directfp.FixedMillerLine     `gnark:"-"`
 	FixedPairs    []directfp.FixedMillerLinePair
@@ -78,7 +78,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 		residue = &c.ResidueFactor[0]
 	}
 	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, c.Shifted,
-		residue, c.Middle, c.AxisLead, c.AxisWeights, c.LinkedInputs, c.FoldFixed, c.NegativeResidue, c.SplitDigits)
+		residue, c.Middle, c.AxisLead, c.AxisWeights, c.LinkedInputs, c.FoldFixed, c.NegativeResidue, c.Digits)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -358,7 +358,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			LinkedInputs:  link != nil,
 			FoldFixed:     foldFixed,
 			NegativeResidue: assignment.NegativeResidue,
-			SplitDigits:     assignment.SplitDigits,
+			Digits:          assignment.Digits,
 			ResidueFactor: make([]directfp.Fp12, len(assignment.ResidueFactor)),
 			Lines:         make([]directfp.MillerLine, len(assignment.Lines)),
 			Scales:        make([]directfp.MillerScale, len(assignment.Scales)),
@@ -437,7 +437,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			Before: directfp.ValueOfFp12(accumulator), Scales: normalization.Scales[fixedStart:], FoldFixed: foldFixed,
 		}
 		if windowAccumulators != nil {
-			step.SplitDigits = link.millerWindow.splitDigits
+			step.Digits = link.millerWindow.digits
 		}
 		resultWire := fmt.Sprintf("%s.miller.%d", kind, round)
 		if round == -1 {

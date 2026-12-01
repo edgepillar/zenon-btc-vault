@@ -29,7 +29,7 @@ type millerWindowPair struct {
 
 type sp1MillerWindow struct {
 	variable, fixed millerWindowPair
-	splitDigits     bool
+	digits          directfp.MillerDigits
 	unitResidue     bool
 }
 

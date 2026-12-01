@@ -86,8 +86,14 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_WINDOW_SPLIT_DIGITS") == "true" {
 		layout = sp1MillerSplitDigits
 	}
+	if os.Getenv("RELEASE_SP1_WINDOW_ADAPTIVE_DIGITS") == "true" {
+		if layout != sp1MillerSplitDigits {
+			t.Fatal("adaptive digits require the split layout")
+		}
+		layout = sp1MillerAdaptiveDigits
+	}
 	if os.Getenv("RELEASE_SP1_WINDOW_UNIT_RESIDUE") == "true" {
-		if layout == sp1MillerSplitDigits {
+		if layout != sp1MillerWindowed {
 			t.Fatal("measure the unit residue independently of split digits")
 		}
 		layout = sp1MillerUnitResidue
@@ -134,8 +140,8 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t unit_residue=%t",
-		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits, layout == sp1MillerUnitResidue)
+	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t unit_residue=%t adaptive_digits=%t",
+		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits, layout == sp1MillerUnitResidue, layout == sp1MillerAdaptiveDigits)
 	blockBits := public.BlockWitnessBits()
 	logSP1LinkedWitnessBreakdown(t, publicSource, publicLink, blockBits)
 	for i, width := range blockBits {

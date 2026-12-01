@@ -26,6 +26,15 @@ type FixedMillerLinePair struct {
 	Powers       MillerScalePowers
 }
 
+// MillerDigits selects the digit strategy for folded Miller reductions.
+type MillerDigits uint8
+
+const (
+	MillerDefaultDigits MillerDigits = iota
+	MillerSplitDigits
+	MillerAdaptiveDigits
+)
+
 // AssertMillerNormalization links the scale to X and Y. The inverse
 // constraint also requires a nonzero Y.
 func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) error {
@@ -79,7 +88,7 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
-	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed, negativeResidue, splitDigits bool) error {
+	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed, negativeResidue bool, digits MillerDigits) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -111,10 +120,10 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	f := field{api: api}
 	if foldFixed {
 		format := &millerFoldedFormat
-		if splitDigits {
+		if digits == MillerSplitDigits || digits == MillerAdaptiveDigits {
 			format = &millerSplitFormat
 		}
-		f.compactFold = &foldedOperandCache{format: format}
+		f.compactFold = &foldedOperandCache{format: format, preferNarrow: digits == MillerAdaptiveDigits}
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)

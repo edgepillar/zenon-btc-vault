@@ -18,8 +18,10 @@ const (
 	millerWindowBits     = 8
 	millerSplitLeftBits  = 6
 	millerSplitRightBits = 2
+	millerNarrowLeftBits = 4
 	// A nonzero upper byte selects a different right digit width.
-	millerSplitFormatCode = millerSplitRightBits<<8 | millerSplitLeftBits
+	millerSplitFormatCode  = millerSplitRightBits<<8 | millerSplitLeftBits
+	millerNarrowFormatCode = millerSplitRightBits<<8 | millerNarrowLeftBits
 )
 
 // Centered representatives preserve the monomials modulo the base field.
@@ -60,6 +62,7 @@ var (
 	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
 	millerWindowFormat  = newFoldedDigitFormat(millerWindowBits, nil)
 	millerSplitFormat   = newSplitFoldedDigitFormat(millerSplitLeftBits, millerSplitRightBits, millerSplitFormatCode, nil)
+	millerNarrowFormat  = newSplitFoldedDigitFormat(millerNarrowLeftBits, millerSplitRightBits, millerNarrowFormatCode, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -109,8 +112,9 @@ type foldedOperand struct {
 }
 
 type foldedOperandCache struct {
-	format *foldedDigitFormat
-	values []foldedOperand
+	format       *foldedDigitFormat
+	preferNarrow bool
+	values       []foldedOperand
 }
 
 func (f field) foldedWords(limbs Limbs, bits, count int) []frontend.Variable {
@@ -195,6 +199,36 @@ func literalLimbs(api frontend.API, digits Limbs) (*big.Int, bool) {
 		value.Lsh(value, limbBits).Add(value, digit)
 	}
 	return value, true
+}
+
+func fitsNarrowMillerProducts(api frontend.API, products []weightedProduct) bool {
+	// Fifteen distinct variable operands at 64 left digits each give at
+	// most 960 products in either folded equation. Literal operands
+	// contribute only linear terms.
+	const maxOperands = 15
+	lefts := make([]Limbs, 0, maxOperands)
+	for _, product := range products {
+		if _, literal := literalLimbs(api, product.left); literal {
+			continue
+		}
+		if _, literal := literalLimbs(api, product.right); literal {
+			continue
+		}
+		found := false
+		for _, left := range lefts {
+			if reflect.DeepEqual(left, product.left) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if len(lefts) == maxOperands {
+				return false
+			}
+			lefts = append(lefts, product.left)
+		}
+	}
+	return true
 }
 
 func (f field) prepareFoldedTerms(terms []weightedProduct, wideStart int, format *foldedDigitFormat) []foldedTerm {
@@ -357,6 +391,9 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 			panic("compact folded products require bounded operands")
 		}
 		format = f.compactFold.format
+		if f.compactFold.preferNarrow && fitsNarrowMillerProducts(api, products) {
+			format = &millerNarrowFormat
+		}
 	}
 	terms := f.prepareFoldedTerms(products, wideStart, format)
 	if len(terms) == 0 {
@@ -483,6 +520,8 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		format = &millerWindowFormat
 	case millerSplitFormatCode:
 		format = &millerSplitFormat
+	case millerNarrowFormatCode:
+		format = &millerNarrowFormat
 	default:
 		return errors.New("invalid folded digit width")
 	}
