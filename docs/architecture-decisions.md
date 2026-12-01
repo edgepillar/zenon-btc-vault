@@ -2588,3 +2588,49 @@ remain the same because its grid and norm bound are the same.
 The archived P2WPKH and signed Taproot Proof B profiles also passed
 the linked relations over BN254 and BW6-761.
 [Retained Proof B controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46637547900)
+
+
+#### Folding verifying-key line coefficients
+
+For a fixed line coefficient `c` and a proof-dependent scale `s`,
+a product with `c*s` uses centered radix weights
+`c*B^(i+j) mod p`. The scale and the other operand still use regular
+bounded digits. Thus the same signed quotient and carry bounds apply
+without the wider digits of an unreduced fixed-line evaluation.
+The compiler groups the right linear forms before multiplying by each
+left digit. The signed arithmetic and the Boolean rows check the
+same pairing factor from the pinned verification key.
+
+At `70da1ee51baf6a263eee94b170ecccf713371ee0`, the SP1 statement
+uses 797,620 Boolean coordinates. The change removes 41,184 private
+Miller coordinates and 4,935 shared scale coordinates. The 512-form
+profile projects 5,776,858,443 bytes including the 35-byte payload.
+It streamed 33,986,688 auxiliary bytes. Its program key, release
+instance and Proof B verifying-key digest match the previous test.
+The packed fixture rejected an altered accumulator.
+[SP1 layout and linked Miller controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46640213794/job/142617107417)
+
+The retained Taproot and P2WPKH Proof B profiles passed their linked
+verifier tests over BN254 and BW6-761.
+[Retained Proof B controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46640228129)
+
+#### Alternating Miller ratio coordinates
+
+Write a projective pair as `A+B*w` with `w^2=eta`. For a normalized
+line `1+v*w`, the ratio `t=A/B` followed by `c=B'/A'`
+satisfies `c*(t+eta*v)=1+t*v`. In the reverse direction, `t=B/A`
+followed by `c=A'/B'` satisfies `c*(t+v)=1+eta*t*v`.
+These quadratic equations apply when the selected denominator is
+nonzero.
+
+With separate normalized line multiplications, each of the 44
+zero-digit rounds needs three six-coefficient outputs, the square
+and two line products. This equals the current twelve-coefficient
+accumulator plus six paired-line remainders. Each of the 21
+nonzero-digit rounds would use 36 coefficients for its square,
+residue multiplication and four line products. The existing
+representation uses 30 for the square intermediate, result and
+variable paired-line remainders. The alternating chart therefore adds
+126 field words, or 32,004 Boolean coordinates, on those rounds alone.
+This comparison counts field representatives and leaves the chart
+conditions and modular carries to a complete encoding.
