@@ -16,6 +16,8 @@ COMPACT_ROW_POINTS = 4_194_304
 SP1_WITNESS_BITS = 654_480
 SP1_ROW_POINTS = 8_388_608
 SP1_COSET_SIZE = 1_024
+SP1_FIXTURE_PAYLOAD_BYTES = 35
+SP1_MAX_PAYOUT_BYTES = 16_384
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
 MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
 BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -315,7 +317,8 @@ def bn254_opening_window(witness_bits, search_range):
     }
 
 
-def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE):
+def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
+                         payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES):
     q = BN254_SCALAR_MODULUS
     ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
     budget = 10 * 1024**3
@@ -330,7 +333,9 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "operations_before_setup_and_lifting": counted_reduction_ops,
         "log2_operations_before_setup_and_lifting": log2(counted_reduction_ops),
     }
-    framing_bytes_for_35_byte_payload = 504 + 16 + 35
+    if not 1 <= payload_bytes <= SP1_MAX_PAYOUT_BYTES:
+        raise ValueError("Expected a BN254 payout size from 1 through 16384 bytes")
+    framing_overhead = 504 + 16
     if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
             or row_points < coset * remainder_chunks
             or row_points & (row_points - 1) or witness_bits + 2 + row_points > 1 << 28):
@@ -363,11 +368,13 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
                       + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
                 encoded = 32 * g1 + 64 * g2
                 point_grid_count += encoded <= budget
-                framed = encoded + framing_bytes_for_35_byte_payload
+                framed = encoded + framing_overhead + payload_bytes
                 if framed <= budget:
                     grids.append({"forms": forms, "msis_rows": forms // ring_degree - 1,
                                   "grid_legs": [left, right], "encoded_point_bytes": encoded,
-                                  "projected_ciphertext_bytes_for_35_byte_payload": framed})
+                                  "projected_ciphertext_bytes": framed,
+                                  "projected_ciphertext_bytes_for_35_byte_payload":
+                                      encoded + framing_overhead + SP1_FIXTURE_PAYLOAD_BYTES})
 
     # At lambda=100, Theorem 5.9 (P5) requires theta < 2^-201.
     # In Lemma B.7 (I3)-(I5), use R >= 20, sqrt(2) > 7/5,
@@ -389,14 +396,13 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         g2_labels = (1 + 12 * right * (witness_bits + 1)
                      + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
         # Proposition B.15's fixed terms in its field-operation model.
-        # Use the modeled 35-byte message length. Code length and LIFT
-        # have no concrete operation bound in the paper.
+        # Code length and LIFT have no concrete operation bound in the paper.
         coordinates = witness_bits + 1
         msis_rows = largest_grid["msis_rows"]
         msis_columns = (witness_bits + ring_degree - 1) // ring_degree
         matrix_rank = msis_rows * ring_degree
         chunks = quotient_chunks + remainder_chunks
-        message_labels = (35 * 8 + q.bit_length() - 1) // q.bit_length()
+        message_labels = (payload_bytes * 8 + q.bit_length() - 1) // q.bit_length()
         ct2_elements = (g2_labels - 1) // 2
         initial_evaluation = (
             3 * coordinates + 19
@@ -446,6 +452,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "row_points": row_points,
         "coset_size": coset,
         "budget_bytes": budget,
+        "payload_bytes": payload_bytes,
         "forms_upper_bound_from_coordinate_records": maximum_forms,
         "grid_count_within_encoded_point_budget": point_grid_count,
         "grid_count_within_framed_budget": len(grids),
@@ -474,6 +481,8 @@ if __name__ == "__main__":
                         help="quadratic row coset size for the BN254 envelope")
     parser.add_argument("--bn254-search-range", type=int, default=PRAXIS_SEARCH_RANGE,
                         help="search range for the BN254 inverse-theorem bounds")
+    parser.add_argument("--bn254-payload-bytes", type=int,
+                        help="bytes of signed Taproot payout in the BN254 ciphertext frame")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -481,9 +490,15 @@ if __name__ == "__main__":
     row_points = default_rows if args.row_points is None else args.row_points
     try:
         if args.bn254_envelope:
+            payload_bytes = args.bn254_payload_bytes
+            if payload_bytes is None:
+                payload_bytes = SP1_FIXTURE_PAYLOAD_BYTES
             report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
-                                          coset=args.bn254_coset_size, search_range=args.bn254_search_range)
+                                          coset=args.bn254_coset_size, search_range=args.bn254_search_range,
+                                          payload_bytes=payload_bytes)
         else:
+            if args.bn254_payload_bytes is not None:
+                raise ValueError("A BN254 payout size requires --bn254-envelope")
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))

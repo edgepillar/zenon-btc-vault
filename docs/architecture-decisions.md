@@ -3098,6 +3098,10 @@ seconds, with SHA-256
 This run uploaded zero artifacts. Compared with the earlier windowed
 measurement, this frame is 119,107,296 bytes larger. Its layout remains
 experimental.
+The folded reduction hints account for 44,052 quotient coordinates and
+45,339 carry coordinates. Removing both categories would still leave
+543,481 coordinates in this layout. Meeting the denser grid target also
+requires changes to the retained field representatives or the shared trace.
 [Unit-correction proof and ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46721351002/job/142907342509)
 
 The regular release path at the linked-window integration revision
@@ -3132,6 +3136,16 @@ terms of about `2^107.768` operations, before fixed setup and lifting.
 The verifier still needs to reach the target width, and the full
 reduction budget and structured Module-SIS hardness remain open.
 [494,000-coordinate SIS reference](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46716195499/job/142888823225)
+
+At the same row domain, the 4,608-form grid fits up to 494,685
+coordinates for the 35-byte fixture. It fits up to 494,684 for the
+16,384-byte payout limit. The projected frames at those boundaries are
+10,737,403,531 and 10,737,398,344 bytes, respectively. Adding one
+coordinate in either case reduces the largest grid within the cap to
+4,096 forms. The parameter checker accepts an exact payout length with
+`--bn254-payload-bytes`. These are size limits for the grid at this
+domain. The SIS estimate above uses the 494,000-coordinate profile.
+[BN254 frame calculation](../research/authorization-proof/praxis_parameter_check.py)
 
 The parameter checker also bounds the chance that the honest centered
 sample lies outside the implemented signed search intervals. It uses
