@@ -1637,3 +1637,87 @@ matching execution counts. Registration needs the exact deployed ELF
 and program key. Groth16 proving and a full ciphertext opening remain
 future qualification steps.
 [SP1 execution and rejection](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46578723016/job/142407620382)
+
+#### BN254 arithmetic reductions
+
+The next measurements kept the SP1 6.1.0 verifier key, fixed-input
+layout fixture, factor grid and 2,047-product budget. The three
+changes were cumulative.
+
+| Verifier layout | Boolean coordinates | Constraints | Encoded point bytes |
+| --- | ---: | ---: | ---: |
+| Original linked layout | 5,696,776 | 58,935 | 123,653,903,552 |
+| Direct output binding for Miller products and G2 lines | 5,399,400 | 54,087 | 117,248,748,928 |
+| 16-bit windows for canonicality | 5,015,856 | 54,087 | 108,987,629,568 |
+| Pairwise multiplication of sparse Miller lines | 4,871,008 | 52,855 | 105,867,761,664 |
+| Linked canonical bounds and G2 subgroup test | 3,974,078 | 37,756 | 86,548,867,936 |
+
+The final accumulator and G2 line coefficients now serve directly
+as the bounded outputs of the modular reductions. Their constraints
+still check the quotient and carries. Canonicality selects one
+16-bit window from the existing limb bits and verifies its prefix
+gap against the modulus. The Miller loop multiplies two sparse
+lines before updating the accumulator, using the product's five
+positions in the quadratic tower.
+[Output-binding measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46580611538/job/142413918133) ·
+[Canonicality measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46580825671/job/142414685953) ·
+[Sparse-line pair measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46580953129/job/142415088997)
+
+In the linked Miller stages, the accumulator and residue factor
+consume already checked outputs. The G1 normalization and G2
+line stages establish the corresponding canonical input bounds.
+Explicit limb widths remain in the consumer so that the Boolean
+encoder packs the shared wires at their proven widths.
+
+For twist membership, let `Q` be the variable G2 point, `s` the
+BN254 seed and `F = 2ψ³ − ψ² − ψ − 1` the short-vector
+endomorphism. The Miller trajectory already computes `[6s+2]Q`.
+Subtracting `[2]Q` yields `[6s]Q`. The circuit checks the twist
+equation and `F([6s]Q) = [6]Q`. The twist order is `r(2p−r)`
+and is coprime to six, so this equality is equivalent to
+`F([s]Q) = Q`. The retained proof point passed. An altered loop
+point failed, and an on-curve point outside the subgroup failed
+with its actual Miller endpoint.
+[Short-vector test, Example 1](https://eprint.iacr.org/2022/348.pdf#page=12) ·
+[Twist cofactor, Example 1](https://eprint.iacr.org/2022/352.pdf#page=15) ·
+[Subgroup controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46582312407/job/142419644344)
+
+The latest layout projects 80.60 GiB for encoded points before the
+payout and header. It exceeds the 1,255,991-bit necessary bound for
+the paper's 100-bit BN254 parameters. Miller accumulator steps use
+2,528,992 coordinates and G2 line steps use 904,892.
+[Linked layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46582422865/job/142420016265)
+
+#### Reproducible SP1 guest build
+
+The hosted workflow uses fixed build directories in each fresh
+runner and remaps paths emitted by Rust. Two independent Linux
+x86-64 builds at `a08e1986fdfc1828711c2f0e52155aa6fe9f1d4c`
+produced ELF SHA-256
+`64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9`
+and Cargo lockfile SHA-256
+`f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6`.
+The lockfile digest identifies the dependency graph used by these
+two builds. The workflow currently generates that lockfile, so a
+later dependency resolution must be checked against the digest.
+[First independent build](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46581177283/job/142415843292) ·
+[Second independent build](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46581177922/job/142415845666)
+
+Run `46581645712` at `11851075a6296538f070758df52679d2a291d806`
+executed that ELF on the archived Proof B. It matched the registered
+64-byte journal and refused the changed opening with exit code 1
+and an empty journal. The SDK then derived the program verifying
+key `004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511`.
+The layout test reconstructs the five public scalars using the
+program key, the independently hashed archived instance and Proof B
+key, success exit code, recursion root and zero nonce. It folds
+those scalars into the pinned SP1 Groth16 verifying key before
+compiling the BN254 relation.
+[Guest execution and public scalars](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46581645712/job/142417412321)
+
+With those exact public scalars, the measured layout confirmed
+3,974,078 Boolean coordinates and 86,548,867,936 encoded point
+bytes. The run reconstructed the release registration and compiled
+the verifier relation. It did not produce an outer Groth16 proof
+or serialize a ciphertext.
+[Layout with the replayed release statement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46583612193/job/142423987110)
