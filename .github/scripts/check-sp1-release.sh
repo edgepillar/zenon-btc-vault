@@ -21,7 +21,9 @@ registered = audit["registeredProofB"]
 assert audit["source"]["runId"] == 46318402491
 assert audit["source"]["runAttempt"] == 1
 assert audit["source"]["headSha"] == "cfbd74fc84a1afc5572b607832516f75d4c7bc2e"
-assert audit["publicInstance"] == registered["instance"]
+# The accepted-checkpoint replay has a different public instance. The
+# original release circuit selected the pre-Settlement registration below.
+assert registered["instance"] == "9434f48af2c964cda23b0db5c0afbfe81509d4ca776b7802bbcb7ab74685e14c"
 
 raw = (work / "registered-source/accepted-release-proof.json").read_bytes()
 assert hashlib.sha256(raw).hexdigest() == registered["bundleSha256"]
@@ -58,7 +60,7 @@ fetch_pinned() {
   printf '%s  %s\n' "$sha" "$output" | sha256sum --check --status
 }
 
-# Space for unpacking the signed-off compiler plus the Rust target directories.
+# Space for unpacking the digest-pinned compiler plus the Rust target directories.
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((10 * 1024 * 1024 * 1024))"
 fetch_pinned https://github.com/succinctlabs/sp1/releases/download/v6.1.0/cargo_prove_v6.1.0_linux_amd64.tar.gz \
   "$work/sp1-cli.tar.gz" 99f0087f581798ec510573baedcd51b97a32c6f6a1f5942612ed252e5285954b 17764976
