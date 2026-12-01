@@ -175,12 +175,26 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 		t.Fatalf("the BN254 domain did not reject a subgroup point: %v", err)
 	}
 	unpaddedKey := buildUnpaddedLinkedKeyQuotient(t, quadratic, packed)
+	opening, err := quadratic.BuildUnpaddedOpeningQAP(packed, len(qap.A))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(opening.Coefficients, unpaddedKey[:len(unpaddedKey)-1]) || !slices.Equal(opening.Remainder, qap.Remainder) {
+		t.Fatal("the opening coefficient streams differ from independent interpolation")
+	}
+	other := make(fr.Vector, len(opening.Coefficients)+1)
+	for i := range other {
+		other[i] = opening.OtherQuotientCoefficient(i)
+	}
 	for _, value := range []uint64{5, 7} {
 		point := *new(fr.Element).SetUint64(value)
 		got := checkUnpaddedLinkedQAP(t, quadratic, packed, point)
 		want, wantDomain := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point)
 		if got != want || evalQAPPolynomial(unpaddedKey, &point) != want.KeyQuotient {
 			t.Fatalf("the unpadded QAP differs from independent interpolation at %d", value)
+		}
+		if evalQAPPolynomial(other, &point) != want.OtherQuotient {
+			t.Fatalf("the opening non-key quotient differs from independent interpolation at %d", value)
 		}
 		gotDomain, err := quadratic.EvaluateUnpaddedDomain(point)
 		if err != nil || gotDomain != wantDomain {

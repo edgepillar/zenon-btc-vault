@@ -50,17 +50,21 @@ func (q WideKeyQAP) VisitOtherQuotient(visit func(int, fr.Element) error) error 
 
 // OtherQuotientCoefficient returns one coefficient in the non-key copy,
 // with zero padding beyond its degree bound.
-func (q WideKeyQAP) OtherQuotientCoefficient(i int) (value fr.Element) {
-	if i < 0 || i > len(q.Coefficients) {
+func (q WideKeyQAP) OtherQuotientCoefficient(i int) fr.Element {
+	return otherQuotientCoefficient[fr.Element, *fr.Element](q.Coefficients, q.rho, q.inverseVanishingAtRho, i)
+}
+
+func otherQuotientCoefficient[E any, P interpolationScalar[E]](coefficients []E, rho, inverseVanishing E, i int) (value E) {
+	if i < 0 || i > len(coefficients) {
 		return value
 	}
-	value = q.inverseVanishingAtRho
+	value = inverseVanishing
 	if i > 0 {
-		value = q.Coefficients[i-1]
+		value = coefficients[i-1]
 	}
-	if i < len(q.Coefficients) {
-		var product fr.Element
-		value.Sub(&value, product.Mul(&q.rho, &q.Coefficients[i]))
+	if i < len(coefficients) {
+		var product E
+		P(&value).Sub(&value, P(&product).Mul(&rho, &coefficients[i]))
 	}
 	return value
 }

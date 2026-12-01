@@ -14,22 +14,41 @@ import (
 // It transforms B in place and recovers A using the row difference
 // polynomial. maxPoints bounds the single full-domain scratch vector.
 func (s *LinkedSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	return s.buildKeyQuotient(packed, maxPoints, 2, false)
+	return s.buildKeyQuotient(packed, maxPoints, 2, false, nil)
 }
 
 // BuildKeyQuotient interpolates the substituted system's key quotient
 // using one full-domain vector.
 func (s *LinkedQuadraticSystem) BuildKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, false)
+	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, false, nil)
 }
 
 // BuildUnpaddedKeyQuotient interpolates the quotient for the selected points.
 // maxPoints bounds the ambient FFT scratch vector.
 func (s *LinkedQuadraticSystem) BuildUnpaddedKeyQuotient(packed []byte, maxPoints int) (fr.Vector, error) {
-	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, true)
+	return s.linked.buildKeyQuotient(packed, maxPoints, s.coset, true, nil)
 }
 
-func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unpadded bool) (fr.Vector, error) {
+// KeyQAP contains the BN254 coefficient streams needed for Praxis opening.
+// The non-key quotient is computed from the key quotient one term at a time.
+type KeyQAP struct {
+	Coefficients, Remainder    fr.Vector
+	rho, inverseVanishingAtRho fr.Element
+}
+
+// BuildUnpaddedOpeningQAP retains the row remainder alongside the key
+// quotient while using the same bounded interpolation buffers.
+func (s *LinkedQuadraticSystem) BuildUnpaddedOpeningQAP(packed []byte, maxPoints int) (KeyQAP, error) {
+	var opening KeyQAP
+	_, err := s.linked.buildKeyQuotient(packed, maxPoints, s.coset, true, &opening)
+	return opening, err
+}
+
+func (q KeyQAP) OtherQuotientCoefficient(i int) fr.Element {
+	return otherQuotientCoefficient[fr.Element, *fr.Element](q.Coefficients, q.rho, q.inverseVanishingAtRho, i)
+}
+
+func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unpadded bool, opening *KeyQAP) (fr.Vector, error) {
 	size, constraintPoints := QuadraticDomainSize(s.rows, s.bits, coset)
 	if size > maxPoints || !FitsLinkedQuotient(size, constraintPoints) {
 		return nil, errors.New("linked QAP exceeds its interpolation bounds")
@@ -72,7 +91,8 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unp
 		clear(values[points:])
 	}
 	domain.FFT(values, fft.DIF, fft.OnCoset())
-	if err := evaluateKeyQuotientCoset(values, domain, rowPolynomials, omitted); err != nil {
+	rho, inverseVanishing := keyPoint(domain, constraintPoints, omitted)
+	if err := evaluateKeyQuotientCoset(values, domain, rowPolynomials, omitted, rho, inverseVanishing, opening != nil); err != nil {
 		return nil, err
 	}
 	domain.FFTInverse(values, fft.DIT, fft.OnCoset())
@@ -80,6 +100,10 @@ func (s *LinkedSystem) buildKeyQuotient(packed []byte, maxPoints, coset int, unp
 		if !coefficient.IsZero() {
 			return nil, fmt.Errorf("key QAP quotient exceeds degree %d", points-2)
 		}
+	}
+	if opening != nil {
+		*opening = KeyQAP{Coefficients: values[:points-1], Remainder: rowPolynomials.Remainder,
+			rho: rho, inverseVanishingAtRho: inverseVanishing}
 	}
 	return values[:points], nil
 }
@@ -157,24 +181,27 @@ func (o omittedCosets[E, P]) divide(coefficients []E) ([]E, error) {
 	return coefficients, nil
 }
 
-func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials, omitted bnOmittedCosets) error {
+func keyPoint(domain *fft.Domain, rowPoints int, omitted bnOmittedCosets) (rho, inverseVanishing fr.Element) {
+	rho.Exp(domain.Generator, big.NewInt(int64(reverseIndex(rowPoints+1, bits.Len(uint(domain.Cardinality-1))))))
+	weight := omitted.evaluate(rho)
+	inverseVanishing.Mul(&rho, &domain.CardinalityInv).Mul(&inverseVanishing, &weight)
+	return rho, inverseVanishing
+}
+
+func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowPolynomials, omitted bnOmittedCosets,
+	rho, inverseVanishing fr.Element, keepRemainder bool) error {
 	size, subgroup := len(values), len(rows.Remainder)
 	shards := size / subgroup
-	fullWidth, shardWidth, rowWidth := bits.Len(uint(size-1)), bits.Len(uint(shards-1)), bits.Len(uint(subgroup-1))
+	shardWidth, rowWidth := bits.Len(uint(shards-1)), bits.Len(uint(subgroup-1))
 	one := fr.One()
-	var rho, cosetZ, invCosetZ, rhoNumerator fr.Element
-	rho.Exp(domain.Generator, big.NewInt(int64(reverseIndex(subgroup+1, fullWidth))))
+	var cosetZ, invCosetZ, rhoNumerator fr.Element
 	cosetZ.Exp(domain.FrMultiplicativeGen, big.NewInt(int64(size))).Sub(&cosetZ, &one)
 	if cosetZ.IsZero() {
 		return errors.New("QAP quotient coset intersects the interpolation subgroup")
 	}
 	invCosetZ.Inverse(&cosetZ)
 	// The inversion routine uses rho - eta.
-	rhoNumerator.Mul(&rho, &cosetZ).Mul(&rhoNumerator, &domain.CardinalityInv).Neg(&rhoNumerator)
-	if len(omitted) > 0 {
-		weight := omitted.evaluate(rho)
-		rhoNumerator.Mul(&rhoNumerator, &weight)
-	}
+	rhoNumerator.Mul(&inverseVanishing, &cosetZ).Neg(&rhoNumerator)
 	rowGenerator, err := fft.Generator(uint64(subgroup))
 	if err != nil {
 		return err
@@ -221,8 +248,10 @@ func evaluateKeyQuotientCoset(values fr.Vector, domain *fft.Domain, rows QAPRowP
 				block[i].Mul(&factor, &b).Sub(&block[i], &remainder).Mul(&block[i], &invCosetZ)
 			}
 		}
-		if shard+1 < shards {
+		if shard+1 < shards || keepRemainder {
 			rowDomain.FFTInverse(remainders, fft.DIT, fft.OnCoset())
+		}
+		if shard+1 < shards {
 			rowDomain.FFTInverse(differences, fft.DIT, fft.OnCoset())
 		}
 	}
