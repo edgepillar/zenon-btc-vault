@@ -1566,3 +1566,51 @@ must retain both verifier equations and establish its own parameters.
 [Prototype measurements](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/docs/WHITEPAPER.md) ·
 [Verifier interface](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/bqs/groth16_bqs.go#L723-L734) ·
 [Parameter checks](https://github.com/redstar-systems/praxis-demo/blob/1fe8bf12fe4da42db937c37c8fa6454573bc1fed/praxis/spectrum.go#L129-L132)
+
+### Three-point SP1 wrapper and the 10 GiB target
+
+The SP1 6.1.0 guest takes the compressed bytes of the original gnark
+Proof B and verifying key, together with the registered instance. It
+checks subgroup membership, derives the SHA-256 commitment challenge,
+and checks the Groth16 and Pedersen equations independently. The public
+journal contains the 32-byte instance followed by the SHA-256 of the
+original key. The source audit reconstructs the pre-Settlement
+registration from the recorded contract and signed Taproot payout
+before providing the archived inputs. The Linux native verifier
+accepted those inputs and refused changes to the instance, key profile,
+proof points, commitment count and commitment opening.
+[Archived Proof B verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46575308891/job/142396201968)
+
+The three-point SP1 Groth16 verifier has five public scalars. A release
+registration must fix the program key hash, SHA-256 public journal
+digest, successful exit code, recursion verifying-key root and proof
+nonce. The current layout measurement uses the pinned SP1 Groth16 key
+and the fixed linear combination for the all-zero input fixture. It
+measures the linked verifier shape before fixing the vault's five
+outer public scalars.
+[SP1 6.1.0 verifier](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/src/groth16/mod.rs#L104-L139) ·
+[Direct layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46575823109/job/142397926642)
+
+The smallest measured linked layout has 5,696,776 Boolean coordinates
+and 58,935 constraints. At the paper's factor grid, individually
+encoded BN254 points would occupy 123,653,903,552 bytes (115.16 GiB)
+before the header and payout. The layout also exceeds the 1,255,991-bit
+necessary admissibility bound at the paper's security level. The
+coordinate records alone use 21,536 bytes per bit, so a 10 GiB stream
+with this grid requires at most 498,578 witness bits even before
+auxiliary terms. The existing BW6-761 plan is 191,473,141,928 bytes
+including the maximum payout. These results are size calculations
+from compiled dimensions. A complete ciphertext stream and opening
+remain to be demonstrated.
+[Direct layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46575823109/job/142397926642) ·
+[Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+Recomputing Table 4 with standard 32-byte G1 and 64-byte G2 point
+encodings gives 8,483,977,530 bytes (7.90 GiB) including the paper's
+410-byte allowance for the remaining fields. The authors report
+7.88 GiB for their compact verifier relation and batch point
+compression. The difference from the measured vault layout is
+primarily the verifier encoding. The next size target is a dedicated
+BN254 pairing relation with fewer than 498,578 Boolean coordinates
+and independently checked bounds for the selected profile.
+[Praxis v1, Sections 6.1–6.3](https://arxiv.org/pdf/2611.28552v1#page=35)
