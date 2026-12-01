@@ -2900,7 +2900,11 @@ with the native registered Proof B and the 100-bit gate remain pending.
 At the same 654,480 coordinates, search ranges `2^52` and `2^64-2`
 pass the numerical extraction checks for the largest grid that fits
 under 10 GiB. This candidate has 2,496 forms, 38 Module-SIS rows and
-a projected 10,481,957,579-byte frame. These ranges are inputs to the
-unstructured SIS reference job. The active writer still uses the
-1,736,375,024,658,487 search range and the seven-row layout measured
-above. The larger ranges also require separate opening-cost evidence.
+a projected 10,481,957,579-byte frame. At 8,192, 12,288 and 16,384
+sampled columns, the MATZOV/GSA flat SIS reference returned
+`log2(operations) = 58.408` for `2^52` and `66.822` for `2^64-2`.
+Both estimates fall below the 100-bit research screen. A concrete
+Module-SIS analysis still applies to a candidate that clears the screen.
+The active writer uses the 1,736,375,024,658,487 search range and the
+seven-row layout measured above.
+[Denser-grid reference comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46662509377/job/142695597450)
