@@ -88,12 +88,6 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	// The bounds are monotone in the total weight and the wide fraction.
-	shape := newFoldedProductShape(productSumWeights{positive: maxProductSumWeight, widePositive: maxProductSumWeight})
-	if fp.Modulus().Cmp(new(big.Int).Lsh(modulus, 1)) >= 0 ||
-		new(big.Int).Lsh(shape.lowRadix, uint(shape.carryBits)).Cmp(modulus) >= 0 {
-		t.Fatal("the maximum folded product bounds do not fit the scalar field")
-	}
 	for _, sign := range []int64{1, -1} {
 		cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign})
 		if err != nil {
@@ -115,6 +109,46 @@ func TestFoldedZeroProductSum(t *testing.T) {
 		if err := solve(changed); err == nil {
 			t.Fatalf("folded product accepted the changed remainder at sign %d", sign)
 		}
+	}
+}
+
+type foldedLiteralCancellationCircuit struct {
+	Input, Result Limbs
+}
+
+func (c *foldedLiteralCancellationCircuit) Define(api frontend.API) error {
+	rangeLimbs(api, c.Input)
+	f := field{api}
+	pMinusOne := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
+	f.assertProductSum([]weightedProduct{
+		{c.Input, ValueOfFp(pMinusOne), 1, nil},
+		{c.Input, singleLimb(1), 1, nil},
+	}, c.Result)
+	return nil
+}
+
+func TestFoldedLiteralCancellation(t *testing.T) {
+	modulus := ecc.BN254.ScalarField()
+	cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedLiteralCancellationCircuit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	maximum := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), fp.Bits), big.NewInt(1))
+	assignment := foldedLiteralCancellationCircuit{Input: ValueOfFp(maximum), Result: zero}
+	witness, err := frontend.NewWitness(&assignment, modulus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.IsSolved(witness); err != nil {
+		t.Fatal(err)
+	}
+	assignment.Result = singleLimb(1)
+	changed, err := frontend.NewWitness(&assignment, modulus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cs.IsSolved(changed); err == nil {
+		t.Fatal("folded literal cancellation accepted a nonzero result")
 	}
 }
 

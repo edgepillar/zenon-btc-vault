@@ -61,7 +61,7 @@ func (f field) foldedMillerTerm(power int, scale Limbs, coefficients [2]MillerCo
 		if coefficient.Cmp(fp.Modulus()) >= 0 {
 			panic("fixed Miller coefficients must be canonical")
 		}
-		term.multipliers[i] = &foldedMultiplier{digits: ValueOfFp(&coefficient), powers: foldRadixPowers(&coefficient)}
+		term.multipliers[i] = new(big.Int).Set(&coefficient)
 	}
 	return term
 }

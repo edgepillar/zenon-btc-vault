@@ -1,6 +1,8 @@
 package directfp
 
 import (
+	"math/big"
+
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark/frontend"
 )
@@ -62,7 +64,7 @@ func fp12FromPowers(product []Fp2) Fp12 {
 type towerTerm struct {
 	power       int
 	value       Fp2
-	multipliers [2]*foldedMultiplier
+	multipliers [2]*big.Int
 }
 
 type towerCoefficient struct{ real, imaginary []weightedProduct }
