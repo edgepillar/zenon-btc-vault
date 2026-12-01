@@ -3099,3 +3099,28 @@ Each estimate agreed at the 8,192, 12,288 and 16,384 column caps.
 Both estimates fall below the research screen. This reference leaves
 structured Module-SIS hardness and the 100-bit qualification open.
 [Windowed layout SIS reference](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46713120105/job/142877775890)
+
+Run `46716195499`, attempt 1, at
+`591d0fd7eed57e82f135700c5a6481ba73389174` evaluated a target of 494,000
+coordinates at the same row domain. The largest grid has 71 Module-SIS
+rows and projects 10,722,649,355 bytes for the 35-byte fixture. At `2^53`,
+the flat SIS log2 reference costs are 106.877 and 106.836. At `2^54`,
+they are 108.018 and 107.995. These estimates use the 12,288 and 16,384
+column caps, respectively. The second range clears the counted monitor
+terms of about `2^107.768` operations, before fixed setup and lifting.
+The verifier still needs to reach the target width, and the full
+reduction budget and structured Module-SIS hardness remain open.
+[494,000-coordinate SIS reference](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46716195499/job/142888823225)
+
+The parameter checker also bounds the chance that the honest centered
+sample lies outside the implemented signed search intervals. It uses
+the independent uniform samples from Lemma 5.5 and retains a two-unit
+margin for rounding. For the 494,000-coordinate target at `2^54`, the
+current budget and a `2^28`-entry baby-step table give a conservative
+upper bound of `2^-17` for interval exhaustion. The same analysis
+gives a sufficient giant-step budget input of 80,558,834,299 for a
+`2^-100` exhaustion bound with that table. This calculation concerns
+honest sampling and coverage. Opening time and cryptographic security
+require their own evidence.
+[Centered sampler and search analysis, Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=48) ·
+[Search window calculation](../research/authorization-proof/praxis_parameter_check.py)

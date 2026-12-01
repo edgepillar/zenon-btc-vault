@@ -289,6 +289,32 @@ def bn254_inverse_candidate(q, g, witness_bits):
     }
 
 
+def bn254_opening_window(witness_bits, search_range):
+    """Bound honest search exhaustion for the published signed search budget."""
+    baby_steps, giant_steps = 1 << 28, 1 << 35
+    # newSignedSearchIntervals covers [-(G-1)B, GB-1] before clamping.
+    # Two units cover the sampler and center rounding in Lemma 5.5.
+    radius = (giant_steps - 1) * baby_steps
+    maximum_offset = ((witness_bits + 2) * (search_range - 1) + 3) // 4 + 2
+    # A centered uniform integer with g possible values has moment
+    # generating function bounded by exp(g^2*t^2/24), from the series
+    # for sinh(x)/x. The witness coefficients are +/-1/2 and one unit.
+    variance_proxy = Fraction(search_range**2 * (witness_bits + 4), 48)
+    log_two_upper = Fraction(693_148, 1_000_000)
+    certified_radius = int(ceiling_root(2 * variance_proxy * 101 * log_two_upper, 2)) + 2
+    required_radius = min(maximum_offset, certified_radius)
+    covers_all = radius >= maximum_offset
+    exponent = Fraction((radius - 2)**2, 2) / (variance_proxy * log_two_upper)
+    return {
+        "baby_steps": baby_steps,
+        "giant_step_budget": giant_steps,
+        "symmetric_offset_radius": radius,
+        "covers_all_honest_offsets": covers_all,
+        "tail_failure_bits_lower_bound": None if covers_all else max(0, int(exponent) - 1),
+        "sufficient_giant_step_budget_for_2_to_minus_100_tail": (required_radius + baby_steps - 1) // baby_steps + 1,
+    }
+
+
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE):
     q = BN254_SCALAR_MODULUS
     ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
@@ -382,6 +408,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "grid_count_within_encoded_point_budget": point_grid_count,
         "grid_count_within_framed_budget": len(grids),
         "largest_form_grid": largest_grid,
+        "opening_window": bn254_opening_window(witness_bits, search_range),
         "reduction_monitor_at_lambda_100": {
             "adversary_operations": query_budget,
             "group_query_cap": query_budget - 1,
