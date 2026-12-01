@@ -6,7 +6,7 @@ on:
       mode:
         description: Select the native release, Praxis release, capture, or Groth16 recovery
         type: choice
-        options: [full, proof-gated, registered-proof-gated, praxis-proof-gated, capture, wrapper-replay]
+        options: [full, proof-gated, registered-proof-gated, praxis-proof-gated, capture, cold-devnet-replay, wrapper-replay]
         default: full
       capture_runner:
         description: Hosted Linux runner for capture mode
@@ -17,6 +17,9 @@ on:
         description: Restore the pending native Settlement checkpoint on a second hosted runner in capture mode
         type: boolean
         default: false
+      cold_devnet_source:
+        description: Completed cold capture in run:commit format for cold-devnet-replay
+        type: string
       replay_sealed_regtest:
         description: Restore the confidential Bitcoin regtest state on a second hosted runner in capture mode
         type: boolean
@@ -762,7 +765,9 @@ jobs:
   restore-native-devnet:
     name: Restore pending Settlement on a separate hosted runner
     needs: release
-    if: inputs.mode == 'capture' && inputs.replay_cold_devnet
+    if: >-
+      ${{ !cancelled() && (inputs.mode == 'cold-devnet-replay' ||
+        (inputs.mode == 'capture' && inputs.replay_cold_devnet && needs.release.result == 'success')) }}
     runs-on: ${{ inputs.capture_runner }}
     timeout-minutes: 45
     steps:
@@ -783,16 +788,56 @@ jobs:
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/zeno-validity-restore.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - name: Select the completed cold capture by run and revision
+        id: cold_source
+        if: inputs.mode == 'cold-devnet-replay'
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COLD_DEVNET_SOURCE: ${{ inputs.cold_devnet_source }}
+        run: |
+          [[ "$COLD_DEVNET_SOURCE" =~ ^([1-9][0-9]{0,13}):([0-9a-f]{40})$ ]]
+          run="${BASH_REMATCH[1]}" head="${BASH_REMATCH[2]}"
+          root="repos/$GITHUB_REPOSITORY/actions/runs/$run"
+          timeout 20s gh api "$root" | jq -e --argjson run "$run" --arg head "$head" '
+            .id == $run and .head_sha == $head and .run_attempt == 1 and .event == "workflow_dispatch" and
+            .path == ".github/workflows/zeno-release-e2e.yml" and .status == "completed" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
+          ' >/dev/null
+          window="$(timeout 20s gh api "$root/attempts/1/jobs?per_page=20" | jq -ce --arg head "$head" '
+            [.jobs[] | select(.name == "Isolated devnet and regtest" and .head_sha == $head and .conclusion == "success" and
+              any(.steps[]; .name == "Retain the cold devnet checkpoint" and .conclusion == "success") and
+              any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success"))] |
+            select(length == 1) | .[0] | [.started_at, .completed_at]
+          ')"
+          selected="$(timeout 20s gh api "$root/artifacts?per_page=20" | jq -er --argjson run "$run" --arg head "$head" --argjson window "$window" '
+            def pick($name; $limit):
+              [.artifacts[] | select(.name == $name and .workflow_run.id == $run and .workflow_run.head_sha == $head and
+                .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+                .workflow_run.head_repository_id == .workflow_run.repository_id and
+                .created_at >= $window[0] and .created_at <= $window[1] and .expired == false and
+                .size_in_bytes > 0 and .size_in_bytes <= $limit and (.digest | test("^sha256:[0-9a-f]{64}$")))] |
+              if length == 1 then .[0].id else error("Expected one pinned cold capture artifact") end;
+            [pick("zeno-validity-release-proposal"; 102400), pick("zeno-validity-release-cold-devnet"; 555745280)] | @tsv
+          ')"
+          IFS=$'\t' read -r proposal checkpoint <<<"$selected"
+          [[ "$proposal" =~ ^[1-9][0-9]{0,13}$ && "$checkpoint" =~ ^[1-9][0-9]{0,13}$ ]]
+          printf 'run_id=%s\nproposal_id=%s\ncheckpoint_id=%s\n' "$run" "$proposal" "$checkpoint" >> "$GITHUB_OUTPUT"
       - name: Download the captured proposal
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          artifact-ids: ${{ needs.release.outputs.proposal_id }}
+          artifact-ids: ${{ steps.cold_source.outputs.proposal_id || needs.release.outputs.proposal_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.cold_source.outputs.run_id || github.run_id }}
           digest-mismatch: error
           path: ${{ env.VALIDITY_WORK }}
       - name: Download the cold devnet checkpoint
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
-          artifact-ids: ${{ needs.release.outputs.cold_checkpoint_id }}
+          artifact-ids: ${{ steps.cold_source.outputs.checkpoint_id || needs.release.outputs.cold_checkpoint_id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.cold_source.outputs.run_id || github.run_id }}
           digest-mismatch: error
           path: ${{ env.VALIDITY_WORK }}
       - name: Verify and restore the captured native Settlement state
@@ -802,22 +847,30 @@ jobs:
           CAPTURE_MANIFEST_SHA: ${{ needs.release.outputs.proposal_manifest_sha256 }}
           COLD_CHECKPOINT_SHA: ${{ needs.release.outputs.cold_checkpoint_sha256 }}
           COLD_CHECKPOINT_BYTES: ${{ needs.release.outputs.cold_checkpoint_bytes }}
+          ARCHIVED_COLD_CAPTURE: ${{ inputs.mode == 'cold-devnet-replay' }}
         run: |
           umask 077
           (
             cd "$VALIDITY_WORK"
-            [[ "$CAPTURE_MANIFEST_SHA" =~ ^[0-9a-f]{64}$ && "$COLD_CHECKPOINT_SHA" =~ ^[0-9a-f]{64}$ ]]
-            [[ "$COLD_CHECKPOINT_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
-            (( COLD_CHECKPOINT_BYTES <= 528 * 1024 * 1024 ))
-            test "$(stat --format=%s checkpoint.tar)" -eq "$COLD_CHECKPOINT_BYTES"
-            printf '%s  %s\n' "$CAPTURE_MANIFEST_SHA" capture.sha256 "$COLD_CHECKPOINT_SHA" checkpoint.tar |
-              sha256sum --check --strict
+            actual_bytes="$(stat --format=%s checkpoint.tar)"
+            (( actual_bytes > 0 && actual_bytes <= 528 * 1024 * 1024 ))
             cmp capture.sha256 <(sha256sum target.hex pending.json proposal.json statement.json authorization.json)
+            if [[ "$ARCHIVED_COLD_CAPTURE" != true ]]; then
+              [[ "$CAPTURE_MANIFEST_SHA" =~ ^[0-9a-f]{64}$ && "$COLD_CHECKPOINT_SHA" =~ ^[0-9a-f]{64}$ ]]
+              [[ "$COLD_CHECKPOINT_BYTES" == "$actual_bytes" ]]
+              printf '%s  %s\n' "$CAPTURE_MANIFEST_SHA" capture.sha256 "$COLD_CHECKPOINT_SHA" checkpoint.tar |
+                sha256sum --check --strict
+            fi
+            if [[ -e checkpoint.sha256 ]]; then
+              cmp checkpoint.sha256 <(sha256sum checkpoint.tar)
+            fi
           )
           timeout --kill-after=30s 35m bash research/zeno-validity-devnet/run-devnet.sh preflight-native-checkpoint "$VALIDITY_WORK"
           test ! -e "$VALIDITY_WORK/acceptance.json"
+          cd "$VALIDITY_WORK"
           printf 'VALIDITY_COLD_REPLAY_VERIFIED bytes=%s checkpoint_sha256=%s manifest_sha256=%s\n' \
-            "$COLD_CHECKPOINT_BYTES" "$COLD_CHECKPOINT_SHA" "$CAPTURE_MANIFEST_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+            "$(stat --format=%s checkpoint.tar)" "$(sha256sum < checkpoint.tar | cut -d ' ' -f 1)" \
+            "$(sha256sum < capture.sha256 | cut -d ' ' -f 1)" | tee -a "$GITHUB_STEP_SUMMARY"
 
   restore-sealed-regtest:
     name: Restore the sealed Bitcoin regtest handoff

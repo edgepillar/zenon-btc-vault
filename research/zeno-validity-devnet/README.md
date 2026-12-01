@@ -166,6 +166,9 @@ genesis, pending input ordinals, Momentum and state root, then waits
 for the restored chain to advance with the batch still pending. The
 Bitcoin regtest data and signed transaction stay in the capture
 workspace. This check qualifies the native devnet handoff.
+Select `cold-devnet-replay` with `cold_devnet_source=run:commit` to
+restore the retained artifacts from a completed capture on another
+runner.
 
 Set `replay_sealed_regtest=true` with `capture` to qualify a separate
 Bitcoin regtest handoff. The receiving job generates a disposable
