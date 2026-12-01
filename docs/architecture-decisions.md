@@ -2737,6 +2737,20 @@ records the container state, exit code and OOM flag before removing
 the container. The native verifier checks the encoded proof against
 the registered program and journal before it is written for upload.
 
+Run `46680919057`, attempt 1, at
+`3695fe1ee6c310ea3f2dfe7f487bbbc7d8d5871a` loaded shrink-wrap artifact
+`15504363456` from run `46672909933`. Gnark produced the proof in
+193.654 seconds. The container reported exit status 0 and
+`OOMKilled=false`. The native verifier accepted the 356-byte proof
+with SHA-256
+`50dd1922defb91978e9e5d199f436cf6ebcf37343bdf183260eab8bc0eb0826c`.
+Artifact `15506631402` retains those bytes. The independent Go
+verifier checked the same proof and verified the packed witness
+across 5,419 quadratic rows at 654,480 coordinates. Its packed
+81,810-byte witness bound to statement
+`d77d030add2fe23bf90b3df1027f82fcacb0aa45762280aa9e14371ab08bf76b`.
+[Native proof and packed-row verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46680919057/job/142761722360)
+
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
 archive and exact 356-byte proof. The producing SP1 step must have
@@ -2942,6 +2956,28 @@ Module-SIS analysis still applies to a candidate that clears the screen.
 The active writer uses the 1,736,375,024,658,487 search range and the
 seven-row layout measured above.
 [Denser-grid reference comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46662509377/job/142695597450)
+
+The intermediate sweep fixes the search range at `2^52`, uses
+8,388,608 row points and a 1,024-point coset, and selects the largest
+grid within the 10 GiB frame budget. The table uses the same 35-byte
+payload and the pinned MATZOV/GSA flat SIS model with 12,288 and
+16,384 sampled columns.
+
+| Witness coordinates | Module-SIS rows | Projected frame bytes | Reference log2 operations |
+| ---: | ---: | ---: | ---: |
+| 480,000 | 71 | 10,421,104,651 | 105.568–105.588 |
+| 500,000 | 63 | 10,337,163,595 | 93.889–95.307 |
+| 520,000 | 57 | 10,346,061,195 | 85.093–87.574 |
+
+The initial 480,000-coordinate run returned a finite estimate for
+16,384 columns and no finite estimate at 32,768 columns. The separate
+sweep succeeded at both selected caps. The 480,000-coordinate candidate
+would require 174,480 fewer coordinates than the active verifier.
+Its search range is about 2.59 times the active range. Complete
+opening costs and structured Module-SIS hardness remain unestablished
+for that candidate.
+[Initial cap result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46683721953/job/142771807519) ·
+[Intermediate coordinate sweep](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46685439252/job/142778020361)
 
 The opt-in `release-sp1-ciphertext-open` workflow stages one complete
 public-fixture ciphertext in private runner scratch. It checks the
