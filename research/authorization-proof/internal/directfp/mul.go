@@ -14,19 +14,21 @@ import (
 )
 
 const (
-	limbCount       = 4
-	limbBits        = 64
-	carryBlockBits  = 2 * limbBits
-	carryBlocks     = limbCount / 2
-	carryBits       = limbBits + 4
-	mulAuxiliaryLen = limbCount + carryBlocks
+	limbCount        = 4
+	limbBits         = 64
+	carryBlockBits   = 2 * limbBits
+	carryBlocks      = limbCount / 2
+	carryBits        = limbBits + 4
+	mulAuxiliaryLen  = limbCount + carryBlocks
+	windowBits       = 16
+	canonicalWindows = (fp.Bits + windowBits - 1) / windowBits
 )
 
 // Limbs holds a base-field integer in little-endian radix 2^64.
 type Limbs [limbCount]frontend.Variable
 
 func init() {
-	solver.RegisterHint(mulWitness, canonicalLimbWitness)
+	solver.RegisterHint(mulWitness, canonicalWindowWitness)
 }
 
 // AssertMul constrains a*b = output in the base field, with all three
@@ -67,15 +69,21 @@ func combineLimbs(api frontend.API, limbs []frontend.Variable) frontend.Variable
 }
 
 func assertCanonical(api frontend.API, elements ...Limbs) {
-	limit := words(new(big.Int).Sub(fp.Modulus(), big.NewInt(1)))
-	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
+	limit := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
+	radix := 1 << windowBits
 	f := field{api}
 	for _, element := range elements {
-		rangeLimbs(api, element)
-		selected := f.hint(canonicalLimbWitness, limbCount, element[:]...)
+		var windows [canonicalWindows]frontend.Variable
+		for i, limb := range element {
+			digits := api.ToBinary(limb, min(limbBits, fp.Bits-i*limbBits))
+			for offset := 0; offset < len(digits); offset += windowBits {
+				windows[(i*limbBits+offset)/windowBits] = api.FromBinary(digits[offset:min(offset+windowBits, len(digits))]...)
+			}
+		}
+		selected := f.hint(canonicalWindowWitness, canonicalWindows, element[:]...)
 		var prefixGap, gap, count frontend.Variable = 0, 0, 0
-		for i := limbCount - 1; i >= 0; i-- {
-			prefixGap = api.Add(api.Mul(radix, prefixGap), api.Sub(limit[i], element[i]))
+		for i := canonicalWindows - 1; i >= 0; i-- {
+			prefixGap = api.Add(api.Mul(radix, prefixGap), api.Sub(canonicalWindow(limit, i), windows[i]))
 			minimum := 0
 			if i > 0 {
 				minimum = 1
@@ -85,11 +93,15 @@ func assertCanonical(api frontend.API, elements ...Limbs) {
 			gap = api.Add(gap, api.Mul(selected[i], api.Sub(prefixGap, minimum)))
 		}
 		api.AssertIsEqual(count, 1)
-		// A greater element makes every adjusted prefix gap negative.
-		// Its magnitude is at most max(2^254-p, 2^190) under the limb
-		// bounds, so it cannot wrap to a 64-bit value in the scalar field.
-		api.ToBinary(gap, limbBits)
+		// For a larger element every adjusted prefix gap is negative.
+		// The full gap is bounded by 2^254-p and shorter ones by
+		// 2^238; neither can wrap into the 16-bit range.
+		api.ToBinary(gap, windowBits)
 	}
+}
+
+func canonicalWindow(value *big.Int, index int) uint64 {
+	return new(big.Int).Rsh(value, uint(index*windowBits)).Uint64() & (1<<windowBits - 1)
 }
 
 // assertMulCanonical uses limb bounds established by assertCanonical.
@@ -182,20 +194,21 @@ func fromWords(in []*big.Int) *big.Int {
 	return value
 }
 
-func canonicalLimbWitness(_ *big.Int, in, out []*big.Int) error {
-	if len(in) != limbCount || len(out) != limbCount {
-		return errors.New("unexpected canonical limb hint shape")
+func canonicalWindowWitness(_ *big.Int, in, out []*big.Int) error {
+	if len(in) != limbCount || len(out) != canonicalWindows {
+		return errors.New("unexpected canonical window hint shape")
 	}
-	limit := words(new(big.Int).Sub(fp.Modulus(), big.NewInt(1)))
+	limit := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
+	value := fromWords(in)
 	selected := 0
-	for i := limbCount - 1; i > 0; i-- {
-		if in[i].Cmp(limit[i]) != 0 {
+	for i := canonicalWindows - 1; i > 0; i-- {
+		if canonicalWindow(value, i) != canonicalWindow(limit, i) {
 			selected = i
 			break
 		}
 	}
-	for _, value := range out {
-		value.SetUint64(0)
+	for _, digit := range out {
+		digit.SetUint64(0)
 	}
 	out[selected].SetUint64(1)
 	return nil

@@ -85,18 +85,18 @@ func TestRetainedReleaseProofDirectFp(t *testing.T) {
 	if _, err := solve(t, boundary); err == nil {
 		t.Fatal("direct multiplication accepted a noncanonical result")
 	}
-	for limb := range len(directfp.Limbs{}) {
-		delta := new(big.Int).Lsh(big.NewInt(1), uint(64*limb))
+	for window := range 16 {
+		delta := new(big.Int).Lsh(big.NewInt(1), uint(16*window))
 		below := baseFieldLimbs(new(big.Int).Sub(minusOne, delta))
 		unitProduct := &directFpMultiplication{Left: directfp.Limbs{1, 0, 0, 0}, Right: below, Product: below}
 		if _, err := solve(t, unitProduct); err != nil {
-			t.Fatalf("direct multiplication rejected a canonical operand at limb %d: %v", limb, err)
+			t.Fatalf("direct multiplication rejected a canonical operand at window %d: %v", window, err)
 		}
 		unitProduct.Right = baseFieldLimbs(new(big.Int).Add(minusOne, delta))
 		unitProduct.Product = baseFieldLimbs(new(big.Int).Sub(delta, big.NewInt(1)))
 		if _, err := solve(t, unitProduct); err == nil {
-			t.Fatalf("direct multiplication accepted a noncanonical operand at limb %d", limb)
+			t.Fatalf("direct multiplication accepted a noncanonical operand at window %d", window)
 		}
 	}
-	t.Logf("DIRECT_FP_MUL constraints=%d external_commitments=0 real_coordinates=true changed_product=rejected noncanonical_result=rejected canonical_limb_controls=4", cs.GetNbConstraints())
+	t.Logf("DIRECT_FP_MUL constraints=%d external_commitments=0 real_coordinates=true changed_product=rejected noncanonical_result=rejected canonical_window_controls=16", cs.GetNbConstraints())
 }
