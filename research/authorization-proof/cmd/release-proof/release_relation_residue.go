@@ -92,7 +92,8 @@ func bindMillerResidue(kind, millerWire string, accumulator bn254.E12, residue m
 	finish.Accumulator = directfp.ValueOfFp12(accumulator)
 	err = solveReleaseRelation(terminal, &finish)
 	var failure *bn254cs.UnsatisfiedConstraintError
-	if !errors.As(err, &failure) || failure.CID < terminal.GetNbConstraints()-48 {
+	const comparedLimbs = 12 * len(directfp.Limbs{})
+	if !errors.As(err, &failure) || failure.CID < terminal.GetNbConstraints()-comparedLimbs {
 		return fmt.Errorf("the residue equation must reject a changed accumulator: %v", err)
 	}
 	finish.Accumulator = directfp.ValueOfFp12(bn254.E12{})
