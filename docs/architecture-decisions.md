@@ -2620,8 +2620,9 @@ Write a projective pair as `A+B*w` with `w^2=eta`. For a normalized
 line `1+v*w`, the ratio `t=A/B` followed by `c=B'/A'`
 satisfies `c*(t+eta*v)=1+t*v`. In the reverse direction, `t=B/A`
 followed by `c=A'/B'` satisfies `c*(t+v)=1+eta*t*v`.
-These quadratic equations apply when the selected denominator is
-nonzero.
+These equations apply when the selected denominator is nonzero.
+They are cubic in the witness when `v` is variable, so a quadratic
+encoding would also need a checked intermediate product.
 
 With separate normalized line multiplications, each of the 44
 zero-digit rounds needs three six-coefficient outputs, the square
@@ -2715,3 +2716,24 @@ range still gives a necessary limit of 470,756 coordinates for the
 100-bit profile. This run exercised the public layout and the compact
 Miller fixture.
 [SP1 layout and arithmetic result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46644692895/job/142632713980)
+
+#### Affine denominators from the signed Miller schedule
+
+The linked circuit anchors the starting point `Q` to the finite BN254
+twist. Its full group order `r*(2*p-r)` is odd, so every finite point
+has nonzero Y and a finite double. At a nonzero digit `d`, the loop
+adds `P=[n]Q` to `[d]Q`, then adds `P` to the result. The compiler
+checks that `n-d`, `n+d` and `2*n+d` are units modulo the full twist
+order at every such digit. The intermediate points therefore have
+distinct X where the affine formulas require it. This argument uses
+the full twist order before the separate prime-order subgroup check.
+The Frobenius tail checks both denominators in the circuit.
+[BN254 twist order, Example 1](https://eprint.iacr.org/2022/352)
+
+At `3e71cdd008138cd094dba3106723965be6d69cab` the SP1 layout uses
+761,214 coordinates. Removing repeated denominator checks and
+canonical comparisons saves 11,594 private G2 coordinates. The
+512-form layout streamed 33,880,768 auxiliary bytes and projects
+5,514,629,323 bytes for the complete ciphertext with a 35-byte
+payload. The necessary 100-bit witness limit stays at 470,756.
+[SP1 layout and arithmetic result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46646785682/job/142640059028)
