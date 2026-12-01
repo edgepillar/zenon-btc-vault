@@ -131,6 +131,17 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	}
 	parameters := sp1PraxisParameters()
 	payload := []byte(sp1CiphertextFixturePayload)
+	if os.Getenv("RELEASE_SP1_WINDOW_DENSE_GRID") == "true" {
+		if layout != sp1MillerAdaptiveDigits {
+			t.Fatal("the dense grid requires the adaptive digit layout")
+		}
+		parameters.MatrixRows = 47
+		parameters.LeftLegs, parameters.RightLegs = 128, 12
+		parameters.SearchRange = 1 << 54
+		payload = bytes.Repeat([]byte{'x'}, maxPraxisPayoutBytes)
+		t.Logf("SP1_WINDOW_GRID ring_degree=%d matrix_rows=%d left_legs=%d right_legs=%d search_range=%d payload_bytes=%d",
+			parameters.RingDegree, parameters.MatrixRows, parameters.LeftLegs, parameters.RightLegs, parameters.SearchRange, len(payload))
+	}
 	const capBytes = int64(10 << 30)
 	size, sizeErr := praxis.BN254CiphertextSize(parameters, public, len(payload))
 	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
