@@ -4,7 +4,7 @@ umask 077
 
 work="$1"
 mode="$2"
-[[ "$mode" == execute || "$mode" == prove ]]
+[[ "$mode" == guest || "$mode" == execute || "$mode" == prove ]]
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
 # Select the original bytes and the public journal independently of the guest.
@@ -43,11 +43,15 @@ with (work / "sp1-public.bin").open("xb") as public:
 print(f"RELEASE_SP1_INPUT instance={instance.hex()} key_sha256={key_digest.hex()}")
 PY
 export RELEASE_SP1_INPUT="$work/sp1-input.bin" RELEASE_SP1_PUBLIC="$work/sp1-public.bin"
-export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/rust-target" CARGO_BUILD_JOBS=2
+# Work paths affect Rust crate metadata and paths embedded in the ELF.
+# Every hosted run gets a fresh runner and creates this directory once.
+build_root="$RUNNER_TEMP/vault-sp1"
+mkdir -m 700 "$build_root"
+export CARGO_HOME="$build_root/cargo" CARGO_TARGET_DIR="$build_root/rust-target" CARGO_BUILD_JOBS=2
 export CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_PROFILE_DEV_DEBUG=0 RAYON_NUM_THREADS=4
-export TMPDIR="$work"
-mkdir -m 700 "$work/sp1-bin" "$work/succinct" "$work/sp1-elf"
-export PATH="$work/sp1-bin:$PATH"
+export TMPDIR="$build_root"
+mkdir -m 700 "$build_root/sp1-bin" "$build_root/succinct" "$build_root/sp1-elf"
+export PATH="$build_root/sp1-bin:$PATH"
 
 cd "$profile/guest"
 timeout --kill-after=5s 4m cargo +stable generate-lockfile
@@ -61,27 +65,32 @@ fetch_pinned() {
 }
 
 # Space for unpacking the digest-pinned compiler plus the Rust target directories.
-test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((10 * 1024 * 1024 * 1024))"
+test "$(df -PB1 "$build_root" | awk 'NR == 2 { print $4 }')" -ge "$((10 * 1024 * 1024 * 1024))"
 fetch_pinned https://github.com/succinctlabs/sp1/releases/download/v6.1.0/cargo_prove_v6.1.0_linux_amd64.tar.gz \
-  "$work/sp1-cli.tar.gz" 99f0087f581798ec510573baedcd51b97a32c6f6a1f5942612ed252e5285954b 17764976
+  "$build_root/sp1-cli.tar.gz" 99f0087f581798ec510573baedcd51b97a32c6f6a1f5942612ed252e5285954b 17764976
 fetch_pinned https://github.com/succinctlabs/rust/releases/download/succinct-1.93.0-64bit/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz \
-  "$work/sp1-toolchain.tar.gz" 99e68dd864dd7ee9688333346b428452c705d82a11098e51146389417e0c82c6 386052112
-tar --no-same-owner -xzf "$work/sp1-cli.tar.gz" -C "$work/sp1-bin"
-tar --no-same-owner -xzf "$work/sp1-toolchain.tar.gz" -C "$work/succinct"
-rustup toolchain link succinct "$work/succinct"
+  "$build_root/sp1-toolchain.tar.gz" 99e68dd864dd7ee9688333346b428452c705d82a11098e51146389417e0c82c6 386052112
+tar --no-same-owner -xzf "$build_root/sp1-cli.tar.gz" -C "$build_root/sp1-bin"
+tar --no-same-owner -xzf "$build_root/sp1-toolchain.tar.gz" -C "$build_root/succinct"
+rustup toolchain link succinct "$build_root/succinct"
 cargo +succinct --version
 cargo prove --version
 timeout --kill-after=10s 12m cargo prove build --features guest --locked \
-  --output-directory "$work/sp1-elf" --elf-name proof-b.elf
-sha256sum "$work/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA256 " $1}'
+  --rustflags="--remap-path-prefix=$GITHUB_WORKSPACE=/workspace,--remap-path-prefix=$build_root=/sp1-build" \
+  --output-directory "$build_root/sp1-elf" --elf-name proof-b.elf
+sha256sum Cargo.lock | awk '{print "RELEASE_SP1_GUEST_LOCK_SHA256 " $1}'
+sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA256 " $1}'
+if [[ "$mode" == guest ]]; then
+  exit 0
+fi
 
 # The SDK's host build generates its protobuf bindings.
 fetch_pinned https://github.com/protocolbuffers/protobuf/releases/download/v33.6/protoc-33.6-linux-x86_64.zip \
-  "$work/protoc.zip" 9c49962391ff8b5754342509efc3885db91dfe11a358e1e98c9a71518f0ad199 3561157
-mkdir -m 700 "$work/protoc"
-unzip -q "$work/protoc.zip" -d "$work/protoc" 'bin/protoc' 'include/*'
-export PROTOC="$work/protoc/bin/protoc" PROTOC_INCLUDE="$work/protoc/include"
-export SP1_GROTH16_CIRCUIT_PATH="$work/sp1-groth16"
+  "$build_root/protoc.zip" 9c49962391ff8b5754342509efc3885db91dfe11a358e1e98c9a71518f0ad199 3561157
+mkdir -m 700 "$build_root/protoc"
+unzip -q "$build_root/protoc.zip" -d "$build_root/protoc" 'bin/protoc' 'include/*'
+export PROTOC="$build_root/protoc/bin/protoc" PROTOC_INCLUDE="$build_root/protoc/include"
+export SP1_GROTH16_CIRCUIT_PATH="$build_root/sp1-groth16"
 "$PROTOC" --version
 
 cd "$profile/runner"
@@ -89,5 +98,5 @@ timeout --kill-after=5s 6m cargo +stable generate-lockfile
 timeout --kill-after=10s 38m cargo +stable build --locked --release
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 timeout --kill-after=15s "$([[ "$mode" == prove ]] && echo 70m || echo 5m)" /usr/bin/time -f "$format" \
-  "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$work/sp1-elf/proof-b.elf" \
+  "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
   "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$mode"
