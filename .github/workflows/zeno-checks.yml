@@ -449,7 +449,7 @@ jobs:
           url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
-            -run '^Test(BoundedProductSum|BoundedMillerIntercept|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
+            -run '^Test(BoundedProductSum|FoldedZeroProductSum|BoundedMillerIntercept|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
           if [[ "$RELEASE_SP1_BN254_AUXILIARY" == true ]]; then
             RELEASE_SP1_PLAN="$(timeout --kill-after=5s 2m "$work/release-proof" praxis-plan-sp1 \
               "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"

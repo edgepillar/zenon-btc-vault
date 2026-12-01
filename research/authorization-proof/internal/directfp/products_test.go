@@ -66,6 +66,59 @@ func TestBoundedProductSum(t *testing.T) {
 	}
 }
 
+type foldedZeroProductSumCircuit struct {
+	Left, Right, Result Limbs
+	Sign                int64 `gnark:"-"`
+}
+
+func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
+	rangeLimbs(api, c.Left)
+	rangeLimbs(api, c.Right)
+	assertCanonical(api, c.Result)
+	f := field{api}
+	f.reduceProductSum([]weightedProduct{
+		{c.Left, c.Right, 255 * c.Sign}, {c.Result, singleLimb(1), -c.Sign},
+	}, &zero, true)
+	return nil
+}
+
+func TestFoldedZeroProductSum(t *testing.T) {
+	one := big.NewInt(1)
+	maximum := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
+	result := new(big.Int).Mul(maximum, maximum)
+	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
+	modulus := ecc.BN254.ScalarField()
+	shape := newFoldedProductShape(maxProductSumWeight)
+	// The CRT interval and the low carry equation must remain exact for
+	// every weight because both sizes are monotone in the total weight.
+	if fp.Modulus().Cmp(new(big.Int).Lsh(modulus, 1)) >= 0 ||
+		new(big.Int).Lsh(shape.lowRadix, uint(shape.carryBits)).Cmp(modulus) >= 0 {
+		t.Fatal("the maximum folded product bounds do not fit the scalar field")
+	}
+	for _, sign := range []int64{1, -1} {
+		cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign})
+		if err != nil {
+			t.Fatal(err)
+		}
+		solve := func(value *big.Int) error {
+			witness, err := frontend.NewWitness(&foldedZeroProductSumCircuit{
+				Left: ValueOfFp(maximum), Right: ValueOfFp(maximum), Result: ValueOfFp(value), Sign: sign,
+			}, modulus)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cs.IsSolved(witness)
+		}
+		if err := solve(result); err != nil {
+			t.Fatalf("folded product at maximum weight and sign %d: %v", sign, err)
+		}
+		changed := new(big.Int).Mod(new(big.Int).Add(result, one), fp.Modulus())
+		if err := solve(changed); err == nil {
+			t.Fatalf("folded product accepted the changed remainder at sign %d", sign)
+		}
+	}
+}
+
 type boundedMillerInterceptCircuit struct {
 	Before, After  G2Point
 	Line           MillerLine
