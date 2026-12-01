@@ -3208,6 +3208,16 @@ would need to come out to reach the 4,608-form byte boundary with
 the maximum payout in the existing point encoding.
 [Adaptive layout and archived proof verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46738308120/job/142968189762)
 
+Run `46739811104`, attempt 1, at the same revision verified the
+archived outer proof with SHA-256
+`50dd1922defb91978e9e5d199f436cf6ebcf37343bdf183260eab8bc0eb0826c`
+and rejected altered table coordinates. The 35-byte payload emitted
+all 4,463,027,723 projected bytes in 567.072 seconds with SHA-256
+`c96e31f8beb19286f6e243abe9b3902be225a98955a3acfd4ab113e72a285c88`.
+The command took 948.34 seconds and peaked at 10,130,700 KiB RSS.
+It used a counter and digest sink and uploaded zero artifacts.
+[Adaptive complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46739811104/job/142973540754)
+
 At 611,194 coordinates the 10 GiB cap permits 3,072 forms and
 47 Module-SIS rows with a 128-by-12 grid. The 16,384-byte payload
 projects to 10,735,282,664 bytes, leaving 2,135,576 bytes of
