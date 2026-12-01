@@ -15,15 +15,25 @@ type bn254PointWriter struct {
 	boundedStream
 	g1      bn254.G1Affine
 	g2      bn254.G2Affine
+	mulG1   func([]fr.Element) []bn254.G1Affine
+	mulG2   func([]fr.Element) []bn254.G2Affine
 	alpha   fr.Element
 	bytes   []byte
 	scalars []fr.Element
 }
 
-func newBN254PointWriter(ctx context.Context, dst io.Writer, limit int64, alpha fr.Element) *bn254PointWriter {
+func newBN254PointWriter(ctx context.Context, dst io.Writer, limit int64, alpha fr.Element) (*bn254PointWriter, error) {
 	_, _, g1, g2 := bn254.Generators()
+	mulG1, err := bn254FixedBaseMultiplier[bn254.G1Affine, bn254.G1Jac, *bn254.G1Affine, *bn254.G1Jac](ctx, g1, bn254.BatchJacobianToAffineG1)
+	if err != nil {
+		return nil, err
+	}
+	mulG2, err := bn254FixedBaseMultiplier[bn254.G2Affine, bn254.G2Jac, *bn254.G2Affine, *bn254.G2Jac](ctx, g2, batchBN254AffineG2)
+	if err != nil {
+		return nil, err
+	}
 	return &bn254PointWriter{boundedStream: boundedStream{ctx: ctx, dst: dst, limit: limit},
-		g1: g1, g2: g2, alpha: alpha}
+		g1: g1, g2: g2, mulG1: mulG1, mulG2: mulG2, alpha: alpha}, nil
 }
 
 func (w *bn254PointWriter) writeG1(scalars []fr.Element) error {
@@ -31,7 +41,7 @@ func (w *bn254PointWriter) writeG1(scalars []fr.Element) error {
 		return err
 	}
 	w.bytes = w.bytes[:0]
-	for _, point := range bn254.BatchScalarMultiplicationG1(&w.g1, scalars) {
+	for _, point := range w.mulG1(scalars) {
 		encoded := point.Bytes()
 		w.bytes = append(w.bytes, encoded[:]...)
 	}
@@ -57,14 +67,14 @@ func (w *bn254PointWriter) pairedG2(scalars []fr.Element) []bn254.G2Affine {
 		copyScalar.Mul(&scalars[i], &w.alpha)
 		w.scalars = append(w.scalars, scalars[i], copyScalar)
 	}
-	return bn254.BatchScalarMultiplicationG2(&w.g2, w.scalars)
+	return w.mulG2(w.scalars)
 }
 
 func (w *bn254PointWriter) writeCoordinateBatch(l streamLayout[fr.Element], left, right []fr.Element) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
-	first := bn254.BatchScalarMultiplicationG1(&w.g1, left)
+	first := w.mulG1(left)
 	second := w.pairedG2(right)
 	w.bytes = w.bytes[:0]
 	for i := range len(first) / l.g1PerCoordinate {
@@ -106,7 +116,10 @@ func MeasureBN254Auxiliary(ctx context.Context, p BN254Parameters, statement *bq
 		return 0, [32]byte{}, err
 	}
 	h := sha256.New()
-	writer := newBN254PointWriter(ctx, h, size, coins.alpha)
+	writer, err := newBN254PointWriter(ctx, h, size, coins.alpha)
+	if err != nil {
+		return 0, [32]byte{}, err
+	}
 	if err := writeCurveBases[fr.Element, *fr.Element](layout, coins, writer.writeG1, writer.writeG2); err != nil {
 		return writer.written, [32]byte{}, err
 	}

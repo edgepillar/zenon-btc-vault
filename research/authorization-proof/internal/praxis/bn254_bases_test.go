@@ -47,7 +47,10 @@ func TestBN254AuxiliaryBases(t *testing.T) {
 	g1, g2 := layout.auxiliaryPointCounts()
 	size := g1*bn254.SizeOfG1AffineCompressed + g2*bn254.SizeOfG2AffineCompressed
 	var encoded bytes.Buffer
-	writer := newBN254PointWriter(t.Context(), &encoded, size, coins.alpha)
+	writer, err := newBN254PointWriter(t.Context(), &encoded, size, coins.alpha)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := writeCurveBases[fr.Element, *fr.Element](layout, coins, writer.writeG1, writer.writeG2); err != nil {
 		t.Fatal(err)
 	}

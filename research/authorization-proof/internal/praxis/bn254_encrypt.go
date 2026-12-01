@@ -53,7 +53,10 @@ func EncryptBN254(ctx context.Context, p BN254Parameters, statement *bqs.LinkedQ
 	if err != nil {
 		return 0, err
 	}
-	writer := newBN254PointWriter(ctx, dst, size, coins.alpha)
+	writer, err := newBN254PointWriter(ctx, dst, size, coins.alpha)
+	if err != nil {
+		return 0, err
+	}
 	extension := layout.ExtensionConstant.Bytes()
 	digest := layout.layoutDigest(statementID, "zenon-btc-vault/praxis/bn254/layout/v1", extension[:])
 	if err := writeBN254Payload(writer, coins, binding, digest, seed, payload); err != nil {

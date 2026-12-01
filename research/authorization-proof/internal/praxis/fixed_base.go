@@ -32,31 +32,10 @@ type bw6AffineCoordinates struct{ X, Y fp.Element }
 func fixedBaseMultiplier[A ~struct{ X, Y fp.Element }, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]](
 	ctx context.Context, base A, normalize func([]J) []A, windowBits int,
 ) (func(fr.Vector) []A, error) {
-	if windowBits < 8 || windowBits > 14 {
-		return nil, errors.New("unsupported Praxis fixed-base window width")
+	windows, err := fixedBaseWindows[A, J, AP, JP](ctx, base, normalize, fr.Bits, windowBits)
+	if err != nil {
+		return nil, err
 	}
-	radius := 1 << (windowBits - 1)
-	mask := uint64(2*radius - 1)
-	// Allow for the carry from the most significant scalar digit.
-	windows := make([][]A, (fr.Bits+windowBits)/windowBits)
-	var shifted J
-	JP(&shifted).FromAffine(&base)
-	multiples := make([]J, radius+1)
-	for i := range windows {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		for digit := 1; digit < len(multiples); digit++ {
-			multiples[digit] = multiples[digit-1]
-			JP(&multiples[digit]).AddMixed(&base)
-		}
-		windows[i] = normalize(multiples)
-		for range windowBits {
-			JP(&shifted).DoubleAssign()
-		}
-		AP(&base).FromJacobian(&shifted)
-	}
-
 	return func(scalars fr.Vector) []A {
 		points := make([]A, len(scalars))
 		workers := min(runtime.GOMAXPROCS(0), len(scalars))
@@ -75,19 +54,9 @@ func fixedBaseMultiplier[A ~struct{ X, Y fp.Element }, J any, AP affinePoint[A, 
 					words[i] = scalars[start+i].Bits()
 				}
 				for j, table := range windows {
-					offset := j * windowBits
-					word, shift := offset/64, offset%64
 					for i, scalar := range words {
-						value := scalar[word] >> shift
-						if shift+windowBits > 64 && word+1 < len(scalar) {
-							value |= scalar[word+1] << (64 - shift)
-						}
-						digit := int(value&mask) + carries[i]
-						carries[i] = 0
-						if digit >= radius {
-							digit -= 2 * radius
-							carries[i] = 1
-						}
+						digit, carry := signedWindowDigit(scalar[:], j*windowBits, windowBits, carries[i])
+						carries[i] = carry
 						if digit < 0 {
 							addends[i] = bw6AffineCoordinates(table[-digit])
 							addends[i].Y.Neg(&addends[i].Y)
@@ -105,6 +74,52 @@ func fixedBaseMultiplier[A ~struct{ X, Y fp.Element }, J any, AP affinePoint[A, 
 		done.Wait()
 		return points
 	}, nil
+}
+
+func fixedBaseWindows[A, J any, AP affinePoint[A, J], JP jacobianPoint[A, J]](
+	ctx context.Context, base A, normalize func([]J) []A, scalarBits, windowBits int,
+) ([][]A, error) {
+	if windowBits < 8 || windowBits > 14 {
+		return nil, errors.New("unsupported Praxis fixed-base window width")
+	}
+	radius := 1 << (windowBits - 1)
+	// Allow for the carry from the most significant scalar digit.
+	windows := make([][]A, (scalarBits+windowBits)/windowBits)
+	var shifted J
+	JP(&shifted).FromAffine(&base)
+	multiples := make([]J, radius+1)
+	for i := range windows {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for digit := 1; digit < len(multiples); digit++ {
+			multiples[digit] = multiples[digit-1]
+			JP(&multiples[digit]).AddMixed(&base)
+		}
+		windows[i] = normalize(multiples)
+		for range windowBits {
+			JP(&shifted).DoubleAssign()
+		}
+		AP(&base).FromJacobian(&shifted)
+	}
+	return windows, nil
+}
+
+func signedWindowDigit(words []uint64, offset, width, carry int) (digit, nextCarry int) {
+	word, shift := offset/64, offset%64
+	var value uint64
+	if word < len(words) {
+		value = words[word] >> shift
+	}
+	if shift+width > 64 && word+1 < len(words) {
+		value |= words[word+1] << (64 - shift)
+	}
+	radix := 1 << width
+	digit = int(value&uint64(radix-1)) + carry
+	if digit >= radix/2 {
+		return digit - radix, 1
+	}
+	return digit, 0
 }
 
 type affineAddition struct {
