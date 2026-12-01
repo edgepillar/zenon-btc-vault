@@ -3208,6 +3208,32 @@ would need to come out to reach the 4,608-form byte boundary with
 the maximum payout in the existing point encoding.
 [Adaptive layout and archived proof verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46738308120/job/142968189762)
 
+At 611,194 coordinates the 10 GiB cap permits 3,072 forms and
+47 Module-SIS rows with a 128-by-12 grid. The 16,384-byte payload
+projects to 10,735,282,664 bytes, leaving 2,135,576 bytes of
+headroom. The same grid fits through 611,316 coordinates and
+exceeds the cap at 611,317. The six-by-two layout with 612,288
+coordinates permits 2,496 forms and 38 rows at this payload size.
+The next larger grid has 3,328 forms and needs a verifier with
+at most 585,460 coordinates under the same cap. These boundaries
+use the current group encodings and unchanged row domain.
+[Five- and ten-GiB parameter checker](../research/authorization-proof/praxis_parameter_check.py)
+
+Run `46740949791`, attempt 1, at
+`071483baaa232c6ad2cca271ff113b4af4d7c080` checked the 47-row
+profile at two search ranges. The flat MATZOV/GSA reference at
+12,288 and 16,384 sampled columns returned log2 costs of 72.397
+and 72.133 at `2^54`, and 80.320 and 80.432 at `2^64-2`.
+The latter raises the reference cost from 66.825 in the earlier
+38-row test at the same range. All four estimates fall below
+the counted `2^107.219169` monitor cost. The `2^54` candidate
+requires a giant-step budget input of 89,606,373,833 for the
+`2^-100` exhaustion bound with a `2^28` baby-step table.
+The estimate job uploaded zero artifacts. The separate ciphertext
+job uses the `2^54` profile and a synthetic 16 KiB payload.
+[47-row reference estimates](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740949791/job/142977663563) ·
+[47-row ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740956440/job/142977684398)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit

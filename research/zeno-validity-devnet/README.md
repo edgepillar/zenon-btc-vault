@@ -253,6 +253,14 @@ the proposal from that attempt and started Proof A generation.
 [Windowed capture and persistence checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282766) ·
 [Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282928)
 
+The retained replay checks the successful source step timestamps
+for registration, Settlement, Proof B, Bitcoin confirmation and
+receipt binding. For a Praxis release it also checks registration
+before sealing and seal publication before Settlement. For the SP1
+profile it requires a verified Proof A before sealing and a published
+SP1 Proof B wrapper between native proof generation and confirmation.
+[Source step selection](../../.github/scripts/fetch-accepted-release.sh)
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact
