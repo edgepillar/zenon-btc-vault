@@ -1053,6 +1053,10 @@ jobs:
         shell: bash
         env:
           PRAXIS_SIS_MODE: ${{ inputs.sprint_b }}
+          PRAXIS_SIS_BUDGET_PROFILES: >-
+            612288:5:18446744073709551614 612288:10:18446744073709551614
+            495940:10:1152921504606846976 495940:10:18446744073709551614
+            494684:10:18014398509481984
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/praxis-sis.XXXXXX")"
@@ -1082,8 +1086,8 @@ jobs:
                 --witness-bits "$coordinates" --bn254-search-range "$range" > "$work/params-$coordinates-$range.json"
             done
           elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-budget ]]; then
-            for profile in 612288:5:18446744073709551614 612288:10:18446744073709551614 \
-                495940:10:1152921504606846976 495940:10:18446744073709551614 494684:10:18014398509481984; do
+            read -r -a profiles <<< "$PRAXIS_SIS_BUDGET_PROFILES"
+            for profile in "${profiles[@]}"; do
               IFS=: read -r coordinates gib range <<< "$profile"
               python3 -B "$parameter_check" --bn254-envelope --witness-bits "$coordinates" \
                 --bn254-budget-bytes "$((gib * 1024**3))" --bn254-payload-bytes 16384 \
@@ -1114,10 +1118,10 @@ jobs:
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
             --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_MODE \
+            --env PRAXIS_SIS_BUDGET_PROFILES \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
-          from pathlib import Path
           import os
           import sys
           from sage.all import ZZ, log, oo
@@ -1136,8 +1140,9 @@ jobs:
               cases = [(f'494000-{search_range}', (12_288, 16_384))
                        for search_range in (9_007_199_254_740_992, 13_510_798_882_111_488, 18_014_398_509_481_984)]
           elif mode == 'release-praxis-bn254-sis-budget':
-              cases = [(path.stem.removeprefix('params-'), (12_288, 16_384))
-                       for path in sorted(Path('/work').glob('params-*.json'))]
+              # The read-only mount permits opening named inputs without listing the directory.
+              profiles = os.environ['PRAXIS_SIS_BUDGET_PROFILES'].split()
+              cases = [(profile.replace(':', '-'), (12_288, 16_384)) for profile in profiles]
               assert len(cases) == 5
           elif bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
