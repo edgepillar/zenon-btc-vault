@@ -51,10 +51,13 @@ SP1 = CircuitArchive(
 
 
 class PinnedStream:
-    def __init__(self, response, size):
+    def __init__(self, response, size, *, report_progress=False):
         self.response = response
+        self.size = size
         self.remaining = size
         self.digest = hashlib.sha256()
+        self.progress_interval = 256 * MIB
+        self.next_report = self.progress_interval if report_progress else size + 1
 
     def read(self, size):
         if not 0 <= size <= MIB:
@@ -64,6 +67,11 @@ class PinnedStream:
             raise EOFError("Circuit archive transport ended early")
         self.remaining -= len(data)
         self.digest.update(data)
+        received = self.size - self.remaining
+        if received >= self.next_report:
+            print(f"RELEASE_SP1_CIRCUIT_STREAM received_bytes={received} expected_bytes={self.size}",
+                  file=sys.stderr, flush=True)
+            self.next_report += self.progress_interval
         return data
 
 
@@ -92,7 +100,7 @@ def extract(response, spec, destination=None):
         raise ValueError("Unexpected circuit archive checksum metadata")
     if destination is not None and spec.sha256 is None:
         raise ValueError("Installation requires a pinned archive SHA-256")
-    stream = PinnedStream(response, spec.size)
+    stream = PinnedStream(response, spec.size, report_progress=spec is SP1)
     members = {}
     expanded = 0
     with gzip.GzipFile(fileobj=stream) as decoder:

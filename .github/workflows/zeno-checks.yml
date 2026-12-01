@@ -59,16 +59,16 @@ jobs:
   release-sp1-circuit-audit:
     if: inputs.sprint_b == 'release-sp1-circuit-audit'
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Stream and hash the published SP1 Groth16 circuit
         shell: bash
-        timeout-minutes: 22
+        timeout-minutes: 46
         run: |
-          timeout --kill-after=10s 21m python3 -B research/zeno-settlement-proof/install-circuit.py --sp1-manifest |
+          timeout --kill-after=10s 45m python3 -B research/zeno-settlement-proof/install-circuit.py --sp1-manifest |
             tee -a "$GITHUB_STEP_SUMMARY"
 
   settlement-smt-benchmark:
