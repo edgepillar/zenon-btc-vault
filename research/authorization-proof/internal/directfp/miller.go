@@ -59,8 +59,8 @@ func AssertMillerScalePowers(api frontend.API, scale MillerScale, powers MillerS
 // a nonzero factor and dividing by its conjugate give the same class.
 // The fixed coefficients are derived from nonzero normalized lines.
 // The caller links a residue factor to the checked inverse/root pair.
-// Linked inputs must be constrained as canonical at their producer or
-// supplied as canonical constants from the verifier key.
+// A linked accumulator is a bounded representative. The terminal checks
+// require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedPairs []FixedMillerLinePair, residue *Fp12, middle []Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
@@ -88,13 +88,14 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			rangeLimbs(api, element)
 		}
 	}
-	for _, coefficient := range before.components() {
-		checkInput(coefficient.A0, coefficient.A1)
-	}
-	if residue != nil {
-		for _, coefficient := range residue.components() {
+	checkAccumulator := func(value Fp12) {
+		for _, coefficient := range value.components() {
 			checkInput(coefficient.A0, coefficient.A1)
 		}
+	}
+	checkAccumulator(before)
+	if residue != nil {
+		checkAccumulator(*residue)
 		if !linkedInputs {
 			f.assertNonzero12(*residue)
 		}
@@ -158,8 +159,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			if len(middle) != 0 {
 				return errors.New("Miller transition already binds the square quotient to its output")
 			}
-			f.assertCanonical12(after)
-			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true)
+			checkAccumulator(after)
+			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true, true)
 			return nil
 		}
 		if len(middle) != 1 {
@@ -170,7 +171,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			rangeLimbs(api, coefficient.A0)
 			rangeLimbs(api, coefficient.A1)
 		}
-		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true)
+		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, true)
 	}
 	if len(factors) == 1 {
 		f.convolveTower(work.powers(), factors[0], 6, false, after.powers(), true)
@@ -179,8 +180,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	for _, factor := range factors[:len(factors)-2] {
 		work = fp12FromPowers(f.convolveTower(work.powers(), factor, 6, false, nil, true))
 	}
-	f.assertCanonical12(after)
-	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false)
+	checkAccumulator(after)
+	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false, true)
 	return nil
 }
 

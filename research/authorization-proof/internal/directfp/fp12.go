@@ -40,13 +40,6 @@ func (f field) assertCanonical12(a Fp12) {
 	}
 }
 
-func (f field) assertEqual12(a, b Fp12) {
-	want := b.components()
-	for i, actual := range a.components() {
-		f.assertEqual2(actual, want[i])
-	}
-}
-
 func (f field) mul12(a, b Fp12) Fp12 {
 	return f.mul12Sparse(a, b.powers())
 }
@@ -64,14 +57,6 @@ func (f field) mul12Sparse(a Fp12, b []towerTerm) Fp12 {
 
 func fp12FromPowers(product []Fp2) Fp12 {
 	return Fp12{Fp6{product[0], product[2], product[4]}, Fp6{product[1], product[3], product[5]}}
-}
-
-func (f field) mul6(a, b Fp6) Fp6 {
-	product := f.convolveTower(
-		[]towerTerm{{0, a.B0}, {1, a.B1}, {2, a.B2}},
-		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false, nil, false,
-	)
-	return Fp6{product[0], product[1], product[2]}
 }
 
 type towerTerm struct {
@@ -137,11 +122,11 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target [
 	return product
 }
 
-// assertTowerProductEquality compares two products directly. Conjugating
-// the last factor changes only the signs of coefficients at odd powers.
-func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square bool) {
+// assertTowerProductEquality compares two products directly. An optional
+// conjugation changes the signs at odd powers in the last factor.
+func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square, conjugateD bool) {
 	left := towerProducts(a, b, 6, square, false)
-	right := towerProducts(c, d, 6, false, true)
+	right := towerProducts(c, d, 6, false, conjugateD)
 	check := func(positive, negative []weightedProduct) {
 		for i := range negative {
 			negative[i].weight = -negative[i].weight

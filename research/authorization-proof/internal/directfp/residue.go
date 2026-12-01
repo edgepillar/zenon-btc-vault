@@ -24,10 +24,11 @@ func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction
 	}
 	f.assertNonzero12(accumulator)
 	f.assertNonzero12(inverse)
-	left := f.mul12(accumulator, f.mul12(f.frobenius12(inverse, 3), f.frobenius12(inverse, 1)))
 	squared := f.frobenius12(inverse, 2)
-	right := Fp12{f.mul6(squared.C0, correction), f.mul6(squared.C1, correction)}
-	f.assertEqual12(left, right)
+	// (inverse * inverse^(p^2))^p = inverse^(p^3+p).
+	factor := f.frobenius12(f.mul12(inverse, squared), 1)
+	even := []towerTerm{{0, correction.B0}, {2, correction.B1}, {4, correction.B2}}
+	f.assertTowerProductEquality(accumulator.powers(), factor.powers(), squared.powers(), even, false, false)
 	return nil
 }
 

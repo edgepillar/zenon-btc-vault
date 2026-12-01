@@ -50,7 +50,8 @@ type linkedRelease struct {
 
 func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1CS, error) {
 	var options []frontend.CompileOption
-	if _, ok := circuit.(*directMillerStep); ok {
+	switch circuit.(type) {
+	case *directMillerStep, *directMillerResidue:
 		// The Boolean lowering can substitute products in the original
 		// equality. Keep large linear sums in that equality instead of
 		// making the prover supply a scalar for each compressed sum.
