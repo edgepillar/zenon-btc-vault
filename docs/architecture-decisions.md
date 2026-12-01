@@ -1614,3 +1614,13 @@ primarily the verifier encoding. The next size target is a dedicated
 BN254 pairing relation with fewer than 498,578 Boolean coordinates
 and independently checked bounds for the selected profile.
 [Praxis v1, Sections 6.1–6.3](https://arxiv.org/pdf/2611.28552v1#page=35)
+
+The measured Miller accumulator stages account for 3,150,352 of the
+5,696,776 bits. The variable G2 line stages account for another
+1,082,700 bits. Compiling fixed pairing lines as literal circuit
+constants still yielded 5,696,776 bits at the 2,047-product budget.
+The existing fixed-input representation already achieves that
+projection and compiles the layout faster. The experimental
+specialization was reverted.
+[Stage breakdown](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46578782225/job/142407814327) ·
+[Fixed-line experiment](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46579229768/job/142409302892)
