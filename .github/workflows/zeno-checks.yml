@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -957,7 +957,9 @@ jobs:
             -count=1 -timeout 59m -v -run '^TestSignedSearchProductionTable$' ./internal/praxis
 
   praxis-sis-reference:
-    if: inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference'
+    if: >-
+      inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference' ||
+      inputs.sprint_b == 'release-praxis-bn254-sis-intermediate'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -967,7 +969,7 @@ jobs:
       - name: Estimate the unstructured SIS reference for the compact parameters
         shell: bash
         env:
-          PRAXIS_SIS_BN254: ${{ inputs.sprint_b == 'release-praxis-bn254-sis-reference' }}
+          PRAXIS_SIS_MODE: ${{ inputs.sprint_b }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/praxis-sis.XXXXXX")"
@@ -979,7 +981,12 @@ jobs:
           git -C "$work/estimator" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
           parameter_check=research/authorization-proof/praxis_parameter_check.py
-          if [[ "$PRAXIS_SIS_BN254" == true ]]; then
+          if [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-intermediate ]]; then
+            for coordinates in 480000 500000 520000; do
+              python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
+                --witness-bits "$coordinates" --bn254-search-range 4503599627370496 > "$work/params-$coordinates.json"
+            done
+          elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-reference ]]; then
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 391693 > "$work/params-391693.json"
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 470755 > "$work/params-470755.json"
             python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 591053 \
@@ -987,10 +994,6 @@ jobs:
             for range in 4503599627370496 18446744073709551614; do
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
                 --witness-bits 654480 --bn254-search-range "$range" > "$work/params-654480-$range.json"
-            done
-            for coordinates in 480000 500000 520000; do
-              python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
-                --witness-bits "$coordinates" --bn254-search-range 4503599627370496 > "$work/params-$coordinates-4503599627370496.json"
             done
           else
             for rows in 77 103 127; do
@@ -1007,7 +1010,7 @@ jobs:
           timeout --kill-after=10s 9m docker run --rm -i --platform linux/amd64 \
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
-            --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_BN254 \
+            --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_MODE \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
@@ -1018,13 +1021,15 @@ jobs:
           sys.path.insert(0, '/work/estimator')
           from estimator import RC, SIS, Simulator
 
-          bn254 = os.environ['PRAXIS_SIS_BN254'] == 'true'
-          if bn254:
+          mode = os.environ['PRAXIS_SIS_MODE']
+          bn254 = mode != 'release-praxis-sis-reference'
+          if mode == 'release-praxis-bn254-sis-intermediate':
+              cases = [(bits, (12_288, 16_384)) for bits in (480_000, 500_000, 520_000)]
+          elif bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
                        (591_053, (12_288, 16_384, 32_768)),
                        ('654480-4503599627370496', (8_192, 12_288, 16_384)),
                        ('654480-18446744073709551614', (8_192, 12_288, 16_384))]
-              cases.extend((f'{bits}-{2**52}', (16_384, 32_768)) for bits in (480_000, 500_000, 520_000))
           else:
               cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
           for profile, caps in cases:
