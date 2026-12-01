@@ -1,6 +1,14 @@
 use std::{env, fs};
 
-use sp1_sdk::{Elf, HashableKey, ProveRequest, Prover, ProverClient, ProvingKey, SP1Proof, SP1Stdin};
+use sp1_sdk::{
+    Elf, HashableKey, ProveRequest, Prover, ProverClient, ProvingKey, SP1Proof,
+    SP1ProofWithPublicValues, SP1Stdin,
+};
+
+mod wrap;
+
+const PROGRAM_VKEY: &str = "0x004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511";
+const COMPRESSED_PROOF_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[tokio::main]
 async fn main() {
@@ -8,11 +16,15 @@ async fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert_eq!(args.len(), 4, "expected ELF, input, public values and mode");
     let mode = args[3].to_str().expect("mode must be UTF-8");
-    assert!(matches!(mode, "execute" | "compress" | "prove"), "unexpected mode");
+    assert!(matches!(mode, "execute" | "compress" | "prove" | "wrap"), "unexpected mode");
     let elf = Elf::from(fs::read(&args[0]).expect("read guest ELF"));
-    let input = fs::read(&args[1]).expect("read Proof B packet");
     let expected = fs::read(&args[2]).expect("read registered public values");
     assert_eq!(expected.len(), 64);
+    if mode == "wrap" {
+        wrap::run(elf, &expected).await;
+        return;
+    }
+    let input = fs::read(&args[1]).expect("read Proof B packet");
     let mut stdin = SP1Stdin::new();
     stdin.write_vec(input.clone());
 
@@ -57,10 +69,7 @@ async fn main() {
     );
 
     if mode == "compress" || mode == "prove" {
-        assert_eq!(
-            pk.verifying_key().bytes32(),
-            "0x004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511"
-        );
+        assert_eq!(pk.verifying_key().bytes32(), PROGRAM_VKEY);
     }
 
     if mode == "compress" {
@@ -77,7 +86,7 @@ async fn main() {
             .verify(&proof, pk.verifying_key(), None)
             .expect("verify the compressed SP1 proof");
         let bytes = bincode::serialized_size(&proof).expect("measure the compressed proof");
-        assert!(bytes > 0 && bytes <= 16 * 1024 * 1024);
+        assert!(bytes > 0 && bytes <= COMPRESSED_PROOF_LIMIT);
         let path = env::var_os("RELEASE_SP1_COMPRESSED").expect("compressed proof path");
         let file = fs::OpenOptions::new()
             .write(true)
@@ -96,33 +105,37 @@ async fn main() {
             .groth16()
             .await
             .expect("generate SP1 Groth16 wrapper");
-        assert_eq!(proof.public_values.as_slice(), expected.as_slice());
         client
             .verify(&proof, pk.verifying_key(), None)
             .expect("verify SP1 Groth16 wrapper");
-        let encoded = proof.bytes();
-        assert_eq!(encoded.len(), 4 + 3 * 32 + 256);
-        assert_eq!(&encoded[4..36], &[0; 32], "success exit code");
-        assert_eq!(&encoded[36..68], &*sp1_verifier::VK_ROOT_BYTES, "recursion root");
-        assert_eq!(&encoded[68..100], &[0; 32], "registered nonce");
-        sp1_verifier::Groth16Verifier::verify(
-            &encoded,
-            &expected,
-            &pk.verifying_key().bytes32(),
-            *sp1_verifier::GROTH16_VK_BYTES,
-        )
-        .expect("verify the serialized SP1 Groth16 wrapper");
-        let path = env::var_os("RELEASE_SP1_GROTH16_PROOF").expect("outer proof path");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .expect("create the outer proof file");
-        std::io::Write::write_all(&mut file, &encoded).expect("write the verified outer proof");
-        println!(
-            "RELEASE_SP1_GROTH16_VERIFIED program_vkey={} proof_bytes={}",
-            pk.verifying_key().bytes32(),
-            encoded.len()
-        );
+        write_outer_proof(&proof, &expected);
     }
+}
+
+fn write_outer_proof(proof: &SP1ProofWithPublicValues, expected: &[u8]) {
+    assert_eq!(proof.public_values.as_slice(), expected);
+    assert!(matches!(&proof.proof, SP1Proof::Groth16(_)));
+    let encoded = proof.bytes();
+    assert_eq!(encoded.len(), 4 + 3 * 32 + 256);
+    assert_eq!(&encoded[4..36], &[0; 32], "success exit code");
+    assert_eq!(&encoded[36..68], &*sp1_verifier::VK_ROOT_BYTES, "recursion root");
+    assert_eq!(&encoded[68..100], &[0; 32], "registered nonce");
+    sp1_verifier::Groth16Verifier::verify(
+        &encoded,
+        expected,
+        PROGRAM_VKEY,
+        *sp1_verifier::GROTH16_VK_BYTES,
+    )
+    .expect("verify the serialized SP1 Groth16 wrapper");
+    let path = env::var_os("RELEASE_SP1_GROTH16_PROOF").expect("outer proof path");
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .expect("create the outer proof file");
+    std::io::Write::write_all(&mut file, &encoded).expect("write the verified outer proof");
+    println!(
+        "RELEASE_SP1_GROTH16_VERIFIED program_vkey={PROGRAM_VKEY} proof_bytes={}",
+        encoded.len()
+    );
 }

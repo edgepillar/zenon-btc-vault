@@ -4,7 +4,7 @@ umask 077
 
 work="$1"
 mode="$2"
-[[ "$mode" == guest || "$mode" == execute || "$mode" == compress || "$mode" == prove ]]
+[[ "$mode" == guest || "$mode" == execute || "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
 # Select the original bytes and the public journal independently of the guest.
@@ -86,7 +86,7 @@ sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA25
 if [[ "$mode" == guest ]]; then
   exit 0
 fi
-if [[ "$mode" == compress || "$mode" == prove ]]; then
+if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
   printf '%s  %s\n' f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6 Cargo.lock |
     sha256sum --check --status
   printf '%s  %s\n' 64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9 "$build_root/sp1-elf/proof-b.elf" |
@@ -112,7 +112,7 @@ timeout --kill-after=5s 6m cargo +stable generate-lockfile
 # core and recursive stages even with one worker per queue. Serialize
 # those stages in the host build. The guest ELF was built and pinned
 # before this isolated Cargo checkout is changed.
-if [[ "$mode" == compress || "$mode" == prove ]]; then
+if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
   worker_source="$(python3 -B - "$CARGO_HOME" <<'PY'
 import hashlib
 import pathlib
@@ -150,7 +150,7 @@ run_bounded_sp1() {
   done
   # Keep proving work queues short on the standard hosted runner. The
   # fixed recursion keys and the verifier's intermediate checks still apply.
-  if [[ "$phase" == compress || "$phase" == prove ]]; then
+  if [[ "$phase" == compress || "$phase" == prove || "$phase" == wrap ]]; then
     # Account for the hosted runner and build caches before assigning
     # memory to the prover. Keep a 2 GiB margin within measured headroom.
     memory_available_kib="$(awk '$1 == "MemAvailable:" {print $2; exit}' /proc/meminfo)"
@@ -205,6 +205,11 @@ if [[ -n "${worker_source:-}" ]]; then
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
 fi
+if [[ "$mode" == wrap ]]; then
+  mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
+  timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
+    --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
+fi
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 duration=70m
 if [[ "$mode" == execute ]]; then
@@ -216,6 +221,6 @@ run_bounded_sp1 "$mode" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/t
 if [[ "$mode" == compress ]]; then
   test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
   sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
-elif [[ "$mode" == prove ]]; then
+elif [[ "$mode" == prove || "$mode" == wrap ]]; then
   test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
 fi

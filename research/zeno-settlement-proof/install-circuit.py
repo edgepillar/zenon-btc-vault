@@ -153,19 +153,24 @@ def extract(response, spec, destination=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: install-circuit.py <Ziren output directory> | --sp1-manifest")
-    manifest = sys.argv[1] == "--sp1-manifest"
-    spec = SP1 if manifest else ZIREN
-    destination = None if manifest else Path(sys.argv[1])
+    if len(sys.argv) == 3 and sys.argv[1] == "--sp1-install":
+        spec, destination = SP1, Path(sys.argv[2])
+    elif len(sys.argv) == 2 and sys.argv[1] == "--sp1-manifest":
+        spec, destination = SP1, None
+    elif len(sys.argv) == 2:
+        spec, destination = ZIREN, Path(sys.argv[1])
+    else:
+        raise SystemExit("usage: install-circuit.py <Ziren output directory> | --sp1-manifest | --sp1-install <directory>")
     headers = {"If-Match": spec.etag}
     if spec.s3_checksum:
         headers["x-amz-checksum-mode"] = "ENABLED"
     if destination is not None:
+        if spec.sha256 is None:
+            raise SystemExit("Circuit installation requires the archive SHA-256")
         destination.mkdir(mode=0o700)
     with urlopen(Request(spec.url, headers=headers), timeout=60) as response:
         result = extract(response, spec, destination)
-    if manifest:
+    if spec is SP1:
         print(f"RELEASE_SP1_CIRCUIT_MANIFEST {json.dumps(result, sort_keys=True)}", flush=True)
     else:
         print(f"SETTLEMENT_CIRCUIT_ARCHIVE_SHA256 {result['archiveSha256']}", flush=True)

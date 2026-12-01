@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -34,6 +34,9 @@ on:
         description: Exact source revision of the completed run
         type: string
         default: e897ff850c35bddc57e8e094db10f45b7ab9dbdf
+      sp1_compressed_source:
+        description: Archived SP1 proof in run:attempt:commit:proof-sha256 format
+        type: string
 
 permissions:
   contents: read
@@ -224,7 +227,8 @@ jobs:
       inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-execute' ||
       inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-layout' ||
-      inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress'
+      inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress' ||
+      inputs.sprint_b == 'release-sp1-wrap'
     runs-on: >-
       ${{ (inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search') && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' &&
@@ -390,12 +394,21 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Fetch the exact compressed SP1 proof
+        if: inputs.sprint_b == 'release-sp1-wrap'
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SP1_COMPRESSED_SOURCE: ${{ inputs.sp1_compressed_source }}
+        run: bash .github/scripts/fetch-sp1-compressed.sh "$ACCEPTED_WORK"
+
       - name: Run the SP1 wrapper on the registered Proof B
-        if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove'
+        if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
         shell: bash
         timeout-minutes: 137
         env:
-          SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
+          SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-wrap' && 'wrap' || inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
         run: bash .github/scripts/check-sp1-release.sh "$ACCEPTED_WORK" "$SP1_RELEASE_MODE"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -407,12 +420,12 @@ jobs:
           retention-days: 90
 
       - name: Check the direct SP1 Groth16 relation and measure its layout
-        if: inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove'
+        if: inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
         shell: bash
         working-directory: research/authorization-proof
         timeout-minutes: 8
         env:
-          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' }}
+          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -433,7 +446,7 @@ jobs:
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.sprint_b == 'release-sp1-prove'
+        if: inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
         with:
           name: sp1-release-groth16-proof
           path: ${{ env.ACCEPTED_WORK }}/sp1-groth16-proof.bin
