@@ -57,6 +57,8 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
             intent = {"preProofHeight": funding_height + 1, "preProofBlock": rpc.call("getbestblockhash")}
             if opened:
                 checkpoint = capture_blocks(rpc, intent["preProofHeight"], intent["preProofBlock"])
+                if "relayer" not in rpc.call("listwallets"):
+                    rpc.call("loadwallet", "relayer")
                 rpc.call("backupwallet", str(work / "source-relayer.sqlite"), wallet="relayer")
             blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
