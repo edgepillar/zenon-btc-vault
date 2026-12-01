@@ -2180,3 +2180,33 @@ trial was reverted.
 [Twelve-bit SP1 layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606401254/job/142500183743) ·
 [Archived signed Taproot regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606406286/job/142500202868) ·
 [Archived P2WPKH regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606406286/job/142500203021)
+
+#### Fixed lines in compact Miller doubling
+
+Compiling each fixed line into the compact two-pair Groth16 doubling
+stage produced the same 1,427,007 Boolean coordinates, 10,509
+constraints and 30,818,568,992 projected point bytes as binding its
+digits during linking. Both archived Proof B profiles passed. The
+shared doubling template remains the baseline.
+[Literal doubling measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46607439083/job/142503731098) ·
+[Archived Proof B profiles](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46607443744)
+
+The baseline's compact two-pair relation passed the retained quadratic
+rows for a 177,386-byte witness from a pairing-cancellation fixture.
+Changing one bit in a linked Miller accumulator caused row 9,937 to
+reject the packed witness. The fixture uses generator multiples.
+Verification with a Groth16 wrapper of the registered proof remains
+pending.
+[Compact Miller witness control](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46608149184/job/142506148924)
+
+At Table 4's 4,608 forms, the leg counts must satisfy
+`K1*K2 = 2,304`. Proposition 5.7 gives
+`32*(2*K1+1) + 64*12*K2` encoded bytes per witness coordinate.
+Enumerating the integer factor pairs gives a minimum of 21,536 bytes
+at both `(192, 12)` and `(144, 16)`. Coordinate records alone
+therefore occupy at least 28.62 GiB at the baseline size. With these
+forms and point encodings, the 10 GiB budget permits at most 498,578
+Boolean coordinates before accounting for auxiliary points, the
+header and the payout. The measured relation needs a reduction of
+at least 65.06% under this profile.
+[Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
