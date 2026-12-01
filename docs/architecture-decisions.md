@@ -2400,3 +2400,29 @@ negative exponents across multiple intervals and refused an exponent
 outside its supplied budget. The BW6-761 round trip passed on the same
 revision.
 [BN254 opening and BW6-761 regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46625938896/job/142567564178)
+
+#### Fused G2 trajectory steps
+
+The variable G2 trace fuses 21 doublings with their subsequent
+double-add steps. The intermediate X stays local to each fused block.
+The block derives the intermediate Y as the sum of products
+`interceptScale*C4 - slope*X` and substitutes it into the next slope
+and intercept equations. The layout removes 26,964 Boolean coordinates
+and uses 1,362,992 coordinates and 9,584 constraints.
+[Fused G2 layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46627798513/job/142574039899) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46627798559)
+
+The denominator check selects a single limb. Adding the limb radix
+to the signed difference puts it in the unsigned range, and the low
+bits certify that the selected difference is nonzero. Variable line
+intercepts use 254-bit representatives with matching modular bounds.
+Both scalar fields accept an equivalent representative and reject a
+changed residue or a representative outside that range.
+
+The resulting layout uses 1,355,919 Boolean coordinates and 9,281
+constraints in the same `2^24` domain. The 512-form profile produced
+64,556,896 auxiliary bytes and projects 9,827,181,451 bytes (9.15 GiB)
+for the complete framed ciphertext with a 35-byte payload. It exceeds
+the necessary 100-bit bound by 99,928 coordinates.
+[Updated layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46628179138/job/142575360003) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46628178848)
