@@ -2135,6 +2135,22 @@ and one common proving permit. The build stage still uses 11 GiB.
 [Shared-permit memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599520449/job/142476932438) ·
 [Measured-headroom retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603900565)
 
+The measured-headroom run repeated the exact 7,426,519-cycle statement
+and rejected the changed commitment opening. Compression ran for
+1,092 seconds before the service reported `oom-kill` at its
+13,465,640,960-byte cap (12.54 GiB). The accepted-release witness was
+retained. The run produced no compressed SP1 proof.
+
+The next hosted run uses smaller executor allocations, smaller core
+shards, a one-slot global memory buffer and two malloc arenas. It keeps
+the same guest ELF, recursion keys, intermediate verification and
+shared proving permit. A 30-second cgroup sample reports current and
+peak memory plus anonymous, file, kernel and shared memory. The
+service retains the two-GiB host memory margin.
+[Measured-headroom result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603900565/job/142491692313) ·
+[Instrumented trace profile](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46609276255/job/142510026099) ·
+[Pinned SP1 executor options](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/core/executor/src/opts.rs#L25-L96)
+
 #### Fused fixed-line product equality
 
 When a Miller transition compares two products, the last fixed line pair
