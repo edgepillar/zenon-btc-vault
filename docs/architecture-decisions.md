@@ -2151,6 +2151,18 @@ service retains the two-GiB host memory margin.
 [Instrumented trace profile](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46609276255/job/142510026099) ·
 [Pinned SP1 executor options](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/core/executor/src/opts.rs#L25-L96)
 
+The staged SP1 wrapper accepts a compressed proof from a successful,
+source-pinned workflow attempt. It checks the workflow and job, the
+artifact's creation window, the archive digest and the proof digest.
+The SP1 light verifier binds the compressed proof to the pinned guest
+and the exact release journal before the local shrink and Groth16
+workers run. The verifier checks the 356-byte output against the same
+journal and verifying key before the independent Go check. Installation
+requires the exact SHA-256 of the streamed circuit archive.
+[Circuit archive audit](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46610067656/job/142512705928) ·
+[Linux host build and guest execution](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612144086) ·
+[Pinned local shrink API](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/prover/src/worker/node/full/mod.rs#L250-L307)
+
 #### Fused fixed-line product equality
 
 When a Miller transition compares two products, the last fixed line pair
