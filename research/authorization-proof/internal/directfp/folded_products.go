@@ -123,8 +123,9 @@ func (f field) foldedWords(limbs Limbs, bits, count int) []frontend.Variable {
 		}
 	}
 	if index == len(f.compactFold.values) {
+		bits := Decompose(f.api, limbs)
 		f.compactFold.values = append(f.compactFold.values, foldedOperand{
-			limbs: limbs, bits: Decompose(f.api, limbs), words: make(map[int][]frontend.Variable),
+			limbs: limbs, bits: bits[:], words: make(map[int][]frontend.Variable),
 		})
 	}
 	operand := &f.compactFold.values[index]
