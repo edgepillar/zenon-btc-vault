@@ -2,15 +2,19 @@
 
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
+import subprocess
 from unittest.mock import Mock, patch
 
 from mock_release import Withdrawal
 from regtest import RegtestError, require, start_regtest
+from vault_evidence.archives import read_member
 from vault_evidence.bitcoin_witness import verify_witness_block
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
 from vault_evidence.regtest_checkpoint import capture_blocks, restore_blocks
+from vault_evidence.regtest_handoff import MAX_REGISTRATION_BYTES, MAX_RELAYER_BACKUP_BYTES, open_handoff, seal_handoff
 from vault_evidence import native_proof_regtest, native_release, regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
@@ -53,10 +57,35 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
             intent = {"preProofHeight": funding_height + 1, "preProofBlock": rpc.call("getbestblockhash")}
             if opened:
                 checkpoint = capture_blocks(rpc, intent["preProofHeight"], intent["preProofBlock"])
+                rpc.call("backupwallet", str(work / "source-relayer.sqlite"), wallet="relayer")
             blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
         if opened:
+            recipient, private_key = work / "restore-recipient.pem", work / "restore-key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:3072", "-noenc",
+                 "-subj", "/CN=zenon-btc-vault-regtest", "-days", "1",
+                 "-keyout", str(private_key), "-out", str(recipient)],
+                capture_output=True, check=True, timeout=30,
+            )
+            binding = sha256(target).hexdigest()
+            raw_registration = read_member(work, "registration.json", MAX_REGISTRATION_BYTES)
+            envelope = seal_handoff(checkpoint, raw_registration,
+                                    read_member(work, "source-relayer.sqlite", MAX_RELAYER_BACKUP_BYTES),
+                                    recipient, binding)
+            envelope_sha = sha256(envelope).hexdigest()
+            modified = envelope[:-1] + bytes((envelope[-1] ^ 1,))
+            require_refusal(lambda: open_handoff(modified, recipient, private_key, binding, sha256(modified).hexdigest()),
+                            "The sealed regtest handoff did not authenticate")
+            require_refusal(lambda: open_handoff(envelope, recipient, private_key, "00" * 32, envelope_sha),
+                            "The regtest handoff belongs to a different proposal")
+            recovered, recovered_registration, relayer_backup = open_handoff(
+                envelope, recipient, private_key, binding, envelope_sha)
+            require(recovered == checkpoint and recovered_registration == raw_registration,
+                    "The authenticated regtest handoff differs from its source")
+            recovered_record = json.loads(recovered_registration)
+
             restored = work / "restored-bitcoin"
             restored.mkdir(mode=0o700)
             with start_regtest(bitcoind, restored) as rpc:
@@ -66,15 +95,26 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
                 require_refusal(lambda: restore_blocks(rpc, changed, height, tip, digest),
                                 "The regtest checkpoint differs from its recorded digest")
                 require(rpc.call("getblockcount") == 0, "The refused checkpoint changed the restored node")
-                restore_blocks(rpc, checkpoint, height, tip, digest)
-                funding = regtest_release.taproot_funding_block(registration)
+                restore_blocks(rpc, recovered, height, tip, digest)
+                funding = regtest_release.taproot_funding_block(recovered_record)
                 require(regtest_release.require_open_window(rpc, withdrawal, funding) == height,
                         "The restored Taproot funding window differs")
-                sponsor = registration["sponsor"]
+                sponsor = recovered_record["sponsor"]
                 require(rpc.call("gettxout", sponsor["txid"], sponsor["vout"], True) and
                         not rpc.call("getrawmempool") and not rpc.call("listwallets"),
                         "The restored public blocks differ from the pending vault or sponsor state")
+                backup = work / "restored-relayer.sqlite"
+                write_private(backup, relayer_backup)
+                rpc.call("restorewallet", "relayer", str(backup), False)
+                restored_parent = recovered_record["signed"]
+                parent = rpc.call("decoderawtransaction", restored_parent)["txid"]
+                child = regtest_release.sign_sponsor(rpc, parent, sponsor, recovered_record["relayer"], 5_000)
+                regtest_release.register_taproot_release(rpc, withdrawal, restored_parent, funding, child)
+                require(rpc.call("listwallets") == ["relayer"] and not rpc.call("getrawmempool") and
+                        rpc.call("getbestblockhash") == tip,
+                        "The recovered relayer changed the regtest chain while validating the payout")
             print(f"PASS: Bitcoin Core restored the pending Taproot vault from {len(checkpoint)} public block bytes")
+            print(f"PASS: the {len(envelope)}-byte sealed regtest handoff restored a working relayer")
 
         def release(**options):
             regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard, **options)
