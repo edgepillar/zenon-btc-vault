@@ -14,16 +14,16 @@ import (
 )
 
 const (
-	limbBits          = 18
+	limbBits          = 14
 	limbCount         = (fp.Bits + limbBits - 1) / limbBits
-	carryBlockColumns = 12
+	carryBlockColumns = 16
 	carryBlocks       = (limbCount + carryBlockColumns - 1) / carryBlockColumns
 	carryBits         = limbBits + 6
 	windowBits        = 16
 	canonicalWindows = (fp.Bits + windowBits - 1) / windowBits
 )
 
-// Limbs holds a base-field integer in little-endian radix 2^18.
+// Limbs holds a base-field integer in little-endian radix 2^14.
 type Limbs [limbCount]frontend.Variable
 
 // ValueOfFp splits an integer into limbs without reducing it modulo p.
@@ -157,9 +157,9 @@ func productBlock(api frontend.API, left, right []frontend.Variable, start, coun
 }
 
 // checkLowBlocks certifies a second divisibility alongside the scalar
-// congruence. BN254 checks 270 low bits in blocks of 216 and 54. At the
+// congruence. BN254 checks 266 low bits in blocks of 224 and 42. At the
 // largest supported coefficient weight the absolute difference in either
-// carry equation is below 2^247. BW6-761 needs just the 216-bit block.
+// carry equation is below 2^252. BW6-761 needs just the 224-bit block.
 func checkLowBlocks(api frontend.API, block func(int, int) frontend.Variable, carries []frontend.Variable, width int) {
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
 	if widerScalarField(api.Compiler().Field()) {

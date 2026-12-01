@@ -97,8 +97,8 @@ func (f field) mulFixed(value Limbs, ratio FixedMultiplier, addOne, boundedOutpu
 	right := f.api.Add(f.api.Mul(p, combineLimbs(f.api, quotient)), f.api.Mul(combineLimbs(f.api, b), combineLimbs(f.api, result[:])))
 	f.api.AssertIsEqual(left, right)
 
-	// A 216-bit carry block suffices on both scalar fields. Its
-	// signed integer equation stays below 2^244 in magnitude, and
+	// A 224-bit carry block suffices on both scalar fields. Its
+	// signed integer equation stays below 2^246 in magnitude, and
 	// the two coprime moduli have a product above the discrepancy.
 	modulus, lowBias := ValueOfFp(p), ValueOfFp(bias)
 	low := f.api.Add(combineLimbs(f.api, lowBias[:carryBlockColumns]),
