@@ -12,8 +12,8 @@ func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points,
 	}
 	f := field{api}
 	assertCanonical(api, s, y, interceptScale)
-	api.AssertIsDifferent(f.sumLimbs(s), 0)
-	api.AssertIsDifferent(f.sumLimbs(y), 0)
+	f.assertNonzeroLimbSum(f.sumLimbs(s), limbCount)
+	f.assertNonzeroLimbSum(f.sumLimbs(y), limbCount)
 	xScale := f.mul(s, s)
 	yScale := f.mul(xScale, s)
 	if err := assertMulCanonical(api, yScale, y, interceptScale); err != nil {

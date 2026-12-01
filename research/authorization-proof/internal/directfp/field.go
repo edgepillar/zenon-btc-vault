@@ -3,6 +3,7 @@ package directfp
 import (
 	"errors"
 	"math/big"
+	"math/bits"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/constraint/solver"
@@ -32,6 +33,13 @@ func (f field) hint(h solver.Hint, size int, inputs ...frontend.Variable) []fron
 		panic(err)
 	}
 	return output
+}
+
+// sum is already known to be an integer sum of n range-checked limbs.
+// A positive sum fits the same bit bound after subtracting one. A zero
+// sum gives scalarField-1, which cannot fit that bound.
+func (f field) assertNonzeroLimbSum(sum frontend.Variable, n int) {
+	f.api.ToBinary(f.api.Sub(sum, 1), limbBits+bits.Len(uint(n-1)))
 }
 
 func inputsFor(a, b Limbs) [2 * limbCount]frontend.Variable {

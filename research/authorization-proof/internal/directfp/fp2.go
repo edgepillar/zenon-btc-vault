@@ -53,7 +53,7 @@ func (f field) assertEqual2(a, b Fp2) {
 // assertNonzero2 is valid after the input's limbs have been bounded.
 // Their sum is nonnegative and below the scalar field modulus.
 func (f field) assertNonzero2(value Fp2) {
-	f.api.AssertIsDifferent(f.api.Add(f.sumLimbs(value.A0), f.sumLimbs(value.A1)), 0)
+	f.assertNonzeroLimbSum(f.api.Add(f.sumLimbs(value.A0), f.sumLimbs(value.A1)), 2*limbCount)
 }
 
 // assertDistinct2 requires a positive signed difference at a selected limb.
