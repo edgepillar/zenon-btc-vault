@@ -1071,6 +1071,10 @@ jobs:
         shell: bash
         env:
           PRAXIS_SIS_MODE: ${{ inputs.sprint_b }}
+          PRAXIS_SIS_FRONTIER_PROFILES: >-
+            494000-9007199254740992 494000-13510798882111488 494000-18014398509481984
+            519509-13835058055282163712 519509-16140901064495857664 519509-17293822569102704640
+            519509-17870283321406128128 519509-18158513697557839872
           PRAXIS_SIS_BUDGET_PROFILES: >-
             ${{ inputs.sp1_window_dense_grid
                 && '611194:10:18014398509481984 611194:10:18446744073709551614 585460:10:18446744073709551614 539817:10:18446744073709551614 519509:10:18446744073709551614'
@@ -1091,17 +1095,16 @@ jobs:
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
                 --witness-bits "$coordinates" --bn254-search-range 4503599627370496 > "$work/params-$coordinates.json"
             done
-          elif [[ "$PRAXIS_SIS_MODE" == release-sp1-window-sis-reference || "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
-            if [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
-              coordinates=494000
-              ranges=(9007199254740992 13510798882111488 18014398509481984)
-            else
-              coordinates=616336
-              ranges=(4503599627370496 18446744073709551614)
-            fi
-            for range in "${ranges[@]}"; do
-              python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
-                --witness-bits "$coordinates" --bn254-search-range "$range" > "$work/params-$coordinates-$range.json"
+          elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
+            read -r -a profiles <<< "$PRAXIS_SIS_FRONTIER_PROFILES"
+            for profile in "${profiles[@]}"; do
+              python3 -B "$parameter_check" --bn254-envelope --witness-bits "${profile%-*}" \
+                --bn254-payload-bytes 16384 --bn254-search-range "${profile#*-}" > "$work/params-$profile.json"
+            done
+          elif [[ "$PRAXIS_SIS_MODE" == release-sp1-window-sis-reference ]]; then
+            for range in 4503599627370496 18446744073709551614; do
+              python3 -B "$parameter_check" --bn254-envelope --witness-bits 616336 \
+                --bn254-search-range "$range" > "$work/params-616336-$range.json"
             done
           elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-budget ]]; then
             read -r -a profiles <<< "$PRAXIS_SIS_BUDGET_PROFILES"
@@ -1136,7 +1139,7 @@ jobs:
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
             --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_MODE \
-            --env PRAXIS_SIS_BUDGET_PROFILES \
+            --env PRAXIS_SIS_BUDGET_PROFILES --env PRAXIS_SIS_FRONTIER_PROFILES \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
@@ -1155,8 +1158,7 @@ jobs:
               cases = [(f'616336-{search_range}', (8_192, 12_288, 16_384))
                        for search_range in (4_503_599_627_370_496, 18_446_744_073_709_551_614)]
           elif mode == 'release-praxis-bn254-sis-frontier':
-              cases = [(f'494000-{search_range}', (12_288, 16_384))
-                       for search_range in (9_007_199_254_740_992, 13_510_798_882_111_488, 18_014_398_509_481_984)]
+              cases = [(profile, (12_288, 16_384)) for profile in os.environ['PRAXIS_SIS_FRONTIER_PROFILES'].split()]
           elif mode == 'release-praxis-bn254-sis-budget':
               # The read-only mount permits opening named inputs without listing the directory.
               profiles = os.environ['PRAXIS_SIS_BUDGET_PROFILES'].split()
@@ -1181,7 +1183,7 @@ jobs:
                   assert all(grid['extraction_numeric_checks'].values())
                   search_range = report['refined_i5_at_lambda_100']['selected_search_range']['search_range']
                   print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={report['witness_bits']} search_range={search_range}", flush=True)
-                  if mode == 'release-praxis-bn254-sis-budget':
+                  if mode in ('release-praxis-bn254-sis-budget', 'release-praxis-bn254-sis-frontier'):
                       print(f"PRAXIS_SIS_ENVELOPE budget_bytes={report['budget_bytes']} "
                             f"payload_bytes={report['payload_bytes']} "
                             f"ciphertext_bytes={grid['projected_ciphertext_bytes']} "
