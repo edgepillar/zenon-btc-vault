@@ -2347,3 +2347,23 @@ controls all passed. The original signed Taproot and archived P2WPKH
 Proof B profiles passed on BN254 and BW6-761.
 [Seven-bit layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46617751309/job/142539175732) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46617758318)
+
+#### Wide fixed lines in the Miller square
+
+The compact two-pair doubling stage keeps four fixed-line
+coefficients unreduced. The six mixed coefficient reductions give
+the bounded terms of the divisor. The remaining fixed-line terms
+enter the square quotient directly. Each signed reduction sizes its
+quotient and carries from the separate absolute weights of its
+bounded and wide products. The bound test covers every weight split
+through 256 on the narrower BN254 scalar field.
+
+The compact layout removes 9,152 private Miller bits. It has
+1,389,956 Boolean coordinates and 9,962 constraints in the same
+`2^24` domain. Encoded points project 30,020,530,880 bytes
+(27.96 GiB). The 512-form size projection is 10,072,346,304 point
+bytes (9.38 GiB). The layout exceeds the necessary 100-bit bound by
+133,965 Boolean coordinates. The signed Taproot and archived P2WPKH
+Proof B profiles passed on BN254 and BW6-761.
+[Mixed-line layout and bounds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46619675117/job/142545813081) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46619680489)
