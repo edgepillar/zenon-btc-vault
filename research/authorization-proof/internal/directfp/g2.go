@@ -155,7 +155,7 @@ func (f field) addG2(a, b G2Point) G2Point {
 func (f field) doubleSlopeG2(q G2Point) Fp2 {
 	// Over the odd prime field, Y != 0 also implies 2Y != 0.
 	f.assertNonzero2(q.Y)
-	slope := f.quotientHint(g2DoubleSlopeWitness, q.X, q.Y)
+	slope := f.slopeHint(g2DoubleSlopeWitness, q.X, q.Y)
 	f.assertProductSum([]weightedProduct{
 		{slope.A0, q.Y.A0, 2}, {slope.A1, q.Y.A1, -2},
 		{q.X.A0, q.X.A0, -3}, {q.X.A1, q.X.A1, 3},
@@ -167,7 +167,19 @@ func (f field) doubleSlopeG2(q G2Point) Fp2 {
 }
 
 func (f field) addSlopeG2(a, b G2Point) Fp2 {
-	return f.div2(f.sub2(b.Y, a.Y), f.sub2(b.X, a.X))
+	den := f.sub2(b.X, a.X)
+	f.assertNonzero2(den)
+	slope := f.slopeHint(g2AddSlopeWitness, a.Y, b.Y, den)
+	one := Limbs{1, 0, 0, 0}
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, den.A0, 1}, {slope.A1, den.A1, -1},
+		{a.Y.A0, one, 1}, {b.Y.A0, one, -1},
+	}, zero)
+	f.assertProductSum([]weightedProduct{
+		{slope.A0, den.A1, 1}, {slope.A1, den.A0, 1},
+		{a.Y.A1, one, 1}, {b.Y.A1, one, -1},
+	}, zero)
+	return slope
 }
 
 // g2SlopeX encodes x' = slope² - x1 - x2 in one reduction per

@@ -27,12 +27,30 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	first := f.addSlopeG2(before, addend)
 	xTerms := g2SlopeX(before.X, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
-	difference := f.div2(f.add2(before.Y, before.Y), f.sub2(x3, before.X))
-	second := f.sub2(Fp2{zero, zero}, f.add2(first, difference))
+	second := f.doubleAddSecondSlope(before, x3, first)
 	f.assertG2Slope(before, x3, second, after)
 	f.assertMillerLine(before, first, lines[0])
 	f.assertMillerLine(before, second, lines[1])
 	return nil
+}
+
+// The second slope satisfies (first + second)*(x3 - x1) = -2*y1.
+func (f field) doubleAddSecondSlope(before G2Point, x3, first Fp2) Fp2 {
+	den := f.sub2(x3, before.X)
+	f.assertNonzero2(den)
+	second := f.slopeHint(g2DoubleAddSecondSlopeWitness, first, before.Y, den)
+	one := Limbs{1, 0, 0, 0}
+	f.assertProductSum([]weightedProduct{
+		{first.A0, den.A0, 1}, {first.A1, den.A1, -1},
+		{second.A0, den.A0, 1}, {second.A1, den.A1, -1},
+		{before.Y.A0, one, 2},
+	}, zero)
+	f.assertProductSum([]weightedProduct{
+		{first.A0, den.A1, 1}, {first.A1, den.A0, 1},
+		{second.A0, den.A1, 1}, {second.A1, den.A0, 1},
+		{before.Y.A1, one, 2},
+	}, zero)
+	return second
 }
 
 // AssertG2FrobeniusLines checks the last two additions in the BN254 loop.

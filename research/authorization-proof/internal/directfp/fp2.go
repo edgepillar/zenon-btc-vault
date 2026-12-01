@@ -13,7 +13,9 @@ import (
 // Fp2 holds the coefficients of a0 + a1*u, where u^2 = -1.
 type Fp2 struct{ A0, A1 Limbs }
 
-func init() { solver.RegisterHint(div2Witness, g2DoubleSlopeWitness) }
+func init() {
+	solver.RegisterHint(g2DoubleSlopeWitness, g2AddSlopeWitness, g2DoubleAddSecondSlopeWitness)
+}
 
 func ValueOfFp2(value bn254.E2) Fp2 {
 	real := words(value.A0.BigInt(new(big.Int)))
@@ -57,23 +59,16 @@ func (f field) assertNonzero2(value Fp2) {
 		value.A1[0], value.A1[1], value.A1[2], value.A1[3]), 0)
 }
 
-func (f field) quotientHint(h solver.Hint, a, b Fp2) Fp2 {
-	var in [4 * limbCount]frontend.Variable
-	for i, limbs := range [...]Limbs{a.A0, a.A1, b.A0, b.A1} {
-		copy(in[i*limbCount:], limbs[:])
+func (f field) slopeHint(h solver.Hint, elements ...Fp2) Fp2 {
+	inputs := make([]frontend.Variable, 0, 2*limbCount*len(elements))
+	for _, element := range elements {
+		inputs = append(inputs, element.A0[:]...)
+		inputs = append(inputs, element.A1[:]...)
 	}
-	w := f.hint(h, 2*limbCount, in[:]...)
+	w := f.hint(h, 2*limbCount, inputs...)
 	result := Fp2{Limbs(w[:limbCount]), Limbs(w[limbCount:])}
 	assertCanonical(f.api, result.A0, result.A1)
 	return result
-}
-
-func (f field) div2(num, den Fp2) Fp2 {
-	f.assertNonzero2(den)
-	quotient := f.quotientHint(div2Witness, num, den)
-	f.assertProductSum([]weightedProduct{{den.A0, quotient.A0, 1}, {den.A1, quotient.A1, -1}}, num.A0)
-	f.assertProductSum([]weightedProduct{{den.A0, quotient.A1, 1}, {den.A1, quotient.A0, 1}}, num.A1)
-	return quotient
 }
 
 func fp2Words(in []*big.Int) (value bn254.E2) {
@@ -91,16 +86,34 @@ func assignFp2Words(out []*big.Int, value bn254.E2) {
 	}
 }
 
-func div2Witness(_ *big.Int, in, out []*big.Int) error {
-	if len(in) != 4*limbCount || len(out) != 2*limbCount {
-		return errors.New("unexpected quadratic-extension division hint shape")
-	}
-	num, den := fp2Words(in[:2*limbCount]), fp2Words(in[2*limbCount:])
-	var result bn254.E2
+func fp2Quotient(num, den bn254.E2) (result bn254.E2) {
 	if !den.IsZero() {
 		result.Inverse(&den).Mul(&result, &num)
 	}
-	assignFp2Words(out, result)
+	return result
+}
+
+func g2AddSlopeWitness(_ *big.Int, in, out []*big.Int) error {
+	const width = 2 * limbCount
+	if len(in) != 3*width || len(out) != width {
+		return errors.New("unexpected BN254 addition slope hint shape")
+	}
+	leftY, rightY, den := fp2Words(in[:width]), fp2Words(in[width:2*width]), fp2Words(in[2*width:])
+	rightY.Sub(&rightY, &leftY)
+	assignFp2Words(out, fp2Quotient(rightY, den))
+	return nil
+}
+
+func g2DoubleAddSecondSlopeWitness(_ *big.Int, in, out []*big.Int) error {
+	const width = 2 * limbCount
+	if len(in) != 3*width || len(out) != width {
+		return errors.New("unexpected BN254 double-add slope hint shape")
+	}
+	first, y, den := fp2Words(in[:width]), fp2Words(in[width:2*width]), fp2Words(in[2*width:])
+	y.Add(&y, &y)
+	second := fp2Quotient(y, den)
+	second.Add(&second, &first).Neg(&second)
+	assignFp2Words(out, second)
 	return nil
 }
 
@@ -109,15 +122,11 @@ func g2DoubleSlopeWitness(_ *big.Int, in, out []*big.Int) error {
 		return errors.New("unexpected BN254 doubling slope hint shape")
 	}
 	x, y := fp2Words(in[:2*limbCount]), fp2Words(in[2*limbCount:])
-	var result bn254.E2
-	if !y.IsZero() {
-		var num, den bn254.E2
-		var three fp.Element
-		three.SetUint64(3)
-		num.Square(&x).MulByElement(&num, &three)
-		den.Add(&y, &y)
-		result.Inverse(&den).Mul(&result, &num)
-	}
-	assignFp2Words(out, result)
+	var num, den bn254.E2
+	var three fp.Element
+	three.SetUint64(3)
+	num.Square(&x).MulByElement(&num, &three)
+	den.Add(&y, &y)
+	assignFp2Words(out, fp2Quotient(num, den))
 	return nil
 }
