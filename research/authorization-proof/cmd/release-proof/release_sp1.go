@@ -105,10 +105,18 @@ func (s *sp1ReleaseStatement) verifyOuterProof(raw []byte) (*groth254.Proof, err
 // relation compiles public parameters with placeholder points when proof is nil.
 // Supply a native-verified outer proof to construct the assigned relation.
 func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
-	return s.relationWithMillerWindow(proof, false)
+	return s.relationWithMillerLayout(proof, sp1MillerRegular)
 }
 
-func (s *sp1ReleaseStatement) relationWithMillerWindow(proof *groth254.Proof, windowed bool) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
+type sp1MillerLayout uint8
+
+const (
+	sp1MillerRegular sp1MillerLayout = iota
+	sp1MillerWindowed
+	sp1MillerSplitDigits
+)
+
+func (s *sp1ReleaseStatement) relationWithMillerLayout(proof *groth254.Proof, layout sp1MillerLayout) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
 	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true}
 	if proof == nil {
 		_, _, g1, g2 := bn254.Generators()
@@ -124,7 +132,7 @@ func (s *sp1ReleaseStatement) relationWithMillerWindow(proof *groth254.Proof, wi
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if windowed {
+	if layout != sp1MillerRegular {
 		if err := directfp.ValidateMillerG2Window(sp1WindowDigits[:]); err != nil {
 			return nil, nil, nil, err
 		}
@@ -136,7 +144,7 @@ func (s *sp1ReleaseStatement) relationWithMillerWindow(proof *groth254.Proof, wi
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		link.millerWindow = &sp1MillerWindow{variable: variableWindow, fixed: fixedWindow}
+		link.millerWindow = &sp1MillerWindow{variable: variableWindow, fixed: fixedWindow, splitDigits: layout == sp1MillerSplitDigits}
 	}
 	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)
 	if err != nil {

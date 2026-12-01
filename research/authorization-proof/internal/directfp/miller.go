@@ -79,7 +79,7 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
-	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed, negativeResidue bool) error {
+	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed, negativeResidue, splitDigits bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -110,7 +110,11 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	f := field{api: api}
 	if foldFixed {
-		f.compactFold = &foldedOperandCache{format: &millerFoldedFormat}
+		format := &millerFoldedFormat
+		if splitDigits {
+			format = &millerSplitFormat
+		}
+		f.compactFold = &foldedOperandCache{format: format}
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)

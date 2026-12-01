@@ -30,7 +30,11 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicSource, publicLink, _, err := statement.relationWithMillerWindow(nil, true)
+	layout := sp1MillerWindowed
+	if os.Getenv("RELEASE_SP1_WINDOW_SPLIT_DIGITS") == "true" {
+		layout = sp1MillerSplitDigits
+	}
+	publicSource, publicLink, _, err := statement.relationWithMillerLayout(nil, layout)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,21 +49,27 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	parameters := sp1PraxisParameters()
 	payload := []byte(sp1CiphertextFixturePayload)
 	const capBytes = int64(10 << 30)
-	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
+	size, sizeErr := praxis.BN254CiphertextSize(parameters, public, len(payload))
 	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
 	t.Logf("SP1_WINDOW_LAYOUT statement_sha256=%x witness_bits=%d rows=%d coset=%d domain=%d row_points=%d projected_bytes=%d",
 		statementID, public.WitnessBits(), public.Constraints(), public.CosetSize(), domain, rowPoints, size)
+	widths, err := public.HintOutputWitnessBits(".foldedProductSumWitness", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t",
+		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits)
 	for i, width := range public.BlockWitnessBits() {
 		name := publicLink.stages[i].name
 		if strings.HasPrefix(name, "groth16.miller.window.") {
 			t.Logf("SP1_WINDOW_TABLE_WIDTH stage=%s private_bits=%d", name, width)
 		}
 	}
-	if err != nil || size > capBytes {
-		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, err)
+	if sizeErr != nil || size > capBytes {
+		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, sizeErr)
 	}
 
-	assignedSource, link, shared, err := statement.relationWithMillerWindow(proof, true)
+	assignedSource, link, shared, err := statement.relationWithMillerLayout(proof, layout)
 	if err != nil {
 		t.Fatal(err)
 	}

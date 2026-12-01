@@ -84,6 +84,8 @@ func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 		f.compactFold = &foldedOperandCache{format: &g2FoldedFormat}
 	case millerWindowBits:
 		f.compactFold = &foldedOperandCache{format: &millerWindowFormat}
+	case millerSplitFormatCode:
+		f.compactFold = &foldedOperandCache{format: &millerSplitFormat}
 	}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
@@ -97,7 +99,7 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits, millerWindowBits} {
+	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits, millerWindowBits, millerSplitFormatCode} {
 		for _, sign := range []int64{1, -1} {
 			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Format: format})
 			if err != nil {
@@ -113,11 +115,11 @@ func TestFoldedZeroProductSum(t *testing.T) {
 				return cs.IsSolved(witness)
 			}
 			if err := solve(result); err != nil {
-				t.Fatalf("folded product at maximum weight and sign %d (%d-bit digits): %v", sign, format, err)
+				t.Fatalf("folded product at maximum weight and sign %d (format %d): %v", sign, format, err)
 			}
 			changed := new(big.Int).Mod(new(big.Int).Add(result, one), fp.Modulus())
 			if err := solve(changed); err == nil {
-				t.Fatalf("folded product accepted the changed remainder at sign %d (%d-bit digits)", sign, format)
+				t.Fatalf("folded product accepted the changed remainder at sign %d (format %d)", sign, format)
 			}
 		}
 	}

@@ -25,7 +25,10 @@ type millerWindowPair struct {
 	points    map[int8]bn254.G2Affine
 }
 
-type sp1MillerWindow struct{ variable, fixed millerWindowPair }
+type sp1MillerWindow struct {
+	variable, fixed millerWindowPair
+	splitDigits     bool
+}
 
 func buildMillerWindowPair(base bn254.G2Affine) (millerWindowPair, error) {
 	pair := millerWindowPair{points: map[int8]bn254.G2Affine{1: base}}
