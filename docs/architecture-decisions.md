@@ -3309,3 +3309,97 @@ For the intermediate range, the same honest exhaustion bound of
 The opening benchmark uses the same deterministic offset formula
 for both ranges. Its search starts from a known group element.
 [Three-range SIS reference and counted cost comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46730263743/job/142939378610)
+
+#### Projected lifting bound
+
+A separate analysis bounds the cost of finding a short multiple in
+Lemma B.9 for the profiles satisfying `128 * beta^4 < q^3` and
+`60 * beta < q`. The prefix lattice and its congruence are the ones
+in Lemma B.9. Reorder and normalize the input to `v[1] = 1`.
+Start with the basis of the one-coordinate integer lattice. For
+each extension, append the next residue `x[1] * v[i] mod q` to
+each retained basis vector `x` and add the vector `q * e[i]`.
+The resulting lattice contains every bounded vector of that prefix.
+Its rank `r` is at most four.
+
+Project onto `r` independent coordinate rows selected by Gaussian
+elimination with partial pivoting. If the maximum absolute value on
+these rows is `m`, the full vector has infinity norm at most
+`(2^r - 1) * m`. Each elimination multiplier has magnitude at most
+one. The pivot residuals evaluated on the vector are therefore
+bounded by `m, 2m, ..., 2^(r-1) * m`. Every row is a sum of
+these residuals with coefficients of magnitude at most one.
+
+Compute a size-reduced LLL basis in the projected lattice with
+parameter `3/4` and pull its vectors back to the full coordinates.
+Keep the basis prefix through the last Gram–Schmidt vector with
+norm at most `2 * beta`. A bounded full vector projects to a vector
+of Euclidean norm at most `2 * beta`. Its last nonzero integer basis
+coefficient times the corresponding orthogonal vector has norm at
+most that value, so the retained prefix contains the original vector.
+If four vectors were retained, the LLL inequalities would give a
+projected determinant at most `(2 * beta)^4 * 2^3 = 128 * beta^4`.
+That determinant is a nonzero multiple of `q^3`, since the
+projected basis has rank at most one modulo `q`. The candidate
+inequality rules out this case. With at most three retained vectors,
+size reduction bounds every retained projected basis norm by
+`4 * beta`. The coordinate comparison then bounds every full
+basis entry by `60 * beta`.
+
+At full length, return a bounded first basis vector if one exists
+in that position. If its full infinity norm exceeds `beta`, its
+projected Euclidean norm exceeds `beta / 15`. LLL then bounds
+orthogonal norms in position `j` from below by
+`beta / (15 * 2^((j-1)/2))`. For a bounded candidate, the
+orthogonal coordinate in position `j` has magnitude at most
+`2 * beta`. Its corresponding integer coefficient differs from
+that orthogonal coefficient by at most half the sum of the
+absolute later integer coefficients. Back substitution gives
+absolute integer coefficient bounds below `60`, `73`, and
+`97` in positions three, two, and one. Enumerating the integer
+cube `[-100, 100]^3` and checking the original coordinate bounds
+therefore finds a bounded nonzero vector whenever one exists.
+An empty retained basis has no such vector.
+
+The parameter checker accounts for both lifts in one reduction.
+On each extension, the projected input has dimension at most four
+and entries of magnitude at most `q`. The initial LLL potential,
+the product of the first three Gram determinants in dimension
+four, is at most `(4 * q^2)^6`. The potential is a positive
+integer and a swap multiplies it by at most `3/4`. This bounds
+the number of swaps by three times its initial bit length. The
+count allows 256 integer operations per coordinate row for
+fraction-free pivoting and the basis transformation. It allows
+4,096 operations per extension for fixed-size basis operations
+and 8,192 per LLL iteration for size reduction and the swap test
+using determinants of order at most four. The iteration count is
+at most three plus twice the swap count. The final scan allows
+32 integer operations per coordinate per tuple.
+
+The projected orthogonal squared norms never exceed `4 * q^2`
+during LLL. A swap replaces two squared norms `s,t` by
+`t + mu^2*s` and `s*t/(t + mu^2*s)`, both at most `s`
+on a failed Lovász test. Each squared norm is a ratio of Gram
+determinants and is at least `(4 * q^2)^(-3)`. A current
+vector starts each iteration with norm at most `3 * q`.
+Its at most three size reductions each multiply this bound by
+at most `32 * q^4`. Computing the orthogonal coefficients
+by Cramer's rule uses one column involving the current vector.
+These integer intermediates, the fraction-free elimination minors
+and the comparisons fit below 8,192 bits for BN254. The checker
+charges at most `16 * 8192^2` elementary bit operations per
+signed integer operation using schoolbook multiplication and
+division.
+
+At 494,000 coordinates, the three reference ranges pass the two
+extra inequalities. The resulting upper count for both lifts is
+`502134148676597223260160` elementary bit operations, or about
+`2^78.732419`. An exact-rational prototype agreed with exhaustive
+short-multiple search over 191 small fixtures, including 14 final
+coefficient searches and retained rank three. This is an algorithmic
+bound for the projected candidate. The runtime implementation, the
+accounting for the code description, and the structured Module-SIS
+analysis remain open.
+[Praxis v1, Lemma B.9](https://arxiv.org/pdf/2611.28552v1#page=54) ·
+[LLL basis reduction, Sections 1.4 and 1.15](https://pub.math.leidenuniv.nl/~lenstrahw/PUBLICATIONS/1982f/art.pdf) ·
+[Parameter checker](../research/authorization-proof/praxis_parameter_check.py)

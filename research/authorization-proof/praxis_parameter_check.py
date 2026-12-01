@@ -317,6 +317,43 @@ def bn254_opening_window(witness_bits, search_range):
     }
 
 
+def bn254_projected_lift_bound(beta, witness_bits):
+    """Bound the projected rank-four LIFT candidate in the architecture notes."""
+    q = BN254_SCALAR_MODULUS
+    keeps_rank_at_most_three = 128 * beta**4 < q**3
+    keeps_generators_below_modulus = 60 * beta < q
+    result = {
+        "rank_four_determinant_bound_passes": keeps_rank_at_most_three,
+        "generator_entry_bound_passes": keeps_generators_below_modulus,
+    }
+    if not (keeps_rank_at_most_three and keeps_generators_below_modulus):
+        return result
+
+    # These counts include both lifts and use exact integer arithmetic.
+    extensions = 2 * (witness_bits - 1)
+    coordinate_rows = witness_bits * (witness_bits + 1) - 2
+    initial_potential = (4 * q**2)**6
+    lll_swaps = 3 * initial_potential.bit_length()
+    candidates = 201**3
+    integer_operations = (
+        2 * (4096 + 16 * witness_bits)
+        + 256 * coordinate_rows
+        + (4096 + 8192 * (3 + 2 * lll_swaps)) * extensions
+        + 2 * 32 * (witness_bits + 1) * (1 + candidates)
+    )
+    # Schoolbook signed arithmetic with intermediates smaller than 8,192 bits.
+    bit_operations = integer_operations * 16 * 8192**2
+    return result | {
+        "max_extensions_per_reduction": extensions,
+        "max_coordinate_rows_across_extensions": coordinate_rows,
+        "max_swaps_per_projected_lll": lll_swaps,
+        "max_final_coefficient_tuples_per_lift": candidates,
+        "max_integer_operations_per_reduction": integer_operations,
+        "max_bit_operations_per_reduction": bit_operations,
+        "log2_max_bit_operations_per_reduction": log2(bit_operations),
+    }
+
+
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
                          payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES):
     q = BN254_SCALAR_MODULUS
@@ -464,6 +501,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
                 "max_lift_generator_entry_bits": generator_bound.bit_length(),
                 "max_lift_solution_coefficient_bits": (24 * norm_bound * generator_bound**3).bit_length(),
             })
+            reduction_monitor["projected_lifting_candidate"] = bn254_projected_lift_bound(norm_bound, witness_bits)
             largest_grid["msis_input"] = {
                 "modulus": q,
                 "ring_degree": ring_degree,
