@@ -4,44 +4,15 @@ umask 077
 
 work="$1"
 mode="$2"
-[[ "$mode" == guest || "$mode" == execute || "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]
+case "$mode" in
+  guest|execute|compress|prove|wrap|compress-wrap) ;;
+  *) exit 2 ;;
+esac
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
-# Select the original bytes and the public journal independently of the guest.
-python3 -B - "$work" <<'PY'
-import base64
-import hashlib
-import json
-import pathlib
-import sys
-
-work = pathlib.Path(sys.argv[1])
-audit = json.loads((work / "accepted-release-audit.json").read_bytes())
-registered = audit["registeredProofB"]
-assert audit["source"]["runId"] == 46318402491
-assert audit["source"]["runAttempt"] == 1
-assert audit["source"]["headSha"] == "cfbd74fc84a1afc5572b607832516f75d4c7bc2e"
-# The accepted-checkpoint replay has a different public instance. The
-# original release circuit selected the pre-Settlement registration below.
-assert registered["instance"] == "9434f48af2c964cda23b0db5c0afbfe81509d4ca776b7802bbcb7ab74685e14c"
-
-raw = (work / "registered-source/accepted-release-proof.json").read_bytes()
-assert hashlib.sha256(raw).hexdigest() == registered["bundleSha256"]
-bundle = json.loads(raw)
-assert bundle["schema"] == "zenon-btc-vault/release-proof-bn254-v1"
-assert bundle["instance"] == registered["instance"]
-instance = bytes.fromhex(registered["instance"])
-key_digest = bytes.fromhex(registered["verifyingKeySha256"])
-key = base64.b64decode(bundle["verifyingKey"], validate=True)
-proof = base64.b64decode(bundle["proof"], validate=True)
-assert (len(instance), len(key), len(proof)) == (32, 560, 196)
-assert hashlib.sha256(key).digest() == key_digest
-with (work / "sp1-input.bin").open("xb") as packet:
-    packet.write(instance + key + proof)
-with (work / "sp1-public.bin").open("xb") as public:
-    public.write(instance + key_digest)
-print(f"RELEASE_SP1_INPUT instance={instance.hex()} key_sha256={key_digest.hex()}")
-PY
+# Select and pin the proof independently of the guest. Existing archive
+# jobs use the fixed source; a fresh registration requires all three pins.
+PYTHONPATH="$GITHUB_WORKSPACE" python3 -B -m vault_evidence.sp1_release "${3:-archived}" "$work" "${@:4}"
 export RELEASE_SP1_INPUT="$work/sp1-input.bin" RELEASE_SP1_PUBLIC="$work/sp1-public.bin"
 # Work paths affect Rust crate metadata and paths embedded in the ELF.
 # Every hosted run gets a fresh runner and creates this directory once.
@@ -59,7 +30,7 @@ timeout --kill-after=5s 4m cargo +stable generate-lockfile
 timeout --kill-after=5s 4m cargo +stable update -p byteorder --precise 1.5.0
 guest_lock_sha="$(sha256sum < Cargo.lock)"
 printf 'RELEASE_SP1_GUEST_LOCK_SHA256 %s\n' "${guest_lock_sha%% *}"
-if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
+if [[ "$mode" != guest && "$mode" != execute ]]; then
   test "${guest_lock_sha%% *}" = f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6
 fi
 timeout --kill-after=5s 6m cargo +stable test --locked --release --test retained -- --nocapture
@@ -92,7 +63,7 @@ sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA25
 if [[ "$mode" == guest ]]; then
   exit 0
 fi
-if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
+if [[ "$mode" != execute ]]; then
   printf '%s  %s\n' 64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9 "$build_root/sp1-elf/proof-b.elf" |
     sha256sum --check --status
 fi
@@ -116,7 +87,7 @@ timeout --kill-after=5s 6m cargo +stable generate-lockfile
 # core and recursive stages even with one worker per queue. Serialize
 # those stages in the host build. The guest ELF was built and pinned
 # before this isolated Cargo checkout is changed.
-if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
+if [[ "$mode" != execute ]]; then
   worker_source="$(python3 -B - "$CARGO_HOME" <<'PY'
 import hashlib
 import pathlib
@@ -219,15 +190,15 @@ if [[ -n "${worker_source:-}" ]]; then
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
 fi
-if [[ "$mode" == wrap ]]; then
+if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
   mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
   timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
     --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
 fi
-if [[ ( "$mode" == compress || "$mode" == wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+if [[ ( "$mode" == compress || "$mode" == wrap || "$mode" == compress-wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
   fit_swap_to_disk=false
-  if [[ "$mode" == wrap ]]; then
+  if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
     fit_swap_to_disk=true
   fi
   enable_prover_swap "$build_root" 24 "$fit_swap_to_disk"
@@ -244,22 +215,29 @@ if [[ ( "$mode" == compress || "$mode" == wrap ) && "${SP1_PROVING_SWAP:-false}"
   printf 'RELEASE_SP1_SWAP available_bytes=%d reserve_bytes=1073741824 service_max_bytes=%d\n' \
     "$((swap_available_kib * 1024))" "$proving_swap_limit"
 fi
-format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-duration=70m
-if [[ "$mode" == execute ]]; then
-  duration=5m
-elif [[ "$mode" == wrap ]]; then
-  duration=165m
-elif [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
-  duration=165m
-fi
-run_bounded_sp1 "$mode" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
-  "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
-  "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$mode"
-if [[ "$mode" == compress ]]; then
-  test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
-  sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
-elif [[ "$mode" == prove || "$mode" == wrap ]]; then
-  test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
-  sha256sum "$RELEASE_SP1_GROTH16_PROOF" | awk '{print "RELEASE_SP1_GROTH16_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+run_sp1_prover() {
+  local phase="$1" duration=70m
+  local format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+  if [[ "$phase" == execute ]]; then
+    duration=5m
+  elif [[ "$phase" == wrap || ( "$phase" == compress && "${SP1_PROVING_SWAP:-false}" == true ) ]]; then
+    duration=165m
+  fi
+  run_bounded_sp1 "$phase" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
+    "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
+    "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$phase"
+  if [[ "$phase" == compress ]]; then
+    test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
+    sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+  elif [[ "$phase" == prove || "$phase" == wrap ]]; then
+    test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
+    sha256sum "$RELEASE_SP1_GROTH16_PROOF" | awk '{print "RELEASE_SP1_GROTH16_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+if [[ "$mode" == compress-wrap ]]; then
+  run_sp1_prover compress
+  run_sp1_prover wrap
+else
+  run_sp1_prover "$mode"
 fi

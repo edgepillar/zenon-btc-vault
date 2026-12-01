@@ -118,6 +118,14 @@ native Proof B and also requires the digest of the exact SP1 Groth16
 proof. It passes the opened bytes to the Taproot confirmation only
 after their digest matches the registration.
 
+The registered SP1 prover input selector takes the registration, seal
+and native Proof B digests. It replays the accepted checkpoint against
+the retained input, verifies the exact native Proof B and stages the
+guest input with an independently derived 64-byte journal. The combined
+prover mode verifies compression before running the Groth16 wrap under
+its separate resource limit. The deployment of that mode in the full
+devnet and regtest workflow remains pending.
+
 For one synthetic registration, record streamed ciphertext bytes, peak RAM,
 encryption time, retrieval throughput and decryption latency. Transferring
 7.88 GiB over a steady 100 Mbit/s link alone takes at least 11 minutes before

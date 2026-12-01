@@ -197,6 +197,18 @@ def check_praxis_regtest(work, bitcoind, registration, withdrawal, intent):
     return height
 
 
+def recheck_selected_release(work, registration, registration_sha, seal, seal_sha):
+    withdrawal, eligible, _, selected = authenticated_witness(
+        work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
+    intent = read_json(work / INTENT, 4096)
+    selected.update(proof_selection(work, selected, registration_sha))
+    if seal is not None:
+        selected.update(praxisSealSha256=seal_sha, ciphertextSha256=seal["ciphertextSha256"])
+    require(all(intent.get(key) == value for key, value in selected.items()),
+            "The persisted native proof selection differs")
+    return withdrawal, eligible, selected, intent
+
+
 def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=None, opened_payout=None,
             baby_steps=None, giant_steps=None, proof_b_sha=None, sp1_proof_sha=None):
     bundle = work / BUNDLE
@@ -208,14 +220,8 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
     registration = regtest_registration(work)
     seal = selected_seal(work, registration_sha, seal_sha)
     require(seal is not None or sp1_proof_sha is None, "The SP1 proof pin requires the pre-Settlement seal")
-    withdrawal, eligible, _, selected = authenticated_witness(
-        work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
-    intent = read_json(work / INTENT, 4096)
-    selected.update(proof_selection(work, selected, registration_sha))
-    if seal is not None:
-        selected.update(praxisSealSha256=seal_sha, ciphertextSha256=seal["ciphertextSha256"])
-    require(all(intent.get(key) == value for key, value in selected.items()),
-            "The persisted native proof selection differs")
+    withdrawal, eligible, selected, intent = recheck_selected_release(
+        work, registration, registration_sha, seal, seal_sha)
     instance = selected["instance"]
     key_sha = (artifact_digest(work / "release-key.bin", 4096) if registration_sha is None
                else selected["verifyingKeySha256"])
