@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -778,7 +778,7 @@ jobs:
             -count=1 -timeout 59m -v -run '^TestSignedSearchProductionTable$' ./internal/praxis
 
   praxis-sis-reference:
-    if: inputs.sprint_b == 'release-praxis-sis-reference'
+    if: inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -787,6 +787,8 @@ jobs:
           persist-credentials: false
       - name: Estimate the unstructured SIS reference for the compact parameters
         shell: bash
+        env:
+          PRAXIS_SIS_BN254: ${{ inputs.sprint_b == 'release-praxis-bn254-sis-reference' }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/praxis-sis.XXXXXX")"
@@ -797,11 +799,18 @@ jobs:
             https://github.com/malb/lattice-estimator.git "$estimator"
           git -C "$work/estimator" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
-          for rows in 77 103 127; do
-            python3 -B research/authorization-proof/praxis_parameter_check.py --matrix-rows "$rows" \
-              > "$work/params-$rows.json"
-            chmod a+r "$work/params-$rows.json"
-          done
+          parameter_check=research/authorization-proof/praxis_parameter_check.py
+          if [[ "$PRAXIS_SIS_BN254" == true ]]; then
+            python3 -B "$parameter_check" --bn254-envelope --witness-bits 391693 > "$work/params-391693.json"
+            python3 -B "$parameter_check" --bn254-envelope --witness-bits 470755 > "$work/params-470755.json"
+            python3 -B "$parameter_check" --bn254-envelope --witness-bits 591053 \
+              --bn254-search-range 2251799813685248 > "$work/params-591053.json"
+          else
+            for rows in 77 103 127; do
+              python3 -B "$parameter_check" --matrix-rows "$rows" > "$work/params-$rows.json"
+            done
+          fi
+          chmod a+r "$work"/params-*.json
           # The image's unprivileged sage user reads only these public inputs.
           chmod a+x "$work"
           chmod a+rx "$work/estimator"
@@ -811,24 +820,38 @@ jobs:
           timeout --kill-after=10s 9m docker run --rm -i --platform linux/amd64 \
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
-            --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 \
+            --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_BN254 \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
+          import os
           import sys
           from sage.all import ZZ, log, oo
 
           sys.path.insert(0, '/work/estimator')
           from estimator import RC, SIS, Simulator
 
-          for matrix_rows, caps in ((77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))):
-              with open(f'/work/params-{matrix_rows}.json', encoding='ascii') as source:
+          bn254 = os.environ['PRAXIS_SIS_BN254'] == 'true'
+          if bn254:
+              cases = [(bits, (16_384, 32_768)) for bits in (391_693, 470_755, 591_053)]
+          else:
+              cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
+          for profile, caps in cases:
+              with open(f'/work/params-{profile}.json', encoding='ascii') as source:
                   report = load(source)
+              if bn254:
+                  grid = report['largest_form_grid']
+                  assert all(grid['extraction_numeric_checks'].values())
+                  search_range = report['refined_i5_at_lambda_100']['selected_search_range']['search_range']
+                  print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={profile} search_range={search_range}", flush=True)
+                  report = grid
               parameters = report['msis_input']
+              matrix_rows = parameters['rows']
               rows = ZZ(parameters['rows'] * parameters['ring_degree'])
               available = parameters['columns'] * parameters['ring_degree']
               print(f"PRAXIS_SIS_PROFILE matrix_rows={matrix_rows} forms={report['forms']} "
-                    f"ciphertext_bytes={report['projected_ciphertext_bytes_for_35_byte_payload']}", flush=True)
+                    f"ciphertext_bytes={report['projected_ciphertext_bytes_for_35_byte_payload']} "
+                    f"norm_bound={parameters['norm_bound']}", flush=True)
               for columns in caps:
                   assert columns <= available
                   problem = SIS.Parameters(n=rows, q=ZZ(parameters['modulus']), m=ZZ(columns),
