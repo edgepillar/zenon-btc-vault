@@ -191,7 +191,9 @@ func (line MillerLine) powers() []towerTerm {
 }
 
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
-// Reducing the short product first avoids two dense accumulator updates.
+// The coefficients at powers 1 and 3 are sums of two inputs. Keep
+// those summands separate so the following equality can use them
+// directly without allocating additional reduced residues.
 func (f field) pairLinePowers(a, b MillerLine) []towerTerm {
 	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
 	product := func(i int) Fp2 {
@@ -199,9 +201,9 @@ func (f field) pairLinePowers(a, b MillerLine) []towerTerm {
 	}
 	return []towerTerm{
 		{0, product(0)},
-		{1, f.add2(a.C3, b.C3)},
+		{1, a.C3}, {1, b.C3},
 		{2, product(2)},
-		{3, f.add2(a.C4, b.C4)},
+		{3, a.C4}, {3, b.C4},
 		{4, product(4)},
 	}
 }

@@ -37,8 +37,7 @@ var boundedProductQuotient = func() *big.Int {
 }()
 
 func newProductSumShape(weight, negativeWeight int64, bounded bool) productSumShape {
-	// An equality of two tower products uses at most 240 unit-weight
-	// terms per coefficient. The block carry equations stay below the
+	// The coefficient budget keeps the block carry equations below the
 	// scalar modulus throughout the rounded bound.
 	if weight < 1 || weight > 256 || negativeWeight < 0 || negativeWeight > weight {
 		panic("invalid base-field product sum weights")
@@ -146,21 +145,25 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	// remainder. Both pairs of coprime moduli have a larger product.
 }
 
-// Group adjacent products with an identical left input into one product
+// Group products with an identical left input into one product
 // of that input and a linear form. The hint and integer bounds use the
 // original terms, including their individual signs.
 func groupProductTerms(api frontend.API, terms []weightedProduct) []weightedProduct {
 	grouped := make([]weightedProduct, 0, len(terms))
+nextTerm:
 	for _, term := range terms {
-		if len(grouped) == 0 || !reflect.DeepEqual(grouped[len(grouped)-1].left, term.left) {
-			grouped = append(grouped, term)
-			continue
+		for i := range grouped {
+			group := &grouped[i]
+			if !reflect.DeepEqual(group.left, term.left) {
+				continue
+			}
+			for j := range group.right {
+				group.right[j] = api.Add(api.Mul(group.weight, group.right[j]), api.Mul(term.weight, term.right[j]))
+			}
+			group.weight = 1
+			continue nextTerm
 		}
-		last := &grouped[len(grouped)-1]
-		for i := range last.right {
-			last.right[i] = api.Add(api.Mul(last.weight, last.right[i]), api.Mul(term.weight, term.right[i]))
-		}
-		last.weight = 1
+		grouped = append(grouped, term)
 	}
 	return grouped
 }
