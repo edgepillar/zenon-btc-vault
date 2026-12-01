@@ -65,3 +65,44 @@ func TestBoundedProductSum(t *testing.T) {
 		})
 	}
 }
+
+func TestProductSumCarryBounds(t *testing.T) {
+	one := big.NewInt(1)
+	radix := new(big.Int).Lsh(one, limbBits)
+	maxLimb := new(big.Int).Sub(radix, one)
+	limbProduct := new(big.Int).Mul(maxLimb, maxLimb)
+	p := fp.Modulus()
+	for weight := int64(1); weight <= 256; weight++ {
+		shape := newProductSumShape(weight, weight, true)
+		// Each column accumulates up to limbCount products from each
+		// weighted factor, the modulus times the quotient, and a
+		// difference of two individual limbs for the bias and result.
+		columnBound := new(big.Int).Mul(limbProduct, big.NewInt(int64(limbCount)*(weight+1)))
+		columnBound.Add(columnBound, maxLimb)
+		offset := new(big.Int).Lsh(one, uint(shape.carryBits-1))
+		coefficientBound := new(big.Int).Lsh(one, uint(shape.quotientBits))
+		coefficientBound.Add(coefficientBound, one).Mul(coefficientBound, p)
+		for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
+			modulus := curve.ScalarField()
+			columns := limbCount
+			if widerScalarField(modulus) {
+				columns = carryBlockColumns
+			}
+			crt := new(big.Int).Lsh(modulus, uint(columns*limbBits))
+			if coefficientBound.Cmp(crt) >= 0 {
+				t.Fatalf("weight %d over %s exceeds the exact reduction interval", weight, curve)
+			}
+			for start := 0; start < columns; start += carryBlockColumns {
+				count := min(carryBlockColumns, columns-start)
+				blockRadix := new(big.Int).Lsh(one, uint(count*limbBits))
+				factor := new(big.Int).Sub(blockRadix, one)
+				factor.Quo(factor, maxLimb)
+				left := factor.Mul(factor, columnBound).Add(factor, offset)
+				right := new(big.Int).Mul(blockRadix, offset)
+				if left.Cmp(right) >= 0 || left.Add(left, right).Cmp(modulus) >= 0 {
+					t.Fatalf("weight %d over %s exceeds the carry bound at column %d", weight, curve, start)
+				}
+			}
+		}
+	}
+}
