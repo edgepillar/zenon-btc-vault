@@ -2162,3 +2162,21 @@ open against the 10 GiB target.
 [First fusion trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46604744971/job/142494569830) ·
 [Literal coefficient measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46605353846/job/142496628229) ·
 [Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46605354167)
+
+#### Twelve-bit limb comparison
+
+The twelve-bit trial used 216- and 48-bit low carry blocks on BN254.
+Both scalar fields passed the bounded arithmetic controls. The SP1
+layout used 1,420,265 Boolean coordinates and 10,641 constraints in the
+same `2^24` domain. Its encoded points project 30,673,353,664 bytes
+(28.57 GiB) before the header and payout. The necessary Praxis
+parameter bounds remain unmet.
+
+The archived P2WPKH profile passed. The archived signed Taproot profile
+required a `2^29` domain at the 256-product budget, above the BN254
+scalar field's `2^28` limit. The fourteen-bit encoding fits that
+profile at the same budget and remains the baseline. The twelve-bit
+trial was reverted.
+[Twelve-bit SP1 layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606401254/job/142500183743) ·
+[Archived signed Taproot regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606406286/job/142500202868) ·
+[Archived P2WPKH regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46606406286/job/142500203021)
