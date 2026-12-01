@@ -78,11 +78,12 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
-	residue *Fp12, middle []Fp12, linkedInputs bool) error {
+	residue *Fp12, middle []Fp12, linkedInputs, foldFixed bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) != len(fixedLines)+len(fixedPairs) || len(scales) != len(shifted) || len(lines)+len(scales) == 0 {
+	if len(scales) != len(fixedLines)+len(fixedPairs) || len(lines)+len(scales) == 0 ||
+		(!foldFixed && len(scales) != len(shifted)) || (foldFixed && len(shifted) != 0) {
 		return errors.New("Miller transition requires a scale per fixed pairing and at least one line")
 	}
 	if !square && (residue != nil || len(middle) != 0) {
@@ -90,6 +91,13 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	if len(fixedPairs) > 0 && len(fixedLines) > 0 {
 		return errors.New("Miller transition requires a single fixed line shape")
+	}
+	if foldFixed {
+		doubling := square && residue == nil && len(lines) == 1 && len(fixedLines) == 1
+		paired := len(lines) == 2 && len(fixedPairs) == 1 && (residue != nil || !square)
+		if !linkedInputs || widerScalarField(api.Compiler().Field()) || (!doubling && !paired) {
+			return errors.New("unsupported folded fixed Miller line shape")
+		}
 	}
 	f := field{api}
 	checkAccumulator := func(value Fp12) {
@@ -113,6 +121,23 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		evaluated = append(evaluated, line)
 	}
 	mixedSquare := square && residue == nil && len(lines) == 1 && len(fixedLines) == 1
+	if mixedSquare && foldFixed {
+		if len(middle) != 0 {
+			return errors.New("mixed Miller square directly binds its output")
+		}
+		checkAccumulator(after)
+		scale, line := scales[0], fixedLines[0]
+		fixed := []towerTerm{
+			{power: 0, value: Fp2{singleLimb(1), zero}},
+			f.foldedMillerTerm(1, scale.NegXOverY, line.R0),
+			f.foldedMillerTerm(3, scale.YInverse, line.R1),
+		}
+		coefficients := towerProducts(lines[0].powers(), fixed, 6, false, false)
+		factors := append(f.reducePairedLineProducts(coefficients, false), lines[0].powers()[1:]...)
+		factors = append(factors, fixed[1:]...)
+		f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), factors, true, true, false)
+		return nil
+	}
 	evaluateLine := f.millerFixedMul
 	if mixedSquare {
 		evaluateLine = f.millerFixedWide
@@ -160,6 +185,18 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	wideFinal := false
 	for i, pair := range fixedPairs {
 		scale := scales[i]
+		if foldFixed {
+			x, y, xy := pair.Powers.XSquared, pair.Powers.YSquared, pair.Powers.XY
+			f.checkMillerInputs(linkedInputs, x, y, xy)
+			weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
+			terms := make([]towerTerm, 0, 6)
+			terms = append(terms, towerTerm{power: 0, value: Fp2{singleLimb(1), zero}})
+			for power, coefficient := range pair.Coefficients {
+				terms = append(terms, f.foldedMillerTerm(power, weights[power], coefficient))
+			}
+			factors = append(factors, terms)
+			continue
+		}
 		basis := shifted[i]
 		if len(basis) != 5 {
 			return errors.New("fixed Miller line pairs require five shifted scales")
@@ -187,7 +224,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		for power, coefficient := range pair.Coefficients {
 			shifts := basis[order[power]]
-			terms[power] = towerTerm{power, Fp2{
+			terms[power] = towerTerm{power: power, value: Fp2{
 				evaluate(weights[power], shifts, coefficient[0], power == 0, linkedInputs),
 				evaluate(weights[power], shifts, coefficient[1], false, linkedInputs),
 			}}
@@ -234,7 +271,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 
 func (line MillerLine) powers() []towerTerm {
 	one := Fp2{singleLimb(1), zero}
-	return []towerTerm{{0, one}, {1, line.C3}, {3, line.C4}}
+	return []towerTerm{{power: 0, value: one}, {power: 1, value: line.C3}, {power: 3, value: line.C4}}
 }
 
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
@@ -243,7 +280,12 @@ func (line MillerLine) powers() []towerTerm {
 // directly without allocating additional reduced residues. The factors
 // stay internal to the Miller stages, which use 254-bit representatives.
 func (f field) pairLinePowers(a, b MillerLine, wide bool) ([]towerTerm, []towerTerm) {
-	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
+	coefficients := towerProducts(a.powers(), b.powers(), 6, false, false)
+	products := f.reducePairedLineProducts(coefficients, wide)
+	return []towerTerm{products[0], {power: 1, value: a.C3}, products[1], {power: 3, value: a.C4}, products[2]}, b.powers()[1:]
+}
+
+func (f field) reducePairedLineProducts(terms []towerCoefficient, wide bool) []towerTerm {
 	reduce := func(terms []weightedProduct) Limbs {
 		if wide {
 			return f.reduceMillerWideProductSum(terms, 0, true)
@@ -253,11 +295,5 @@ func (f field) pairLinePowers(a, b MillerLine, wide bool) ([]towerTerm, []towerT
 	product := func(i int) Fp2 {
 		return Fp2{reduce(terms[i].real), reduce(terms[i].imaginary)}
 	}
-	return []towerTerm{
-		{0, product(0)},
-		{1, a.C3},
-		{2, product(2)},
-		{3, a.C4},
-		{4, product(4)},
-	}, []towerTerm{{1, b.C3}, {3, b.C4}}
+	return []towerTerm{{power: 0, value: product(0)}, {power: 2, value: product(2)}, {power: 4, value: product(4)}}
 }

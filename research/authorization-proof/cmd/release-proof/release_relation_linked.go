@@ -45,7 +45,8 @@ type linkedRelease struct {
 	rows        int
 	private     int
 	shapes      map[*bn254cs.R1CS]frontend.Circuit
-	publicOnly  bool
+	publicOnly     bool
+	foldFixedLines bool
 }
 
 func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1CS, error) {

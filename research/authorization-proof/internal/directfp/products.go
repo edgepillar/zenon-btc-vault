@@ -14,6 +14,7 @@ import (
 type weightedProduct struct {
 	left, right Limbs
 	weight      int64
+	multiplier  *foldedMultiplier
 }
 
 const maxProductSumWeight = 256
@@ -164,19 +165,37 @@ func (f field) reducePartitionedProductSum(terms []weightedProduct, wideStart in
 	if bounded {
 		mode = 1
 	}
+	termWidth := 1 + 2*limbCount
+	for _, term := range terms {
+		if term.multiplier != nil {
+			mode = 2
+			termWidth += limbCount
+			break
+		}
+	}
 	var weights productSumWeights
-	inputs := make([]frontend.Variable, 0, 2+len(terms)*(1+2*limbCount))
+	inputs := make([]frontend.Variable, 0, 2+len(terms)*termWidth)
 	inputs = append(inputs, wideStart, mode)
 	for i, term := range terms {
 		weights.add(term.weight, i >= wideStart)
 		inputs = append(inputs, term.weight+maxProductSumWeight)
 		inputs = append(inputs, term.left[:]...)
 		inputs = append(inputs, term.right[:]...)
+		if mode == 2 {
+			coefficient := singleLimb(1)
+			if term.multiplier != nil {
+				coefficient = term.multiplier.digits
+			}
+			inputs = append(inputs, coefficient[:]...)
+		}
 	}
 
 	api := f.api
 	if !widerScalarField(api.Compiler().Field()) {
 		return f.reduceFoldedProductSum(terms, inputs, weights, target, bounded)
+	}
+	if mode == 2 {
+		panic("folded fixed coefficients require the BN254 scalar field")
 	}
 	shape := newProductSumShape(weights, bounded, true)
 	n := shape.quotientLimbs
@@ -251,7 +270,7 @@ nextTerm:
 	for _, term := range terms {
 		for i := range grouped {
 			group := &grouped[i]
-			if !reflect.DeepEqual(group.left, term.left) {
+			if group.multiplier != term.multiplier || !reflect.DeepEqual(group.left, term.left) {
 				continue
 			}
 			for j := range group.right {

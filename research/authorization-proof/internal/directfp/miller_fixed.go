@@ -47,6 +47,25 @@ func millerWords(value *big.Int) (out [millerChunkCount]frontend.Variable) {
 	return out
 }
 
+func (f field) foldedMillerTerm(power int, scale Limbs, coefficients [2]MillerCoefficient) towerTerm {
+	term := towerTerm{power: power, value: Fp2{scale, scale}}
+	for i, encoded := range coefficients {
+		var coefficient big.Int
+		for j := len(encoded) - 1; j >= 0; j-- {
+			digit, ok := f.api.Compiler().ConstantValue(encoded[j])
+			if !ok || digit.Sign() < 0 || digit.BitLen() > millerChunkBits {
+				panic("fixed Miller coefficients must be literal radix digits")
+			}
+			coefficient.Lsh(&coefficient, millerChunkBits).Add(&coefficient, digit)
+		}
+		if coefficient.Cmp(fp.Modulus()) >= 0 {
+			panic("fixed Miller coefficients must be canonical")
+		}
+		term.multipliers[i] = &foldedMultiplier{digits: ValueOfFp(&coefficient), powers: foldRadixPowers(&coefficient)}
+	}
+	return term
+}
+
 func ValueOfMillerCoefficient(value fp.Element) MillerCoefficient {
 	return millerWords(value.BigInt(new(big.Int)))
 }

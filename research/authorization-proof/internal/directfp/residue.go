@@ -27,7 +27,7 @@ func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction
 	squared := f.frobenius12(inverse, 2)
 	// (inverse * inverse^(p^2))^p = inverse^(p^3+p).
 	factor := f.frobenius12(f.mul12(inverse, squared), 1)
-	even := []towerTerm{{0, correction.B0}, {2, correction.B1}, {4, correction.B2}}
+	even := []towerTerm{{power: 0, value: correction.B0}, {power: 2, value: correction.B1}, {power: 4, value: correction.B2}}
 	f.assertTowerProductEquality(accumulator.powers(), factor.powers(), squared.powers(), even, false, false, false)
 	return nil
 }

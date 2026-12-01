@@ -20,7 +20,7 @@ func (c *boundedProductSumCircuit) Define(api frontend.API) error {
 	one := singleLimb(1)
 	f := field{api}
 	f.reduceProductSum([]weightedProduct{
-		{c.Left, c.Right, -1}, {c.Left, one, 1}, {c.Right, one, 1},
+		{c.Left, c.Right, -1, nil}, {c.Left, one, 1, nil}, {c.Right, one, 1, nil},
 	}, &c.Result, true)
 	return nil
 }
@@ -77,7 +77,7 @@ func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 	assertCanonical(api, c.Result)
 	f := field{api}
 	f.reduceProductSum([]weightedProduct{
-		{c.Left, c.Right, 255 * c.Sign}, {c.Result, singleLimb(1), -c.Sign},
+		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
 	}, &zero, true)
 	return nil
 }
@@ -200,15 +200,15 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 	f.assertMillerShiftedScale(c.Scale, c.Shifted)
 	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
 	if c.ProduceRemainder {
-		result := f.reduceMillerWideProductSum([]weightedProduct{{c.Left, wide, 256 * c.Sign}}, 0, true)
+		result := f.reduceMillerWideProductSum([]weightedProduct{{c.Left, wide, 256 * c.Sign, nil}}, 0, true)
 		for i := range result {
 			api.AssertIsEqual(result[i], c.Result[i])
 		}
 		return nil
 	}
 	f.reduceMillerWideProductSum([]weightedProduct{
-		{c.Result, singleLimb(1), -c.Sign},
-		{c.Left, wide, 255 * c.Sign},
+		{c.Result, singleLimb(1), -c.Sign, nil},
+		{c.Left, wide, 255 * c.Sign, nil},
 	}, 1, false)
 	return nil
 }

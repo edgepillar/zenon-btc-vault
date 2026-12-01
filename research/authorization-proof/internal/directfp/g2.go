@@ -161,11 +161,11 @@ func (f field) assertDoubleSlopeG2(q G2Point, slope Fp2) {
 	// Over the odd prime field, Y != 0 also implies 2Y != 0.
 	f.assertNonzero2(q.Y)
 	f.assertProductSum([]weightedProduct{
-		{slope.A0, q.Y.A0, 2}, {slope.A1, q.Y.A1, -2},
-		{q.X.A0, q.X.A0, -3}, {q.X.A1, q.X.A1, 3},
+		{slope.A0, q.Y.A0, 2, nil}, {slope.A1, q.Y.A1, -2, nil},
+		{q.X.A0, q.X.A0, -3, nil}, {q.X.A1, q.X.A1, 3, nil},
 	}, zero)
 	f.assertProductSum([]weightedProduct{
-		{slope.A0, q.Y.A1, 2}, {slope.A1, q.Y.A0, 2}, {q.X.A0, q.X.A1, -6},
+		{slope.A0, q.Y.A1, 2, nil}, {slope.A1, q.Y.A0, 2, nil}, {q.X.A0, q.X.A1, -6, nil},
 	}, zero)
 }
 
@@ -179,16 +179,16 @@ func (f field) assertAddSlopeG2(a, b G2Point, slope Fp2) {
 	f.assertDistinct2(a.X, b.X)
 	terms := g2SlopeTimesXDifference(slope, a.X, b.X)
 	one := singleLimb(1)
-	f.assertProductSum(append(terms[0], weightedProduct{a.Y.A0, one, 1}, weightedProduct{b.Y.A0, one, -1}), zero)
-	f.assertProductSum(append(terms[1], weightedProduct{a.Y.A1, one, 1}, weightedProduct{b.Y.A1, one, -1}), zero)
+	f.assertProductSum(append(terms[0], weightedProduct{a.Y.A0, one, 1, nil}, weightedProduct{b.Y.A0, one, -1, nil}), zero)
+	f.assertProductSum(append(terms[1], weightedProduct{a.Y.A1, one, 1, nil}, weightedProduct{b.Y.A1, one, -1, nil}), zero)
 }
 
 // g2SlopeTimesXDifference expands slope*(right-left) into products of
 // canonical limbs. The slope equations can reduce these terms together.
 func g2SlopeTimesXDifference(slope, left, right Fp2) [2][]weightedProduct {
 	return [2][]weightedProduct{
-		{{slope.A0, right.A0, 1}, {slope.A0, left.A0, -1}, {slope.A1, right.A1, -1}, {slope.A1, left.A1, 1}},
-		{{slope.A0, right.A1, 1}, {slope.A0, left.A1, -1}, {slope.A1, right.A0, 1}, {slope.A1, left.A0, -1}},
+		{{slope.A0, right.A0, 1, nil}, {slope.A0, left.A0, -1, nil}, {slope.A1, right.A1, -1, nil}, {slope.A1, left.A1, 1, nil}},
+		{{slope.A0, right.A1, 1, nil}, {slope.A0, left.A1, -1, nil}, {slope.A1, right.A0, 1, nil}, {slope.A1, left.A0, -1, nil}},
 	}
 }
 
@@ -197,8 +197,8 @@ func g2SlopeTimesXDifference(slope, left, right Fp2) [2][]weightedProduct {
 func g2SlopeX(x1, x2, slope Fp2) [2][]weightedProduct {
 	one := singleLimb(1)
 	return [2][]weightedProduct{
-		{{slope.A0, slope.A0, 1}, {slope.A1, slope.A1, -1}, {x1.A0, one, -1}, {x2.A0, one, -1}},
-		{{slope.A0, slope.A1, 2}, {x1.A1, one, -1}, {x2.A1, one, -1}},
+		{{slope.A0, slope.A0, 1, nil}, {slope.A1, slope.A1, -1, nil}, {x1.A0, one, -1, nil}, {x2.A0, one, -1, nil}},
+		{{slope.A0, slope.A1, 2, nil}, {x1.A1, one, -1, nil}, {x2.A1, one, -1, nil}},
 	}
 }
 
@@ -208,12 +208,12 @@ func g2SlopeY(before G2Point, x, slope Fp2) [2][]weightedProduct {
 	one := singleLimb(1)
 	return [2][]weightedProduct{
 		{
-			{slope.A0, before.X.A0, 1}, {slope.A1, before.X.A1, -1},
-			{slope.A0, x.A0, -1}, {slope.A1, x.A1, 1}, {before.Y.A0, one, -1},
+			{slope.A0, before.X.A0, 1, nil}, {slope.A1, before.X.A1, -1, nil},
+			{slope.A0, x.A0, -1, nil}, {slope.A1, x.A1, 1, nil}, {before.Y.A0, one, -1, nil},
 		},
 		{
-			{slope.A0, before.X.A1, 1}, {slope.A1, before.X.A0, 1},
-			{slope.A0, x.A1, -1}, {slope.A1, x.A0, -1}, {before.Y.A1, one, -1},
+			{slope.A0, before.X.A1, 1, nil}, {slope.A1, before.X.A0, 1, nil},
+			{slope.A0, x.A1, -1, nil}, {slope.A1, x.A0, -1, nil}, {before.Y.A1, one, -1, nil},
 		},
 	}
 }

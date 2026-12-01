@@ -104,7 +104,7 @@ func (s *sp1ReleaseStatement) verifyOuterProof(raw []byte) (*groth254.Proof, err
 // relation compiles public parameters with placeholder points when proof is nil.
 // Supply a native-verified outer proof to construct the assigned relation.
 func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
-	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil}
+	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true}
 	if proof == nil {
 		_, _, g1, g2 := bn254.Generators()
 		proof = &groth254.Proof{Ar: g1, Krs: g1, Bs: g2}

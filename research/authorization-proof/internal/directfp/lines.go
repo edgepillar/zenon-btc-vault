@@ -25,7 +25,7 @@ func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points,
 			{point.X.A0, xScale, scaled[i].X.A0}, {point.X.A1, xScale, scaled[i].X.A1},
 			{point.Y.A0, yScale, scaled[i].Y.A0}, {point.Y.A1, yScale, scaled[i].Y.A1},
 		} {
-			f.assertProductSum([]weightedProduct{{multiplication.value, multiplication.scale, 1}}, multiplication.result)
+			f.assertProductSum([]weightedProduct{{multiplication.value, multiplication.scale, 1, nil}}, multiplication.result)
 		}
 	}
 	return nil
@@ -90,7 +90,7 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 	one := singleLimb(1)
 	for i, y := range [2]Limbs{addend.Y.A0, addend.Y.A1} {
 		terms := append(slopeTerms[i], middleY[i]...)
-		f.reduceProductSum(append(terms, weightedProduct{y, one, -1}), &zero, true)
+		f.reduceProductSum(append(terms, weightedProduct{y, one, -1, nil}), &zero, true)
 	}
 	xTerms = g2SlopeX(middleX, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
@@ -127,7 +127,7 @@ func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2)
 	one := singleLimb(1)
 	for i, y := range [2]Limbs{before.Y.A0, before.Y.A1} {
 		terms := append(firstTerms[i], secondTerms[i]...)
-		f.assertProductSum(append(terms, weightedProduct{y, one, 2}), zero)
+		f.assertProductSum(append(terms, weightedProduct{y, one, 2, nil}), zero)
 	}
 }
 
@@ -172,8 +172,8 @@ func (f field) assertG2LineOutput(beforeX, otherX Fp2, after G2Point, line Mille
 func g2LineY(x Fp2, line MillerLine, interceptScale Limbs) [2][]weightedProduct {
 	slope := line.C3
 	return [2][]weightedProduct{
-		{{line.C4.A0, interceptScale, 1}, {slope.A0, x.A0, -1}, {slope.A1, x.A1, 1}},
-		{{line.C4.A1, interceptScale, 1}, {slope.A0, x.A1, -1}, {slope.A1, x.A0, -1}},
+		{{line.C4.A0, interceptScale, 1, nil}, {slope.A0, x.A0, -1, nil}, {slope.A1, x.A1, 1, nil}},
+		{{line.C4.A1, interceptScale, 1, nil}, {slope.A0, x.A1, -1, nil}, {slope.A1, x.A0, -1, nil}},
 	}
 }
 
@@ -185,9 +185,9 @@ func (f field) assertMillerIntercept(point G2Point, line MillerLine, interceptSc
 	rangeLimbs(f.api, line.C4.A1)
 	one := singleLimb(1)
 	f.reduceProductSum([]weightedProduct{
-		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1}, {line.C4.A0, interceptScale, -1},
+		{slope.A0, point.X.A0, 1, nil}, {slope.A1, point.X.A1, -1, nil}, {point.Y.A0, one, -1, nil}, {line.C4.A0, interceptScale, -1, nil},
 	}, &zero, true)
 	f.reduceProductSum([]weightedProduct{
-		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1}, {line.C4.A1, interceptScale, -1},
+		{slope.A0, point.X.A1, 1, nil}, {slope.A1, point.X.A0, 1, nil}, {point.Y.A1, one, -1, nil}, {line.C4.A1, interceptScale, -1, nil},
 	}, &zero, true)
 }

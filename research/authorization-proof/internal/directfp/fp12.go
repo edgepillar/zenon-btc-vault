@@ -46,8 +46,8 @@ func (f field) mul12(a, b Fp12) Fp12 {
 
 func (a Fp12) powers() []towerTerm {
 	return []towerTerm{
-		{0, a.C0.B0}, {1, a.C1.B0}, {2, a.C0.B1},
-		{3, a.C1.B1}, {4, a.C0.B2}, {5, a.C1.B2},
+		{power: 0, value: a.C0.B0}, {power: 1, value: a.C1.B0}, {power: 2, value: a.C0.B1},
+		{power: 3, value: a.C1.B1}, {power: 4, value: a.C0.B2}, {power: 5, value: a.C1.B2},
 	}
 }
 
@@ -60,8 +60,9 @@ func fp12FromPowers(product []Fp2) Fp12 {
 }
 
 type towerTerm struct {
-	power int
-	value Fp2
+	power       int
+	value       Fp2
+	multipliers [2]*foldedMultiplier
 }
 
 type towerCoefficient struct{ real, imaginary []weightedProduct }
@@ -89,15 +90,15 @@ func towerProducts(a, b []towerTerm, degree int, square, conjugateB bool) []towe
 				// (9*real-imaginary, real+9*imaginary).
 				weight *= 9
 				out.real = append(out.real,
-					weightedProduct{x.A0, y.A1, -multiple}, weightedProduct{x.A0, y.A0, weight},
-					weightedProduct{x.A1, y.A0, -multiple}, weightedProduct{x.A1, y.A1, -weight})
+					weightedProduct{x.A0, y.A1, -multiple, right.multipliers[1]}, weightedProduct{x.A0, y.A0, weight, right.multipliers[0]},
+					weightedProduct{x.A1, y.A0, -multiple, right.multipliers[0]}, weightedProduct{x.A1, y.A1, -weight, right.multipliers[1]})
 				out.imaginary = append(out.imaginary,
-					weightedProduct{x.A0, y.A0, multiple}, weightedProduct{x.A0, y.A1, weight},
-					weightedProduct{x.A1, y.A1, -multiple}, weightedProduct{x.A1, y.A0, weight})
+					weightedProduct{x.A0, y.A0, multiple, right.multipliers[0]}, weightedProduct{x.A0, y.A1, weight, right.multipliers[1]},
+					weightedProduct{x.A1, y.A1, -multiple, right.multipliers[1]}, weightedProduct{x.A1, y.A0, weight, right.multipliers[0]})
 				continue
 			}
-			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight}, weightedProduct{x.A1, y.A1, -weight})
-			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})
+			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight, right.multipliers[0]}, weightedProduct{x.A1, y.A1, -weight, right.multipliers[1]})
+			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight, right.multipliers[1]}, weightedProduct{x.A1, y.A0, weight, right.multipliers[0]})
 		}
 	}
 	return coefficients

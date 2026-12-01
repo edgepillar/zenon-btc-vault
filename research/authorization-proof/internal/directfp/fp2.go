@@ -32,8 +32,8 @@ func (f field) sub2(a, b Fp2) Fp2 {
 
 func (f field) mul2(a, b Fp2) Fp2 {
 	return Fp2{
-		f.productSum([]weightedProduct{{a.A0, b.A0, 1}, {a.A1, b.A1, -1}}),
-		f.productSum([]weightedProduct{{a.A0, b.A1, 1}, {a.A1, b.A0, 1}}),
+		f.productSum([]weightedProduct{{a.A0, b.A0, 1, nil}, {a.A1, b.A1, -1, nil}}),
+		f.productSum([]weightedProduct{{a.A0, b.A1, 1, nil}, {a.A1, b.A0, 1, nil}}),
 	}
 }
 
@@ -60,15 +60,15 @@ func (f field) frobeniusCoefficient(value Fp2, coefficient bn254.E2, conjugate b
 		return f.mul2(value, b)
 	}
 	return Fp2{
-		f.productSum([]weightedProduct{{value.A0, b.A0, 1}, {value.A1, b.A1, 1}}),
-		f.productSum([]weightedProduct{{value.A0, b.A1, 1}, {value.A1, b.A0, -1}}),
+		f.productSum([]weightedProduct{{value.A0, b.A0, 1, nil}, {value.A1, b.A1, 1, nil}}),
+		f.productSum([]weightedProduct{{value.A0, b.A1, 1, nil}, {value.A1, b.A0, -1, nil}}),
 	}
 }
 
 func (f field) square2(a Fp2) Fp2 {
 	return Fp2{
-		f.productSum([]weightedProduct{{a.A0, a.A0, 1}, {a.A1, a.A1, -1}}),
-		f.productSum([]weightedProduct{{a.A0, a.A1, 2}}),
+		f.productSum([]weightedProduct{{a.A0, a.A0, 1, nil}, {a.A1, a.A1, -1, nil}}),
+		f.productSum([]weightedProduct{{a.A0, a.A1, 2, nil}}),
 	}
 }
 

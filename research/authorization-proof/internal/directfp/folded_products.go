@@ -3,6 +3,7 @@ package directfp
 import (
 	"errors"
 	"math/big"
+	"reflect"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/constraint/solver"
@@ -13,10 +14,17 @@ func init() { solver.RegisterHint(foldedProductSumWitness) }
 
 // Centered representatives of the radix powers keep the integer
 // polynomial small while preserving every monomial modulo the base field.
-var foldedRadixPowers = func() (powers [2*limbCount - 1]*big.Int) {
+var foldedRadixPowers = foldRadixPowers(big.NewInt(1))
+
+type foldedMultiplier struct {
+	digits Limbs
+	powers [2*limbCount - 1]*big.Int
+}
+
+func foldRadixPowers(coefficient *big.Int) (powers [2*limbCount - 1]*big.Int) {
 	p := fp.Modulus()
 	half := new(big.Int).Rsh(p, 1)
-	power := big.NewInt(1)
+	power := new(big.Int).Mod(coefficient, p)
 	for i := range powers {
 		powers[i] = new(big.Int).Set(power)
 		if power.Cmp(half) > 0 {
@@ -25,7 +33,7 @@ var foldedRadixPowers = func() (powers [2*limbCount - 1]*big.Int) {
 		power.Lsh(power, limbBits).Mod(power, p)
 	}
 	return powers
-}()
+}
 
 var foldedDigitSums = func() (sums [2]int64) {
 	for i := range boundedLimbMax {
@@ -101,7 +109,7 @@ func (f field) reduceFoldedProductSum(terms []weightedProduct, inputs []frontend
 	carry := api.Sub(witness[1], shape.lowRadix)
 
 	terms = groupProductTerms(api, terms)
-	sum := foldedProductSum(api, terms, foldedRadixPowers)
+	sum := foldedProductSum(api, terms, foldedRadixPowers, nil)
 	api.AssertIsEqual(sum, api.Add(combineLimbs(api, target[:]), api.Mul(fp.Modulus(), quotient)))
 
 	// Let M=2^(m+2). The low polynomial before subtracting M*carry
@@ -110,58 +118,100 @@ func (f field) reduceFoldedProductSum(terms []weightedProduct, inputs []frontend
 	// This makes the low equation exact as an integer. The other
 	// congruence gives divisibility by the scalar modulus r. Since
 	// |S-R-p*quotient| < 2^(m+1)*p < r*M, CRT forces equality.
-	low := foldedProductSum(api, terms, shape.lowPowers)
+	low := foldedProductSum(api, terms, shape.lowPowers, shape.lowRadix)
 	remainder := combineLimbs(api, target[:shape.lowColumns])
 	api.AssertIsEqual(api.Sub(low, remainder, api.Mul(shape.lowPrime, quotient)), api.Mul(shape.lowRadix, carry))
 	return *target
 }
 
-func foldedProductSum(api frontend.API, terms []weightedProduct, powers [2*limbCount - 1]*big.Int) frontend.Variable {
-	var sum frontend.Variable = 0
+func foldedProductSum(api frontend.API, terms []weightedProduct,
+	powers [2*limbCount - 1]*big.Int, lowRadix *big.Int) frontend.Variable {
+	// A fixed multiplier changes the radix weights, but terms with the
+	// same left operand can still share a right linear form per digit.
+	type productRows struct{ left, right Limbs }
+	var groups []productRows
 	for _, term := range terms {
-		for i, left := range term.left {
-			// Group each row of the radix-power matrix into one linear
-			// form. This uses at most limbCount variable products per term.
+		termPowers := powers
+		if term.multiplier != nil {
+			termPowers = term.multiplier.powers
+			if lowRadix != nil {
+				for i, power := range termPowers {
+					termPowers[i] = new(big.Int).Mod(power, lowRadix)
+				}
+			}
+		}
+		index := len(groups)
+		for i, group := range groups {
+			if reflect.DeepEqual(group.left, term.left) {
+				index = i
+				break
+			}
+		}
+		if index == len(groups) {
+			groups = append(groups, productRows{left: term.left, right: zero})
+		}
+		group := &groups[index]
+		for i := range term.left {
 			var right frontend.Variable = 0
 			for j, digit := range term.right {
-				right = api.Add(right, api.Mul(powers[i+j], digit))
+				right = api.Add(right, api.Mul(termPowers[i+j], digit))
 			}
-			sum = api.Add(sum, api.Mul(term.weight, api.Mul(left, right)))
+			group.right[i] = api.Add(group.right[i], api.Mul(term.weight, right))
+		}
+	}
+	var sum frontend.Variable = 0
+	for _, group := range groups {
+		for i, left := range group.left {
+			sum = api.Add(sum, api.Mul(left, group.right[i]))
 		}
 	}
 	return sum
 }
 
 func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
-	const termWidth = 1 + 2*limbCount
 	hasRemainder := len(out) == limbCount+2
-	if len(in) <= 2 || (len(in)-2)%termWidth != 0 || (len(out) != 2 && !hasRemainder) {
+	if len(in) <= 2 || (len(out) != 2 && !hasRemainder) {
 		return errors.New("unexpected folded product sum hint shape")
+	}
+	hasMultipliers := in[1].Int64() == 2
+	termWidth := 1 + 2*limbCount
+	if hasMultipliers {
+		termWidth += limbCount
 	}
 	terms := in[2:]
 	wideStart := in[0].Int64()
-	if wideStart < 0 || wideStart > int64(len(terms)/termWidth) {
+	if len(terms)%termWidth != 0 || wideStart < 0 || wideStart > int64(len(terms)/termWidth) {
 		return errors.New("invalid folded product partition")
 	}
 	var weights productSumWeights
-	var columns [2*limbCount - 1]big.Int
-	var product, weight big.Int
 	for i := 0; i < len(terms); i += termWidth {
-		signedWeight := terms[i].Int64() - maxProductSumWeight
-		weights.add(signedWeight, int64(i/termWidth) >= wideStart)
-		weight.SetInt64(signedWeight)
+		weights.add(terms[i].Int64()-maxProductSumWeight, int64(i/termWidth) >= wideStart)
+	}
+	shape := newFoldedProductShape(weights)
+	var sum, low, product, weight big.Int
+	for i := 0; i < len(terms); i += termWidth {
+		power, lowPower := foldedRadixPowers, shape.lowPowers
+		if hasMultipliers {
+			coefficient := fromWords(terms[i+1+2*limbCount : i+termWidth])
+			if coefficient.Cmp(big.NewInt(1)) != 0 {
+				power = foldRadixPowers(coefficient)
+				for j, value := range power {
+					lowPower[j] = new(big.Int).Mod(value, shape.lowRadix)
+				}
+			}
+		}
+		var columns [2*limbCount - 1]big.Int
+		weight.SetInt64(terms[i].Int64() - maxProductSumWeight)
 		for left := range limbCount {
 			for right := range limbCount {
 				product.Mul(terms[i+1+left], terms[i+1+limbCount+right]).Mul(&product, &weight)
 				columns[left+right].Add(&columns[left+right], &product)
 			}
 		}
-	}
-	shape := newFoldedProductShape(weights)
-	var sum, low big.Int
-	for i := range columns {
-		sum.Add(&sum, product.Mul(&columns[i], foldedRadixPowers[i]))
-		low.Add(&low, product.Mul(&columns[i], shape.lowPowers[i]))
+		for j := range columns {
+			sum.Add(&sum, product.Mul(&columns[j], power[j]))
+			low.Add(&low, product.Mul(&columns[j], lowPower[j]))
+		}
 	}
 
 	var quotient, remainder, carry big.Int
@@ -172,8 +222,7 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		}
 		out = out[limbCount:]
 	}
-	// Keep the whole low columns used by the circuit, including the
-	// high bits of the last digit when it straddles the low modulus.
+	// Keep the same whole low columns as the circuit.
 	remainder.Mod(&remainder, product.Lsh(big.NewInt(1), uint(shape.lowColumns*limbBits)))
 	low.Sub(&low, &remainder).Sub(&low, product.Mul(shape.lowPrime, &quotient))
 	carry.Div(&low, shape.lowRadix)
