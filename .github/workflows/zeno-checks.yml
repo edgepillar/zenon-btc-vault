@@ -571,7 +571,7 @@ jobs:
               export RELEASE_SP1_BN254_AUXILIARY=false
             fi
           fi
-          timeout --kill-after=5s 12m go test -mod=readonly -count=1 -timeout 11m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
+          timeout --kill-after=5s 12m go test -mod=readonly -count=1 -timeout 11m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller|WindowedMiller)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
           exit "$plan_status"
 
