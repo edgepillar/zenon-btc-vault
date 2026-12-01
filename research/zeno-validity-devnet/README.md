@@ -268,6 +268,18 @@ The existing stream measurement used an archived proof and a synthetic
 16 KiB payload. The fresh windowed run above uses its own registration.
 [47-row stream measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740956440/job/142977684398)
 
+Run `46745730290`, attempt 1, at
+`1a01cf81613f630a5e7fcab096face2263538503` derived a schema 6
+`adaptive-47` registration from the retained Proof B instance. Its
+registration SHA-256 was
+`cb6c17161fc60e1bdd17248ce95e021cd93890b2d2eb8fea78906f0bc9afcf24`.
+It verified the retained SP1 proof, rejected altered table coordinates,
+and reproduced the 611,194-coordinate statement and 10,735,282,664-byte
+projection for a 16 KiB payload. The command took 375.65 seconds at
+10,070,408 KiB peak RSS. It ran in plan-only mode and uploaded zero
+artifacts.
+[Registered adaptive-47 plan and proof check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46745730290/job/142994825114)
+
 The retained replay checks the successful source step timestamps
 for registration, Settlement, Proof B, Bitcoin confirmation and
 receipt binding. For a Praxis release it also checks registration
