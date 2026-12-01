@@ -3166,6 +3166,17 @@ quotient bits and 2,302 carry bits. The projected 35-byte frame is
 KiB RSS and uploaded zero artifacts.
 [Six-by-two layout and proof verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46729362933/job/142936159614)
 
+Run `46731074983`, attempt 1, at
+`76169dd31195a392753c4471cbb7a8126de1d341` verified the same proof,
+rejected changes to the table coordinates, and emitted all
+4,470,907,723 bytes in 405.793 seconds. The SHA-256 digest was
+`0a3ad659f0c59621bb30fd9ae6afe2c7f704efafd6205b40ff2397ba3955ba75`.
+The command peaked at 10,139,392 KiB RSS. It used a counter and
+digest sink and uploaded zero artifacts. This verifies the
+projected size for the archived proof and 35-byte payload. The
+registered round trip above uses the earlier windowed layout.
+[Six-by-two complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46731074983/job/142942273605)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit
