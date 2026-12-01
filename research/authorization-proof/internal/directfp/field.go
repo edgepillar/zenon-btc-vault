@@ -9,7 +9,7 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-var zero = Limbs{0, 0, 0, 0}
+var zero = Limbs{0, 0, 0, 0, 0, 0}
 
 // field is used after the initial inputs have been checked for canonicality.
 // Each operation supplies and checks the canonical result of its own hint.
@@ -37,7 +37,7 @@ func inputsFor(a, b Limbs) [2 * limbCount]frontend.Variable {
 
 func (f field) mul(a, b Limbs) Limbs {
 	inputs := inputsFor(a, b)
-	w := f.hint(mulWitness, limbCount+multiplicationHintSize(f.api.Compiler().Field()), inputs[:]...)
+	w := f.hint(mulWitness, 2*limbCount+carryHintCount(f.api.Compiler().Field()), inputs[:]...)
 	product := Limbs(w[:limbCount])
 	assertCanonical(f.api, product)
 	checkMulCongruences(f.api, a, b, product, w[limbCount:])

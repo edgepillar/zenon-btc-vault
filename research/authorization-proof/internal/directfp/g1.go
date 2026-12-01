@@ -25,6 +25,6 @@ func AssertFiniteG1(api frontend.API, x, y Limbs, w G1Witness) error {
 	if err := assertMulCanonical(api, y, y, w.YSquare); err != nil {
 		return err
 	}
-	assertSumCanonical(api, w.XCube, Limbs{3, 0, 0, 0}, w.YSquare, w.Wrap)
+	assertSumCanonical(api, w.XCube, Limbs{3, 0, 0, 0, 0, 0}, w.YSquare, w.Wrap)
 	return nil
 }

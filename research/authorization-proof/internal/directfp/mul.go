@@ -14,18 +14,25 @@ import (
 )
 
 const (
-	limbCount        = 4
-	limbBits         = 64
-	carryBlockBits   = 2 * limbBits
-	carryBlocks      = limbCount / 2
-	carryBits        = limbBits + 4
-	mulAuxiliaryLen  = limbCount + carryBlocks
-	windowBits       = 16
+	limbBits          = 48
+	limbCount         = (fp.Bits + limbBits - 1) / limbBits
+	carryBlockColumns = 4
+	carryBlocks       = (limbCount + carryBlockColumns - 1) / carryBlockColumns
+	carryBits         = limbBits + 5
+	windowBits        = 16
 	canonicalWindows = (fp.Bits + windowBits - 1) / windowBits
 )
 
-// Limbs holds a base-field integer in little-endian radix 2^64.
+// Limbs holds a base-field integer in little-endian radix 2^48.
 type Limbs [limbCount]frontend.Variable
+
+// ValueOfFp splits an integer into limbs without reducing it modulo p.
+func ValueOfFp(value *big.Int) (out Limbs) {
+	for i := range out {
+		out[i] = limbAt(value, i)
+	}
+	return out
+}
 
 func init() {
 	solver.RegisterHint(mulWitness, canonicalWindowWitness)
@@ -52,11 +59,11 @@ func requireScalarField(api frontend.API) error {
 
 func widerScalarField(modulus *big.Int) bool { return modulus.Cmp(bw6fr.Modulus()) == 0 }
 
-func multiplicationHintSize(modulus *big.Int) int {
+func carryHintCount(modulus *big.Int) int {
 	if widerScalarField(modulus) {
-		return limbCount
+		return 0
 	}
-	return mulAuxiliaryLen
+	return carryBlocks
 }
 
 func combineLimbs(api frontend.API, limbs []frontend.Variable) frontend.Variable {
@@ -74,11 +81,10 @@ func assertCanonical(api frontend.API, elements ...Limbs) {
 	f := field{api}
 	for _, element := range elements {
 		var windows [canonicalWindows]frontend.Variable
-		for i, limb := range element {
-			digits := api.ToBinary(limb, min(limbBits, fp.Bits-i*limbBits))
-			for offset := 0; offset < len(digits); offset += windowBits {
-				windows[(i*limbBits+offset)/windowBits] = api.FromBinary(digits[offset:min(offset+windowBits, len(digits))]...)
-			}
+		digits := Decompose(api, element)
+		for i := range windows {
+			start := i * windowBits
+			windows[i] = api.FromBinary(digits[start:min(start+windowBits, len(digits))]...)
 		}
 		selected := f.hint(canonicalWindowWitness, canonicalWindows, element[:]...)
 		var prefixGap, gap, count frontend.Variable = 0, 0, 0
@@ -109,7 +115,7 @@ func assertMulCanonical(api frontend.API, a, b, output Limbs) error {
 	inputs := [2 * limbCount]frontend.Variable{}
 	copy(inputs[:limbCount], a[:])
 	copy(inputs[limbCount:], b[:])
-	witness, err := api.Compiler().NewHint(mulWitness, multiplicationHintSize(api.Compiler().Field()), inputs[:]...)
+	witness, err := api.Compiler().NewHint(mulWitness, limbCount+carryHintCount(api.Compiler().Field()), inputs[:]...)
 	if err != nil {
 		return err
 	}
@@ -134,54 +140,58 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 		}
 		return sum
 	}
-	if widerScalarField(api.Compiler().Field()) {
-		checkWideLowColumns(api, columnSum, carryBits)
-		return
-	}
-	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
-	blockRadix := new(big.Int).Lsh(big.NewInt(1), carryBlockBits)
-	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
-	var carry frontend.Variable = 0
-	for block := range carryBlocks {
-		shifted := witness[limbCount+block]
-		api.ToBinary(shifted, carryBits)
-		next := api.Sub(shifted, offset)
-		low, high := columnSum(2*block), columnSum(2*block+1)
-		// Each column has at most four products on each side. Two
-		// columns and the signed carries stay below 2^197 in magnitude,
-		// so the field equation is an integer equality.
-		api.AssertIsEqual(api.Add(carry, low, api.Mul(radix, high)), api.Mul(blockRadix, next))
-		carry = next
-	}
-	// The two block equations certify divisibility by 2^256. The first
-	// equation certifies divisibility by the circuit field modulus. Both
-	// supported moduli exceed 2^253, so the combined modulus exceeds the
-	// bound 2^508 on the difference.
+	checkLowColumns(api, columnSum, witness[limbCount:], carryBits)
 }
 
-// checkWideLowColumns enforces divisibility by 2^192 in one equation.
-// Both sides of the bounded carry equation fit as signed integers in the
-// wider field. The product of the two moduli exceeds 2^568.
-func checkWideLowColumns(api frontend.API, columnSum func(int) frontend.Variable, width int) {
-	low := [...]frontend.Variable{columnSum(0), columnSum(1), columnSum(2)}
-	radix := new(big.Int).Lsh(big.NewInt(1), uint(len(low)*limbBits))
-	inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
-	carry := api.Mul(combineLimbs(api, low[:]), inverse)
+// checkLowColumns certifies a second divisibility alongside the scalar
+// congruence. BN254 checks 288 low bits in blocks of 192 and 96. At the
+// largest supported coefficient weight the absolute difference in either
+// carry equation is below 2^253. BW6-761 needs just the 192-bit block.
+func checkLowColumns(api frontend.API, columnSum func(int) frontend.Variable, carries []frontend.Variable, width int) {
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
-	api.ToBinary(api.Add(carry, offset), width)
+	block := func(start, count int) frontend.Variable {
+		var columns [carryBlockColumns]frontend.Variable
+		for i := range count {
+			columns[i] = columnSum(start + i)
+		}
+		return combineLimbs(api, columns[:count])
+	}
+	if widerScalarField(api.Compiler().Field()) {
+		radix := new(big.Int).Lsh(big.NewInt(1), carryBlockColumns*limbBits)
+		inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
+		carry := api.Mul(block(0, carryBlockColumns), inverse)
+		api.ToBinary(api.Add(carry, offset), width)
+		return
+	}
+	var carry frontend.Variable = 0
+	for i, shifted := range carries {
+		start := i * carryBlockColumns
+		count := min(carryBlockColumns, limbCount-start)
+		api.ToBinary(shifted, width)
+		next := api.Sub(shifted, offset)
+		radix := new(big.Int).Lsh(big.NewInt(1), uint(count*limbBits))
+		api.AssertIsEqual(api.Add(carry, block(start, count)), api.Mul(radix, next))
+		carry = next
+	}
 }
 
 func rangeLimbs(api frontend.API, element Limbs) {
+	Decompose(api, element)
+}
+
+// Decompose range-checks the limbs and returns 254 little-endian bits.
+func Decompose(api frontend.API, element Limbs) (digits [fp.Bits]frontend.Variable) {
 	for i, limb := range element {
-		api.ToBinary(limb, min(limbBits, fp.Bits-i*limbBits))
+		start := i * limbBits
+		copy(digits[start:], api.ToBinary(limb, min(limbBits, fp.Bits-start)))
 	}
+	return digits
 }
 
 func words(value *big.Int) [limbCount]*big.Int {
 	var out [limbCount]*big.Int
 	for i := range out {
-		word := new(big.Int).Rsh(value, uint(i*limbBits))
-		out[i] = new(big.Int).SetUint64(word.Uint64())
+		out[i] = new(big.Int).SetUint64(limbAt(value, i))
 	}
 	return out
 }
@@ -215,7 +225,7 @@ func canonicalWindowWitness(_ *big.Int, in, out []*big.Int) error {
 }
 
 func mulWitness(fieldModulus *big.Int, in, out []*big.Int) error {
-	hintSize := multiplicationHintSize(fieldModulus)
+	hintSize := limbCount + carryHintCount(fieldModulus)
 	if len(in) != 2*limbCount || (len(out) != hintSize && len(out) != hintSize+limbCount) {
 		return errors.New("unexpected base-field multiplication hint shape")
 	}
@@ -240,17 +250,19 @@ func mulWitness(fieldModulus *big.Int, in, out []*big.Int) error {
 	offset := new(big.Int).Lsh(big.NewInt(1), carryBits-1)
 	var carry, sum, term big.Int
 	for block := range carryBlocks {
-		for column := 2 * block; column < 2*block+2; column++ {
+		start := carryBlockColumns * block
+		count := min(carryBlockColumns, limbCount-start)
+		for column := start; column < start+count; column++ {
 			sum.Neg(r[column])
 			for i := range column + 1 {
 				j := column - i
 				sum.Add(&sum, term.Mul(a[i], b[j]))
 				sum.Sub(&sum, term.Mul(q[i], p[j]))
 			}
-			sum.Lsh(&sum, uint(column%2*limbBits))
+			sum.Lsh(&sum, uint((column-start)*limbBits))
 			carry.Add(&carry, &sum)
 		}
-		carry.Rsh(&carry, carryBlockBits)
+		carry.Rsh(&carry, uint(count*limbBits))
 		out[limbCount+block].Add(&carry, offset)
 	}
 	return nil

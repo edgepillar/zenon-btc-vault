@@ -88,7 +88,7 @@ func TestRetainedReleaseProofDirectFp(t *testing.T) {
 	for window := range 16 {
 		delta := new(big.Int).Lsh(big.NewInt(1), uint(16*window))
 		below := baseFieldLimbs(new(big.Int).Sub(minusOne, delta))
-		unitProduct := &directFpMultiplication{Left: directfp.Limbs{1, 0, 0, 0}, Right: below, Product: below}
+		unitProduct := &directFpMultiplication{Left: directfp.Limbs{1, 0, 0, 0, 0, 0}, Right: below, Product: below}
 		if _, err := solve(t, unitProduct); err != nil {
 			t.Fatalf("direct multiplication rejected a canonical operand at window %d: %v", window, err)
 		}

@@ -51,8 +51,8 @@ func (f field) projectiveG1(p G1Point) g1Projective {
 	assertCanonical(f.api, p.X, p.Y)
 	identity := f.api.IsZero(f.api.Add(f.sumLimbs(p.X), f.sumLimbs(p.Y)))
 	return g1Projective{
-		p.X, f.selectG1Limbs(identity, Limbs{1, 0, 0, 0}, p.Y),
-		Limbs{f.api.Sub(1, identity), 0, 0, 0},
+		p.X, f.selectG1Limbs(identity, Limbs{1, 0, 0, 0, 0, 0}, p.Y),
+		Limbs{f.api.Sub(1, identity), 0, 0, 0, 0, 0},
 	}
 }
 
@@ -90,7 +90,7 @@ func (f field) addProjectiveG1(a, b g1Projective) g1Projective {
 	xy := f.sub(f.sub(f.mul(f.add(a.x, a.y), f.add(b.x, b.y)), xx), yy)
 	yz := f.sub(f.sub(f.mul(f.add(a.y, a.z), f.add(b.y, b.z)), yy), zz)
 	xz := f.sub(f.sub(f.mul(f.add(a.x, a.z), f.add(b.x, b.z)), xx), zz)
-	nine := Limbs{9, 0, 0, 0}
+	nine := Limbs{9, 0, 0, 0, 0, 0}
 	zz9 := f.mul(nine, zz)
 	plus, minus := f.add(yy, zz9), f.sub(yy, zz9)
 	xx3 := f.add(f.add(xx, xx), xx)

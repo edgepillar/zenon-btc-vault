@@ -18,9 +18,7 @@ func init() {
 }
 
 func ValueOfFp2(value bn254.E2) Fp2 {
-	real := words(value.A0.BigInt(new(big.Int)))
-	imag := words(value.A1.BigInt(new(big.Int)))
-	return Fp2{Limbs{real[0], real[1], real[2], real[3]}, Limbs{imag[0], imag[1], imag[2], imag[3]}}
+	return Fp2{ValueOfFp(value.A0.BigInt(new(big.Int))), ValueOfFp(value.A1.BigInt(new(big.Int)))}
 }
 
 func (f field) add2(a, b Fp2) Fp2 {

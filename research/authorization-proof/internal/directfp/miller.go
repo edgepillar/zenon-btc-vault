@@ -30,7 +30,7 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 		return err
 	}
 	assertCanonical(api, x, y, scale.NegXOverY, scale.YInverse)
-	if err := assertMulCanonical(api, y, scale.YInverse, Limbs{1, 0, 0, 0}); err != nil {
+	if err := assertMulCanonical(api, y, scale.YInverse, Limbs{1, 0, 0, 0, 0, 0}); err != nil {
 		return err
 	}
 	f := field{api}
@@ -136,7 +136,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			checkInput(coefficient.A0, coefficient.A1)
 			real := []weightedProduct{{coefficient.A0, weights[power], 1}}
 			if power == 0 {
-				one := Limbs{1, 0, 0, 0}
+				one := Limbs{1, 0, 0, 0, 0, 0}
 				real = append(real, weightedProduct{one, one, 1})
 			}
 			terms[power] = towerTerm{power, Fp2{
@@ -187,7 +187,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 type evaluatedMillerLine struct{ c3, c4 Fp2 }
 
 func (line evaluatedMillerLine) powers() []towerTerm {
-	one := Fp2{Limbs{1, 0, 0, 0}, zero}
+	one := Fp2{Limbs{1, 0, 0, 0, 0, 0}, zero}
 	return []towerTerm{{0, one}, {1, line.c3}, {3, line.c4}}
 }
 

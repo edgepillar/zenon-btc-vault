@@ -10,13 +10,8 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-func baseFieldLimbs(value *big.Int) (limbs directfp.Limbs) {
-	word := new(big.Int).Set(value)
-	for i := range limbs {
-		limbs[i] = word.Uint64()
-		word.Rsh(word, 64)
-	}
-	return limbs
+func baseFieldLimbs(value *big.Int) directfp.Limbs {
+	return directfp.ValueOfFp(value)
 }
 
 type directG1Membership struct {

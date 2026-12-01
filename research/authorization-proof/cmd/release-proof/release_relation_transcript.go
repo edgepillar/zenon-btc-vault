@@ -30,12 +30,13 @@ func (c *directReleaseTranscript) Define(api frontend.API) error {
 	}
 	var raw [64]bitsha256.Byte
 	for i, coordinate := range []directfp.Limbs{c.X, c.Y} {
-		for j := range coordinate {
-			limb := api.ToBinary(coordinate[len(coordinate)-1-j], 64)
-			for octet := range 8 {
-				start := 8 * (7 - octet)
-				copy(raw[32*i+8*j+octet][:], limb[start:start+8])
-			}
+		var bits [256]frontend.Variable
+		digits := directfp.Decompose(api, coordinate)
+		copy(bits[:], digits[:])
+		bits[254], bits[255] = 0, 0
+		for j := range 32 {
+			start := 8 * (31 - j)
+			copy(raw[32*i+j][:], bits[start:start+8])
 		}
 	}
 	uniform := directCommitmentUniform(api, raw[:])

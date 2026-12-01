@@ -19,7 +19,6 @@ type productSumShape struct {
 	bias         *big.Int
 	quotientBits int
 	carryBits    int
-	columns      int
 }
 
 func init() {
@@ -50,23 +49,12 @@ func newProductSumShape(weight, negativeWeight int64, bounded bool) productSumSh
 		quotientBound = boundedProductQuotient
 		quotientBits = new(big.Int).Mul(quotientBound, big.NewInt(weight)).BitLen()
 	}
-	columns := limbCount
-	if quotientBits > 255 {
-		columns++
-	}
 	bias := new(big.Int).Mul(p, quotientBound)
 	bias.Mul(bias, big.NewInt(negativeWeight))
-	return productSumShape{bias, quotientBits, limbBits + bits.Len64(uint64(8*(weight+1)-1)) + 1, columns}
+	return productSumShape{bias, quotientBits, limbBits + bits.Len64(uint64(8*(weight+1)-1)) + 1}
 }
 
 func (s productSumShape) quotientLimbs() int { return (s.quotientBits + limbBits - 1) / limbBits }
-
-func (s productSumShape) carryHints(modulus *big.Int) int {
-	if widerScalarField(modulus) {
-		return 0
-	}
-	return (s.columns + 1) / 2
-}
 
 func (f field) productSum(terms []weightedProduct) Limbs {
 	return f.reduceProductSum(terms, nil, false)
@@ -83,7 +71,7 @@ func (f field) assertProductSum(terms []weightedProduct, result Limbs) {
 func (f field) reduceProductSum(terms []weightedProduct, target *Limbs, bounded bool) Limbs {
 	shape, inputs := productSumInputs(terms, bounded)
 	n := shape.quotientLimbs()
-	hintSize := n + shape.carryHints(f.api.Compiler().Field())
+	hintSize := n + carryHintCount(f.api.Compiler().Field())
 	if target != nil {
 		hint := productSumQuotientWitness
 		if bounded {
@@ -157,34 +145,13 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 		}
 		return sum
 	}
-	if widerScalarField(api.Compiler().Field()) {
-		// The discrepancy is below p*(2^quotientBits+1), with at most
-		// 263 quotient bits. The wider field and 2^192 suffice.
-		checkWideLowColumns(api, columnSum, shape.carryBits)
-		return
-	}
-	radix := new(big.Int).Lsh(big.NewInt(1), limbBits)
-	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
-	var carry frontend.Variable = 0
-	for i, shifted := range carries {
-		api.ToBinary(shifted, shape.carryBits)
-		next := api.Sub(shifted, offset)
-		width := min(2, shape.columns-2*i)
-		sum := api.Add(carry, columnSum(2*i))
-		if width == 2 {
-			sum = api.Add(sum, api.Mul(radix, columnSum(2*i+1)))
-		}
-		api.AssertIsEqual(sum, api.Mul(new(big.Int).Lsh(big.NewInt(1), uint(width*limbBits)), next))
-		carry = next
-	}
-	// The bias makes the signed sum nonnegative. The discrepancy is
-	// below p*(2^quotientBits+1), including a 254-bit remainder.
-	// With at most 255 quotient bits, p*(2^255+1) < r*2^256 for
-	// BN254. Larger quotients use divisibility by 2^320.
+	checkLowColumns(api, columnSum, carries, shape.carryBits)
+	// The discrepancy is below p*(2^263+1), including the 254-bit
+	// remainder. Both pairs of coprime moduli have a larger product.
 }
 
 func limbAt(value *big.Int, index int) uint64 {
-	return new(big.Int).Rsh(value, uint(limbBits*index)).Uint64()
+	return new(big.Int).Rsh(value, uint(limbBits*index)).Uint64() & (1<<limbBits - 1)
 }
 
 // The carry calculation still uses the canonical remainder from division.
@@ -236,7 +203,7 @@ func productSumWithBounds(fieldModulus *big.Int, in, out []*big.Int, bounded boo
 	}
 	shape := newProductSumShape(weight, negativeWeight, bounded)
 	n := shape.quotientLimbs()
-	if len(out) != limbCount+n+shape.carryHints(fieldModulus) {
+	if len(out) != limbCount+n+carryHintCount(fieldModulus) {
 		return errors.New("unexpected base-field product sum hint output")
 	}
 	p := fp.Modulus()
@@ -255,7 +222,7 @@ func productSumWithBounds(fieldModulus *big.Int, in, out []*big.Int, bounded boo
 
 	var carry, digit, factor big.Int
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
-	for column := range shape.columns {
+	for column := range limbCount {
 		digit.SetUint64(limbAt(shape.bias, column))
 		if column < limbCount {
 			digit.Sub(&digit, out[column])
@@ -272,11 +239,12 @@ func productSumWithBounds(fieldModulus *big.Int, in, out []*big.Int, bounded boo
 			factor.SetUint64(limbAt(p, column-i))
 			digit.Sub(&digit, term.Mul(out[limbCount+i], &factor))
 		}
-		digit.Lsh(&digit, uint(column%2*limbBits))
+		width := column%carryBlockColumns + 1
+		digit.Lsh(&digit, uint((width-1)*limbBits))
 		carry.Add(&carry, &digit)
-		if column%2 == 1 || column == shape.columns-1 {
-			carry.Rsh(&carry, uint((column%2+1)*limbBits))
-			out[limbCount+n+column/2].Add(&carry, offset)
+		if width == carryBlockColumns || column == limbCount-1 {
+			carry.Rsh(&carry, uint(width*limbBits))
+			out[limbCount+n+column/carryBlockColumns].Add(&carry, offset)
 		}
 	}
 	return nil
