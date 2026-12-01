@@ -43,28 +43,34 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	linesPerPair := len(lines) / len(scales)
 	f := field{api}
-	if !linkedInputs {
-		f.assertCanonical12(before)
+	checkInput := func(elements ...Limbs) {
+		if !linkedInputs {
+			assertCanonical(api, elements...)
+			return
+		}
+		// Keep explicit limb widths for packing the shared coordinates.
+		for _, element := range elements {
+			rangeLimbs(api, element)
+		}
+	}
+	for _, coefficient := range before.components() {
+		checkInput(coefficient.A0, coefficient.A1)
 	}
 	work := before
 	if square {
 		work = f.square12(before)
 	}
 	if residue != nil {
-		if !linkedInputs {
-			f.assertCanonical12(*residue)
+		for _, coefficient := range residue.components() {
+			checkInput(coefficient.A0, coefficient.A1)
 		}
 		work = f.mul12(work, *residue)
 	}
 	evaluated := make([]evaluatedMillerLine, 0, len(lines))
 	for i, scale := range scales {
-		if !linkedInputs {
-			assertCanonical(api, scale.NegXOverY, scale.YInverse)
-		}
+		checkInput(scale.NegXOverY, scale.YInverse)
 		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
-			if !linkedInputs {
-				assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
-			}
+			checkInput(line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
 			evaluated = append(evaluated, evaluatedMillerLine{
 				c3: f.mul2ByBase(line.R0, scale.NegXOverY),
 				c4: f.mul2ByBase(line.R1, scale.YInverse),
