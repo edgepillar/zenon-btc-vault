@@ -136,7 +136,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	}
 	t.Logf("SP1_WINDOW_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d split_digits=%t unit_residue=%t",
 		widths[0], widths[1], widths[2], layout == sp1MillerSplitDigits, layout == sp1MillerUnitResidue)
-	for i, width := range public.BlockWitnessBits() {
+	blockBits := public.BlockWitnessBits()
+	logSP1LinkedWitnessBreakdown(t, publicSource, publicLink, blockBits)
+	for i, width := range blockBits {
 		name := publicLink.stages[i].name
 		if strings.HasPrefix(name, "groth16.miller.window.") {
 			t.Logf("SP1_WINDOW_TABLE_WIDTH stage=%s private_bits=%d", name, width)
@@ -190,6 +192,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		packed[bit/8] ^= 1 << uint(bit%8)
 	}
 	t.Logf("SP1_WINDOW_PROOF_VERIFIED proof_sha256=%x witness_bytes=%d changed_table_coordinates=rejected", sha256.Sum256(raw), len(packed))
+	if os.Getenv("RELEASE_SP1_WINDOW_PLAN_ONLY") == "true" {
+		return
+	}
 
 	start := time.Now()
 	sink := &sp1CiphertextSizeSink{digest: sha256.New()}

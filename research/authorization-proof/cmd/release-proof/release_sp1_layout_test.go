@@ -162,47 +162,13 @@ func TestSP1Groth16Layout(t *testing.T) {
 		}
 		t.Logf("SP1_GROTH16_BQS_VERIFIED budget=%d statement_sha256=%x witness_bytes=%d", selectedBudget, statementDigest, len(packed))
 	}
-	var miller, variableG2, other int
 	blockBits := selected.BlockWitnessBits()
-	for i, privateBits := range blockBits {
-		name := link.stages[i].name
-		switch {
-		case strings.HasPrefix(name, "groth16-miller-"):
-			miller += privateBits
-		case strings.HasPrefix(name, "variable-line-"):
-			variableG2 += privateBits
-		default:
-			other += privateBits
-		}
-	}
-	t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
-		miller, variableG2, other, selected.WitnessBits()-miller-variableG2-other)
-	var accumulator, square, g2Points, lines, otherShared int
-	for name, wire := range link.wires {
-		width := system.SharedBitOffset(wire+1) - system.SharedBitOffset(wire)
-		switch {
-		case strings.HasPrefix(name, "groth16.miller.") && strings.Contains(name, ".square_"):
-			square += width
-		case strings.HasPrefix(name, "groth16.miller."):
-			accumulator += width
-		case strings.HasPrefix(name, "g2.line."):
-			lines += width
-		case strings.HasPrefix(name, "g2.state."), strings.HasPrefix(name, "g2.scaled-"):
-			g2Points += width
-		default:
-			otherShared += width
-		}
-	}
-	if accumulator+square+g2Points+lines+otherShared != system.SharedBits() {
-		t.Fatal("the shared wire breakdown does not cover every coordinate")
-	}
-	t.Logf("SP1_GROTH16_SHARED_BITS accumulators=%d square_intermediates=%d g2_points=%d g2_lines=%d other=%d",
-		accumulator, square, g2Points, lines, otherShared)
+	logSP1LinkedWitnessBreakdown(t, system, link, blockBits)
 	foldedBits, err := selected.HintOutputWitnessBits(".foldedProductSumWitness", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	remaining := miller + variableG2 + other - foldedBits[0] - foldedBits[1] - foldedBits[2]
+	remaining := selected.WitnessBits() - system.SharedBits() - foldedBits[0] - foldedBits[1] - foldedBits[2]
 	if remaining < 0 || foldedBits[0] == 0 || foldedBits[1] == 0 || foldedBits[2] == 0 {
 		t.Fatal("the folded hint outputs must be represented in the private coordinate budget")
 	}
@@ -215,6 +181,45 @@ func TestSP1Groth16Layout(t *testing.T) {
 		t.Fatalf("Table 4 point-count calculation disagrees: %d", reference)
 	}
 	t.Logf("PRAXIS_TABLE4_REFERENCE point_bytes=%d paper_metadata_bytes=410 total_bytes=%d", reference, reference+410)
+}
+
+func logSP1LinkedWitnessBreakdown(t *testing.T, system *bqs.LinkedSystem, link *linkedRelease, blockBits []int) {
+	t.Helper()
+	var miller, variableG2, other int
+	for i, privateBits := range blockBits {
+		name := link.stages[i].name
+		switch {
+		case strings.HasPrefix(name, "groth16-miller-"):
+			miller += privateBits
+		case strings.HasPrefix(name, "variable-line-"):
+			variableG2 += privateBits
+		default:
+			other += privateBits
+		}
+	}
+	t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
+		miller, variableG2, other, system.SharedBits())
+	var accumulator, square, g2Points, lines, otherShared int
+	for name, wire := range link.wires {
+		width := system.SharedBitOffset(wire+1) - system.SharedBitOffset(wire)
+		switch {
+		case strings.HasPrefix(name, "groth16.miller.") && strings.Contains(name, ".square_"):
+			square += width
+		case strings.HasPrefix(name, "groth16.miller."):
+			accumulator += width
+		case strings.HasPrefix(name, "g2.line."), strings.HasPrefix(name, "g2.window.") && strings.Contains(name, ".line_"):
+			lines += width
+		case strings.HasPrefix(name, "g2.state."), strings.HasPrefix(name, "g2.scaled-"), strings.HasPrefix(name, "g2.window."):
+			g2Points += width
+		default:
+			otherShared += width
+		}
+	}
+	if accumulator+square+g2Points+lines+otherShared != system.SharedBits() {
+		t.Fatal("the shared wire breakdown does not cover every coordinate")
+	}
+	t.Logf("SP1_GROTH16_SHARED_BITS accumulators=%d square_intermediates=%d g2_points=%d g2_lines=%d other=%d",
+		accumulator, square, g2Points, lines, otherShared)
 }
 
 type sp1CiphertextSizeSink struct {

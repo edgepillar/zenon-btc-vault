@@ -3102,6 +3102,25 @@ The job uploaded zero artifacts. This measurement uses the public
 payload fixture and the archived Proof B instance.
 [Windowed registration and complete stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46724773161/job/142919599613)
 
+The registered layout has 373,382 shared coordinates and 242,954
+private coordinates. The private count includes 109,220 folded
+remainder bits, 44,076 quotient bits, and 45,351 carry bits. Even
+removing all quotient and carry coordinates leaves 526,909 bits,
+32,225 above the 4,608-form limit at the maximum payout length.
+The `sp1_window_plan_only` test verifies the packed proof and reports
+the arithmetic breakdown without generating another ciphertext.
+
+The reference implementation of *Pairing Proofs and Polynomial Ring
+Relations* batches extension-field products using challenges derived
+from commitments to the remainders and aggregated quotients. Its
+Gnark circuit relies on backend commitments. The linked Boolean
+compiler requires every verification obligation to be in the rows
+and refuses stages with deferred commitments. Applying this method
+would require representing the transcript and all challenge bindings
+in the release relation, then measuring the full Boolean witness.
+[Batched pairing protocol](https://github.com/shramee/sotap/blob/8b1f8ae1e5ba2085185fb7e30dab615024b1d8ce/ches27-final/sections/5-proof-batched.tex#L166-L195) ·
+[Gnark commitment implementation](https://github.com/mistcash/tiny-gnark/blob/364fd5180c2b800cade9cd8b4821d09dce3c30d9/std/math/emulated/field_polyring.go#L375-L415)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit
