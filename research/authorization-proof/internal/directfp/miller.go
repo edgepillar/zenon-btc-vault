@@ -16,13 +16,13 @@ type MillerScalePowers struct{ XSquared, YSquared, XY Limbs }
 // MillerLine holds the two coefficients after evaluation at the G1 point.
 type MillerLine struct{ C3, C4 Fp2 }
 
-// FixedMillerLine holds short ratios for the verifying key's line coefficients.
-type FixedMillerLine struct{ R0, R1 [2]FixedMultiplier }
+// FixedMillerLine holds the verifying key's line coefficients.
+type FixedMillerLine struct{ R0, R1 [2]MillerCoefficient }
 
 // FixedMillerLinePair is the product of two normalized lines with fixed
 // coefficients. The powers of the G1 scales are supplied separately.
 type FixedMillerLinePair struct {
-	Coefficients [5][2]FixedMultiplier
+	Coefficients [5][2]MillerCoefficient
 	Powers       MillerScalePowers
 }
 
@@ -77,11 +77,12 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // A linked accumulator is a bounded representative. The terminal checks
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
-	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, residue *Fp12, middle []Fp12, linkedInputs bool) error {
+	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
+	residue *Fp12, middle []Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) != len(fixedLines)+len(fixedPairs) || len(lines)+len(scales) == 0 {
+	if len(scales) != len(fixedLines)+len(fixedPairs) || len(scales) != len(shifted) || len(lines)+len(scales) == 0 {
 		return errors.New("Miller transition requires a scale per fixed pairing and at least one line")
 	}
 	if !square && (residue != nil || len(middle) != 0) {
@@ -113,9 +114,29 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	for i, line := range fixedLines {
 		scale := scales[i]
+		basis := shifted[i]
+		if len(basis) != 2 {
+			return errors.New("fixed Miller lines require two shifted scales")
+		}
+		if !linkedInputs {
+			if err := AssertMillerShiftedScales(api, scale, MillerScalePowers{}, basis); err != nil {
+				return err
+			}
+		}
+		for _, shifts := range basis {
+			for _, shift := range shifts {
+				rangeLimbs(api, shift)
+			}
+		}
 		evaluated = append(evaluated, MillerLine{
-			C3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false, true), f.mulFixed(scale.NegXOverY, line.R0[1], false, true)},
-			C4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false, true), f.mulFixed(scale.YInverse, line.R1[1], false, true)},
+			C3: Fp2{
+				f.millerFixedMul(scale.NegXOverY, basis[0], line.R0[0], false, linkedInputs),
+				f.millerFixedMul(scale.NegXOverY, basis[0], line.R0[1], false, linkedInputs),
+			},
+			C4: Fp2{
+				f.millerFixedMul(scale.YInverse, basis[1], line.R1[0], false, linkedInputs),
+				f.millerFixedMul(scale.YInverse, basis[1], line.R1[1], false, linkedInputs),
+			},
 		})
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
@@ -128,19 +149,31 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	for i, pair := range fixedPairs {
 		scale := scales[i]
+		basis := shifted[i]
+		if len(basis) != 5 {
+			return errors.New("fixed Miller line pairs require five shifted scales")
+		}
 		if !linkedInputs {
 			if err := AssertMillerScalePowers(api, scale, pair.Powers); err != nil {
+				return err
+			}
+			if err := AssertMillerShiftedScales(api, scale, pair.Powers, basis); err != nil {
 				return err
 			}
 		}
 		x, y, xy := pair.Powers.XSquared, pair.Powers.YSquared, pair.Powers.XY
 		f.checkMillerInputs(linkedInputs, x, y, xy)
 		weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
+		order := [5]int{3, 0, 2, 1, 4}
 		terms := make([]towerTerm, len(weights))
 		for power, coefficient := range pair.Coefficients {
+			shifts := basis[order[power]]
+			for _, shift := range shifts {
+				rangeLimbs(api, shift)
+			}
 			terms[power] = towerTerm{power, Fp2{
-				f.mulFixed(weights[power], coefficient[0], power == 0, true),
-				f.mulFixed(weights[power], coefficient[1], false, true),
+				f.millerFixedMul(weights[power], shifts, coefficient[0], power == 0, linkedInputs),
+				f.millerFixedMul(weights[power], shifts, coefficient[1], false, linkedInputs),
 			}}
 		}
 		factors = append(factors, terms)

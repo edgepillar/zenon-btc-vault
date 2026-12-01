@@ -23,6 +23,7 @@ type directMillerNormalization struct {
 	Points      []directG1Membership
 	Scales      []directfp.MillerScale
 	FixedPowers []directfp.MillerScalePowers
+	Shifted     [][5]directfp.MillerShiftedScale
 }
 
 func (c *directMillerNormalization) Define(api frontend.API) error {
@@ -39,6 +40,9 @@ func (c *directMillerNormalization) Define(api frontend.API) error {
 		if err := directfp.AssertMillerScalePowers(api, scale, powers); err != nil {
 			return err
 		}
+		if err := directfp.AssertMillerShiftedScales(api, scale, powers, c.Shifted[i][:]); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -51,6 +55,7 @@ type directMillerStep struct {
 	FixedLines    []directfp.FixedMillerLine     `gnark:",public"`
 	FixedPairs    []directfp.FixedMillerLinePair
 	Scales        []directfp.MillerScale
+	Shifted       [][]directfp.MillerShiftedScale
 	ResidueFactor []directfp.Fp12
 	Middle        []directfp.Fp12
 }
@@ -60,19 +65,19 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, residue, c.Middle, c.LinkedInputs)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, c.Shifted, residue, c.Middle, c.LinkedInputs)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
 
-func fixedFp2(value bn254.E2) [2]directfp.FixedMultiplier {
-	return [2]directfp.FixedMultiplier{directfp.ValueOfFixedMultiplier(value.A0), directfp.ValueOfFixedMultiplier(value.A1)}
+func fixedFp2(value bn254.E2) [2]directfp.MillerCoefficient {
+	return [2]directfp.MillerCoefficient{directfp.ValueOfMillerCoefficient(value.A0), directfp.ValueOfMillerCoefficient(value.A1)}
 }
 
 // Multiplying the key lines before evaluation leaves five powers of w.
 // Their scale factors are y^2, x, x^2, y and xy respectively, where x
 // and y denote the two checked G1 scales. The constant one is added in-circuit.
-func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5][2]directfp.FixedMultiplier {
+func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5][2]directfp.MillerCoefficient {
 	var coefficients [5]bn254.E2
 	var cross, nonresidue bn254.E2
 	nonresidue.A0.SetUint64(9)
@@ -82,7 +87,7 @@ func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5][2]directfp.Fi
 	coefficients[2].Mul(&a.R0, &b.R0)
 	coefficients[3].Add(&a.R1, &b.R1)
 	coefficients[4].Mul(&a.R0, &b.R1).Add(&coefficients[4], cross.Mul(&a.R1, &b.R0))
-	var result [5][2]directfp.FixedMultiplier
+	var result [5][2]directfp.MillerCoefficient
 	for i, coefficient := range coefficients {
 		result[i] = fixedFp2(coefficient)
 	}
@@ -199,6 +204,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	normalization := directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		FixedPowers: make([]directfp.MillerScalePowers, len(points)-fixedStart),
+		Shifted: make([][5]directfp.MillerShiftedScale, len(points)-fixedStart),
 	}
 	for i, point := range points {
 		scale := millerScaleOf(point)
@@ -215,11 +221,15 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				YSquared: baseFieldLimbs(yy.Square(&scale.yInverse).BigInt(new(big.Int))),
 				XY:       baseFieldLimbs(xy.Mul(&scale.negXOverY, &scale.yInverse).BigInt(new(big.Int))),
 			}
+			for j, value := range [5]fp.Element{scale.negXOverY, scale.yInverse, xx, yy, xy} {
+				normalization.Shifted[i-fixedStart][j] = directfp.ValueOfMillerShiftedScale(value)
+			}
 		}
 	}
 	normalize, err := link.compileStage("release-"+kind+"-line-normalization", &directMillerNormalization{
 		Points: make([]directG1Membership, len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		FixedPowers: make([]directfp.MillerScalePowers, len(normalization.FixedPowers)),
+		Shifted: make([][5]directfp.MillerShiftedScale, len(normalization.Shifted)),
 	})
 	if err != nil {
 		return err
@@ -234,7 +244,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}
 	for i := range normalization.FixedPowers {
 		normalizationPorts = append(normalizationPorts,
-			sharedReleasePort(fmt.Sprintf("FixedPowers_%d", i), fmt.Sprintf("%s.fixed-scale.%d", kind, i)))
+			sharedReleasePort(fmt.Sprintf("FixedPowers_%d", i), fmt.Sprintf("%s.fixed-scale.%d", kind, i)),
+			sharedReleasePort(fmt.Sprintf("Shifted_%d", i), fmt.Sprintf("%s.fixed-shifts.%d", kind, i)))
 	}
 	if err := link.bindStage(kind+"-normalization", normalize, &normalization, normalizationPorts...); err != nil {
 		return err
@@ -254,6 +265,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			if err := solveReleaseRelation(normalize, &changed); !errors.As(err, &rejected) {
 				return fmt.Errorf("the normalization circuit must refuse the changed scale product: %v", err)
 			}
+			changed = normalization
+			changed.Shifted = slices.Clone(normalization.Shifted)
+			shift := &changed.Shifted[0][0][0][0]
+			*shift = (*shift).(uint64) ^ 1
+			if err := solveReleaseRelation(normalize, &changed); !errors.As(err, &rejected) {
+				return fmt.Errorf("the normalization circuit must refuse a changed shifted scale: %v", err)
+			}
 		}
 	}
 
@@ -262,8 +280,14 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	// checked G1 scales and G2 line outputs, or fixed key line constants.
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
 		lineCount, fixedLines, fixedCount := fixedStart, len(points)-fixedStart, 0
+		shiftCount := 2
 		if linesPerPair == 2 {
 			lineCount, fixedLines, fixedCount = 2*fixedStart, 0, len(points)-fixedStart
+			shiftCount = 5
+		}
+		shifted := make([][]directfp.MillerShiftedScale, len(points)-fixedStart)
+		for i := range shifted {
+			shifted[i] = make([]directfp.MillerShiftedScale, shiftCount)
 		}
 		middleCount := 0
 		if square && (residueFactors != 0 || (lineCount+fixedLines+1)/2+fixedCount > 1) {
@@ -272,6 +296,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)-fixedStart),
+			Shifted:    shifted,
 			FixedLines: make([]directfp.FixedMillerLine, fixedLines),
 			FixedPairs: make([]directfp.FixedMillerLinePair, fixedCount),
 			Middle:     make([]directfp.Fp12, middleCount),
@@ -336,11 +361,19 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 		factors := make([]bn254.E12, 0, (len(tables)*lineCount+1)/2)
 		for pair := range tables {
+			useFixedPair := lineCount == 2 && pair >= fixedStart
 			if pair >= fixedStart {
-				ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair-fixedStart), fmt.Sprintf("%s.scale.%d", kind, pair)))
+				i := pair - fixedStart
+				shifts := normalization.Shifted[i][:]
+				if !useFixedPair {
+					shifts = shifts[:2]
+				}
+				step.Shifted = append(step.Shifted, shifts)
+				ports = append(ports,
+					sharedReleasePort(fmt.Sprintf("Scales_%d", i), fmt.Sprintf("%s.scale.%d", kind, pair)),
+					sharedReleasePort(fmt.Sprintf("Shifted_%d", i), fmt.Sprintf("%s.fixed-shifts.%d", kind, i)))
 			}
 			var pairLines [2]bn254.LineEvaluationAff
-			useFixedPair := lineCount == 2 && pair >= fixedStart
 			for i := range lineCount {
 				position, index := round, i
 				if round == -1 {
