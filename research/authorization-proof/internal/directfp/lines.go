@@ -131,10 +131,10 @@ func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2)
 	}
 }
 
-// AssertG2FrobeniusLines checks the last two additions on the scaled twist.
+// AssertG2FrobeniusLines checks the lines through the last two additions.
 // The rescaling is over Fp, so it commutes with the Frobenius maps.
 // Lines follow the native table convention: the second addition is at 0.
-func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, interceptScale Limbs, linked bool) error {
+func AssertG2FrobeniusLines(api frontend.API, base, before G2Point, lines [2]MillerLine, interceptScale Limbs, linked bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -147,10 +147,21 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 	firstAddend := psi(base)
 	secondAddend := f.negG2(psi(firstAddend))
 	f.assertAddSlopeG2(before, firstAddend, first)
-	middle := f.applyG2Slope(before, firstAddend.X, first)
-	f.assertAddSlopeG2(middle, secondAddend, second)
 	f.assertMillerIntercept(before, lines[1], interceptScale)
-	f.assertG2LineStep(middle, secondAddend.X, after, lines[0], interceptScale)
+	xTerms := g2SlopeX(before.X, firstAddend.X, first)
+	middleX := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
+	f.assertDistinct2(middleX, secondAddend.X)
+	// The second line is uniquely determined by its incidence at the
+	// addend and at the point reached by the first addition. Express the
+	// latter point's Y through the first line. The Miller loop consumes
+	// only these two lines, so its terminal point needs no output wires.
+	f.assertMillerIntercept(secondAddend, lines[0], interceptScale)
+	middleY := g2LineY(middleX, lines[1], interceptScale)
+	// For the second line, g2LineY gives the negative of the incident Y.
+	negativeY := g2LineY(middleX, lines[0], interceptScale)
+	for i := range middleY {
+		f.reduceProductSum(append(middleY[i], negativeY[i]...), &zero, true)
+	}
 	return nil
 }
 

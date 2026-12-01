@@ -48,14 +48,14 @@ func (c *directG2DoubleThenAddLines) Define(api frontend.API) error {
 }
 
 type directG2FrobeniusLines struct {
-	Base, Before, After directfp.G2Point
-	Lines               [2]directfp.MillerLine
-	InterceptScale      directfp.Limbs
-	LinkedInputs        bool `gnark:"-"`
+	Base, Before   directfp.G2Point
+	Lines          [2]directfp.MillerLine
+	InterceptScale directfp.Limbs
+	LinkedInputs   bool `gnark:"-"`
 }
 
 func (c *directG2FrobeniusLines) Define(api frontend.API) error {
-	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines, c.InterceptScale, c.LinkedInputs)
+	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.Lines, c.InterceptScale, c.LinkedInputs)
 }
 
 type directG2MillerScaling struct {
@@ -235,40 +235,31 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 			return millerLineTable{}, err
 		}
 	}
-	var psi, negPsiSquared bn254.G2Affine
-	psi.X.Conjugate(&base.X).MulByNonResidue1Power2(&psi.X)
-	psi.Y.Conjugate(&base.Y).MulByNonResidue1Power3(&psi.Y)
-	negPsiSquared.X.MulByNonResidue2Power2(&base.X)
-	negPsiSquared.Y.MulByNonResidue2Power3(&base.Y).Neg(&negPsiSquared.Y)
-	var end bn254.G2Affine
-	end.Add(&state, &psi).Add(&end, &negPsiSquared)
 	tailAssignment := directG2FrobeniusLines{
-		Base: scalePoint(base), Before: scalePoint(state), After: scalePoint(end),
+		Base: scalePoint(base), Before: scalePoint(state),
 		Lines: [2]directfp.MillerLine{evaluate(table[0][last]), evaluate(table[1][last])}, InterceptScale: interceptScale,
 	}
 	if err := bindLineStage("variable-line-tail", tail, &tailAssignment,
-		sharedReleasePort("Base", "g2.scaled-base"), sharedReleasePort("Before", beforeWire), sharedReleasePort("After", "g2.state.tail"),
+		sharedReleasePort("Base", "g2.scaled-base"), sharedReleasePort("Before", beforeWire),
 		sharedReleasePort("Lines_0", variableLineWire(last, 0)), sharedReleasePort("Lines_1", variableLineWire(last, 1))); err != nil {
 		return millerLineTable{}, err
 	}
 	if link != nil && link.publicOnly {
 		return table, nil
 	}
-	var one fp.Element
-	one.SetOne()
-	changed := table[0][last]
-	changed.R1.A0.Add(&changed.R1.A0, &one)
-	tailAssignment.Lines[0] = evaluate(changed)
-	err = solveReleaseRelation(tail, &tailAssignment)
+	one := fp.One()
 	var rejected *bn254cs.UnsatisfiedConstraintError
-	if !errors.As(err, &rejected) {
-		return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed line: %v", err)
-	}
-	tailAssignment.Lines[0] = evaluate(table[0][last])
-	end.Y.A0.Add(&end.Y.A0, &one)
-	tailAssignment.After = scalePoint(end)
-	if err := solveReleaseRelation(tail, &tailAssignment); !errors.As(err, &rejected) {
-		return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed output Y: %v", err)
+	for i := range tailAssignment.Lines {
+		changedSlope, changedIntercept := table[i][last], table[i][last]
+		changedSlope.R0.A0.Add(&changedSlope.R0.A0, &one)
+		changedIntercept.R1.A0.Add(&changedIntercept.R1.A0, &one)
+		for _, changed := range [2]bn254.LineEvaluationAff{changedSlope, changedIntercept} {
+			tailAssignment.Lines[i] = evaluate(changed)
+			if err := solveReleaseRelation(tail, &tailAssignment); !errors.As(err, &rejected) {
+				return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed Frobenius line %d: %v", i, err)
+			}
+		}
+		tailAssignment.Lines[i] = evaluate(table[i][last])
 	}
 	return table, nil
 }
