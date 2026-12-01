@@ -215,6 +215,21 @@ Artifact `15531828978` retains it in a 290,730-byte archive for
 30 days. The next job uses that archived proof for the BN254 wrap.
 [Compression and verification job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142897570868)
 
+The BN254 outer stage in the same attempt ran for 2,082.77 seconds
+and peaked at 14,879,168 KiB RSS. It verified the outer proof and
+retained `outer.bin` in the 353,476-byte artifact `15535069524`.
+The archive SHA-256 is
+`37b09deaa4c08813ba37de0335caf6c7dca61d403a8845e35353285b34137e97`.
+The separate hosted release job started and published the ephemeral
+recipient for the regtest handoff. The capture supplied that recipient
+with the 54,512-byte archive `15537146347`, with archive SHA-256
+`60eb569b6ee53639462fb6dadc5d25f8bd3ed7b873cd8fe9eb15708dc1f05bbe`.
+The receiver selected that handoff from the same attempt, restored
+the pending Taproot registration and relayer, and restored the
+pending cold devnet with its ciphertext workspace reservation.
+[BN254 outer proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142946271212) ·
+[Hosted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315098)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext

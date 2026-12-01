@@ -3177,6 +3177,37 @@ projected size for the archived proof and 35-byte payload. The
 registered round trip above uses the earlier windowed layout.
 [Six-by-two complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46731074983/job/142942273605)
 
+The adaptive digit experiment uses four-bit left digits and two-bit
+right digits for folded Miller equations with at most 15 distinct
+variable left operands. There are at most 64 digits per operand,
+giving at most 960 variable products in each equality of the
+reduction. Products with a literal operand contribute linear terms.
+Equations above that threshold keep six-by-two digits. The same
+folded congruences determine the quotient and carry bounds for
+whichever digit widths the equation uses.
+
+Run `46737956507` stopped at the registered Proof B check because
+the default acceptance archive did not have a Proof B registration.
+The follow-up selects run `46318402491` for the accepted release
+and run `46680919057` for its corresponding SP1 proof.
+[Initial source selection](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46737956507/job/142966909763)
+
+Run `46738308120`, attempt 1, at
+`39fa656dc9228eccefe0a86106543de9109c2b37` verified the same
+archived proof, matched the public and assigned statement digest
+`ce775d7d6c1543b0c4d1aaedf44c7a48c7bdf967a114804b120b600e5edb4b7c`,
+and rejected changes to the table coordinates. The arithmetic
+controls also passed for both signs and the changed remainders.
+The circuit used 611,194 witness coordinates, 5,179 rows and
+8,388,608 row points. Relative to six-by-two digits it saves 472
+quotient and 622 carry coordinates. The 35-byte ciphertext size
+projects to 4,463,027,723 bytes. The command took 332.34 seconds,
+peaked at 10,083,888 KiB RSS and uploaded zero artifacts. This
+run measured the plan. An additional 116,510 witness coordinates
+would need to come out to reach the 4,608-form byte boundary with
+the maximum payout in the existing point encoding.
+[Adaptive layout and archived proof verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46738308120/job/142968189762)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit
