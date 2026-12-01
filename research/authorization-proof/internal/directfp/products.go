@@ -155,8 +155,8 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 		return sum
 	}
 	if widerScalarField(api.Compiler().Field()) {
-		// The discrepancy is below p*2^quotientBits, with at most 261
-		// quotient bits. The wider field and 2^192 suffice to recover it.
+		// The discrepancy is below p*(2^quotientBits+1), with at most
+		// 262 quotient bits. The wider field and 2^192 suffice.
 		checkWideLowColumns(api, columnSum, shape.carryBits)
 		return
 	}

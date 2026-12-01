@@ -1761,3 +1761,21 @@ a verified compressed proof with a 16 MiB serialization limit.
 This mode supplies an intermediate proof for the outer Groth16
 wrap. The complete ciphertext remains subject to the 10 GiB
 target and a full opening.
+
+Allowing 254-bit representatives for internal Miller residues
+removes the need to prove canonicality at each intermediate field
+output. Each bounded reduction checks the quotient and carries
+against the larger operand interval. Linked outputs still use
+canonical representatives. The signed sum uses a bias that is a
+multiple of the base modulus, so it preserves the residue. Tests
+accepted the largest 254-bit operand and rejected an incorrect
+remainder and an out-of-range operand on both circuit fields.
+
+With the same retained public statement, the layout now has
+3,291,606 Boolean coordinates and 26,516 constraints. The projection
+is 71,385,635,392 encoded point bytes (66.48 GiB). This still exceeds
+both the target and the necessary numerical bound for the 100-bit
+BN254 profile. The operation and subgroup regressions passed in
+both retained proof profiles.
+[Bound and layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586805006/job/142434591740) ·
+[Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586804727)
