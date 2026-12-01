@@ -126,6 +126,18 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	t.Logf("SP1_GROTH16_SELECTED_LAYOUT budget=%d domain=%d row_points=%d encoded_point_bytes=%d quotient_buffer_fits=%t",
 		selectedBudget, selectedDomain, selectedRowPoints, selectedBytes, bqs.FitsLinkedQuotient(selectedDomain, selectedRowPoints))
+	statementDigest, err := selected.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := *new(fr.Element).SetUint64(5)
+	domain, err := selected.EvaluateUnpaddedDomain(point)
+	if err != nil || domain.KeyVanishing.IsZero() || domain.OtherVanishing.IsZero() ||
+		domain.RemainderVanishing.IsZero() || domain.RhoBasis.IsZero() {
+		t.Fatalf("the selected statement has an invalid BN254 public basis: %v", err)
+	}
+	t.Logf("SP1_GROTH16_PRAXIS_DOMAIN statement_sha256=%x selected_points=%d",
+		statementDigest, selectedRowPoints+selected.WitnessBits()+2)
 	if proofPath != "" {
 		packed, err := selected.Pack(shared)
 		if err != nil {

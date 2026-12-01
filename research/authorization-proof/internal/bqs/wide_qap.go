@@ -17,34 +17,12 @@ var ErrWideInterpolationPoint = errors.New("point is in the wider QAP interpolat
 
 // WideDomainEvaluation contains the public polynomials used in the Praxis
 // ciphertext bases. RemainderVanishing is Z0 and RhoBasis is L_rho.
-type WideDomainEvaluation struct {
-	KeyVanishing, OtherVanishing, RemainderVanishing, RhoBasis fr.Element
-}
+type WideDomainEvaluation domainEvaluation[fr.Element]
 
 func (s *WideLinkedSystem) EvaluateUnpaddedDomain(point fr.Element) (WideDomainEvaluation, error) {
 	size, rowPoints := QuadraticDomainSize(s.rows, s.bits, s.coset)
-	generator, err := fft.Generator(uint64(size))
-	if err != nil {
-		return WideDomainEvaluation{}, err
-	}
-	ambient := wideVanishing(point, uint64(size))
-	if ambient.IsZero() {
-		return WideDomainEvaluation{}, ErrWideInterpolationPoint
-	}
-	omitted := newOmittedCosets[fr.Element, *fr.Element](generator, size, rowPoints+s.bits+2)
-	removed := omitted.evaluate(point)
-	var result WideDomainEvaluation
-	result.KeyVanishing.Div(&ambient, &removed)
-	var rho, delta, cardinality fr.Element
-	rho.Exp(generator, big.NewInt(int64(reverseIndex(rowPoints+1, bits.Len(uint(size-1))))))
-	delta.Sub(&point, &rho)
-	result.OtherVanishing.Div(&result.KeyVanishing, &delta)
-	rowVanishing := wideVanishing(point, uint64(rowPoints))
-	result.RemainderVanishing.Div(&result.KeyVanishing, &rowVanishing)
-	rhoWeight := omitted.evaluate(rho)
-	cardinality.SetUint64(uint64(size))
-	result.RhoBasis.Mul(&result.OtherVanishing, &rhoWeight).Mul(&result.RhoBasis, &rho).Div(&result.RhoBasis, &cardinality)
-	return result, nil
+	values, err := evaluateUnpaddedDomain[fr.Element, *fr.Element](point, size, rowPoints, s.bits, fft.Generator, ErrWideInterpolationPoint)
+	return WideDomainEvaluation(values), err
 }
 
 // WideKeyQAP contains the key quotient, row remainder and the witness
@@ -265,10 +243,8 @@ func wideSamplesAt(point fr.Element, domain *fft.Domain, vanishing fr.Element, l
 	return
 }
 
-func wideVanishing(point fr.Element, size uint64) (value fr.Element) {
-	one := fr.One()
-	value.Exp(point, new(big.Int).SetUint64(size)).Sub(&value, &one)
-	return value
+func wideVanishing(point fr.Element, size uint64) fr.Element {
+	return subgroupVanishing[fr.Element, *fr.Element](point, size)
 }
 
 func divideWideProductCoset(left, right, remainder fr.Vector, full, rows *fft.Domain, rho, rhoWeight fr.Element) error {

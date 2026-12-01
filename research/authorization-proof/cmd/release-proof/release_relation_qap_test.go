@@ -121,10 +121,11 @@ func checkFullLinkedKeyQuotient(t *testing.T, system linkedQAP, packed []byte, d
 func TestLinkedQAPEvaluation(t *testing.T) {
 	source := compileDirectRelation(t, "linked-qap-test", &setupTestCircuit{}).(*bn254cs.R1CS)
 	input, output := *new(fr.Element).SetUint64(7), *new(fr.Element).SetUint64(49)
-	system, err := bqs.NewLinkedSystem(1, []bqs.LinkedBlock{{
+	blocks := []bqs.LinkedBlock{{
 		Source: source,
 		Inputs: []bqs.LinkedInput{{Shared: -1, Fixed: output}, {Shared: 0}},
-	}})
+	}}
+	system, err := bqs.NewLinkedSystem(1, blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +170,53 @@ func TestLinkedQAPEvaluation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkLinkedStatementDigest(t, quadratic, blocks)
+	if _, err := quadratic.EvaluateUnpaddedDomain(fr.One()); err != bqs.ErrInterpolationPoint {
+		t.Fatalf("the BN254 domain did not reject a subgroup point: %v", err)
+	}
 	unpaddedKey := buildUnpaddedLinkedKeyQuotient(t, quadratic, packed)
 	for _, value := range []uint64{5, 7} {
 		point := *new(fr.Element).SetUint64(value)
 		got := checkUnpaddedLinkedQAP(t, quadratic, packed, point)
-		want := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point)
+		want, wantDomain := evaluateUnpaddedDirect(t, qap, quadratic.WitnessBits(), point)
 		if got != want || evalQAPPolynomial(unpaddedKey, &point) != want.KeyQuotient {
 			t.Fatalf("the unpadded QAP differs from independent interpolation at %d", value)
 		}
+		gotDomain, err := quadratic.EvaluateUnpaddedDomain(point)
+		if err != nil || gotDomain != wantDomain {
+			t.Fatalf("the BN254 public basis differs from direct interpolation at %d: %v", value, err)
+		}
+	}
+}
+
+func checkLinkedStatementDigest(t *testing.T, system *bqs.LinkedQuadraticSystem, blocks []bqs.LinkedBlock) {
+	t.Helper()
+	digest, err := system.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digestFor := func() [32]byte {
+		t.Helper()
+		linked, err := bqs.NewLinkedSystem(1, blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quadratic, err := linked.SubstituteProducts(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digest, err := quadratic.StatementDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return digest
+	}
+	if digestFor() != digest {
+		t.Fatal("reconstructing the BN254 statement changed its digest")
+	}
+	blocks[0].Inputs[0].Fixed.SetUint64(64)
+	if digestFor() == digest {
+		t.Fatal("changing a fixed public input left the BN254 statement digest unchanged")
 	}
 }
 
@@ -232,7 +272,7 @@ func checkUnpaddedLinkedQAP(t *testing.T, system *bqs.LinkedQuadraticSystem, pac
 
 // evaluateUnpaddedDirect interpolates the selected nodes independently of
 // the streaming cursor. The row-left samples use the selected non-row roots.
-func evaluateUnpaddedDirect(t *testing.T, padded *bqs.RankOneQAP, witnessBits int, point fr.Element) (result bqs.QAPEvaluation) {
+func evaluateUnpaddedDirect(t *testing.T, padded *bqs.RankOneQAP, witnessBits int, point fr.Element) (bqs.QAPEvaluation, bqs.DomainEvaluation) {
 	t.Helper()
 	rows, domain := len(padded.Remainder), len(padded.A)
 	generator, err := fft.Generator(uint64(domain))
@@ -253,6 +293,7 @@ func evaluateUnpaddedDirect(t *testing.T, padded *bqs.RankOneQAP, witnessBits in
 		}
 	}
 	var atRho fr.Element
+	var result bqs.QAPEvaluation
 	for i, root := range roots {
 		left, right := evalQAPPolynomial(padded.A, &root), evalQAPPolynomial(padded.B, &root)
 		var denominator, gap, weight fr.Element
@@ -276,12 +317,15 @@ func evaluateUnpaddedDirect(t *testing.T, padded *bqs.RankOneQAP, witnessBits in
 		}
 	}
 	result.Remainder = evalQAPPolynomial(padded.Remainder, &point)
+	public := bqs.DomainEvaluation{KeyVanishing: vanishing, RhoBasis: atRho}
 	var numerator, scratch fr.Element
-	scratch.Div(&vanishing, &rowVanishing).Mul(&scratch, &result.Remainder)
+	public.RemainderVanishing.Div(&vanishing, &rowVanishing)
+	public.OtherVanishing.Div(&vanishing, scratch.Sub(&point, &roots[rows+1]))
+	scratch.Mul(&public.RemainderVanishing, &result.Remainder)
 	numerator.Mul(&result.A, &result.B).Sub(&numerator, &scratch)
 	result.KeyQuotient.Sub(&numerator, &atRho).Div(&result.KeyQuotient, &vanishing)
 	result.OtherQuotient.Mul(&numerator, scratch.Sub(&point, &roots[rows+1])).Div(&result.OtherQuotient, &vanishing)
-	return result
+	return result, public
 }
 
 func checkRetainedG1QAP(t *testing.T, rows *bqs.RowMeasurement, assignment fr.Vector) {
