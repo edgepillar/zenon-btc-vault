@@ -384,6 +384,11 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     }
     if not 1 <= payload_bytes <= SP1_MAX_PAYOUT_BYTES:
         raise ValueError("Expected a BN254 payout size from 1 through 16384 bytes")
+    # One GCM challenge under an independent uniform key. The two extra
+    # AES inputs are the GHASH subkey and the tag mask.
+    aes_blocks = (payload_bytes + 15) // 16 + 2
+    # Union bound for switching a random permutation to a random function.
+    gcm_switching_numerator = comb(aes_blocks, 2)
     framing_overhead = 504 + 16
     if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
             or row_points < coset * remainder_chunks
@@ -471,6 +476,19 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         setup = 1 + 2 * msis_rows * msis_columns + msis_rows * (ring_degree + 2) + 6 + message_labels + 256
         description_data = (2 * coordinates + 4) * points + 1 + message_labels
         fixed_terms = 8 * initial_evaluation + 3 * labels + 2 * post + setup + description_data
+        # In the ideal XOF model, truncating rejection sampling after this
+        # many blocks changes a whole transcript only if a field draw fails.
+        # Include every modeled seed query and the full seeded matrix.
+        blocks_per_draw = 128
+        matrix_field_draws = msis_rows * (msis_columns + 1) * ring_degree
+        seed_field_draws = query_budget * ring_degree + matrix_field_draws
+        failed_draws_numerator = seed_field_draws * ((1 << q.bit_length()) - q)**blocks_per_draw
+        largest_grid["ideal_xof_rejection_tail"] = {
+            "blocks_per_field_draw": blocks_per_draw,
+            "field_draw_budget": seed_field_draws,
+            "tail_upper_bound_denominator_log2":
+                blocks_per_draw * q.bit_length() - (failed_draws_numerator - 1).bit_length(),
+        }
         joint_counted = joint_reduction_ops + fixed_terms
         joint_queries.update({
             "counted_operations_excluding_code_and_lifting": joint_counted,
@@ -515,6 +533,12 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "coset_size": coset,
         "budget_bytes": budget,
         "payload_bytes": payload_bytes,
+        "single_challenge_gcm_switching": {
+            "distinct_aes_inputs": aes_blocks,
+            "distance_numerator": gcm_switching_numerator,
+            "distance_denominator_log2": 128,
+            "log2_distance_upper_bound": log2(gcm_switching_numerator) - 128,
+        },
         "forms_upper_bound_from_coordinate_records": maximum_forms,
         "grid_count_within_encoded_point_budget": point_grid_count,
         "grid_count_within_framed_budget": len(grids),

@@ -3321,6 +3321,16 @@ The opening benchmark uses the same deterministic offset formula
 for both ranges. Its search starts from a known group element.
 [Three-range SIS reference and counted cost comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46730263743/job/142939378610)
 
+Run `46731312142`, attempt 1, at
+`d5d4247f102b2c0239750b52084e56fdfe743d43` recovered the deterministic
+offset `1370647073956472104` at the intermediate search range in
+720.616 seconds. The Go test command took 740.47 seconds and peaked
+at 2,820,868 KiB RSS. The command also passed the signed interval
+boundaries, recurrence comparison and authenticated ciphertext
+fixture. It uploaded zero artifacts. The timing covers one known
+group target at the intermediate range.
+[Intermediate signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46731312142/job/142943121484)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
@@ -3414,3 +3424,49 @@ analysis remain open.
 [Praxis v1, Lemma B.9](https://arxiv.org/pdf/2611.28552v1#page=54) ·
 [LLL basis reduction, Sections 1.4 and 1.15](https://pub.math.leidenuniv.nl/~lenstrahw/PUBLICATIONS/1982f/art.pdf) ·
 [Parameter checker](../research/authorization-proof/praxis_parameter_check.py)
+
+#### Seed expansion and one-challenge payload accounting
+
+The BN254 encoder expands each seed and ring address with SHAKE256.
+The domain string, seed, ring degree, row and column identify a
+separate stream. It masks each 32-byte candidate to 254 bits and
+accepts it only below the scalar modulus. In the ideal XOF model,
+the accepted evaluations are independent and uniform in the field.
+The invertible coset FFT maps them to a uniform ring element.
+
+The parameter checker bounds the statistical change from truncating
+that ideal rejection sampler to 128 blocks per field draw. A draw
+fails with probability `(1 - q / 2^254)^128`. The union bound over
+the seeded matrix and 64 draws per modeled seed query, with up to
+`2^100` queries, is at most `2^-154` at the 494,000-coordinate
+profile. The encoder samples until acceptance. This count covers
+the stated truncation of ideal draws. A reduction still needs to
+account for raw XOF queries and the idealization of concrete
+SHAKE256.
+[Seed sampler](../research/authorization-proof/internal/praxis/forms.go) ·
+[Praxis v1, Definition 5.1](https://arxiv.org/pdf/2611.28552v1#page=27)
+
+The ciphertext uses SHA-256 over a domain string and the encoded
+target group element to derive an AES-256 key. AES-GCM authenticates
+the public header as associated data. In the hybrid where the
+challenge key is uniformly random and independent of the public
+header, one payload of `s` bytes uses `ceil(s/16)+2` distinct AES
+inputs. These are the counter blocks, the GHASH subkey block and
+the tag mask block. The encoder uses a 96-bit nonce and a 128-bit
+tag. For at most 16,384 payload bytes the GCM counters are distinct
+from each other and from the subkey and tag inputs.
+
+Replacing AES with a random permutation incurs the block-cipher
+PRP term. Switching that permutation to a random function changes
+one challenge distribution by at most
+`choose(ceil(s/16)+2, 2) / 2^128`, the collision probability of the
+random-function outputs. The tag mask and the payload pads are then
+independent and uniform. This term is at most `10 / 2^128` for the
+35-byte fixture and `525825 / 2^128` for the maximum payload. A
+comparison between two messages sums the two challenge bounds.
+The calculation covers a single encryption without decryption
+queries. It leaves the key-derivation idealization, the concrete
+AES PRP term and the use of real group encodings open.
+[Payload encoder](../research/authorization-proof/internal/praxis/encrypt.go) ·
+[NIST GCM specification, Section 7.1](https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-38D.pdf#page=23) ·
+[Praxis v1, Lemma B.10](https://arxiv.org/pdf/2611.28552v1#page=55)
