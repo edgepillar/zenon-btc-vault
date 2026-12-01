@@ -3249,6 +3249,15 @@ the per-coordinate cost `32 + 64*K1 + 768*K2`. These are size
 calculations. The 47-row stream test uses the 11/8 split.
 [Configurable BN254 envelope](../research/authorization-proof/praxis_parameter_check.py)
 
+Run `46744213747`, attempt 1, at
+`8806f22eace83057c58d8347db673afb07e6625f` wrote and opened a
+294,589-byte BN254 fixture with 22 quotient and 16 remainder
+chunks. It checked the exact-size budget, the layout binding and
+the refusal of altered or truncated ciphertext. The default
+12,637-byte fixture also passed. This test uses one witness bit
+and a synthetic payload.
+[Alternate chunk count round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46744213747/job/142989308075)
+
 Run `46740949791`, attempt 1, at
 `071483baaa232c6ad2cca271ff113b4af4d7c080` checked the 47-row
 profile at two search ranges. The flat MATZOV/GSA reference at
