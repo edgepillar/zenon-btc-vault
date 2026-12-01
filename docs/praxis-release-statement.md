@@ -108,6 +108,16 @@ limit for the selected 100-bit parameters independently. The result is a
 projection. The workflow checks that an available, native-verified SP1
 proof yields the same statement digest before checking the witness rows.
 
+The regtest release tool also accepts SP1 registration schema 6. The
+registration commits to the native Proof B key, the SP1 Groth16 key and
+the SP1 program key before sealing. The existing Praxis commands plan,
+seal and check this profile under a 10 GiB ciphertext cap. The
+pre-Settlement check reads the bound BN254 header and recomputes the
+complete stream digest. The registered payout command still verifies
+native Proof B and also requires the digest of the exact SP1 Groth16
+proof. It passes the opened bytes to the Taproot confirmation only
+after their digest matches the registration.
+
 For one synthetic registration, record streamed ciphertext bytes, peak RAM,
 encryption time, retrieval throughput and decryption latency. Transferring
 7.88 GiB over a steady 100 Mbit/s link alone takes at least 11 minutes before

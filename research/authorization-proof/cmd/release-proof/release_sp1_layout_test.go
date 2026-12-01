@@ -295,19 +295,7 @@ func TestSP1Groth16CiphertextOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, err := statement.verifyOuterProof(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	system, _, shared, err := statement.relation(proof)
-	if err != nil {
-		t.Fatal(err)
-	}
-	assigned, err := system.SubstituteProducts(sp1PraxisProductBudget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	packed, err := assigned.Pack(shared)
+	assigned, packed, err := statement.packProof(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

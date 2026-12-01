@@ -33,6 +33,8 @@ def registered_statement(work, contract, target, signed_digest, wrapper_setup_sh
             "Invalid proof registration schema")
     if schema == 1:
         require(wrapper_setup_sha is None, "The direct registration requires a native key")
+    elif schema == praxis_payout.SP1_REGISTRATION_SCHEMA:
+        require(wrapper_setup_sha is None, "The SP1 registration requires the pinned SP1 key")
     else:
         require(wrapper_setup_sha is not None, "The selected Praxis registration requires the wrapper setup digest")
     result = proof_command(work / "release-proof", "select-registration", contract, target, signed_digest)
@@ -43,7 +45,11 @@ def registered_statement(work, contract, target, signed_digest, wrapper_setup_sh
         "setupSha256": artifact_digest(work / "setup" / "setup.json", 8192),
         "verifyingKeySha256": artifact_digest(work / "setup" / "release-bn254.vk", 64 * 1024),
     }
-    if wrapper_setup_sha is not None:
+    if schema == praxis_payout.SP1_REGISTRATION_SCHEMA:
+        key_sha = artifact_digest(work / praxis_payout.SP1_VERIFYING_KEY, 492)
+        require(key_sha == praxis_payout.SP1_VERIFYING_KEY_SHA256, "The SP1 verifying key differs from its pin")
+        statement.update(praxisSp1KeySha256=key_sha, praxisSp1ProgramKey=praxis_payout.SP1_PROGRAM_KEY)
+    elif wrapper_setup_sha is not None:
         directory = work / "praxis-wrapper"
         wrapper = praxis_payout.pinned_record(directory, "setup.json", wrapper_setup_sha)
         require(wrapper.get("Schema") == "zenon-btc-vault/praxis-wrapper-setup-v1" and
@@ -192,7 +198,7 @@ def check_praxis_regtest(work, bitcoind, registration, withdrawal, intent):
 
 
 def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=None, opened_payout=None,
-            baby_steps=None, giant_steps=None, proof_b_sha=None):
+            baby_steps=None, giant_steps=None, proof_b_sha=None, sp1_proof_sha=None):
     bundle = work / BUNDLE
     require(bundle.is_file(), MISSING_PROOF)
     require(not (work / "release.json").exists(), "The regtest release already has a receipt")
@@ -201,6 +207,7 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
         require(bundle_sha == digest32(proof_b_sha).hex(), "The retained Proof B digest differs")
     registration = regtest_registration(work)
     seal = selected_seal(work, registration_sha, seal_sha)
+    require(seal is not None or sp1_proof_sha is None, "The SP1 proof pin requires the pre-Settlement seal")
     withdrawal, eligible, _, selected = authenticated_witness(
         work, registration, signed_digest=None if seal is None else seal["signedBytesSha256"])
     intent = read_json(work / INTENT, 4096)
@@ -218,7 +225,9 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
     if seal is not None:
         height = check_praxis_regtest(work, bitcoind, registration, withdrawal, intent)
         print(f"NATIVE_PRAXIS_REGTEST_CHECKED height={height}", flush=True)
-        payout = praxis_payout.open_payout(work, bundle, bundle_sha, seal, ciphertext, opened_payout, baby_steps, giant_steps)
+        opening = {"sp1_proof_sha": sp1_proof_sha} if sp1_proof_sha is not None else {}
+        payout = praxis_payout.open_payout(work, bundle, bundle_sha, seal, ciphertext, opened_payout,
+                                         baby_steps, giant_steps, **opening)
 
     def checkpoint_guard(view):
         require(view == eligible, "Settlement changed after proof verification")
@@ -238,6 +247,8 @@ def confirm(work, bitcoind, registration_sha=None, *, seal_sha=None, ciphertext=
                 "sealSha256": seal_sha, "ciphertextSha256": seal["ciphertextSha256"],
                 "ciphertextBytes": seal["ciphertextBytes"], "signedBytesSha256": seal["signedBytesSha256"],
             }
+            if sp1_proof_sha is not None:
+                receipt["praxisCiphertext"]["sp1ProofSha256"] = digest32(sp1_proof_sha).hex()
         return receipt
 
     release(work, bitcoind, registration, checkpoint_guard=checkpoint_guard, proof_guard=proof_guard, signed_payout=payout)
@@ -254,6 +265,8 @@ def main():
     layouts.add_argument("--praxis-compact-wrapper", dest="registration_schema", action="store_const", const=3)
     layouts.add_argument("--praxis-optimized-wrapper", dest="registration_schema", action="store_const", const=4)
     layouts.add_argument("--praxis-fused-wrapper", dest="registration_schema", action="store_const", const=5)
+    layouts.add_argument("--praxis-sp1-wrapper", dest="registration_schema", action="store_const",
+                         const=praxis_payout.SP1_REGISTRATION_SCHEMA)
     parser.add_argument("--praxis-seal-sha256")
     parser.add_argument("--praxis-ciphertext", type=Path)
     parser.add_argument("--praxis-byte-budget", type=int)
@@ -265,6 +278,7 @@ def main():
     parser.add_argument("--praxis-baby-steps", type=int)
     parser.add_argument("--praxis-giant-steps", type=int)
     parser.add_argument("--proof-b-sha256")
+    parser.add_argument("--praxis-sp1-proof-sha256")
     args = parser.parse_args()
     if args.mode == "register" and args.registration_sha256 is not None:
         parser.error("register produces the initial registration")
@@ -272,10 +286,12 @@ def main():
         parser.error("the Praxis wrapper setup is selected during registration")
     if args.mode != "confirm" and args.proof_b_sha256 is not None:
         parser.error("the retained Proof B digest is selected during confirmation")
-    if args.registration_schema is not None and (
-        args.mode != "register" or not args.praxis_wrapper_setup_sha256
-    ):
-        parser.error("the selected Praxis wrapper requires register and the wrapper setup digest")
+    if args.registration_schema is not None and args.mode != "register":
+        parser.error("the Praxis wrapper is selected during registration")
+    if args.registration_schema in (3, 4, 5) and not args.praxis_wrapper_setup_sha256:
+        parser.error("the selected Praxis wrapper requires the wrapper setup digest")
+    if args.praxis_sp1_proof_sha256 is not None and (args.mode != "confirm" or args.praxis_seal_sha256 is None):
+        parser.error("the SP1 proof pin requires confirmation and the original seal digest")
     if args.mode in ("seal-praxis", "check-praxis") and (not args.registration_sha256 or args.praxis_ciphertext is None):
         parser.error("the Praxis command requires the proof registration digest and ciphertext path")
     if args.mode == "seal-praxis" and not 0 < (args.praxis_byte_budget or 0) < 1 << 63:
@@ -309,7 +325,8 @@ def main():
         else:
             confirm(args.work, args.bitcoind, args.registration_sha256, seal_sha=args.praxis_seal_sha256,
                     ciphertext=args.praxis_ciphertext, opened_payout=args.praxis_opened_payout,
-                    baby_steps=args.praxis_baby_steps, giant_steps=args.praxis_giant_steps, proof_b_sha=args.proof_b_sha256)
+                    baby_steps=args.praxis_baby_steps, giant_steps=args.praxis_giant_steps,
+                    proof_b_sha=args.proof_b_sha256, sp1_proof_sha=args.praxis_sp1_proof_sha256)
     except (RegtestError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         details = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__
         parser.exit(1, f"Native proof release refused: {details}\n")

@@ -27,6 +27,8 @@ const (
 	compactPraxisRegistration   = 3
 	optimizedPraxisRegistration = 4
 	fusedPraxisRegistration     = 5
+	sp1PraxisRegistration       = 6
+	sp1PraxisCiphertextCap       = int64(10 << 30)
 	praxisCompletionFile        = "native-praxis-completion.json"
 	praxisCompletionSchema      = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 )
@@ -40,6 +42,8 @@ type publicProofRegistration struct {
 	SetupSHA256              string `json:"setupSha256"`
 	VerifyingKeySHA256       string `json:"verifyingKeySha256"`
 	PraxisWrapperSetupSHA256 string `json:"praxisWrapperSetupSha256,omitempty"`
+	PraxisSP1KeySHA256        string `json:"praxisSp1KeySha256,omitempty"`
+	PraxisSP1ProgramKey       string `json:"praxisSp1ProgramKey,omitempty"`
 }
 
 type praxisRegistration struct {
@@ -48,6 +52,13 @@ type praxisRegistration struct {
 	instance digest
 	key      groth254.VerifyingKey
 	wrapper  *praxisWrapper
+	sp1      *sp1ReleaseStatement
+}
+
+type praxisSealingPlan struct {
+	statementDigest func() ([32]byte, error)
+	size            int64
+	encrypt         func(context.Context, []byte, io.Writer, int64) (int64, error)
 }
 
 type praxisCiphertextCompletion struct {
@@ -69,9 +80,19 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	}
 	record := &selected.record
 	if err := json.Unmarshal(raw, record); err != nil || record.Schema < directPraxisRegistration ||
-		record.Schema > fusedPraxisRegistration ||
-		(record.Schema >= wrappedPraxisRegistration) != (record.PraxisWrapperSetupSHA256 != "") {
+		record.Schema > sp1PraxisRegistration {
 		return selected, errors.New("invalid release registration")
+	}
+	wideWrapper := record.Schema >= wrappedPraxisRegistration && record.Schema <= fusedPraxisRegistration
+	if wideWrapper != (record.PraxisWrapperSetupSHA256 != "") {
+		return selected, errors.New("invalid release registration")
+	}
+	if record.Schema == sp1PraxisRegistration {
+		if record.PraxisSP1KeySHA256 != sp1Groth16KeySHA || record.PraxisSP1ProgramKey != sp1ProgramKey {
+			return selected, errors.New("the registration differs from the pinned SP1 verifier or program key")
+		}
+	} else if record.PraxisSP1KeySHA256 != "" || record.PraxisSP1ProgramKey != "" {
+		return selected, errors.New("the registration does not select the SP1 verifier")
 	}
 	instance, err := registrationInstance(record.Contract, record.Target, record.SignedBytesSHA256)
 	if err != nil || len(record.Target) != 2*taprootTargetSize || hex.EncodeToString(instance[:]) != record.Instance {
@@ -100,13 +121,23 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	if !acceptsReleaseKey(&selected.key) {
 		return selected, errors.New("the registered key requires a different release verifier")
 	}
-	if record.Schema >= wrappedPraxisRegistration {
+	if wideWrapper {
 		wrapper, err := loadPraxisWrapper(filepath.Join(directory, praxisWrapperDirectory),
 			record.PraxisWrapperSetupSHA256, record.VerifyingKeySHA256)
 		if err != nil {
 			return selected, err
 		}
 		selected.wrapper = wrapper
+	}
+	if record.Schema == sp1PraxisRegistration {
+		proofBKey, err := decodeDigest(record.VerifyingKeySHA256)
+		if err != nil {
+			return selected, err
+		}
+		selected.sp1, err = loadSP1ReleaseStatement(filepath.Join(directory, "sp1-groth16.vk"), instance, proofBKey)
+		if err != nil {
+			return selected, err
+		}
 	}
 	selected.instance = instance
 	selected.binding = sha256.Sum256(raw)
@@ -159,6 +190,53 @@ func praxisPayoutLength(length string) (int, error) {
 	return payloadBytes, nil
 }
 
+func (r praxisRegistration) sealingPlan(payloadBytes int, header io.Reader) (praxisSealingPlan, error) {
+	var plan praxisSealingPlan
+	if r.sp1 != nil {
+		statement, err := r.sp1.publicStatement()
+		if err != nil {
+			return plan, err
+		}
+		parameters := sp1PraxisParameters()
+		plan.size, err = praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
+		if err != nil {
+			return plan, err
+		}
+		if plan.size > sp1PraxisCiphertextCap {
+			return plan, praxis.ErrCiphertextBudget
+		}
+		if header != nil {
+			if err := praxis.CheckBN254CiphertextHeader(parameters, statement, r.binding, payloadBytes, header, plan.size); err != nil {
+				return plan, err
+			}
+		}
+		plan.statementDigest = statement.StatementDigest
+		plan.encrypt = func(ctx context.Context, payload []byte, dst io.Writer, budget int64) (int64, error) {
+			return praxis.EncryptBN254(ctx, parameters, statement, r.binding, payload, dst, budget)
+		}
+		return plan, nil
+	}
+	statement, err := r.publicStatement()
+	if err != nil {
+		return plan, err
+	}
+	parameters := r.parameters()
+	plan.size, err = praxis.CiphertextSize(parameters, statement, payloadBytes)
+	if err != nil {
+		return plan, err
+	}
+	if header != nil {
+		if _, err := praxis.OpenCiphertext(parameters, statement, r.binding, payloadBytes, header, plan.size); err != nil {
+			return plan, err
+		}
+	}
+	plan.statementDigest = statement.StatementDigest
+	plan.encrypt = func(ctx context.Context, payload []byte, dst io.Writer, budget int64) (int64, error) {
+		return praxis.Encrypt(ctx, parameters, statement, r.binding, payload, dst, budget)
+	}
+	return plan, nil
+}
+
 func planReleasePraxis(directory, pin, length string, header io.Reader) error {
 	payloadBytes, err := praxisPayoutLength(length)
 	if err != nil {
@@ -168,26 +246,16 @@ func planReleasePraxis(directory, pin, length string, header io.Reader) error {
 	if err != nil {
 		return err
 	}
-	statement, err := selected.publicStatement()
+	plan, err := selected.sealingPlan(payloadBytes, header)
 	if err != nil {
 		return err
 	}
-	parameters := selected.parameters()
-	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
-	if err != nil {
-		return err
-	}
-	if header != nil {
-		if _, err := praxis.OpenCiphertext(parameters, statement, [32]byte(selected.binding), payloadBytes, header, size); err != nil {
-			return err
-		}
-	}
-	statementID, err := statement.StatementDigest()
+	statementID, err := plan.statementDigest()
 	if err != nil {
 		return err
 	}
 	fmt.Printf("PRAXIS_PLAN instance=%x registration_sha256=%x verifying_key_sha256=%s statement_sha256=%x payload_bytes=%d ciphertext_bytes=%d\n",
-		selected.instance, selected.binding, selected.record.VerifyingKeySHA256, statementID, payloadBytes, size)
+		selected.instance, selected.binding, selected.record.VerifyingKeySHA256, statementID, payloadBytes, plan.size)
 	return nil
 }
 
@@ -244,15 +312,11 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 		shaHex(payload) != selected.record.SignedBytesSHA256 {
 		return errors.New("the payout bytes differ from the registered signed transaction")
 	}
-	statement, err := selected.publicStatement()
+	plan, err := selected.sealingPlan(len(payload), nil)
 	if err != nil {
 		return err
 	}
-	parameters := selected.parameters()
-	size, err := praxis.CiphertextSize(parameters, statement, len(payload))
-	if err != nil {
-		return err
-	}
+	size := plan.size
 	if size > budget {
 		return fmt.Errorf("ciphertext needs %d bytes: %w", size, praxis.ErrCiphertextBudget)
 	}
@@ -269,7 +333,7 @@ func encryptReleasePraxis(ctx context.Context, directory, pin, signedPath, maxBy
 		return errors.New("could not create the Praxis ciphertext exclusively")
 	}
 	hash := sha256.New()
-	written, err := praxis.Encrypt(ctx, parameters, statement, [32]byte(selected.binding), payload,
+	written, err := plan.encrypt(ctx, payload,
 		io.MultiWriter(file, hash, newPraxisProgress(progress, "write", size)), budget)
 	if err == nil && written != size {
 		err = io.ErrShortWrite
@@ -345,63 +409,15 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	if err != nil {
 		return err
 	}
-	cert, err := selected.verifyProof(proofPath, proofSHA)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(ciphertextPath)
-	if err != nil || !info.Mode().IsRegular() {
-		return errors.New("could not read the selected Praxis ciphertext file")
-	}
-	var statement *bqs.WideLinkedSystem
-	var packed []byte
-	if selected.wrapper == nil {
-		statement, packed, err = packPraxisRelease(&cert)
+	budget := praxis.SearchBudget{BabySteps: baby, GiantSteps: giant}
+	var payload []byte
+	if selected.sp1 != nil {
+		payload, err = selected.openSP1Praxis(ctx, proofPath, proofSHA, ciphertextPath,
+			expectedCiphertextSHA, payloadBytes, budget, progress)
 	} else {
-		statement, err = selected.publicStatement()
+		payload, err = selected.openWidePraxis(ctx, proofPath, proofSHA, ciphertextPath,
+			expectedCiphertextSHA, payloadBytes, budget, progress)
 	}
-	if err != nil {
-		return err
-	}
-	parameters := selected.parameters()
-	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
-	if err != nil {
-		return err
-	}
-	if info.Size() != size {
-		return fmt.Errorf("the selected Praxis ciphertext must contain %d bytes", size)
-	}
-	src, err := os.Open(ciphertextPath)
-	if err != nil {
-		return errors.New("could not open the selected Praxis ciphertext file")
-	}
-	defer src.Close()
-	opened, err := src.Stat()
-	if err != nil || !os.SameFile(info, opened) || opened.Size() != size {
-		return errors.New("the selected Praxis ciphertext file changed before opening")
-	}
-	if selected.wrapper != nil {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		proof, err := selected.wrapper.prove(&cert)
-		if err != nil {
-			return err
-		}
-		witness, err := wrappedPraxisWitness(proof)
-		if err != nil {
-			return err
-		}
-		packed, err = statement.Pack(witness.Vector().(fr.Vector))
-		if err != nil {
-			return err
-		}
-		fmt.Printf("PRAXIS_WRAPPER_PROOF_VERIFIED instance=%x wrapper_setup_sha256=%s proof_b_sha256=%s\n",
-			selected.instance, selected.record.PraxisWrapperSetupSHA256, proofSHA)
-	}
-	stream := io.TeeReader(src, newPraxisProgress(progress, "read", size))
-	payload, err := praxis.DecryptPinned(ctx, parameters, statement, [32]byte(selected.binding), packed,
-		payloadBytes, stream, size, praxis.SearchBudget{BabySteps: baby, GiantSteps: giant}, expectedCiphertextSHA)
 	if err != nil {
 		return err
 	}
@@ -414,4 +430,112 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 	fmt.Printf("PRAXIS_PAYOUT_OPENED instance=%x registration_sha256=%x ciphertext_sha256=%s signed_bytes_sha256=%s\n",
 		selected.instance, selected.binding, ciphertextSHA, selected.record.SignedBytesSHA256)
 	return nil
+}
+
+func (r praxisRegistration) openSP1Praxis(ctx context.Context, proofPath, proofSHA, ciphertextPath string,
+	ciphertextSHA digest, payloadBytes int, budget praxis.SearchBudget, progress io.Writer) ([]byte, error) {
+	raw, err := readPinned(proofPath, proofSHA, sp1ProofBytes)
+	if err != nil {
+		return nil, err
+	}
+	info, err := statPraxisCiphertextFile(ciphertextPath)
+	if err != nil {
+		return nil, err
+	}
+	statement, packed, err := r.sp1.packProof(raw)
+	if err != nil {
+		return nil, err
+	}
+	parameters := sp1PraxisParameters()
+	size, err := praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
+	if err != nil {
+		return nil, err
+	}
+	if size > sp1PraxisCiphertextCap {
+		return nil, praxis.ErrCiphertextBudget
+	}
+	src, err := openPraxisCiphertextFile(ciphertextPath, info, size)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	stream := io.TeeReader(src, newPraxisProgress(progress, "read", size))
+	return praxis.DecryptBN254Pinned(ctx, parameters, statement, r.binding, packed, payloadBytes, stream, size, budget, ciphertextSHA)
+}
+
+func statPraxisCiphertextFile(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("could not read the selected Praxis ciphertext file")
+	}
+	return info, nil
+}
+
+func openPraxisCiphertextFile(path string, info os.FileInfo, size int64) (*os.File, error) {
+	if info.Size() != size {
+		return nil, fmt.Errorf("the selected Praxis ciphertext must contain %d bytes", size)
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("could not open the selected Praxis ciphertext file")
+	}
+	opened, err := src.Stat()
+	if err != nil || !os.SameFile(info, opened) || opened.Size() != size {
+		src.Close()
+		return nil, errors.New("the selected Praxis ciphertext file changed before opening")
+	}
+	return src, nil
+}
+
+func (r praxisRegistration) openWidePraxis(ctx context.Context, proofPath, proofSHA, ciphertextPath string,
+	ciphertextSHA digest, payloadBytes int, budget praxis.SearchBudget, progress io.Writer) ([]byte, error) {
+	cert, err := r.verifyProof(proofPath, proofSHA)
+	if err != nil {
+		return nil, err
+	}
+	info, err := statPraxisCiphertextFile(ciphertextPath)
+	if err != nil {
+		return nil, err
+	}
+	var statement *bqs.WideLinkedSystem
+	var packed []byte
+	if r.wrapper == nil {
+		statement, packed, err = packPraxisRelease(&cert)
+	} else {
+		statement, err = r.publicStatement()
+	}
+	if err != nil {
+		return nil, err
+	}
+	parameters := r.parameters()
+	size, err := praxis.CiphertextSize(parameters, statement, payloadBytes)
+	if err != nil {
+		return nil, err
+	}
+	src, err := openPraxisCiphertextFile(ciphertextPath, info, size)
+	if err != nil {
+		return nil, err
+	}
+	defer src.Close()
+	if r.wrapper != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		proof, err := r.wrapper.prove(&cert)
+		if err != nil {
+			return nil, err
+		}
+		witness, err := wrappedPraxisWitness(proof)
+		if err != nil {
+			return nil, err
+		}
+		packed, err = statement.Pack(witness.Vector().(fr.Vector))
+		if err != nil {
+			return nil, err
+		}
+		fmt.Printf("PRAXIS_WRAPPER_PROOF_VERIFIED instance=%x wrapper_setup_sha256=%s proof_b_sha256=%s\n",
+			r.instance, r.record.PraxisWrapperSetupSHA256, proofSHA)
+	}
+	stream := io.TeeReader(src, newPraxisProgress(progress, "read", size))
+	return praxis.DecryptPinned(ctx, parameters, statement, r.binding, packed, payloadBytes, stream, size, budget, ciphertextSHA)
 }

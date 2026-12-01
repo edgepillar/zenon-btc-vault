@@ -83,7 +83,7 @@ class NativeProofReleaseTests(unittest.TestCase):
 
     def test_registered_wrapper_requires_a_seal_before_release(self):
         work = Path("/regtest-fixture")
-        for schema in (2, 3, 4, 5):
+        for schema in gate.praxis_payout.WRAPPER_REGISTRATION_SCHEMAS:
             with (
                 self.subTest(schema=schema),
                 patch.object(Path, "exists", lambda path: path == work / gate.REGISTRATION),
@@ -116,10 +116,31 @@ class NativeProofReleaseTests(unittest.TestCase):
                 with self.assertRaisesRegex(RegtestError, "requires the wrapper setup digest"):
                     gate.registered_statement(work, "contract", "target", "signed", schema=schema)
             with self.assertRaisesRegex(RegtestError, "Invalid proof registration schema"):
-                gate.registered_statement(work, "contract", "target", "signed", wrapper_pin, schema=6)
+                gate.registered_statement(work, "contract", "target", "signed", wrapper_pin, schema=7)
             manifest["SourceVerifyingKeySHA256"] = "06" * 32
             with self.assertRaisesRegex(RegtestError, "differs from the registered verification keys"):
                 gate.registered_statement(work, "contract", "target", "signed", wrapper_pin)
+
+    def test_sp1_registration_pins_the_outer_key_and_program(self):
+        work = Path("/regtest-fixture")
+        profile = gate.praxis_payout
+        key_hashes = {
+            "setup.json": "05" * 32, "release-bn254.vk": "01" * 32,
+            profile.SP1_VERIFYING_KEY: profile.SP1_VERIFYING_KEY_SHA256,
+        }
+        with (
+            patch.object(gate, "proof_command", return_value=Mock(returncode=0, stdout="04" * 32)),
+            patch.object(gate, "artifact_digest", side_effect=lambda path, _: key_hashes[path.name]),
+        ):
+            schema = profile.SP1_REGISTRATION_SCHEMA
+            original = gate.registered_statement(work, "contract", "target", "signed")
+            selected = gate.registered_statement(work, "contract", "target", "signed", schema=schema)
+            self.assertEqual(selected, {**original, "schema": schema,
+                                       "praxisSp1KeySha256": profile.SP1_VERIFYING_KEY_SHA256,
+                                       "praxisSp1ProgramKey": profile.SP1_PROGRAM_KEY})
+            key_hashes[profile.SP1_VERIFYING_KEY] = "02" * 32
+            with self.assertRaisesRegex(RegtestError, "SP1 verifying key differs from its pin"):
+                gate.registered_statement(work, "contract", "target", "signed", schema=schema)
 
     def test_praxis_confirmation_uses_only_the_opened_payout(self):
         work = Path("/regtest-fixture")

@@ -29,6 +29,22 @@ func TestBN254CiphertextStream(t *testing.T) {
 		t.Fatalf("expected a complete BN254 ciphertext: %d, %v", n, err)
 	}
 	ciphertext := bytes.Clone(encoded.Bytes())
+	prefixBytes := bn254HeaderBytes + len(payload) + payloadTag
+	prefix := bytes.NewReader(ciphertext)
+	if err := CheckBN254CiphertextHeader(p, statement, binding, len(payload), prefix, size); err != nil ||
+		prefix.Len() != len(ciphertext)-prefixBytes {
+		t.Fatalf("the public header check consumed unexpected bytes: %v", err)
+	}
+	alteredLayout := p
+	alteredLayout.SearchRange++
+	if err := CheckBN254CiphertextHeader(alteredLayout, statement, binding, len(payload),
+		bytes.NewReader(ciphertext[:prefixBytes]), size); err == nil {
+		t.Fatal("the public header accepted a different search range")
+	}
+	if err := CheckBN254CiphertextHeader(p, statement, binding, len(payload),
+		bytes.NewReader(ciphertext[:prefixBytes-1]), size); err == nil {
+		t.Fatal("the public header accepted a truncated encrypted payload")
+	}
 	packed, err := statement.Pack(fr.Vector{fr.One()})
 	if err != nil {
 		t.Fatal(err)

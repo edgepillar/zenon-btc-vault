@@ -537,6 +537,44 @@ jobs:
             tee -a "$GITHUB_STEP_SUMMARY"
           exit "$plan_status"
 
+      - name: Bind the SP1 profile to the retained payout registration
+        if: inputs.sprint_b == 'release-sp1-layout'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          registration="$work/sp1-registration"
+          mkdir -m 700 "$registration" "$registration/setup"
+          cp "$work/registered-source/setup/setup.json" "$work/registered-source/setup/release-bn254.vk" "$registration/setup/"
+          cp "$work/sp1-groth16.vk" "$registration/"
+          python3 -B - "$work" "$registration" <<'PY'
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import sys
+
+          from vault_evidence import praxis_payout as profile
+
+          work, dest = map(Path, sys.argv[1:])
+          raw = (work / "registered-source" / profile.REGISTRATION).read_bytes()
+          assert sha256(raw).hexdigest() == "d6738a18c89a50ed1d91d8bdd1ebe83d96b2ee333f65e5dac0a6a1d22110f976"
+          record = json.loads(raw)
+          assert record["schema"] == 1
+          record.update(schema=profile.SP1_REGISTRATION_SCHEMA, praxisSp1KeySha256=profile.SP1_VERIFYING_KEY_SHA256,
+                        praxisSp1ProgramKey=profile.SP1_PROGRAM_KEY)
+          (dest / profile.REGISTRATION).write_text(json.dumps(record, separators=(",", ":")) + "\n", encoding="ascii")
+          PY
+          pin="$(sha256sum < "$registration/native-proof-registration.json" | cut -d ' ' -f 1)"
+          timeout --kill-after=5s 3m "$work/release-proof" praxis-plan "$registration" "$pin" 35 | tee -a "$GITHUB_STEP_SUMMARY"
+          if refusal="$(printf '%s' 'mismatched payout bytes' | timeout 15s "$work/release-proof" praxis-encrypt \
+            "$registration" "$pin" - 10737418240 "$registration/mismatch.bin" 2>&1)"; then
+            exit 1
+          fi
+          [[ "$refusal" == *'the payout bytes differ from the registered signed transaction' ]]
+          test ! -e "$registration/mismatch.bin"
+          printf '%s\n' 'SP1_PRAXIS_REGISTERED_PAYOUT_MISMATCH_REFUSED output_created=false'
+
       - name: Fetch the exact SP1 Groth16 proof after encoding the fixture
         if: inputs.sprint_b == 'release-sp1-ciphertext-open'
         shell: bash

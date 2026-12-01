@@ -141,6 +141,23 @@ func (s *sp1ReleaseStatement) publicStatement() (*bqs.LinkedQuadraticSystem, err
 	return system.SubstituteProducts(sp1PraxisProductBudget)
 }
 
+func (s *sp1ReleaseStatement) packProof(raw []byte) (*bqs.LinkedQuadraticSystem, []byte, error) {
+	proof, err := s.verifyOuterProof(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	system, _, shared, err := s.relation(proof)
+	if err != nil {
+		return nil, nil, err
+	}
+	assigned, err := system.SubstituteProducts(sp1PraxisProductBudget)
+	if err != nil {
+		return nil, nil, err
+	}
+	packed, err := assigned.Pack(shared)
+	return assigned, packed, err
+}
+
 func sp1PraxisParameters() praxis.BN254Parameters {
 	return praxis.BN254Parameters{
 		RingDegree: 64, MatrixRows: 7, LeftLegs: 64, RightLegs: 4, QuotientChunks: 11, RemainderChunks: 8,

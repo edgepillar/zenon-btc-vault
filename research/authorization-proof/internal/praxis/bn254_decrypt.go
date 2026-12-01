@@ -24,6 +24,68 @@ var bn254PairingOps = curvePairingOps[fr.Element, bn254.G1Affine, bn254.G2Affine
 	negate: (*bn254.G1Affine).Neg, pair: bn254.Pair, identity: (*bn254.GT).SetOne,
 }
 
+type bn254CiphertextHeader struct {
+	raw      [bn254HeaderBytes]byte
+	seed     [32]byte
+	alphaKey bn254.GT
+}
+
+// CheckBN254CiphertextHeader checks the bound header and reads the complete
+// sealed payload prefix without requiring the proof or reading coordinates.
+func CheckBN254CiphertextHeader(p BN254Parameters, statement *bqs.LinkedQuadraticSystem, binding [32]byte,
+	payloadBytes int, src io.Reader, budget int64) error {
+	if src == nil || binding == [32]byte{} {
+		return errors.New("Praxis requires a ciphertext reader and statement binding")
+	}
+	layout, err := bn254CipherLayout(p, statement)
+	if err != nil {
+		return err
+	}
+	size, err := layout.encodedSize(payloadBytes, bn254HeaderBytes, bn254.SizeOfG1AffineCompressed, bn254.SizeOfG2AffineCompressed)
+	if err != nil {
+		return err
+	}
+	if size > budget {
+		return ErrCiphertextBudget
+	}
+	if _, err := readBN254CiphertextHeader(layout, statement, binding, payloadBytes, src); err != nil {
+		return err
+	}
+	_, err = io.CopyN(io.Discard, src, int64(payloadBytes)+payloadTag)
+	return err
+}
+
+func readBN254CiphertextHeader(layout streamLayout[fr.Element], statement *bqs.LinkedQuadraticSystem, binding [32]byte,
+	payloadBytes int, src io.Reader) (bn254CiphertextHeader, error) {
+	var header bn254CiphertextHeader
+	if _, err := io.ReadFull(src, header.raw[:]); err != nil {
+		return header, err
+	}
+	statementID, err := statement.StatementDigest()
+	if err != nil {
+		return header, err
+	}
+	extension := layout.ExtensionConstant.Bytes()
+	digest := layout.layoutDigest(statementID, "zenon-btc-vault/praxis/bn254/layout/v1", extension[:])
+	const offset = len(bn254StreamMagic)
+	if string(header.raw[:offset]) != bn254StreamMagic || !bytes.Equal(header.raw[offset:offset+32], binding[:]) ||
+		!bytes.Equal(header.raw[offset+32:offset+64], digest[:]) ||
+		binary.BigEndian.Uint32(header.raw[bn254HeaderBytes-4:]) != uint32(payloadBytes+payloadTag) {
+		return header, errors.New("BN254 ciphertext does not match the selected statement and layout")
+	}
+	copy(header.seed[:], header.raw[offset+64:offset+96])
+	alphaEncoded := header.raw[offset+96 : bn254HeaderBytes-nonceBytes-4]
+	if err := header.alphaKey.SetBytes(alphaEncoded); err != nil {
+		return header, err
+	}
+	canonical := header.alphaKey.Bytes()
+	if !bytes.Equal(canonical[:], alphaEncoded) || header.alphaKey.IsZero() ||
+		header.alphaKey.IsOne() || !header.alphaKey.IsInSubGroup() {
+		return header, errors.New("invalid BN254 target-group key")
+	}
+	return header, nil
+}
+
 // DecryptBN254Pinned checks the witness and full stream digest before the
 // bounded signed search, then authenticates the payload against the header.
 func DecryptBN254Pinned(ctx context.Context, p BN254Parameters, statement *bqs.LinkedQuadraticSystem, binding [32]byte,
@@ -51,39 +113,18 @@ func DecryptBN254Pinned(ctx context.Context, p BN254Parameters, statement *bqs.L
 	if err := statement.CheckRows(packed); err != nil {
 		return nil, err
 	}
-	statementID, err := statement.StatementDigest()
-	if err != nil {
-		return nil, err
-	}
-	extension := layout.ExtensionConstant.Bytes()
-	digest := layout.layoutDigest(statementID, "zenon-btc-vault/praxis/bn254/layout/v1", extension[:])
 	hasher := sha256.New()
 	// Read at most the complete stream and one byte to detect trailing data.
 	reader := bufio.NewReaderSize(io.TeeReader(io.LimitReader(src, size+1), hasher), 128<<10)
-	var header [bn254HeaderBytes]byte
-	if _, err := io.ReadFull(reader, header[:]); err != nil {
+	header, err := readBN254CiphertextHeader(layout, statement, binding, payloadBytes, reader)
+	if err != nil {
 		return nil, err
-	}
-	const offset = len(bn254StreamMagic)
-	if string(header[:offset]) != bn254StreamMagic || !bytes.Equal(header[offset:offset+32], binding[:]) ||
-		!bytes.Equal(header[offset+32:offset+64], digest[:]) || binary.BigEndian.Uint32(header[len(header)-4:]) != uint32(payloadBytes+payloadTag) {
-		return nil, errors.New("BN254 ciphertext does not match the selected statement and layout")
-	}
-	seed := [32]byte(header[offset+64 : offset+96])
-	alphaEncoded := header[offset+96 : len(header)-nonceBytes-4]
-	var alphaKey bn254.GT
-	if err := alphaKey.SetBytes(alphaEncoded); err != nil {
-		return nil, err
-	}
-	canonical := alphaKey.Bytes()
-	if !bytes.Equal(canonical[:], alphaEncoded) || alphaKey.IsZero() || alphaKey.IsOne() || !alphaKey.IsInSubGroup() {
-		return nil, errors.New("invalid BN254 target-group key")
 	}
 	payload := make([]byte, payloadBytes+payloadTag)
 	if _, err := io.ReadFull(reader, payload); err != nil {
 		return nil, err
 	}
-	matrix, err := newBN254FormMatrix(seed, p.RingDegree, p.MatrixRows)
+	matrix, err := newBN254FormMatrix(header.seed, p.RingDegree, p.MatrixRows)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +159,7 @@ func DecryptBN254Pinned(ctx context.Context, p BN254Parameters, statement *bqs.L
 	center, bound := searchCenter(packed, layout.bits, layout.SearchRange)
 	var term, target bn254.GT
 	negativeWeight := weight.BigInt(new(big.Int))
-	term.Exp(alphaKey, negativeWeight.Neg(negativeWeight))
+	term.Exp(header.alphaKey, negativeWeight.Neg(negativeWeight))
 	target.Mul(&combined.lambda[1], &term)
 	term.Exp(combined.psi[1], new(big.Int).Neg(center))
 	target.Mul(&target, &term)
@@ -138,7 +179,7 @@ func DecryptBN254Pinned(ctx context.Context, p BN254Parameters, statement *bqs.L
 	if err != nil {
 		return nil, err
 	}
-	return aead.Open(nil, header[len(header)-nonceBytes-4:len(header)-4], payload, header[:])
+	return aead.Open(nil, header.raw[bn254HeaderBytes-nonceBytes-4:bn254HeaderBytes-4], payload, header.raw[:])
 }
 
 func sumBN254Coordinates(ctx context.Context, src io.Reader, l streamLayout[fr.Element], packed []byte) (coordinateTotals[bn254.G1Affine, bn254.G2Affine], error) {
