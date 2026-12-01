@@ -13,8 +13,12 @@ type MillerScale struct{ NegXOverY, YInverse Limbs }
 // MillerScalePowers holds the products of the two normalized line scales.
 type MillerScalePowers struct{ XSquared, YSquared, XY Limbs }
 
-// MillerLine holds the two precomputed coefficients of a normalized line.
-type MillerLine struct{ R0, R1 Fp2 }
+// MillerLine holds the two coefficients after evaluation at the G1 point.
+type MillerLine struct{ C3, C4 Fp2 }
+
+// MillerEvaluation binds a variable line to the checked G1 normalization.
+// Y is the same nonzero coordinate used to derive NegXOverY.
+type MillerEvaluation struct{ NegXOverY, Y Limbs }
 
 // FixedMillerLine holds short ratios for the verifying key's line coefficients.
 type FixedMillerLine struct{ R0, R1 [2]FixedMultiplier }
@@ -69,16 +73,14 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) == 0 || len(fixedLines)+len(fixedPairs) > len(scales) {
-		return errors.New("Miller transition requires a scale per pairing")
+	if len(scales) != len(fixedLines)+len(fixedPairs) || len(lines)+len(scales) == 0 {
+		return errors.New("Miller transition requires a scale per fixed pairing and at least one line")
 	}
 	if !square && (residue != nil || len(middle) != 0) {
 		return errors.New("Miller transition without squaring cannot consume a square quotient or residue factor")
 	}
-	ordinary := len(scales) - len(fixedLines) - len(fixedPairs)
-	if (len(fixedPairs) > 0 && (len(fixedLines) > 0 || len(lines) != 2*ordinary)) ||
-		(len(fixedPairs) == 0 && len(lines) != ordinary && (len(fixedLines) > 0 || len(lines) != 2*ordinary)) {
-		return errors.New("Miller transition requires one or two lines per scale")
+	if len(fixedPairs) > 0 && len(fixedLines) > 0 {
+		return errors.New("Miller transition requires a single fixed line shape")
 	}
 	f := field{api}
 	checkInput := func(elements ...Limbs) {
@@ -106,22 +108,16 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	for _, scale := range scales {
 		checkInput(scale.NegXOverY, scale.YInverse)
 	}
-	evaluated := make([]evaluatedMillerLine, 0, len(lines)+len(fixedLines))
-	for i, scale := range scales[:ordinary] {
-		linesPerPair := len(lines) / ordinary
-		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
-			checkInput(line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
-			evaluated = append(evaluated, evaluatedMillerLine{
-				c3: f.mul2ByBase(line.R0, scale.NegXOverY),
-				c4: f.mul2ByBase(line.R1, scale.YInverse),
-			})
-		}
+	evaluated := make([]MillerLine, 0, len(lines)+len(fixedLines))
+	for _, line := range lines {
+		checkInput(line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
+		evaluated = append(evaluated, line)
 	}
 	for i, line := range fixedLines {
-		scale := scales[ordinary+i]
-		evaluated = append(evaluated, evaluatedMillerLine{
-			c3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false), f.mulFixed(scale.NegXOverY, line.R0[1], false)},
-			c4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false), f.mulFixed(scale.YInverse, line.R1[1], false)},
+		scale := scales[i]
+		evaluated = append(evaluated, MillerLine{
+			C3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false), f.mulFixed(scale.NegXOverY, line.R0[1], false)},
+			C4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false), f.mulFixed(scale.YInverse, line.R1[1], false)},
 		})
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
@@ -133,7 +129,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 	}
 	for i, pair := range fixedPairs {
-		scale := scales[ordinary+i]
+		scale := scales[i]
 		if !linkedInputs {
 			if err := AssertMillerScalePowers(api, scale, pair.Powers); err != nil {
 				return err
@@ -189,29 +185,23 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	return nil
 }
 
-type evaluatedMillerLine struct{ c3, c4 Fp2 }
-
-func (line evaluatedMillerLine) powers() []towerTerm {
+func (line MillerLine) powers() []towerTerm {
 	one := Fp2{singleLimb(1), zero}
-	return []towerTerm{{0, one}, {1, line.c3}, {3, line.c4}}
+	return []towerTerm{{0, one}, {1, line.C3}, {3, line.C4}}
 }
 
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
 // Reducing the short product first avoids two dense accumulator updates.
-func (f field) pairLinePowers(a, b evaluatedMillerLine) []towerTerm {
+func (f field) pairLinePowers(a, b MillerLine) []towerTerm {
 	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
 	product := func(i int) Fp2 {
 		return Fp2{f.productSum(terms[i].real), f.productSum(terms[i].imaginary)}
 	}
 	return []towerTerm{
 		{0, product(0)},
-		{1, f.add2(a.c3, b.c3)},
+		{1, f.add2(a.C3, b.C3)},
 		{2, product(2)},
-		{3, f.add2(a.c4, b.c4)},
+		{3, f.add2(a.C4, b.C4)},
 		{4, product(4)},
 	}
-}
-
-func (f field) mul2ByBase(a Fp2, b Limbs) Fp2 {
-	return Fp2{f.mul(a.A0, b), f.mul(a.A1, b)}
 }

@@ -234,7 +234,8 @@ func TestRetainedReleaseProofLinked(t *testing.T) {
 	for _, control := range []struct{ wire, stage string }{
 		{"transcript.challenge", "transcript"},
 		{"transcript.challenge.digits_0", "challenge-digits"},
-		{variableLineWire(firstRound, 0) + "_R0_A0_0", fmt.Sprintf("variable-line-%d", firstRound)},
+		{variableLineWire(firstRound, 0) + "_C3_A0_0", fmt.Sprintf("variable-line-%d", firstRound)},
+		{variableLineWire(firstRound, 0) + "_C4_A0_0", fmt.Sprintf("variable-line-%d", firstRound)},
 		{"groth16.residue.inverse_C0_B0_A0_0", "groth16-residue-inverse"},
 		{"groth16.miller.result_C0_B0_A0_0", "groth16-miller--1"},
 		{"groth16.miller.combined_C0_B0_A0_0", "groth16-fixed-pairing"},

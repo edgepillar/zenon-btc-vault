@@ -23,7 +23,7 @@ func solveDirectRelation(t *testing.T, cs constraint.ConstraintSystem, value fro
 
 func TestRetainedReleaseProofDirectVariableLines(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
-	if _, err := bindVariableMillerLines(cert.proof.Bs, nil); err != nil {
+	if _, err := bindVariableMillerLines(cert.proof.Bs, cert.proof.Ar, nil); err != nil {
 		t.Fatal(err)
 	}
 }

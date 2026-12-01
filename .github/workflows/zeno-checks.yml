@@ -604,7 +604,7 @@ jobs:
           fi
           format='LINKED_RELEASE_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=5s "$test_timeout" /usr/bin/time -f "$format" go test -mod=readonly -count=1 -timeout "$go_timeout" -v \
-            -run '^(TestPreparedSetupKeys|TestLinkedQAPEvaluation|TestLinkedQuadraticProducts|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|Linked))$' ./cmd/release-proof
+            -run '^(TestPreparedSetupKeys|TestLinkedQAPEvaluation|TestLinkedQuadraticProducts|TestRetainedReleaseProof(Relation|Circuit|DirectFp|DirectFp12|DirectG1|DirectTranscript|DirectVariableLines|Linked))$' ./cmd/release-proof
 
       - name: Measure the retained G2 QAP interpolation
         if: inputs.sprint_b != 'release-praxis-wrapper'

@@ -3,25 +3,27 @@ package directfp
 import "github.com/consensys/gnark/frontend"
 
 // AssertG2DoubleLine checks one doubling and its normalized Miller line.
-func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine) error {
+func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, evaluation MillerEvaluation) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
+	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
 	f.assertCanonicalG2(before)
 	slope := f.doubleSlopeG2(before)
 	f.assertG2Slope(before, before.X, slope, after)
-	f.assertMillerLine(before, slope, line)
+	f.assertMillerLine(before, slope, line, evaluation)
 	return nil
 }
 
 // AssertG2DoubleAddLines checks P+(P+Q) and the two normalized lines.
 // The caller selects Q or -Q according to the fixed Miller loop digit.
-func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine) error {
+func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine, evaluation MillerEvaluation) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
+	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
 	f.assertCanonicalG2(before)
 	f.assertCanonicalG2(addend)
 	first := f.addSlopeG2(before, addend)
@@ -29,8 +31,8 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
 	second := f.doubleAddSecondSlope(before, x3, first)
 	f.assertG2Slope(before, x3, second, after)
-	f.assertMillerLine(before, first, lines[0])
-	f.assertMillerLine(before, second, lines[1])
+	f.assertMillerLine(before, first, lines[0], evaluation)
+	f.assertMillerLine(before, second, lines[1], evaluation)
 	return nil
 }
 
@@ -55,11 +57,12 @@ func (f field) doubleAddSecondSlope(before G2Point, x3, first Fp2) Fp2 {
 
 // AssertG2FrobeniusLines checks the last two additions in the BN254 loop.
 // Lines follow the native table convention: the second addition is at 0.
-func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine) error {
+func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, evaluation MillerEvaluation) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
+	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
 	f.assertCanonicalG2(base)
 	f.assertCanonicalG2(before)
 	psi := f.frobeniusG2()
@@ -69,18 +72,22 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 	middle := f.applyG2Slope(before, firstAddend.X, first)
 	second := f.addSlopeG2(middle, secondAddend)
 	f.assertG2Slope(middle, secondAddend.X, second, after)
-	f.assertMillerLine(before, first, lines[1])
-	f.assertMillerLine(middle, second, lines[0])
+	f.assertMillerLine(before, first, lines[1], evaluation)
+	f.assertMillerLine(middle, second, lines[0], evaluation)
 	return nil
 }
 
-func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine) {
-	f.assertEqual2(slope, want.R0)
+func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine, evaluation MillerEvaluation) {
+	f.assertProductSum([]weightedProduct{{slope.A0, evaluation.NegXOverY, 1}}, want.C3.A0)
+	f.assertProductSum([]weightedProduct{{slope.A1, evaluation.NegXOverY, 1}}, want.C3.A1)
+	assertCanonical(f.api, want.C4.A0, want.C4.A1)
+	// Bind Y*C4 directly to the G2 line intercept. This leaves one
+	// reduction per coefficient and avoids representing the intercept.
 	one := singleLimb(1)
-	f.assertProductSum([]weightedProduct{
-		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1},
-	}, want.R1.A0)
-	f.assertProductSum([]weightedProduct{
-		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1},
-	}, want.R1.A1)
+	f.reduceProductSum([]weightedProduct{
+		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1}, {want.C4.A0, evaluation.Y, -1},
+	}, &zero, false)
+	f.reduceProductSum([]weightedProduct{
+		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1}, {want.C4.A1, evaluation.Y, -1},
+	}, &zero, false)
 }

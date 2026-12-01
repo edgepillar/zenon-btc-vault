@@ -78,6 +78,20 @@ func directG2Point(p bn254.G2Affine) directfp.G2Point {
 	return directfp.G2Point{X: directfp.ValueOfFp2(p.X), Y: directfp.ValueOfFp2(p.Y)}
 }
 
-func directMillerLine(line bn254.LineEvaluationAff) directfp.MillerLine {
-	return directfp.MillerLine{R0: directfp.ValueOfFp2(line.R0), R1: directfp.ValueOfFp2(line.R1)}
+type millerPointScale struct{ negXOverY, yInverse fp.Element }
+
+func millerScaleOf(point bn254.G1Affine) (scale millerPointScale) {
+	scale.yInverse.Inverse(&point.Y)
+	scale.negXOverY.Mul(&scale.yInverse, &point.X).Neg(&scale.negXOverY)
+	return scale
+}
+
+func (s millerPointScale) evaluate(line bn254.LineEvaluationAff) (c3, c4 bn254.E2) {
+	c3.MulByElement(&line.R0, &s.negXOverY)
+	c4.MulByElement(&line.R1, &s.yInverse)
+	return c3, c4
+}
+
+func directMillerLine(c3, c4 bn254.E2) directfp.MillerLine {
+	return directfp.MillerLine{C3: directfp.ValueOfFp2(c3), C4: directfp.ValueOfFp2(c4)}
 }

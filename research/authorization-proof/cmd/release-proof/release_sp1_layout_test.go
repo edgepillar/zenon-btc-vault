@@ -85,7 +85,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	variable, err := bindVariableMillerLines(proof.Bs, link)
+	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -141,7 +141,7 @@ func bindDirectGroth16(cert *releaseCertificate, scalars [3]fr.Element, link *li
 	if err != nil {
 		return err
 	}
-	variable, err := bindVariableMillerLines(twists[0], link)
+	variable, err := bindVariableMillerLines(twists[0], points[0], link)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}, sharedReleasePort("Left", inverseWire), sharedReleasePort("Right", rootWire), fixedReleasePort("Product")); err != nil {
 		return err
 	}
-	scales := make([]struct{ negXOverY, yInverse fp.Element }, len(points))
+	scales := make([]millerPointScale, len(points))
 	fixedStart := 0
 	if kind == "groth16" {
 		fixedStart = 1 // The first line table comes from the variable proof point.
@@ -201,9 +201,8 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		FixedPowers: make([]directfp.MillerScalePowers, len(points)-fixedStart),
 	}
 	for i, point := range points {
-		scale := &scales[i]
-		scale.yInverse.Inverse(&point.Y)
-		scale.negXOverY.Mul(&scale.yInverse, &point.X).Neg(&scale.negXOverY)
+		scale := millerScaleOf(point)
+		scales[i] = scale
 		normalization.Points[i] = *directG1Assignment(point)
 		normalization.Scales[i] = directfp.MillerScale{
 			NegXOverY: baseFieldLimbs(scale.negXOverY.BigInt(new(big.Int))),
@@ -272,7 +271,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
-			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)),
+			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)-fixedStart),
 			FixedLines: make([]directfp.FixedMillerLine, fixedLines),
 			FixedPairs: make([]directfp.FixedMillerLinePair, fixedCount),
 			Middle:     make([]directfp.Fp12, middleCount),
@@ -318,7 +317,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 		}
 		step := directMillerStep{
-			Before: directfp.ValueOfFp12(accumulator), Scales: normalization.Scales,
+			Before: directfp.ValueOfFp12(accumulator), Scales: normalization.Scales[fixedStart:],
 		}
 		resultWire := fmt.Sprintf("%s.miller.%d", kind, round)
 		if round == -1 {
@@ -337,7 +336,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 		factors := make([]bn254.E12, 0, (len(tables)*lineCount+1)/2)
 		for pair := range tables {
-			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
+			if pair >= fixedStart {
+				ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair-fixedStart), fmt.Sprintf("%s.scale.%d", kind, pair)))
+			}
 			var pairLines [2]bn254.LineEvaluationAff
 			useFixedPair := lineCount == 2 && pair >= fixedStart
 			for i := range lineCount {
@@ -346,19 +347,17 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					position, index = last, 1-i
 				}
 				line := tables[pair][index][position]
+				c3, c4 := scales[pair].evaluate(line)
 				pairLines[i] = line
 				if pair < fixedStart {
 					field := fmt.Sprintf("Lines_%d", len(step.Lines))
 					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
-					step.Lines = append(step.Lines, directMillerLine(line))
+					step.Lines = append(step.Lines, directMillerLine(c3, c4))
 				} else if !useFixedPair {
 					field := fmt.Sprintf("FixedLines_%d", len(step.FixedLines))
 					ports = append(ports, fixedReleasePort(field))
 					step.FixedLines = append(step.FixedLines, directfp.FixedMillerLine{R0: fixedFp2(line.R0), R1: fixedFp2(line.R1)})
 				}
-				var c3, c4 bn254.E2
-				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
-				c4.MulByElement(&line.R1, &scales[pair].yInverse)
 				if (pair*lineCount+i)%2 == 0 {
 					var factor bn254.E12
 					factors = append(factors, *factor.SetOne())
