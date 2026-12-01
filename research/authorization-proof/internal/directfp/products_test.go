@@ -69,7 +69,7 @@ func TestBoundedProductSum(t *testing.T) {
 type foldedZeroProductSumCircuit struct {
 	Left, Right, Result Limbs
 	Sign                int64 `gnark:"-"`
-	Compact             bool  `gnark:"-"`
+	Format              int   `gnark:"-"`
 }
 
 func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
@@ -77,8 +77,11 @@ func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Right)
 	assertCanonical(api, c.Result)
 	f := field{api: api}
-	if c.Compact {
-		f.compactFold = &foldedOperandCache{}
+	switch c.Format {
+	case millerFoldedBits:
+		f.compactFold = &foldedOperandCache{format: &millerFoldedFormat}
+	case g2FoldedBits:
+		f.compactFold = &foldedOperandCache{format: &g2FoldedFormat}
 	}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
@@ -92,15 +95,15 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	for _, compact := range []bool{false, true} {
+	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits} {
 		for _, sign := range []int64{1, -1} {
-			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Compact: compact})
+			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Format: format})
 			if err != nil {
 				t.Fatal(err)
 			}
 			solve := func(value *big.Int) error {
 				witness, err := frontend.NewWitness(&foldedZeroProductSumCircuit{
-					Left: ValueOfFp(maximum), Right: ValueOfFp(maximum), Result: ValueOfFp(value), Sign: sign, Compact: compact,
+					Left: ValueOfFp(maximum), Right: ValueOfFp(maximum), Result: ValueOfFp(value), Sign: sign, Format: format,
 				}, modulus)
 				if err != nil {
 					t.Fatal(err)
@@ -108,11 +111,11 @@ func TestFoldedZeroProductSum(t *testing.T) {
 				return cs.IsSolved(witness)
 			}
 			if err := solve(result); err != nil {
-				t.Fatalf("folded product at maximum weight and sign %d (compact=%t): %v", sign, compact, err)
+				t.Fatalf("folded product at maximum weight and sign %d (%d-bit digits): %v", sign, format, err)
 			}
 			changed := new(big.Int).Mod(new(big.Int).Add(result, one), fp.Modulus())
 			if err := solve(changed); err == nil {
-				t.Fatalf("folded product accepted the changed remainder at sign %d (compact=%t)", sign, compact)
+				t.Fatalf("folded product accepted the changed remainder at sign %d (%d-bit digits)", sign, format)
 			}
 		}
 	}

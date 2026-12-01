@@ -12,7 +12,10 @@ import (
 
 func init() { solver.RegisterHint(foldedProductSumWitness, foldedWordWitness) }
 
-const compactFoldedBits = 8
+const (
+	millerFoldedBits = 5
+	g2FoldedBits     = 4
+)
 
 // Centered representatives preserve the monomials modulo the base field.
 func foldRadixPowers(coefficient *big.Int, digitBits, digits int) []*big.Int {
@@ -45,7 +48,8 @@ type foldedDigitFormat struct {
 
 var (
 	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
-	compactFoldedFormat = newFoldedDigitFormat(compactFoldedBits, nil)
+	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
+	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -76,7 +80,10 @@ type foldedOperand struct {
 	words []frontend.Variable
 }
 
-type foldedOperandCache struct{ values []foldedOperand }
+type foldedOperandCache struct {
+	format *foldedDigitFormat
+	values []foldedOperand
+}
 
 func (f field) foldedWords(limbs Limbs) []frontend.Variable {
 	if f.compactFold == nil {
@@ -88,13 +95,15 @@ func (f field) foldedWords(limbs Limbs) []frontend.Variable {
 		}
 	}
 	digits := Decompose(f.api, limbs)
-	words := make([]frontend.Variable, compactFoldedFormat.digits)
+	format := f.compactFold.format
+	words := make([]frontend.Variable, format.digits)
 	var expressions []frontend.Variable
 	var positions []int
 	for i := range words {
-		start := i * compactFoldedBits
-		words[i] = f.api.FromBinary(digits[start:min(start+compactFoldedBits, len(digits))]...)
-		if _, constant := f.api.Compiler().ConstantValue(words[i]); !constant {
+		start := i * format.bits
+		end := min(start+format.bits, len(digits))
+		words[i] = f.api.FromBinary(digits[start:end]...)
+		if _, constant := f.api.Compiler().ConstantValue(words[i]); !constant && end-start > 1 {
 			expressions = append(expressions, words[i])
 			positions = append(positions, i)
 		}
@@ -307,7 +316,7 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 		if wideStart != len(products) {
 			panic("compact folded products require bounded operands")
 		}
-		format = &compactFoldedFormat
+		format = f.compactFold.format
 	}
 	terms := f.prepareFoldedTerms(products, wideStart, format)
 	if len(terms) == 0 {
@@ -421,7 +430,7 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		return errors.New("invalid folded low modulus")
 	}
 	digitBits := int(in[3].Int64())
-	if digitBits != limbBits && digitBits != compactFoldedBits {
+	if digitBits != limbBits && digitBits != millerFoldedBits && digitBits != g2FoldedBits {
 		return errors.New("invalid folded digit width")
 	}
 	digits := (fp.Bits + digitBits - 1) / digitBits

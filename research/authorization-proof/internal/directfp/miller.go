@@ -110,7 +110,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	f := field{api: api}
 	if foldFixed {
-		f.compactFold = &foldedOperandCache{}
+		f.compactFold = &foldedOperandCache{format: &millerFoldedFormat}
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)

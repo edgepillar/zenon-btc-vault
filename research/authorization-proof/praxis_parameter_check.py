@@ -15,6 +15,7 @@ COMPACT_WITNESS_BITS = 5_990_415
 COMPACT_ROW_POINTS = 4_194_304
 SP1_WITNESS_BITS = 684_947
 SP1_ROW_POINTS = 8_388_608
+SP1_COSET_SIZE = 1_024
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
 MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
 BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -288,12 +289,13 @@ def bn254_inverse_candidate(q, g, witness_bits):
     }
 
 
-def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH_RANGE):
+def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE):
     q = BN254_SCALAR_MODULUS
-    ring_degree, coset, quotient_chunks, remainder_chunks = 64, 512, 11, 8
+    ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
     budget = 10 * 1024**3
     framing_bytes_for_35_byte_payload = 504 + 16 + 35
-    if (witness_bits < 1 or row_points < coset * remainder_chunks
+    if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
+            or row_points < coset * remainder_chunks
             or row_points & (row_points - 1) or witness_bits + 2 + row_points > 1 << 28):
         raise ValueError("Expected positive BN254 witness dimensions and a supported row domain")
     points = witness_bits + 2 + row_points
@@ -370,6 +372,7 @@ def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH
     return {
         "witness_bits": witness_bits,
         "row_points": row_points,
+        "coset_size": coset,
         "budget_bytes": budget,
         "forms_upper_bound_from_coordinate_records": maximum_forms,
         "grid_count_within_encoded_point_budget": point_grid_count,
@@ -393,6 +396,8 @@ if __name__ == "__main__":
     parser.add_argument("--witness-bits", type=int)
     parser.add_argument("--row-points", type=int)
     parser.add_argument("--bn254-envelope", action="store_true", help="check the SP1 layout's 10 GiB size envelope")
+    parser.add_argument("--bn254-coset-size", type=int, default=SP1_COSET_SIZE,
+                        help="quadratic row coset size for the BN254 envelope")
     parser.add_argument("--bn254-search-range", type=int, default=PRAXIS_SEARCH_RANGE,
                         help="search range for the BN254 inverse-theorem bounds")
     args = parser.parse_args()
@@ -403,7 +408,7 @@ if __name__ == "__main__":
     try:
         if args.bn254_envelope:
             report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
-                                          search_range=args.bn254_search_range)
+                                          coset=args.bn254_coset_size, search_range=args.bn254_search_range)
         else:
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:

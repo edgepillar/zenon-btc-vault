@@ -824,9 +824,9 @@ jobs:
           test "$(git -C "$work/estimator" rev-parse HEAD)" = "$estimator"
           parameter_check=research/authorization-proof/praxis_parameter_check.py
           if [[ "$PRAXIS_SIS_BN254" == true ]]; then
-            python3 -B "$parameter_check" --bn254-envelope --row-points 8388608 --witness-bits 391693 > "$work/params-391693.json"
-            python3 -B "$parameter_check" --bn254-envelope --row-points 8388608 --witness-bits 470755 > "$work/params-470755.json"
-            python3 -B "$parameter_check" --bn254-envelope --row-points 8388608 --witness-bits 591053 \
+            python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 391693 > "$work/params-391693.json"
+            python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 470755 > "$work/params-470755.json"
+            python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 512 --row-points 8388608 --witness-bits 591053 \
               --bn254-search-range 2251799813685248 > "$work/params-591053.json"
           else
             for rows in 77 103 127; do
