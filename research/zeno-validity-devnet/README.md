@@ -195,6 +195,18 @@ restored the pending Taproot payout and relayer at Bitcoin regtest
 height 106. It validated a newly sponsored package at that same tip.
 [Sealed regtest replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46694173502/job/142809455415)
 
+The hosted schema 6 run `46699924687`, attempt 1, at
+`069425a148b81d54620c72e4b29429ea7f39db03` captured a fresh pending
+batch and retained its proposal and cold checkpoint. A separate job
+generated the Core proof in 3,408.04 seconds at 15,218,096 KiB peak
+RSS and verified it against the captured journal. Its raw proof
+SHA-256 is `5cf42108990b87b38570558b534295c3e9eb909cd570f71ba52856d5e1a8671e`.
+Artifact `15525646787` retained the proof in a 146,349,598-byte archive
+for the next proof stage. This checkpoint qualifies the fresh capture
+and Core proof.
+[Fresh capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142838275321) ·
+[Verified Core proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142838275356)
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact

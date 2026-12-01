@@ -3082,11 +3082,13 @@ The job used a counter and digest sink and uploaded zero artifacts.
 [Windowed proof and complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46709843807/job/142866015904)
 
 The regular release path at the linked-window integration revision
-`90bce04211b1aaf92c52174634be2fe716fe389c` reproduced the established
+`90bce04211b1aaf92c52174634be2fe716fe389c` and the shared digit cache
+revision `ef19563219d1e12a4da84a78f2f5985b0c64b6ee` reproduced the established
 statement digest `d77d030add2fe23bf90b3df1027f82fcacb0aa45762280aa9e14371ab08bf76b`
 and verified the 81,810-byte packed witness for the retained proof. The
 registered payout mismatch control produced no ciphertext.
-[Regular release path regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708201102/job/142860124814)
+[Regular release path regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708201102/job/142860124814) ·
+[Shared digit cache regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46715581443/job/142886620279)
 
 The 616,336-coordinate layout still exceeds the numerical extraction
 bound at the retained search range. At search ranges `2^52` and
