@@ -1975,3 +1975,29 @@ the core and recursion worker counts and queue capacities, and reduces
 the trace chunk sizes under the same service cap.
 [Measured memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593879051/job/142458103772) ·
 [Single-worker retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596225815/job/142465918368)
+
+#### Scaling the variable G2 trajectory
+
+Let `s = -X_G1/Y_G1` for the checked G1 point `A`. Rescale the variable
+G2 point by `(x,y) -> (s^2*x,s^3*y)`. The slope on that curve equals
+`C3`, which the Miller product already consumes. The line intercept
+on the image curve is `(s^3*Y_G1)*C4`. The curve has the same group
+formulas under this isomorphism, and the scale is in the base field,
+so it commutes with the tail Frobenius maps. The circuit checks the
+scale is nonzero and binds the scaled base and end of the signed loop
+to the original proof point and the input to the subgroup check. This
+keeps the subgroup equation on the original twist. The BN254 base
+field has `p = 7 mod 12`, so `3` is a nonsquare and a finite G1 point
+on `y^2 = x^3 + 3` has nonzero `x`.
+
+The scaled trace lowers the private variable-line count from 418,194
+to 312,594 Boolean coordinates. The complete measured layout has
+1,595,310 Boolean coordinates, 14,740 constraints, a 16,777,216-point
+evaluation domain and a projection of 34,443,632,032 encoded point
+bytes (32.08 GiB) before the header and payout. Both archived proof
+profiles passed the BN254 and BW6-761 regressions, including a change
+to the unscaled loop endpoint that the scaling stage must refuse.
+The arithmetic layout still exceeds the 10 GiB target and the necessary
+numeric bounds for the tracked Praxis profile.
+[Scaled layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598117759/job/142472243792) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598117953)
