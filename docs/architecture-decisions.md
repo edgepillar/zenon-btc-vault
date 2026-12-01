@@ -2797,3 +2797,25 @@ with a 35-byte payload. The two compact fixtures used fixed
 Miller values outside Fp6, proved the packed equations and
 rejected an altered accumulator.
 [SP1 layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46651281184/job/142655844870)
+
+#### Eight-bit Miller reduction digits
+
+The SP1 Miller reductions repartition the checked input bits into
+eight-bit digits. Shared witnesses retain their existing 14-bit limbs.
+Each internal digit has an equality to its Boolean recomposition.
+The compiler uses the digit wire in multiplication rows and the
+Boolean lowering substitutes its bits. Batched sums avoid repeatedly
+compiling partial linear expressions. The first trial reached the
+four-minute plan deadline after passing the arithmetic controls.
+[First eight-bit trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46653328827/job/142663060897)
+
+At `aac933aff8d284af41b11bc310becee6fc70a028` the plan finished in
+32.61 seconds at 2,018,992 KiB peak RSS. The layout uses 684,947
+coordinates and saves 14,786 quotient and 14,902 carry coordinates.
+The product budget is 1,023, with 8,388,608 row points and a
+16,777,216-point evaluation domain. The 512-form profile streamed
+62,637,728 auxiliary bytes and projects 4,994,263,883 bytes for the
+complete 35-byte-payload ciphertext. Both compact Miller fixtures
+passed, as did the maximum representative and changed remainder
+controls. The necessary 100-bit witness limit remains 470,756.
+[Packed-digit layout and tests](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46655302789/job/142670019224)
