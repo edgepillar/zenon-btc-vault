@@ -1721,3 +1721,43 @@ bytes. The run reconstructed the release registration and compiled
 the verifier relation. It did not produce an outer Groth16 proof
 or serialize a ciphertext.
 [Layout with the replayed release statement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46583612193/job/142423987110)
+
+#### Quotient experiment and fused G2 equations
+
+The quotient experiment represented a nonzero Miller accumulator
+modulo `Fp6*` with six ratio coefficients and a chart bit. It
+checked cross multiplication at each step and linked the terminal
+class to the full-field residue equation. The archived native
+pairing passed, including the resulting Boolean witness. The
+controls rejected zero representatives and changed charts.
+
+With the same retained SP1 public inputs and product budget, the
+quotient experiment required 4,194,336 Boolean coordinates and
+91,292,984,992 encoded point bytes (85.02 GiB). The full-field
+layout required 3,974,078 coordinates and 86,548,867,936 bytes
+(80.60 GiB). The quotient saved shared coordinates, while the
+cross multiplications used more private coordinates. The full-field
+encoding was kept.
+[Quotient and full-field comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46584906370/job/142428307030)
+
+The full-field encoding combines each G2 coordinate update into
+a signed sum of products, binds the resulting coefficients to the
+linked point and uses bounded equations for doubling and addition
+slopes. For a paired sparse Miller line, the coefficients at
+powers one and three are sums, which require a one-bit modular
+wrap. With the same five public scalars, the latest run measured
+3,332,382 Boolean coordinates and 29,108 constraints. The padded
+evaluation domain is 134,217,728 points. The resulting projection
+is 72,263,905,952 bytes (67.30 GiB) for encoded points before the
+header and payout. BN254 and BW6-761 regressions passed for both
+retained proof profiles.
+[Retained statement measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586096504/job/142432251937) ·
+[BN254 and BW6-761 regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586096560)
+
+The hosted compressed-proof mode checks the guest lockfile and
+ELF digests and the program key from the retained statement. It
+uses the local CPU prover, checks the public journal, and retains
+a verified compressed proof with a 16 MiB serialization limit.
+This mode supplies an intermediate proof for the outer Groth16
+wrap. The complete ciphertext remains subject to the 10 GiB
+target and a full opening.
