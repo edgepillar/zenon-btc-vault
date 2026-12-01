@@ -10,8 +10,18 @@ import (
 // at a finite G1 point.
 type MillerScale struct{ NegXOverY, YInverse Limbs }
 
+// MillerScalePowers holds the products of the two normalized line scales.
+type MillerScalePowers struct{ XSquared, YSquared, XY Limbs }
+
 // MillerLine holds the two precomputed coefficients of a normalized line.
 type MillerLine struct{ R0, R1 Fp2 }
+
+// FixedMillerLinePair is the product of two normalized lines with fixed
+// coefficients. The powers of the G1 scales are supplied separately.
+type FixedMillerLinePair struct {
+	Coefficients [5]Fp2
+	Powers       MillerScalePowers
+}
 
 // AssertMillerNormalization links the scale to X and Y. The inverse
 // constraint also requires a nonzero Y.
@@ -27,6 +37,21 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 	return assertMulCanonical(api, y, scale.NegXOverY, f.sub(zero, x))
 }
 
+// AssertMillerScalePowers binds the reusable powers to the checked scales.
+func AssertMillerScalePowers(api frontend.API, scale MillerScale, powers MillerScalePowers) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	x, y := scale.NegXOverY, scale.YInverse
+	assertCanonical(api, x, y, powers.XSquared, powers.YSquared, powers.XY)
+	for _, equation := range [3][3]Limbs{{x, x, powers.XSquared}, {y, y, powers.YSquared}, {x, y, powers.XY}} {
+		if err := assertMulCanonical(api, equation[0], equation[1], equation[2]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // AssertMillerStep checks one accumulator transition for a pairing product.
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
@@ -34,14 +59,18 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 // Linked inputs must be constrained as canonical at their producer or
 // supplied as canonical constants from the verifier key.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
-	residue *Fp12, linkedInputs bool) error {
+	fixedPairs []FixedMillerLinePair, residue *Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) == 0 || (len(lines) != len(scales) && len(lines) != 2*len(scales)) {
+	if len(scales) == 0 || len(fixedPairs) > len(scales) {
+		return errors.New("Miller transition requires a scale per pairing")
+	}
+	ordinary := len(scales) - len(fixedPairs)
+	if (len(fixedPairs) > 0 && len(lines) != 2*ordinary) ||
+		(len(fixedPairs) == 0 && len(lines) != ordinary && len(lines) != 2*ordinary) {
 		return errors.New("Miller transition requires one or two lines per scale")
 	}
-	linesPerPair := len(lines) / len(scales)
 	f := field{api}
 	checkInput := func(elements ...Limbs) {
 		if !linkedInputs {
@@ -66,9 +95,12 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		work = fp12FromPowers(f.convolveTower(work.powers(), residue.powers(), 6, false, nil, true))
 	}
-	evaluated := make([]evaluatedMillerLine, 0, len(lines))
-	for i, scale := range scales {
+	for _, scale := range scales {
 		checkInput(scale.NegXOverY, scale.YInverse)
+	}
+	evaluated := make([]evaluatedMillerLine, 0, len(lines))
+	for i, scale := range scales[:ordinary] {
+		linesPerPair := len(lines) / ordinary
 		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
 			checkInput(line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
 			evaluated = append(evaluated, evaluatedMillerLine{
@@ -77,17 +109,44 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			})
 		}
 	}
+	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
 	for i := 0; i < len(evaluated); i += 2 {
-		var factors []towerTerm
 		if i+1 < len(evaluated) {
-			factors = f.pairLinePowers(evaluated[i], evaluated[i+1])
+			factors = append(factors, f.pairLinePowers(evaluated[i], evaluated[i+1]))
 		} else {
-			factors = evaluated[i].powers()
+			factors = append(factors, evaluated[i].powers())
 		}
-		if i+2 >= len(evaluated) {
-			f.convolveTower(work.powers(), factors, 6, false, after.powers(), true)
+	}
+	for i, pair := range fixedPairs {
+		scale := scales[ordinary+i]
+		if !linkedInputs {
+			if err := AssertMillerScalePowers(api, scale, pair.Powers); err != nil {
+				return err
+			}
+		}
+		x, y, xy := pair.Powers.XSquared, pair.Powers.YSquared, pair.Powers.XY
+		checkInput(x, y, xy)
+		weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
+		terms := make([]towerTerm, len(weights))
+		for power, coefficient := range pair.Coefficients {
+			checkInput(coefficient.A0, coefficient.A1)
+			real := []weightedProduct{{coefficient.A0, weights[power], 1}}
+			if power == 0 {
+				one := Limbs{1, 0, 0, 0}
+				real = append(real, weightedProduct{one, one, 1})
+			}
+			terms[power] = towerTerm{power, Fp2{
+				f.reduceProductSum(real, nil, true),
+				f.reduceProductSum([]weightedProduct{{coefficient.A1, weights[power], 1}}, nil, true),
+			}}
+		}
+		factors = append(factors, terms)
+	}
+	for i, factor := range factors {
+		if i == len(factors)-1 {
+			f.convolveTower(work.powers(), factor, 6, false, after.powers(), true)
 		} else {
-			work = fp12FromPowers(f.convolveTower(work.powers(), factors, 6, false, nil, true))
+			work = fp12FromPowers(f.convolveTower(work.powers(), factor, 6, false, nil, true))
 		}
 	}
 	return nil
