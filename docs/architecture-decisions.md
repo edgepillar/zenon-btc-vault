@@ -2102,3 +2102,35 @@ for 313,152. The 10 GiB ciphertext and the required Praxis numeric
 bounds remain open.
 [14-bit layout and template counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46602321942/job/142486399959) ·
 [Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46602322040)
+
+#### Shared fixed-line scales
+
+The circuit derives seven shifted residues `2^(32*i) * scale mod p`
+for each fixed-line scale and shares them across the loop. It binds the
+eight 32-bit digits of each coefficient to the verifying key. Reduction
+then checks a weighted sum of eight 254-bit residues, with an optional
+addend of one, using a 36-bit quotient. BW6-761 covers the integer bound
+with its scalar equation. BN254 checks an additional 56 low bits with
+a 37-bit signed carry. Their combined modulus exceeds the integer
+discrepancy bound. The normalization controls reject a changed shifted
+residue before the subsequent line equations use it.
+
+The selected layout now uses 1,468,235 Boolean coordinates, 10,949
+constraints and a 16,777,216-point evaluation domain. The shared table
+adds 8,890 bits and the Miller steps use 31,284 fewer private bits.
+The encoded point projection is 31,706,575,136 bytes (29.53 GiB) before
+the header and payout. The signed Taproot and archived P2WPKH proof
+regressions passed on BN254 and BW6-761. The 10 GiB ciphertext and
+its Praxis numeric bounds remain open.
+[Layout and template counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603300021/job/142489652464) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603299680) ·
+[Maximum input and remainder controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603900405)
+
+The shared-permit retry verified the same guest statement and rejected
+the changed commitment opening. It reached the 11 GiB memory cap about
+870 seconds into compressed proof generation. The next standard-runner
+attempt uses the smaller of 13 GiB and measured available memory less
+a 2 GiB margin for its proving cap. It keeps the same statement, guest
+and one common proving permit. The build stage still uses 11 GiB.
+[Shared-permit memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599520449/job/142476932438) ·
+[Measured-headroom retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46603900565)
