@@ -10,6 +10,7 @@ from regtest import RegtestError, require, start_regtest
 from vault_evidence.bitcoin_witness import verify_witness_block
 from vault_evidence.praxis_payout import SEAL
 from vault_evidence.proofs import read_json, write_private
+from vault_evidence.regtest_checkpoint import capture_blocks, restore_blocks
 from vault_evidence import native_proof_regtest, native_release, regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
@@ -50,8 +51,30 @@ def run_release_control(work, bitcoind, *, mature, opened=False):
         with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
             require(rpc.call("getblockcount") == funding_height + 1, "The pending stage did not advance Bitcoin")
             intent = {"preProofHeight": funding_height + 1, "preProofBlock": rpc.call("getbestblockhash")}
+            if opened:
+                checkpoint = capture_blocks(rpc, intent["preProofHeight"], intent["preProofBlock"])
             blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
+
+        if opened:
+            restored = work / "restored-bitcoin"
+            restored.mkdir(mode=0o700)
+            with start_regtest(bitcoind, restored) as rpc:
+                height, tip = intent["preProofHeight"], intent["preProofBlock"]
+                digest = sha256(checkpoint).hexdigest()
+                changed = checkpoint[:-1] + bytes((checkpoint[-1] ^ 1,))
+                require_refusal(lambda: restore_blocks(rpc, changed, height, tip, digest),
+                                "The regtest checkpoint differs from its recorded digest")
+                require(rpc.call("getblockcount") == 0, "The refused checkpoint changed the restored node")
+                restore_blocks(rpc, checkpoint, height, tip, digest)
+                funding = regtest_release.taproot_funding_block(registration)
+                require(regtest_release.require_open_window(rpc, withdrawal, funding) == height,
+                        "The restored Taproot funding window differs")
+                sponsor = registration["sponsor"]
+                require(rpc.call("gettxout", sponsor["txid"], sponsor["vout"], True) and
+                        not rpc.call("getrawmempool") and not rpc.call("listwallets"),
+                        "The restored public blocks differ from the pending vault or sponsor state")
+            print(f"PASS: Bitcoin Core restored the pending Taproot vault from {len(checkpoint)} public block bytes")
 
         def release(**options):
             regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard, **options)
