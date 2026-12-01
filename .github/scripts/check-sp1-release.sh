@@ -60,7 +60,10 @@ echo 'RELEASE_SP1_NATIVE_PROFILE_VERIFIED'
 
 fetch_pinned() {
   local url="$1" output="$2" sha="$3" limit="$4"
-  curl --fail --silent --show-error --location --max-time 180 --max-filesize "$limit" "$url" -o "$output"
+  # GitHub redirects downloads to short-lived signed URLs. A run-specific
+  # request avoids an expired redirect cached by the hosted network.
+  local download_url="$url?download=1&run=$GITHUB_RUN_ID&attempt=$GITHUB_RUN_ATTEMPT"
+  curl --fail --silent --show-error --location --max-time 180 --max-filesize "$limit" "$download_url" -o "$output"
   printf '%s  %s\n' "$sha" "$output" | sha256sum --check --status
 }
 
