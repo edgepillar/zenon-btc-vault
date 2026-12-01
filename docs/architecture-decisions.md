@@ -1830,3 +1830,33 @@ point projection is 52,482,273,600 bytes (48.88 GiB). This profile
 fits the linked quotient implementation's coefficient buffer bound.
 The run did not allocate those buffers or build the full quotient.
 [Product budget comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46590366497/job/142446453392)
+
+#### Packed integer carry equations
+
+The direct arithmetic encodes base-field elements in six 48-bit
+limbs. Its signed carry equations certify 288 low bits on BN254
+using blocks of 192 and 96 bits, and 192 low bits on BW6-761. A
+separate scalar congruence completes the exact integer equality.
+On each block, the circuit multiplies one left limb by a linear
+combination of right limbs. This is the same schoolbook product
+over the selected columns with fewer quadratic terms. The transcript
+reassembles the original 32-byte big-endian coordinate serialization.
+
+| Limb and product encoding | Boolean coordinates | Evaluation points | Encoded point bytes |
+| --- | ---: | ---: | ---: |
+| 64-bit limbs | 2,432,804 | 16,777,216 | 52,482,273,600 |
+| 48-bit limbs with individual column products | 2,349,842 | 33,554,432 | 50,753,320,288 |
+| 48-bit limbs with grouped products | 2,185,250 | 16,777,216 | 47,150,230,496 |
+| 18-bit limbs with grouped products | 2,418,052 | 33,554,432 | 52,222,489,280 |
+
+The grouped 48-bit layout was retained. Its 19,985 constraints and
+2,185,250 Boolean coordinates project 43.91 GiB of encoded points
+before the header and payout. The first 48-bit regression runs
+found that rejection controls used fixed row counts for the old
+radix. After those controls were tied to the current limb count,
+the signed Taproot and archived P2WPKH runs passed the BN254 and
+BW6-761 checks. The 10 GiB ciphertext and full opening are pending.
+[Individual columns](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591071196/job/142448764739) ·
+[Grouped products](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591474071/job/142450113989) ·
+[18-bit experiment](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591808491/job/142451235536) ·
+[Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591634131)
