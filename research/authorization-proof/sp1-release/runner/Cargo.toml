@@ -1,0 +1,10 @@
+[package]
+name = "vault-release-sp1-runner"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+sp1-sdk = { git = "https://github.com/succinctlabs/sp1", rev = "d454975ac7c1126097e36eceda9bce2cb9899da4" }
+tokio = { version = "=1.49.0", features = ["macros", "rt-multi-thread"] }
