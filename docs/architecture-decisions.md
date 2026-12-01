@@ -3019,3 +3019,34 @@ parameter gate and a fresh Bitcoin regtest payout remain pending.
 [Parallel signed-search controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663696809/job/142699785767) ·
 [Projected search controls and benchmark](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46667542123/job/142713526267) ·
 [Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)
+
+#### Miller windows with two additional odd multiples
+
+A signed expansion of the same `6*s+2` scalar uses 64 doublings and
+12 nonzero rounds. The retained schedule uses 65 doublings and 21
+nonzero rounds. Four table lines along `2Q`, `3Q`, `5Q` and `7Q`
+produce the two additional odd multiples. A table entry for digit
+`d` includes the Miller function for `d` and the `d`-th power of the
+inverse-root factor. Entries for negative digits negate the point
+and conjugate the function, which inverts its class modulo `Fp6*`.
+Run `46702696338`, attempt 1, at
+`17f6b01f887c2428b8a7a91c80d9e49d9f7e56ef` passed the full-twist
+denominator checks and matched the endpoint and shifted Miller class
+for two generator fixtures and both variable pairing terms of the
+retained 356-byte SP1 proof. The comparison kept the original
+Frobenius tail. The current linked relation also verified its packed
+witness and refused the changed journal and mismatched payout.
+[Windowed Miller and retained SP1 proof check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46702696338/job/142840306239)
+
+At the retained layout's widths, the main loop would remove one
+12-word accumulator, nine 12-word square intermediates, one
+two-word G2 X coordinate and ten four-word evaluated lines. That
+accounts for 41,148 Boolean coordinates before the precomputation
+and any change to private reduction wires. A linked circuit can
+reuse the first two zero-digit rounds for `2Q` and `4Q` and check
+`5Q = 4Q + Q` and `7Q = 5Q + 2Q` along with their corresponding
+Miller factors. The net witness width and ciphertext size require
+that circuit and its packed-row measurement.
+[Retained layout with coordinate counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46680919057/job/142761722360) ·
+[Pinned gnark-crypto Miller schedule](https://github.com/Consensys/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bn254/pairing.go#L675) ·
+[Optimal Pairings](https://eprint.iacr.org/2008/096)
