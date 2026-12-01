@@ -245,6 +245,17 @@ Artifact `15541499470` is the 1,422-byte archive at SHA-256
 [Same-attempt Groth16 recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/143003013816) ·
 [Recovered fixture archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15541499470)
 
+The release job in that attempt registered the Proof B instance and
+verification key before accepting Settlement. Its 1,987-byte
+registration archive `15544860293` has SHA-256
+`ae10722f27423450922142df337db9fb6e37cb0aa34aeeaca5a4d9c9e4a3f8c8`.
+The job selected the same-attempt recovery archive, verified Proof A
+against the pending journal with the native checker, and moved to
+sealing at 21:48:49 UTC. The checkpoint gate was still pending at
+that transition.
+[Registration and pre-seal verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315098) ·
+[Registration archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15544860293)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext
