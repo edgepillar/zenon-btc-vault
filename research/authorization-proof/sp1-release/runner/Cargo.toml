@@ -6,5 +6,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
+hex = "=0.4.3"
 sp1-sdk = { git = "https://github.com/succinctlabs/sp1", rev = "d454975ac7c1126097e36eceda9bce2cb9899da4" }
+sp1-verifier = { git = "https://github.com/succinctlabs/sp1", rev = "d454975ac7c1126097e36eceda9bce2cb9899da4" }
 tokio = { version = "=1.49.0", features = ["macros", "rt-multi-thread"] }

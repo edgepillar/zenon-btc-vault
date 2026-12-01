@@ -47,8 +47,15 @@ async fn main() {
         rejected_report.exit_code
     );
 
+    let pk = client.setup(elf).await.expect("derive the SP1 program verifying key");
+    println!(
+        "RELEASE_SP1_STATEMENT program_vkey={} journal_fr={} exit_code=0 recursion_root=0x{} proof_nonce=0",
+        pk.verifying_key().bytes32(),
+        public.hash_bn254(),
+        hex::encode(*sp1_verifier::VK_ROOT_BYTES)
+    );
+
     if mode == "prove" {
-        let pk = client.setup(elf).await.expect("set up SP1 wrapper");
         let proof = client
             .prove(&pk, stdin)
             .with_proof_nonce([0; 4])
@@ -62,6 +69,7 @@ async fn main() {
         let encoded = proof.bytes();
         assert_eq!(encoded.len(), 4 + 3 * 32 + 256);
         assert_eq!(&encoded[4..36], &[0; 32], "success exit code");
+        assert_eq!(&encoded[36..68], &*sp1_verifier::VK_ROOT_BYTES, "recursion root");
         assert_eq!(&encoded[68..100], &[0; 32], "registered nonce");
         println!(
             "RELEASE_SP1_GROTH16_VERIFIED program_vkey={} proof_bytes={}",
