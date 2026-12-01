@@ -2022,6 +2022,16 @@ bounds and the 10 GiB target. A full ciphertext has yet to be measured.
 [Layout and denominator controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598912099/job/142474886870) ·
 [Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598911660)
 
+The nonzero guards for the G2 tangent, scaling factors and target-field
+residues use the known bound on their sum of limbs. Subtracting one
+from the sum stays within that bit width exactly when the sum is
+positive. This reduces the selected layout to 1,544,221 Boolean
+coordinates with the same 13,123 constraints and evaluation domain.
+The point projection is 33,343,230,688 bytes (31.05 GiB). The high-limb
+and all-zero controls pass on both circuit fields.
+[Bounded nonzero checks and layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599655904/job/142477380087) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599655167)
+
 The single-worker SP1 retry ran the registered guest for 7,426,519
 cycles and rejected the changed commitment opening. Compression ran
 for about 495 seconds before the service reported `oom-kill` at the
