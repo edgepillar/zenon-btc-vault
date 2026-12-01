@@ -92,10 +92,11 @@ class PraxisPayoutTests(unittest.TestCase):
             "proofASha256": proof_a_sha, "inputSha256": sha256(raw).hexdigest(), "checkpointSha256": checkpoint_sha,
             "preProofHeight": 105, "preProofBlock": "90" * 32,
         }
+        bitcoin_witness = {"txid": "92" * 32, "wtxid": "93" * 32, "block": "94" * 32,
+                           "height": 106, "confirmations": 1, "signedBytesSha256": signed_sha}
         receipt = {
             "target": "target", "zeno": {"contract": "contract", "eligibleMomentum": "eligible"},
-            "bitcoin": {"signedBytesSha256": signed_sha, "fundingHeight": 104, "releaseTipHeight": 105,
-                        "fundingTip": "funding"},
+            "bitcoin": {**bitcoin_witness, "fundingHeight": 104, "releaseTipHeight": 105, "fundingTip": "funding"},
             "nativeCheckpoint": {"cut": "cut"},
             "releaseProof": {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening},
         }
@@ -136,7 +137,8 @@ class PraxisPayoutTests(unittest.TestCase):
         ):
             arguments = (work, receipt, raw, "journal", proof_a_sha)
             result = native_release.replay_registered_proof(*arguments, praxis=True, sp1=sp1)
-            self.assertEqual(result, {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening})
+            self.assertEqual(result, {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening,
+                                      "regtestWitness": bitcoin_witness})
             witness_block.assert_called_once_with(receipt["bitcoin"], pre_proof_height=105,
                                                   pre_proof_block=pins["preProofBlock"])
             layout.assert_called_once_with(work, seal, records=archive)

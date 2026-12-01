@@ -388,9 +388,15 @@ jobs:
           printf '## Accepted release replay\n\n' >> "$GITHUB_STEP_SUMMARY"
           jq -r '"- Source \(.source.runId) attempt \(.source.runAttempt) at \(.source.headSha)\n- Settlement eligible at Momentum \(.checkpoint.height) with cut \(.cut.height)\n- Replayed \(.headerSignaturesReplayed) header signatures and \(.cutStatePathsReplayed) cut paths\n- Recorded \(.recordedPayoutSats)-satoshi regtest payout\n- Selected instance \(.publicInstance)"' \
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '"- Settlement send \(.settlementSend) accepted at Momentum \(.acceptedHeight)"' \
+            "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '.registeredProofB // empty | "- Reverified the registered Proof B bundle \(.bundleSha256) under key \(.verifyingKeySha256) for instance \(.instance)"' \
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
           jq -r '.registeredProofB.praxisCiphertext // empty | "- Replayed the recorded Praxis seal \(.sealSha256) for the \(.ciphertextBytes)-byte ciphertext and matching payout commitment"' \
+            "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.registeredProofB.praxisCiphertext.sp1ProofSha256 // empty | "- Reverified SP1 wrapper \(.)"' \
+            "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.registeredProofB.regtestWitness // empty | "- Verified regtest transaction \(.txid) and witness ID \(.wtxid) in block \(.block) at height \(.height) with \(.confirmations) confirmation\n- Confirmed signed bytes SHA-256 \(.signedBytesSha256)"' \
             "$work/accepted-release-audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

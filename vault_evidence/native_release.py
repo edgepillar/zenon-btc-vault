@@ -233,6 +233,9 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
     verified = {**pins, "bundleSha256": bundle_sha}
     if praxis:
         verified["praxisCiphertext"] = sealed
+        verified["regtestWitness"] = {field: bitcoin[field] for field in (
+            "txid", "wtxid", "block", "height", "confirmations", "signedBytesSha256",
+        )}
     return verified
 
 
@@ -277,7 +280,8 @@ def audit(directory, verifier, key, signature_verifier):
     payload = encode_accepted_input(eligible, contract_paths, target, bitcoin["signedBytesSha256"])
     result = {
         "schema": 1, "source": source, "inputSha256": sha256(payload).hexdigest(), "journal": journal,
-        "proofASha256": proof_a, "acceptedHeight": accepted["height"], "checkpoint": selected,
+        "proofASha256": proof_a, "acceptedHeight": accepted["height"], "settlementSend": accepted["send"],
+        "checkpoint": selected,
         "cut": checkpoint["cut"], "headerSignaturesReplayed": replay["headerSignatures"],
         "cutStatePathsReplayed": replay["cutStatePaths"], "recordedRegtestTxid": bitcoin["txid"],
         "recordedPayoutSats": bitcoin["payoutSats"],
