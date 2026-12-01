@@ -3173,6 +3173,17 @@ the table. Complete opening and the time to exhaust the configured
 interval require separate measurements.
 [Frontier search timing](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46717464512/job/142893404642)
 
+Run `46723088118`, attempt 1, at
+`57ca1e8906abb3646bdfdb17ad036b6d7a5f222f` recovered the same offset
+with the same table size, search range and interval budget after
+deferring signed exponent construction to candidate table matches.
+The search took 947.569 seconds and the Go test command peaked at
+2,819,204 KiB RSS. The signed interval boundaries, recurrence comparison
+and authenticated ciphertext fixture passed in the same job. The two
+hosted measurements observed a 166.760-second difference. Runner
+placement and the random projection can also affect elapsed time.
+[Deferred anchor search and controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46723088118/job/142913545386)
+
 For the same target, the explicit fixed terms of Proposition B.15
 contribute 149,439,957,786,789 operations in its model, excluding the
 code description and lifting. This leaves the counted log2 budget at
