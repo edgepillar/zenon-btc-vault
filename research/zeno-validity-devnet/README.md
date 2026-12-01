@@ -230,6 +230,15 @@ pending cold devnet with its ciphertext workspace reservation.
 [BN254 outer proof](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142946271212) ·
 [Hosted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315098)
 
+GitHub reported loss of runner communication during the primary
+Groth16 job of that attempt. It ended before publishing the fixture,
+and GitHub did not return a downloadable job log. The underlying
+cause is undetermined. The same-attempt recovery job validated the
+failure annotation, downloaded the same outer proof and wrapper
+by artifact ID, and began preparing the pinned Groth16 circuit.
+[Primary Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315050) ·
+[Same-attempt Groth16 recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/143003013816)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext
