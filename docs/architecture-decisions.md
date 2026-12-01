@@ -1779,3 +1779,21 @@ BN254 profile. The operation and subgroup regressions passed in
 both retained proof profiles.
 [Bound and layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586805006/job/142434591740) ·
 [Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586804727)
+
+Two fixed lines at the same Miller position now contribute a product
+with five coefficients computed from the verifying key. The verifier
+proves the two squared G1 scales and their product once and reuses
+them in the double-add rounds and the Frobenius tail. The variable
+lines remain bound to the proof's G2 point. The circuit rejects a
+changed scale product, and the native line-by-line trace checks the
+same final accumulator.
+
+Run `46588446147` used the original registered Proof B in source
+run `46318402491`, attempt 1. At the 2,047-product budget, the layout
+has 3,196,084 Boolean coordinates and 25,061 constraints. Its encoded
+point projection is 69,328,195,744 bytes (64.57 GiB) before the header
+and payout. The BN254 and BW6-761 regressions passed for both proof
+profiles. The layout still exceeds the 10 GiB target and the necessary
+100-bit numerical bound.
+[Retained statement measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46588446147/job/142440004802) ·
+[Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46588222705)

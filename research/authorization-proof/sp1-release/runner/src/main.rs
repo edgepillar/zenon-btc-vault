@@ -55,11 +55,14 @@ async fn main() {
         hex::encode(*sp1_verifier::VK_ROOT_BYTES)
     );
 
-    if mode == "compress" {
+    if mode == "compress" || mode == "prove" {
         assert_eq!(
             pk.verifying_key().bytes32(),
             "0x004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511"
         );
+    }
+
+    if mode == "compress" {
         let proof = client
             .prove(&pk, stdin)
             .with_proof_nonce([0; 4])
@@ -100,6 +103,20 @@ async fn main() {
         assert_eq!(&encoded[4..36], &[0; 32], "success exit code");
         assert_eq!(&encoded[36..68], &*sp1_verifier::VK_ROOT_BYTES, "recursion root");
         assert_eq!(&encoded[68..100], &[0; 32], "registered nonce");
+        sp1_verifier::Groth16Verifier::verify(
+            &encoded,
+            &expected,
+            &pk.verifying_key().bytes32(),
+            *sp1_verifier::GROTH16_VK_BYTES,
+        )
+        .expect("verify the serialized SP1 Groth16 wrapper");
+        let path = env::var_os("RELEASE_SP1_GROTH16_PROOF").expect("outer proof path");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .expect("create the outer proof file");
+        std::io::Write::write_all(&mut file, &encoded).expect("write the verified outer proof");
         println!(
             "RELEASE_SP1_GROTH16_VERIFIED program_vkey={} proof_bytes={}",
             pk.verifying_key().bytes32(),

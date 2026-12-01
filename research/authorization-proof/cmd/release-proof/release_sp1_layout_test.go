@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -17,6 +18,9 @@ import (
 )
 
 const sp1Groth16KeySHA = "4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696"
+
+const sp1ProofHeaderBytes = 4 + 3*fr.Bytes
+const sp1ProofBytes = sp1ProofHeaderBytes + 2*bn254.SizeOfG1AffineUncompressed + bn254.SizeOfG2AffineUncompressed
 
 // The archived registration and the output of SP1 run 46581645712.
 const (
@@ -45,9 +49,32 @@ func TestSP1Groth16Layout(t *testing.T) {
 		t.Fatal("expected a three-point verifier with five public inputs")
 	}
 
-	publicKSum := sp1RetainedPublicPoint(t, &key)
+	inputs := sp1RetainedPublicInputs(t)
+	publicKSum := sp1RetainedPublicPoint(t, &key, inputs)
+	proofPath := os.Getenv("RELEASE_SP1_GROTH16_PROOF")
 	_, _, g1, g2 := bn254.Generators()
-	link := &linkedRelease{wires: make(map[string]int), publicOnly: true}
+	proof := groth254.Proof{Ar: g1, Krs: g1, Bs: g2}
+	if proofPath != "" {
+		raw, err := readInput(proofPath, sp1ProofBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proof, err = decodeSP1Groth16Proof(raw, sha256.Sum256(keyBytes), inputs[3].Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := groth254.Verify(&proof, &key, inputs); err != nil {
+			t.Fatalf("the outer proof does not verify for the retained statement: %v", err)
+		}
+		changedInputs := append(fr.Vector(nil), inputs...)
+		one := fr.One()
+		changedInputs[1].Add(&changedInputs[1], &one)
+		if err := groth254.Verify(&proof, &key, changedInputs); err == nil {
+			t.Fatal("the verifier accepted the outer proof with a changed journal")
+		}
+		t.Logf("SP1_GROTH16_NATIVE_VERIFIED bytes=%d sha256=%x changed_journal=rejected", len(raw), sha256.Sum256(raw))
+	}
+	link := &linkedRelease{wires: make(map[string]int), publicOnly: proofPath == ""}
 	var alphaNeg bn254.G1Affine
 	var gammaNeg, deltaNeg bn254.G2Affine
 	alphaNeg.Neg(&key.G1.Alpha)
@@ -58,11 +85,11 @@ func TestSP1Groth16Layout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	variable, err := bindVariableMillerLines(g2, link)
+	variable, err := bindVariableMillerLines(proof.Bs, link)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bindMillerProduct("groth16", []bn254.G1Affine{g1, g1},
+	if err := bindMillerProduct("groth16", []bn254.G1Affine{proof.Ar, proof.Krs},
 		[]millerLineTable{variable, bn254.PrecomputeLines(deltaNeg)}, &fixed,
 		[]string{"proof.A", "proof.Krs"}, link); err != nil {
 		t.Fatal(err)
@@ -87,6 +114,16 @@ func TestSP1Groth16Layout(t *testing.T) {
 				budget, paperBN254PointBytes(bits, rowPoints, coset, 8))
 		}
 		if budget == 2047 {
+			if proofPath != "" {
+				packed, err := compact.Pack(shared)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := compact.CheckRows(packed); err != nil {
+					t.Fatal(err)
+				}
+				t.Logf("SP1_GROTH16_BQS_VERIFIED witness_bytes=%d", len(packed))
+			}
 			var miller, variableG2, other int
 			for i, privateBits := range compact.BlockWitnessBits() {
 				name := link.stages[i].name
@@ -111,9 +148,9 @@ func TestSP1Groth16Layout(t *testing.T) {
 	t.Logf("PRAXIS_TABLE4_REFERENCE point_bytes=%d paper_metadata_bytes=410 total_bytes=%d", reference, reference+410)
 }
 
-// sp1RetainedPublicPoint reconstructs the verifier's linear combination
-// from the independently replayed registration and the qualified guest.
-func sp1RetainedPublicPoint(t *testing.T, key *groth254.VerifyingKey) bn254.G1Affine {
+// sp1RetainedPublicInputs reconstructs the statement from the replayed
+// registration and the qualified guest.
+func sp1RetainedPublicInputs(t *testing.T) fr.Vector {
 	t.Helper()
 	instanceText := os.Getenv("RELEASE_SP1_REGISTERED_INSTANCE")
 	keyText := os.Getenv("RELEASE_SP1_PROOF_B_KEY_SHA")
@@ -143,10 +180,16 @@ func sp1RetainedPublicPoint(t *testing.T, key *groth254.VerifyingKey) bn254.G1Af
 	}
 	// SP1 orders the program key, journal, exit code, recursion root and
 	// nonce. Success and the registered nonce are both zero.
-	inputs := []fr.Element{
+	inputs := fr.Vector{
 		fieldElement(sp1ProgramKey), fieldElement(sp1JournalScalar), {},
 		fieldElement(sp1RecursionRoot), {},
 	}
+	t.Logf("SP1_GROTH16_RETAINED_STATEMENT public_inputs=%d key_sha256=%s", len(inputs), sp1Groth16KeySHA)
+	return inputs
+}
+
+func sp1RetainedPublicPoint(t *testing.T, key *groth254.VerifyingKey, inputs fr.Vector) bn254.G1Affine {
+	t.Helper()
 	var point bn254.G1Affine
 	if _, err := point.MultiExp(key.G1.K[1:], inputs, ecc.MultiExpConfig{}); err != nil {
 		t.Fatal(err)
@@ -155,8 +198,59 @@ func sp1RetainedPublicPoint(t *testing.T, key *groth254.VerifyingKey) bn254.G1Af
 	if point.IsInfinity() {
 		t.Fatal("the registered input sum must be finite")
 	}
-	t.Logf("SP1_GROTH16_RETAINED_STATEMENT public_inputs=%d key_sha256=%s", len(inputs), sp1Groth16KeySHA)
 	return point
+}
+
+func decodeSP1Groth16Proof(raw []byte, keyHash, recursionRoot [32]byte) (groth254.Proof, error) {
+	var proof groth254.Proof
+	var zero [fr.Bytes]byte
+	if len(raw) != sp1ProofBytes || !bytes.Equal(raw[:4], keyHash[:4]) ||
+		!bytes.Equal(raw[4:36], zero[:]) || !bytes.Equal(raw[36:68], recursionRoot[:]) ||
+		!bytes.Equal(raw[68:sp1ProofHeaderBytes], zero[:]) {
+		return proof, errors.New("invalid SP1 outer proof length or registered header")
+	}
+	points := raw[sp1ProofHeaderBytes:]
+	for _, point := range []struct {
+		decode   func([]byte) (int, error)
+		infinity func() bool
+		width    int
+	}{
+		{proof.Ar.SetBytes, proof.Ar.IsInfinity, bn254.SizeOfG1AffineUncompressed},
+		{proof.Bs.SetBytes, proof.Bs.IsInfinity, bn254.SizeOfG2AffineUncompressed},
+		{proof.Krs.SetBytes, proof.Krs.IsInfinity, bn254.SizeOfG1AffineUncompressed},
+	} {
+		width, err := point.decode(points[:point.width])
+		if err != nil || width != point.width || point.infinity() {
+			return groth254.Proof{}, errors.New("invalid uncompressed point in SP1 outer proof")
+		}
+		points = points[point.width:]
+	}
+	return proof, nil
+}
+
+func TestSP1Groth16ProofEncoding(t *testing.T) {
+	_, _, g1, g2 := bn254.Generators()
+	keyHash := sha256.Sum256([]byte("verifying key header fixture"))
+	recursionRoot := sha256.Sum256([]byte("recursion root fixture"))
+	proof := groth254.Proof{Ar: g1, Bs: g2, Krs: g1}
+	var header [sp1ProofHeaderBytes]byte
+	copy(header[:4], keyHash[:4])
+	copy(header[36:68], recursionRoot[:])
+	raw := append(header[:], proof.MarshalSolidity()...)
+	decoded, err := decodeSP1Groth16Proof(raw, keyHash, recursionRoot)
+	if err != nil || !decoded.Ar.Equal(&g1) || !decoded.Bs.Equal(&g2) || !decoded.Krs.Equal(&g1) {
+		t.Fatalf("the Gnark proof point encoding did not round-trip: %v", err)
+	}
+	for _, offset := range []int{0, 35, 67, 99, sp1ProofHeaderBytes} {
+		changed := bytes.Clone(raw)
+		changed[offset] ^= 0x80
+		if _, err := decodeSP1Groth16Proof(changed, keyHash, recursionRoot); err == nil {
+			t.Fatalf("the decoder accepted changed data at offset %d", offset)
+		}
+	}
+	if _, err := decodeSP1Groth16Proof(raw[:len(raw)-1], keyHash, recursionRoot); err == nil {
+		t.Fatal("the decoder accepted a truncated proof")
+	}
 }
 
 // Proposition 5.7 with Table 4's factor grid and quotient chunk count.

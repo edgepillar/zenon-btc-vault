@@ -375,27 +375,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Measure the direct SP1 Groth16 verifier layout
-        if: inputs.sprint_b == 'release-sp1-layout'
-        shell: bash
-        working-directory: research/authorization-proof
-        timeout-minutes: 8
-        run: |
-          umask 077
-          work="$ACCEPTED_WORK"
-          jq -e '.registeredProofB | type == "object"' "$work/accepted-release-audit.json" >/dev/null
-          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
-          export RELEASE_SP1_GROTH16_KEY="$work/sp1-groth16.vk"
-          instance="$(jq -er '.registeredProofB.instance' "$work/accepted-release-audit.json")"
-          key_sha="$(jq -er '.registeredProofB.verifyingKeySha256' "$work/accepted-release-audit.json")"
-          export RELEASE_SP1_REGISTERED_INSTANCE="$instance" RELEASE_SP1_PROOF_B_KEY_SHA="$key_sha"
-          url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
-          curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
-          timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s \
-            -run '^TestBoundedProductSum$' ./internal/directfp
-          timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16Layout$' ./cmd/release-proof |
-            tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Run the SP1 wrapper on the registered Proof B
         if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove'
         shell: bash
@@ -409,6 +388,40 @@ jobs:
         with:
           name: sp1-release-compressed-proof
           path: ${{ env.ACCEPTED_WORK }}/sp1-compressed-proof.bin
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Check the direct SP1 Groth16 relation and measure its layout
+        if: inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove'
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 8
+        env:
+          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' }}
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          jq -e '.registeredProofB | type == "object"' "$work/accepted-release-audit.json" >/dev/null
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
+          export RELEASE_SP1_GROTH16_KEY="$work/sp1-groth16.vk"
+          instance="$(jq -er '.registeredProofB.instance' "$work/accepted-release-audit.json")"
+          key_sha="$(jq -er '.registeredProofB.verifyingKeySha256' "$work/accepted-release-audit.json")"
+          export RELEASE_SP1_REGISTERED_INSTANCE="$instance" RELEASE_SP1_PROOF_B_KEY_SHA="$key_sha"
+          if [[ "$VERIFY_OUTER_PROOF" == true ]]; then
+            export RELEASE_SP1_GROTH16_PROOF="$work/sp1-groth16-proof.bin"
+          fi
+          url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
+          curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
+          timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s \
+            -run '^TestBoundedProductSum$' ./internal/directfp
+          timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding)$' ./cmd/release-proof |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-sp1-prove'
+        with:
+          name: sp1-release-groth16-proof
+          path: ${{ env.ACCEPTED_WORK }}/sp1-groth16-proof.bin
           if-no-files-found: error
           retention-days: 90
 

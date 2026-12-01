@@ -86,13 +86,15 @@ sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA25
 if [[ "$mode" == guest ]]; then
   exit 0
 fi
-if [[ "$mode" == compress ]]; then
+if [[ "$mode" == compress || "$mode" == prove ]]; then
   printf '%s  %s\n' f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6 Cargo.lock |
     sha256sum --check --status
   printf '%s  %s\n' 64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9 "$build_root/sp1-elf/proof-b.elf" |
     sha256sum --check --status
-  export RELEASE_SP1_COMPRESSED="$work/sp1-compressed-proof.bin"
 fi
+
+export RELEASE_SP1_COMPRESSED="$work/sp1-compressed-proof.bin"
+export RELEASE_SP1_GROTH16_PROOF="$work/sp1-groth16-proof.bin"
 
 # The SDK's host build generates its protobuf bindings.
 fetch_pinned https://github.com/protocolbuffers/protobuf/releases/download/v33.6/protoc-33.6-linux-x86_64.zip \
@@ -113,4 +115,6 @@ timeout --kill-after=15s "$([[ "$mode" == execute ]] && echo 5m || echo 70m)" /u
 if [[ "$mode" == compress ]]; then
   test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
   sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+elif [[ "$mode" == prove ]]; then
+  test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
 fi
