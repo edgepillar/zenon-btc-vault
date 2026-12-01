@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# This runs inside the systemd unit so the counters include every prover
+# descendant, including the native executor and short-lived workers.
+group="$(awk -F: '$1 == "0" && $2 == "" { print $3 }' /proc/self/cgroup)"
+[[ -n "$group" && "$group" != / ]]
+cgroup="/sys/fs/cgroup$group"
+[[ -r "$cgroup/memory.current" && -r "$cgroup/memory.peak" && -r "$cgroup/memory.stat" ]]
+
+sample_memory() {
+  while true; do
+    printf 'RELEASE_SP1_CGROUP elapsed_seconds=%d current=%s peak=%s %s\n' \
+      "$SECONDS" "$(cat "$cgroup/memory.current")" "$(cat "$cgroup/memory.peak")" \
+      "$(awk '$1 ~ /^(anon|file|kernel|shmem)$/ { printf "%s=%s ", $1, $2 }' "$cgroup/memory.stat")"
+    sleep 30
+  done
+}
+
+sample_memory &
+observer=$!
+trap 'kill "$observer" 2>/dev/null || true; wait "$observer" 2>/dev/null || true' EXIT
+"$@"

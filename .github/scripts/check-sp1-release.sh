@@ -139,6 +139,7 @@ run_bounded_sp1() {
   shift
   local gib=1073741824
   local memory_available_kib memory_max=$((11 * gib)) memory_high
+  local -a profile_env=()
   local -a service_env=()
   for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
       GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 \
@@ -170,9 +171,20 @@ run_bounded_sp1() {
     for variable in NUM_SPLICING_WORKERS SPLICING_BUFFER_SIZE NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE \
         SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE NUM_CORE_WORKERS CORE_BUFFER_SIZE NUM_SETUP_WORKERS SETUP_BUFFER_SIZE \
         NUM_PREPARE_REDUCE_WORKERS PREPARE_REDUCE_BUFFER_SIZE NUM_RECURSION_EXECUTOR_WORKERS RECURSION_EXECUTOR_BUFFER_SIZE \
-        NUM_RECURSION_PROVER_WORKERS RECURSION_PROVER_BUFFER_SIZE NUM_DEFERRED_WORKERS DEFERRED_BUFFER_SIZE; do
+        NUM_RECURSION_PROVER_WORKERS RECURSION_PROVER_BUFFER_SIZE NUM_DEFERRED_WORKERS DEFERRED_BUFFER_SIZE \
+        GLOBAL_MEMORY_BUFFER_SIZE; do
       service_env+=("--setenv=SP1_WORKER_$variable=1")
     done
+    profile_env+=(--setenv=MEMORY_LIMIT=4294967296 --setenv=SHARD_SIZE=262144 \
+      --setenv=ELEMENT_THRESHOLD=33554432 --setenv=HEIGHT_THRESHOLD=524288 \
+      --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=1048576 --setenv=MALLOC_ARENA_MAX=2 \
+      --setenv=RUST_LOG=sp1_prover::worker::controller::core=debug,sp1_prover::worker::prover::core=debug,sp1_prover::worker::prover::recursion=debug)
+    printf 'RELEASE_SP1_TRACE_PROFILE executor_limit=4294967296 shard_cycles=262144 element_threshold=33554432 height_threshold=524288 trace_chunk_entries=1048576 malloc_arenas=2\n'
+    set -- /usr/bin/bash "$GITHUB_WORKSPACE/.github/scripts/observe-sp1-memory.sh" "$@"
+  else
+    profile_env+=(--setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=524288 \
+      --setenv=ELEMENT_THRESHOLD=67108864 --setenv=HEIGHT_THRESHOLD=1048576 \
+      --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152)
   fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
   echo "RELEASE_SP1_PHASE $phase"
@@ -180,11 +192,8 @@ run_bounded_sp1() {
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
     --property=MemoryAccounting=yes --property="MemoryHigh=$memory_high" --property="MemoryMax=$memory_max" \
     --property=MemorySwapMax=0 --property=CPUQuota=300% \
-    --setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=524288 --setenv=ELEMENT_THRESHOLD=67108864 \
-    --setenv=HEIGHT_THRESHOLD=1048576 --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
-    --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152 \
-    --setenv=RUST_LOG=sp1_prover::worker::controller::compress=info,sp1_prover::worker::prover::core=info,sp1_prover::worker::prover::recursion=info \
-    "${service_env[@]}" "$@" || status=$?
+    --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
+    "${profile_env[@]}" "${service_env[@]}" "$@" || status=$?
   systemctl show "vault-sp1-$phase" --property=Result,ExecMainCode,ExecMainStatus,MemoryPeak || true
   printf 'RELEASE_SP1_PHASE_EXIT %s %d\n' "$phase" "$status"
   return "$status"
