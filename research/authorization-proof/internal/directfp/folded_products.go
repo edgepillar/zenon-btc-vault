@@ -12,7 +12,10 @@ import (
 
 func init() { solver.RegisterHint(foldedProductSumWitness, foldedWordWitness) }
 
-const compactFoldedBits = 4
+const (
+	millerFoldedBits = 5
+	g2FoldedBits     = 4
+)
 
 // Centered representatives preserve the monomials modulo the base field.
 func foldRadixPowers(coefficient *big.Int, digitBits, digits int) []*big.Int {
@@ -45,7 +48,8 @@ type foldedDigitFormat struct {
 
 var (
 	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
-	compactFoldedFormat = newFoldedDigitFormat(compactFoldedBits, nil)
+	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
+	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -426,7 +430,7 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		return errors.New("invalid folded low modulus")
 	}
 	digitBits := int(in[3].Int64())
-	if digitBits != limbBits && digitBits != compactFoldedBits {
+	if digitBits != limbBits && digitBits != millerFoldedBits && digitBits != g2FoldedBits {
 		return errors.New("invalid folded digit width")
 	}
 	digits := (fp.Bits + digitBits - 1) / digitBits

@@ -77,8 +77,11 @@ func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Right)
 	assertCanonical(api, c.Result)
 	f := field{api: api}
-	if c.Format == compactFoldedBits {
-		f.compactFold = &foldedOperandCache{format: &compactFoldedFormat}
+	switch c.Format {
+	case millerFoldedBits:
+		f.compactFold = &foldedOperandCache{format: &millerFoldedFormat}
+	case g2FoldedBits:
+		f.compactFold = &foldedOperandCache{format: &g2FoldedFormat}
 	}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
@@ -92,7 +95,7 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	for _, format := range []int{limbBits, compactFoldedBits} {
+	for _, format := range []int{limbBits, millerFoldedBits, g2FoldedBits} {
 		for _, sign := range []int64{1, -1} {
 			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Format: format})
 			if err != nil {

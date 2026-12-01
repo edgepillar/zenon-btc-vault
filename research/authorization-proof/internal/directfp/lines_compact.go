@@ -10,7 +10,7 @@ func AssertMillerG2Axis(api frontend.API, scale Limbs, lead Fp2, base, end, scal
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api: api, compactFold: &foldedOperandCache{format: &compactFoldedFormat}}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &g2FoldedFormat}}
 	f.checkMillerInputs(true, scale, lead.A0, lead.A1, base.X.A0, base.X.A1, base.Y.A0, base.Y.A1,
 		end.X.A0, end.X.A1, end.Y.A0, end.Y.A1, endX.A0, endX.A1, last.C3.A0, last.C3.A1, last.C4.A0, last.C4.A1)
 	xScale := f.square2(lead)
@@ -37,7 +37,7 @@ func AssertCompactG2DoubleLine(api frontend.API, beforeX, afterX Fp2, previous, 
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api: api, compactFold: &foldedOperandCache{format: &compactFoldedFormat}}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &g2FoldedFormat}}
 	f.checkCompactG2Line(beforeX, previous)
 	f.checkCompactG2Line(afterX, line)
 	f.assertCompactG2Incidence(beforeX, previous, line, 1)
@@ -58,7 +58,7 @@ func AssertCompactG2DoubleAddLines(api frontend.API, beforeX, afterX Fp2, addend
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api: api, compactFold: &foldedOperandCache{format: &compactFoldedFormat}}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &g2FoldedFormat}}
 	first, second := lines[0], lines[1]
 	f.checkCompactG2Line(beforeX, previous)
 	f.checkCompactG2Line(afterX, first)

@@ -17,7 +17,7 @@ func AssertMillerAxisScales(api frontend.API, lead Fp2, scale MillerScale, coeff
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api: api, compactFold: &foldedOperandCache{format: &compactFoldedFormat}}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &g2FoldedFormat}}
 	f.checkMillerInputs(true, lead.A0, lead.A1, scale.NegXOverY, scale.YInverse)
 	for i, value := range [2]Limbs{scale.NegXOverY, scale.YInverse} {
 		f.assertProductSum([]weightedProduct{{lead.A0, value, 1, nil}}, coefficients[i].A0)

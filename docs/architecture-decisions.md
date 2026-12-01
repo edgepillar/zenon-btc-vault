@@ -2877,6 +2877,15 @@ still requires at most 470,756 coordinates at the tested row count and
 Gaussian parameter, leaving a gap of 183,724 coordinates.
 [Revised G2 layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46659628830/job/142685359090)
 
+The first four-bit Miller trial at
+`a4c174aa60acb54e8944fcda27b739ec605001ee` passed the arithmetic
+controls and stopped when the 1,023-product ciphertext plan refused
+the resulting domain or chunk layout. The plan process took 90.22
+seconds and peaked at 5,247,504 KiB. Five-bit Miller digits remain
+the measured profile. The follow-up comparison reports dimensions
+even when the selected plan rejects the candidate.
+[Four-bit trial and plan refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46666181098/job/142708642588)
+
 The parameter checker takes the row coset size explicitly. The active
 SP1 layout uses 1,024. The archived unstructured SIS reference jobs
 pin 512 so their parameters remain reproducible.
@@ -2917,5 +2926,12 @@ archived native proof. Opening verifies the proof against the
 registered journal, checks the linked witness and stream bindings,
 and compares the authenticated plaintext to the fixture. Search uses
 one bounded baby-step table and interleaved giant-step workers.
+The Linux controls passed the signed interval boundaries and bounded
+ciphertext round trip with the parallel search.
+The next revision uses a linear projection of the shared sign class
+and a reciprocal polynomial recurrence to avoid an Fp6 multiplication
+at each step. Each candidate still needs an exact target-group check.
 The fixture has no Bitcoin payout. A fresh pre-Settlement seal and
 the resulting authenticated Taproot spend need their own evidence.
+[Parallel signed-search controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663696809/job/142699785767) ·
+[Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)
