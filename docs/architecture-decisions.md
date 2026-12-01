@@ -2072,3 +2072,33 @@ target remain open.
 [24-bit trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46600588409/job/142480534350) ·
 [14-bit layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601023376/job/142481984579) ·
 [14-bit archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601047222)
+
+The 11-bit trial met the arithmetic bounds. Its SP1 layout used
+1,495,618 Boolean coordinates and projected 32,296,375,104 encoded point
+bytes (30.08 GiB). The template counts attribute 379,456 private bits
+to the 44 doubling steps and 309,414 to the 21 doubling-and-addition
+steps. The signed Taproot regression for the original Proof B verifier
+required a `2^29` evaluation domain at its largest tested product budget.
+BN254 supports up to `2^28`. The 11-bit change was reverted so the
+original Proof B layout continues to fit the field.
+[11-bit SP1 measurement and template counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601726584/job/142484370376) ·
+[Original Proof B domain failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601728173/job/142484377289)
+
+#### Shared canonical G2 inputs
+
+The scaled base, its negation and the intercept scale have canonical
+representations checked once by the scaling and negation stages. Every
+line step checks its output point for the following step. The linked
+consumers use those same wires and retain their packing widths.
+Standalone checks still enforce canonical inputs locally.
+
+At 14-bit limbs, the G2 line stages now use 249,202 private Boolean
+coordinates, down from 262,578. The selected layout has 1,488,074 total
+Boolean coordinates, 10,879 constraints and a 16,777,216-point domain.
+It projects 32,133,885,568 bytes (29.93 GiB) of points before the header
+and payout. The 44 doubling stages account for 384,032 of the 708,332
+private Miller coordinates. The 21 doubling-and-addition stages account
+for 313,152. The 10 GiB ciphertext and the required Praxis numeric
+bounds remain open.
+[14-bit layout and template counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46602321942/job/142486399959) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46602322040)
