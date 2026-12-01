@@ -150,10 +150,10 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	}
 	_, err = solve(t, outside)
 	var rejected *bn254cs.UnsatisfiedConstraintError
-	// The last sixteen constraints compare the four limbs of each of the
-	// four coordinates in the subgroup identity. Require this control to
+	// The last constraints compare the limbs of the four base-field
+	// coordinates in the subgroup identity. Require this control to
 	// reach that identity, after passing the twist and arithmetic checks.
-	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-16 {
+	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-4*len(directfp.Limbs{}) {
 		t.Fatalf("expected the subgroup identity to reject the control: %v", err)
 	}
 	subgroupRow := rejected.CID
@@ -230,7 +230,7 @@ func checkMillerG2Membership(t *testing.T, proofPoint bn254.G2Affine) {
 	}
 	err := solve(outside, loopPoint(outside))
 	var rejected *bn254cs.UnsatisfiedConstraintError
-	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-16 {
+	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-4*len(directfp.Limbs{}) {
 		t.Fatalf("the subgroup identity must reject the outside point with its genuine Miller point: %v", err)
 	}
 	t.Logf("MILLER_G2_MEMBERSHIP constraints=%d retained_point=accepted changed_loop_point=rejected outside_subgroup=rejected",
