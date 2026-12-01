@@ -3110,6 +3110,18 @@ removing all quotient and carry coordinates leaves 526,909 bits,
 The `sp1_window_plan_only` test verifies the packed proof and reports
 the arithmetic breakdown without generating another ciphertext.
 
+Run `46728587265`, attempt 1, at
+`bb9636b07a59c813fa9821ccffb860e237babce9` reverified the same proof
+and statement in plan-only mode. The shared coordinates include
+204,216 bits for Miller accumulators, 36,576 for Miller square
+intermediates, 81,280 for G2 lines, 38,608 for G2 points and 12,702
+for other shared inputs. The two accumulator categories account for
+240,792 bits. Halving those representatives before accounting for
+their additional checking constraints would leave 495,940 bits,
+1,256 above the maximum-payout target. The run produced no ciphertext
+and uploaded zero artifacts.
+[Verified coordinate breakdown](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46728587265/job/142933367430)
+
 The reference implementation of *Pairing Proofs and Polynomial Ring
 Relations* batches extension-field products using challenges derived
 from commitments to the remainders and aggregated quotients. Its
