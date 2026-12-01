@@ -49,18 +49,28 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		f.assertCanonical12(*residue)
 		work = f.mul12(work, *residue)
 	}
+	evaluated := make([]evaluatedMillerLine, 0, len(lines))
 	for i, scale := range scales {
 		assertCanonical(api, scale.NegXOverY, scale.YInverse)
-		for j, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
+		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
 			assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
-			c3 := f.mul2ByBase(line.R0, scale.NegXOverY)
-			c4 := f.mul2ByBase(line.R1, scale.YInverse)
-			factors := linePowers(c3, c4)
-			if i == len(scales)-1 && j == linesPerPair-1 {
-				f.convolveTower(work.powers(), factors, 6, false, after.powers())
-			} else {
-				work = f.mul12Sparse(work, factors)
-			}
+			evaluated = append(evaluated, evaluatedMillerLine{
+				c3: f.mul2ByBase(line.R0, scale.NegXOverY),
+				c4: f.mul2ByBase(line.R1, scale.YInverse),
+			})
+		}
+	}
+	for i := 0; i < len(evaluated); i += 2 {
+		var factors []towerTerm
+		if i+1 < len(evaluated) {
+			factors = f.pairLinePowers(evaluated[i], evaluated[i+1])
+		} else {
+			factors = evaluated[i].powers()
+		}
+		if i+2 >= len(evaluated) {
+			f.convolveTower(work.powers(), factors, 6, false, after.powers())
+		} else {
+			work = f.mul12Sparse(work, factors)
 		}
 	}
 	return nil
@@ -71,9 +81,21 @@ func (f field) square12(a Fp12) Fp12 {
 	return fp12FromPowers(f.convolveTower(terms, terms, 6, true, nil))
 }
 
-func linePowers(c3, c4 Fp2) []towerTerm {
+type evaluatedMillerLine struct{ c3, c4 Fp2 }
+
+func (line evaluatedMillerLine) powers() []towerTerm {
 	one := Fp2{Limbs{1, 0, 0, 0}, zero}
-	return []towerTerm{{0, one}, {1, c3}, {3, c4}}
+	return []towerTerm{{0, one}, {1, line.c3}, {3, line.c4}}
+}
+
+// A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
+// Reducing the short product first avoids two dense accumulator updates.
+func (f field) pairLinePowers(a, b evaluatedMillerLine) []towerTerm {
+	coefficients := f.convolveTower(a.powers(), b.powers(), 6, false, nil)
+	return []towerTerm{
+		{0, coefficients[0]}, {1, coefficients[1]}, {2, coefficients[2]},
+		{3, coefficients[3]}, {4, coefficients[4]},
+	}
 }
 
 func (f field) mul2ByBase(a Fp2, b Limbs) Fp2 {

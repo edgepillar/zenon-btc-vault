@@ -119,6 +119,10 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target [
 	}
 	product := make([]Fp2, degree)
 	for i, coefficient := range coefficients {
+		if len(coefficient.real) == 0 {
+			product[i] = Fp2{zero, zero}
+			continue
+		}
 		product[i] = Fp2{f.productSum(coefficient.real), f.productSum(coefficient.imaginary)}
 	}
 	return product
