@@ -323,6 +323,13 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     # Proposition B.15 counts the adversary and monitored calls separately
     # from the fixed setup and polynomial-time lifting costs.
     counted_reduction_ops = query_budget + 148 * (query_budget - 1) + (ring_degree + 5) * query_budget
+    reduction_monitor = {
+        "adversary_operations": query_budget,
+        "group_query_cap": query_budget - 1,
+        "hash_query_cap_per_oracle": query_budget,
+        "operations_before_setup_and_lifting": counted_reduction_ops,
+        "log2_operations_before_setup_and_lifting": log2(counted_reduction_ops),
+    }
     framing_bytes_for_35_byte_payload = 504 + 16 + 35
     if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
             or row_points < coset * remainder_chunks
@@ -381,6 +388,41 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         g1_labels = 1 + (2 * left + 1) * (witness_bits + 1) + quotient_width + remainder_width - remainder_width // coset
         g2_labels = (1 + 12 * right * (witness_bits + 1)
                      + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
+        # Proposition B.15's fixed terms in its field-operation model.
+        # Use the modeled 35-byte message length. Code length and LIFT
+        # have no concrete operation bound in the paper.
+        coordinates = witness_bits + 1
+        msis_rows = largest_grid["msis_rows"]
+        msis_columns = (witness_bits + ring_degree - 1) // ring_degree
+        matrix_rank = msis_rows * ring_degree
+        chunks = quotient_chunks + remainder_chunks
+        message_labels = (35 * 8 + q.bit_length() - 1) // q.bit_length()
+        ct2_elements = (g2_labels - 1) // 2
+        initial_evaluation = (
+            3 * coordinates + 19
+            + 7 * forms // 2 + quotient_width + remainder_width + chunks + 3
+            + 9 * matrix_rank * coordinates + 3 * forms
+            + 5 * left + 3 * right + 3 * forms // 2
+            + 13 * right * coordinates + 17 * right
+            + (4 * coordinates + 6) * (points - 1) + 2
+            + (2 * left + 24 * right + 4) * coordinates
+            + quotient_width + remainder_width - remainder_width // coset
+            + 3 * forms * chunks + 13 * forms + 3 * right + ct2_elements + 22
+        )
+        labels = g1_labels + g2_labels + 2
+        post = 4 * coordinates + 2 * (18 * coordinates + 3) + 2 * (
+            (9 * matrix_rank + 5) * coordinates + 21 * matrix_rank + 33
+        )
+        setup = 1 + 2 * msis_rows * msis_columns + msis_rows * (ring_degree + 2) + 6 + message_labels + 256
+        description_data = (2 * coordinates + 4) * points + 1 + message_labels
+        fixed_terms = 8 * initial_evaluation + 3 * labels + 2 * post + setup + description_data
+        reduction_monitor.update({
+            "fixed_operations_excluding_code_and_lifting": fixed_terms,
+            "log2_counted_operations_excluding_code_and_lifting": log2(counted_reduction_ops + fixed_terms),
+            # There are at most two LIFT calls per reduction and at
+            # most 32 integer programs of dimension four per extension.
+            "max_lift_integer_programs_per_reduction": 64 * (witness_bits - 1),
+        })
         theta = Fraction(2**20 - 1, 2**221)
         early, slack = generic_extraction_bounds(q, points, forms, left, g1_labels, g2_labels, theta)
         numeric = {
@@ -395,8 +437,8 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
             largest_grid["msis_input"] = {
                 "modulus": q,
                 "ring_degree": ring_degree,
-                "rows": largest_grid["msis_rows"],
-                "columns": (witness_bits + ring_degree - 1) // ring_degree,
+                "rows": msis_rows,
+                "columns": msis_columns,
                 "norm_bound": candidate["norm_bound"],
             }
     return {
@@ -409,13 +451,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "grid_count_within_framed_budget": len(grids),
         "largest_form_grid": largest_grid,
         "opening_window": bn254_opening_window(witness_bits, search_range),
-        "reduction_monitor_at_lambda_100": {
-            "adversary_operations": query_budget,
-            "group_query_cap": query_budget - 1,
-            "hash_query_cap_per_oracle": query_budget,
-            "operations_before_setup_and_lifting": counted_reduction_ops,
-            "log2_operations_before_setup_and_lifting": log2(counted_reduction_ops),
-        },
+        "reduction_monitor_at_lambda_100": reduction_monitor,
         "necessary_i5_at_lambda_100": {
             "witness_bits_upper_bound": floor_nth_root(i5_cube_bound, 3),
             "witness_bits_within_bound": witness_bits**3 <= i5_cube_bound,

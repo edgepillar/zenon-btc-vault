@@ -3124,3 +3124,12 @@ honest sampling and coverage. Opening time and cryptographic security
 require their own evidence.
 [Centered sampler and search analysis, Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=48) ·
 [Search window calculation](../research/authorization-proof/praxis_parameter_check.py)
+
+For the same target, the explicit fixed terms of Proposition B.15
+contribute 149,439,957,786,789 operations in its model, excluding the
+code description and lifting. This leaves the counted log2 budget at
+107.768184 to six decimal places. Lemma B.9 allows up to 31,615,936
+integer programs of dimension at most four across the two lifting
+calls in a reduction. Their concrete cost and the Hermite normal form
+cost remain open.
+[Lifting and reduction cost, Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=58)
