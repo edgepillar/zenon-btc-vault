@@ -6,6 +6,9 @@ import (
 	"errors"
 	"math"
 
+	"github.com/consensys/gnark-crypto/ecc/bn254"
+	bnfp "github.com/consensys/gnark-crypto/ecc/bn254/fp"
+	bnfr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fp"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
@@ -13,76 +16,127 @@ import (
 )
 
 const (
-	streamMagic = "ZBVPX\x00\x00\x02"
-	gtBytes     = 6 * fp.Bytes
-	nonceBytes  = 12
-	payloadTag  = 16
-	headerBytes = len(streamMagic) + 3*sha256.Size + gtBytes + nonceBytes + 4
+	streamMagic      = "ZBVPX\x00\x00\x02"
+	gtBytes          = 6 * fp.Bytes
+	nonceBytes       = 12
+	payloadTag       = 16
+	headerBytes      = len(streamMagic) + 3*sha256.Size + gtBytes + nonceBytes + 4
+	bn254HeaderBytes = len(streamMagic) + 3*sha256.Size + 12*bnfp.Bytes + nonceBytes + 4
 )
 
 // Parameters select the ring and the factor grid of Praxis Figure 9.
 // Admissibility and Module-SIS hardness also depend on the statement.
-type Parameters struct {
+type Parameters = curveParameters[fr.Element]
+
+// BN254Parameters selects the ring and the factor grid over BN254 Fr.
+// A structurally valid layout does not establish security admissibility.
+type BN254Parameters = curveParameters[bnfr.Element]
+
+type curveParameters[E any] struct {
 	RingDegree, MatrixRows          int
 	LeftLegs, RightLegs             int
 	QuotientChunks, RemainderChunks int
-	ExtensionConstant               fr.Element
+	ExtensionConstant               E
 	SearchRange                     uint64
 }
 
-type cipherLayout struct {
-	Parameters
+type streamLayout[E any] struct {
+	curveParameters[E]
 	bits, coset, rowPoints, points int
 	forms, cells, legs             int
 	quotientWidth, remainderWidth  int
 	g1PerCoordinate                int
 	g2PerCoordinate                int
+	omega                          E
 }
 
+type cipherLayout struct{ streamLayout[fr.Element] }
+
 func newCipherLayout(p Parameters, statement *bqs.WideLinkedSystem) (cipherLayout, error) {
+	if statement == nil {
+		return cipherLayout{}, errors.New("missing Praxis statement")
+	}
+	layout, err := newStreamLayout(p, statement, 1<<26, extensionRoot)
+	return cipherLayout{layout}, err
+}
+
+type statementDimensions interface {
+	Constraints() int
+	WitnessBits() int
+	CosetSize() int
+}
+
+func newStreamLayout[E any](p curveParameters[E], statement statementDimensions, maxDomain int,
+	extension func(E, int) (E, error)) (streamLayout[E], error) {
 	const maxForms = 1 << 20
-	if statement == nil || p.RingDegree < 1 || p.RingDegree&(p.RingDegree-1) != 0 ||
+	if p.RingDegree < 1 || p.RingDegree&(p.RingDegree-1) != 0 ||
 		p.MatrixRows < 1 || p.MatrixRows >= maxForms/p.RingDegree || p.LeftLegs < 1 ||
 		p.RightLegs < 1 || p.SearchRange < 1 || p.SearchRange == math.MaxUint64 {
-		return cipherLayout{}, errors.New("invalid Praxis ciphertext parameters")
+		return streamLayout[E]{}, errors.New("invalid Praxis ciphertext parameters")
 	}
 	n := (p.MatrixRows + 1) * p.RingDegree
 	if n%2 != 0 || (n/2)%p.LeftLegs != 0 || p.RightLegs != (n/2)/p.LeftLegs {
-		return cipherLayout{}, errors.New("the Praxis grid must partition the weight exponents")
+		return streamLayout[E]{}, errors.New("the Praxis grid must partition the weight exponents")
 	}
 	domain, rowPoints := bqs.QuadraticDomainSize(statement.Constraints(), statement.WitnessBits(), statement.CosetSize())
 	points := rowPoints + statement.WitnessBits() + 2
 	coset := statement.CosetSize()
-	if domain <= 0 || domain > 1<<26 || coset < 2 || rowPoints <= 0 || n > points ||
+	if domain <= 0 || domain > maxDomain || coset < 2 || rowPoints <= 0 || n > points ||
 		p.RemainderChunks < 1 || rowPoints/coset%p.RemainderChunks != 0 ||
 		p.QuotientChunks < 1 || p.QuotientChunks > points {
-		return cipherLayout{}, errors.New("invalid Praxis ciphertext domain or chunk layout")
+		return streamLayout[E]{}, errors.New("invalid Praxis ciphertext domain or chunk layout")
 	}
 	delta := (points + p.QuotientChunks - 1) / p.QuotientChunks
 	if p.QuotientChunks*delta > points+n {
-		return cipherLayout{}, errors.New("the Praxis quotient padding exceeds the form count")
+		return streamLayout[E]{}, errors.New("the Praxis quotient padding exceeds the form count")
 	}
-	if _, err := extensionRoot(p.ExtensionConstant, n); err != nil {
-		return cipherLayout{}, err
+	omega, err := extension(p.ExtensionConstant, n)
+	if err != nil {
+		return streamLayout[E]{}, err
 	}
-	return cipherLayout{
-		Parameters: p, bits: statement.WitnessBits(), coset: coset, rowPoints: rowPoints, points: points,
+	return streamLayout[E]{
+		curveParameters: p, bits: statement.WitnessBits(), coset: coset, rowPoints: rowPoints, points: points,
 		forms: n, cells: 3 * n / 2, legs: 3 * p.RightLegs,
 		quotientWidth: delta, remainderWidth: rowPoints / p.RemainderChunks,
 		g1PerCoordinate: 2*p.LeftLegs + 1, g2PerCoordinate: 12 * p.RightLegs,
+		omega: omega,
 	}, nil
 }
 
 func (l cipherLayout) ciphertextSize(payloadBytes int) (int64, error) {
+	return l.encodedSize(payloadBytes, headerBytes, bw6.SizeOfG1AffineCompressed, bw6.SizeOfG2AffineCompressed)
+}
+
+func (l streamLayout[E]) encodedSize(payloadBytes, header, g1Bytes, g2Bytes int) (int64, error) {
 	if payloadBytes < 0 || uint64(payloadBytes) > math.MaxUint32-payloadTag {
 		return 0, errors.New("Praxis payload does not fit the ciphertext header")
 	}
-	g1 := int64(l.bits+1)*int64(l.g1PerCoordinate) +
-		int64(l.quotientWidth+l.remainderWidth-l.remainderWidth/l.coset)
-	g2 := int64(l.bits+1)*int64(l.g2PerCoordinate) + 2*(int64(l.legs)+
-		int64(l.cells)*int64(l.QuotientChunks+l.RemainderChunks)+int64(3*(l.forms-1)+5*(2*l.forms-1)))
-	return int64(headerBytes) + int64(payloadBytes) + payloadTag +
-		g1*bw6.SizeOfG1AffineCompressed + g2*bw6.SizeOfG2AffineCompressed, nil
+	g1, g2 := l.auxiliaryPointCounts()
+	g1 += int64(l.bits+1) * int64(l.g1PerCoordinate)
+	g2 += int64(l.bits+1) * int64(l.g2PerCoordinate)
+	return int64(header) + int64(payloadBytes) + payloadTag + g1*int64(g1Bytes) + g2*int64(g2Bytes), nil
+}
+
+func (l streamLayout[E]) auxiliaryPointCounts() (g1, g2 int64) {
+	return int64(l.quotientWidth + l.remainderWidth - l.remainderWidth/l.coset),
+		2 * (int64(l.legs) + int64(l.cells)*int64(l.QuotientChunks+l.RemainderChunks) + int64(13*l.forms-8))
+}
+
+func bn254CipherLayout(p BN254Parameters, statement *bqs.LinkedQuadraticSystem) (streamLayout[bnfr.Element], error) {
+	if statement == nil {
+		return streamLayout[bnfr.Element]{}, errors.New("missing BN254 Praxis statement")
+	}
+	return newStreamLayout(p, statement, 1<<28, bn254ExtensionRoot)
+}
+
+// BN254CiphertextSize returns the framed byte count, including payload and
+// tag. This is a size projection and does not generate a ciphertext.
+func BN254CiphertextSize(p BN254Parameters, statement *bqs.LinkedQuadraticSystem, payloadBytes int) (int64, error) {
+	layout, err := bn254CipherLayout(p, statement)
+	if err != nil {
+		return 0, err
+	}
+	return layout.encodedSize(payloadBytes, bn254HeaderBytes, bn254.SizeOfG1AffineCompressed, bn254.SizeOfG2AffineCompressed)
 }
 
 func (l cipherLayout) digest(statement [32]byte) [32]byte {
@@ -96,7 +150,7 @@ func (l cipherLayout) digest(statement [32]byte) [32]byte {
 	return sha256.Sum256(append(encoded, c0[:]...))
 }
 
-func (l cipherLayout) legExponent(i int) int {
+func (l streamLayout[E]) legExponent(i int) int {
 	exponent := 2 * l.LeftLegs * (i % l.RightLegs)
 	if i/l.RightLegs == 1 {
 		exponent++

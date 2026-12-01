@@ -11,12 +11,15 @@ import (
 	"testing"
 
 	bw6 "github.com/consensys/gnark-crypto/ecc/bw6-761"
+	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 )
 
 func coordinateFixture(rows int) (cipherLayout, []byte) {
 	// The production schema 4 point counts, with a bounded coordinate count.
-	l := cipherLayout{Parameters: Parameters{LeftLegs: 128, RightLegs: 26},
-		bits: rows - 1, legs: 78, g1PerCoordinate: 257, g2PerCoordinate: 312}
+	l := cipherLayout{streamLayout: streamLayout[fr.Element]{
+		curveParameters: Parameters{LeftLegs: 128, RightLegs: 26},
+		bits: rows - 1, legs: 78, g1PerCoordinate: 257, g2PerCoordinate: 312,
+	}}
 	_, _, g1, g2 := bw6.Generators()
 	var left [11][bw6.SizeOfG1AffineCompressed]byte
 	var right [13][bw6.SizeOfG2AffineCompressed]byte

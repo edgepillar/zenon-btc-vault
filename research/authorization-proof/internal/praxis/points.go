@@ -8,9 +8,15 @@ import (
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 )
 
-type pointWriter struct {
+type boundedStream struct {
 	ctx     context.Context
 	dst     io.Writer
+	written int64
+	limit   int64
+}
+
+type pointWriter struct {
+	boundedStream
 	g1      bw6.G1Affine
 	g2      bw6.G2Affine
 	mulG1   func(fr.Vector) []bw6.G1Affine
@@ -18,8 +24,6 @@ type pointWriter struct {
 	alpha   fr.Element
 	bytes   []byte
 	scalars fr.Vector
-	written int64
-	limit   int64
 }
 
 func newPointWriter(ctx context.Context, dst io.Writer, limit int64, alpha fr.Element) (*pointWriter, error) {
@@ -32,10 +36,11 @@ func newPointWriter(ctx context.Context, dst io.Writer, limit int64, alpha fr.El
 	if err != nil {
 		return nil, err
 	}
-	return &pointWriter{ctx: ctx, dst: dst, g1: g1, g2: g2, mulG1: mulG1, mulG2: mulG2, alpha: alpha, limit: limit}, nil
+	return &pointWriter{boundedStream: boundedStream{ctx: ctx, dst: dst, limit: limit},
+		g1: g1, g2: g2, mulG1: mulG1, mulG2: mulG2, alpha: alpha}, nil
 }
 
-func (w *pointWriter) write(p []byte) error {
+func (w *boundedStream) write(p []byte) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
@@ -53,7 +58,7 @@ func (w *pointWriter) write(p []byte) error {
 	return nil
 }
 
-func (w *pointWriter) writeG1(scalars fr.Vector) error {
+func (w *pointWriter) writeG1(scalars []fr.Element) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}
@@ -74,7 +79,7 @@ func (w *pointWriter) pairedG2(scalars fr.Vector) []bw6.G2Affine {
 	return w.mulG2(w.scalars)
 }
 
-func (w *pointWriter) writeG2(scalars fr.Vector) error {
+func (w *pointWriter) writeG2(scalars []fr.Element) error {
 	if err := w.ctx.Err(); err != nil {
 		return err
 	}

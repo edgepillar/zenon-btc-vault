@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/ecc/bn254"
@@ -15,6 +16,7 @@ import (
 	groth254 "github.com/consensys/gnark/backend/groth16/bn254"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
 const sp1Groth16KeySHA = "4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696"
@@ -138,6 +140,23 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	t.Logf("SP1_GROTH16_PRAXIS_DOMAIN statement_sha256=%x selected_points=%d",
 		statementDigest, selectedRowPoints+selected.WitnessBits()+2)
+	if os.Getenv("RELEASE_SP1_BN254_AUXILIARY") == "true" {
+		profile := praxis.BN254Parameters{
+			RingDegree: 64, MatrixRows: 7, LeftLegs: 64, RightLegs: 4, QuotientChunks: 11, RemainderChunks: 8,
+			ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 1_736_375_024_658_487,
+		}
+		projectedBytes, err := praxis.BN254CiphertextSize(profile, selected, 35)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		written, digest, err := praxis.MeasureBN254Auxiliary(t.Context(), profile, selected, 64<<20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("SP1_GROTH16_PRAXIS_AUXILIARY forms=512 auxiliary_bytes=%d auxiliary_sha256=%x projected_ciphertext_bytes=%d within_necessary_100_bit_bound=%t elapsed_ms=%d",
+			written, digest, projectedBytes, selected.WitnessBits() <= 1_255_991, time.Since(start).Milliseconds())
+	}
 	if proofPath != "" {
 		packed, err := selected.Pack(shared)
 		if err != nil {

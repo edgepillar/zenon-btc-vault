@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 
+	bnfr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr/fft"
 )
@@ -109,35 +110,48 @@ func (w *Weights) buildCrossTerms(omega fr.Element, leftLegs int, zMinus, zCirc,
 // extensionRoot checks that the Frobenius orbit of a root of T^n-c0
 // has length n. This also establishes that the binomial is irreducible.
 func extensionRoot(c0 fr.Element, n int) (fr.Element, error) {
-	if n < 2 || n%2 != 0 || c0.IsZero() {
-		return fr.Element{}, errors.New("invalid Praxis extension field")
+	return curveExtensionRoot[fr.Element, *fr.Element](c0, n, fr.Modulus())
+}
+
+func bn254ExtensionRoot(c0 bnfr.Element, n int) (bnfr.Element, error) {
+	return curveExtensionRoot[bnfr.Element, *bnfr.Element](c0, n, bnfr.Modulus())
+}
+
+func curveExtensionRoot[E any, P encryptionScalar[E]](c0 E, n int, order *big.Int) (E, error) {
+	var zero E
+	if n < 2 || n%2 != 0 || P(&c0).IsZero() {
+		return zero, errors.New("invalid Praxis extension field")
 	}
-	order := fr.Modulus()
 	order.Sub(order, big.NewInt(1))
 	var quotient, remainder big.Int
 	quotient.QuoRem(order, big.NewInt(int64(n)), &remainder)
 	if remainder.Sign() != 0 {
-		return fr.Element{}, errors.New("Praxis extension degree does not divide the field order minus one")
+		return zero, errors.New("Praxis extension degree does not divide the field order minus one")
 	}
-	var omega, power fr.Element
-	omega.Exp(c0, &quotient)
-	if !power.Exp(omega, big.NewInt(int64(n))).IsOne() {
-		return fr.Element{}, errors.New("Praxis extension root is outside the expected subgroup")
+	var omega, power E
+	P(&omega).Exp(c0, &quotient)
+	P(&power).Exp(omega, big.NewInt(int64(n)))
+	if !P(&power).IsOne() {
+		return zero, errors.New("Praxis extension root is outside the expected subgroup")
 	}
 	left := n
 	for p := 2; p <= left/p; p++ {
 		if left%p != 0 {
 			continue
 		}
-		if power.Exp(omega, big.NewInt(int64(n/p))).IsOne() {
-			return fr.Element{}, errors.New("Praxis extension root has smaller order")
+		P(&power).Exp(omega, big.NewInt(int64(n/p)))
+		if P(&power).IsOne() {
+			return zero, errors.New("Praxis extension root has smaller order")
 		}
 		for left%p == 0 {
 			left /= p
 		}
 	}
-	if left > 1 && power.Exp(omega, big.NewInt(int64(n/left))).IsOne() {
-		return fr.Element{}, errors.New("Praxis extension root has smaller order")
+	if left > 1 {
+		P(&power).Exp(omega, big.NewInt(int64(n/left)))
+		if P(&power).IsOne() {
+			return zero, errors.New("Praxis extension root has smaller order")
+		}
 	}
 	return omega, nil
 }

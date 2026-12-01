@@ -11,108 +11,144 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
-type encryptionCoins struct {
-	tau, upsilon, epsilon, inverseEpsilon fr.Element
-	alpha, pi, omega, omega12, omega22    fr.Element
-	inverseOmega22, omegaRatio            fr.Element
-	zeta, zetaRem, zetaCancel, kappa      fr.Element
-	eta                                   [3]fr.Element
-	left                                  fr.Vector
-	right                                 []rightLeg
-	domain                                bqs.WideDomainEvaluation
+type encryptionScalar[E any] interface {
+	*E
+	Add(*E, *E) *E
+	Sub(*E, *E) *E
+	Mul(*E, *E) *E
+	Square(*E) *E
+	Div(*E, *E) *E
+	Exp(E, *big.Int) *E
+	Inverse(*E) *E
+	Neg(*E) *E
+	SetOne() *E
+	SetRandom() (*E, error)
+	IsZero() bool
+	IsOne() bool
 }
 
-type rightLeg struct {
-	scale, upsilonPower, rotatedPower fr.Element
+type encryptionCoins = curveCoins[fr.Element]
+
+type curveCoins[E any] struct {
+	tau, upsilon, epsilon, inverseEpsilon E
+	alpha, pi, omega, omega12, omega22    E
+	inverseOmega22, omegaRatio            E
+	zeta, zetaRem, zetaCancel, kappa       E
+	eta                                   [3]E
+	left                                  []E
+	right                                 []rightLeg[E]
+	domain                                publicDomain[E]
+}
+
+type publicDomain[E any] struct {
+	KeyVanishing, OtherVanishing, RemainderVanishing, RhoBasis E
+}
+
+type rightLeg[E any] struct {
+	scale, upsilonPower, rotatedPower E
 }
 
 func randomField(nonzero bool) (fr.Element, error) {
+	return randomCurveScalar[fr.Element, *fr.Element](nonzero)
+}
+
+func randomCurveScalar[E any, P encryptionScalar[E]](nonzero bool) (E, error) {
 	for {
-		var result fr.Element
-		if _, err := result.SetRandom(); err != nil {
-			return fr.Element{}, err
+		var result E
+		if _, err := P(&result).SetRandom(); err != nil {
+			return result, err
 		}
-		if !nonzero || !result.IsZero() {
+		if !nonzero || !P(&result).IsZero() {
 			return result, nil
 		}
 	}
 }
 
 func newEncryptionCoins(ctx context.Context, l cipherLayout, statement *bqs.WideLinkedSystem) (encryptionCoins, error) {
-	var c encryptionCoins
-	omega, err := extensionRoot(l.ExtensionConstant, l.forms)
-	if err != nil {
-		return c, err
-	}
-	c.omega = omega
+	return newCurveCoins[fr.Element, *fr.Element](ctx, l.streamLayout, func(point fr.Element) (publicDomain[fr.Element], error) {
+		domain, err := statement.EvaluateUnpaddedDomain(point)
+		return publicDomain[fr.Element](domain), err
+	}, bqs.ErrWideInterpolationPoint)
+}
+
+func newCurveCoins[E any, P encryptionScalar[E]](ctx context.Context, l streamLayout[E],
+	evaluate func(E) (publicDomain[E], error), subgroupError error) (curveCoins[E], error) {
+	c := curveCoins[E]{omega: l.omega}
+	var err error
 	for {
 		if err := ctx.Err(); err != nil {
 			return c, err
 		}
-		c.tau, err = randomField(false)
+		c.tau, err = randomCurveScalar[E, P](false)
 		if err != nil {
 			return c, err
 		}
-		c.domain, err = statement.EvaluateUnpaddedDomain(c.tau)
-		if !errors.Is(err, bqs.ErrWideInterpolationPoint) {
+		c.domain, err = evaluate(c.tau)
+		if !errors.Is(err, subgroupError) {
 			break
 		}
 	}
 	if err != nil {
 		return c, err
 	}
-	c.omega12, err = randomField(false)
+	c.omega12, err = randomCurveScalar[E, P](false)
 	if err != nil {
 		return c, err
 	}
-	var kindScales [3]fr.Element
-	for _, dst := range []*fr.Element{&c.alpha, &c.pi, &c.upsilon, &c.omega22, &c.zeta, &c.zetaRem, &c.zetaCancel,
+	var kindScales [3]E
+	for _, dst := range []*E{&c.alpha, &c.pi, &c.upsilon, &c.omega22, &c.zeta, &c.zetaRem, &c.zetaCancel,
 		&kindScales[0], &kindScales[1], &kindScales[2], &c.eta[0], &c.eta[1], &c.eta[2]} {
-		*dst, err = randomField(true)
+		*dst, err = randomCurveScalar[E, P](true)
 		if err != nil {
 			return c, err
 		}
 	}
-	c.inverseOmega22.Inverse(&c.omega22)
-	c.omegaRatio.Mul(&c.omega12, &c.inverseOmega22)
-	c.left = make(fr.Vector, l.LeftLegs)
-	one := fr.One()
-	var omegaSquared, upsilonSquared fr.Element
-	omegaSquared.Square(&c.omega)
-	upsilonSquared.Square(&c.upsilon)
+	P(&c.inverseOmega22).Inverse(&c.omega22)
+	P(&c.omegaRatio).Mul(&c.omega12, &c.inverseOmega22)
+	c.left = make([]E, l.LeftLegs)
+	var one, omegaSquared, upsilonSquared E
+	P(&one).SetOne()
+	P(&omegaSquared).Square(&c.omega)
+	P(&upsilonSquared).Square(&c.upsilon)
 	for {
-		c.epsilon, err = randomField(true)
+		c.epsilon, err = randomCurveScalar[E, P](true)
 		if err != nil {
 			return c, err
 		}
 		omegaPower, upsilonPower := one, one
 		valid := true
 		for i := range c.left {
-			c.left[i].Mul(&c.epsilon, &omegaPower).Add(&c.left[i], &one)
-			if c.left[i].IsZero() {
+			left := P(&c.left[i])
+			left.Mul(&c.epsilon, &omegaPower)
+			left.Add(left, &one)
+			if left.IsZero() {
 				valid = false
 				break
 			}
-			c.left[i].Mul(&c.left[i], &c.pi).Mul(&c.left[i], &upsilonPower)
-			omegaPower.Mul(&omegaPower, &omegaSquared)
-			upsilonPower.Mul(&upsilonPower, &upsilonSquared)
+			left.Mul(left, &c.pi)
+			left.Mul(left, &upsilonPower)
+			P(&omegaPower).Mul(&omegaPower, &omegaSquared)
+			P(&upsilonPower).Mul(&upsilonPower, &upsilonSquared)
 		}
 		if valid {
 			break
 		}
 	}
-	c.inverseEpsilon.Inverse(&c.epsilon)
-	var rotated fr.Element
-	rotated.Mul(&c.omega, &c.upsilon).Neg(&rotated)
-	c.right = make([]rightLeg, l.legs)
+	P(&c.inverseEpsilon).Inverse(&c.epsilon)
+	var rotated E
+	P(&rotated).Mul(&c.omega, &c.upsilon)
+	P(&rotated).Neg(&rotated)
+	c.right = make([]rightLeg[E], l.legs)
 	for i := range c.right {
 		power := big.NewInt(int64(l.legExponent(i)))
 		leg := &c.right[i]
-		leg.upsilonPower.Exp(c.upsilon, power)
-		leg.rotatedPower.Exp(rotated, power).Mul(&leg.rotatedPower, &c.inverseEpsilon)
-		leg.scale.Mul(&kindScales[i/l.RightLegs], &leg.upsilonPower)
+		P(&leg.upsilonPower).Exp(c.upsilon, power)
+		P(&leg.rotatedPower).Exp(rotated, power)
+		P(&leg.rotatedPower).Mul(&leg.rotatedPower, &c.inverseEpsilon)
+		P(&leg.scale).Mul(&kindScales[i/l.RightLegs], &leg.upsilonPower)
 	}
-	c.kappa.Mul(&c.left[0], &c.right[0].scale).Mul(&c.kappa, &c.domain.RhoBasis)
+	P(&c.kappa).Mul(&c.left[0], &c.right[0].scale)
+	P(&c.kappa).Mul(&c.kappa, &c.domain.RhoBasis)
 	return c, nil
 }
 
