@@ -128,24 +128,18 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	}
 	api.AssertIsEqual(scalarSum, api.Add(api.Mul(p, combineLimbs(api, quotient)), combineLimbs(api, result[:])))
 
-	modulus := words(p)
-	columnSum := func(column int) frontend.Variable {
-		var sum frontend.Variable = limbAt(shape.bias, column)
-		if column < len(result) {
-			sum = api.Sub(sum, result[column])
+	modulus := ValueOfFp(p)
+	bias := ValueOfFp(shape.bias)
+	block := func(start, count int) frontend.Variable {
+		end := start + count
+		var sum frontend.Variable = combineLimbs(api, bias[start:end])
+		for _, term := range terms {
+			product := productBlock(api, term.left[:], term.right[:], start, count)
+			sum = api.Add(sum, api.Mul(term.weight, product))
 		}
-		for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
-			j := column - i
-			for _, term := range terms {
-				sum = api.Add(sum, api.Mul(term.weight, api.Mul(term.left[i], term.right[j])))
-			}
-		}
-		for i := max(0, column-limbCount+1); i <= min(column, len(quotient)-1); i++ {
-			sum = api.Sub(sum, api.Mul(quotient[i], modulus[column-i]))
-		}
-		return sum
+		return api.Sub(sum, productBlock(api, quotient, modulus[:], start, count), combineLimbs(api, result[start:end]))
 	}
-	checkLowColumns(api, columnSum, carries, shape.carryBits)
+	checkLowBlocks(api, block, carries, shape.carryBits)
 	// The discrepancy is below p*(2^263+1), including the 254-bit
 	// remainder. Both pairs of coprime moduli have a larger product.
 }

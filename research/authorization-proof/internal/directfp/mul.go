@@ -128,34 +128,40 @@ func checkMulCongruences(api frontend.API, a, b, output Limbs, witness []fronten
 	rangeLimbs(api, quotient)
 
 	modulus := fp.Modulus()
-	modulusLimbs := words(modulus)
+	modulusLimbs := ValueOfFp(modulus)
 	api.AssertIsEqual(api.Mul(combineLimbs(api, a[:]), combineLimbs(api, b[:])),
 		api.Add(combineLimbs(api, output[:]), api.Mul(modulus, combineLimbs(api, quotient[:]))))
 
-	columnSum := func(column int) frontend.Variable {
-		sum := api.Sub(0, output[column])
-		for i := range column + 1 {
-			j := column - i
-			sum = api.Add(sum, api.Mul(a[i], b[j]), api.Mul(quotient[i], new(big.Int).Neg(modulusLimbs[j])))
-		}
-		return sum
+	block := func(start, count int) frontend.Variable {
+		return api.Sub(productBlock(api, a[:], b[:], start, count),
+			productBlock(api, quotient[:], modulusLimbs[:], start, count), combineLimbs(api, output[start:start+count]))
 	}
-	checkLowColumns(api, columnSum, witness[limbCount:], carryBits)
+	checkLowBlocks(api, block, witness[limbCount:], carryBits)
 }
 
-// checkLowColumns certifies a second divisibility alongside the scalar
+// productBlock evaluates consecutive columns of the schoolbook product,
+// grouping all the contributions with the same left limb in one product.
+func productBlock(api frontend.API, left, right []frontend.Variable, start, count int) frontend.Variable {
+	var sum frontend.Variable = 0
+	for i := max(0, start-len(right)+1); i < min(len(left), start+count); i++ {
+		first := max(0, start-i)
+		end := min(len(right), start+count-i)
+		shift := i + first - start
+		packed := combineLimbs(api, right[first:end])
+		if shift > 0 {
+			packed = api.Mul(packed, new(big.Int).Lsh(big.NewInt(1), uint(shift*limbBits)))
+		}
+		sum = api.Add(sum, api.Mul(left[i], packed))
+	}
+	return sum
+}
+
+// checkLowBlocks certifies a second divisibility alongside the scalar
 // congruence. BN254 checks 288 low bits in blocks of 192 and 96. At the
 // largest supported coefficient weight the absolute difference in either
 // carry equation is below 2^253. BW6-761 needs just the 192-bit block.
-func checkLowColumns(api frontend.API, columnSum func(int) frontend.Variable, carries []frontend.Variable, width int) {
+func checkLowBlocks(api frontend.API, block func(int, int) frontend.Variable, carries []frontend.Variable, width int) {
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
-	block := func(start, count int) frontend.Variable {
-		var columns [carryBlockColumns]frontend.Variable
-		for i := range count {
-			columns[i] = columnSum(start + i)
-		}
-		return combineLimbs(api, columns[:count])
-	}
 	if widerScalarField(api.Compiler().Field()) {
 		radix := new(big.Int).Lsh(big.NewInt(1), carryBlockColumns*limbBits)
 		inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
