@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-bn254-sis-frontier, release-praxis-bn254-sis-budget, release-praxis-opening-cost, release-sp1-frontier-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-window-split-digits, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-sp1-window-sis-reference, release-praxis-bn254-sis-frontier, release-praxis-bn254-sis-budget, release-praxis-bn254-sis-ring, release-praxis-opening-cost, release-sp1-frontier-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -1060,7 +1060,8 @@ jobs:
     if: >-
       inputs.sprint_b == 'release-praxis-sis-reference' || inputs.sprint_b == 'release-praxis-bn254-sis-reference' ||
       inputs.sprint_b == 'release-praxis-bn254-sis-intermediate' || inputs.sprint_b == 'release-sp1-window-sis-reference' ||
-      inputs.sprint_b == 'release-praxis-bn254-sis-frontier' || inputs.sprint_b == 'release-praxis-bn254-sis-budget'
+      inputs.sprint_b == 'release-praxis-bn254-sis-frontier' || inputs.sprint_b == 'release-praxis-bn254-sis-budget' ||
+      inputs.sprint_b == 'release-praxis-bn254-sis-ring'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -1075,6 +1076,10 @@ jobs:
             494000-9007199254740992 494000-13510798882111488 494000-18014398509481984
             519509-13835058055282163712 519509-16140901064495857664 519509-17293822569102704640
             519509-17870283321406128128 519509-18158513697557839872
+          PRAXIS_SIS_RING_PROFILES: >-
+            611194-18446744073709551614-1
+            519509-1152921504606846976-1 519509-4611686018427387904-1 519509-18446744073709551614-1
+            519509-1152921504606846976-8 519509-4611686018427387904-8 519509-18446744073709551614-8
           PRAXIS_SIS_BUDGET_PROFILES: >-
             ${{ inputs.sp1_window_dense_grid
                 && '611194:10:18014398509481984 611194:10:18446744073709551614 585460:10:18446744073709551614 539817:10:18446744073709551614 519509:10:18446744073709551614'
@@ -1105,6 +1110,14 @@ jobs:
             for range in 4503599627370496 18446744073709551614; do
               python3 -B "$parameter_check" --bn254-envelope --witness-bits 616336 \
                 --bn254-search-range "$range" > "$work/params-616336-$range.json"
+            done
+          elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-ring ]]; then
+            read -r -a profiles <<< "$PRAXIS_SIS_RING_PROFILES"
+            for profile in "${profiles[@]}"; do
+              IFS=- read -r coordinates range degree <<< "$profile"
+              python3 -B "$parameter_check" --bn254-envelope --witness-bits "$coordinates" \
+                --bn254-payload-bytes 16384 --bn254-search-range "$range" --bn254-ring-degree "$degree" \
+                > "$work/params-$profile.json"
             done
           elif [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-budget ]]; then
             read -r -a profiles <<< "$PRAXIS_SIS_BUDGET_PROFILES"
@@ -1139,7 +1152,7 @@ jobs:
             --network none --read-only --tmpfs /tmp:rw,nosuid,size=512m --memory 8g --cpus 4 \
             --user sage --cap-drop ALL --security-opt no-new-privileges \
             --env HOME=/tmp --env DOT_SAGE=/tmp/sage --env PYTHONDONTWRITEBYTECODE=1 --env PRAXIS_SIS_MODE \
-            --env PRAXIS_SIS_BUDGET_PROFILES --env PRAXIS_SIS_FRONTIER_PROFILES \
+            --env PRAXIS_SIS_BUDGET_PROFILES --env PRAXIS_SIS_FRONTIER_PROFILES --env PRAXIS_SIS_RING_PROFILES \
             --mount "type=bind,src=$work,dst=/work,readonly" --workdir /work/estimator \
             --entrypoint /home/sage/sage/sage "$image" -python - <<'PY'
           from json import load
@@ -1159,6 +1172,8 @@ jobs:
                        for search_range in (4_503_599_627_370_496, 18_446_744_073_709_551_614)]
           elif mode == 'release-praxis-bn254-sis-frontier':
               cases = [(profile, (12_288, 16_384)) for profile in os.environ['PRAXIS_SIS_FRONTIER_PROFILES'].split()]
+          elif mode == 'release-praxis-bn254-sis-ring':
+              cases = [(profile, (12_288, 16_384)) for profile in os.environ['PRAXIS_SIS_RING_PROFILES'].split()]
           elif mode == 'release-praxis-bn254-sis-budget':
               # The read-only mount permits opening named inputs without listing the directory.
               profiles = os.environ['PRAXIS_SIS_BUDGET_PROFILES'].split()
@@ -1171,11 +1186,12 @@ jobs:
                        ('654480-18446744073709551614', (8_192, 12_288, 16_384))]
           else:
               cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
+          envelope_modes = ('release-praxis-bn254-sis-frontier', 'release-praxis-bn254-sis-budget', 'release-praxis-bn254-sis-ring')
           for profile, caps in cases:
               with open(f'/work/params-{profile}.json', encoding='ascii') as source:
                   report = load(source)
               counted = None
-              if mode in ('release-praxis-bn254-sis-frontier', 'release-praxis-bn254-sis-budget'):
+              if mode in envelope_modes:
                   budget = report['reduction_monitor_at_lambda_100']['joint_query_budget']
                   counted = ZZ(budget['counted_operations_excluding_code_and_lifting'])
               if bn254:
@@ -1183,12 +1199,14 @@ jobs:
                   assert all(grid['extraction_numeric_checks'].values())
                   search_range = report['refined_i5_at_lambda_100']['selected_search_range']['search_range']
                   print(f"PRAXIS_BN254_SIS_PROFILE witness_bits={report['witness_bits']} search_range={search_range}", flush=True)
-                  if mode in ('release-praxis-bn254-sis-budget', 'release-praxis-bn254-sis-frontier'):
+                  if mode in envelope_modes:
                       print(f"PRAXIS_SIS_ENVELOPE budget_bytes={report['budget_bytes']} "
                             f"payload_bytes={report['payload_bytes']} "
                             f"ciphertext_bytes={grid['projected_ciphertext_bytes']} "
                             f"giant_step_budget_100={report['opening_window']['sufficient_giant_step_budget_for_2_to_minus_100_tail']}",
                             flush=True)
+                  print(f"PRAXIS_SIS_FORM_MATRIX ring_degree={report['ring_degree']} "
+                        f"field_samples={grid['form_matrix_field_samples']}", flush=True)
                   report = grid
               parameters = report['msis_input']
               matrix_rows = parameters['rows']

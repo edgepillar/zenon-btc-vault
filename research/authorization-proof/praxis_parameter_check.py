@@ -19,6 +19,7 @@ SP1_COSET_SIZE = 1_024
 SP1_FIXTURE_PAYLOAD_BYTES = 35
 SP1_MAX_PAYOUT_BYTES = 16_384
 SP1_MAX_CIPHERTEXT_BYTES = 10 * 1024**3
+BN254_RING_DEGREE = 64
 BN254_QUOTIENT_CHUNKS = 11
 BN254_REMAINDER_CHUNKS = 8
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
@@ -359,9 +360,11 @@ def bn254_projected_lift_bound(beta, witness_bits):
 
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
                          payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES, budget=SP1_MAX_CIPHERTEXT_BYTES,
-                         quotient_chunks=BN254_QUOTIENT_CHUNKS, remainder_chunks=BN254_REMAINDER_CHUNKS):
+                         quotient_chunks=BN254_QUOTIENT_CHUNKS, remainder_chunks=BN254_REMAINDER_CHUNKS,
+                         ring_degree=BN254_RING_DEGREE):
     q = BN254_SCALAR_MODULUS
-    ring_degree = 64
+    if ring_degree < 1 or ring_degree & (ring_degree - 1) or (q - 1) % (2 * ring_degree):
+        raise ValueError("Expected a power-of-two BN254 ring degree with a root of twice that order")
     if not 1 <= budget <= SP1_MAX_CIPHERTEXT_BYTES:
         raise ValueError("Expected a BN254 ciphertext budget from 1 byte through 10 GiB")
     query_budget = 1 << 100
@@ -412,7 +415,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     maximum_forms = available_per_record**2 // (2 * 64 * 768)
     grids = []
     point_grid_count = 0
-    for forms in range(2 * ring_degree, min(maximum_forms, points) + 1, ring_degree):
+    for forms in range(2 * ring_degree, min(maximum_forms, points, 1 << 20) + 1, max(2, ring_degree)):
         if not forms <= points <= quotient_chunks * quotient_width <= points + forms or not has_extension_order(q, forms, 5):
             continue
         half = forms // 2
@@ -488,6 +491,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         # Include every modeled seed query and the full seeded matrix.
         blocks_per_draw = 128
         matrix_field_draws = msis_rows * (msis_columns + 1) * ring_degree
+        largest_grid["form_matrix_field_samples"] = matrix_field_draws
         seed_field_draws = query_budget * ring_degree + matrix_field_draws
         failed_draws_numerator = seed_field_draws * ((1 << q.bit_length()) - q)**blocks_per_draw
         largest_grid["ideal_xof_rejection_tail"] = {
@@ -538,6 +542,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "witness_bits": witness_bits,
         "row_points": row_points,
         "coset_size": coset,
+        "ring_degree": ring_degree,
         "quotient_chunks": quotient_chunks,
         "remainder_chunks": remainder_chunks,
         "budget_bytes": budget,
@@ -584,6 +589,8 @@ if __name__ == "__main__":
                         help="quotient chunks for the BN254 envelope (default 11)")
     parser.add_argument("--bn254-remainder-chunks", type=int,
                         help="remainder chunks for the BN254 envelope (default 8)")
+    parser.add_argument("--bn254-ring-degree", type=int,
+                        help="form matrix ring degree for the BN254 envelope (default 64)")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -597,14 +604,17 @@ if __name__ == "__main__":
             budget = SP1_MAX_CIPHERTEXT_BYTES if args.bn254_budget_bytes is None else args.bn254_budget_bytes
             quotient_chunks = BN254_QUOTIENT_CHUNKS if args.bn254_quotient_chunks is None else args.bn254_quotient_chunks
             remainder_chunks = BN254_REMAINDER_CHUNKS if args.bn254_remainder_chunks is None else args.bn254_remainder_chunks
+            ring_degree = BN254_RING_DEGREE if args.bn254_ring_degree is None else args.bn254_ring_degree
             report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
                                           coset=args.bn254_coset_size, search_range=args.bn254_search_range,
                                           payload_bytes=payload_bytes, budget=budget,
-                                          quotient_chunks=quotient_chunks, remainder_chunks=remainder_chunks)
+                                          quotient_chunks=quotient_chunks, remainder_chunks=remainder_chunks,
+                                          ring_degree=ring_degree)
         else:
             if any(value is not None for value in (args.bn254_payload_bytes, args.bn254_budget_bytes,
-                                                    args.bn254_quotient_chunks, args.bn254_remainder_chunks)):
-                raise ValueError("BN254 payload, budget and chunk counts require --bn254-envelope")
+                                                    args.bn254_quotient_chunks, args.bn254_remainder_chunks,
+                                                    args.bn254_ring_degree)):
+                raise ValueError("BN254 payload, budget, chunks and ring degree require --bn254-envelope")
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))
