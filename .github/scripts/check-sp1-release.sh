@@ -5,7 +5,7 @@ umask 077
 work="$1"
 mode="$2"
 case "$mode" in
-  guest|execute|compress|prove|wrap|compress-wrap) ;;
+  guest|execute|compress|prove|shrink|wrap|compress-wrap) ;;
   *) exit 2 ;;
 esac
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
@@ -69,6 +69,7 @@ if [[ "$mode" != execute ]]; then
 fi
 
 export RELEASE_SP1_COMPRESSED="$work/sp1-compressed-proof.bin"
+export RELEASE_SP1_SHRUNK="$work/sp1-shrink-proof.bin"
 export RELEASE_SP1_GROTH16_PROOF="$work/sp1-groth16-proof.bin"
 
 # The SDK's host build generates its protobuf bindings.
@@ -118,14 +119,14 @@ run_bounded_sp1() {
   local -a service_env=()
   for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
       GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 \
-      GOTOOLCHAIN GOWORK PROTOC PROTOC_INCLUDE TMPDIR SP1_GROTH16_CIRCUIT_PATH RELEASE_SP1_COMPRESSED RELEASE_SP1_GROTH16_PROOF; do
+      GOTOOLCHAIN GOWORK PROTOC PROTOC_INCLUDE TMPDIR SP1_GROTH16_CIRCUIT_PATH RELEASE_SP1_COMPRESSED RELEASE_SP1_SHRUNK RELEASE_SP1_GROTH16_PROOF; do
     if [[ -n "${!variable:-}" ]]; then
       service_env+=("--setenv=$variable=${!variable}")
     fi
   done
   # Keep proving work queues short on the standard hosted runner. The
   # fixed recursion keys and the verifier's intermediate checks still apply.
-  if [[ "$phase" == compress || "$phase" == prove || "$phase" == wrap ]]; then
+  if [[ "$phase" == compress || "$phase" == prove || "$phase" == shrink || "$phase" == wrap ]]; then
     # Account for the hosted runner and build caches before assigning
     # memory to the prover. Keep a 2 GiB margin within measured headroom.
     memory_available_kib="$(awk '$1 == "MemAvailable:" {print $2; exit}' /proc/meminfo)"
@@ -161,11 +162,11 @@ run_bounded_sp1() {
       --setenv=ELEMENT_THRESHOLD=67108864 --setenv=HEIGHT_THRESHOLD=1048576 \
       --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152)
   fi
-  if [[ "$phase" == compress || "$phase" == wrap ]]; then
+  if [[ "$phase" == compress || "$phase" == shrink || "$phase" == wrap ]]; then
     swap_max="${proving_swap_limit:-0}"
   fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
-  if [[ "$phase" == wrap ]]; then
+  if [[ "$phase" == shrink || "$phase" == wrap ]]; then
     # The archived run held anonymous memory above MemoryHigh while
     # remaining within the hard cap and the host's independent reserve.
     memory_high=$memory_max
@@ -195,7 +196,7 @@ if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
   timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
     --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
 fi
-if [[ ( "$mode" == compress || "$mode" == wrap || "$mode" == compress-wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+if [[ ( "$mode" == compress || "$mode" == shrink || "$mode" == wrap || "$mode" == compress-wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
   fit_swap_to_disk=false
   if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
@@ -220,7 +221,7 @@ run_sp1_prover() {
   local format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
   if [[ "$phase" == execute ]]; then
     duration=5m
-  elif [[ "$phase" == wrap || ( "$phase" == compress && "${SP1_PROVING_SWAP:-false}" == true ) ]]; then
+  elif [[ "$phase" == shrink || "$phase" == wrap || ( "$phase" == compress && "${SP1_PROVING_SWAP:-false}" == true ) ]]; then
     duration=165m
   fi
   run_bounded_sp1 "$phase" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
@@ -229,6 +230,9 @@ run_sp1_prover() {
   if [[ "$phase" == compress ]]; then
     test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
     sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+  elif [[ "$phase" == shrink ]]; then
+    test "$(stat --format=%s "$RELEASE_SP1_SHRUNK")" -le "$((16 * 1024 * 1024))"
+    sha256sum "$RELEASE_SP1_SHRUNK" | awk '{print "RELEASE_SP1_SHRINK_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
   elif [[ "$phase" == prove || "$phase" == wrap ]]; then
     test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
     sha256sum "$RELEASE_SP1_GROTH16_PROOF" | awk '{print "RELEASE_SP1_GROTH16_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"

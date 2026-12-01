@@ -16,12 +16,12 @@ async fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert_eq!(args.len(), 4, "expected ELF, input, public values and mode");
     let mode = args[3].to_str().expect("mode must be UTF-8");
-    assert!(matches!(mode, "execute" | "compress" | "prove" | "wrap"), "unexpected mode");
+    assert!(matches!(mode, "execute" | "compress" | "prove" | "shrink" | "wrap"), "unexpected mode");
     let elf = Elf::from(fs::read(&args[0]).expect("read guest ELF"));
     let expected = fs::read(&args[2]).expect("read registered public values");
     assert_eq!(expected.len(), 64);
-    if mode == "wrap" {
-        wrap::run(elf, &expected).await;
+    if mode == "shrink" || mode == "wrap" {
+        wrap::run(elf, &expected, mode == "shrink").await;
         return;
     }
     let input = fs::read(&args[1]).expect("read Proof B packet");

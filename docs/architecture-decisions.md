@@ -2718,6 +2718,17 @@ while the earlier matching build compiled 1.5.0. The recovery
 selects 1.5.0 before checking the original lockfile and ELF digests.
 [Guest digest refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46662093364/job/142694134462)
 
+The restored guest reproduced both digests at
+`6458bbad546a6fa39a09335869a56a4ca738da73`. With bounded swap,
+shrink wrap completed in 1,437.945 seconds. The Gnark container
+then read the R1CS and proving key and solved 15,972,262 constraints.
+The Docker command failed after the solver stage, and the runner
+returned status 101 without an outer proof. The log does not record
+the container's exit status or OOM classification. The shrink-only
+lane now retains the verified recursion proof, limited to 16 MiB,
+for an independent Gnark proving service.
+[Completed shrink wrap and Gnark failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663282609/job/142698329915)
+
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
 archive and exact 356-byte proof. The producing SP1 step must have

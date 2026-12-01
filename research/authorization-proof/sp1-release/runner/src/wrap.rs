@@ -1,4 +1,9 @@
-use std::{env, fs::File, io::Read, time::Instant};
+use std::{
+    env,
+    fs::{File, OpenOptions},
+    io::Read,
+    time::Instant,
+};
 
 use bincode::Options;
 use sp1_prover::worker::{
@@ -13,7 +18,7 @@ use sp1_sdk::{
 
 use crate::{write_outer_proof, COMPRESSED_PROOF_LIMIT, PROGRAM_VKEY};
 
-pub async fn run(elf: Elf, expected: &[u8]) {
+pub async fn run(elf: Elf, expected: &[u8], shrink_only: bool) {
     let input = env::var_os("RELEASE_SP1_COMPRESSED").expect("compressed proof path");
     let mut bytes = Vec::new();
     File::open(input)
@@ -63,6 +68,19 @@ pub async fn run(elf: Elf, expected: &[u8]) {
     let start = Instant::now();
     let wrapped = node.shrink_wrap(&bundle.proof).await.expect("shrink and wrap Proof B");
     println!("RELEASE_SP1_SHRINK_WRAP_DONE elapsed_ms={}", start.elapsed().as_millis());
+    if shrink_only {
+        // The verified recursion proof is independent of the later Gnark
+        // process and can be reloaded in a separate bounded service.
+        let size = bincode::serialized_size(&wrapped).expect("measure the shrink-wrap proof");
+        assert!((1..=COMPRESSED_PROOF_LIMIT).contains(&size), "the shrink-wrap proof exceeds its archive limit");
+        let path = env::var_os("RELEASE_SP1_SHRUNK").expect("shrink-wrap proof path");
+        let mut output = OpenOptions::new().write(true).create_new(true).open(path)
+            .expect("create the shrink-wrap proof file");
+        bincode::serialize_into(&mut output, &wrapped).expect("serialize the shrink-wrap proof");
+        output.sync_all().expect("sync the shrink-wrap proof");
+        println!("RELEASE_SP1_SHRINK_PROOF_VERIFIED proof_bytes={size}");
+        return;
+    }
     let input = artifacts.create_artifact().expect("allocate wrapped proof artifact");
     let output = artifacts.create_artifact().expect("allocate outer proof artifact");
     artifacts.upload(&input, wrapped).await.expect("queue the wrapped proof");
