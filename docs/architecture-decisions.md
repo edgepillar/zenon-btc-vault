@@ -2163,6 +2163,22 @@ requires the exact SHA-256 of the streamed circuit archive.
 [Linux host build and guest execution](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612144086) ·
 [Pinned local shrink API](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/prover/src/worker/node/full/mod.rs#L250-L307)
 
+The instrumented compression run again verified the registered
+statement and rejected the changed opening. It logged completion of
+the first core shard and entered the normalizer. In its last sample,
+anonymous memory accounted for 13,406,502,912 of 13,472,362,496
+charged bytes. File-backed memory accounted for 42,496,000 bytes.
+The service was killed at 13,521,924,096 bytes (12.59 GiB) about 561
+seconds after compression began. The run produced no compressed proof.
+
+The next compression attempt keeps the same trace profile, physical
+memory cap policy and proof checks. It admits up to 8 GiB of measured
+swap with a 1 GiB reserve. The existing hosted swap helper enforces
+disk headroom before any allocation. The service samples physical
+memory and swap separately.
+[Memory breakdown and failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46609276255/job/142510026099) ·
+[Bounded-swap compression attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612853818)
+
 #### Fused fixed-line product equality
 
 When a Miller transition compares two products, the last fixed line pair
