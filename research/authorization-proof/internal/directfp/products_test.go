@@ -88,9 +88,8 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	shape := newFoldedProductShape(maxProductSumWeight)
-	// The CRT interval and the low carry equation must remain exact for
-	// every weight because both sizes are monotone in the total weight.
+	// The bounds are monotone in the total weight and the wide fraction.
+	shape := newFoldedProductShape(productSumWeights{positive: maxProductSumWeight, widePositive: maxProductSumWeight})
 	if fp.Modulus().Cmp(new(big.Int).Lsh(modulus, 1)) >= 0 ||
 		new(big.Int).Lsh(shape.lowRadix, uint(shape.carryBits)).Cmp(modulus) >= 0 {
 		t.Fatal("the maximum folded product bounds do not fit the scalar field")
@@ -190,6 +189,7 @@ type millerWideProductCircuit struct {
 	Shifted             MillerShiftedScale
 	Coefficient         MillerCoefficient
 	Sign                int64 `gnark:"-"`
+	ProduceRemainder    bool  `gnark:"-"`
 }
 
 func (c *millerWideProductCircuit) Define(api frontend.API) error {
@@ -199,6 +199,13 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 	f := field{api}
 	f.assertMillerShiftedScale(c.Scale, c.Shifted)
 	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
+	if c.ProduceRemainder {
+		result := f.reduceMillerWideProductSum([]weightedProduct{{c.Left, wide, 256 * c.Sign}}, 0, true)
+		for i := range result {
+			api.AssertIsEqual(result[i], c.Result[i])
+		}
+		return nil
+	}
 	f.reduceMillerWideProductSum([]weightedProduct{
 		{c.Result, singleLimb(1), -c.Sign},
 		{c.Left, wide, 255 * c.Sign},
@@ -293,6 +300,33 @@ func TestMillerWideProduct(t *testing.T) {
 	}
 	changed := valid
 	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(result, one), p))
+	t.Run("wide remainder with a negative quotient", func(t *testing.T) {
+		modulus := ecc.BN254.ScalarField()
+		shape := millerWideProductCircuit{Sign: -1, ProduceRemainder: true}
+		cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remainder := new(big.Int).Mul(maxValue, wide)
+		remainder.Mul(remainder, big.NewInt(-256)).Mod(remainder, p)
+		assignment := valid
+		assignment.Result = ValueOfFp(remainder)
+		witness, err := frontend.NewWitness(&assignment, modulus)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cs.IsSolved(witness); err != nil {
+			t.Fatal(err)
+		}
+		assignment.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(remainder, one), p))
+		witness, err = frontend.NewWitness(&assignment, modulus)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cs.IsSolved(witness); err == nil {
+			t.Fatal("wide product emitted an incorrect bounded remainder")
+		}
+	})
 	for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
 		t.Run(curve.String(), func(t *testing.T) {
 			for _, sign := range []int64{-1, 1} {

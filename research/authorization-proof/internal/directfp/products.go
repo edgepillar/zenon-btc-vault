@@ -175,12 +175,10 @@ func (f field) reducePartitionedProductSum(terms []weightedProduct, wideStart in
 	}
 
 	api := f.api
-	widerField := widerScalarField(api.Compiler().Field())
-	if bounded && target == &zero && wideStart == len(terms) && !widerField {
-		f.assertFoldedZeroProductSum(terms, inputs, weights.positive+weights.negative)
-		return zero
+	if !widerScalarField(api.Compiler().Field()) {
+		return f.reduceFoldedProductSum(terms, inputs, weights, target, bounded)
 	}
-	shape := newProductSumShape(weights, bounded, widerField)
+	shape := newProductSumShape(weights, bounded, true)
 	n := shape.quotientLimbs
 	hintSize := n + len(shape.carries)
 	if target == nil {
