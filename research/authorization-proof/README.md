@@ -676,6 +676,15 @@ and regtest witness commitment. The release workspace keeps the ciphertext
 and signed transaction. The upload includes the seal, public verifier and
 proofs. The current layout still has to meet the 100-bit research target.
 
+With schema 6, select `praxis_sp1_hosted=true` to begin on a standard
+GitHub-hosted Linux runner and start the release runner once the Proof A
+outer proof is ready. The capture job retains the pending Bitcoin state
+until the release runner publishes its ephemeral recipient certificate.
+The release runner checks the public proposal and cold devnet checkpoint
+and opens the sealed regtest handoff with its private key. Both the
+ciphertext seal and the native Settlement submission run on the release
+runner, followed by Proof B, SP1 opening and regtest confirmation.
+
 Run `46420446258` attempt 1 at `fba8d11f5b45bb3c91de1430b58bb2e16c871575`
 derived the schema 5 registration from the retained pre-Settlement
 record. The planner reproduced the byte counts for the 35-byte fixture

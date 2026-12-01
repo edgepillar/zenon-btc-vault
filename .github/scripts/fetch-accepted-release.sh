@@ -41,7 +41,9 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     [.steps[] | select(.name == $second and .conclusion == "success") | .started_at] as $start |
     ($end | length) == 1 and ($start | length) == 1 and
     ($end[0] | type) == "string" and ($start[0] | type) == "string" and $end[0] <= $start[0];
-  source_job("Isolated devnet and regtest"; "success") as $release |
+  (if any(.jobs[]; .name == "Hosted SP1 devnet and regtest" and .conclusion != "skipped")
+    then "Hosted SP1 devnet and regtest" else "Isolated devnet and regtest" end) as $release_name |
+  source_job($release_name; "success") as $release |
   select($release | passed("Apply the native checkpoint gate before the registered regtest release") and
     passed("Bind the published release receipt to the native checkpoint") and
     ($profile == "observed" or passed("Replay the signed checkpoint after stopping the devnet"))) |

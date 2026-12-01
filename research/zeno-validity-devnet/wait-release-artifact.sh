@@ -27,6 +27,10 @@ case "$mode" in
     wait_seconds=2700
     producer_job="Restore the sealed Bitcoin regtest handoff"
     producer_step="Publish the ephemeral regtest recipient"
+    if [[ "${PRAXIS_SP1_HOSTED:-false}" == true ]]; then
+      producer_job="Hosted SP1 devnet and regtest"
+      wait_seconds=18000
+    fi
     ;;
   regtest-handoff)
     name=zeno-validity-release-regtest-handoff
@@ -34,6 +38,13 @@ case "$mode" in
     wait_seconds=4500
     producer_job="Isolated devnet and regtest"
     producer_step="Publish the sealed regtest handoff"
+    ;;
+  cold-devnet)
+    name=zeno-validity-release-cold-devnet
+    limit=$((530 * 1024 * 1024))
+    wait_seconds=2700
+    producer_job="Isolated devnet and regtest"
+    producer_step="Retain the cold devnet checkpoint"
     ;;
   *) exit 2 ;;
 esac
