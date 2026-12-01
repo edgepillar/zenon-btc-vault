@@ -19,6 +19,8 @@ SP1_COSET_SIZE = 1_024
 SP1_FIXTURE_PAYLOAD_BYTES = 35
 SP1_MAX_PAYOUT_BYTES = 16_384
 SP1_MAX_CIPHERTEXT_BYTES = 10 * 1024**3
+BN254_QUOTIENT_CHUNKS = 11
+BN254_REMAINDER_CHUNKS = 8
 PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
 MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
 BN254_SCALAR_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -356,9 +358,10 @@ def bn254_projected_lift_bound(beta, witness_bits):
 
 
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
-                         payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES, budget=SP1_MAX_CIPHERTEXT_BYTES):
+                         payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES, budget=SP1_MAX_CIPHERTEXT_BYTES,
+                         quotient_chunks=BN254_QUOTIENT_CHUNKS, remainder_chunks=BN254_REMAINDER_CHUNKS):
     q = BN254_SCALAR_MODULUS
-    ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
+    ring_degree = 64
     if not 1 <= budget <= SP1_MAX_CIPHERTEXT_BYTES:
         raise ValueError("Expected a BN254 ciphertext budget from 1 byte through 10 GiB")
     query_budget = 1 << 100
@@ -393,10 +396,12 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     gcm_switching_numerator = comb(aes_blocks, 2)
     framing_overhead = 504 + 16
     if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
-            or row_points < coset * remainder_chunks
+            or row_points < coset
             or row_points & (row_points - 1) or witness_bits + 2 + row_points > 1 << 28):
         raise ValueError("Expected positive BN254 witness dimensions and a supported row domain")
     points = witness_bits + 2 + row_points
+    if not 1 <= quotient_chunks <= points or remainder_chunks < 1 or row_points // coset % remainder_chunks:
+        raise ValueError("Expected positive BN254 chunk counts and a remainder split that divides the row cosets")
     quotient_width = (points + quotient_chunks - 1) // quotient_chunks
     remainder_width = row_points // remainder_chunks
 
@@ -533,6 +538,8 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "witness_bits": witness_bits,
         "row_points": row_points,
         "coset_size": coset,
+        "quotient_chunks": quotient_chunks,
+        "remainder_chunks": remainder_chunks,
         "budget_bytes": budget,
         "payload_bytes": payload_bytes,
         "single_challenge_gcm_switching": {
@@ -573,6 +580,10 @@ if __name__ == "__main__":
                         help="bytes of signed Taproot payout in the BN254 ciphertext frame")
     parser.add_argument("--bn254-budget-bytes", type=int,
                         help="ciphertext byte cap for the BN254 envelope (default 10 GiB)")
+    parser.add_argument("--bn254-quotient-chunks", type=int,
+                        help="quotient chunks for the BN254 envelope (default 11)")
+    parser.add_argument("--bn254-remainder-chunks", type=int,
+                        help="remainder chunks for the BN254 envelope (default 8)")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -584,12 +595,16 @@ if __name__ == "__main__":
             if payload_bytes is None:
                 payload_bytes = SP1_FIXTURE_PAYLOAD_BYTES
             budget = SP1_MAX_CIPHERTEXT_BYTES if args.bn254_budget_bytes is None else args.bn254_budget_bytes
+            quotient_chunks = BN254_QUOTIENT_CHUNKS if args.bn254_quotient_chunks is None else args.bn254_quotient_chunks
+            remainder_chunks = BN254_REMAINDER_CHUNKS if args.bn254_remainder_chunks is None else args.bn254_remainder_chunks
             report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
                                           coset=args.bn254_coset_size, search_range=args.bn254_search_range,
-                                          payload_bytes=payload_bytes, budget=budget)
+                                          payload_bytes=payload_bytes, budget=budget,
+                                          quotient_chunks=quotient_chunks, remainder_chunks=remainder_chunks)
         else:
-            if args.bn254_payload_bytes is not None or args.bn254_budget_bytes is not None:
-                raise ValueError("BN254 payload and budget sizes require --bn254-envelope")
+            if any(value is not None for value in (args.bn254_payload_bytes, args.bn254_budget_bytes,
+                                                    args.bn254_quotient_chunks, args.bn254_remainder_chunks)):
+                raise ValueError("BN254 payload, budget and chunk counts require --bn254-envelope")
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))

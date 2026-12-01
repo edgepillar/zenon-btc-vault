@@ -3229,6 +3229,26 @@ at most 585,460 coordinates under the same cap. These boundaries
 use the current group encodings and unchanged row domain.
 [Five- and ten-GiB parameter checker](../research/authorization-proof/praxis_parameter_check.py)
 
+Changing the quotient and remainder splits trades G1 powers for G2
+chunk elements. With this domain and payout, minimizing those bytes
+over admissible chunk counts gives 22 quotient and 16 remainder
+chunks for 3,072 forms. The adaptive layout then projects to
+10,716,637,864 bytes, saving 18,644,800 bytes versus the 11/8 split.
+The 47-row grid fits at 612,385 coordinates and exceeds the cap at
+612,386. This also puts the measured six-by-two width of 612,288
+within the 47-row byte budget for the 22/16 split.
+
+For 3,328 forms the best split is 21/16 at the width ceiling of
+586,432. For 4,608 forms the best split is 18/16 at 495,313.
+Adding a coordinate at either ceiling exceeds the cap. There is no
+even divisor of the BN254 scalar modulus minus one between 3,072
+and 3,328. At 611,194 coordinates, a grid with at least 3,328 forms
+would already need at least 11,074,242,205 bytes for the coordinate
+records alone. This lower bound follows from `K1 * K2 = n / 2` and
+the per-coordinate cost `32 + 64*K1 + 768*K2`. These are size
+calculations. The hosted stream tests retain the 11/8 split.
+[Configurable BN254 envelope](../research/authorization-proof/praxis_parameter_check.py)
+
 Run `46740949791`, attempt 1, at
 `071483baaa232c6ad2cca271ff113b4af4d7c080` checked the 47-row
 profile at two search ranges. The flat MATZOV/GSA reference at
