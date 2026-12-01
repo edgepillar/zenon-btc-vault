@@ -164,6 +164,7 @@ type millerWideProductCircuit struct {
 	Left, Scale, Result Limbs
 	Shifted             MillerShiftedScale
 	Coefficient         MillerCoefficient
+	Sign                int64 `gnark:"-"`
 }
 
 func (c *millerWideProductCircuit) Define(api frontend.API) error {
@@ -173,34 +174,74 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 	f := field{api}
 	f.assertMillerShiftedScale(c.Scale, c.Shifted)
 	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
-	f.assertMillerWideProductSum([]weightedProduct{{c.Left, wide, 255}, {c.Result, singleLimb(1), -1}})
+	f.reduceMillerWideProductSum([]weightedProduct{
+		{c.Result, singleLimb(1), -c.Sign},
+		{c.Left, wide, 127 * c.Sign}, {c.Left, wide, 128 * c.Sign},
+	}, 1, false)
 	return nil
+}
+
+func checkMillerWideCarryIntervals(t *testing.T, weights millerWideWeights, scalar *big.Int) {
+	t.Helper()
+	one, p := big.NewInt(1), fp.Modulus()
+	shape := newMillerWideShape(weights, widerScalarField(scalar))
+	lowColumns := millerWideLowColumns
+	if widerScalarField(scalar) {
+		lowColumns = millerWideBlockColumns
+	}
+	crt := new(big.Int).Lsh(scalar, uint(lowColumns*limbBits))
+	difference := new(big.Int).Lsh(p, uint(shape.quotientBits))
+	difference.Add(difference, new(big.Int).Lsh(one, fp.Bits))
+	if difference.Cmp(crt) >= 0 {
+		t.Fatalf("wide Miller CRT interval exceeds its modulus: %+v", weights)
+	}
+	var lower, upper big.Int
+	start := 0
+	for _, carry := range shape.carries {
+		for j := range carry.columns {
+			l, u := shape.columnBounds(p, weights, start+j)
+			shift := uint(j * limbBits)
+			lower.Add(&lower, new(big.Int).Lsh(big.NewInt(l), shift))
+			upper.Add(&upper, new(big.Int).Lsh(big.NewInt(u), shift))
+		}
+		shift := uint(carry.columns * limbBits)
+		allowedLow := big.NewInt(carry.lower)
+		allowedHigh := new(big.Int).Lsh(one, uint(carry.bits))
+		allowedHigh.Sub(allowedHigh, one).Add(allowedHigh, allowedLow)
+		exactLow := new(big.Int).Rsh(&lower, shift)
+		exactHigh := new(big.Int).Rsh(&upper, shift)
+		if allowedLow.Cmp(exactLow) > 0 || allowedHigh.Cmp(exactHigh) < 0 {
+			t.Fatalf("wide Miller carry does not cover its interval: %+v", weights)
+		}
+		liftLow := new(big.Int).Lsh(allowedLow, shift)
+		liftHigh := new(big.Int).Lsh(allowedHigh, shift)
+		if liftHigh.Sub(liftHigh, &lower).Cmp(scalar) >= 0 || liftLow.Sub(&upper, liftLow).Cmp(scalar) >= 0 {
+			t.Fatalf("wide Miller carry equality can wrap in the scalar field: %+v", weights)
+		}
+		lower.Set(allowedLow)
+		upper.Set(allowedHigh)
+		start += carry.columns
+	}
 }
 
 func TestMillerWideProduct(t *testing.T) {
 	t.Run("carry and CRT bounds", func(t *testing.T) {
-		one := big.NewInt(1)
-		p, scalar := fp.Modulus(), ecc.BN254.ScalarField()
-		mask := new(big.Int).Sub(new(big.Int).Lsh(one, limbBits), one)
-		wideMask := new(big.Int).Sub(new(big.Int).Lsh(one, millerWideLimbBits), one)
-		block := new(big.Int).Lsh(one, millerWideBlockColumns*limbBits)
-		factor := new(big.Int).Sub(block, one)
-		factor.Quo(factor, mask)
-		crt := new(big.Int).Lsh(scalar, millerWideBlocks*millerWideBlockColumns*limbBits)
-		for weight := int64(1); weight <= 256; weight++ {
+		for _, limb := range millerWideLimbMax {
+			if limb < 0 || limb >= 1<<36 {
+				t.Fatal("the fixed Miller limb exceeds its signed-column arithmetic bound")
+			}
+		}
+		for _, weight := range []int64{1, 2, 3, 8, 16, 31, 63, 127, 191, 255, 256} {
 			for wide := int64(0); wide <= weight; wide++ {
-				shape := newMillerWideShape(weight, wide)
-				column := new(big.Int).Mul(wideMask, big.NewInt(wide))
-				column.Add(column, new(big.Int).Mul(mask, big.NewInt(weight-wide+1)))
-				column.Mul(column, big.NewInt(limbCount)).Mul(column, mask).Add(column, mask)
-				offset := new(big.Int).Lsh(one, uint(shape.carryBits-1))
-				left := new(big.Int).Mul(factor, column)
-				left.Add(left, offset)
-				right := new(big.Int).Mul(block, offset)
-				difference := new(big.Int).Lsh(p, uint(shape.quotientBits))
-				difference.Add(difference, new(big.Int).Lsh(one, fp.Bits))
-				if left.Cmp(right) >= 0 || left.Add(left, right).Cmp(scalar) >= 0 || difference.Cmp(crt) >= 0 {
-					t.Fatalf("wide Miller bounds fail at weight %d with %d wide", weight, wide)
+				for _, weights := range []millerWideWeights{
+					{positive: weight, widePositive: wide},
+					{negative: weight, wideNegative: wide},
+					{positive: wide, negative: weight-wide, widePositive: wide},
+					{positive: weight-wide, negative: wide, wideNegative: wide},
+					{weight/2, weight-weight/2, wide/2, wide-wide/2},
+				} {
+					checkMillerWideCarryIntervals(t, weights, ecc.BN254.ScalarField())
+					checkMillerWideCarryIntervals(t, weights, ecc.BW6_761.ScalarField())
 				}
 			}
 		}
@@ -226,22 +267,24 @@ func TestMillerWideProduct(t *testing.T) {
 	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(result, one), p))
 	for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
 		t.Run(curve.String(), func(t *testing.T) {
-			cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, &millerWideProductCircuit{})
-			if err != nil {
-				t.Fatal(err)
-			}
-			solve := func(assignment *millerWideProductCircuit) error {
-				w, err := frontend.NewWitness(assignment, curve.ScalarField())
+			for _, sign := range []int64{-1, 1} {
+				cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, &millerWideProductCircuit{Sign: sign})
 				if err != nil {
 					t.Fatal(err)
 				}
-				return cs.IsSolved(w)
-			}
-			if err := solve(&valid); err != nil {
-				t.Fatalf("maximum wide coefficient failed: %v", err)
-			}
-			if err := solve(&changed); err == nil {
-				t.Fatal("wide product accepted a changed modular result")
+				solve := func(assignment *millerWideProductCircuit) error {
+					w, err := frontend.NewWitness(assignment, curve.ScalarField())
+					if err != nil {
+						t.Fatal(err)
+					}
+					return cs.IsSolved(w)
+				}
+				if err := solve(&valid); err != nil {
+					t.Fatalf("maximum wide coefficient failed at sign %d: %v", sign, err)
+				}
+				if err := solve(&changed); err == nil {
+					t.Fatalf("wide product accepted a changed modular result at sign %d", sign)
+				}
 			}
 		})
 	}

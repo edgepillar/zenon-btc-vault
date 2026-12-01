@@ -246,7 +246,7 @@ func (f field) pairLinePowers(a, b MillerLine, wide bool) ([]towerTerm, []towerT
 	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
 	reduce := func(terms []weightedProduct) Limbs {
 		if wide {
-			return f.reduceMillerWideProductSum(terms, millerProductWeight(terms), true)
+			return f.reduceMillerWideProductSum(terms, 0, true)
 		}
 		return f.reduceProductSum(terms, nil, true)
 	}

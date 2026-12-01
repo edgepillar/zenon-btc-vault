@@ -139,7 +139,7 @@ func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square, conjug
 		}
 		terms := append(positive, negative...)
 		if wideD {
-			f.assertMillerWideProductSum(terms)
+			f.reduceMillerWideProductSum(terms, len(positive), false)
 			return
 		}
 		f.reduceProductSum(terms, &zero, true)
@@ -158,14 +158,14 @@ func (f field) assertMixedMillerSquare(before, after Fp12, bounded, wide []tower
 	right := towerProducts(after.powers(), bounded, 6, false, true)
 	wideRight := towerProducts(after.powers(), wide, 6, false, true)
 	check := func(positive, negative, wideNegative []weightedProduct) {
-		wideWeight := millerProductWeight(wideNegative)
 		for i := range negative {
 			negative[i].weight = -negative[i].weight
 		}
 		for i := range wideNegative {
 			wideNegative[i].weight = -wideNegative[i].weight
 		}
-		f.reduceMillerWideProductSum(append(append(positive, negative...), wideNegative...), wideWeight, false)
+		terms := append(append(positive, negative...), wideNegative...)
+		f.reduceMillerWideProductSum(terms, len(positive)+len(negative), false)
 	}
 	for i, coefficient := range left {
 		check(coefficient.real, right[i].real, wideRight[i].real)
