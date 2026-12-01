@@ -3050,3 +3050,30 @@ that circuit and its packed-row measurement.
 [Retained layout with coordinate counts](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46680919057/job/142761722360) ·
 [Pinned gnark-crypto Miller schedule](https://github.com/Consensys/gnark-crypto/blob/1b28c4e97311e794ff62652e118e446ba6239de5/ecc/bn254/pairing.go#L675) ·
 [Optimal Pairings](https://eprint.iacr.org/2008/096)
+
+The opt-in `release-sp1-window-layout` job binds the reused doubling
+outputs, two odd-multiple line stages and two accumulator products to
+the original proof and key. The first linked layout used the five-bit
+digit format throughout and projected 13,425,203,243 bytes. The job
+refused the layout before encryption. The two products of distinct
+accumulators can exceed the 1,023-product row limit at that digit width.
+[Five-bit layout refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46707922517/job/142859118021)
+
+With eight-bit digits in those two products, the compiled layout used
+616,336 coordinates and 5,179 rows. Its 1,024-point coset and
+8,388,608 row points match the retained layout. The projected frame
+for the 35-byte fixture is 4,500,065,099 bytes. This reduces the public
+layout by 38,144 coordinates and the projection by 274,747,776 bytes.
+The first eight-bit run stopped during witness packing because the
+reduction hint still required the previous digit widths. The hint
+now accepts the eight-bit format and the arithmetic control tests
+both signs at the maximum representative. At the current search range
+the layout still exceeds the 470,755-coordinate design point.
+[Compiled eight-bit layout and witness-packing refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708844962/job/142862429063)
+
+The regular release path at the linked-window integration revision
+`90bce04211b1aaf92c52174634be2fe716fe389c` reproduced the established
+statement digest `d77d030add2fe23bf90b3df1027f82fcacb0aa45762280aa9e14371ab08bf76b`
+and verified the 81,810-byte packed witness for the retained proof. The
+registered payout mismatch control produced no ciphertext.
+[Regular release path regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708201102/job/142860124814)
