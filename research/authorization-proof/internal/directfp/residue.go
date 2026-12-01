@@ -1,6 +1,7 @@
 package directfp
 
 import (
+	"errors"
 	"math/big"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
@@ -30,6 +31,62 @@ func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction
 	even := []towerTerm{{power: 0, value: correction.B0}, {power: 2, value: correction.B1}, {power: 4, value: correction.B2}}
 	f.assertTowerProductEquality(accumulator.powers(), factor.powers(), squared.powers(), even, false, false, false)
 	return nil
+}
+
+// AssertFoldedMillerResidue moves the fixed Miller value to the correction
+// side and folds the Frobenius maps into the adjoining products. Only
+// inverse * inverse^(p^2) requires a materialized field element.
+func AssertFoldedMillerResidue(api frontend.API, accumulator, inverse Fp12, correction Fp6, fixedInverse bn254.E12) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	if widerScalarField(api.Compiler().Field()) || fixedInverse.IsZero() {
+		return errors.New("folded Miller residue requires BN254 and an invertible fixed factor")
+	}
+	f := field{api}
+	f.assertCanonical12(accumulator)
+	f.assertCanonical12(inverse)
+	f.assertNonzero12(accumulator)
+	f.assertNonzero12(inverse)
+	for _, coefficient := range [...]Fp2{correction.B0, correction.B1, correction.B2} {
+		assertCanonical(api, coefficient.A0, coefficient.A1)
+	}
+	squared := foldedTowerMap(inverse, func(a *bn254.E12) { a.FrobeniusSquare(a) })
+	product := fp12FromPowers(f.convolveTower(inverse.powers(), squared, 6, false, nil, true))
+	factor := foldedTowerMap(product, func(a *bn254.E12) { a.Frobenius(a) })
+	base := foldedTowerMap(inverse, func(a *bn254.E12) { a.FrobeniusSquare(a).Mul(a, &fixedInverse) })
+	even := []towerTerm{{power: 0, value: correction.B0}, {power: 2, value: correction.B1}, {power: 4, value: correction.B2}}
+	f.assertTowerProductEquality(accumulator.powers(), factor, even, base, false, false, false)
+	return nil
+}
+
+// foldedTowerMap compiles an Fp-linear map by evaluating it on the
+// twelve base-field unit vectors. Each output coefficient stays a sum
+// of literal multiples so the next product can reduce it in one step.
+func foldedTowerMap(value Fp12, transform func(*bn254.E12)) []towerTerm {
+	components := func(a *bn254.E12) [6]*bn254.E2 {
+		return [6]*bn254.E2{&a.C0.B0, &a.C1.B0, &a.C0.B1, &a.C1.B1, &a.C0.B2, &a.C1.B2}
+	}
+	var terms []towerTerm
+	for _, term := range value.powers() {
+		for i, limb := range [2]Limbs{term.value.A0, term.value.A1} {
+			var basis bn254.E12
+			unit := components(&basis)[term.power]
+			if i == 0 {
+				unit.A0.SetOne()
+			} else {
+				unit.A1.SetOne()
+			}
+			transform(&basis)
+			for power, coefficient := range components(&basis) {
+				if !coefficient.IsZero() {
+					terms = append(terms, towerTerm{power: power, value: Fp2{limb, limb},
+						multipliers: [2]*big.Int{coefficient.A0.BigInt(new(big.Int)), coefficient.A1.BigInt(new(big.Int))}})
+				}
+			}
+		}
+	}
+	return terms
 }
 
 func (f field) assertNonzero12(root Fp12) {

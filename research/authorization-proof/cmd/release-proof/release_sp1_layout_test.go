@@ -292,18 +292,26 @@ func TestSP1Groth16ProofEncoding(t *testing.T) {
 
 func TestSP1Groth16CompactMiller(t *testing.T) {
 	_, _, g1, g2 := bn254.Generators()
-	var doubledG1, negatedG1 bn254.G1Affine
-	var doubledG2 bn254.G2Affine
+	var doubledG1, tripledG1, quadrupledG1, negatedG1 bn254.G1Affine
+	var doubledG2, negatedG2 bn254.G2Affine
 	doubledG1.Add(&g1, &g1)
+	tripledG1.Add(&doubledG1, &g1)
+	quadrupledG1.Add(&doubledG1, &doubledG1)
 	negatedG1.Neg(&g1)
 	doubledG2.Add(&g2, &g2)
+	negatedG2.Neg(&g2)
+	fixed, err := bn254.MillerLoopFixedQ([]bn254.G1Affine{negatedG1, g1},
+		[]millerLineTable{bn254.PrecomputeLines(g2), bn254.PrecomputeLines(negatedG2)})
+	if err != nil || fixed.C1.IsZero() {
+		t.Fatalf("the fixture requires a fixed factor outside Fp6: %v", err)
+	}
 	for _, fixture := range []struct {
 		name string
 		ar   bn254.G1Affine
 		q    bn254.G2Affine
 	}{
-		{"real-axis", doubledG1, doubledG2},
-		{"imaginary-axis", g1, g2},
+		{"real-axis", quadrupledG1, doubledG2},
+		{"imaginary-axis", tripledG1, g2},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			checkSP1CompactMiller(t, g1, negatedG1, g2, fixture.ar, fixture.q, fixture.name == "imaginary-axis")
@@ -313,8 +321,9 @@ func TestSP1Groth16CompactMiller(t *testing.T) {
 
 func checkSP1CompactMiller(t *testing.T, g1, negatedG1 bn254.G1Affine, g2 bn254.G2Affine, ar bn254.G1Affine, fixed bn254.G2Affine, imaginary bool) {
 	t.Helper()
-	// The fixed and variable pairing pairs each cancel by bilinearity.
-	statement := sp1ReleaseStatement{publicKSum: negatedG1}
+	// The fixed pair contributes exponent -2. In each fixture the
+	// variable pair contributes exponent 2, so the total cancels.
+	statement := sp1ReleaseStatement{publicKSum: g1}
 	statement.key.G1.Alpha = g1
 	statement.key.G2.Beta = g2
 	statement.key.G2.Gamma = g2

@@ -59,6 +59,7 @@ type directMillerStep struct {
 	Square        bool                           `gnark:"-"`
 	LinkedInputs  bool                           `gnark:"-"`
 	FoldFixed     bool                           `gnark:"-"`
+	NegativeResidue bool                         `gnark:"-"`
 	Lines         []directfp.MillerLine          `gnark:",public"`
 	FixedLines    []directfp.FixedMillerLine     `gnark:"-"`
 	FixedPairs    []directfp.FixedMillerLinePair
@@ -76,7 +77,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 		residue = &c.ResidueFactor[0]
 	}
 	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, c.Shifted,
-		residue, c.Middle, c.AxisLead, c.AxisWeights, c.LinkedInputs, c.FoldFixed)
+		residue, c.Middle, c.AxisLead, c.AxisWeights, c.LinkedInputs, c.FoldFixed, c.NegativeResidue)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -197,16 +198,18 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 	}
 	inverseWire, rootWire := kind+".residue.inverse", kind+".residue.root"
-	inverse, err := link.compileStage("release-"+kind+"-residue-inverse", &directTargetMultiplication{})
-	if err != nil {
-		return err
-	}
-	var unit bn254.E12
-	unit.SetOne()
-	if err := link.bindStage(kind+"-residue-inverse", inverse, &directTargetMultiplication{
-		Left: directfp.ValueOfFp12(residue.inverse), Right: directfp.ValueOfFp12(residue.root), Product: directfp.ValueOfFp12(unit),
-	}, sharedReleasePort("Left", inverseWire), sharedReleasePort("Right", rootWire), fixedReleasePort("Product")); err != nil {
-		return err
+	if !foldFixed {
+		inverse, err := link.compileStage("release-"+kind+"-residue-inverse", &directTargetMultiplication{})
+		if err != nil {
+			return err
+		}
+		var unit bn254.E12
+		unit.SetOne()
+		if err := link.bindStage(kind+"-residue-inverse", inverse, &directTargetMultiplication{
+			Left: directfp.ValueOfFp12(residue.inverse), Right: directfp.ValueOfFp12(residue.root), Product: directfp.ValueOfFp12(unit),
+		}, sharedReleasePort("Left", inverseWire), sharedReleasePort("Right", rootWire), fixedReleasePort("Product")); err != nil {
+			return err
+		}
 	}
 	scales := make([]millerPointScale, len(points))
 	fixedStart := 0
@@ -329,6 +332,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			Square:        round >= 0,
 			LinkedInputs:  link != nil,
 			FoldFixed:     foldFixed,
+			NegativeResidue: assignment.NegativeResidue,
 			ResidueFactor: make([]directfp.Fp12, len(assignment.ResidueFactor)),
 			Lines:         make([]directfp.MillerLine, len(assignment.Lines)),
 			Scales:        make([]directfp.MillerScale, len(assignment.Scales)),
@@ -386,11 +390,15 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		var residueFactor *bn254.E12
 		if digit != 0 {
 			factor, factorWire := residue.inverse, inverseWire
-			if digit == -1 {
+			step.NegativeResidue = digit == -1 && foldFixed
+			if digit == -1 && !foldFixed {
 				factor, factorWire = residue.root, rootWire
 			}
 			step.ResidueFactor = []directfp.Fp12{directfp.ValueOfFp12(factor)}
 			ports = append(ports, sharedReleasePort("ResidueFactor_0", factorWire))
+			if step.NegativeResidue {
+				factor.Conjugate(&factor)
+			}
 			residueFactor = &factor
 		}
 		factors := make([]bn254.E12, 0, (len(tables)*lineCount+1)/2)
@@ -496,7 +504,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	}
 	product := accumulator
 	millerWire := kind + ".miller.result"
-	if fixed != nil {
+	var fixedInverse *bn254.E12
+	if foldFixed {
+		if fixed == nil || fixed.IsZero() {
+			return errors.New("the compact Miller proof requires a finite fixed factor")
+		}
+		fixedInverse = new(bn254.E12).Inverse(fixed)
+	} else if fixed != nil {
 		product.Mul(&product, fixed)
 		combinedWire := kind + ".miller.combined"
 		multiply, err := link.compileStage("release-fixed-miller-product", &directTargetMultiplication{})
@@ -510,7 +524,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 		millerWire = combinedWire
 	}
-	if err := bindMillerResidue(kind, millerWire, product, residue, link); err != nil {
+	if err := bindMillerResidue(kind, millerWire, product, residue, fixedInverse, link); err != nil {
 		return err
 	}
 	if publicOnly {

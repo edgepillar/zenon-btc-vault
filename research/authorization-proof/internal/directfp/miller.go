@@ -73,12 +73,13 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 // Accumulators represent the Miller product modulo Fp6*. Multiplying by
 // a nonzero factor and dividing by its conjugate give the same class.
 // The fixed coefficients are derived from nonzero normalized lines.
-// The caller links a residue factor to the checked inverse/root pair.
+// A negative residue digit in the compact trace divides by the same
+// nonzero residue input used at positive digits, up to Fp6 scaling.
 // A linked accumulator is a bounded representative. The terminal checks
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
 	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, shifted [][]MillerShiftedScale,
-	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed bool) error {
+	residue *Fp12, middle []Fp12, lead []Fp2, axisScales []Fp2, linkedInputs, foldFixed, negativeResidue bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -88,6 +89,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	if !square && (residue != nil || len(middle) != 0) {
 		return errors.New("Miller transition without squaring cannot consume a square quotient or residue factor")
+	}
+	if negativeResidue && (!foldFixed || residue == nil) {
+		return errors.New("a negative residue digit requires the folded residue input")
 	}
 	if len(fixedPairs) > 0 && len(fixedLines) > 0 {
 		return errors.New("Miller transition requires a single fixed line shape")
@@ -266,7 +270,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 				return errors.New("Miller transition already binds the square quotient to its output")
 			}
 			checkAccumulator(after)
-			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true, true, false)
+			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true, !negativeResidue, false)
 			return nil
 		}
 		if len(middle) != 1 {
@@ -277,7 +281,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			rangeLimbs(api, coefficient.A0)
 			rangeLimbs(api, coefficient.A1)
 		}
-		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, true, false)
+		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, !negativeResidue, false)
 	}
 	if len(factors) == 1 {
 		f.convolveTower(work.powers(), factors[0], 6, false, after.powers(), true)

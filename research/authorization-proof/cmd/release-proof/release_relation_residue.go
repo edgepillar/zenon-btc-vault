@@ -17,9 +17,14 @@ import (
 type directMillerResidue struct {
 	Accumulator, Inverse directfp.Fp12
 	Correction           directfp.Fp6
+	FoldFixed            bool       `gnark:"-"`
+	FixedInverse         bn254.E12  `gnark:"-"`
 }
 
 func (c *directMillerResidue) Define(api frontend.API) error {
+	if c.FoldFixed {
+		return directfp.AssertFoldedMillerResidue(api, c.Accumulator, c.Inverse, c.Correction, c.FixedInverse)
+	}
 	return directfp.AssertMillerResidue(api, c.Accumulator, c.Inverse, c.Correction)
 }
 
@@ -68,15 +73,21 @@ func prepareMillerResidueWitness(miller bn254.E12) (result millerResidueWitness,
 	return result, nil
 }
 
-func bindMillerResidue(kind, millerWire string, accumulator bn254.E12, residue millerResidueWitness, link *linkedRelease) error {
-	terminal, err := link.compileStage("release-"+kind+"-residue-terminal", &directMillerResidue{})
+func bindMillerResidue(kind, millerWire string, accumulator bn254.E12, residue millerResidueWitness,
+	fixedInverse *bn254.E12, link *linkedRelease) error {
+	shape := &directMillerResidue{}
+	if fixedInverse != nil {
+		shape.FoldFixed = true
+		shape.FixedInverse = *fixedInverse
+	}
+	terminal, err := link.compileStage("release-"+kind+"-residue-terminal", shape)
 	if err != nil {
 		return err
 	}
-	finish := directMillerResidue{
-		Accumulator: directfp.ValueOfFp12(accumulator), Inverse: directfp.ValueOfFp12(residue.inverse),
-		Correction: directfp.ValueOfFp12(residue.correction).C0,
-	}
+	finish := *shape
+	finish.Accumulator = directfp.ValueOfFp12(accumulator)
+	finish.Inverse = directfp.ValueOfFp12(residue.inverse)
+	finish.Correction = directfp.ValueOfFp12(residue.correction).C0
 	if err := link.bindStage(kind+"-residue-terminal", terminal, &finish,
 		sharedReleasePort("Accumulator", millerWire), sharedReleasePort("Inverse", kind+".residue.inverse"),
 		sharedReleasePort("Correction", kind+".residue.correction")); err != nil {
