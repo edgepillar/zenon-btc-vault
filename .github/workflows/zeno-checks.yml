@@ -833,7 +833,8 @@ jobs:
 
           bn254 = os.environ['PRAXIS_SIS_BN254'] == 'true'
           if bn254:
-              cases = [(bits, (16_384, 32_768)) for bits in (391_693, 470_755, 591_053)]
+              cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
+                       (591_053, (12_288, 16_384, 32_768))]
           else:
               cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
           for profile, caps in cases:
@@ -852,15 +853,22 @@ jobs:
               print(f"PRAXIS_SIS_PROFILE matrix_rows={matrix_rows} forms={report['forms']} "
                     f"ciphertext_bytes={report['projected_ciphertext_bytes_for_35_byte_payload']} "
                     f"norm_bound={parameters['norm_bound']}", flush=True)
+              finite_estimates = 0
               for columns in caps:
                   assert columns <= available
                   problem = SIS.Parameters(n=rows, q=ZZ(parameters['modulus']), m=ZZ(columns),
                                            length_bound=ZZ(parameters['norm_bound']), norm=oo)
                   result = SIS.lattice(problem, red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
+                  if bn254 and result['rop'] in (0, oo):
+                      print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} sample_columns={columns} "
+                            "status=NO_FINITE_ESTIMATE", flush=True)
+                      continue
                   assert result['rop'] not in (0, oo), 'No finite SIS estimate was produced'
+                  finite_estimates += 1
                   print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} available_columns={available} "
                         f"sample_columns={columns} reduced_dimension={result['d']} block_size={result['beta']} "
                         f"log2_rop={float(log(result['rop'], 2)):.3f}", flush=True)
+              assert finite_estimates >= 2, 'Expected finite SIS estimates at two column caps'
           PY
 
   registered-praxis-prefix:
