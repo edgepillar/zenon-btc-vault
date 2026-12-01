@@ -257,7 +257,12 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 		if err := os.Mkdir(directory, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		registration := loadRetainedSP1Registration(t, directory, sp1WindowedLayoutName, sp1MillerWindowed)
+		layoutName, layout := sp1WindowedLayoutName, sp1MillerWindowed
+		if os.Getenv("RELEASE_SP1_WINDOW_DENSE_GRID") == "true" {
+			layoutName, layout = sp1Adaptive47LayoutName, sp1MillerAdaptiveDigits
+			payload = sp1DenseFixturePayload()
+		}
+		registration := loadRetainedSP1Registration(t, directory, layoutName, layout)
 		plan, err := registration.sealingPlan(len(payload), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -328,7 +333,7 @@ func TestSP1Groth16CiphertextOpen(t *testing.T) {
 		t.Skip("the complete opening is opt-in")
 	}
 	if directory := os.Getenv("RELEASE_SP1_WINDOW_DIRECTORY"); directory != "" {
-		openRegisteredSP1WindowFixture(t, directory)
+		openRegisteredSP1Fixture(t, directory)
 		return
 	}
 	statement := retainedSP1Statement(t)

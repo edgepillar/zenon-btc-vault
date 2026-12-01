@@ -144,7 +144,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	}
 	payload := []byte(sp1CiphertextFixturePayload)
 	if denseGrid {
-		payload = bytes.Repeat([]byte{'x'}, maxPraxisPayoutBytes)
+		payload = sp1DenseFixturePayload()
 		t.Logf("SP1_WINDOW_GRID ring_degree=%d matrix_rows=%d left_legs=%d right_legs=%d quotient_chunks=%d remainder_chunks=%d search_range=%d payload_bytes=%d",
 			parameters.RingDegree, parameters.MatrixRows, parameters.LeftLegs, parameters.RightLegs,
 			parameters.QuotientChunks, parameters.RemainderChunks, parameters.SearchRange, len(payload))
@@ -229,14 +229,18 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	t.Logf("SP1_WINDOW_CIPHERTEXT_MEASURED bytes=%d sha256=%x elapsed_seconds=%.3f", written, sink.digest.Sum(nil), time.Since(start).Seconds())
 }
 
-func openRegisteredSP1WindowFixture(t *testing.T, directory string) {
+func sp1DenseFixturePayload() []byte {
+	return bytes.Repeat([]byte{'x'}, maxPraxisPayoutBytes)
+}
+
+func openRegisteredSP1Fixture(t *testing.T, directory string) {
 	t.Helper()
 	registration, err := loadPraxisRegistration(directory, os.Getenv("RELEASE_SP1_WINDOW_REGISTRATION_SHA"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if registration.sp1 == nil || registration.sp1.millerLayout != sp1MillerWindowed {
-		t.Fatal("the retained registration did not select the windowed verifier")
+	if registration.sp1 == nil {
+		t.Fatal("the retained registration did not select an SP1 verifier")
 	}
 	pin, err := decodeDigest(os.Getenv("RELEASE_SP1_CIPHERTEXT_SHA"))
 	if err != nil {
@@ -247,6 +251,16 @@ func openRegisteredSP1WindowFixture(t *testing.T, directory string) {
 	ciphertext := os.Getenv("RELEASE_SP1_CIPHERTEXT_FILE")
 	payload := []byte(sp1CiphertextFixturePayload)
 	giantSteps := int64(1 << 35)
+	switch registration.record.PraxisSP1Layout {
+	case sp1WindowedLayoutName:
+	case sp1Adaptive47LayoutName:
+		payload = sp1DenseFixturePayload()
+		// This budget covers the honest exhaustion bound at the measured
+		// 611,194-coordinate width and a 2^28-entry baby-step table.
+		giantSteps = 89_606_373_833
+	default:
+		t.Fatal("the retained registration did not select a windowed SP1 layout")
+	}
 	if int64(int(giantSteps)) != giantSteps {
 		t.Fatal("the complete opening requires a 64-bit runner")
 	}
@@ -254,10 +268,10 @@ func openRegisteredSP1WindowFixture(t *testing.T, directory string) {
 	started := time.Now()
 	got, err := registration.openSP1Praxis(t.Context(), proofPath, proofSHA, ciphertext, pin, len(payload), budget, os.Stdout)
 	if err != nil || !bytes.Equal(got, payload) {
-		t.Fatalf("the registered windowed verifier did not open the exact test payload: %v", err)
+		t.Fatalf("the registered SP1 verifier did not open the exact test payload: %v", err)
 	}
-	t.Logf("SP1_WINDOW_PRAXIS_OPENED registration_sha256=%x proof_sha256=%s ciphertext_sha256=%x elapsed_seconds=%.3f payload=public_fixture",
-		registration.binding, proofSHA, pin, time.Since(started).Seconds())
+	t.Logf("SP1_WINDOW_PRAXIS_OPENED registration_sha256=%x proof_sha256=%s ciphertext_sha256=%x elapsed_seconds=%.3f payload=public_fixture layout=%s payload_bytes=%d",
+		registration.binding, proofSHA, pin, time.Since(started).Seconds(), registration.record.PraxisSP1Layout, len(payload))
 }
 
 func TestSP1Groth16WindowedMiller(t *testing.T) {

@@ -65,7 +65,7 @@ on:
         type: boolean
         default: false
       sp1_window_dense_grid:
-        description: Measure the 47-row adaptive grid with a 16 KiB payload
+        description: Measure or open the registered 47-row adaptive grid with a 16 KiB payload
         type: boolean
         default: false
       sp1_proving_swap:
@@ -524,7 +524,11 @@ jobs:
           inputs.sprint_b == 'release-sp1-ciphertext-open'
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 || (inputs.sprint_b == 'release-sp1-ciphertext-open' || inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && 35 || 18 }}
+        timeout-minutes: >-
+          ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 ||
+              (inputs.sprint_b == 'release-sp1-ciphertext-open' && inputs.sp1_window_dense_grid) && 49 ||
+              (inputs.sprint_b == 'release-sp1-ciphertext-open' || inputs.sprint_b == 'release-sp1-window-layout' ||
+               inputs.sprint_b == 'release-sp1-window-split-digits') && 35 || 18 }}
         env:
           VERIFY_OUTER_PROOF: >-
             ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' ||
@@ -537,10 +541,10 @@ jobs:
           RELEASE_SP1_WINDOW_LAYOUT: ${{ inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_SPLIT_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_ADAPTIVE_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_adaptive_digits }}
-          RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_dense_grid }}
+          RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sp1_window_dense_grid && (inputs.sprint_b == 'release-sp1-window-split-digits' || inputs.sprint_b == 'release-sp1-ciphertext-open') }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           RELEASE_SP1_WINDOW_PLAN_ONLY: ${{ (inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && inputs.sp1_window_plan_only }}
-          REGISTERED_WINDOW_OPEN: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' && inputs.sp1_windowed_open }}
+          REGISTERED_WINDOW_OPEN: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' && (inputs.sp1_windowed_open || inputs.sp1_window_dense_grid) }}
           SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
@@ -600,6 +604,10 @@ jobs:
               export RELEASE_SP1_CIPHERTEXT_FILE="$work/sp1-ciphertext.bin"
               deadline=29m
               test_deadline=27m
+              if [[ "$RELEASE_SP1_WINDOW_DENSE_GRID" == true ]]; then
+                deadline=44m
+                test_deadline=42m
+              fi
             fi
             timeout --kill-after=10s "$deadline" /usr/bin/time -f "$format" \
               go test -mod=readonly -count=1 -timeout "$test_deadline" -v \
