@@ -55,6 +55,18 @@ func AssertMillerScalePowers(api frontend.API, scale MillerScale, powers MillerS
 	return nil
 }
 
+// checkMillerInputs retains explicit packing widths for linked inputs.
+// Their producers constrain any required canonical representation.
+func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
+	if !linked {
+		assertCanonical(f.api, elements...)
+		return
+	}
+	for _, element := range elements {
+		rangeLimbs(f.api, element)
+	}
+}
+
 // AssertMillerStep checks one accumulator transition for a pairing product.
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
@@ -79,19 +91,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		return errors.New("Miller transition requires a single fixed line shape")
 	}
 	f := field{api}
-	checkInput := func(elements ...Limbs) {
-		if !linkedInputs {
-			assertCanonical(api, elements...)
-			return
-		}
-		// Keep explicit limb widths for packing the shared coordinates.
-		for _, element := range elements {
-			rangeLimbs(api, element)
-		}
-	}
 	checkAccumulator := func(value Fp12) {
 		for _, coefficient := range value.components() {
-			checkInput(coefficient.A0, coefficient.A1)
+			f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
 		}
 	}
 	checkAccumulator(before)
@@ -102,11 +104,11 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 	}
 	for _, scale := range scales {
-		checkInput(scale.NegXOverY, scale.YInverse)
+		f.checkMillerInputs(linkedInputs, scale.NegXOverY, scale.YInverse)
 	}
 	evaluated := make([]MillerLine, 0, len(lines)+len(fixedLines))
 	for _, line := range lines {
-		checkInput(line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
+		f.checkMillerInputs(linkedInputs, line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
 		evaluated = append(evaluated, line)
 	}
 	for i, line := range fixedLines {
@@ -132,7 +134,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			}
 		}
 		x, y, xy := pair.Powers.XSquared, pair.Powers.YSquared, pair.Powers.XY
-		checkInput(x, y, xy)
+		f.checkMillerInputs(linkedInputs, x, y, xy)
 		weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
 		terms := make([]towerTerm, len(weights))
 		for power, coefficient := range pair.Coefficients {

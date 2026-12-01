@@ -18,30 +18,33 @@ type directG2DoubleLine struct {
 	Before, After  directfp.G2Point
 	Line           directfp.MillerLine
 	InterceptScale directfp.Limbs
+	LinkedInputs   bool `gnark:"-"`
 }
 
 func (c *directG2DoubleLine) Define(api frontend.API) error {
-	return directfp.AssertG2DoubleLine(api, c.Before, c.After, c.Line, c.InterceptScale)
+	return directfp.AssertG2DoubleLine(api, c.Before, c.After, c.Line, c.InterceptScale, c.LinkedInputs)
 }
 
 type directG2DoubleAddLines struct {
 	Before, Addend, After directfp.G2Point
 	Lines                 [2]directfp.MillerLine
 	InterceptScale        directfp.Limbs
+	LinkedInputs          bool `gnark:"-"`
 }
 
 func (c *directG2DoubleAddLines) Define(api frontend.API) error {
-	return directfp.AssertG2DoubleAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.InterceptScale)
+	return directfp.AssertG2DoubleAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.InterceptScale, c.LinkedInputs)
 }
 
 type directG2FrobeniusLines struct {
 	Base, Before, After directfp.G2Point
 	Lines               [2]directfp.MillerLine
 	InterceptScale      directfp.Limbs
+	LinkedInputs        bool `gnark:"-"`
 }
 
 func (c *directG2FrobeniusLines) Define(api frontend.API) error {
-	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines, c.InterceptScale)
+	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines, c.InterceptScale, c.LinkedInputs)
 }
 
 type directG2MillerScaling struct {
@@ -96,15 +99,17 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		return link.bindStage(name, cs, assignment, append(ports,
 			sharedReleasePort("InterceptScale", "g2.intercept-scale"))...)
 	}
-	double, err := link.compileStage("release-g2-miller-double-line", &directG2DoubleLine{})
+	// The linked base, addends and scale are canonical at scaling or
+	// negation. Each line stage constrains its output point for the next.
+	double, err := link.compileStage("release-g2-miller-double-line", &directG2DoubleLine{LinkedInputs: link != nil})
 	if err != nil {
 		return millerLineTable{}, err
 	}
-	doubleAdd, err := link.compileStage("release-g2-miller-double-add-lines", &directG2DoubleAddLines{})
+	doubleAdd, err := link.compileStage("release-g2-miller-double-add-lines", &directG2DoubleAddLines{LinkedInputs: link != nil})
 	if err != nil {
 		return millerLineTable{}, err
 	}
-	tail, err := link.compileStage("release-g2-miller-frobenius-lines", &directG2FrobeniusLines{})
+	tail, err := link.compileStage("release-g2-miller-frobenius-lines", &directG2FrobeniusLines{LinkedInputs: link != nil})
 	if err != nil {
 		return millerLineTable{}, err
 	}

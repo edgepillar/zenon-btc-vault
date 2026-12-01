@@ -32,14 +32,15 @@ func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points,
 }
 
 // AssertG2DoubleLine checks a doubling on the scaled twist. The evaluated
-// C3 coefficient is the slope on that curve.
-func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, interceptScale Limbs) error {
+// C3 coefficient is the slope on that curve. In a linked step, the
+// scaling stage or the preceding line step constrains the inputs.
+func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, interceptScale Limbs, linked bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
-	assertCanonical(api, interceptScale, line.C3.A0, line.C3.A1)
-	f.assertCanonicalG2(before)
+	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
+	assertCanonical(api, line.C3.A0, line.C3.A1)
 	f.assertDoubleSlopeG2(before, line.C3)
 	f.assertG2LineStep(before, before.X, after, line, interceptScale)
 	return nil
@@ -47,15 +48,15 @@ func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine
 
 // AssertG2DoubleAddLines checks P+(P+Q) and the two slopes on the scaled twist.
 // The caller selects Q or -Q according to the fixed Miller loop digit.
-func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine, interceptScale Limbs) error {
+func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine, interceptScale Limbs, linked bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
 	first, second := lines[0].C3, lines[1].C3
-	assertCanonical(api, interceptScale, first.A0, first.A1, second.A0, second.A1)
-	f.assertCanonicalG2(before)
-	f.assertCanonicalG2(addend)
+	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
+		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
+	assertCanonical(api, first.A0, first.A1, second.A0, second.A1)
 	f.assertAddSlopeG2(before, addend, first)
 	xTerms := g2SlopeX(before.X, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
@@ -80,15 +81,15 @@ func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2)
 // AssertG2FrobeniusLines checks the last two additions on the scaled twist.
 // The rescaling is over Fp, so it commutes with the Frobenius maps.
 // Lines follow the native table convention: the second addition is at 0.
-func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, interceptScale Limbs) error {
+func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, interceptScale Limbs, linked bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
 	first, second := lines[1].C3, lines[0].C3
-	assertCanonical(api, interceptScale, first.A0, first.A1, second.A0, second.A1)
-	f.assertCanonicalG2(base)
-	f.assertCanonicalG2(before)
+	f.checkMillerInputs(linked, interceptScale, base.X.A0, base.X.A1, base.Y.A0, base.Y.A1,
+		before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
+	assertCanonical(api, first.A0, first.A1, second.A0, second.A1)
 	psi := f.frobeniusG2()
 	firstAddend := psi(base)
 	secondAddend := f.negG2(psi(firstAddend))
