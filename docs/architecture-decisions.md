@@ -3102,6 +3102,18 @@ The job uploaded zero artifacts. This measurement uses the public
 payload fixture and the archived Proof B instance.
 [Windowed registration and complete stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46724773161/job/142919599613)
 
+Run `46727658331`, attempt 1, at
+`1ec11804bde1abf5d78998ecde6b34d7b8029879` sealed a 4,500,065,099-byte
+frame under the same registered statement and then downloaded the
+pinned SP1 proof. Sealing took 391.675 seconds. The registered
+windowed opener verified the proof, checked the same ciphertext at
+SHA-256
+`68d6e322b0eeae0cbcb4689a034e61cabd81c416e4ea41cf6769307055b6feec`,
+and recovered the exact 35-byte public fixture in 713.579 seconds.
+The opening Go test command peaked at 8,396,568 KiB RSS. The file
+stayed on the hosted runner, and the job uploaded zero artifacts.
+[Registered windowed ciphertext round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727658331/job/142930044516)
+
 The registered layout has 373,382 shared coordinates and 242,954
 private coordinates. The private count includes 109,220 folded
 remainder bits, 44,076 quotient bits, and 45,351 carry bits. Even
