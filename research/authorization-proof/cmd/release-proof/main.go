@@ -64,6 +64,8 @@ func run(args []string) error {
 		return writeProof(c, "accepted-checkpoint-replay", args[3], args[4])
 	case len(args) == 5 && args[0] == "verify":
 		return readReleaseProof(args[1], args[2], args[3], args[4])
+	case len(args) == 5 && args[0] == "verify-registered-sp1":
+		return verifyRegisteredSP1Proof(args[1], args[2], args[3], args[4])
 	default:
 		return errors.New("use a documented release proof command")
 	}

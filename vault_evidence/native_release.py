@@ -21,7 +21,10 @@ from .native_checkpoint import (
     GENESIS, MAX_RECORD, NODE_REVISION, NODES, SUCCESSORS,
     checkpoint_summary, validate_segment, verify_checkpoint_record,
 )
-from .praxis_payout import REGISTRATION, SEAL, load_seal, verify_layout
+from .praxis_payout import (
+    REGISTRATION, SEAL, SP1_PROGRAM_KEY, SP1_PROOF, SP1_PROOF_BYTES,
+    SP1_REGISTRATION_SCHEMA, SP1_VERIFYING_KEY, SP1_VERIFYING_KEY_SHA256, load_seal, verify_layout,
+)
 from .proofs import b64, digest32, read_json, write_private, zenon_address_bytes
 from .regtest_release import TAPROOT_PROFILE, verify_eligible_batch, verify_proposed_authorization
 from .release_audit import derive_journal
@@ -42,6 +45,8 @@ ARCHIVES = {
                 "native-proof-intent.json": 4096},
     "praxis-seal": {SEAL: 4096, "praxis-wrapper/setup.json": 8192,
                     "praxis-wrapper/praxis-release-wrapper.vk": 64 * 1024},
+    "praxis-sp1-seal": {SEAL: 4096, SP1_VERIFYING_KEY: 492},
+    "sp1-proof-b": {SP1_PROOF: SP1_PROOF_BYTES},
 }
 
 
@@ -57,7 +62,7 @@ def unpack_archive(directory, name, profile, byte_count, digest):
     limits = member_limits(name, profile)
     with checked_archive(sys.stdin.buffer, byte_count, digest, limits) as root:
         data = {member: read_member(root, member, limit) for member, limit in limits.items()}
-    if name in ("registered-instance", "proof-b", "praxis-seal"):
+    if name in ("registered-instance", "proof-b", "praxis-seal", "praxis-sp1-seal", "sp1-proof-b"):
         directory /= REGISTERED_SOURCE
     for member, payload in data.items():
         destination = directory / member
@@ -142,7 +147,7 @@ def encode_accepted_input(eligible, contract_paths, target, signed_digest):
     return (json.dumps(proof_input, separators=(",", ":")) + "\n").encode("ascii")
 
 
-def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, praxis):
+def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, praxis, sp1=False):
     retained = directory / REGISTERED_SOURCE
     registration_limits = ARCHIVES["registered-instance"]
     proof_limits = ARCHIVES["proof-b"]
@@ -164,14 +169,17 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
     instance = digest32(result.stdout.strip()).hex()
     original_registration = json.loads(registration_bytes)
     schema = original_registration.get("schema")
-    require(type(schema) is int and schema in ((4, 5) if praxis else (1,)),
+    schemas = (SP1_REGISTRATION_SCHEMA,) if sp1 else ((4, 5) if praxis else (1,))
+    require(type(schema) is int and schema in schemas,
             "The retained Proof B registration schema differs from the release mode")
     registration = {
         "schema": schema, "instance": instance, "contract": contract, "target": receipt["target"],
         "signedBytesSha256": signed_digest, "setupSha256": sha256(setup_bytes).hexdigest(),
         "verifyingKeySha256": key_sha,
     }
-    if praxis:
+    if sp1:
+        registration.update(praxisSp1KeySha256=SP1_VERIFYING_KEY_SHA256, praxisSp1ProgramKey=SP1_PROGRAM_KEY)
+    elif praxis:
         registration["praxisWrapperSetupSha256"] = digest32(original_registration["praxisWrapperSetupSha256"]).hex()
     require(original_registration == registration, "The retained Proof B registration differs from the payout")
 
@@ -198,9 +206,14 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
     if praxis:
         sealed = proof["praxisCiphertext"]
         seal = load_seal(directory, pins["registrationSha256"], sealed["sealSha256"], accepted=True, records=retained)
-        require(sealed == {"sealSha256": sealed["sealSha256"], "ciphertextSha256": seal["ciphertextSha256"],
-                           "ciphertextBytes": seal["ciphertextBytes"], "signedBytesSha256": signed_digest},
-                "The Praxis seal differs from the recorded payout")
+        expected_seal = {
+            "sealSha256": sealed["sealSha256"], "ciphertextSha256": seal["ciphertextSha256"],
+            "ciphertextBytes": seal["ciphertextBytes"], "signedBytesSha256": signed_digest,
+        }
+        if sp1:
+            outer_sha = digest32(sealed["sp1ProofSha256"]).hex()
+            expected_seal["sp1ProofSha256"] = outer_sha
+        require(sealed == expected_seal, "The Praxis seal differs from the recorded payout")
         verify_witness_block(bitcoin, pre_proof_height=height, pre_proof_block=proof["preProofBlock"])
         expected_intent.update(praxisSealSha256=sealed["sealSha256"], ciphertextSha256=seal["ciphertextSha256"])
         verify_layout(directory, seal, records=retained)
@@ -210,6 +223,13 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
             all(intent.get(key) == value for key, value in expected_intent.items()),
             "The Proof B intent, bundle and recorded payout differ")
     verify_selected_proof(tool, bundle, bundle_sha, key_sha, instance)
+    if sp1:
+        result = proof_command(tool, "verify-registered-sp1", retained, pins["registrationSha256"],
+                               retained / SP1_PROOF, outer_sha)
+        verified_line = (f"RELEASE_REGISTERED_SP1_VERIFIED registration_sha256={pins['registrationSha256']} "
+                         f"proof_sha256={outer_sha}")
+        require(result.returncode == 0 and result.stdout.splitlines().count(verified_line) == 1,
+                "The exact SP1 proof did not verify against the registered Proof B")
     verified = {**pins, "bundleSha256": bundle_sha}
     if praxis:
         verified["praxisCiphertext"] = sealed
@@ -266,11 +286,16 @@ def audit(directory, verifier, key, signature_verifier):
     require(registered == ("registrationSha256" in receipt.get("releaseProof", {})),
             "The recorded Proof B registration differs from the source job")
     praxis = source["jobs"].get("praxisCiphertext", False)
+    sp1 = source["jobs"].get("sp1ProofB", False)
     acceptance = read_json(directory / "acceptance.json", ARCHIVES["acceptance"]["acceptance.json"])
     require(praxis == ("praxisCiphertext" in receipt.get("releaseProof", {})) == ("praxisSealSha256" in acceptance) and
             (not praxis or registered), "The recorded Praxis seal differs from the source job")
+    sealed = receipt.get("releaseProof", {}).get("praxisCiphertext", {})
+    require(type(sp1) is bool and sp1 == ("sp1ProofSha256" in sealed) and (not sp1 or praxis),
+            "The recorded SP1 proof differs from the source job")
     if registered:
-        result["registeredProofB"] = replay_registered_proof(directory, receipt, payload, journal, proof_a, praxis=praxis)
+        result["registeredProofB"] = replay_registered_proof(directory, receipt, payload, journal, proof_a,
+                                                            praxis=praxis, sp1=sp1)
     write_private(directory / "accepted-release-input.json", payload)
     return result
 

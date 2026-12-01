@@ -17,6 +17,8 @@ from .proofs import digest32, read_json, write_private
 REGISTRATION = "native-proof-registration.json"
 SP1_REGISTRATION_SCHEMA = 6
 SP1_VERIFYING_KEY = "sp1-groth16.vk"
+SP1_PROOF = "sp1-groth16-proof.bin"
+SP1_PROOF_BYTES = 356
 SP1_VERIFYING_KEY_SHA256 = "4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696"
 SP1_PROGRAM_KEY = "004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511"
 WRAPPER_REGISTRATION_SCHEMAS = (2, 3, 4, 5, SP1_REGISTRATION_SCHEMA)
@@ -220,7 +222,7 @@ def open_payout(work, bundle, bundle_sha, seal, ciphertext, output, baby_steps, 
     require((registration["schema"] == SP1_REGISTRATION_SCHEMA) == (sp1_proof_sha is not None),
             "The selected payout and its SP1 proof pin must agree")
     if sp1_proof_sha is not None:
-        bundle = work / "sp1-groth16-proof.bin"
+        bundle = work / SP1_PROOF
         bundle_sha = digest32(sp1_proof_sha).hex()
     run = run_praxis([
         str(work / "release-proof"), "praxis-decrypt", str(work), seal["registrationSha256"],

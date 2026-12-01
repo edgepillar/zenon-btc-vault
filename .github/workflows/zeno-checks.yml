@@ -579,6 +579,8 @@ jobs:
         if: inputs.sprint_b == 'release-sp1-layout'
         shell: bash
         timeout-minutes: 5
+        env:
+          SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -612,6 +614,11 @@ jobs:
           [[ "$refusal" == *'the payout bytes differ from the registered signed transaction' ]]
           test ! -e "$registration/mismatch.bin"
           printf '%s\n' 'SP1_PRAXIS_REGISTERED_PAYOUT_MISMATCH_REFUSED output_created=false'
+          if [[ -n "$SP1_OUTER_SOURCE" ]]; then
+            timeout --kill-after=5s 30s "$work/release-proof" verify-registered-sp1 \
+              "$registration" "$pin" "$work/sp1-groth16-proof.bin" "${SP1_OUTER_SOURCE##*:}" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Fetch the exact SP1 Groth16 proof after encoding the fixture
         if: inputs.sprint_b == 'release-sp1-ciphertext-open'

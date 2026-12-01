@@ -5,8 +5,12 @@ umask 077
 work="$1"
 mode="$2"
 case "$mode" in
-  guest|execute|compress|prove|shrink|wrap|compress-wrap|resume-groth16) ;;
+  guest|execute|compress|prove|shrink|wrap|compress-wrap|resume-groth16|staged-groth16) ;;
   *) exit 2 ;;
+esac
+needs_groth16=false
+case "$mode" in
+  wrap|compress-wrap|resume-groth16|staged-groth16) needs_groth16=true ;;
 esac
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
@@ -16,7 +20,7 @@ PYTHONPATH="$GITHUB_WORKSPACE" python3 -B -m vault_evidence.sp1_release "${3:-ar
 export RELEASE_SP1_INPUT="$work/sp1-input.bin" RELEASE_SP1_PUBLIC="$work/sp1-public.bin"
 # Work paths affect Rust crate metadata and paths embedded in the ELF.
 # Every hosted run gets a fresh runner and creates this directory once.
-build_root="$RUNNER_TEMP/vault-sp1"
+build_root="${SP1_RELEASE_BUILD_ROOT:-"$RUNNER_TEMP/vault-sp1"}"
 mkdir -m 700 "$build_root"
 export CARGO_HOME="$build_root/cargo" CARGO_TARGET_DIR="$build_root/rust-target" CARGO_BUILD_JOBS=2
 export CARGO_NET_GIT_FETCH_WITH_CLI=true CARGO_PROFILE_DEV_DEBUG=0 RAYON_NUM_THREADS=4
@@ -196,19 +200,15 @@ if [[ -n "${worker_source:-}" ]]; then
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
 fi
-if [[ "$mode" == wrap || "$mode" == compress-wrap || "$mode" == resume-groth16 ]]; then
+if [[ "$needs_groth16" == true ]]; then
   mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
   timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
     --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
 fi
-if [[ ( "$mode" == compress || "$mode" == shrink || "$mode" == wrap || "$mode" == compress-wrap ||
-        "$mode" == resume-groth16 ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+if [[ ( "$mode" == compress || "$mode" == shrink || "$needs_groth16" == true ) &&
+      "${SP1_PROVING_SWAP:-false}" == true ]]; then
   source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
-  fit_swap_to_disk=false
-  if [[ "$mode" == wrap || "$mode" == compress-wrap || "$mode" == resume-groth16 ]]; then
-    fit_swap_to_disk=true
-  fi
-  enable_prover_swap "$build_root" 24 "$fit_swap_to_disk"
+  enable_prover_swap "$build_root" 24 "$needs_groth16"
   swap_available_kib="$(awk '$1 == "SwapFree:" {print $2; exit}' /proc/meminfo)"
   [[ "$swap_available_kib" =~ ^[0-9]+$ ]]
   proving_swap_limit=$((swap_available_kib * 1024 - 1073741824))
@@ -295,12 +295,22 @@ run_sp1_prover() {
   fi
 }
 
-if [[ "$mode" == resume-groth16 ]]; then
-  prepare_sp1_gnark
-fi
-if [[ "$mode" == compress-wrap ]]; then
-  run_sp1_prover compress
-  run_sp1_prover wrap
-else
-  run_sp1_prover "$mode"
-fi
+case "$mode" in
+  compress-wrap)
+    run_sp1_prover compress
+    run_sp1_prover wrap
+    ;;
+  staged-groth16)
+    run_sp1_prover compress
+    run_sp1_prover shrink
+    prepare_sp1_gnark
+    run_sp1_prover resume-groth16
+    ;;
+  resume-groth16)
+    prepare_sp1_gnark
+    run_sp1_prover resume-groth16
+    ;;
+  *)
+    run_sp1_prover "$mode"
+    ;;
+esac

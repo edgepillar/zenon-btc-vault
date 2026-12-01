@@ -16,7 +16,7 @@ on:
       praxis_registration_schema:
         description: Registration schema for the isolated Praxis release
         type: choice
-        options: ['4', '5']
+        options: ['4', '5', '6']
         default: '4'
       praxis_byte_budget:
         description: Optional ciphertext byte budget override for the selected Praxis schema
@@ -56,6 +56,7 @@ env:
   RAYON_NUM_THREADS: '4'
   ZKM_IMM_WRAP_VK: 'false'
   PRAXIS_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' }}
+  PRAXIS_SP1_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' && inputs.praxis_registration_schema == '6' }}
 
 jobs:
   tools:
@@ -129,7 +130,9 @@ jobs:
     env:
       NATIVE_REGISTRATION: ${{ inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated' }}
       PRAXIS_REGISTRATION_SCHEMA: ${{ inputs.praxis_registration_schema }}
-      PRAXIS_BYTE_BUDGET: ${{ inputs.praxis_byte_budget || (inputs.praxis_registration_schema == '5' && '191473141928' || '281521206824') }}
+      PRAXIS_BYTE_BUDGET: >-
+        ${{ inputs.praxis_byte_budget || (inputs.praxis_registration_schema == '6' && '10737418240' ||
+          inputs.praxis_registration_schema == '5' && '191473141928' || '281521206824') }}
       PRAXIS_BABY_STEPS: ${{ inputs.praxis_baby_steps }}
       PRAXIS_GIANT_STEPS: ${{ inputs.praxis_giant_steps }}
     steps:
@@ -155,6 +158,11 @@ jobs:
               exit 1
             fi
             [[ "$PRAXIS_BYTE_BUDGET" =~ ^[1-9][0-9]{0,12}$ && "$PRAXIS_BABY_STEPS" =~ ^[1-9][0-9]{0,9}$ && "$PRAXIS_GIANT_STEPS" =~ ^[1-9][0-9]{0,14}$ ]]
+            if [[ "$PRAXIS_SP1_RELEASE" == true ]]; then
+              test "$(uname -m)" = x86_64
+              (( PRAXIS_BYTE_BUDGET <= 10737418240 ))
+              printf '::add-mask::%s\n' "${GITHUB_WORKSPACE//%/%25}"
+            fi
             ciphertext_available="$(df -PB1 "$ciphertext_root" | awk 'NR == 2 { print $4 }')"
             fixture_available="$(df -PB1 "$root" | awk 'NR == 2 { print $4 }')"
             gib="$((1024 * 1024 * 1024))"
@@ -260,7 +268,11 @@ jobs:
           format='NATIVE_REGISTERED_SETUP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s 110m /usr/bin/time -f "$format" "$work/release-proof" prepare-registered "$work/setup"
           args=("$work" "$work/bitcoind")
-          if [[ "$PRAXIS_RELEASE" == true ]]; then
+          if [[ "$PRAXIS_SP1_RELEASE" == true ]]; then
+            key_url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
+            curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$key_url" -o "$work/sp1-groth16.vk"
+            args+=(--praxis-sp1-wrapper)
+          elif [[ "$PRAXIS_RELEASE" == true ]]; then
             key_sha="$(jq -er '.Stages["release-bn254"].VerifyKey.SHA256 | select(test("^[0-9a-f]{64}$"))' "$work/setup/setup.json")"
             timeout --kill-after=10s 24m "$work/release-proof" praxis-prepare-wrapper \
               "$work/setup/release-bn254.vk" "$key_sha" "$work/praxis-wrapper"
@@ -346,13 +358,24 @@ jobs:
 
       - name: Upload the public Praxis seal and wrapper verifier
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'praxis-proof-gated'
+        if: env.PRAXIS_RELEASE == 'true' && env.PRAXIS_SP1_RELEASE != 'true'
         with:
           name: zeno-validity-release-praxis-seal
           path: |
             ${{ env.VALIDITY_WORK }}/native-praxis-seal.json
             ${{ env.VALIDITY_WORK }}/praxis-wrapper/setup.json
             ${{ env.VALIDITY_WORK }}/praxis-wrapper/praxis-release-wrapper.vk
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Upload the public Praxis seal and SP1 verifier
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: env.PRAXIS_SP1_RELEASE == 'true'
+        with:
+          name: zeno-validity-release-praxis-sp1-seal
+          path: |
+            ${{ env.VALIDITY_WORK }}/native-praxis-seal.json
+            ${{ env.VALIDITY_WORK }}/sp1-groth16.vk
           if-no-files-found: error
           retention-days: 90
 
@@ -489,6 +512,33 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Wrap the registered Proof B with SP1
+        if: env.PRAXIS_SP1_RELEASE == 'true'
+        shell: bash
+        timeout-minutes: 350
+        env:
+          SP1_PROVING_SWAP: 'true'
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          export SP1_RELEASE_BUILD_ROOT="$work/vault-sp1"
+          bash .github/scripts/check-sp1-release.sh "$work" staged-groth16 registered \
+            "$NATIVE_REGISTRATION_SHA" "$PRAXIS_SEAL_SHA" "$NATIVE_PROOF_B_SHA"
+          proof_sha="$(sha256sum < "$work/sp1-groth16-proof.bin" | cut -d ' ' -f 1)"
+          [[ "$proof_sha" =~ ^[0-9a-f]{64}$ ]]
+          timeout --kill-after=5s 30s "$work/release-proof" verify-registered-sp1 \
+            "$work" "$NATIVE_REGISTRATION_SHA" "$work/sp1-groth16-proof.bin" "$proof_sha"
+          printf 'PRAXIS_SP1_PROOF_SHA=%s\n' "$proof_sha" >> "$GITHUB_ENV"
+
+      - name: Upload the verified SP1 proof
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: env.PRAXIS_SP1_RELEASE == 'true'
+        with:
+          name: zeno-validity-release-sp1-proof-b
+          path: ${{ env.VALIDITY_WORK }}/sp1-groth16-proof.bin
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Verify Proof B and confirm the registered Taproot payout
         if: inputs.mode == 'proof-gated' || inputs.mode == 'registered-proof-gated' || inputs.mode == 'praxis-proof-gated'
         shell: bash
@@ -510,6 +560,9 @@ jobs:
             args+=(--praxis-seal-sha256 "$PRAXIS_SEAL_SHA"
               --praxis-ciphertext "$PRAXIS_CIPHERTEXT" --praxis-opened-payout "$work/praxis-opened-payout.bin"
               --praxis-baby-steps "$PRAXIS_BABY_STEPS" --praxis-giant-steps "$PRAXIS_GIANT_STEPS")
+          fi
+          if [[ "$PRAXIS_SP1_RELEASE" == true ]]; then
+            args+=(--praxis-sp1-proof-sha256 "$PRAXIS_SP1_PROOF_SHA")
           fi
           format='NATIVE_RELEASE_CONFIRM_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
           timeout --kill-after=10s "$duration" /usr/bin/time -f "$format" \
@@ -541,10 +594,10 @@ jobs:
                 $intent[0].praxisSealSha256 == $seal_sha and
                 $intent[0].ciphertextSha256 == $sealed.ciphertextSha256 and
                 $opened == $sealed.signedBytesSha256 and $opened == .bitcoin.signedBytesSha256 and
-                .releaseProof.praxisCiphertext == {
+                .releaseProof.praxisCiphertext == ({
                   sealSha256: $seal_sha, ciphertextSha256: $sealed.ciphertextSha256,
                   ciphertextBytes: $sealed.ciphertextBytes, signedBytesSha256: $opened
-                }
+                } + (if env.PRAXIS_SP1_RELEASE == "true" then {sp1ProofSha256: env.PRAXIS_SP1_PROOF_SHA} else {} end))
               ' "$work/release.json" >/dev/null
           fi
 

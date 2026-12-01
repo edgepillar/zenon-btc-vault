@@ -144,6 +144,25 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	return selected, nil
 }
 
+func verifyRegisteredSP1Proof(directory, registrationSHA, proofPath, proofSHA string) error {
+	selected, err := loadPraxisRegistration(directory, registrationSHA)
+	if err != nil {
+		return err
+	}
+	if selected.sp1 == nil {
+		return errors.New("the registration does not select SP1")
+	}
+	raw, err := readPinned(proofPath, proofSHA, sp1ProofBytes)
+	if err != nil {
+		return err
+	}
+	if _, err := selected.sp1.verifyOuterProof(raw); err != nil {
+		return err
+	}
+	fmt.Printf("RELEASE_REGISTERED_SP1_VERIFIED registration_sha256=%x proof_sha256=%s\n", selected.binding, proofSHA)
+	return nil
+}
+
 // These experimental parameters are shared with the full-dimension prefix checks.
 func releasePraxisParameters() praxis.Parameters {
 	return praxis.Parameters{

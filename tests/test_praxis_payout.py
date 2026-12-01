@@ -42,13 +42,15 @@ class PraxisPayoutTests(unittest.TestCase):
             praxis.run_praxis(command, timeout=0.2)
 
     def test_archived_praxis_release_binds_the_pre_settlement_seal(self):
-        for schema in (4, 5):
+        for schema in (4, 5, praxis.SP1_REGISTRATION_SCHEMA):
             with self.subTest(schema=schema):
                 self.check_archived_praxis_release(schema)
 
     def check_archived_praxis_release(self, schema):
         work = Path("/regtest-fixture")
         archive = work / native_release.REGISTERED_SOURCE
+        sp1 = schema == praxis.SP1_REGISTRATION_SCHEMA
+        outer_sha = "b0" * 32
         instance, signed_sha = "10" * 32, "30" * 32
         key_sha = sha256(b"key").hexdigest()
         checkpoint_sha, proof_a_sha, proof_b_sha = "40" * 32, "50" * 32, "60" * 32
@@ -60,8 +62,12 @@ class PraxisPayoutTests(unittest.TestCase):
         registered = {
             "schema": schema, "instance": instance, "contract": "contract", "target": "target",
             "signedBytesSha256": signed_sha, "verifyingKeySha256": key_sha,
-            "setupSha256": sha256(setup).hexdigest(), "praxisWrapperSetupSha256": "70" * 32,
+            "setupSha256": sha256(setup).hexdigest(),
         }
+        if sp1:
+            registered.update(praxisSp1KeySha256=praxis.SP1_VERIFYING_KEY_SHA256, praxisSp1ProgramKey=praxis.SP1_PROGRAM_KEY)
+        else:
+            registered["praxisWrapperSetupSha256"] = "70" * 32
         registration = json.dumps(registered).encode("ascii")
         registration_sha = sha256(registration).hexdigest()
         proposal = b"original proposal"
@@ -74,6 +80,8 @@ class PraxisPayoutTests(unittest.TestCase):
         seal_sha = sha256(encoded_seal).hexdigest()
         opening = {key: seal[key] for key in ("ciphertextBytes", "ciphertextSha256", "signedBytesSha256")}
         opening["sealSha256"] = seal_sha
+        if sp1:
+            opening["sp1ProofSha256"] = outer_sha
         pins = {
             "instance": instance, "registrationSha256": registration_sha, "verifyingKeySha256": key_sha,
             "proofASha256": proof_a_sha, "inputSha256": sha256(raw).hexdigest(), "checkpointSha256": checkpoint_sha,
@@ -100,6 +108,15 @@ class PraxisPayoutTests(unittest.TestCase):
         def read_member(directory, name, _):
             return members[directory / name]
 
+        def proof_command(_, command, *args):
+            if command == "select-registration":
+                return CompletedProcess([], 0, instance)
+            self.assertEqual(command, "verify-registered-sp1")
+            self.assertEqual(args[:3], (archive, registration_sha, archive / praxis.SP1_PROOF))
+            status = int(args[3] != outer_sha)
+            verified = f"RELEASE_REGISTERED_SP1_VERIFIED registration_sha256={registration_sha} proof_sha256={outer_sha}"
+            return CompletedProcess([], status, verified)
+
         file_digests = {"native-checkpoint.json": checkpoint_sha, "accepted-release-proof.json": proof_b_sha}
         with (
             patch.object(native_release, "read_member", side_effect=read_member),
@@ -107,26 +124,33 @@ class PraxisPayoutTests(unittest.TestCase):
             patch.object(native_release, "read_json", return_value=intent),
             patch.object(praxis, "read_json", return_value={"praxisSealSha256": seal_sha}) as acceptance,
             patch.object(native_release, "artifact_digest", side_effect=lambda path, _: file_digests[path.name]),
-            patch.object(native_release, "proof_command", return_value=CompletedProcess([], 0, instance)),
+            patch.object(native_release, "proof_command", side_effect=proof_command) as verifier,
             patch.object(native_release, "verify_witness_block") as witness_block,
             patch.object(native_release, "verify_layout") as layout,
             patch.object(native_release, "verify_selected_proof") as verify,
         ):
             arguments = (work, receipt, raw, "journal", proof_a_sha)
-            result = native_release.replay_registered_proof(*arguments, praxis=True)
+            result = native_release.replay_registered_proof(*arguments, praxis=True, sp1=sp1)
             self.assertEqual(result, {**pins, "bundleSha256": proof_b_sha, "praxisCiphertext": opening})
             witness_block.assert_called_once_with(receipt["bitcoin"], pre_proof_height=105,
                                                   pre_proof_block=pins["preProofBlock"])
             layout.assert_called_once_with(work, seal, records=archive)
             verify.assert_called_once_with(work / "release-proof", archive / "accepted-release-proof.json",
                                            proof_b_sha, key_sha, instance)
+            if sp1:
+                verifier.assert_called_with(work / "release-proof", "verify-registered-sp1", archive,
+                                            registration_sha, archive / praxis.SP1_PROOF, outer_sha)
+                opening["sp1ProofSha256"] = "b1" * 32
+                with self.assertRaisesRegex(RegtestError, "exact SP1 proof did not verify"):
+                    native_release.replay_registered_proof(*arguments, praxis=True, sp1=sp1)
+                opening["sp1ProofSha256"] = outer_sha
             acceptance.return_value = {"praxisSealSha256": "a0" * 32}
             with self.assertRaisesRegex(RegtestError, "acceptance lacks the selected Praxis seal"):
-                native_release.replay_registered_proof(*arguments, praxis=True)
+                native_release.replay_registered_proof(*arguments, praxis=True, sp1=sp1)
             acceptance.return_value = {"praxisSealSha256": seal_sha}
             opening["ciphertextBytes"] += 1
             with self.assertRaisesRegex(RegtestError, "seal differs from the recorded payout"):
-                native_release.replay_registered_proof(*arguments, praxis=True)
+                native_release.replay_registered_proof(*arguments, praxis=True, sp1=sp1)
 
     def test_acceptance_must_carry_the_original_seal(self):
         work = Path("/regtest-fixture")

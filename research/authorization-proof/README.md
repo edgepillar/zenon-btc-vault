@@ -662,6 +662,20 @@ source verifying key and wrapper setup are bound by the registration
 digest and select the equations used for planning, encryption and opening.
 [Fused verifier measurements](../../docs/architecture-decisions.md#shared-g2-membership-trace-and-fused-miller-square)
 
+Schema 6 selects the SP1 wrapper and a maximum ciphertext budget of
+10 GiB. The registration pins the SP1 verifier and program keys before
+sealing. After native Settlement, the job proves the registered Proof B,
+compresses and wraps that proof in separate bounded processes, and checks
+the 356-byte SP1 proof against the registered journal. The confirmation
+step requires both Proof B and the checked SP1 proof before opening the
+ciphertext. The receipt records both proof digests and the authenticated
+Taproot transaction digest.
+
+Archive replay checks the pre-Settlement seal, native Proof B, SP1 proof
+and regtest witness commitment. The release workspace keeps the ciphertext
+and signed transaction. The upload includes the seal, public verifier and
+proofs. The current layout still has to meet the 100-bit research target.
+
 Run `46420446258` attempt 1 at `fba8d11f5b45bb3c91de1430b58bb2e16c871575`
 derived the schema 5 registration from the retained pre-Settlement
 record. The planner reproduced the byte counts for the 35-byte fixture

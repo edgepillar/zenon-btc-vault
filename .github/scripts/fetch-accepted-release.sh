@@ -47,15 +47,21 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     ($profile == "observed" or passed("Replay the signed checkpoint after stopping the devnet"))) |
   ($release | passed("Register the proof instance and verifying key before Settlement submission")) as $registered |
   ($release | passed("Seal the complete Praxis ciphertext before Settlement submission")) as $praxis |
+  ($release | passed("Wrap the registered Proof B with SP1")) as $sp1 |
+  (if $sp1 then "Upload the public Praxis seal and SP1 verifier"
+    else "Upload the public Praxis seal and wrapper verifier" end) as $seal_upload |
   select(($registered | not) or ($profile == "signed" and ($release |
     passed("Select the native release instance and check refusal without Proof B") and
     passed("Prove the native release statement before the Bitcoin spend") and
     passed("Verify Proof B and confirm the registered Taproot payout")))) |
   select(($praxis | not) or ($registered and ($release |
-    ordered_before("Seal the complete Praxis ciphertext before Settlement submission";
-      "Upload the public Praxis seal and wrapper verifier") and
-    ordered_before("Upload the public Praxis seal and wrapper verifier";
-      "Apply the native checkpoint gate before the registered regtest release")))) |
+    ordered_before("Seal the complete Praxis ciphertext before Settlement submission"; $seal_upload) and
+    ordered_before($seal_upload; "Apply the native checkpoint gate before the registered regtest release")))) |
+  select(($sp1 | not) or ($praxis and ($release |
+    ordered_before("Prove the native release statement before the Bitcoin spend";
+      "Wrap the registered Proof B with SP1") and
+    ordered_before("Wrap the registered Proof B with SP1"; "Upload the verified SP1 proof") and
+    ordered_before("Upload the verified SP1 proof"; "Verify Proof B and confirm the registered Taproot payout")))) |
   (if $conclusion == "success" then
     source_job("groth16"; "success") as $proof |
     select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
@@ -72,7 +78,8 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     select(. as $attempt | all(["tools", "core", "compress", "outer"][]; . as $name |
       any($attempt.jobs[]; .name == $name and .conclusion == "success"))) |
     {groth16: $proof.id, primaryGroth16: $primary.id, release: $release.id}
-  end) + {registeredProofB: $registered, praxisCiphertext: $praxis}
+  end) + {registeredProofB: $registered, praxisCiphertext: $praxis} +
+    (if $sp1 then {sp1ProofB: true} else {} end)
 ')"
 
 proof_archive=groth16
@@ -98,8 +105,9 @@ archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profi
     {name: $name, artifactName: .name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))};
   ([required("proposal"), required("groth16"), required("acceptance"), required("result")] +
     (if $jobs.registeredProofB then [required("registered-instance"), required("proof-b")] else [] end) +
-    (if $jobs.praxisCiphertext then [required("praxis-seal")] else [] end)) |
-  select(length == (if $jobs.praxisCiphertext then 7 elif $jobs.registeredProofB then 6 else 4 end)) |
+    (if $jobs.sp1ProofB then [required("praxis-sp1-seal"), required("sp1-proof-b")]
+     elif $jobs.praxisCiphertext then [required("praxis-seal")] else [] end)) |
+  select(length == (if $jobs.sp1ProofB then 8 elif $jobs.praxisCiphertext then 7 elif $jobs.registeredProofB then 6 else 4 end)) |
   select($profile == "signed" or map(.id) == [15251742907, 15258302605, 15258627316, 15258602477])
 ')"
 
