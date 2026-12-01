@@ -31,7 +31,10 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
 // The fixed loop schedule selects squaring and one or two lines per pair.
-func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine, residue *Fp12) error {
+// Linked inputs must be constrained as canonical at their producer or
+// supplied as canonical constants from the verifier key.
+func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
+	residue *Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -40,20 +43,28 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	}
 	linesPerPair := len(lines) / len(scales)
 	f := field{api}
-	f.assertCanonical12(before)
+	if !linkedInputs {
+		f.assertCanonical12(before)
+	}
 	work := before
 	if square {
 		work = f.square12(before)
 	}
 	if residue != nil {
-		f.assertCanonical12(*residue)
+		if !linkedInputs {
+			f.assertCanonical12(*residue)
+		}
 		work = f.mul12(work, *residue)
 	}
 	evaluated := make([]evaluatedMillerLine, 0, len(lines))
 	for i, scale := range scales {
-		assertCanonical(api, scale.NegXOverY, scale.YInverse)
+		if !linkedInputs {
+			assertCanonical(api, scale.NegXOverY, scale.YInverse)
+		}
 		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
-			assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
+			if !linkedInputs {
+				assertCanonical(api, line.R0.A0, line.R0.A1, line.R1.A0, line.R1.A1)
+			}
 			evaluated = append(evaluated, evaluatedMillerLine{
 				c3: f.mul2ByBase(line.R0, scale.NegXOverY),
 				c4: f.mul2ByBase(line.R1, scale.YInverse),

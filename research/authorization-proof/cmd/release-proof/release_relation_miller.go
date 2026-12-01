@@ -39,6 +39,7 @@ func (c *directMillerNormalization) Define(api frontend.API) error {
 type directMillerStep struct {
 	Before, After directfp.Fp12
 	Square        bool                  `gnark:"-"`
+	LinkedInputs  bool                  `gnark:"-"`
 	Lines         []directfp.MillerLine `gnark:",public"`
 	Scales        []directfp.MillerScale
 	ResidueFactor []directfp.Fp12
@@ -49,7 +50,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, residue, c.LinkedInputs)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -164,9 +165,12 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		}
 	}
 
+	// The links use the checked inverse/root for the initial accumulator
+	// and residue factors, previous canonical outputs for later rounds,
+	// checked G1 scales and G2 line outputs, or fixed key line constants.
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
-			Square: square, ResidueFactor: make([]directfp.Fp12, residueFactors),
+			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, linesPerPair*len(points)), Scales: make([]directfp.MillerScale, len(points)),
 		})
 	}
