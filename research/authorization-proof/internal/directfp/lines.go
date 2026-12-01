@@ -2,43 +2,73 @@ package directfp
 
 import "github.com/consensys/gnark/frontend"
 
-// AssertG2DoubleLine checks one doubling and its normalized Miller line.
-func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, evaluation MillerEvaluation) error {
+// AssertMillerG2Scaling binds both ends of the Miller trajectory to the
+// original twist. With s = -X_G1/Y_G1, the isomorphism (x,y) ->
+// (s^2*x, s^3*y) scales every slope by s. The same scale binds C4
+// to the intercept on the image curve through s^3*Y_G1.
+func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points, scaled [2]G2Point) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
-	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
-	f.assertCanonicalG2(before)
-	slope := f.doubleSlopeG2(before)
-	f.assertG2LineStep(before, before.X, slope, after, line, evaluation)
+	assertCanonical(api, s, y, interceptScale)
+	api.AssertIsDifferent(f.sumLimbs(s), 0)
+	api.AssertIsDifferent(f.sumLimbs(y), 0)
+	xScale := f.mul(s, s)
+	yScale := f.mul(xScale, s)
+	if err := assertMulCanonical(api, yScale, y, interceptScale); err != nil {
+		return err
+	}
+	for i, point := range points {
+		f.assertCanonicalG2(point)
+		for _, multiplication := range [4]struct{ value, scale, result Limbs }{
+			{point.X.A0, xScale, scaled[i].X.A0}, {point.X.A1, xScale, scaled[i].X.A1},
+			{point.Y.A0, yScale, scaled[i].Y.A0}, {point.Y.A1, yScale, scaled[i].Y.A1},
+		} {
+			f.assertProductSum([]weightedProduct{{multiplication.value, multiplication.scale, 1}}, multiplication.result)
+		}
+	}
 	return nil
 }
 
-// AssertG2DoubleAddLines checks P+(P+Q) and the two normalized lines.
-// The caller selects Q or -Q according to the fixed Miller loop digit.
-func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine, evaluation MillerEvaluation) error {
+// AssertG2DoubleLine checks a doubling on the scaled twist. The evaluated
+// C3 coefficient is the slope on that curve.
+func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine, interceptScale Limbs) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
-	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
+	assertCanonical(api, interceptScale, line.C3.A0, line.C3.A1)
+	f.assertCanonicalG2(before)
+	f.assertDoubleSlopeG2(before, line.C3)
+	f.assertG2LineStep(before, before.X, after, line, interceptScale)
+	return nil
+}
+
+// AssertG2DoubleAddLines checks P+(P+Q) and the two slopes on the scaled twist.
+// The caller selects Q or -Q according to the fixed Miller loop digit.
+func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lines [2]MillerLine, interceptScale Limbs) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	f := field{api}
+	first, second := lines[0].C3, lines[1].C3
+	assertCanonical(api, interceptScale, first.A0, first.A1, second.A0, second.A1)
 	f.assertCanonicalG2(before)
 	f.assertCanonicalG2(addend)
-	first := f.addSlopeG2(before, addend)
+	f.assertAddSlopeG2(before, addend, f.sub2(addend.X, before.X), first)
 	xTerms := g2SlopeX(before.X, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
-	second := f.doubleAddSecondSlope(before, x3, first)
-	f.assertMillerLine(before, first, lines[0], evaluation)
-	f.assertG2LineStep(before, x3, second, after, lines[1], evaluation)
+	f.assertDoubleAddSecondSlope(before, x3, first, second)
+	f.assertMillerIntercept(before, lines[0], interceptScale)
+	f.assertG2LineStep(before, x3, after, lines[1], interceptScale)
 	return nil
 }
 
 // The second slope satisfies (first + second)*(x3 - x1) = -2*y1.
-func (f field) doubleAddSecondSlope(before G2Point, x3, first Fp2) Fp2 {
+func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2) {
 	den := f.sub2(x3, before.X)
 	f.assertNonzero2(den)
-	second := f.slopeHint(g2DoubleAddSecondSlopeWitness, first, before.Y, den)
 	one := singleLimb(1)
 	f.assertProductSum([]weightedProduct{
 		{first.A0, den.A0, 1}, {first.A1, den.A1, -1},
@@ -50,56 +80,54 @@ func (f field) doubleAddSecondSlope(before G2Point, x3, first Fp2) Fp2 {
 		{second.A0, den.A1, 1}, {second.A1, den.A0, 1},
 		{before.Y.A1, one, 2},
 	}, zero)
-	return second
 }
 
-// AssertG2FrobeniusLines checks the last two additions in the BN254 loop.
+// AssertG2FrobeniusLines checks the last two additions on the scaled twist.
+// The rescaling is over Fp, so it commutes with the Frobenius maps.
 // Lines follow the native table convention: the second addition is at 0.
-func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, evaluation MillerEvaluation) error {
+func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines [2]MillerLine, interceptScale Limbs) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	f := field{api}
-	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
+	first, second := lines[1].C3, lines[0].C3
+	assertCanonical(api, interceptScale, first.A0, first.A1, second.A0, second.A1)
 	f.assertCanonicalG2(base)
 	f.assertCanonicalG2(before)
 	psi := f.frobeniusG2()
 	firstAddend := psi(base)
 	secondAddend := f.negG2(psi(firstAddend))
-	first := f.addSlopeG2(before, firstAddend)
+	f.assertAddSlopeG2(before, firstAddend, f.sub2(firstAddend.X, before.X), first)
 	middle := f.applyG2Slope(before, firstAddend.X, first)
-	second := f.addSlopeG2(middle, secondAddend)
-	f.assertMillerLine(before, first, lines[1], evaluation)
-	f.assertG2LineStep(middle, secondAddend.X, second, after, lines[0], evaluation)
+	f.assertAddSlopeG2(middle, secondAddend, f.sub2(secondAddend.X, middle.X), second)
+	f.assertMillerIntercept(before, lines[1], interceptScale)
+	f.assertG2LineStep(middle, secondAddend.X, after, lines[0], interceptScale)
 	return nil
 }
 
-func (f field) assertG2LineStep(before G2Point, otherX, slope Fp2, after G2Point, line MillerLine, evaluation MillerEvaluation) {
-	f.assertMillerLine(before, slope, line, evaluation)
+func (f field) assertG2LineStep(before G2Point, otherX Fp2, after G2Point, line MillerLine, interceptScale Limbs) {
+	slope := line.C3
+	f.assertMillerIntercept(before, line, interceptScale)
 	xTerms := g2SlopeX(before.X, otherX, slope)
 	f.assertProductSum(xTerms[0], after.X.A0)
 	f.assertProductSum(xTerms[1], after.X.A1)
-	// The checked line intercept is Y*C4. Reuse it in
-	// y' = Y*C4 - slope*x' to avoid repeating slope*x - y.
+	// Use y' = interceptScale*C4 - slope*x' on the image curve.
 	f.assertProductSum([]weightedProduct{
-		{line.C4.A0, evaluation.Y, 1}, {slope.A0, after.X.A0, -1}, {slope.A1, after.X.A1, 1},
+		{line.C4.A0, interceptScale, 1}, {slope.A0, after.X.A0, -1}, {slope.A1, after.X.A1, 1},
 	}, after.Y.A0)
 	f.assertProductSum([]weightedProduct{
-		{line.C4.A1, evaluation.Y, 1}, {slope.A0, after.X.A1, -1}, {slope.A1, after.X.A0, -1},
+		{line.C4.A1, interceptScale, 1}, {slope.A0, after.X.A1, -1}, {slope.A1, after.X.A0, -1},
 	}, after.Y.A1)
 }
 
-func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine, evaluation MillerEvaluation) {
-	f.assertProductSum([]weightedProduct{{slope.A0, evaluation.NegXOverY, 1}}, want.C3.A0)
-	f.assertProductSum([]weightedProduct{{slope.A1, evaluation.NegXOverY, 1}}, want.C3.A1)
-	assertCanonical(f.api, want.C4.A0, want.C4.A1)
-	// Bind Y*C4 directly to the G2 line intercept. This leaves one
-	// reduction per coefficient and avoids representing the intercept.
+func (f field) assertMillerIntercept(point G2Point, line MillerLine, interceptScale Limbs) {
+	slope := line.C3
+	assertCanonical(f.api, line.C4.A0, line.C4.A1)
 	one := singleLimb(1)
 	f.reduceProductSum([]weightedProduct{
-		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1}, {want.C4.A0, evaluation.Y, -1},
+		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1}, {line.C4.A0, interceptScale, -1},
 	}, &zero, false)
 	f.reduceProductSum([]weightedProduct{
-		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1}, {want.C4.A1, evaluation.Y, -1},
+		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1}, {line.C4.A1, interceptScale, -1},
 	}, &zero, false)
 }

@@ -14,7 +14,7 @@ import (
 type Fp2 struct{ A0, A1 Limbs }
 
 func init() {
-	solver.RegisterHint(g2DoubleSlopeWitness, g2AddSlopeWitness, g2DoubleAddSecondSlopeWitness)
+	solver.RegisterHint(g2DoubleSlopeWitness, g2AddSlopeWitness)
 }
 
 func ValueOfFp2(value bn254.E2) Fp2 {
@@ -98,19 +98,6 @@ func g2AddSlopeWitness(_ *big.Int, in, out []*big.Int) error {
 	leftY, rightY, den := fp2Words(in[:width]), fp2Words(in[width:2*width]), fp2Words(in[2*width:])
 	rightY.Sub(&rightY, &leftY)
 	assignFp2Words(out, fp2Quotient(rightY, den))
-	return nil
-}
-
-func g2DoubleAddSecondSlopeWitness(_ *big.Int, in, out []*big.Int) error {
-	const width = 2 * limbCount
-	if len(in) != 3*width || len(out) != width {
-		return errors.New("unexpected BN254 double-add slope hint shape")
-	}
-	first, y, den := fp2Words(in[:width]), fp2Words(in[width:2*width]), fp2Words(in[2*width:])
-	y.Add(&y, &y)
-	second := fp2Quotient(y, den)
-	second.Add(&second, &first).Neg(&second)
-	assignFp2Words(out, second)
 	return nil
 }
 

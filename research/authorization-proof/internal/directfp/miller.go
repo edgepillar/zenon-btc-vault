@@ -16,10 +16,6 @@ type MillerScalePowers struct{ XSquared, YSquared, XY Limbs }
 // MillerLine holds the two coefficients after evaluation at the G1 point.
 type MillerLine struct{ C3, C4 Fp2 }
 
-// MillerEvaluation binds a variable line to the checked G1 normalization.
-// Y is the same nonzero coordinate used to derive NegXOverY.
-type MillerEvaluation struct{ NegXOverY, Y Limbs }
-
 // FixedMillerLine holds short ratios for the verifying key's line coefficients.
 type FixedMillerLine struct{ R0, R1 [2]FixedMultiplier }
 

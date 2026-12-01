@@ -15,33 +15,42 @@ import (
 )
 
 type directG2DoubleLine struct {
-	Before, After directfp.G2Point
-	Line          directfp.MillerLine
-	Evaluation    directfp.MillerEvaluation
+	Before, After  directfp.G2Point
+	Line           directfp.MillerLine
+	InterceptScale directfp.Limbs
 }
 
 func (c *directG2DoubleLine) Define(api frontend.API) error {
-	return directfp.AssertG2DoubleLine(api, c.Before, c.After, c.Line, c.Evaluation)
+	return directfp.AssertG2DoubleLine(api, c.Before, c.After, c.Line, c.InterceptScale)
 }
 
 type directG2DoubleAddLines struct {
 	Before, Addend, After directfp.G2Point
 	Lines                 [2]directfp.MillerLine
-	Evaluation            directfp.MillerEvaluation
+	InterceptScale        directfp.Limbs
 }
 
 func (c *directG2DoubleAddLines) Define(api frontend.API) error {
-	return directfp.AssertG2DoubleAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.Evaluation)
+	return directfp.AssertG2DoubleAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.InterceptScale)
 }
 
 type directG2FrobeniusLines struct {
 	Base, Before, After directfp.G2Point
 	Lines               [2]directfp.MillerLine
-	Evaluation          directfp.MillerEvaluation
+	InterceptScale      directfp.Limbs
 }
 
 func (c *directG2FrobeniusLines) Define(api frontend.API) error {
-	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines, c.Evaluation)
+	return directfp.AssertG2FrobeniusLines(api, c.Base, c.Before, c.After, c.Lines, c.InterceptScale)
+}
+
+type directG2MillerScaling struct {
+	SlopeScale, G1Y, InterceptScale directfp.Limbs
+	Points, Scaled                 [2]directfp.G2Point
+}
+
+func (c *directG2MillerScaling) Define(api frontend.API) error {
+	return directfp.AssertMillerG2Scaling(api, c.SlopeScale, c.G1Y, c.InterceptScale, c.Points, c.Scaled)
 }
 
 type directG2Negation struct{ Base, Negative directfp.G2Point }
@@ -64,21 +73,28 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	if base.IsInfinity() || !base.IsInSubGroup() {
 		return millerLineTable{}, errors.New("expected the retained finite Groth16 G2 point")
 	}
-	if point.Y.IsZero() {
-		return millerLineTable{}, errors.New("expected a nonzero G1 Y coordinate for Miller evaluation")
+	if point.X.IsZero() || point.Y.IsZero() {
+		// The BN254 base field has p = 7 mod 12, so 3 is a
+		// nonsquare and a finite G1 point cannot have X = 0.
+		return millerLineTable{}, errors.New("expected nonzero G1 coordinates for the scaled Miller trajectory")
 	}
 	scale := millerScaleOf(point)
-	evaluation := directfp.MillerEvaluation{
-		NegXOverY: baseFieldLimbs(scale.negXOverY.BigInt(new(big.Int))),
-		Y:         baseFieldLimbs(point.Y.BigInt(new(big.Int))),
+	var xScale, yScale, intercept fp.Element
+	xScale.Square(&scale.negXOverY)
+	yScale.Mul(&xScale, &scale.negXOverY)
+	intercept.Mul(&yScale, &point.Y)
+	interceptScale := baseFieldLimbs(intercept.BigInt(new(big.Int)))
+	scalePoint := func(q bn254.G2Affine) directfp.G2Point {
+		q.X.MulByElement(&q.X, &xScale)
+		q.Y.MulByElement(&q.Y, &yScale)
+		return directG2Point(q)
 	}
 	evaluate := func(line bn254.LineEvaluationAff) directfp.MillerLine {
 		return directMillerLine(scale.evaluate(line))
 	}
 	bindLineStage := func(name string, cs constraint.ConstraintSystem, assignment frontend.Circuit, ports ...releasePort) error {
 		return link.bindStage(name, cs, assignment, append(ports,
-			sharedReleasePort("Evaluation_NegXOverY", "groth16.scale.0_NegXOverY"),
-			sharedReleasePort("Evaluation_Y", "proof.A_Y"))...)
+			sharedReleasePort("InterceptScale", "g2.intercept-scale"))...)
 	}
 	double, err := link.compileStage("release-g2-miller-double-line", &directG2DoubleLine{})
 	if err != nil {
@@ -100,44 +116,59 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		if err != nil {
 			return millerLineTable{}, err
 		}
-		if err := link.addStage("g2-negation", negate, &directG2Negation{directG2Point(base), directG2Point(negBase)},
-			sharedReleasePort("Base", "proof.B"), sharedReleasePort("Negative", "proof.negB")); err != nil {
+		if err := link.addStage("g2-negation", negate, &directG2Negation{scalePoint(base), scalePoint(negBase)},
+			sharedReleasePort("Base", "g2.scaled-base"), sharedReleasePort("Negative", "g2.scaled-negative")); err != nil {
 			return millerLineTable{}, err
 		}
 	}
 	state := base
 	last := len(bn254.LoopCounter) - 1
-	beforeWire := "proof.B"
+	beforeWire := "g2.scaled-base"
 	for i := last - 1; i >= 0; i-- {
 		name := fmt.Sprintf("variable-line-%d", i)
 		beforePort := sharedReleasePort("Before", beforeWire)
 		beforeWire = fmt.Sprintf("g2.state.%d", i)
 		afterPort := sharedReleasePort("After", beforeWire)
-		before := directG2Point(state)
+		before := scalePoint(state)
 		state.Double(&state)
 		digit := bn254.LoopCounter[i]
 		if digit == 0 {
 			if err := bindLineStage(name, double, &directG2DoubleLine{
-				Before: before, After: directG2Point(state), Line: evaluate(table[0][i]), Evaluation: evaluation,
+				Before: before, After: scalePoint(state), Line: evaluate(table[0][i]), InterceptScale: interceptScale,
 			}, beforePort, afterPort, sharedReleasePort("Line", variableLineWire(i, 0))); err != nil {
 				return millerLineTable{}, fmt.Errorf("variable G2 doubling at digit %d: %v", i, err)
 			}
 			continue
 		}
 		addend := base
-		addendWire := "proof.B"
+		addendWire := "g2.scaled-base"
 		if digit == -1 {
 			addend = negBase
-			addendWire = "proof.negB"
+			addendWire = "g2.scaled-negative"
 		}
 		state.Add(&state, &addend)
 		if err := bindLineStage(name, doubleAdd, &directG2DoubleAddLines{
-			Before: before, Addend: directG2Point(addend), After: directG2Point(state),
-			Lines: [2]directfp.MillerLine{evaluate(table[0][i]), evaluate(table[1][i])}, Evaluation: evaluation,
+			Before: before, Addend: scalePoint(addend), After: scalePoint(state),
+			Lines: [2]directfp.MillerLine{evaluate(table[0][i]), evaluate(table[1][i])}, InterceptScale: interceptScale,
 		}, beforePort, afterPort, sharedReleasePort("Addend", addendWire),
 			sharedReleasePort("Lines_0", variableLineWire(i, 0)), sharedReleasePort("Lines_1", variableLineWire(i, 1))); err != nil {
 			return millerLineTable{}, fmt.Errorf("variable G2 double and add at digit %d: %v", i, err)
 		}
+	}
+	scaling, err := link.compileStage("release-g2-miller-scaling", &directG2MillerScaling{})
+	if err != nil {
+		return millerLineTable{}, err
+	}
+	if err := link.bindStage("g2-scaling", scaling, &directG2MillerScaling{
+		SlopeScale: baseFieldLimbs(scale.negXOverY.BigInt(new(big.Int))), G1Y: baseFieldLimbs(point.Y.BigInt(new(big.Int))),
+		InterceptScale: interceptScale,
+		Points:         [2]directfp.G2Point{directG2Point(base), directG2Point(state)},
+		Scaled:         [2]directfp.G2Point{scalePoint(base), scalePoint(state)},
+	}, sharedReleasePort("SlopeScale", "groth16.scale.0_NegXOverY"), sharedReleasePort("G1Y", "proof.A_Y"),
+		sharedReleasePort("InterceptScale", "g2.intercept-scale"),
+		sharedReleasePort("Points_0", "proof.B"), sharedReleasePort("Points_1", "g2.unscaled-loop"),
+		sharedReleasePort("Scaled_0", "g2.scaled-base"), sharedReleasePort("Scaled_1", beforeWire)); err != nil {
+		return millerLineTable{}, err
 	}
 	if link != nil {
 		membership, err := link.compileStage("linked-miller-g2-membership", &directG2MillerMembership{})
@@ -146,7 +177,7 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		}
 		if err := link.addStage("g2-membership", membership, &directG2MillerMembership{
 			Base: directG2Point(base), Loop: directG2Point(state),
-		}, sharedReleasePort("Base", "proof.B"), sharedReleasePort("Loop", beforeWire)); err != nil {
+		}, sharedReleasePort("Base", "proof.B"), sharedReleasePort("Loop", "g2.unscaled-loop")); err != nil {
 			return millerLineTable{}, err
 		}
 	}
@@ -158,11 +189,11 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	var end bn254.G2Affine
 	end.Add(&state, &psi).Add(&end, &negPsiSquared)
 	tailAssignment := directG2FrobeniusLines{
-		Base: directG2Point(base), Before: directG2Point(state), After: directG2Point(end),
-		Lines: [2]directfp.MillerLine{evaluate(table[0][last]), evaluate(table[1][last])}, Evaluation: evaluation,
+		Base: scalePoint(base), Before: scalePoint(state), After: scalePoint(end),
+		Lines: [2]directfp.MillerLine{evaluate(table[0][last]), evaluate(table[1][last])}, InterceptScale: interceptScale,
 	}
 	if err := bindLineStage("variable-line-tail", tail, &tailAssignment,
-		sharedReleasePort("Base", "proof.B"), sharedReleasePort("Before", beforeWire), sharedReleasePort("After", "g2.state.tail"),
+		sharedReleasePort("Base", "g2.scaled-base"), sharedReleasePort("Before", beforeWire), sharedReleasePort("After", "g2.state.tail"),
 		sharedReleasePort("Lines_0", variableLineWire(last, 0)), sharedReleasePort("Lines_1", variableLineWire(last, 1))); err != nil {
 		return millerLineTable{}, err
 	}
@@ -181,7 +212,7 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	}
 	tailAssignment.Lines[0] = evaluate(table[0][last])
 	end.Y.A0.Add(&end.Y.A0, &one)
-	tailAssignment.After = directG2Point(end)
+	tailAssignment.After = scalePoint(end)
 	if err := solveReleaseRelation(tail, &tailAssignment); !errors.As(err, &rejected) {
 		return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed output Y: %v", err)
 	}
