@@ -2171,6 +2171,16 @@ manifest to the job summary.
 [Initial transfer deadline](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46610067656/job/142512705928) ·
 [Instrumented circuit archive audit](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46613861583/job/142525723301)
 
+The instrumented audit read all 6,211,807,514 compressed bytes and
+matched the 492-byte key to the pinned SP1 verifier. The archive
+SHA-256 is `18beebb6cd0cc9b4d4a240ee4f49511da6c2a7e51724bad4232de538a9147810`.
+The installer pins that digest and the measured size and SHA-256 of
+each required file. It checks for 8,412,162,107 bytes (7.83 GiB) above
+the 10 GiB free-space floor before writing the four files. The
+archive itself is streamed directly from the release source.
+[Successful archive manifest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46613861583/job/142525723301) ·
+[Installer pins](https://github.com/edgepillar/zenon-btc-vault/commit/3003d34)
+
 The instrumented compression run again verified the registered
 statement and rejected the changed opening. It logged completion of
 the first core shard and entered the normalizer. In its last sample,
@@ -2264,7 +2274,7 @@ at least 65.06% under this profile.
 [Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
 
 The BN254 storage envelope also allows the form count to vary while
-keeping the degree-64 ring and the measured SP1 statement. The
+keeping the degree-64 ring and the 1,427,007-bit SP1 layout above. The
 coordinate byte bound excludes more than 570 forms. Among the layouts
 passing the dimension and encoded-point checks, the largest has 512
 forms, seven Module-SIS rows and a 64-by-4 grid. Its projected points
@@ -2273,3 +2283,27 @@ the independent 1,255,991-bit necessary condition at the 100-bit
 target. Admissibility still requires a smaller Boolean relation.
 [Reproducible storage envelope](../research/authorization-proof/praxis_parameter_check.py) ·
 [Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
+
+#### Frobenius and fixed-line coefficient widths
+
+The terminal residue and G2 Frobenius stages now combine conjugation
+with the fixed coefficient product. The real and imaginary equations
+account for the sign directly. The layout uses 1,422,162 Boolean
+coordinates and projects 30,714,212,992 point bytes (28.60 GiB).
+Both archived Proof B profiles passed.
+[Frobenius layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614613547/job/142528347036) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614621957)
+
+Using sixteen 16-bit digits for fixed coefficients adds 10,160
+shared bits and removes 17,160 private Miller bits. The weighted
+coefficient is below `2^274`, and the largest weighted product sum
+is below `2^536`. The fixed linear and maximum wide-product controls
+passed on both scalar fields, including the altered remainder.
+The compact SP1 layout uses 1,415,832 Boolean coordinates and 10,274
+constraints, and projects 30,577,871,680 point bytes (28.48 GiB)
+in the same `2^24` domain. Both archived Proof B profiles passed on
+BN254 and BW6-761. The 512-form grid now projects 10,258,728,768
+point bytes (9.55 GiB). The relation remains 159,841 bits over the
+necessary 100-bit bound. Full encryption and opening are pending.
+[Sixteen-bit layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614923003/job/142529405332) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614928857)
