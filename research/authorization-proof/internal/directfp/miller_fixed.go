@@ -10,18 +10,18 @@ import (
 )
 
 const (
-	millerChunkBits    = 32
-	millerChunkCount   = 8
-	millerQuotientBits = 36
-	millerCarryBits    = 37
-	millerCheckLimbs   = (56 + limbBits - 1) / limbBits
+	millerChunkBits    = 16
+	millerChunkCount   = (fp.Bits + millerChunkBits - 1) / millerChunkBits
+	millerQuotientBits = 21
+	millerCarryBits    = 22
+	millerCheckLimbs   = (28 + limbBits - 1) / limbBits
 )
 
-// MillerCoefficient is a fixed verifying-key coefficient in radix 2^32.
+// MillerCoefficient is a fixed verifying-key coefficient in radix 2^16.
 // The release relation binds its digits as constants from the key's lines.
 type MillerCoefficient [millerChunkCount]frontend.Variable
 
-// MillerShiftedScale holds x*2^(32*i) mod p for i=1 through 7.
+// MillerShiftedScale holds x*2^(16*i) mod p for i=1 through 15.
 type MillerShiftedScale [millerChunkCount - 1]Limbs
 
 func init() { solver.RegisterHint(millerLinearWitness, millerLinearQuotient) }
@@ -103,10 +103,11 @@ func (f field) millerFixedWide(value Limbs, shifted MillerShiftedScale, coeffici
 }
 
 // reduceMillerLinear checks sum(c[i]*x[i])+e = p*q+result. The coefficient
-// digits and shifts keep the integer discrepancy below 2^291. The wide
-// scalar field suffices by itself. BN254 pairs its scalar congruence with
-// at least 56 low bits. Each side of the low equation is below the
-// scalar modulus because the low slice occupies at most 56+limbBits bits.
+// digits and shifts bound the weighted sum by 2^274 and the integer
+// discrepancy by 2^276. The wide scalar field suffices by itself.
+// BN254 pairs its scalar congruence with
+// at least 28 low bits. Each side of the low equation is below the
+// scalar modulus because the low slice occupies at most 28+limbBits bits.
 func (f field) reduceMillerLinear(values []Limbs, coefficients []frontend.Variable, addOne bool, target *Limbs) Limbs {
 	add := 0
 	if addOne {
