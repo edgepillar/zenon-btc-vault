@@ -170,6 +170,14 @@ Select `cold-devnet-replay` with `cold_devnet_source=run:commit` to
 restore the retained artifacts from a completed capture on another
 runner.
 
+The native capture retained 80 file references to 36 distinct objects
+in a 41,175,040-byte checkpoint. A separate Linux runner restored the
+same Momentum 99 and advanced to Momentum 119 with Settlement still
+pending. The checkpoint SHA-256 was
+`ecd39c2b392bd8b1a9c831123cefee50fce7c72d67336fd57c582129c6cab16a`.
+[Native capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46691349110/job/142799326821) ·
+[Archived cold replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46696849139/job/142819133883)
+
 Set `replay_sealed_regtest=true` with `capture` to qualify a separate
 Bitcoin regtest handoff. The receiving job generates a disposable
 private key and publishes its recipient certificate. The capture job
@@ -180,6 +188,12 @@ and validates the original Taproot parent with a new sponsor signature.
 The receiver validates the package against the original tip with an
 empty mempool.
 The certificate and encrypted handoff artifacts expire after one day.
+
+Run `46694173502` verified the transfer on separate hosted runners.
+The encrypted handoff archive was 54,512 bytes, and the receiver
+restored the pending Taproot payout and relayer at Bitcoin regtest
+height 106. It validated a newly sponsored package at that same tip.
+[Sealed regtest replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46694173502/job/142809455415)
 
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
