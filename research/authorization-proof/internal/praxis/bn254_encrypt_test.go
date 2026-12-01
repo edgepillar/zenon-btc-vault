@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"math/big"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
@@ -232,6 +234,39 @@ func TestBN254SignedSearch(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestBN254FrontierSearch(t *testing.T) {
+	if os.Getenv("PRAXIS_MEASURE_BN254_FRONTIER_SEARCH") != "true" {
+		t.Skip("the full-table frontier measurement is opt-in")
+	}
+	const witnessBits, searchRange, babySteps = 494_000, 1 << 54, 1 << 28
+	giantSteps := int64(80_558_834_299)
+	if int64(int(giantSteps)) != giantSteps {
+		t.Fatal("the frontier search requires a 64-bit runner")
+	}
+	_, _, g1, g2 := bn254.Generators()
+	base, err := bn254.Pair([]bn254.G1Affine{g1}, []bn254.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Use one standard-deviation-scale offset under the centered sampler.
+	// The group element is deterministic and carries no encrypted payload.
+	width := big.NewInt(searchRange)
+	varianceProxy := new(big.Int).Mul(width, width)
+	varianceProxy.Mul(varianceProxy, big.NewInt(witnessBits+4)).Quo(varianceProxy, big.NewInt(48))
+	offset := new(big.Int).Sqrt(varianceProxy)
+	bound := new(big.Int).Mul(width, big.NewInt(witnessBits+1))
+	var target bn254.GT
+	target.Exp(base, offset)
+	t.Logf("SP1_FRONTIER_SEARCH_START witness_bits=%d search_range=%d offset=%s baby_steps=%d giant_step_budget=%d",
+		witnessBits, searchRange, offset, babySteps, giantSteps)
+	started := time.Now()
+	got, err := searchBN254Signed(t.Context(), base, target, bound, SearchBudget{BabySteps: babySteps, GiantSteps: int(giantSteps)})
+	if err != nil || got == nil || got.Cmp(offset) != 0 {
+		t.Fatalf("the frontier search did not recover the fixture offset %s: %v, %v", offset, got, err)
+	}
+	t.Logf("SP1_FRONTIER_SEARCH_COMPLETE offset=%s elapsed_seconds=%.3f", got, time.Since(started).Seconds())
 }
 
 var benchmarkBN254TraceFingerprint uint64
