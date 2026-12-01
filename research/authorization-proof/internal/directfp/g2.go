@@ -214,12 +214,3 @@ func (f field) applyG2Slope(a G2Point, otherX, slope Fp2) G2Point {
 	yTerms := g2SlopeY(a, x, slope)
 	return G2Point{x, Fp2{f.productSum(yTerms[0]), f.productSum(yTerms[1])}}
 }
-
-func (f field) assertG2Slope(a G2Point, otherX, slope Fp2, result G2Point) {
-	xTerms := g2SlopeX(a.X, otherX, slope)
-	f.assertProductSum(xTerms[0], result.X.A0)
-	f.assertProductSum(xTerms[1], result.X.A1)
-	yTerms := g2SlopeY(a, result.X, slope)
-	f.assertProductSum(yTerms[0], result.Y.A0)
-	f.assertProductSum(yTerms[1], result.Y.A1)
-}

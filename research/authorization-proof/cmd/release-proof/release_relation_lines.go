@@ -179,5 +179,11 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	if !errors.As(err, &rejected) {
 		return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed line: %v", err)
 	}
+	tailAssignment.Lines[0] = evaluate(table[0][last])
+	end.Y.A0.Add(&end.Y.A0, &one)
+	tailAssignment.After = directG2Point(end)
+	if err := solveReleaseRelation(tail, &tailAssignment); !errors.As(err, &rejected) {
+		return millerLineTable{}, fmt.Errorf("the variable G2 trace must refuse a changed output Y: %v", err)
+	}
 	return table, nil
 }

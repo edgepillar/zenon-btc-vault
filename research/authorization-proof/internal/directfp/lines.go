@@ -11,8 +11,7 @@ func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine
 	assertCanonical(api, evaluation.NegXOverY, evaluation.Y)
 	f.assertCanonicalG2(before)
 	slope := f.doubleSlopeG2(before)
-	f.assertG2Slope(before, before.X, slope, after)
-	f.assertMillerLine(before, slope, line, evaluation)
+	f.assertG2LineStep(before, before.X, slope, after, line, evaluation)
 	return nil
 }
 
@@ -30,9 +29,8 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	xTerms := g2SlopeX(before.X, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
 	second := f.doubleAddSecondSlope(before, x3, first)
-	f.assertG2Slope(before, x3, second, after)
 	f.assertMillerLine(before, first, lines[0], evaluation)
-	f.assertMillerLine(before, second, lines[1], evaluation)
+	f.assertG2LineStep(before, x3, second, after, lines[1], evaluation)
 	return nil
 }
 
@@ -71,10 +69,24 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 	first := f.addSlopeG2(before, firstAddend)
 	middle := f.applyG2Slope(before, firstAddend.X, first)
 	second := f.addSlopeG2(middle, secondAddend)
-	f.assertG2Slope(middle, secondAddend.X, second, after)
 	f.assertMillerLine(before, first, lines[1], evaluation)
-	f.assertMillerLine(middle, second, lines[0], evaluation)
+	f.assertG2LineStep(middle, secondAddend.X, second, after, lines[0], evaluation)
 	return nil
+}
+
+func (f field) assertG2LineStep(before G2Point, otherX, slope Fp2, after G2Point, line MillerLine, evaluation MillerEvaluation) {
+	f.assertMillerLine(before, slope, line, evaluation)
+	xTerms := g2SlopeX(before.X, otherX, slope)
+	f.assertProductSum(xTerms[0], after.X.A0)
+	f.assertProductSum(xTerms[1], after.X.A1)
+	// The checked line intercept is Y*C4. Reuse it in
+	// y' = Y*C4 - slope*x' to avoid repeating slope*x - y.
+	f.assertProductSum([]weightedProduct{
+		{line.C4.A0, evaluation.Y, 1}, {slope.A0, after.X.A0, -1}, {slope.A1, after.X.A1, 1},
+	}, after.Y.A0)
+	f.assertProductSum([]weightedProduct{
+		{line.C4.A1, evaluation.Y, 1}, {slope.A0, after.X.A1, -1}, {slope.A1, after.X.A0, -1},
+	}, after.Y.A1)
 }
 
 func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine, evaluation MillerEvaluation) {
