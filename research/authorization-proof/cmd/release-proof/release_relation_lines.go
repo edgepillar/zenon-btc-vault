@@ -36,6 +36,17 @@ func (c *directG2DoubleAddLines) Define(api frontend.API) error {
 	return directfp.AssertG2DoubleAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.InterceptScale, c.LinkedInputs)
 }
 
+type directG2DoubleThenAddLines struct {
+	Before, Addend, After directfp.G2Point
+	Lines                 [3]directfp.MillerLine
+	InterceptScale        directfp.Limbs
+	LinkedInputs          bool `gnark:"-"`
+}
+
+func (c *directG2DoubleThenAddLines) Define(api frontend.API) error {
+	return directfp.AssertG2DoubleThenAddLines(api, c.Before, c.Addend, c.After, c.Lines, c.InterceptScale, c.LinkedInputs)
+}
+
 type directG2FrobeniusLines struct {
 	Base, Before, After directfp.G2Point
 	Lines               [2]directfp.MillerLine
@@ -109,6 +120,10 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	if err != nil {
 		return millerLineTable{}, err
 	}
+	doubleThenAdd, err := link.compileStage("release-g2-miller-double-then-add-lines", &directG2DoubleThenAddLines{LinkedInputs: link != nil})
+	if err != nil {
+		return millerLineTable{}, err
+	}
 	tail, err := link.compileStage("release-g2-miller-frobenius-lines", &directG2FrobeniusLines{LinkedInputs: link != nil})
 	if err != nil {
 		return millerLineTable{}, err
@@ -129,6 +144,7 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 	state := base
 	last := len(bn254.LoopCounter) - 1
 	beforeWire := "g2.scaled-base"
+	checkedFusedLine := false
 	for i := last - 1; i >= 0; i-- {
 		name := fmt.Sprintf("variable-line-%d", i)
 		beforePort := sharedReleasePort("Before", beforeWire)
@@ -137,6 +153,39 @@ func bindVariableMillerLines(base bn254.G2Affine, point bn254.G1Affine, link *li
 		before := scalePoint(state)
 		state.Double(&state)
 		digit := bn254.LoopCounter[i]
+		if digit == 0 && i > 0 && bn254.LoopCounter[i-1] != 0 {
+			doubleRound := i
+			i--
+			beforeWire = fmt.Sprintf("g2.state.%d", i)
+			addend, addendWire := base, "g2.scaled-base"
+			if bn254.LoopCounter[i] == -1 {
+				addend, addendWire = negBase, "g2.scaled-negative"
+			}
+			state.Double(&state).Add(&state, &addend)
+			assignment := directG2DoubleThenAddLines{
+				Before: before, Addend: scalePoint(addend), After: scalePoint(state), InterceptScale: interceptScale,
+				Lines: [3]directfp.MillerLine{evaluate(table[0][doubleRound]), evaluate(table[0][i]), evaluate(table[1][i])},
+			}
+			if err := bindLineStage(name, doubleThenAdd, &assignment,
+				beforePort, sharedReleasePort("After", beforeWire), sharedReleasePort("Addend", addendWire),
+				sharedReleasePort("Lines_0", variableLineWire(doubleRound, 0)),
+				sharedReleasePort("Lines_1", variableLineWire(i, 0)),
+				sharedReleasePort("Lines_2", variableLineWire(i, 1))); err != nil {
+				return millerLineTable{}, fmt.Errorf("variable G2 fused double and double-add at digit %d: %v", i, err)
+			}
+			if !checkedFusedLine && (link == nil || !link.publicOnly) {
+				one := fp.One()
+				changed := table[0][doubleRound]
+				changed.R1.A0.Add(&changed.R1.A0, &one)
+				assignment.Lines[0] = evaluate(changed)
+				var rejected *bn254cs.UnsatisfiedConstraintError
+				if err := solveReleaseRelation(doubleThenAdd, &assignment); !errors.As(err, &rejected) {
+					return millerLineTable{}, fmt.Errorf("the fused G2 steps must refuse a changed doubling intercept: %v", err)
+				}
+				checkedFusedLine = true
+			}
+			continue
+		}
 		if digit == 0 {
 			if err := bindLineStage(name, double, &directG2DoubleLine{
 				Before: before, After: scalePoint(state), Line: evaluate(table[0][i]), InterceptScale: interceptScale,

@@ -66,6 +66,58 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	return nil
 }
 
+// AssertG2DoubleThenAddLines checks a doubling followed by a double-add.
+// The double-add uses the intermediate Y only linearly. Substitute
+// interceptScale*C4 - slope*X for Y in those equations so that the
+// intermediate Y and its modular reduction need no witness coordinates.
+func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point, lines [3]MillerLine, interceptScale Limbs, linked bool) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	f := field{api}
+	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
+		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
+	doubling, first, second := lines[0].C3, lines[1].C3, lines[2].C3
+	assertCanonical(api, doubling.A0, doubling.A1, first.A0, first.A1, second.A0, second.A1)
+	f.assertDoubleSlopeG2(before, doubling)
+	f.assertMillerIntercept(before, lines[0], interceptScale)
+	xTerms := g2SlopeX(before.X, before.X, doubling)
+	middleX := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
+	middleY := g2LineY(middleX, lines[0], interceptScale)
+
+	f.assertDistinct2(middleX, addend.X)
+	slopeTerms := g2SlopeTimesXDifference(first, middleX, addend.X)
+	one := singleLimb(1)
+	for i, y := range [2]Limbs{addend.Y.A0, addend.Y.A1} {
+		terms := append(slopeTerms[i], middleY[i]...)
+		f.reduceProductSum(append(terms, weightedProduct{y, one, -1}), &zero, false)
+	}
+	xTerms = g2SlopeX(middleX, addend.X, first)
+	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
+	f.assertDistinct2(middleX, x3)
+	firstTerms := g2SlopeTimesXDifference(first, middleX, x3)
+	secondTerms := g2SlopeTimesXDifference(second, middleX, x3)
+	for i := range middleY {
+		terms := append(firstTerms[i], secondTerms[i]...)
+		for _, term := range middleY[i] {
+			term.weight *= 2
+			terms = append(terms, term)
+		}
+		f.reduceProductSum(terms, &zero, false)
+	}
+	for _, line := range lines[1:] {
+		assertCanonical(api, line.C4.A0, line.C4.A1)
+		// X*slope - interceptScale*C4 must agree with the Y from
+		// the doubling. g2LineY uses the opposite sign.
+		terms := g2LineY(middleX, line, interceptScale)
+		for i := range terms {
+			f.reduceProductSum(append(terms[i], middleY[i]...), &zero, false)
+		}
+	}
+	f.assertG2LineOutput(middleX, x3, after, lines[2], interceptScale)
+	return nil
+}
+
 // The second slope satisfies (first + second)*(x3 - x1) = -2*y1.
 func (f field) assertDoubleAddSecondSlope(before G2Point, x3, first, second Fp2) {
 	f.assertDistinct2(before.X, x3)
@@ -102,18 +154,26 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 }
 
 func (f field) assertG2LineStep(before G2Point, otherX Fp2, after G2Point, line MillerLine, interceptScale Limbs) {
-	slope := line.C3
 	f.assertMillerIntercept(before, line, interceptScale)
-	xTerms := g2SlopeX(before.X, otherX, slope)
+	f.assertG2LineOutput(before.X, otherX, after, line, interceptScale)
+}
+
+func (f field) assertG2LineOutput(beforeX, otherX Fp2, after G2Point, line MillerLine, interceptScale Limbs) {
+	xTerms := g2SlopeX(beforeX, otherX, line.C3)
 	f.assertProductSum(xTerms[0], after.X.A0)
 	f.assertProductSum(xTerms[1], after.X.A1)
-	// Use y' = interceptScale*C4 - slope*x' on the image curve.
-	f.assertProductSum([]weightedProduct{
-		{line.C4.A0, interceptScale, 1}, {slope.A0, after.X.A0, -1}, {slope.A1, after.X.A1, 1},
-	}, after.Y.A0)
-	f.assertProductSum([]weightedProduct{
-		{line.C4.A1, interceptScale, 1}, {slope.A0, after.X.A1, -1}, {slope.A1, after.X.A0, -1},
-	}, after.Y.A1)
+	yTerms := g2LineY(after.X, line, interceptScale)
+	f.assertProductSum(yTerms[0], after.Y.A0)
+	f.assertProductSum(yTerms[1], after.Y.A1)
+}
+
+// g2LineY returns the product terms of interceptScale*C4 - slope*X.
+func g2LineY(x Fp2, line MillerLine, interceptScale Limbs) [2][]weightedProduct {
+	slope := line.C3
+	return [2][]weightedProduct{
+		{{line.C4.A0, interceptScale, 1}, {slope.A0, x.A0, -1}, {slope.A1, x.A1, 1}},
+		{{line.C4.A1, interceptScale, 1}, {slope.A0, x.A1, -1}, {slope.A1, x.A0, -1}},
+	}
 }
 
 func (f field) assertMillerIntercept(point G2Point, line MillerLine, interceptScale Limbs) {
