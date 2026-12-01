@@ -2307,3 +2307,26 @@ point bytes (9.55 GiB). The relation remains 159,841 bits over the
 necessary 100-bit bound. Full encryption and opening are pending.
 [Sixteen-bit layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614923003/job/142529405332) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46614928857)
+
+#### Deriving shifted scales from a quotient and remainder
+
+With limb radix `B = 2^14`, a shared scale now supplies one relation
+`x*B^18 = p*Q + R`. The scalar congruence and the first 19 carry
+columns together certify the integer equality. Shift `i` uses
+`(p*(Q mod B^k) + R)/B^k` with `k=18-i`. The incoming carry at
+column `k` and the higher raw columns give a linear form for this
+value. The fixed verifying-key coefficients enter as literals so
+their products with these forms remain linear.
+
+Each shifted scale now carries 252 quotient bits, 254 remainder
+bits and 361 carry bits. In the SP1 layout this removes 14,715
+shared bits and adds 9,095 private bits. The result is 1,410,212
+Boolean coordinates and 10,224 constraints in the same `2^24`
+domain. Encoded points project 30,456,823,008 bytes (28.37 GiB).
+The compact fixture rejected a changed accumulator, and the
+field tests rejected a changed remainder and shift carry. Both
+archived Proof B profiles passed on BN254 and BW6-761. The 512-form
+grid projects 10,218,248,416 point bytes. The layout still exceeds
+the necessary 100-bit bound by 154,221 bits.
+[Shifted-scale layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46616716254/job/142535623908) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46616722283)
