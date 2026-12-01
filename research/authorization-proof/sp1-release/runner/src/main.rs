@@ -5,6 +5,7 @@ use sp1_sdk::{
     SP1ProofWithPublicValues, SP1Stdin,
 };
 
+mod resume;
 mod wrap;
 
 const PROGRAM_VKEY: &str = "0x004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511";
@@ -16,10 +17,17 @@ async fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert_eq!(args.len(), 4, "expected ELF, input, public values and mode");
     let mode = args[3].to_str().expect("mode must be UTF-8");
-    assert!(matches!(mode, "execute" | "compress" | "prove" | "shrink" | "wrap"), "unexpected mode");
-    let elf = Elf::from(fs::read(&args[0]).expect("read guest ELF"));
+    assert!(
+        matches!(mode, "execute" | "compress" | "prove" | "shrink" | "wrap" | "resume-groth16"),
+        "unexpected mode"
+    );
     let expected = fs::read(&args[2]).expect("read registered public values");
     assert_eq!(expected.len(), 64);
+    if mode == "resume-groth16" {
+        resume::run(&expected);
+        return;
+    }
+    let elf = Elf::from(fs::read(&args[0]).expect("read guest ELF"));
     if mode == "shrink" || mode == "wrap" {
         wrap::run(elf, &expected, mode == "shrink").await;
         return;

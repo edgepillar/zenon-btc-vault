@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -36,6 +36,9 @@ on:
         default: e897ff850c35bddc57e8e094db10f45b7ab9dbdf
       sp1_compressed_source:
         description: Archived SP1 proof in run:attempt:commit:proof-sha256 format
+        type: string
+      sp1_shrink_source:
+        description: Archived SP1 shrink-wrap proof in run:attempt:commit:proof-sha256 format
         type: string
       sp1_outer_source:
         description: Archived Groth16 proof for layout replay or opening in run:attempt:commit:proof-sha256 format
@@ -235,7 +238,8 @@ jobs:
       inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-execute' ||
       inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-layout' ||
       inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress' ||
-      inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
+      inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' ||
+      inputs.sprint_b == 'release-sp1-groth16-resume' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
       inputs.sprint_b == 'release-sp1-ciphertext-open'
     runs-on: >-
       ${{ (inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
@@ -244,7 +248,8 @@ jobs:
     timeout-minutes: >-
       ${{ (inputs.sprint_b == 'release-sp1-ciphertext-open' && 350) ||
       (inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-ciphertext-size') && 335 ||
-      ((inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap') && 255) ||
+      ((inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' ||
+      inputs.sprint_b == 'release-sp1-groth16-resume') && 255) ||
       ((inputs.sprint_b == 'release-registered' || (inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap)) && 220 || 145) }}
     permissions:
       actions: read
@@ -416,6 +421,15 @@ jobs:
           SP1_PROOF_SOURCE: ${{ inputs.sp1_compressed_source }}
         run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" compressed
 
+      - name: Fetch the exact SP1 shrink-wrap proof
+        if: inputs.sprint_b == 'release-sp1-groth16-resume'
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SP1_PROOF_SOURCE: ${{ inputs.sp1_shrink_source }}
+        run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" shrink
+
       - name: Fetch the exact SP1 Groth16 proof for layout replay
         if: inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != ''
         shell: bash
@@ -429,11 +443,20 @@ jobs:
         if: >-
           inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' ||
           inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove' ||
-          inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap'
+          inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' ||
+          inputs.sprint_b == 'release-sp1-groth16-resume'
         shell: bash
-        timeout-minutes: ${{ (inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap') && 225 || (inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap && 210) || 137 }}
+        timeout-minutes: >-
+          ${{ (inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' ||
+          inputs.sprint_b == 'release-sp1-groth16-resume') && 225 ||
+          (inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap && 210) || 137 }}
         env:
-          SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-shrink-wrap' && 'shrink' || inputs.sprint_b == 'release-sp1-wrap' && 'wrap' || inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
+          SP1_RELEASE_MODE: >-
+            ${{ inputs.sprint_b == 'release-sp1-groth16-resume' && 'resume-groth16' ||
+            inputs.sprint_b == 'release-sp1-shrink-wrap' && 'shrink' ||
+            inputs.sprint_b == 'release-sp1-wrap' && 'wrap' || inputs.sprint_b == 'release-sp1-prove' && 'prove' ||
+            inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' ||
+            'execute' }}
           SP1_PROVING_SWAP: ${{ inputs.sp1_proving_swap }}
         run: bash .github/scripts/check-sp1-release.sh "$ACCEPTED_WORK" "$SP1_RELEASE_MODE"
 
@@ -446,7 +469,9 @@ jobs:
           retention-days: 90
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap'
+        if: >-
+          inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' ||
+          inputs.sprint_b == 'release-sp1-groth16-resume'
         with:
           name: sp1-release-groth16-proof
           path: ${{ env.ACCEPTED_WORK }}/sp1-groth16-proof.bin
@@ -464,7 +489,8 @@ jobs:
       - name: Check the direct SP1 Groth16 relation and measure its layout
         if: >-
           inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' ||
-          inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
+          inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-groth16-resume' ||
+          inputs.sprint_b == 'release-sp1-ciphertext-size' ||
           inputs.sprint_b == 'release-sp1-ciphertext-open'
         shell: bash
         working-directory: research/authorization-proof
@@ -472,6 +498,7 @@ jobs:
         env:
           VERIFY_OUTER_PROOF: >-
             ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' ||
+            inputs.sprint_b == 'release-sp1-groth16-resume' ||
             (inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != '') }}
           RELEASE_SP1_BN254_AUXILIARY: ${{ inputs.sprint_b == 'release-sp1-layout' }}
           RELEASE_SP1_CIPHERTEXT_SIZE: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' || inputs.sprint_b == 'release-sp1-ciphertext-open' }}

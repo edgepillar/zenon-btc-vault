@@ -2729,6 +2729,14 @@ lane now retains the verified recursion proof, limited to 16 MiB,
 for an independent Gnark proving service.
 [Completed shrink wrap and Gnark failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663282609/job/142698329915)
 
+`release-sp1-groth16-resume` accepts a pinned shrink-wrap archive and
+checks its public inputs against the selected release journal. It
+builds the Groth16 witness without starting the SP1 recursion workers.
+The pinned Gnark image has its own memory and swap budget. The job
+records the container state, exit code and OOM flag before removing
+the container. The native verifier checks the encoded proof against
+the registered program and journal before it is written for upload.
+
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
 archive and exact 356-byte proof. The producing SP1 step must have

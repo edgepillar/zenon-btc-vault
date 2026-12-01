@@ -5,7 +5,7 @@ umask 077
 work="$1"
 kind="$2"
 case "$kind" in
-  compressed)
+  compressed|shrink)
     proof_limit=$((16 * 1024 * 1024))
     zip_limit=$((17 * 1024 * 1024))
     exact_bytes=0
@@ -16,7 +16,7 @@ case "$kind" in
     exact_bytes=356
     ;;
   *)
-    echo 'Expected a compressed or Groth16 SP1 proof' >&2
+    echo 'Expected a compressed, shrink-wrap or Groth16 SP1 proof' >&2
     exit 1
     ;;
 esac

@@ -5,7 +5,7 @@ umask 077
 work="$1"
 mode="$2"
 case "$mode" in
-  guest|execute|compress|prove|shrink|wrap|compress-wrap) ;;
+  guest|execute|compress|prove|shrink|wrap|compress-wrap|resume-groth16) ;;
   *) exit 2 ;;
 esac
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
@@ -88,7 +88,7 @@ timeout --kill-after=5s 6m cargo +stable generate-lockfile
 # core and recursive stages even with one worker per queue. Serialize
 # those stages in the host build. The guest ELF was built and pinned
 # before this isolated Cargo checkout is changed.
-if [[ "$mode" != execute ]]; then
+if [[ "$mode" != execute && "$mode" != resume-groth16 ]]; then
   worker_source="$(python3 -B - "$CARGO_HOME" <<'PY'
 import hashlib
 import pathlib
@@ -119,14 +119,19 @@ run_bounded_sp1() {
   local -a service_env=()
   for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
       GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 \
-      GOTOOLCHAIN GOWORK PROTOC PROTOC_INCLUDE TMPDIR SP1_GROTH16_CIRCUIT_PATH RELEASE_SP1_COMPRESSED RELEASE_SP1_SHRUNK RELEASE_SP1_GROTH16_PROOF; do
+      GOTOOLCHAIN GOWORK PROTOC PROTOC_INCLUDE TMPDIR SP1_GROTH16_CIRCUIT_PATH RELEASE_SP1_COMPRESSED \
+      RELEASE_SP1_SHRUNK RELEASE_SP1_GROTH16_PROOF SP1_DOCKER_BIN SP1_GNARK_IMAGE SP1_GNARK_CID \
+      SP1_GNARK_MEMORY SP1_GNARK_MEMORY_TOTAL SP1_GNARK_HEAP_LIMIT; do
     if [[ -n "${!variable:-}" ]]; then
       service_env+=("--setenv=$variable=${!variable}")
     fi
   done
   # Keep proving work queues short on the standard hosted runner. The
   # fixed recursion keys and the verifier's intermediate checks still apply.
-  if [[ "$phase" == compress || "$phase" == prove || "$phase" == shrink || "$phase" == wrap ]]; then
+  if [[ "$phase" == resume-groth16 ]]; then
+    memory_max=$((2 * gib))
+    profile_env+=(--setenv=RUST_LOG=sp1_recursion_gnark_ffi=error)
+  elif [[ "$phase" == compress || "$phase" == prove || "$phase" == shrink || "$phase" == wrap ]]; then
     # Account for the hosted runner and build caches before assigning
     # memory to the prover. Keep a 2 GiB margin within measured headroom.
     memory_available_kib="$(awk '$1 == "MemAvailable:" {print $2; exit}' /proc/meminfo)"
@@ -166,7 +171,7 @@ run_bounded_sp1() {
     swap_max="${proving_swap_limit:-0}"
   fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
-  if [[ "$phase" == shrink || "$phase" == wrap ]]; then
+  if [[ "$phase" == shrink || "$phase" == wrap || "$phase" == resume-groth16 ]]; then
     # The archived run held anonymous memory above MemoryHigh while
     # remaining within the hard cap and the host's independent reserve.
     memory_high=$memory_max
@@ -191,15 +196,16 @@ if [[ -n "${worker_source:-}" ]]; then
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
 fi
-if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
+if [[ "$mode" == wrap || "$mode" == compress-wrap || "$mode" == resume-groth16 ]]; then
   mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
   timeout --kill-after=10s 22m python3 -B "$GITHUB_WORKSPACE/research/zeno-settlement-proof/install-circuit.py" \
     --sp1-install "$SP1_GROTH16_CIRCUIT_PATH/v6.1.0" | tee -a "$GITHUB_STEP_SUMMARY"
 fi
-if [[ ( "$mode" == compress || "$mode" == shrink || "$mode" == wrap || "$mode" == compress-wrap ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+if [[ ( "$mode" == compress || "$mode" == shrink || "$mode" == wrap || "$mode" == compress-wrap ||
+        "$mode" == resume-groth16 ) && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
   fit_swap_to_disk=false
-  if [[ "$mode" == wrap || "$mode" == compress-wrap ]]; then
+  if [[ "$mode" == wrap || "$mode" == compress-wrap || "$mode" == resume-groth16 ]]; then
     fit_swap_to_disk=true
   fi
   enable_prover_swap "$build_root" 24 "$fit_swap_to_disk"
@@ -216,29 +222,82 @@ if [[ ( "$mode" == compress || "$mode" == shrink || "$mode" == wrap || "$mode" =
   printf 'RELEASE_SP1_SWAP available_bytes=%d reserve_bytes=1073741824 service_max_bytes=%d\n' \
     "$((swap_available_kib * 1024))" "$proving_swap_limit"
 fi
+
+prepare_sp1_gnark() {
+  local gib=1073741824 available_kib available_bytes
+  SP1_DOCKER_BIN="$(command -v docker)"
+  export SP1_DOCKER_BIN
+  export SP1_GNARK_IMAGE=ghcr.io/succinctlabs/sp1-gnark@sha256:fd3e39f4995735567932b145580c70f87552dec0181f14a6898451a7ec5fa409
+  timeout --kill-after=5s 4m "$SP1_DOCKER_BIN" pull --platform linux/amd64 "$SP1_GNARK_IMAGE"
+  test "$(df -PB1 "$build_root" | awk 'NR == 2 {print $4}')" -ge "$((10 * gib))"
+  available_kib="$(awk '$1 == "MemAvailable:" {print $2; exit}' /proc/meminfo)"
+  [[ "$available_kib" =~ ^[0-9]+$ ]]
+  available_bytes=$((available_kib * 1024))
+  # Docker runs outside the Rust service's cgroup. Budget both limits
+  # and leave 2 GiB for the hosted runner.
+  SP1_GNARK_MEMORY=$((available_bytes - 4 * gib))
+  if (( SP1_GNARK_MEMORY > 12 * gib )); then
+    SP1_GNARK_MEMORY=$((12 * gib))
+  fi
+  if (( SP1_GNARK_MEMORY <= gib )); then
+    echo 'Insufficient Linux runner memory for the reserved Gnark budget' >&2
+    return 1
+  fi
+  SP1_GNARK_MEMORY_TOTAL=$((SP1_GNARK_MEMORY + ${proving_swap_limit:-0}))
+  SP1_GNARK_HEAP_LIMIT="$((SP1_GNARK_MEMORY - gib))B"
+  export SP1_GNARK_MEMORY SP1_GNARK_MEMORY_TOTAL SP1_GNARK_HEAP_LIMIT
+  export SP1_GNARK_CID="$build_root/gnark-container.id"
+  install -m 700 "$GITHUB_WORKSPACE/.github/scripts/sp1-gnark-docker.sh" "$build_root/sp1-bin/docker"
+  printf 'RELEASE_SP1_GNARK_BUDGET memory_bytes=%d memory_and_swap_bytes=%d go_soft_limit=%s\n' \
+    "$SP1_GNARK_MEMORY" "$SP1_GNARK_MEMORY_TOTAL" "$SP1_GNARK_HEAP_LIMIT"
+}
+
+finish_sp1_gnark() {
+  local id state
+  if [[ ! -s "$SP1_GNARK_CID" ]]; then
+    echo 'RELEASE_SP1_GNARK_CONTAINER state=not_observed'
+    return 1
+  fi
+  id="$(cat "$SP1_GNARK_CID")"
+  [[ "$id" =~ ^[0-9a-f]{64}$ ]] || return 1
+  state="$(timeout 10s "$SP1_DOCKER_BIN" inspect --format '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$id")" || state=unknown
+  printf 'RELEASE_SP1_GNARK_CONTAINER state_exit_oom=%s\n' "$state" | tee -a "$GITHUB_STEP_SUMMARY"
+  timeout --kill-after=5s 20s "$SP1_DOCKER_BIN" rm -f "$id" >/dev/null || return 1
+  [[ "$state" == 'exited 0 false' ]]
+}
+
 run_sp1_prover() {
-  local phase="$1" duration=70m
+  local phase="$1" duration=70m status=0 container_status=0
   local format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
   if [[ "$phase" == execute ]]; then
     duration=5m
-  elif [[ "$phase" == shrink || "$phase" == wrap || ( "$phase" == compress && "${SP1_PROVING_SWAP:-false}" == true ) ]]; then
+  elif [[ "$phase" == shrink || "$phase" == wrap || "$phase" == resume-groth16 ||
+          ( "$phase" == compress && "${SP1_PROVING_SWAP:-false}" == true ) ]]; then
     duration=165m
   fi
   run_bounded_sp1 "$phase" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
     "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
-    "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$phase"
+    "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$phase" || status=$?
+  if [[ "$phase" == resume-groth16 ]]; then
+    finish_sp1_gnark || container_status=$?
+  fi
+  (( status == 0 )) || return "$status"
+  (( container_status == 0 )) || return "$container_status"
   if [[ "$phase" == compress ]]; then
     test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
     sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
   elif [[ "$phase" == shrink ]]; then
     test "$(stat --format=%s "$RELEASE_SP1_SHRUNK")" -le "$((16 * 1024 * 1024))"
     sha256sum "$RELEASE_SP1_SHRUNK" | awk '{print "RELEASE_SP1_SHRINK_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
-  elif [[ "$phase" == prove || "$phase" == wrap ]]; then
+  elif [[ "$phase" == prove || "$phase" == wrap || "$phase" == resume-groth16 ]]; then
     test "$(stat --format=%s "$RELEASE_SP1_GROTH16_PROOF")" -eq 356
     sha256sum "$RELEASE_SP1_GROTH16_PROOF" | awk '{print "RELEASE_SP1_GROTH16_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
   fi
 }
 
+if [[ "$mode" == resume-groth16 ]]; then
+  prepare_sp1_gnark
+fi
 if [[ "$mode" == compress-wrap ]]; then
   run_sp1_prover compress
   run_sp1_prover wrap
