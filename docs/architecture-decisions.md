@@ -2485,9 +2485,9 @@ rational upper bounds for the square roots and for pi. At 470,755
 coordinates and `2^23` row points, it finds a 4,992-form grid with 77
 Module-SIS rows, 7,356 columns and a 192-by-13 factor grid. It passes
 the numerical (P1)–(P5) checks, with a projected 10,585,525,451-byte
-frame for a 35-byte payload. The rational candidate reaches (I5)'s
-limit at the next coordinate. This design point needs a verifier of
-the stated size and concrete Module-SIS qualification.
+frame for a 35-byte payload. The same construction fails (I5)'s
+rank-one condition at 470,756 coordinates. This design point needs
+a verifier of the stated size and concrete Module-SIS qualification.
 
 The retained Proof B wrapper uses 1,339,341 coordinates and fails
 (I5). Reaching the design point requires removing 868,586 coordinates.
@@ -2497,3 +2497,68 @@ design needs to account for the shared accumulator and G2 trajectories
 as well as for the private reductions.
 [Praxis v1, Theorem 5.9 and Lemma B.7](https://arxiv.org/pdf/2611.28552v1) ·
 [Reproducible parameter check](../research/authorization-proof/praxis_parameter_check.py)
+
+
+At `daa9ed8d904325d38c7c274ed711ecebdbe279c2`, the counts assigned
+424,545 shared coordinates to the following inputs.
+
+| Shared inputs | Boolean coordinates |
+| --- | ---: |
+| Miller accumulators | 204,216 |
+| Intermediate Miller squares | 64,008 |
+| G2 point states | 47,752 |
+| G2 line evaluations | 89,408 |
+| Remaining shared inputs | 19,161 |
+
+The CLI and arithmetic checker agreed on the 470,756-coordinate
+ceiling. The public statement digest and ciphertext projection kept
+their original values at this revision.
+[Retained statement and shared widths](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46634812858/job/142598409513)
+
+#### BN254 unstructured SIS reference
+
+The pinned lattice estimator used the MATZOV cost with a geometric
+series assumption for flat SIS at the emitted norm bound. This
+is a reference model for the structured Module-SIS parameters.
+The largest grid under the 10 GiB budget was used for each input.
+
+| Witness coordinates | Search range | Module-SIS rows | Projected frame bytes | Reference log2 operations |
+| --- | ---: | ---: | ---: | ---: |
+| 391,693 | 1,736,375,024,658,487 | 103 | 10,134,294,571 | 154.327–154.333 |
+| 470,755 | 1,736,375,024,658,487 | 77 | 10,585,525,451 | 112.722 |
+| 591,053 | 2,251,799,813,685,248 | 47 | 10,383,915,915 | 69.977 |
+
+The third profile returned finite results at column caps 12,288
+and 16,384. The 32,768-column sample returned no finite estimate.
+The two finite results fall below the research target, so the
+470,755-coordinate profile remains the design point.
+[Reference estimates and bounded samples](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46635720819/job/142601569637)
+
+
+#### Folded radix powers in base-field product equalities
+
+For radix `B=2^14`, replace each monomial coefficient `B^(i+j)`
+by its centered residue modulo the BN254 base-field prime `p`.
+The resulting signed integer sum has magnitude below `2^m*p`,
+with `m` computed from the digit count and total absolute weight.
+Its quotient by `p` uses at most 45 bits at weight 256. A second
+congruence modulo `2^(m+2)` adds at most 47 carry bits. Its equation
+fits strictly within the scalar field modulus. The moduli are
+coprime and their product exceeds the discrepancy bound, so the
+two checks establish exact divisibility. Grouping each row of the
+radix-power matrix into one linear form keeps one variable product
+per left limb and right linear form.
+
+At `09cd44b566ad29498192adac04abe6edee0d705f`, ordinary bounded
+zero-remainder equalities on BN254 use the folded powers. The
+maximum-weight fixture accepted both signs and rejected both altered
+remainders. The retained public statement layout contains 1,223,869
+coordinates and 8,757 constraints, with the same `2^24` evaluation
+domain. It removes 115,472 private coordinates from the previous
+layout. The 512-form run streamed 64,172,736 auxiliary bytes and
+projects 8,876,037,291 bytes for the complete frame with a 35-byte
+payload. The layout still exceeds the required coordinate limit.
+[Layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46636102174/job/142602895472)
+The archived P2WPKH and signed Taproot Proof B profiles passed
+their linked verifier checks over BN254 and BW6-761.
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46636134900)
