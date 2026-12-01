@@ -3249,3 +3249,24 @@ integer programs of dimension at most four across the two lifting
 calls in a reduction. Their concrete cost and the Hermite normal form
 cost remain open.
 [Lifting and reduction cost, Praxis v1](https://arxiv.org/pdf/2611.28552v1#page=58)
+
+Appendix B.5 includes each oracle call in the adversary's running
+time. With a `2^100` total time cap, the group calls and the two hash
+query counts therefore share the same budget. The charges in the
+proof of Proposition B.15 are 148, 66 and 3, respectively. With the
+strict cap of `2^100-1` group queries, the maximum charged total
+including the adversary is `149 * 2^100 - 82`. The counted cost
+including the fixed terms is approximately `2^107.219169`.
+
+At the `2^54` search range, using 107.9945 as the lower edge of the
+rounded 107.995 SIS reference leaves roughly `2^106.728273`
+operations for the remaining code and lifting terms in that comparison.
+Lemma B.9 bounds each integer program by 988,001 inequalities for
+this layout. Its stated generator-entry and solution-coefficient
+bounds give 554 and 1,850 bits. A concrete lifting-cost bound and a
+structured Module-SIS analysis remain open. Section 6.2 of Praxis also
+reports a separate concrete estimate of about `2^103` operations for
+discrete logarithms in the BN254 target group.
+[Oracle accounting](https://arxiv.org/pdf/2611.28552v1#page=58) ·
+[Lifting dimensions and coefficients](https://arxiv.org/pdf/2611.28552v1#page=54) ·
+[Concrete target-group estimate](https://arxiv.org/pdf/2611.28552v1#page=36)

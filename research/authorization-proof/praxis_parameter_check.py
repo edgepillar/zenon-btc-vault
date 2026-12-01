@@ -325,13 +325,25 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     query_budget = 1 << 100
     # Proposition B.15 counts the adversary and monitored calls separately
     # from the fixed setup and polynomial-time lifting costs.
-    counted_reduction_ops = query_budget + 148 * (query_budget - 1) + (ring_degree + 5) * query_budget
+    group_query_cap = query_budget - 1
+    counted_reduction_ops = query_budget + 148 * group_query_cap + (ring_degree + 5) * query_budget
+    # B.5 charges every oracle call to the adversary's running time. The
+    # proof of B.15 charges 148, d_R+2 and 3 for group, seed and key calls.
+    # Maximize their weighted sum with one cap on their total.
+    hash_cost = max(ring_degree + 2, 3)
+    joint_reduction_ops = query_budget + max(148 * group_query_cap + hash_cost, hash_cost * query_budget)
+    joint_queries = {
+        "total_oracle_call_cap": query_budget,
+        "operations_before_setup_and_lifting": joint_reduction_ops,
+        "log2_operations_before_setup_and_lifting": log2(joint_reduction_ops),
+    }
     reduction_monitor = {
         "adversary_operations": query_budget,
-        "group_query_cap": query_budget - 1,
+        "group_query_cap": group_query_cap,
         "hash_query_cap_per_oracle": query_budget,
         "operations_before_setup_and_lifting": counted_reduction_ops,
         "log2_operations_before_setup_and_lifting": log2(counted_reduction_ops),
+        "joint_query_budget": joint_queries,
     }
     if not 1 <= payload_bytes <= SP1_MAX_PAYOUT_BYTES:
         raise ValueError("Expected a BN254 payout size from 1 through 16384 bytes")
@@ -422,6 +434,11 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         setup = 1 + 2 * msis_rows * msis_columns + msis_rows * (ring_degree + 2) + 6 + message_labels + 256
         description_data = (2 * coordinates + 4) * points + 1 + message_labels
         fixed_terms = 8 * initial_evaluation + 3 * labels + 2 * post + setup + description_data
+        joint_counted = joint_reduction_ops + fixed_terms
+        joint_queries.update({
+            "counted_operations_excluding_code_and_lifting": joint_counted,
+            "log2_counted_operations_excluding_code_and_lifting": log2(joint_counted),
+        })
         reduction_monitor.update({
             "fixed_operations_excluding_code_and_lifting": fixed_terms,
             "log2_counted_operations_excluding_code_and_lifting": log2(counted_reduction_ops + fixed_terms),
@@ -440,12 +457,19 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         }
         largest_grid["extraction_numeric_checks"] = numeric
         if all(numeric.values()):
+            norm_bound = candidate["norm_bound"]
+            generator_bound = max(18 * norm_bound**3, q)
+            reduction_monitor.update({
+                "max_lift_inequalities_per_integer_program": 2 * witness_bits + 1,
+                "max_lift_generator_entry_bits": generator_bound.bit_length(),
+                "max_lift_solution_coefficient_bits": (24 * norm_bound * generator_bound**3).bit_length(),
+            })
             largest_grid["msis_input"] = {
                 "modulus": q,
                 "ring_degree": ring_degree,
                 "rows": msis_rows,
                 "columns": msis_columns,
-                "norm_bound": candidate["norm_bound"],
+                "norm_bound": norm_bound,
             }
     return {
         "witness_bits": witness_bits,

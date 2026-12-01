@@ -1065,7 +1065,7 @@ jobs:
           elif [[ "$PRAXIS_SIS_MODE" == release-sp1-window-sis-reference || "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
             if [[ "$PRAXIS_SIS_MODE" == release-praxis-bn254-sis-frontier ]]; then
               coordinates=494000
-              ranges=(9007199254740992 18014398509481984)
+              ranges=(9007199254740992 13510798882111488 18014398509481984)
             else
               coordinates=616336
               ranges=(4503599627370496 18446744073709551614)
@@ -1118,7 +1118,7 @@ jobs:
                        for search_range in (4_503_599_627_370_496, 18_446_744_073_709_551_614)]
           elif mode == 'release-praxis-bn254-sis-frontier':
               cases = [(f'494000-{search_range}', (12_288, 16_384))
-                       for search_range in (9_007_199_254_740_992, 18_014_398_509_481_984)]
+                       for search_range in (9_007_199_254_740_992, 13_510_798_882_111_488, 18_014_398_509_481_984)]
           elif bn254:
               cases = [(391_693, (16_384, 32_768)), (470_755, (16_384, 32_768)),
                        (591_053, (12_288, 16_384, 32_768)),
@@ -1129,6 +1129,10 @@ jobs:
           for profile, caps in cases:
               with open(f'/work/params-{profile}.json', encoding='ascii') as source:
                   report = load(source)
+              counted = None
+              if mode == 'release-praxis-bn254-sis-frontier':
+                  budget = report['reduction_monitor_at_lambda_100']['joint_query_budget']
+                  counted = ZZ(budget['counted_operations_excluding_code_and_lifting'])
               if bn254:
                   grid = report['largest_form_grid']
                   assert all(grid['extraction_numeric_checks'].values())
@@ -1157,6 +1161,12 @@ jobs:
                   print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} available_columns={available} "
                         f"sample_columns={columns} reduced_dimension={result['d']} block_size={result['beta']} "
                         f"log2_rop={float(log(result['rop'], 2)):.3f}", flush=True)
+                  if counted is not None:
+                      remaining = result['rop'] - counted
+                      headroom = f"{float(log(remaining, 2)):.6f}" if remaining > 0 else "none"
+                      print(f"PRAXIS_SIS_MONITOR_COMPARISON sample_columns={columns} "
+                            f"counted_log2_operations={float(log(counted, 2)):.6f} "
+                            f"reference_log2_remaining_operations={headroom}", flush=True)
               assert finite_estimates >= 2, f'Expected finite SIS estimates at two column caps for {profile}'
           PY
 
