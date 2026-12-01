@@ -9,7 +9,13 @@ import (
 	"github.com/consensys/gnark/frontend"
 )
 
-var zero = Limbs{0, 0, 0, 0, 0, 0}
+var zero = ValueOfFp(new(big.Int))
+
+func singleLimb(low frontend.Variable) Limbs {
+	value := zero
+	value[0] = low
+	return value
+}
 
 // field is used after the initial inputs have been checked for canonicality.
 // Each operation supplies and checks the canonical result of its own hint.

@@ -39,7 +39,7 @@ func (f field) doubleAddSecondSlope(before G2Point, x3, first Fp2) Fp2 {
 	den := f.sub2(x3, before.X)
 	f.assertNonzero2(den)
 	second := f.slopeHint(g2DoubleAddSecondSlopeWitness, first, before.Y, den)
-	one := Limbs{1, 0, 0, 0, 0, 0}
+	one := singleLimb(1)
 	f.assertProductSum([]weightedProduct{
 		{first.A0, den.A0, 1}, {first.A1, den.A1, -1},
 		{second.A0, den.A0, 1}, {second.A1, den.A1, -1},
@@ -76,7 +76,7 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 
 func (f field) assertMillerLine(point G2Point, slope Fp2, want MillerLine) {
 	f.assertEqual2(slope, want.R0)
-	one := Limbs{1, 0, 0, 0, 0, 0}
+	one := singleLimb(1)
 	f.assertProductSum([]weightedProduct{
 		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1},
 	}, want.R1.A0)

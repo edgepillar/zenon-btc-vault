@@ -51,7 +51,7 @@ func newProductSumShape(weight, negativeWeight int64, bounded bool) productSumSh
 	}
 	bias := new(big.Int).Mul(p, quotientBound)
 	bias.Mul(bias, big.NewInt(negativeWeight))
-	return productSumShape{bias, quotientBits, limbBits + bits.Len64(uint64(8*(weight+1)-1)) + 1}
+	return productSumShape{bias, quotientBits, limbBits + bits.Len64(uint64(limbCount)*(uint64(weight)+1)-1) + 1}
 }
 
 func (s productSumShape) quotientLimbs() int { return (s.quotientBits + limbBits - 1) / limbBits }
