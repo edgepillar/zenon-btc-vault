@@ -1624,3 +1624,16 @@ projection and compiles the layout faster. The experimental
 specialization was reverted.
 [Stage breakdown](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46578782225/job/142407814327) ·
 [Fixed-line experiment](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46579229768/job/142409302892)
+
+Linux x86-64 run `46578723016` attempt 1 at
+`34a48948b2480a45b84445165a3a0303d6461f83` executed the guest on
+the original Proof B and matched the registered 64-byte public
+journal. The guest used 7,426,519 instructions. The changed
+commitment opening exited with status 1 and an empty journal.
+The process peaked at 7,072,976 KiB RSS. The executed ELF SHA-256 was
+`dffbf63cdb858a4a20f231ada3a76beb97ef5f406401f5be71cca9dbb89b192a`.
+Independent hosted builds reported distinct ELF digests despite
+matching execution counts. Registration needs the exact deployed ELF
+and program key. Groth16 proving and a full ciphertext opening remain
+future qualification steps.
+[SP1 execution and rejection](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46578723016/job/142407620382)
