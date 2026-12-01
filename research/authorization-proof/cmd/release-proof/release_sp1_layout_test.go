@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"strings"
 	"testing"
@@ -25,7 +26,8 @@ const (
 	sp1JournalScalar    = "1f3443136597ef34e9cc7b11b2938bbd789523f02809a513c4bd83643b6815a6"
 )
 
-func TestSP1Groth16Layout(t *testing.T) {
+func retainedSP1Statement(t *testing.T) *sp1ReleaseStatement {
+	t.Helper()
 	path := os.Getenv("RELEASE_SP1_GROTH16_KEY")
 	if path == "" {
 		t.Skip("the SP1 profile supplies the pinned Groth16 verifying key")
@@ -49,6 +51,11 @@ func TestSP1Groth16Layout(t *testing.T) {
 	if fmt.Sprintf("%x", statement.inputs[1].Bytes()) != sp1JournalScalar {
 		t.Fatal("the independently hashed journal differs from the SP1 guest run")
 	}
+	return statement
+}
+
+func TestSP1Groth16Layout(t *testing.T) {
+	statement := retainedSP1Statement(t)
 	t.Logf("SP1_GROTH16_RETAINED_STATEMENT public_inputs=%d key_sha256=%s", len(statement.inputs), sp1Groth16KeySHA)
 	proofPath := os.Getenv("RELEASE_SP1_GROTH16_PROOF")
 	var proof *groth254.Proof
@@ -206,6 +213,56 @@ func TestSP1Groth16Layout(t *testing.T) {
 		t.Fatalf("Table 4 point-count calculation disagrees: %d", reference)
 	}
 	t.Logf("PRAXIS_TABLE4_REFERENCE point_bytes=%d paper_metadata_bytes=410 total_bytes=%d", reference, reference+410)
+}
+
+type sp1CiphertextSizeSink struct {
+	digest  hash.Hash
+	written int64
+}
+
+func (s *sp1CiphertextSizeSink) Write(data []byte) (int, error) {
+	const interval = 256 << 20
+	n, err := s.digest.Write(data)
+	next := s.written + int64(n)
+	if next/interval != s.written/interval {
+		fmt.Printf("SP1_PRAXIS_CIPHERTEXT_BYTES_WRITTEN bytes=%d\n", next)
+	}
+	s.written = next
+	return n, err
+}
+
+func TestSP1Groth16CiphertextSize(t *testing.T) {
+	if os.Getenv("RELEASE_SP1_CIPHERTEXT_SIZE") != "true" {
+		t.Skip("the hosted size measurement is opt-in")
+	}
+	statement := retainedSP1Statement(t)
+	public, err := statement.publicStatement()
+	if err != nil {
+		t.Fatal(err)
+	}
+	statementID, err := public.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const limit = int64(10 << 30)
+	var payload [35]byte
+	copy(payload[:], "Public fixture for size measurement")
+	binding := sha256.Sum256(append([]byte("zenon-btc-vault/sp1/size-fixture/v1"), statementID[:]...))
+	parameters := sp1PraxisParameters()
+	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
+	if err != nil || size > limit {
+		t.Fatalf("SP1 ciphertext projection bytes=%d budget=%d error=%v", size, limit, err)
+	}
+	t.Logf("SP1_PRAXIS_CIPHERTEXT_START statement_sha256=%x witness_bits=%d projected_bytes=%d budget_bytes=%d payload_bytes=%d",
+		statementID, public.WitnessBits(), size, limit, len(payload))
+	measure := &sp1CiphertextSizeSink{digest: sha256.New()}
+	start := time.Now()
+	written, err := praxis.EncryptBN254(t.Context(), parameters, public, binding, payload[:], measure, limit)
+	if err != nil || written != size || written != measure.written {
+		t.Fatalf("SP1 ciphertext bytes=%d sink_bytes=%d projected_bytes=%d error=%v", written, measure.written, size, err)
+	}
+	t.Logf("SP1_PRAXIS_CIPHERTEXT_MEASURED bytes=%d sha256=%x elapsed_seconds=%.3f payload=public_fixture",
+		written, measure.digest.Sum(nil), time.Since(start).Seconds())
 }
 
 func TestSP1Groth16ProofEncoding(t *testing.T) {
