@@ -60,7 +60,7 @@ func ValueOfFixedMultiplier(coefficient fp.Element) (ratio FixedMultiplier) {
 	return ratio
 }
 
-func (f field) mulFixed(value Limbs, ratio FixedMultiplier, addOne bool) Limbs {
+func (f field) mulFixed(value Limbs, ratio FixedMultiplier, addOne, boundedOutput bool) Limbs {
 	add := 0
 	if addOne {
 		add = 1
@@ -72,7 +72,11 @@ func (f field) mulFixed(value Limbs, ratio FixedMultiplier, addOne bool) Limbs {
 	inputs = append(inputs, ratio.Denominator[:]...)
 	w := f.hint(fixedMultiplierWitness, limbCount+fixedQuotientLimbs, inputs...)
 	result, quotient := Limbs(w[:limbCount]), w[limbCount:]
-	assertCanonical(f.api, result)
+	if boundedOutput {
+		rangeLimbs(f.api, result)
+	} else {
+		assertCanonical(f.api, result)
+	}
 	for i, limb := range quotient {
 		f.api.ToBinary(limb, min(limbBits, fixedQuotientBits-i*limbBits))
 	}

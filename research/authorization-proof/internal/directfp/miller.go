@@ -112,8 +112,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	for i, line := range fixedLines {
 		scale := scales[i]
 		evaluated = append(evaluated, MillerLine{
-			C3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false), f.mulFixed(scale.NegXOverY, line.R0[1], false)},
-			C4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false), f.mulFixed(scale.YInverse, line.R1[1], false)},
+			C3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false, true), f.mulFixed(scale.NegXOverY, line.R0[1], false, true)},
+			C4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false, true), f.mulFixed(scale.YInverse, line.R1[1], false, true)},
 		})
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
@@ -137,8 +137,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		terms := make([]towerTerm, len(weights))
 		for power, coefficient := range pair.Coefficients {
 			terms[power] = towerTerm{power, Fp2{
-				f.mulFixed(weights[power], coefficient[0], power == 0),
-				f.mulFixed(weights[power], coefficient[1], false),
+				f.mulFixed(weights[power], coefficient[0], power == 0, true),
+				f.mulFixed(weights[power], coefficient[1], false, true),
 			}}
 		}
 		factors = append(factors, terms)
@@ -189,11 +189,12 @@ func (line MillerLine) powers() []towerTerm {
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
 // The coefficients at powers 1 and 3 are sums of two inputs. Keep
 // those summands separate so the following equality can use them
-// directly without allocating additional reduced residues.
+// directly without allocating additional reduced residues. The factors
+// stay internal to the Miller stages, which use 254-bit representatives.
 func (f field) pairLinePowers(a, b MillerLine) []towerTerm {
 	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
 	product := func(i int) Fp2 {
-		return Fp2{f.productSum(terms[i].real), f.productSum(terms[i].imaginary)}
+		return Fp2{f.reduceProductSum(terms[i].real, nil, true), f.reduceProductSum(terms[i].imaginary, nil, true)}
 	}
 	return []towerTerm{
 		{0, product(0)},
