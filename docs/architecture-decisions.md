@@ -3331,6 +3331,75 @@ fixture. It uploaded zero artifacts. The timing covers one known
 group target at the intermediate range.
 [Intermediate signed search](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46731312142/job/142943121484)
 
+#### Five- and ten-GiB reference grids
+
+The parameter checker can apply an explicit byte cap to the full
+frame. These examples include the maximum 16,384-byte payout and
+use a 1,024-point coset with 8,388,608 row points.
+
+| Witness coordinates | Cap | Forms | Module-SIS rows | Minimum frame for that form count |
+| ---: | ---: | ---: | ---: | ---: |
+| 612,288 | 5 GiB | 576 | 8 | 4,784,756,008 bytes |
+| 612,288 | 10 GiB | 2,496 | 38 | 9,810,829,608 bytes |
+| 495,940 | 10 GiB | 4,096 | 63 | 10,253,889,416 bytes |
+| 494,684 | 10 GiB | 4,608 | 71 | 10,737,398,344 bytes |
+
+The 612,288-coordinate figures use the measured six-by-two verifier
+width. The table selects the largest form count that fits each cap.
+The 495,940- and 494,684-coordinate entries are design points.
+For each row, the calculator still selects the stated form count
+at its minimum frame size and drops to a smaller grid one byte below.
+[Parameter checker](../research/authorization-proof/praxis_parameter_check.py)
+
+Forcing 4,608 forms at 612,288 coordinates would require at least
+13,270,460,200 bytes in the current encoding. A prospective bit
+stream with 255-bit G1 and 509-bit G2 records would save one and
+three bits per point, respectively. Those records can use one sign
+bit and a reserved out-of-field X coordinate for infinity. With no
+padding between point records, the model raises the 4,608-form
+width ceiling to 497,198 at the same cap and payout. At 612,288
+coordinates it still needs at least 13,203,881,307 bytes. These
+figures price the proposed packing with the same header and group
+points. They leave a gap of 115,090 witness coordinates at 10 GiB.
+[Existing point counts and framing](../research/authorization-proof/internal/praxis/layout.go)
+
+Run `46735200120` stopped before making an estimate because the
+unprivileged container could read a named profile without listing
+the mounted directory. The next revision provided the profile names
+explicitly. Run `46735672189` then loaded the eight-row grid and
+stopped in the pinned estimator's automatic block search. That
+failure yielded no finite cost. The revised benchmark queries the
+same MATZOV/GSA cost model with block size 40 and dimensions 1,536
+and 2,048 for the eight-row case.
+[Directory enumeration failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46735200120/job/142957080785) ·
+[Automatic block search failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46735672189/job/142958748599)
+
+Run `46736126693`, attempt 1, at
+`005c79619884e552c3ce19b29c7ae4e358dd8254` completed all five
+profiles and uploaded zero artifacts. The eight-row values are
+fixed-block estimates for dimensions 1,536 and 2,048. The other
+rows use the automatic estimator at 12,288 and 16,384 sample
+columns. All figures use the pinned MATZOV/GSA flat SIS reference.
+
+| Witness coordinates | Cap | Search range | Reference log2 operations |
+| ---: | ---: | ---: | ---: |
+| 612,288 | 5 GiB | `2^64-2` | 44.592, 45.101 |
+| 612,288 | 10 GiB | `2^64-2` | 66.825, 66.825 |
+| 495,940 | 10 GiB | `2^60` | 103.304, 102.520 |
+| 495,940 | 10 GiB | `2^64-2` | 107.733, 107.359 |
+| 494,684 | 10 GiB | `2^54` | 108.018, 107.995 |
+
+At 495,940 coordinates the `2^64-2` range clears the counted
+`2^107.219169` monitor terms in both samples. Its sufficient
+giant-step budget input for the honest `2^-100` exhaustion bound
+is 82,654,064,998,262 with the same `2^28`-entry table. The
+494,684-coordinate point at `2^54` needs 80,614,586,057. This is
+about a 1,025-fold budget difference. The figures are analytic
+budgets for the configured interval coverage. The run measured
+flat SIS estimates and computed ciphertext sizes. Complete opening
+time and structured Module-SIS security require separate evidence.
+[Five-profile reference results](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46736126693/job/142960378957)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
