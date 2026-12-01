@@ -3550,6 +3550,38 @@ budget is an analytic bound. Full opening and structured security
 remain unverified for this design point.
 [63-row opening range comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46753970522/job/143024383125)
 
+#### Form ring degree
+
+The ring in Praxis Section 3.4 is `Z[Y]/(Y^d+1)`. At degree one
+it is isomorphic to `Z`, so the matrix instance is ordinary SIS.
+At a verifier width of 519,509, degrees one and eight both permit
+4,176 forms with a 174-by-12 grid and an 11/8 chunk split. The
+projected 16 KiB frame is 10,671,331,432 bytes. The degree-one matrix
+requires 2,168,954,250 field samples per full expansion. Degree eight
+requires 270,669,920 samples and retains the module structure.
+
+Run `46756178881`, attempt 1, at
+`8b59e8799c73deabc51915068ccc7445a59eeef5` used the pinned
+MATZOV/GSA estimator. At `2^62`, the two degree-one estimates were
+108.875 and 108.806, and the degree-eight references were 108.589
+and 108.525. At `2^60`, both estimates for each degree were below
+the counted 107.219169 log2 reduction cost. The degree-one layout
+at the measured width of 611,194 coordinates reached only 82.043
+and 82.284 at `2^64-2`. The `2^62` options at 519,509 coordinates
+each require an analytic giant-step budget input of 21,148,818,769,720
+for the `2^-100` honest exhaustion bound.
+[Praxis Section 3.4](https://arxiv.org/pdf/2611.28552v1#page=23) ·
+[Ring degree estimates](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46756178881/job/143032236187)
+
+Run `46756542035`, attempt 1, at
+`30d71d3962be0943f557a39919e3af6e9d115e84` exercised the existing
+BN254 encoder and opener with a degree-one, three-row form matrix.
+The one-witness-bit fixture wrote and authenticated a 12,637-byte
+frame and rejected changed or truncated data. Its subtest took 0.19
+seconds. A full-size verifier at 519,509 coordinates and the runtime
+of that matrix expansion remain unverified.
+[Degree-one BN254 round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46756542035/job/143033527578)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in

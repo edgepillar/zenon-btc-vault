@@ -264,6 +264,16 @@ The archive was created during the successful upload step. The native
 checkpoint gate started at 21:59:58 UTC after that upload.
 [Seal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15543302969)
 
+The native checkpoint gate succeeded at 22:12:01 UTC. It retained the
+6,840-byte acceptance archive `15544888889` at SHA-256
+`c03a84f294112ffc17ecc17b535a06f9f92d60e1c5ac515c740d5a9488f928d5`
+and the 8,268-byte checkpoint archive `15545861170` at SHA-256
+`fb80bca68eb87c4c8e7b6d27e9c588eb76ffc9269b23eea7d06de5c49718f1b6`.
+The offline signed-checkpoint replay and missing-Proof-B refusal both
+passed before Proof B generation started.
+[Acceptance archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15544888889) ·
+[Checkpoint archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15545861170)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext
@@ -293,6 +303,14 @@ The compression job then started on that proof.
 [Windowed capture and persistence checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282766) ·
 [Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282928) ·
 [Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142993496725)
+
+The windowed compression job completed in 4,304.32 seconds at
+12,952,512 KiB peak RSS. It verified `compressed.bin` at SHA-256
+`338049ba0a0ec360438976a264432ac7e9821e55507de5a0ea857526270619f0`.
+The 290,730-byte archive `15545873017` has SHA-256
+`ec573370e3db023dbe8599cb69b153a6b0e6c3e81ecce864f19ce8d3bcbe76e4`.
+The outer prover started on the same attempt.
+[Windowed BN254 outer proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143040646498)
 
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
