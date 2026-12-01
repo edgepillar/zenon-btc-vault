@@ -4,6 +4,7 @@ use sp1_sdk::{Elf, HashableKey, ProveRequest, Prover, ProverClient, ProvingKey, 
 
 #[tokio::main]
 async fn main() {
+    sp1_sdk::setup_logger();
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert_eq!(args.len(), 4, "expected ELF, input, public values and mode");
     let mode = args[3].to_str().expect("mode must be UTF-8");

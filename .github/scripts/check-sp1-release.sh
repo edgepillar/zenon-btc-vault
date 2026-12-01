@@ -121,12 +121,24 @@ run_bounded_sp1() {
       service_env+=("--setenv=$variable=${!variable}")
     fi
   done
+  # Keep proving work queues short on the standard hosted runner. The
+  # fixed recursion keys and the verifier's intermediate checks still apply.
+  if [[ "$phase" == compress || "$phase" == prove ]]; then
+    for variable in NUM_SPLICING_WORKERS SPLICING_BUFFER_SIZE NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE \
+        SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE NUM_CORE_WORKERS CORE_BUFFER_SIZE NUM_SETUP_WORKERS SETUP_BUFFER_SIZE \
+        NUM_PREPARE_REDUCE_WORKERS PREPARE_REDUCE_BUFFER_SIZE NUM_RECURSION_EXECUTOR_WORKERS RECURSION_EXECUTOR_BUFFER_SIZE \
+        NUM_RECURSION_PROVER_WORKERS RECURSION_PROVER_BUFFER_SIZE NUM_DEFERRED_WORKERS DEFERRED_BUFFER_SIZE; do
+      service_env+=("--setenv=SP1_WORKER_$variable=1")
+    done
+  fi
   echo "RELEASE_SP1_PHASE $phase"
   sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
     --property=MemoryHigh=10G --property=MemoryMax=11G --property=MemorySwapMax=0 --property=CPUQuota=300% \
-    --setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=1048576 --setenv=ELEMENT_THRESHOLD=134217728 \
-    --setenv=HEIGHT_THRESHOLD=2097152 --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
+    --setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=524288 --setenv=ELEMENT_THRESHOLD=67108864 \
+    --setenv=HEIGHT_THRESHOLD=1048576 --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
+    --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152 \
+    --setenv=RUST_LOG=sp1_prover::worker::controller::compress=info,sp1_prover::worker::prover::core=info,sp1_prover::worker::prover::recursion=info \
     "${service_env[@]}" "$@" || status=$?
   systemctl show "vault-sp1-$phase" --property=Result,ExecMainCode,ExecMainStatus,MemoryPeak || true
   printf 'RELEASE_SP1_PHASE_EXIT %s %d\n' "$phase" "$status"
