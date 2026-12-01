@@ -51,6 +51,7 @@ type directMillerStep struct {
 	FixedPairs    []directfp.FixedMillerLinePair
 	Scales        []directfp.MillerScale
 	ResidueFactor []directfp.Fp12
+	Middle        []directfp.Fp12
 }
 
 func (c *directMillerStep) Define(api frontend.API) error {
@@ -58,7 +59,7 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedPairs, residue, c.LinkedInputs)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedPairs, residue, c.Middle, c.LinkedInputs)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
@@ -81,6 +82,38 @@ func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5]directfp.Fp2 {
 		result[i] = directfp.ValueOfFp2(coefficient)
 	}
 	return result
+}
+
+// The circuit fuses two operations by moving a conjugate across a
+// product equality. Its witness therefore divides by that conjugate.
+func fusedMillerTransition(before bn254.E12, factors []bn254.E12, residue *bn254.E12, square bool) (bn254.E12, []directfp.Fp12) {
+	work := before
+	divideByConjugate := func(factor bn254.E12) {
+		var divisor bn254.E12
+		divisor.Conjugate(&factor).Inverse(&divisor)
+		work.Mul(&work, &divisor)
+	}
+	var middle []directfp.Fp12
+	if square {
+		work.Square(&work)
+		if residue != nil {
+			divideByConjugate(*residue)
+		} else {
+			divideByConjugate(factors[0])
+			factors = factors[1:]
+		}
+		if len(factors) != 0 {
+			middle = []directfp.Fp12{directfp.ValueOfFp12(work)}
+		}
+	}
+	for i, factor := range factors {
+		if len(factors) > 1 && i == len(factors)-1 {
+			divideByConjugate(factor)
+		} else {
+			work.Mul(&work, &factor)
+		}
+	}
+	return work, middle
 }
 
 func bindDirectPedersen(cert *releaseCertificate, link *linkedRelease) error {
@@ -228,10 +261,15 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		if linesPerPair == 2 {
 			lineCount, fixedCount = 2*fixedStart, len(points)-fixedStart
 		}
+		middleCount := 0
+		if square && (residueFactors != 0 || (lineCount+1)/2+fixedCount > 1) {
+			middleCount = 1
+		}
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)),
 			FixedPairs: make([]directfp.FixedMillerLinePair, fixedCount),
+			Middle:     make([]directfp.Fp12, middleCount),
 		})
 	}
 	double, err := compileStep("double", true, 1, 0)
@@ -276,14 +314,12 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		step := directMillerStep{
 			Before: directfp.ValueOfFp12(accumulator), Scales: normalization.Scales,
 		}
-		if round >= 0 {
-			accumulator.Square(&accumulator)
-		}
 		resultWire := fmt.Sprintf("%s.miller.%d", kind, round)
 		if round == -1 {
 			resultWire = kind + ".miller.result"
 		}
 		ports := []releasePort{beforePort, sharedReleasePort("After", resultWire)}
+		var residueFactor *bn254.E12
 		if digit != 0 {
 			factor, factorWire := residue.inverse, inverseWire
 			if digit == -1 {
@@ -291,8 +327,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 			step.ResidueFactor = []directfp.Fp12{directfp.ValueOfFp12(factor)}
 			ports = append(ports, sharedReleasePort("ResidueFactor_0", factorWire))
-			accumulator.Mul(&accumulator, &factor)
+			residueFactor = &factor
 		}
+		factors := make([]bn254.E12, 0, (len(tables)*lineCount+1)/2)
 		for pair := range tables {
 			ports = append(ports, sharedReleasePort(fmt.Sprintf("Scales_%d", pair), fmt.Sprintf("%s.scale.%d", kind, pair)))
 			var pairLines [2]bn254.LineEvaluationAff
@@ -316,7 +353,11 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)
 				c4.MulByElement(&line.R1, &scales[pair].yInverse)
-				accumulator.MulBy34(&c3, &c4)
+				if (pair*lineCount+i)%2 == 0 {
+					var factor bn254.E12
+					factors = append(factors, *factor.SetOne())
+				}
+				factors[len(factors)-1].MulBy34(&c3, &c4)
 			}
 			if useFixedPair {
 				i := pair - fixedStart
@@ -328,6 +369,10 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					Powers:       normalization.FixedPowers[i],
 				})
 			}
+		}
+		accumulator, step.Middle = fusedMillerTransition(accumulator, factors, residueFactor, round >= 0)
+		if len(step.Middle) != 0 {
+			ports = append(ports, sharedReleasePort("Middle_0", resultWire+".square"))
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
 		if link != nil {
@@ -352,8 +397,13 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	var power, shiftedNative bn254.E12
 	power.Exp(residue.inverse, &residue.loopExponent)
 	shiftedNative.Mul(&native, &power)
-	if !publicOnly && !accumulator.Equal(&shiftedNative) {
-		return errors.New("direct trace differs from the native Miller loop and inverse-root power")
+	if !publicOnly {
+		var factor bn254.E12
+		factor.Inverse(&shiftedNative).Mul(&factor, &accumulator)
+		if factor.IsZero() || !factor.C1.IsZero() {
+			return errors.New("direct trace differs from the native Miller loop and inverse-root power modulo Fp6*")
+		}
+		residue.correction.Mul(&residue.correction, &factor)
 	}
 	product := accumulator
 	millerWire := kind + ".miller.result"

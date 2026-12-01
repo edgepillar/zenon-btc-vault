@@ -37,9 +37,10 @@ var boundedProductQuotient = func() *big.Int {
 }()
 
 func newProductSumShape(weight, negativeWeight int64, bounded bool) productSumShape {
-	// The largest tower coefficient uses at most 120 unit-weight products.
-	// This also bounds every integer equality well below the scalar modulus.
-	if weight < 1 || weight > 128 || negativeWeight < 0 || negativeWeight > weight {
+	// An equality of two tower products uses at most 240 unit-weight
+	// terms per coefficient. The block carry equations stay below the
+	// scalar modulus throughout the rounded bound.
+	if weight < 1 || weight > 256 || negativeWeight < 0 || negativeWeight > weight {
 		panic("invalid base-field product sum weights")
 	}
 	p := fp.Modulus()
@@ -88,7 +89,9 @@ func (f field) reduceProductSum(terms []weightedProduct, target *Limbs, bounded 
 		if bounded {
 			hint = boundedProductSumQuotientWitness
 		}
-		assertCanonical(f.api, *target)
+		if target != &zero {
+			assertCanonical(f.api, *target)
+		}
 		w := f.hint(hint, hintSize, inputs...)
 		checkProductSum(f.api, terms, *target, w[:n], w[n:], shape)
 		return *target
@@ -156,7 +159,7 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	}
 	if widerScalarField(api.Compiler().Field()) {
 		// The discrepancy is below p*(2^quotientBits+1), with at most
-		// 262 quotient bits. The wider field and 2^192 suffice.
+		// 263 quotient bits. The wider field and 2^192 suffice.
 		checkWideLowColumns(api, columnSum, shape.carryBits)
 		return
 	}

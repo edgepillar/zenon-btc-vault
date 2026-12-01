@@ -55,16 +55,22 @@ func AssertMillerScalePowers(api frontend.API, scale MillerScale, powers MillerS
 // AssertMillerStep checks one accumulator transition for a pairing product.
 // The caller supplies the lines from the fixed key or a constrained G2
 // trajectory, shares the scales, and links the accumulator across steps.
-// The fixed loop schedule selects squaring and one or two lines per pair.
+// Accumulators represent the Miller product modulo Fp6*. Multiplying by
+// a nonzero factor and dividing by its conjugate give the same class.
+// The fixed coefficients are derived from nonzero normalized lines.
+// The caller links a residue factor to the checked inverse/root pair.
 // Linked inputs must be constrained as canonical at their producer or
 // supplied as canonical constants from the verifier key.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
-	fixedPairs []FixedMillerLinePair, residue *Fp12, linkedInputs bool) error {
+	fixedPairs []FixedMillerLinePair, residue *Fp12, middle []Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
 	if len(scales) == 0 || len(fixedPairs) > len(scales) {
 		return errors.New("Miller transition requires a scale per pairing")
+	}
+	if !square && (residue != nil || len(middle) != 0) {
+		return errors.New("Miller transition without squaring cannot consume a square quotient or residue factor")
 	}
 	ordinary := len(scales) - len(fixedPairs)
 	if (len(fixedPairs) > 0 && len(lines) != 2*ordinary) ||
@@ -85,15 +91,13 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	for _, coefficient := range before.components() {
 		checkInput(coefficient.A0, coefficient.A1)
 	}
-	work := before
-	if square {
-		work = f.square12(before)
-	}
 	if residue != nil {
 		for _, coefficient := range residue.components() {
 			checkInput(coefficient.A0, coefficient.A1)
 		}
-		work = fp12FromPowers(f.convolveTower(work.powers(), residue.powers(), 6, false, nil, true))
+		if !linkedInputs {
+			f.assertNonzero12(*residue)
+		}
 	}
 	for _, scale := range scales {
 		checkInput(scale.NegXOverY, scale.YInverse)
@@ -142,19 +146,42 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		factors = append(factors, terms)
 	}
-	for i, factor := range factors {
-		if i == len(factors)-1 {
-			f.convolveTower(work.powers(), factor, 6, false, after.powers(), true)
+	work := before
+	if square {
+		var divisor []towerTerm
+		if residue != nil {
+			divisor = residue.powers()
 		} else {
-			work = fp12FromPowers(f.convolveTower(work.powers(), factor, 6, false, nil, true))
+			divisor, factors = factors[0], factors[1:]
 		}
+		if len(factors) == 0 {
+			if len(middle) != 0 {
+				return errors.New("Miller transition already binds the square quotient to its output")
+			}
+			f.assertCanonical12(after)
+			f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), divisor, true)
+			return nil
+		}
+		if len(middle) != 1 {
+			return errors.New("Miller transition requires the intermediate square quotient")
+		}
+		work = middle[0]
+		for _, coefficient := range work.components() {
+			rangeLimbs(api, coefficient.A0)
+			rangeLimbs(api, coefficient.A1)
+		}
+		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true)
 	}
+	if len(factors) == 1 {
+		f.convolveTower(work.powers(), factors[0], 6, false, after.powers(), true)
+		return nil
+	}
+	for _, factor := range factors[:len(factors)-2] {
+		work = fp12FromPowers(f.convolveTower(work.powers(), factor, 6, false, nil, true))
+	}
+	f.assertCanonical12(after)
+	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false)
 	return nil
-}
-
-func (f field) square12(a Fp12) Fp12 {
-	terms := a.powers()
-	return fp12FromPowers(f.convolveTower(terms, terms, 6, true, nil, true))
 }
 
 type evaluatedMillerLine struct{ c3, c4 Fp2 }
@@ -167,7 +194,7 @@ func (line evaluatedMillerLine) powers() []towerTerm {
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
 // Reducing the short product first avoids two dense accumulator updates.
 func (f field) pairLinePowers(a, b evaluatedMillerLine) []towerTerm {
-	terms := towerProducts(a.powers(), b.powers(), 6, false)
+	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
 	product := func(i int) Fp2 {
 		return Fp2{f.productSum(terms[i].real), f.productSum(terms[i].imaginary)}
 	}

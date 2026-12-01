@@ -81,7 +81,7 @@ type towerTerm struct {
 
 type towerCoefficient struct{ real, imaginary []weightedProduct }
 
-func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient {
+func towerProducts(a, b []towerTerm, degree int, square, conjugateB bool) []towerCoefficient {
 	coefficients := make([]towerCoefficient, degree)
 	for i, left := range a {
 		for j, right := range b {
@@ -91,6 +91,9 @@ func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient
 			multiple := int64(1)
 			if square && j > i {
 				multiple = 2
+			}
+			if conjugateB && right.power%2 == 1 {
+				multiple = -multiple
 			}
 			power := left.power + right.power
 			out := &coefficients[power%degree]
@@ -114,7 +117,7 @@ func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient
 // Each base-field coefficient has one quotient and one set of carries.
 // When a target is supplied, the reductions bind directly to its coefficients.
 func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm, bounded bool) []Fp2 {
-	coefficients := towerProducts(a, b, degree, square)
+	coefficients := towerProducts(a, b, degree, square, false)
 	if target != nil {
 		for _, term := range target {
 			coefficient := coefficients[term.power]
@@ -132,4 +135,21 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target [
 		product[i] = Fp2{f.reduceProductSum(coefficient.real, nil, bounded), f.reduceProductSum(coefficient.imaginary, nil, bounded)}
 	}
 	return product
+}
+
+// assertTowerProductEquality compares two products directly. Conjugating
+// the last factor changes only the signs of coefficients at odd powers.
+func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square bool) {
+	left := towerProducts(a, b, 6, square, false)
+	right := towerProducts(c, d, 6, false, true)
+	check := func(positive, negative []weightedProduct) {
+		for i := range negative {
+			negative[i].weight = -negative[i].weight
+		}
+		f.reduceProductSum(append(positive, negative...), &zero, true)
+	}
+	for i, coefficient := range left {
+		check(coefficient.real, right[i].real)
+		check(coefficient.imaginary, right[i].imaginary)
+	}
 }
