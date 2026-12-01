@@ -41,29 +41,33 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     [.steps[] | select(.name == $second and .conclusion == "success") | .started_at] as $start |
     ($end | length) == 1 and ($start | length) == 1 and
     ($end[0] | type) == "string" and ($start[0] | type) == "string" and $end[0] <= $start[0];
+  def ordered($names):
+    . as $job |
+    all(range(0; ($names | length) - 1); . as $i | $job | ordered_before($names[$i]; $names[$i + 1]));
   (if any(.jobs[]; .name == "Hosted SP1 devnet and regtest" and .conclusion != "skipped")
     then "Hosted SP1 devnet and regtest" else "Isolated devnet and regtest" end) as $release_name |
   source_job($release_name; "success") as $release |
-  select($release | passed("Apply the native checkpoint gate before the registered regtest release") and
-    passed("Bind the published release receipt to the native checkpoint") and
+  "Register the proof instance and verifying key before Settlement submission" as $register |
+  "Apply the native checkpoint gate before the registered regtest release" as $settle |
+  "Seal the complete Praxis ciphertext before Settlement submission" as $seal |
+  "Prove the native release statement before the Bitcoin spend" as $proof_b |
+  "Verify Proof B and confirm the registered Taproot payout" as $confirm |
+  "Bind the published release receipt to the native checkpoint" as $receipt |
+  select($release | passed($settle) and passed($receipt) and
     ($profile == "observed" or passed("Replay the signed checkpoint after stopping the devnet"))) |
-  ($release | passed("Register the proof instance and verifying key before Settlement submission")) as $registered |
-  ($release | passed("Seal the complete Praxis ciphertext before Settlement submission")) as $praxis |
+  ($release | passed($register)) as $registered |
+  ($release | passed($seal)) as $praxis |
   ($release | passed("Wrap the registered Proof B with SP1")) as $sp1 |
   (if $sp1 then "Upload the public Praxis seal and SP1 verifier"
     else "Upload the public Praxis seal and wrapper verifier" end) as $seal_upload |
   select(($registered | not) or ($profile == "signed" and ($release |
-    passed("Select the native release instance and check refusal without Proof B") and
-    passed("Prove the native release statement before the Bitcoin spend") and
-    passed("Verify Proof B and confirm the registered Taproot payout")))) |
+    ordered([$register, $settle, "Select the native release instance and check refusal without Proof B",
+             $proof_b, $confirm, $receipt])))) |
   select(($praxis | not) or ($registered and ($release |
-    ordered_before("Seal the complete Praxis ciphertext before Settlement submission"; $seal_upload) and
-    ordered_before($seal_upload; "Apply the native checkpoint gate before the registered regtest release")))) |
+    ordered([$register, $seal, $seal_upload, $settle])))) |
   select(($sp1 | not) or ($praxis and ($release |
-    ordered_before("Prove the native release statement before the Bitcoin spend";
-      "Wrap the registered Proof B with SP1") and
-    ordered_before("Wrap the registered Proof B with SP1"; "Upload the verified SP1 proof") and
-    ordered_before("Upload the verified SP1 proof"; "Verify Proof B and confirm the registered Taproot payout")))) |
+    ordered([$register, "Verify the same-run Proof A before sealing", $seal]) and
+    ordered([$proof_b, "Wrap the registered Proof B with SP1", "Upload the verified SP1 proof", $confirm])))) |
   (if $conclusion == "success" then
     source_job("groth16"; "success") as $proof |
     select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
