@@ -2001,3 +2001,34 @@ The arithmetic layout still exceeds the 10 GiB target and the necessary
 numeric bounds for the tracked Praxis profile.
 [Scaled layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598117759/job/142472243792) ·
 [Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598117953)
+
+#### Direct G2 coordinate differences
+
+The slope equations distribute `slope*(X2-X1)` over the two products
+of canonical coordinates. The second slope of a double-add uses the
+same expansion for each slope. The circuit checks that exactly one
+signed limb difference is selected and that its magnitude is positive.
+This establishes a nonzero denominator without a reduced Fp2 witness.
+The focused checks accept differences at the highest limb and at both
+signs of the largest low limb. Equal coordinates fail even when the
+hint selects a limb. BN254 and BW6-761 passed those checks and both
+archived-proof regression profiles.
+
+The selected layout uses 1,555,998 Boolean coordinates and 13,123
+constraints. Its 16,777,216-point evaluation domain projects
+33,596,894,432 encoded point bytes (31.29 GiB) before the header and
+payout. The tracked Praxis profile still exceeds the necessary numeric
+bounds and the 10 GiB target. A full ciphertext has yet to be measured.
+[Layout and denominator controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598912099/job/142474886870) ·
+[Archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46598911660)
+
+The single-worker SP1 retry ran the registered guest for 7,426,519
+cycles and rejected the changed commitment opening. Compression ran
+for about 495 seconds before the service reported `oom-kill` at the
+11 GiB memory cap. The next attempt limits the common CPU proving
+semaphore from four permits to one in the pinned host source. The
+workflow checks the upstream and patched source digests, retains the
+same guest ELF and registered statement, and keeps the service cap.
+[Single-worker failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596225815/job/142465918368) ·
+[Pinned SP1 worker builder](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/prover/src/worker/builder.rs#L299-L328) ·
+[Shared-permit retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599520449)
