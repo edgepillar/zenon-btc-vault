@@ -2978,6 +2978,16 @@ for that candidate.
 [Initial cap result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46683721953/job/142771807519) ·
 [Intermediate coordinate sweep](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46685439252/job/142778020361)
 
+At the separate query caps of Corollary 5.10, the adversary and oracle
+terms of Proposition B.15 total approximately `2^107.768` operations
+for ring degree 64 and an adversary budget of `2^100`. The parameter
+checker reports those terms before the fixed setup and lifting costs.
+The 480,000-coordinate reference estimates fall short of that budget.
+The 470,755-coordinate profile remains the design point at the active
+search range. Its flat SIS reference still needs a structured hardness
+analysis and a complete reduction budget.
+[Praxis v1, Section 6.2 and Proposition B.15](https://arxiv.org/pdf/2611.28552v1#page=35)
+
 The opt-in `release-sp1-ciphertext-open` workflow stages one complete
 public-fixture ciphertext in private runner scratch. It checks the
 10 GiB ciphertext cap and the independent 10 GiB free-space floor

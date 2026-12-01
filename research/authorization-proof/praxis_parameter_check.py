@@ -293,6 +293,10 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     q = BN254_SCALAR_MODULUS
     ring_degree, quotient_chunks, remainder_chunks = 64, 11, 8
     budget = 10 * 1024**3
+    query_budget = 1 << 100
+    # Proposition B.15 counts the adversary and monitored calls separately
+    # from the fixed setup and polynomial-time lifting costs.
+    counted_reduction_ops = query_budget + 148 * (query_budget - 1) + (ring_degree + 5) * query_budget
     framing_bytes_for_35_byte_payload = 504 + 16 + 35
     if (witness_bits < 1 or coset < 2 or coset & (coset - 1)
             or row_points < coset * remainder_chunks
@@ -378,6 +382,13 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "grid_count_within_encoded_point_budget": point_grid_count,
         "grid_count_within_framed_budget": len(grids),
         "largest_form_grid": largest_grid,
+        "reduction_monitor_at_lambda_100": {
+            "adversary_operations": query_budget,
+            "group_query_cap": query_budget - 1,
+            "hash_query_cap_per_oracle": query_budget,
+            "operations_before_setup_and_lifting": counted_reduction_ops,
+            "log2_operations_before_setup_and_lifting": log2(counted_reduction_ops),
+        },
         "necessary_i5_at_lambda_100": {
             "witness_bits_upper_bound": floor_nth_root(i5_cube_bound, 3),
             "witness_bits_within_bound": witness_bits**3 <= i5_cube_bound,
