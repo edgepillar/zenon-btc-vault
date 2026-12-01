@@ -328,6 +328,13 @@ The hosted release job and Proof A Groth16 job began on that attempt.
 [Windowed hosted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052866) ·
 [Windowed Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052724)
 
+GitHub reported loss of runner communication in the windowed primary
+Groth16 job at 23:31:30 UTC. Its fixture was missing and the job log
+was unavailable. The recovery job confirmed the failure annotation
+and downloaded the same pinned outer proof and wrapper before
+preparing the circuit.
+[Windowed same-attempt recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143082753735)
+
 The windowed receiver restored the pending Taproot registration from
 encrypted handoff `15547408940`, a 54,512-byte archive with SHA-256
 `ccaa9057e19add573b40f6c6c30ef084b193236ac6267a5f086ea44bcee3b335`.
