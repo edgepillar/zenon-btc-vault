@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"math/big"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
@@ -25,6 +26,36 @@ func TestBN254CiphertextStream(t *testing.T) {
 	}
 	if n, err := EncryptBN254(t.Context(), p, statement, binding, payload, &encoded, size); err != nil || n != size || int64(encoded.Len()) != size {
 		t.Fatalf("expected a complete BN254 ciphertext: %d, %v", n, err)
+	}
+	ciphertext := bytes.Clone(encoded.Bytes())
+	packed, err := statement.Pack(fr.Vector{fr.One()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := SearchBudget{BabySteps: 32, GiantSteps: 8}
+	open := func(stream, witness []byte, pin [32]byte) ([]byte, error) {
+		return DecryptBN254Pinned(t.Context(), p, statement, binding, witness, len(payload), bytes.NewReader(stream), size, search, pin)
+	}
+	pin := sha256.Sum256(ciphertext)
+	if got, err := open(ciphertext, packed, pin); err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("the valid BN254 witness did not open the authenticated payload: %v", err)
+	}
+	if _, err := open(ciphertext, make([]byte, len(packed)), pin); err == nil {
+		t.Fatal("an invalid BN254 witness opened the ciphertext")
+	}
+	tampered := bytes.Clone(ciphertext)
+	tampered[bn254HeaderBytes] ^= 1
+	if _, err := open(tampered, packed, pin); !errors.Is(err, ErrCiphertextDigest) {
+		t.Fatalf("expected the pinned stream digest to refuse an altered payload: %v", err)
+	}
+	if _, err := open(tampered, packed, sha256.Sum256(tampered)); err == nil {
+		t.Fatal("an altered BN254 payload authenticated with its updated stream digest")
+	}
+	if _, err := open(ciphertext[:len(ciphertext)-1], packed, pin); err == nil {
+		t.Fatal("a truncated BN254 ciphertext opened")
+	}
+	if _, err := open(append(bytes.Clone(ciphertext), 0), packed, pin); err == nil {
+		t.Fatal("a BN254 ciphertext with trailing bytes opened")
 	}
 	header := encoded.Next(bn254HeaderBytes)
 	const magicBytes = len(bn254StreamMagic)
@@ -83,7 +114,7 @@ func TestBN254CiphertextStream(t *testing.T) {
 		t.Fatal("unexpected bytes after the full BN254 ciphertext")
 	}
 	checkBN254FormColumns(t, [32]byte(header[magicBytes+2*sha256.Size:magicBytes+3*sha256.Size]), layout)
-	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d", size, statement.WitnessBits())
+	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d opened=true tamper_rejected=true", size, statement.WitnessBits())
 }
 
 func checkBN254FormColumns(t *testing.T, seed [32]byte, layout streamLayout[fr.Element]) {
@@ -118,5 +149,27 @@ func checkBN254FormColumns(t *testing.T, seed [32]byte, layout streamLayout[fr.E
 		if got[i] != want {
 			t.Fatalf("BN254 columns differ from the witness form at point %d", i)
 		}
+	}
+}
+
+func TestBN254SignedSearch(t *testing.T) {
+	_, _, g1, g2 := bn254.Generators()
+	base, err := bn254.Pair([]bn254.G1Affine{g1}, []bn254.G2Affine{g2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, exponent := range []int64{-48, -22, -7, 0, 9, 20, 55} {
+		var target bn254.GT
+		target.Exp(base, big.NewInt(exponent))
+		got, err := searchBN254Signed(t.Context(), base, target, big.NewInt(60), SearchBudget{BabySteps: 8, GiantSteps: 7})
+		if err != nil || got.Cmp(big.NewInt(exponent)) != 0 {
+			t.Fatalf("search for %d returned %v: %v", exponent, got, err)
+		}
+	}
+	var target bn254.GT
+	target.Exp(base, big.NewInt(-49))
+	if got, err := searchBN254Signed(t.Context(), base, target, big.NewInt(60), SearchBudget{BabySteps: 8, GiantSteps: 7});
+		got != nil || !errors.Is(err, ErrSearchBudget) {
+		t.Fatalf("out-of-budget search returned %v: %v", got, err)
 	}
 }
