@@ -274,6 +274,13 @@ passed before Proof B generation started.
 [Acceptance archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15544888889) ·
 [Checkpoint archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15545861170)
 
+The hosted release job generated and verified the native Proof B in
+the successful proof step from 22:12:06 to 22:56:22 UTC. The same
+attempt uploaded the 4,554-byte archive `15549071287`, with SHA-256
+`d3799cc397a8013607fa52e7c836e52899b29dd13829703a98dd89698c42a785`,
+before starting the SP1 wrapper.
+[Native Proof B archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15549071287)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext
@@ -320,6 +327,13 @@ Its 353,449-byte archive `15547813077` has SHA-256
 The hosted release job and Proof A Groth16 job began on that attempt.
 [Windowed hosted release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052866) ·
 [Windowed Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052724)
+
+The windowed receiver restored the pending Taproot registration from
+encrypted handoff `15547408940`, a 54,512-byte archive with SHA-256
+`ccaa9057e19add573b40f6c6c30ef084b193236ac6267a5f086ea44bcee3b335`.
+It also restored the cold native devnet and passed the ciphertext
+space reservation before starting registration.
+[Windowed regtest handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15547408940)
 
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
