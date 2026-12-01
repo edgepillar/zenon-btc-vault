@@ -265,7 +265,7 @@ func TestSP1Groth16ProofEncoding(t *testing.T) {
 	}
 }
 
-func TestSP1Groth16LiteralMillerLines(t *testing.T) {
+func TestSP1Groth16CompactMiller(t *testing.T) {
 	_, _, g1, g2 := bn254.Generators()
 	var doubledG1, negatedG1 bn254.G1Affine
 	var doubledG2 bn254.G2Affine
@@ -305,12 +305,13 @@ func TestSP1Groth16LiteralMillerLines(t *testing.T) {
 	if !ok {
 		t.Fatal("the fixture must bind the round-zero accumulator")
 	}
-	changed := append(fr.Vector(nil), shared...)
-	one := fr.One()
-	changed[indices[wire]].Add(&changed[indices[wire]], &one)
-	if altered, err := compact.Pack(changed); err == nil && compact.CheckRows(altered) == nil {
-		t.Fatal("the literal-line relation accepted a changed accumulator")
+	bit := system.SharedBitOffset(indices[wire])
+	packed[bit/8] ^= 1 << (bit % 8)
+	var rejected *bqs.RejectedRow
+	if err := compact.CheckRows(packed); !errors.As(err, &rejected) {
+		t.Fatalf("expected a quadratic row to reject the changed accumulator: %v", err)
 	}
+	t.Logf("SP1_GROTH16_COMPACT_MILLER_FIXTURE witness_bytes=%d changed_accumulator_row=%d", len(packed), rejected.Index)
 }
 
 // Proposition 5.7 with Table 4's factor grid and quotient chunk count.
