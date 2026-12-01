@@ -108,10 +108,16 @@ func (line evaluatedMillerLine) powers() []towerTerm {
 // A pair of lines has support {0,1,2,3,4} modulo w^6 = 9+u.
 // Reducing the short product first avoids two dense accumulator updates.
 func (f field) pairLinePowers(a, b evaluatedMillerLine) []towerTerm {
-	coefficients := f.convolveTower(a.powers(), b.powers(), 6, false, nil)
+	terms := towerProducts(a.powers(), b.powers(), 6, false)
+	product := func(i int) Fp2 {
+		return Fp2{f.productSum(terms[i].real), f.productSum(terms[i].imaginary)}
+	}
 	return []towerTerm{
-		{0, coefficients[0]}, {1, coefficients[1]}, {2, coefficients[2]},
-		{3, coefficients[3]}, {4, coefficients[4]},
+		{0, product(0)},
+		{1, f.add2(a.c3, b.c3)},
+		{2, product(2)},
+		{3, f.add2(a.c4, b.c4)},
+		{4, product(4)},
 	}
 }
 

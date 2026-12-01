@@ -162,8 +162,44 @@ func (f field) addSlopeG2(a, b G2Point) Fp2 {
 	return f.div2(f.sub2(b.Y, a.Y), f.sub2(b.X, a.X))
 }
 
+// g2SlopeX encodes x' = slope² - x1 - x2 in one reduction per
+// coefficient. The signed products avoid intermediate field reductions.
+func g2SlopeX(x1, x2, slope Fp2) [2][]weightedProduct {
+	one := Limbs{1, 0, 0, 0}
+	return [2][]weightedProduct{
+		{{slope.A0, slope.A0, 1}, {slope.A1, slope.A1, -1}, {x1.A0, one, -1}, {x2.A0, one, -1}},
+		{{slope.A0, slope.A1, 2}, {x1.A1, one, -1}, {x2.A1, one, -1}},
+	}
+}
+
+// g2SlopeY expands y' = slope*(x1 - x') - y1 coefficient by
+// coefficient so that each output uses only one modular reduction.
+func g2SlopeY(before G2Point, x, slope Fp2) [2][]weightedProduct {
+	one := Limbs{1, 0, 0, 0}
+	return [2][]weightedProduct{
+		{
+			{slope.A0, before.X.A0, 1}, {slope.A1, before.X.A1, -1},
+			{slope.A0, x.A0, -1}, {slope.A1, x.A1, 1}, {before.Y.A0, one, -1},
+		},
+		{
+			{slope.A0, before.X.A1, 1}, {slope.A1, before.X.A0, 1},
+			{slope.A0, x.A1, -1}, {slope.A1, x.A0, -1}, {before.Y.A1, one, -1},
+		},
+	}
+}
+
 func (f field) applyG2Slope(a G2Point, otherX, slope Fp2) G2Point {
-	x := f.sub2(f.square2(slope), f.add2(a.X, otherX))
-	y := f.sub2(f.mul2(slope, f.sub2(a.X, x)), a.Y)
-	return G2Point{x, y}
+	xTerms := g2SlopeX(a.X, otherX, slope)
+	x := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
+	yTerms := g2SlopeY(a, x, slope)
+	return G2Point{x, Fp2{f.productSum(yTerms[0]), f.productSum(yTerms[1])}}
+}
+
+func (f field) assertG2Slope(a G2Point, otherX, slope Fp2, result G2Point) {
+	xTerms := g2SlopeX(a.X, otherX, slope)
+	f.assertProductSum(xTerms[0], result.X.A0)
+	f.assertProductSum(xTerms[1], result.X.A1)
+	yTerms := g2SlopeY(a, result.X, slope)
+	f.assertProductSum(yTerms[0], result.Y.A0)
+	f.assertProductSum(yTerms[1], result.Y.A1)
 }

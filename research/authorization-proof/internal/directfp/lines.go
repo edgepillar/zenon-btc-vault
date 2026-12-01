@@ -10,7 +10,7 @@ func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine
 	f := field{api}
 	f.assertCanonicalG2(before)
 	slope := f.doubleSlopeG2(before)
-	f.assertEqualG2(f.applyG2Slope(before, before.X, slope), after)
+	f.assertG2Slope(before, before.X, slope, after)
 	f.assertMillerLine(before, slope, line)
 	return nil
 }
@@ -25,10 +25,11 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	f.assertCanonicalG2(before)
 	f.assertCanonicalG2(addend)
 	first := f.addSlopeG2(before, addend)
-	x3 := f.sub2(f.square2(first), f.add2(before.X, addend.X))
+	xTerms := g2SlopeX(before.X, addend.X, first)
+	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
 	difference := f.div2(f.add2(before.Y, before.Y), f.sub2(x3, before.X))
 	second := f.sub2(Fp2{zero, zero}, f.add2(first, difference))
-	f.assertEqualG2(f.applyG2Slope(before, x3, second), after)
+	f.assertG2Slope(before, x3, second, after)
 	f.assertMillerLine(before, first, lines[0])
 	f.assertMillerLine(before, second, lines[1])
 	return nil
@@ -49,7 +50,7 @@ func AssertG2FrobeniusLines(api frontend.API, base, before, after G2Point, lines
 	first := f.addSlopeG2(before, firstAddend)
 	middle := f.applyG2Slope(before, firstAddend.X, first)
 	second := f.addSlopeG2(middle, secondAddend)
-	f.assertEqualG2(f.applyG2Slope(middle, secondAddend.X, second), after)
+	f.assertG2Slope(middle, secondAddend.X, second, after)
 	f.assertMillerLine(before, first, lines[1])
 	f.assertMillerLine(middle, second, lines[0])
 	return nil
