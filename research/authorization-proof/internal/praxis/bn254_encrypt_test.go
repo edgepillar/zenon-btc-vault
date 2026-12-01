@@ -21,6 +21,11 @@ func TestBN254CiphertextStream(t *testing.T) {
 		statement, p := bn254Fixture(t)
 		checkBN254CiphertextStream(t, statement, p)
 	})
+	t.Run("DegreeOneFormMatrix", func(t *testing.T) {
+		statement, p := bn254Fixture(t)
+		p.RingDegree, p.MatrixRows = 1, 3
+		checkBN254CiphertextStream(t, statement, p)
+	})
 	t.Run("AlternateChunks", func(t *testing.T) {
 		statement := bn254RepeatedFixture(t, 16)
 		p := BN254Parameters{RingDegree: 2, MatrixRows: 15, LeftLegs: 4, RightLegs: 4,
@@ -160,8 +165,8 @@ func checkBN254CiphertextStream(t *testing.T, statement *bqs.LinkedQuadraticSyst
 		t.Fatal("unexpected bytes after the full BN254 ciphertext")
 	}
 	checkBN254FormColumns(t, [32]byte(header[magicBytes+2*sha256.Size:magicBytes+3*sha256.Size]), layout)
-	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d opened=true tamper_rejected=true quotient_chunks=%d remainder_chunks=%d",
-		size, statement.WitnessBits(), p.QuotientChunks, p.RemainderChunks)
+	t.Logf("BN254_CIPHERTEXT_FIXTURE bytes=%d witness_bits=%d opened=true tamper_rejected=true quotient_chunks=%d remainder_chunks=%d ring_degree=%d matrix_rows=%d",
+		size, statement.WitnessBits(), p.QuotientChunks, p.RemainderChunks, p.RingDegree, p.MatrixRows)
 }
 
 func checkBN254FormColumns(t *testing.T, seed [32]byte, layout streamLayout[fr.Element]) {
