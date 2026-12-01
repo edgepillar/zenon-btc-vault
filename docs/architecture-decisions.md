@@ -2042,3 +2042,33 @@ same guest ELF and registered statement, and keeps the service cap.
 [Single-worker failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46596225815/job/142465918368) ·
 [Pinned SP1 worker builder](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/prover/src/worker/builder.rs#L299-L328) ·
 [Shared-permit retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46599520449)
+
+#### Bounded internal Miller factors
+
+Miller line evaluation and line-pair products use 254-bit representatives
+for their internal residues. Each reduction still certifies equality
+modulo the BN254 base-field modulus. The subsequent tower equations use
+the full 254-bit operand bounds. Input point coordinates, linked scales
+and the terminal residue equation retain their canonical checks.
+
+| Limb width | Selected product budget | Boolean coordinates | Constraints | Evaluation points | Encoded point bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 18 bits | 511 | 1,519,141 | 11,539 | 16,777,216 | 32,803,034,848 |
+| 24 bits | 255 | 1,545,949 | 11,363 | 8,388,608 | 33,351,471,104 |
+| 14 bits | 511 | 1,501,450 | 11,715 | 16,777,216 | 32,421,990,016 |
+
+All three layouts passed the Linux arithmetic controls. With 18-bit limbs,
+the signed Taproot and archived P2WPKH proof regressions also passed on
+BN254 and BW6-761. The 24-bit trial halved the domain and increased the
+encoded point projection from 30.55 GiB to 31.06 GiB. The change to 24
+bits was reverted. The 14-bit layout checks 266 low bits in blocks of
+224 and 42 on BN254, with the 224-bit block on BW6-761. Its carry
+bounds hold over the full supported coefficient weight range. The
+encoded points project 30.20 GiB before adding the ciphertext header
+and payout. The necessary Praxis parameter bounds and the 10 GiB
+target remain open.
+[18-bit layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46600432599/job/142480011537) ·
+[18-bit archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46600432960) ·
+[24-bit trial](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46600588409/job/142480534350) ·
+[14-bit layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601023376/job/142481984579) ·
+[14-bit archived-proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46601047222)
