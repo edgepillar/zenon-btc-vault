@@ -29,6 +29,7 @@ class CircuitArchive:
     vk_sha256: str
     sha256: Optional[str] = None
     s3_checksum: Optional[str] = None
+    members: Optional[dict[str, tuple[int, str]]] = None
 
 
 ZIREN = CircuitArchive(
@@ -46,7 +47,22 @@ SP1 = CircuitArchive(
     size=6_211_807_514,
     vk_size=492,
     vk_sha256="4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696",
+    sha256="18beebb6cd0cc9b4d4a240ee4f49511da6c2a7e51724bad4232de538a9147810",
     s3_checksum="YwP5cL7BIIg=",
+    members={
+        "constraints.json": (
+            111_997_113, "1fb0b3d5f59c45b8f41973b111604aba2402db3c8e887074300ab8d164def92b",
+        ),
+        "groth16_circuit.bin": (
+            2_437_991_441, "d6a66be2702206e2b1a20bebf7096142864feac9e399a309e5e6e00353264cbc",
+        ),
+        "groth16_pk.bin": (
+            5_862_173_061, "c3760e0e3b58487f8704680d5b3ad32a9fbca9f3cb0749d69055c4f1271ca167",
+        ),
+        "groth16_vk.bin": (
+            492, "4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696",
+        ),
+    },
 )
 
 
@@ -123,6 +139,8 @@ def extract(response, spec, destination=None):
                     raise ValueError("Duplicate circuit archive member")
                 if path.name == "groth16_vk.bin" and member.size != spec.vk_size:
                     raise ValueError("Unexpected circuit verifying key size")
+                if spec.members is not None and member.size != spec.members[path.name][0]:
+                    raise ValueError("Circuit member size differs from its manifest")
                 target = nullcontext()
                 if destination is not None:
                     if shutil.disk_usage(destination).free < FREE_SPACE_FLOOR + member.size:
@@ -134,7 +152,10 @@ def extract(response, spec, destination=None):
                         digest.update(chunk)
                         if output is not None:
                             output.write(chunk)
-                members[path.name] = {"bytes": member.size, "sha256": digest.hexdigest()}
+                member_sha = digest.hexdigest()
+                if spec.members is not None and member_sha != spec.members[path.name][1]:
+                    raise ValueError("Circuit member SHA-256 differs from its manifest")
+                members[path.name] = {"bytes": member.size, "sha256": member_sha}
                 if destination is not None:
                     print(f"SETTLEMENT_CIRCUIT_MEMBER {path.name} {member.size}", flush=True)
         # Require the gzip trailer, including when tar ends before it.
@@ -176,6 +197,12 @@ if __name__ == "__main__":
         if spec.sha256 is None:
             raise SystemExit("Circuit installation requires the archive SHA-256")
         destination.mkdir(mode=0o700)
+        if spec.members is not None:
+            install_bytes = sum(size for size, _ in spec.members.values())
+            if shutil.disk_usage(destination).free < FREE_SPACE_FLOOR + install_bytes:
+                raise SystemExit(f"Circuit installation needs {install_bytes} bytes above the disk floor")
+            print(f"RELEASE_SP1_CIRCUIT_INSTALL installed_bytes={install_bytes} reserve_bytes={FREE_SPACE_FLOOR}",
+                  flush=True)
     with urlopen(Request(spec.url, headers=headers), timeout=60) as response:
         result = extract(response, spec, destination)
     if spec is SP1:
