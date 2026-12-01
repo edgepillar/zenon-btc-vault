@@ -10,41 +10,53 @@ import (
 )
 
 const (
-	millerChunkBits      = limbBits
-	millerChunkCount     = limbCount
+	millerChunkBits      = limbBits / 2
+	millerChunkCount     = (fp.Bits + millerChunkBits - 1) / millerChunkBits
 	millerShiftWords     = millerChunkCount - 1
-	millerShiftBits      = millerShiftWords * limbBits
-	millerShiftCarryBits = limbBits + 5
-	millerQuotientBits   = 21
-	millerCarryBits      = 41
+	millerShiftBits      = millerShiftWords * millerChunkBits
+	millerShiftCarryBits = millerChunkBits + 6
+	millerQuotientBits   = 14
+	millerCarryBits      = 28
 	millerCheckLimbs     = (28 + limbBits - 1) / limbBits
 )
 
-// MillerCoefficient is a fixed verifying-key coefficient in the limb radix.
+// MillerCoefficient is a fixed verifying-key coefficient in the half-limb radix.
 // The release relation binds its digits as constants from the key's lines.
 type MillerCoefficient [millerChunkCount]frontend.Variable
 
 // MillerShiftedScale records q and r for x*B^L = p*q+r, together with
-// the low-column carries, where B is the limb radix and L is the number
+// the low-column carries, where B is the half-limb radix and L is the number
 // of shifts. Each intermediate shifted representative is a linear form
 // in these words.
 type MillerShiftedScale struct {
-	Remainder Limbs
+	Remainder [millerChunkCount]frontend.Variable
 	Quotient  [millerShiftWords]frontend.Variable
 	Carries   [millerShiftWords + 1]frontend.Variable
 }
 
 func init() { solver.RegisterHint(millerLinearWitness) }
 
-func ValueOfMillerCoefficient(value fp.Element) (out MillerCoefficient) {
-	digits := value.BigInt(new(big.Int))
-	mask := big.NewInt(1<<millerChunkBits - 1)
-	var low big.Int
+func millerWordAt(value *big.Int, position int) uint64 {
+	return new(big.Int).Rsh(value, uint(position*millerChunkBits)).Uint64() & (1<<millerChunkBits - 1)
+}
+
+func millerWords(value *big.Int) (out [millerChunkCount]frontend.Variable) {
 	for i := range out {
-		out[i] = low.And(digits, mask).Uint64()
-		digits.Rsh(digits, millerChunkBits)
+		out[i] = millerWordAt(value, i)
 	}
 	return out
+}
+
+func ValueOfMillerCoefficient(value fp.Element) MillerCoefficient {
+	return millerWords(value.BigInt(new(big.Int)))
+}
+
+func (f field) combineMillerWords(digits []frontend.Variable) frontend.Variable {
+	value := digits[len(digits)-1]
+	for i := len(digits) - 2; i >= 0; i-- {
+		value = f.api.Add(f.api.Mul(value, 1<<millerChunkBits), digits[i])
+	}
+	return value
 }
 
 func ValueOfMillerShiftedScale(value fp.Element) (out MillerShiftedScale) {
@@ -52,20 +64,20 @@ func ValueOfMillerShiftedScale(value fp.Element) (out MillerShiftedScale) {
 	var numerator, quotient, remainder big.Int
 	numerator.Lsh(x, millerShiftBits)
 	quotient.QuoRem(&numerator, p, &remainder)
-	out.Remainder = ValueOfFp(&remainder)
+	out.Remainder = millerWords(&remainder)
 	for i := range out.Quotient {
-		out.Quotient[i] = limbAt(&quotient, i)
+		out.Quotient[i] = millerWordAt(&quotient, i)
 	}
 	var carry uint64
 	for column := range out.Carries {
-		carry += limbAt(&remainder, column)
+		carry += millerWordAt(&remainder, column)
 		for i := 0; i < min(millerShiftWords, column+1); i++ {
-			carry += limbAt(&quotient, i) * limbAt(p, column-i)
+			carry += millerWordAt(&quotient, i) * millerWordAt(p, column-i)
 		}
 		if column == millerShiftWords {
-			carry -= limbAt(x, 0)
+			carry -= millerWordAt(x, 0)
 		}
-		carry >>= limbBits
+		carry >>= millerChunkBits
 		out.Carries[column] = carry
 	}
 	return out
@@ -90,38 +102,42 @@ func AssertMillerShiftedScales(api frontend.API, scale MillerScale, powers Mille
 }
 func (f field) assertMillerShiftedScale(base Limbs, shift MillerShiftedScale) {
 	for _, digit := range shift.Quotient {
-		f.api.ToBinary(digit, limbBits)
+		f.api.ToBinary(digit, millerChunkBits)
 	}
-	rangeLimbs(f.api, shift.Remainder)
+	for i, digit := range shift.Remainder {
+		f.api.ToBinary(digit, min(millerChunkBits, fp.Bits-i*millerChunkBits))
+	}
 	p := fp.Modulus()
-	modulus := ValueOfFp(p)
+	modulus := millerWords(p)
 	radix := new(big.Int).Lsh(big.NewInt(1), millerShiftBits)
 	f.api.AssertIsEqual(f.api.Mul(radix, combineLimbs(f.api, base[:])),
-		f.api.Add(f.api.Mul(p, combineLimbs(f.api, shift.Quotient[:])), combineLimbs(f.api, shift.Remainder[:])))
+		f.api.Add(f.api.Mul(p, f.combineMillerWords(shift.Quotient[:])), f.combineMillerWords(shift.Remainder[:])))
 
 	// Check one more column than the quotient width. Both integer sides
 	// of the full equality are below 2^254*B^L. The scalar modulus times
 	// B^(L+1) exceeds this bound. The individual carry equations are
 	// small enough to lift directly on both scalar fields.
+	baseBits := f.api.ToBinary(base[0], limbBits)
+	baseLow := f.api.FromBinary(baseBits[:millerChunkBits]...)
 	var carry frontend.Variable = 0
 	for column, next := range shift.Carries {
 		f.api.ToBinary(next, millerShiftCarryBits)
 		sum := f.api.Add(carry, f.millerShiftColumn(shift, modulus, column, millerShiftWords))
 		if column == millerShiftWords {
-			sum = f.api.Sub(sum, base[0])
+			sum = f.api.Sub(sum, baseLow)
 		}
-		f.api.AssertIsEqual(sum, f.api.Mul(next, 1<<limbBits))
+		f.api.AssertIsEqual(sum, f.api.Mul(next, 1<<millerChunkBits))
 		carry = next
 	}
 }
 
 // millerShiftColumn returns one unreduced column of p*(q mod B^words)+r.
-func (f field) millerShiftColumn(shift MillerShiftedScale, modulus Limbs, column, words int) frontend.Variable {
+func (f field) millerShiftColumn(shift MillerShiftedScale, modulus [millerChunkCount]frontend.Variable, column, words int) frontend.Variable {
 	var sum frontend.Variable = 0
-	if column < limbCount {
+	if column < millerChunkCount {
 		sum = shift.Remainder[column]
 	}
-	for i := max(0, column-limbCount+1); i < min(words, column+1); i++ {
+	for i := max(0, column-millerChunkCount+1); i < min(words, column+1); i++ {
 		sum = f.api.Add(sum, f.api.Mul(shift.Quotient[i], modulus[column-i]))
 	}
 	return sum
@@ -143,7 +159,7 @@ func (f field) checkMillerCoefficient(coefficient MillerCoefficient, linked bool
 // scales. Its result is used only by the wide product equality.
 func (f field) millerFixedWide(value Limbs, shifted MillerShiftedScale, coefficient MillerCoefficient, addOne, linked bool) Limbs {
 	f.checkMillerCoefficient(coefficient, linked)
-	modulus := ValueOfFp(fp.Modulus())
+	modulus := millerWords(fp.Modulus())
 	result := zero
 	if addOne {
 		result[0] = 1
@@ -155,7 +171,10 @@ func (f field) millerFixedWide(value Limbs, shifted MillerShiftedScale, coeffici
 			// Its discarded columns and incoming carry are already
 			// checked by the common quotient and remainder equation.
 			k := millerShiftWords - i
-			word := f.millerShiftColumn(shifted, modulus, j+k, k)
+			column := 2*j + k
+			low := f.millerShiftColumn(shifted, modulus, column, k)
+			high := f.millerShiftColumn(shifted, modulus, column+1, k)
+			word := f.api.Add(low, f.api.Mul(high, 1<<millerChunkBits))
 			if j == 0 && k != 0 {
 				word = f.api.Add(word, shifted.Carries[k-1])
 			}
@@ -166,7 +185,7 @@ func (f field) millerFixedWide(value Limbs, shifted MillerShiftedScale, coeffici
 }
 
 // reduceMillerLinear reduces the weighted sum of shifted values. The
-// full integer is below 2^274 and its individual columns below 2^52.
+// full integer is below 2^267 and its individual columns below 2^39.
 // BN254 checks the scalar difference and at least 28 low bits.
 func (f field) reduceMillerLinear(value Limbs) Limbs {
 	w := f.hint(millerLinearWitness, limbCount+1, value[:]...)

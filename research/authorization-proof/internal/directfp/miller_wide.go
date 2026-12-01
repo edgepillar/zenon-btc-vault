@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	millerWideQuotientBits  = 284
+	millerWideQuotientBits  = 277
 	millerWideQuotientLimbs = (millerWideQuotientBits + limbBits - 1) / limbBits
-	millerWideCarryBits     = 67
+	millerWideCarryBits     = 55
 	millerWideBlockColumns  = (154 + limbBits - 1) / limbBits
 	millerWideBlocks        = 2
 )
@@ -23,9 +23,9 @@ func init() { solver.RegisterHint(millerWideQuotientWitness) }
 
 // assertMillerWideProductSum takes normal bounded left operands and
 // right operands that can include an unreduced fixed Miller coefficient.
-// A wide coefficient is below 2^274 and each of its limbs is below
-// 2^52. The absolute coefficient weight is at most 256, so
-// the product sum has magnitude below 2^536. Both congruences imply
+// A wide coefficient is below 2^267 and each of its limbs is below
+// 2^39. The absolute coefficient weight is at most 256, so
+// the product sum has magnitude below 2^529. Both congruences imply
 // exact equality to p times the biased quotient.
 func (f field) assertMillerWideProductSum(terms []weightedProduct) {
 	_, inputs := productSumInputs(terms, true)
