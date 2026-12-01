@@ -2562,3 +2562,29 @@ payload. The layout still exceeds the required coordinate limit.
 The archived P2WPKH and signed Taproot Proof B profiles passed
 their linked verifier checks over BN254 and BW6-761.
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46636134900)
+
+
+#### Folded sums with wide operands and nonzero remainders
+
+The BN254 reducer folds all ordinary and wide product sums. The
+absolute digit-product bound adds the ordinary and wide weights
+using their separate limb maxima. The signed quotient interval
+covers subtraction of a 254-bit remainder. The low equality keeps
+the same low remainder columns in the circuit and the hint, including
+a possible partial last column. The wide control passed at maximum
+weight, produced the expected remainder for a negative quotient and
+rejected an altered output.
+
+At `991481e32bb77a0fd42098c7d61c129447be75aa`, the public statement
+for the retained Proof B uses 843,739 Boolean coordinates and 7,081
+constraints. It removes another 380,130 private coordinates and
+halves the domain to `2^23` points. The 512-form profile streamed
+34,120,864 auxiliary bytes and projects 6,109,049,419 bytes for the
+complete frame with a 35-byte payload. The 470,755-coordinate design
+point remains 372,984 coordinates away. Its size projection for the
+smaller row domain is 10,556,579,403 bytes. Its Module-SIS parameters
+remain the same because its grid and norm bound are the same.
+[Wide reduction controls and measured layout](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46637535075/job/142607889005)
+The archived P2WPKH and signed Taproot Proof B profiles also passed
+the linked relations over BN254 and BW6-761.
+[Retained Proof B controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46637547900)
