@@ -1,6 +1,7 @@
 package bqs
 
 import (
+	"strings"
 	"errors"
 	"fmt"
 	"math/bits"
@@ -85,6 +86,72 @@ func (s *LinkedQuadraticSystem) BlockWitnessBits() []int {
 		end = stages[i].firstBit
 	}
 	return widths
+}
+
+// HintOutputWitnessBits counts retained private coordinates of a named
+// hint's outputs. The first bucket holds all leading outputs and each
+// trailing output has its own bucket. Aliases are traced to the coordinates
+// they use, and each coordinate in a block is counted once.
+func (s *LinkedQuadraticSystem) HintOutputWitnessBits(hintSuffix string, trailing int) ([]int, error) {
+	widths := make([]int, trailing+1)
+	for _, stage := range s.linked.stages {
+		layout := stage.layout
+		source := layout.source
+		firstPrivate := len(stage.inputs) + 1
+		owners := make(map[int]int)
+		var countWire func(wire, bucket int) error
+		countWire = func(wire, bucket int) error {
+			if wire < firstPrivate {
+				return nil
+			}
+			if owner, seen := owners[wire]; seen {
+				if owner != bucket {
+					return errors.New("a hint output coordinate belongs to different buckets")
+				}
+				return nil
+			}
+			owners[wire] = bucket
+			if _, shared := layout.inputBits[wire]; shared {
+				return nil
+			}
+			if form, aliased := layout.aliases[wire]; aliased {
+				for _, term := range form {
+					if !term.IsConstant() && term.CoeffID() != constraint.CoeffIdZero {
+						if err := countWire(term.WireID(), bucket); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}
+			if _, substituted := stage.productWires()[wire]; !substituted {
+				widths[bucket] += layout.wireWidth(wire)
+			}
+			return nil
+		}
+		for i, packed := range source.Instructions {
+			blueprint, ok := source.Blueprints[packed.BlueprintID].(constraint.BlueprintHint)
+			if !ok {
+				continue
+			}
+			var hint constraint.HintMapping
+			blueprint.DecompressHint(&hint, source.GetInstruction(i))
+			if !strings.HasSuffix(source.MHintsDependencies[hint.HintID], hintSuffix) {
+				continue
+			}
+			start, end := int(hint.OutputRange.Start), int(hint.OutputRange.End)
+			if start < firstPrivate || end > layout.wires || end-start < trailing {
+				return nil, errors.New("invalid source hint output range")
+			}
+			for wire := start; wire < end; wire++ {
+				bucket := max(0, wire-(end-trailing)+1)
+				if err := countWire(wire, bucket); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	return widths, nil
 }
 
 func (s *LinkedQuadraticSystem) Pack(shared fr.Vector) ([]byte, error) {

@@ -189,6 +189,16 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	t.Logf("SP1_GROTH16_SHARED_BITS accumulators=%d square_intermediates=%d g2_points=%d g2_lines=%d other=%d",
 		accumulator, square, g2Points, lines, otherShared)
+	foldedBits, err := selected.HintOutputWitnessBits(".foldedProductSumWitness", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := miller + variableG2 + other - foldedBits[0] - foldedBits[1] - foldedBits[2]
+	if remaining < 0 || foldedBits[0] == 0 || foldedBits[1] == 0 || foldedBits[2] == 0 {
+		t.Fatal("the folded hint outputs must be represented in the private coordinate budget")
+	}
+	t.Logf("SP1_GROTH16_FOLDED_OUTPUT_BITS remainders=%d quotients=%d carries=%d other_private=%d",
+		foldedBits[0], foldedBits[1], foldedBits[2], remaining)
 	link.reportTemplateWitnessBits(t, blockBits)
 	const paperBits, paperCoset, paperRows = 391_693, 2048, 1694
 	reference := paperBN254PointBytes(paperBits, paperRows*paperCoset, paperCoset, 11)
