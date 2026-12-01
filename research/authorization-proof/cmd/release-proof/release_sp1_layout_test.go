@@ -37,14 +37,6 @@ func TestSP1Groth16Layout(t *testing.T) {
 	// before the program verifying key and journal are registered.
 	_, _, g1, g2 := bn254.Generators()
 	link := &linkedRelease{wires: make(map[string]int), publicOnly: true}
-	membership, err := link.compileStage("sp1-g2-membership", &directG2Membership{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := link.addStage("sp1-g2-membership", membership, &directG2Membership{directG2Point(g2)},
-		sharedReleasePort("Point", "proof.B")); err != nil {
-		t.Fatal(err)
-	}
 	var alphaNeg bn254.G1Affine
 	var gammaNeg, deltaNeg bn254.G2Affine
 	alphaNeg.Neg(&key.G1.Alpha)

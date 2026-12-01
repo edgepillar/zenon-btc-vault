@@ -25,18 +25,10 @@ func linkReleaseProofInputs(link *linkedRelease, cert *releaseCertificate, chall
 	if err != nil {
 		return err
 	}
-	if err := link.addStage("transcript", transcript, &directReleaseTranscript{
+	return link.addStage("transcript", transcript, &directReleaseTranscript{
 		X: point.X, Y: point.Y, Curve: point.Curve, Challenge: challenge,
 	}, sharedReleasePort("X", "proof.commitment_X"), sharedReleasePort("Y", "proof.commitment_Y"),
-		sharedReleasePort("Curve", "transcript.curve"), sharedReleasePort("Challenge", "transcript.challenge")); err != nil {
-		return err
-	}
-	membership, err := link.compileStage("linked-release-g2-membership", &directG2Membership{})
-	if err != nil {
-		return err
-	}
-	return link.addStage("g2-membership", membership, &directG2Membership{directG2Point(cert.proof.Bs)},
-		sharedReleasePort("Point", "proof.B"))
+		sharedReleasePort("Curve", "transcript.curve"), sharedReleasePort("Challenge", "transcript.challenge"))
 }
 
 func acceptsReleaseKey(key *groth254.VerifyingKey) bool {

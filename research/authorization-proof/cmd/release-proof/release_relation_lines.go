@@ -45,6 +45,12 @@ func (c *directG2Negation) Define(api frontend.API) error {
 	return directfp.AssertG2Negation(api, c.Base, c.Negative)
 }
 
+type directG2MillerMembership struct{ Base, Loop directfp.G2Point }
+
+func (c *directG2MillerMembership) Define(api frontend.API) error {
+	return directfp.AssertG2SubgroupFromMillerLoop(api, c.Base, c.Loop)
+}
+
 func variableLineWire(position, line int) string {
 	return fmt.Sprintf("g2.line.%d.%d", position, line)
 }
@@ -110,6 +116,17 @@ func bindVariableMillerLines(base bn254.G2Affine, link *linkedRelease) (millerLi
 		}, beforePort, afterPort, sharedReleasePort("Addend", addendWire),
 			sharedReleasePort("Lines_0", variableLineWire(i, 0)), sharedReleasePort("Lines_1", variableLineWire(i, 1))); err != nil {
 			return millerLineTable{}, fmt.Errorf("variable G2 double and add at digit %d: %v", i, err)
+		}
+	}
+	if link != nil {
+		membership, err := link.compileStage("linked-miller-g2-membership", &directG2MillerMembership{})
+		if err != nil {
+			return millerLineTable{}, err
+		}
+		if err := link.addStage("g2-membership", membership, &directG2MillerMembership{
+			Base: directG2Point(base), Loop: directG2Point(state),
+		}, sharedReleasePort("Base", "proof.B"), sharedReleasePort("Loop", beforeWire)); err != nil {
+			return millerLineTable{}, err
 		}
 	}
 	var psi, negPsiSquared bn254.G2Affine

@@ -1,11 +1,13 @@
 package directfp
 
 import (
+	"errors"
 	"math/big"
 	"math/bits"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
+	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 	"github.com/consensys/gnark/frontend"
 )
 
@@ -34,17 +36,7 @@ func AssertFiniteG2(api frontend.API, q G2Point) error {
 		return err
 	}
 	f := field{api}
-	f.assertCanonicalG2(q)
-
-	// The D-twist uses b = 3/(9+u).
-	twist := g2Twist()
-	var coefficient bn254.E2
-	var three fp.Element
-	three.SetUint64(3)
-	coefficient.Inverse(&twist).MulByElement(&coefficient, &three)
-	f.assertEqual2(f.square2(q.Y), f.add2(f.mul2(f.square2(q.X), q.X), ValueOfFp2(coefficient)))
-	psi := f.frobeniusG2()
-
+	f.assertFiniteG2Curve(q)
 	// Example 1 of https://eprint.iacr.org/2022/348 gives the short-vector
 	// test Q = psi^3(2[s]Q) - psi^2([s]Q) - psi([s]Q) - [s]Q for this seed.
 	s := q
@@ -54,14 +46,66 @@ func AssertFiniteG2(api frontend.API, q G2Point) error {
 			s = f.addG2(s, q)
 		}
 	}
+	f.assertEqualG2(f.subgroupEndomorphism(s), q)
+	return nil
+}
+
+// AssertG2SubgroupFromMillerLoop checks membership using a linked point
+// [6*s+2]Q established by the signed Miller trajectory.
+func AssertG2SubgroupFromMillerLoop(api frontend.API, q, loop G2Point) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	var scalar big.Int
+	for i := len(bn254.LoopCounter) - 1; i >= 0; i-- {
+		scalar.Lsh(&scalar, 1).Add(&scalar, big.NewInt(int64(bn254.LoopCounter[i])))
+	}
+	seed := new(big.Int).SetUint64(bn254Seed)
+	expected := new(big.Int).Mul(seed, big.NewInt(6))
+	expected.Add(expected, big.NewInt(2))
+	if scalar.Cmp(expected) != 0 || bn254Seed%21961 == 5422 {
+		return errors.New("unexpected BN254 Miller scalar or subgroup test seed")
+	}
+	// The sextic twist has order r*(2*p-r) (eprint 2022/352, Ex. 1).
+	// Because multiplication by six is injective on that group,
+	// F([6*s]Q)=[6]Q is equivalent to F([s]Q)=Q.
+	order := new(big.Int).Lsh(fp.Modulus(), 1)
+	order.Sub(order, fr.Modulus()).Mul(order, fr.Modulus())
+	if new(big.Int).GCD(nil, nil, order, big.NewInt(6)).Cmp(big.NewInt(1)) != 0 {
+		return errors.New("six must be coprime to the BN254 twist order")
+	}
+	f := field{api}
+	f.assertFiniteG2Curve(q)
+	f.assertCanonicalG2(loop)
+	doubled := f.doubleG2(q)
+	scaledSeed := f.addG2(loop, f.negG2(doubled))
+	six := f.doubleG2(f.addG2(doubled, q))
+	f.assertEqualG2(f.subgroupEndomorphism(scaledSeed), six)
+	return nil
+}
+
+func (f field) assertFiniteG2Curve(q G2Point) {
+	f.assertCanonicalG2(q)
+
+	// The D-twist uses b = 3/(9+u).
+	twist := g2Twist()
+	var coefficient bn254.E2
+	var three fp.Element
+	three.SetUint64(3)
+	coefficient.Inverse(&twist).MulByElement(&coefficient, &three)
+	f.assertEqual2(f.square2(q.Y), f.add2(f.mul2(f.square2(q.X), q.X), ValueOfFp2(coefficient)))
+
+}
+
+func (f field) subgroupEndomorphism(s G2Point) G2Point {
+	psi := f.frobeniusG2()
 	psiS := psi(s)
 	psi2S := psi(psiS)
 	result := psi(f.doubleG2(psi2S))
 	for _, p := range []G2Point{psi2S, psiS, s} {
 		result = f.addG2(result, f.negG2(p))
 	}
-	f.assertEqualG2(result, q)
-	return nil
+	return result
 }
 
 func g2Twist() (twist bn254.E2) {

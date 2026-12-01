@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"math/big"
 	"testing"
 
 	"github.com/consensys/gnark-crypto/ecc"
@@ -17,6 +18,9 @@ import (
 
 func TestRetainedReleaseProofDirectG2(t *testing.T) {
 	cert := retainedReleaseCertificate(t)
+	t.Run("reuse Miller loop point", func(t *testing.T) {
+		checkMillerG2Membership(t, cert.proof.Bs)
+	})
 	cs, err := compilePath(ecc.BN254, "release-finite-g2-membership", &directG2Membership{})
 	if err != nil {
 		t.Fatal(err)
@@ -181,4 +185,54 @@ func TestRetainedReleaseProofDirectG2(t *testing.T) {
 		t.Logf("DIRECT_G2_QAP input_bits=%d padded_bits=%d padded_rows=%d domain=%d key_quotient=verified other_quotient=verified factors=verified",
 			aliased.WitnessBits(), len(qap.A)-len(qap.Remainder)-2, len(qap.Remainder)/2, len(qap.A))
 	})
+}
+
+func checkMillerG2Membership(t *testing.T, proofPoint bn254.G2Affine) {
+	t.Helper()
+	cs := compileDirectRelation(t, "miller-loop-g2-membership", &directG2MillerMembership{})
+	solve := func(base, loop bn254.G2Affine) error {
+		return solveDirectRelation(t, cs, &directG2MillerMembership{
+			Base: directG2Point(base), Loop: directG2Point(loop),
+		})
+	}
+	scalar, ok := new(big.Int).SetString("29793968203157093288", 10)
+	if !ok {
+		t.Fatal("invalid BN254 Miller-loop scalar")
+	}
+	// Use ordinary point operations for both inputs, including the point
+	// outside the prime-order subgroup. GLV scalar multiplication assumes
+	// the eigenvalue relation that the circuit is testing.
+	loopPoint := func(base bn254.G2Affine) bn254.G2Affine {
+		acc := base
+		for i := scalar.BitLen() - 2; i >= 0; i-- {
+			acc.Double(&acc)
+			if scalar.Bit(i) != 0 {
+				acc.Add(&acc, &base)
+			}
+		}
+		return acc
+	}
+	loop := loopPoint(proofPoint)
+	if err := solve(proofPoint, loop); err != nil {
+		t.Fatalf("retained proof G2 with its Miller point: %v", err)
+	}
+	var changed bn254.G2Affine
+	changed.Add(&loop, &proofPoint)
+	if err := solve(proofPoint, changed); err == nil {
+		t.Fatal("the membership constraint accepted a changed loop point")
+	}
+	var seed bn254.E2
+	seed.A0.SetUint64(7)
+	seed.A1.SetUint64(11)
+	outside := bn254.MapToCurve2(&seed)
+	if outside.IsInfinity() || !outside.IsOnCurve() || outside.IsInSubGroup() {
+		t.Fatal("expected a finite point on the twist outside the prime-order subgroup")
+	}
+	err := solve(outside, loopPoint(outside))
+	var rejected *bn254cs.UnsatisfiedConstraintError
+	if !errors.As(err, &rejected) || rejected.CID < cs.GetNbConstraints()-16 {
+		t.Fatalf("the subgroup identity must reject the outside point with its genuine Miller point: %v", err)
+	}
+	t.Logf("MILLER_G2_MEMBERSHIP constraints=%d retained_point=accepted changed_loop_point=rejected outside_subgroup=rejected",
+		cs.GetNbConstraints())
 }
