@@ -205,6 +205,11 @@ func (r *linkedRelease) booleanBlocks(instance [32]byte) ([]bqs.LinkedBlock, fr.
 			public[wire] = true
 		}
 	}
+	blocks, shared, sharedIndex := r.blocksWithFixedWires(values, public)
+	return blocks, shared, sharedIndex, nil
+}
+
+func (r *linkedRelease) blocksWithFixedWires(values fr.Vector, public []bool) ([]bqs.LinkedBlock, fr.Vector, []int) {
 	sharedIndex := make([]int, len(values))
 	var shared fr.Vector
 	for wire, value := range values {
@@ -229,5 +234,5 @@ func (r *linkedRelease) booleanBlocks(instance [32]byte) ([]bqs.LinkedBlock, fr.
 		}
 		blocks = append(blocks, bqs.LinkedBlock{Source: stage.source, Inputs: inputs})
 	}
-	return blocks, shared, sharedIndex, nil
+	return blocks, shared, sharedIndex
 }

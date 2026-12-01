@@ -58,7 +58,7 @@ func bindDirectPedersen(cert *releaseCertificate, link *linkedRelease) error {
 	points := []bn254.G1Affine{cert.proof.Commitments[0], cert.proof.CommitmentPok}
 	pedersen := cert.key.CommitmentKeys[0]
 	tables := []millerLineTable{bn254.PrecomputeLines(pedersen.GSigmaNeg), bn254.PrecomputeLines(pedersen.G)}
-	return bindMillerProduct("pedersen", points, tables, nil, link)
+	return bindMillerProduct("pedersen", points, tables, nil, []string{"proof.commitment", "proof.commitmentPok"}, link)
 }
 
 func bindDirectGroth16(cert *releaseCertificate, scalars [3]fr.Element, link *linkedRelease) error {
@@ -79,10 +79,14 @@ func bindDirectGroth16(cert *releaseCertificate, scalars [3]fr.Element, link *li
 		return err
 	}
 	tables := []millerLineTable{variable, bn254.PrecomputeLines(twists[1]), bn254.PrecomputeLines(twists[2])}
-	return bindMillerProduct("groth16", points[:3], tables, &fixed, link)
+	return bindMillerProduct("groth16", points[:3], tables, &fixed, []string{"proof.A", "proof.Krs", "groth16.linear"}, link)
 }
 
-func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLineTable, fixed *bn254.E12, link *linkedRelease) error {
+func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLineTable, fixed *bn254.E12,
+	pointWires []string, link *linkedRelease) error {
+	if len(points) != len(pointWires) {
+		return errors.New("missing Miller normalization point bindings")
+	}
 	publicOnly := link != nil && link.publicOnly
 	// The native fixed-Q implementation modifies the line tables in place.
 	native, err := bn254.MillerLoopFixedQ(points, slices.Clone(tables))
@@ -139,10 +143,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	})
 	if err != nil {
 		return err
-	}
-	pointWires := []string{"proof.commitment", "proof.commitmentPok"}
-	if kind == "groth16" {
-		pointWires = []string{"proof.A", "proof.Krs", "groth16.linear"}
 	}
 	normalizationPorts := make([]releasePort, 0, 4*len(pointWires))
 	for i, pointWire := range pointWires {
