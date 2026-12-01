@@ -1903,3 +1903,34 @@ their exit status and observed peak memory. It requires the same guest
 ELF and registered instance.
 [Runner failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586257707/job/142432789641) ·
 [Resource-bounded retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593879051)
+
+#### Short reductions for fixed Miller coefficients
+
+The Euclidean algorithm derives a signed numerator `a` and positive
+denominator `b` for each fixed verifying-key coefficient `c`. It
+maintains `a = b*c (mod p)` and stops when the remainder fits in 128 bits.
+The denominator also fits within 128 bits. The linked verifier binds
+these coefficients to the same fixed lines as before. It checks a
+multiplication with optional offset `e` through
+`a*x + b*e - b*z = p*q`, with `e` equal to zero or one.
+The shifted quotient uses 132 bits. A separate scalar congruence and
+one 216-bit carry block establish the exact integer equality on both
+circuit fields. Biased numerator limbs preserve their sign across a
+BN254-to-BW6-761 lift.
+
+The fixed-line measurement yielded 1,921,924 Boolean coordinates,
+23,429 constraints and an encoded point projection of 41,536,433,376
+bytes (38.68 GiB). The evaluation domain has 33,554,432 points.
+The bounded operands passed the arithmetic controls, and both retained
+proof profiles passed the BN254 and BW6-761 regressions.
+[Fixed-line measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46595070708/job/142462034318) ·
+[Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46595070760)
+
+The real Frobenius coefficients in the terminal stage use the same
+short reduction. The point controls now visit every limb after the
+radix change. Both circuit fields accept values whose only set limb
+is the highest one and reject the all-zero control. With these
+changes the selected layout has 1,920,434 Boolean coordinates and
+23,419 constraints. Its point projection is 41,504,340,416 bytes
+(38.65 GiB) before the header and payout.
+[Updated layout and controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46595500666/job/142463482053)
