@@ -112,6 +112,11 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		f.checkMillerInputs(linkedInputs, line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
 		evaluated = append(evaluated, line)
 	}
+	mixedSquare := square && residue == nil && len(lines) == 1 && len(fixedLines) == 1
+	evaluateLine := f.millerFixedMul
+	if mixedSquare {
+		evaluateLine = f.millerFixedWide
+	}
 	for i, line := range fixedLines {
 		scale := scales[i]
 		basis := shifted[i]
@@ -125,19 +130,29 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		evaluated = append(evaluated, MillerLine{
 			C3: Fp2{
-				f.millerFixedMul(scale.NegXOverY, basis[0], line.R0[0], false, linkedInputs),
-				f.millerFixedMul(scale.NegXOverY, basis[0], line.R0[1], false, linkedInputs),
+				evaluateLine(scale.NegXOverY, basis[0], line.R0[0], false, linkedInputs),
+				evaluateLine(scale.NegXOverY, basis[0], line.R0[1], false, linkedInputs),
 			},
 			C4: Fp2{
-				f.millerFixedMul(scale.YInverse, basis[1], line.R1[0], false, linkedInputs),
-				f.millerFixedMul(scale.YInverse, basis[1], line.R1[1], false, linkedInputs),
+				evaluateLine(scale.YInverse, basis[1], line.R1[0], false, linkedInputs),
+				evaluateLine(scale.YInverse, basis[1], line.R1[1], false, linkedInputs),
 			},
 		})
+	}
+	if mixedSquare {
+		if len(middle) != 0 {
+			return errors.New("mixed Miller square directly binds its output")
+		}
+		checkAccumulator(after)
+		bounded, wide := f.pairLinePowers(evaluated[0], evaluated[1], true)
+		f.assertMixedMillerSquare(before, after, bounded, wide)
+		return nil
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
 	for i := 0; i < len(evaluated); i += 2 {
 		if i+1 < len(evaluated) {
-			factors = append(factors, f.pairLinePowers(evaluated[i], evaluated[i+1]))
+			bounded, last := f.pairLinePowers(evaluated[i], evaluated[i+1], false)
+			factors = append(factors, append(bounded, last...))
 		} else {
 			factors = append(factors, evaluated[i].powers())
 		}
@@ -227,16 +242,22 @@ func (line MillerLine) powers() []towerTerm {
 // those summands separate so the following equality can use them
 // directly without allocating additional reduced residues. The factors
 // stay internal to the Miller stages, which use 254-bit representatives.
-func (f field) pairLinePowers(a, b MillerLine) []towerTerm {
+func (f field) pairLinePowers(a, b MillerLine, wide bool) ([]towerTerm, []towerTerm) {
 	terms := towerProducts(a.powers(), b.powers(), 6, false, false)
+	reduce := func(terms []weightedProduct) Limbs {
+		if wide {
+			return f.reduceMillerWideProductSum(terms, millerProductWeight(terms), true)
+		}
+		return f.reduceProductSum(terms, nil, true)
+	}
 	product := func(i int) Fp2 {
-		return Fp2{f.reduceProductSum(terms[i].real, nil, true), f.reduceProductSum(terms[i].imaginary, nil, true)}
+		return Fp2{reduce(terms[i].real), reduce(terms[i].imaginary)}
 	}
 	return []towerTerm{
 		{0, product(0)},
-		{1, a.C3}, {1, b.C3},
+		{1, a.C3},
 		{2, product(2)},
-		{3, a.C4}, {3, b.C4},
+		{3, a.C4},
 		{4, product(4)},
-	}
+	}, []towerTerm{{1, b.C3}, {3, b.C4}}
 }

@@ -125,6 +125,34 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 }
 
 func TestMillerWideProduct(t *testing.T) {
+	t.Run("carry and CRT bounds", func(t *testing.T) {
+		one := big.NewInt(1)
+		p, scalar := fp.Modulus(), ecc.BN254.ScalarField()
+		mask := new(big.Int).Sub(new(big.Int).Lsh(one, limbBits), one)
+		wideMask := new(big.Int).Sub(new(big.Int).Lsh(one, millerWideLimbBits), one)
+		block := new(big.Int).Lsh(one, millerWideBlockColumns*limbBits)
+		factor := new(big.Int).Sub(block, one)
+		factor.Quo(factor, mask)
+		crt := new(big.Int).Lsh(scalar, millerWideBlocks*millerWideBlockColumns*limbBits)
+		for weight := int64(1); weight <= 256; weight++ {
+			for wide := int64(0); wide <= weight; wide++ {
+				shape := newMillerWideShape(weight, wide)
+				column := new(big.Int).Mul(wideMask, big.NewInt(wide))
+				column.Add(column, new(big.Int).Mul(mask, big.NewInt(weight-wide+1)))
+				column.Mul(column, big.NewInt(limbCount)).Mul(column, mask).Add(column, mask)
+				offset := new(big.Int).Lsh(one, uint(shape.carryBits-1))
+				left := new(big.Int).Mul(factor, column)
+				left.Add(left, offset)
+				right := new(big.Int).Mul(block, offset)
+				difference := new(big.Int).Lsh(p, uint(shape.quotientBits))
+				difference.Add(difference, new(big.Int).Lsh(one, fp.Bits))
+				if left.Cmp(right) >= 0 || left.Add(left, right).Cmp(scalar) >= 0 || difference.Cmp(crt) >= 0 {
+					t.Fatalf("wide Miller bounds fail at weight %d with %d wide", weight, wide)
+				}
+			}
+		}
+	})
+
 	const maxDigit = 1<<millerChunkBits - 1
 	one, p := big.NewInt(1), fp.Modulus()
 	maxValue := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)

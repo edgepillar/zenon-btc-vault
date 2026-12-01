@@ -149,3 +149,26 @@ func (f field) assertTowerProductEquality(a, b, c, d []towerTerm, square, conjug
 		check(coefficient.imaginary, right[i].imaginary)
 	}
 }
+
+// assertMixedMillerSquare checks the square quotient with the four
+// wide fixed-line coordinates still present. Bounded terms use their
+// original operand bounds when sizing the exact reductions.
+func (f field) assertMixedMillerSquare(before, after Fp12, bounded, wide []towerTerm) {
+	left := towerProducts(before.powers(), before.powers(), 6, true, false)
+	right := towerProducts(after.powers(), bounded, 6, false, true)
+	wideRight := towerProducts(after.powers(), wide, 6, false, true)
+	check := func(positive, negative, wideNegative []weightedProduct) {
+		wideWeight := millerProductWeight(wideNegative)
+		for i := range negative {
+			negative[i].weight = -negative[i].weight
+		}
+		for i := range wideNegative {
+			wideNegative[i].weight = -wideNegative[i].weight
+		}
+		f.reduceMillerWideProductSum(append(append(positive, negative...), wideNegative...), wideWeight, false)
+	}
+	for i, coefficient := range left {
+		check(coefficient.real, right[i].real, wideRight[i].real)
+		check(coefficient.imaginary, right[i].imaginary, wideRight[i].imaginary)
+	}
+}

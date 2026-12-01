@@ -3,6 +3,7 @@ package directfp
 import (
 	"errors"
 	"math/big"
+	"math/bits"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/constraint/solver"
@@ -10,16 +11,63 @@ import (
 )
 
 const (
-	millerWideQuotientBits  = 277
-	millerWideQuotientLimbs = (millerWideQuotientBits + limbBits - 1) / limbBits
-	millerWideCarryBits     = 55
-	millerWideBlockColumns  = (154 + limbBits - 1) / limbBits
-	millerWideBlocks        = 2
+	millerWideBlockColumns = (154 + limbBits - 1) / limbBits
+	millerWideBlocks       = 2
+	millerWideValueBits    = 267
+	millerWideLimbBits     = 39
 )
 
-var millerWideBias = new(big.Int).Lsh(fp.Modulus(), millerWideQuotientBits-1)
+var millerWideProductQuotient = func() *big.Int {
+	one, p := big.NewInt(1), fp.Modulus()
+	left := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
+	right := new(big.Int).Sub(new(big.Int).Lsh(one, millerWideValueBits), one)
+	bound := new(big.Int).Mul(left, right)
+	bound.Add(bound, p).Sub(bound, one)
+	return bound.Quo(bound, p)
+}()
 
-func init() { solver.RegisterHint(millerWideQuotientWitness) }
+type millerWideShape struct {
+	bias          *big.Int
+	quotientBits  int
+	quotientLimbs int
+	carryBits     int
+}
+
+func newMillerWideShape(weight, wideWeight int64) millerWideShape {
+	if weight < 1 || weight > 256 || wideWeight < 0 || wideWeight > weight {
+		panic("invalid wide Miller coefficient weights")
+	}
+	normal := weight - wideWeight
+	bound := new(big.Int).Mul(millerWideProductQuotient, big.NewInt(wideWeight))
+	bound.Add(bound, new(big.Int).Mul(boundedProductQuotient, big.NewInt(normal)))
+	quotientBits := bound.BitLen() + 1
+	// Each convolution column has at most limbCount products. The
+	// following bound on its carry includes the modulus contribution
+	// and the separate bias and remainder digits.
+	carryBound := uint64(limbCount)*((uint64(wideWeight)<<millerWideLimbBits)+(uint64(normal+1)<<limbBits)) + 2
+	return millerWideShape{
+		bias:          new(big.Int).Lsh(fp.Modulus(), uint(quotientBits-1)),
+		quotientBits:  quotientBits,
+		quotientLimbs: (quotientBits + limbBits - 1) / limbBits,
+		carryBits:     bits.Len64(carryBound) + 1,
+	}
+}
+
+func millerProductWeight(terms []weightedProduct) (weight int64) {
+	for _, term := range terms {
+		weight += absMillerWeight(term.weight)
+	}
+	return weight
+}
+
+func absMillerWeight(weight int64) int64 {
+	if weight < 0 {
+		return -weight
+	}
+	return weight
+}
+
+func init() { solver.RegisterHint(millerWideProductWitness) }
 
 // assertMillerWideProductSum takes normal bounded left operands and
 // right operands that can include an unreduced fixed Miller coefficient.
@@ -28,73 +76,117 @@ func init() { solver.RegisterHint(millerWideQuotientWitness) }
 // the product sum has magnitude below 2^529. Both congruences imply
 // exact equality to p times the biased quotient.
 func (f field) assertMillerWideProductSum(terms []weightedProduct) {
+	f.reduceMillerWideProductSum(terms, millerProductWeight(terms), false)
+}
+
+// reduceMillerWideProductSum checks a mix of bounded products and
+// products with a wide right operand. The caller supplies the absolute
+// coefficient weight of the wide terms from the fixed tower equation.
+// Without a remainder, the reduction checks equality to zero.
+func (f field) reduceMillerWideProductSum(terms []weightedProduct, wideWeight int64, hasRemainder bool) Limbs {
+	shape := newMillerWideShape(millerProductWeight(terms), wideWeight)
 	_, inputs := productSumInputs(terms, true)
-	w := f.hint(millerWideQuotientWitness, millerWideQuotientLimbs+millerWideBlocks, inputs...)
-	quotient, carries := w[:millerWideQuotientLimbs], w[millerWideQuotientLimbs:]
+	hintSize := shape.quotientLimbs + millerWideBlocks
+	if hasRemainder {
+		hintSize += limbCount
+	}
+	w := f.hint(millerWideProductWitness, hintSize, append([]frontend.Variable{wideWeight}, inputs...)...)
+	result := zero
+	if hasRemainder {
+		result = Limbs(w[:limbCount])
+		rangeLimbs(f.api, result)
+		w = w[limbCount:]
+	}
+	quotient, carries := w[:shape.quotientLimbs], w[shape.quotientLimbs:]
 	for i, limb := range quotient {
-		f.api.ToBinary(limb, min(limbBits, millerWideQuotientBits-i*limbBits))
+		f.api.ToBinary(limb, min(limbBits, shape.quotientBits-i*limbBits))
 	}
 	p := fp.Modulus()
 	terms = groupProductTerms(f.api, terms)
-	var sum frontend.Variable = millerWideBias
+	var sum frontend.Variable = shape.bias
 	for _, term := range terms {
 		product := f.api.Mul(combineLimbs(f.api, term.left[:]), combineLimbs(f.api, term.right[:]))
 		sum = f.api.Add(sum, f.api.Mul(term.weight, product))
 	}
-	f.api.AssertIsEqual(sum, f.api.Mul(p, combineLimbs(f.api, quotient)))
+	f.api.AssertIsEqual(sum, f.api.Add(f.api.Mul(p, combineLimbs(f.api, quotient)), combineLimbs(f.api, result[:])))
 
 	modulus := ValueOfFp(p)
-	offset := new(big.Int).Lsh(big.NewInt(1), millerWideCarryBits-1)
+	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
 	radix := new(big.Int).Lsh(big.NewInt(1), millerWideBlockColumns*limbBits)
 	var carry frontend.Variable = 0
 	for i, shifted := range carries {
 		start := i * millerWideBlockColumns
-		var bias [millerWideBlockColumns]frontend.Variable
-		for j := range bias {
-			bias[j] = limbAt(millerWideBias, start+j)
+		var words [millerWideBlockColumns]frontend.Variable
+		for j := range words {
+			column := start + j
+			words[j] = limbAt(shape.bias, column)
+			if column < limbCount {
+				words[j] = f.api.Sub(words[j], result[column])
+			}
 		}
-		low := f.api.Add(carry, combineLimbs(f.api, bias[:]))
+		low := f.api.Add(carry, combineLimbs(f.api, words[:]))
 		for _, term := range terms {
 			product := productBlock(f.api, term.left[:], term.right[:], start, millerWideBlockColumns)
 			low = f.api.Add(low, f.api.Mul(term.weight, product))
 		}
 		low = f.api.Sub(low, productBlock(f.api, quotient, modulus[:], start, millerWideBlockColumns))
-		f.api.ToBinary(shifted, millerWideCarryBits)
+		f.api.ToBinary(shifted, shape.carryBits)
 		carry = f.api.Sub(shifted, offset)
 		f.api.AssertIsEqual(low, f.api.Mul(radix, carry))
 	}
+	return result
 }
 
-func millerWideQuotientWitness(_ *big.Int, in, out []*big.Int) error {
+func millerWideProductWitness(_ *big.Int, in, out []*big.Int) error {
 	const termWidth = 1 + 2*limbCount
-	if len(in) == 0 || len(in)%termWidth != 0 || len(out) != millerWideQuotientLimbs+millerWideBlocks {
+	if len(in) <= 1 || (len(in)-1)%termWidth != 0 {
 		return errors.New("unexpected wide Miller reduction hint shape")
 	}
-	sum := new(big.Int).Set(millerWideBias)
+	wideWeight, terms := in[0].Int64(), in[1:]
+	var totalWeight int64
+	for i := 0; i < len(terms); i += termWidth {
+		totalWeight += absMillerWeight(terms[i].Int64() - 128)
+	}
+	shape := newMillerWideShape(totalWeight, wideWeight)
+	size := shape.quotientLimbs + millerWideBlocks
+	hasRemainder := len(out) == size+limbCount
+	if len(out) != size && !hasRemainder {
+		return errors.New("unexpected wide Miller reduction output count")
+	}
+	sum := new(big.Int).Set(shape.bias)
 	var term, weight big.Int
-	for i := 0; i < len(in); i += termWidth {
-		weight.SetInt64(in[i].Int64() - 128)
-		term.Mul(fromWords(in[i+1:i+1+limbCount]), fromWords(in[i+1+limbCount:i+termWidth]))
+	for i := 0; i < len(terms); i += termWidth {
+		weight.SetInt64(terms[i].Int64() - 128)
+		term.Mul(fromWords(terms[i+1:i+1+limbCount]), fromWords(terms[i+1+limbCount:i+termWidth]))
 		sum.Add(sum, term.Mul(&term, &weight))
 	}
 	p := fp.Modulus()
-	quotient := sum.Quo(sum, p)
-	for i := range millerWideQuotientLimbs {
-		out[i].SetUint64(limbAt(quotient, i))
+	var quotient, remainder big.Int
+	if hasRemainder {
+		quotient.QuoRem(sum, p, &remainder)
+		for i := range limbCount {
+			out[i].SetUint64(limbAt(&remainder, i))
+		}
+		out = out[limbCount:]
+	} else {
+		quotient.Quo(sum, p)
+	}
+	for i := range shape.quotientLimbs {
+		out[i].SetUint64(limbAt(&quotient, i))
 	}
 	var carry, digit big.Int
-	offset := new(big.Int).Lsh(big.NewInt(1), millerWideCarryBits-1)
+	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
 	for column := range millerWideBlocks * millerWideBlockColumns {
-		digit.SetUint64(limbAt(millerWideBias, column))
+		digit.SetInt64(int64(limbAt(shape.bias, column)) - int64(limbAt(&remainder, column)))
 		for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
 			j := column - i
-			for k := 0; k < len(in); k += termWidth {
-				weight.SetInt64(in[k].Int64() - 128)
-				term.Mul(in[k+1+i], in[k+1+limbCount+j])
+			for k := 0; k < len(terms); k += termWidth {
+				weight.SetInt64(terms[k].Int64() - 128)
+				term.Mul(terms[k+1+i], terms[k+1+limbCount+j])
 				digit.Add(&digit, term.Mul(&term, &weight))
 			}
 		}
-		for i := max(0, column-limbCount+1); i <= min(column, millerWideQuotientLimbs-1); i++ {
+		for i := max(0, column-limbCount+1); i <= min(column, shape.quotientLimbs-1); i++ {
 			weight.SetUint64(limbAt(p, column-i))
 			digit.Sub(&digit, term.Mul(out[i], &weight))
 		}
@@ -103,7 +195,7 @@ func millerWideQuotientWitness(_ *big.Int, in, out []*big.Int) error {
 		carry.Add(&carry, &digit)
 		if width == millerWideBlockColumns {
 			carry.Rsh(&carry, uint(width*limbBits))
-			out[millerWideQuotientLimbs+column/millerWideBlockColumns].Add(&carry, offset)
+			out[shape.quotientLimbs+column/millerWideBlockColumns].Add(&carry, offset)
 		}
 	}
 	return nil
