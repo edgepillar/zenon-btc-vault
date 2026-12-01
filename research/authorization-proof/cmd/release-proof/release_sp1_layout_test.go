@@ -299,11 +299,11 @@ func TestSP1Groth16CiphertextOpen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assigned, _, shared, err := statement.relation(proof)
+	system, _, shared, err := statement.relation(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assigned, err = assigned.SubstituteProducts(sp1PraxisProductBudget)
+	assigned, err := system.SubstituteProducts(sp1PraxisProductBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
