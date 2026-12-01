@@ -4,7 +4,7 @@ umask 077
 
 work="$1"
 mode="$2"
-[[ "$mode" == guest || "$mode" == execute || "$mode" == prove ]]
+[[ "$mode" == guest || "$mode" == execute || "$mode" == compress || "$mode" == prove ]]
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
 # Select the original bytes and the public journal independently of the guest.
@@ -83,6 +83,13 @@ sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA25
 if [[ "$mode" == guest ]]; then
   exit 0
 fi
+if [[ "$mode" == compress ]]; then
+  printf '%s  %s\n' f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6 Cargo.lock |
+    sha256sum --check --status
+  printf '%s  %s\n' 64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9 "$build_root/sp1-elf/proof-b.elf" |
+    sha256sum --check --status
+  export RELEASE_SP1_COMPRESSED="$work/sp1-compressed-proof.bin"
+fi
 
 # The SDK's host build generates its protobuf bindings.
 fetch_pinned https://github.com/protocolbuffers/protobuf/releases/download/v33.6/protoc-33.6-linux-x86_64.zip \
@@ -97,6 +104,10 @@ cd "$profile/runner"
 timeout --kill-after=5s 6m cargo +stable generate-lockfile
 timeout --kill-after=10s 38m cargo +stable build --locked --release
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-timeout --kill-after=15s "$([[ "$mode" == prove ]] && echo 70m || echo 5m)" /usr/bin/time -f "$format" \
+timeout --kill-after=15s "$([[ "$mode" == execute ]] && echo 5m || echo 70m)" /usr/bin/time -f "$format" \
   "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
   "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$mode"
+if [[ "$mode" == compress ]]; then
+  test "$(stat --format=%s "$RELEASE_SP1_COMPRESSED")" -le "$((16 * 1024 * 1024))"
+  sha256sum "$RELEASE_SP1_COMPRESSED" | awk '{print "RELEASE_SP1_COMPRESSED_SHA256 " $1}' | tee -a "$GITHUB_STEP_SUMMARY"
+fi

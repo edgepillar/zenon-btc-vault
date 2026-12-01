@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-prove, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-praxis-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -209,7 +209,7 @@ jobs:
       inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-execute' ||
       inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-layout' ||
-      inputs.sprint_b == 'release-sp1-guest'
+      inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress'
     runs-on: >-
       ${{ (inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search') && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' &&
@@ -395,12 +395,20 @@ jobs:
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Run the SP1 wrapper on the registered Proof B
-        if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-prove'
+        if: inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-execute' || inputs.sprint_b == 'release-sp1-compress' || inputs.sprint_b == 'release-sp1-prove'
         shell: bash
         timeout-minutes: 137
         env:
-          SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
+          SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
         run: bash .github/scripts/check-sp1-release.sh "$ACCEPTED_WORK" "$SP1_RELEASE_MODE"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.sprint_b == 'release-sp1-compress'
+        with:
+          name: sp1-release-compressed-proof
+          path: ${{ env.ACCEPTED_WORK }}/sp1-compressed-proof.bin
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Verify the optimized Praxis witness using the native Proof B
         if: inputs.sprint_b == 'release-praxis-native-wrapper'

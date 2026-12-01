@@ -1,13 +1,13 @@
 use std::{env, fs};
 
-use sp1_sdk::{Elf, HashableKey, ProveRequest, Prover, ProverClient, ProvingKey, SP1Stdin};
+use sp1_sdk::{Elf, HashableKey, ProveRequest, Prover, ProverClient, ProvingKey, SP1Proof, SP1Stdin};
 
 #[tokio::main]
 async fn main() {
     let args: Vec<_> = env::args_os().skip(1).collect();
     assert_eq!(args.len(), 4, "expected ELF, input, public values and mode");
     let mode = args[3].to_str().expect("mode must be UTF-8");
-    assert!(matches!(mode, "execute" | "prove"), "unexpected mode");
+    assert!(matches!(mode, "execute" | "compress" | "prove"), "unexpected mode");
     let elf = Elf::from(fs::read(&args[0]).expect("read guest ELF"));
     let input = fs::read(&args[1]).expect("read Proof B packet");
     let expected = fs::read(&args[2]).expect("read registered public values");
@@ -54,6 +54,35 @@ async fn main() {
         public.hash_bn254(),
         hex::encode(*sp1_verifier::VK_ROOT_BYTES)
     );
+
+    if mode == "compress" {
+        assert_eq!(
+            pk.verifying_key().bytes32(),
+            "0x004e38a45e9b0c0f3f007a149dddeb9b4d2c682a47977bc75aa56b2e63013511"
+        );
+        let proof = client
+            .prove(&pk, stdin)
+            .with_proof_nonce([0; 4])
+            .compressed()
+            .await
+            .expect("generate the compressed SP1 proof");
+        assert!(matches!(&proof.proof, SP1Proof::Compressed(_)));
+        assert_eq!(proof.public_values.as_slice(), expected.as_slice());
+        client
+            .verify(&proof, pk.verifying_key(), None)
+            .expect("verify the compressed SP1 proof");
+        let bytes = bincode::serialized_size(&proof).expect("measure the compressed proof");
+        assert!(bytes > 0 && bytes <= 16 * 1024 * 1024);
+        let path = env::var_os("RELEASE_SP1_COMPRESSED").expect("compressed proof path");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .expect("create the compressed proof file");
+        bincode::serialize_into(file, &proof).expect("serialize the verified compressed proof");
+        println!("RELEASE_SP1_COMPRESSED_VERIFIED proof_bytes={bytes}");
+        return;
+    }
 
     if mode == "prove" {
         let proof = client
