@@ -2939,9 +2939,8 @@ The count matched the plan and stayed below the 10 GiB limit. Peak
 process RSS was 6,854,160 KiB. The job used a byte counter and digest
 sink, with zero uploaded artifacts. The earlier layout at
 `58f0c71e7de520e8c22d1502bd60c1b6eaa5e609` streamed 5,514,629,323 bytes
-in 4,863.935 seconds. The
-two runs differ in circuit layout and writer implementation. Opening
-with the native registered Proof B and the 100-bit gate remain pending.
+in 4,863.935 seconds. The two runs differ in circuit layout and
+writer implementation.
 [Measured 4.45 GiB stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46659928456/job/142686408601) ·
 [Earlier complete stream](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46647666284/job/142643120904)
 
@@ -2997,8 +2996,16 @@ and the signed boundary and ciphertext fixture controls passed. On
 hosted Linux amd64, three runs gave median fingerprint and traversal
 times of 596.0 ns per step in Fp6 and 224.9 ns in Fp. The benchmark
 excludes table probes and complete ciphertext opening.
-The fixture has no Bitcoin payout. A fresh pre-Settlement seal and
-the resulting authenticated Taproot spend need their own evidence.
+Run `46685817658`, attempt 1, at
+`833d9c29796fc79349ec97828bea4af1f5b8a4db` wrote exactly
+4,774,812,875 bytes in 417.918 seconds with SHA-256
+`5c2710ed33dcac3da8d51654ac8699d421ecff7f22ec219a7d4d90390cf1130a`.
+It then fetched the verified native SP1 proof from run `46680919057`
+and opened those bytes to the original 35-byte public fixture. The
+authenticated opening took 665.157 seconds and the process peaked at
+9,021,480 KiB RSS. The job uploaded zero artifacts. The 100-bit
+parameter gate and a fresh Bitcoin regtest payout remain pending.
+[Complete ciphertext opening](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46685817658/job/142779404857) ·
 [Parallel signed-search controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663696809/job/142699785767) ·
 [Projected search controls and benchmark](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46667542123/job/142713526267) ·
 [Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)

@@ -157,6 +157,16 @@ against the registered Bitcoin target, and check the resumed devnet. The
 proposal artifact includes the exact target and a SHA-256 manifest. The
 batch remains pending when this mode finishes.
 
+Set `replay_cold_devnet=true` with `capture` to hand the stopped
+native devnet to a second hosted runner. The artifact contains the
+five nodes' cold chain databases. The destination rechecks the archive
+size and SHA-256 from the producing job, the captured proposal manifest
+and each restored database object's digest. It verifies the original
+genesis, pending input ordinals, Momentum and state root, then waits
+for the restored chain to advance with the batch still pending. The
+Bitcoin regtest data and signed transaction stay in the capture
+workspace. This check qualifies the native devnet handoff.
+
 The default `full` mode uses evidence from the first attempt of the run. It
 keeps the stopped devnet state and the original Bitcoin regtest
 data on one runner while the separate proof jobs finish. The Groth16 artifact

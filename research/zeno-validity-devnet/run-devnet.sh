@@ -18,8 +18,8 @@ nodes=(pillar pillar2 pillar3 observer rpc)
 umask 077
 
 case "$mode" in
-  capture|capture-release|capture-native-release) capture=true ;;
-  preflight|submit|submit-native|preflight-release|resume-release|resume-native-release|resume-native-checkpoint|resume-praxis-checkpoint) capture=false ;;
+  capture|capture-release|capture-native-release|capture-native-release-checkpoint) capture=true ;;
+  preflight|preflight-native-checkpoint|submit|submit-native|preflight-release|resume-release|resume-native-release|resume-native-checkpoint|resume-praxis-checkpoint) capture=false ;;
   *) exit 2 ;;
 esac
 test -n "${GITHUB_ACTIONS:-}" && test "$(uname -s)" = Linux
@@ -130,7 +130,7 @@ else
   pinned_checkout "$node" https://github.com/digitalSloth/go-zenon.git "$node_revision"
 fi
 python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" "$recorded_key" "$guest_key"
-if [[ "$mode" = submit-native || "$mode" = capture-native-release ]]; then
+if [[ "$mode" = submit-native || "$mode" = capture-native-release* || "$mode" = preflight-native-checkpoint ]]; then
   cp "$research/zeno-native-checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/"
 fi
 (
@@ -183,15 +183,15 @@ if [[ "$capture" = true ]]; then
   (
     cd "$devnet"
     args=("$work/vault_authorizer" "$work/pending.json")
-    if [[ "$mode" = capture-release || "$mode" = capture-native-release ]]; then args+=("$work/target.hex"); fi
+    if [[ "$mode" = capture-release || "$mode" = capture-native-release* ]]; then args+=("$work/target.hex"); fi
     timeout 24m npm exec --offline -- tsx flows/vault-authorizer.ts capture-pending "${args[@]}"
   )
-  if [[ "$mode" = capture-native-release ]]; then
+  if [[ "$mode" = capture-native-release* ]]; then
     checkpoint_command --check-genesis
   fi
   timeout 120s "$work/validity-witness" "$work"
   timeout 4m "${compose[@]}" stop --timeout 45 "${nodes[@]}"
-  if [[ "$mode" = capture ]]; then
+  if [[ "$mode" = capture || "$mode" = capture-native-release-checkpoint ]]; then
     sudo python3 -B "$source_dir/checkpoint.py" save "$work/checkpoint.tar"
     sudo chown --reference="$work" "$work/checkpoint.tar"
     chmod 0600 "$work/checkpoint.tar"
@@ -199,6 +199,9 @@ if [[ "$capture" = true ]]; then
 elif [[ "$mode" = submit-native ]]; then
   devnet_command 20m submit-release "$work"
   checkpoint_command --check-views
+elif [[ "$mode" = preflight-native-checkpoint ]]; then
+  checkpoint_command --check-genesis
+  devnet_command 5m preflight "$work"
 else
   devnet_command 18m "$mode" "$work"
 fi
