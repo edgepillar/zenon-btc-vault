@@ -1,6 +1,7 @@
 """Check the order of the release proof gate at the Bitcoin boundary."""
 
 from hashlib import sha256
+from itertools import product
 from pathlib import Path
 import unittest
 from unittest.mock import Mock, patch
@@ -167,9 +168,9 @@ class NativeProofReleaseTests(unittest.TestCase):
         intent = {**selection, **verified, "praxisSealSha256": seal_sha, "ciphertextSha256": seal["ciphertextSha256"],
                   "preProofHeight": 20, "preProofBlock": "07" * 32}
 
-        for refused in (None, "regtest", "ciphertext"):
+        for refused, sp1_proof_sha in product((None, "regtest", "ciphertext"), (None, "09" * 32)):
             with (
-                self.subTest(refused=refused),
+                self.subTest(refused=refused, sp1=sp1_proof_sha is not None),
                 patch.object(Path, "is_file", return_value=True),
                 patch.object(Path, "exists", return_value=False),
                 patch.object(gate, "regtest_registration", return_value={"height": 19}),
@@ -185,16 +186,18 @@ class NativeProofReleaseTests(unittest.TestCase):
                 if refused == "regtest":
                     check.side_effect = RegtestError("The regtest checkpoint was refused")
 
-                def open_payout(*_):
+                def open_payout(*_, **opening):
                     verify.assert_called_once()
                     check.assert_called_once()
+                    self.assertEqual(opening, {} if sp1_proof_sha is None else {"sp1_proof_sha": sp1_proof_sha})
                     if refused == "ciphertext":
                         raise RegtestError("The ciphertext was refused")
                     return raw
 
                 def confirm():
                     gate.confirm(work, None, registration, seal_sha=seal_sha, ciphertext=work / "ciphertext",
-                                 opened_payout=work / "payout", baby_steps=1, giant_steps=1, proof_b_sha="08" * 32)
+                                 opened_payout=work / "payout", baby_steps=1, giant_steps=1,
+                                 proof_b_sha="08" * 32, sp1_proof_sha=sp1_proof_sha)
 
                 with patch.object(gate.praxis_payout, "open_payout", side_effect=open_payout) as opening:
                     if refused is not None:
@@ -210,6 +213,7 @@ class NativeProofReleaseTests(unittest.TestCase):
                             Mock(call=Mock(side_effect=[20, intent["preProofBlock"]])), None,
                         )
                         self.assertEqual(result["praxisCiphertext"]["sealSha256"], seal_sha)
+                        self.assertEqual(result["praxisCiphertext"].get("sp1ProofSha256"), sp1_proof_sha)
                         self.assertEqual(result["bundleSha256"], "08" * 32)
                 check.assert_called_once_with(work, None, {"height": 19}, None, intent)
                 self.assertEqual(witness.call_args.kwargs["signed_digest"], seal["signedBytesSha256"])

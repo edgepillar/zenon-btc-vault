@@ -45,8 +45,9 @@ class PraxisPayoutTests(unittest.TestCase):
         for schema in (4, 5, praxis.SP1_REGISTRATION_SCHEMA):
             with self.subTest(schema=schema):
                 self.check_archived_praxis_release(schema)
-        with self.subTest(schema=praxis.SP1_REGISTRATION_SCHEMA, sp1_layout="windowed"):
-            self.check_archived_praxis_release(praxis.SP1_REGISTRATION_SCHEMA, sp1_layout="windowed")
+        for layout in praxis.SP1_LAYOUTS:
+            with self.subTest(schema=praxis.SP1_REGISTRATION_SCHEMA, sp1_layout=layout):
+                self.check_archived_praxis_release(praxis.SP1_REGISTRATION_SCHEMA, sp1_layout=layout)
 
     def check_archived_praxis_release(self, schema, *, sp1_layout=None):
         work = Path("/regtest-fixture")
