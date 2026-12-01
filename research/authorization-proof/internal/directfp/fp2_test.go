@@ -14,7 +14,7 @@ type nonzeroFp2Circuit struct{ Value Fp2 }
 
 func (c *nonzeroFp2Circuit) Define(api frontend.API) error {
 	assertCanonical(api, c.Value.A0, c.Value.A1)
-	(field{api}).assertNonzero2(c.Value)
+	(field{api: api}).assertNonzero2(c.Value)
 	return nil
 }
 
@@ -46,7 +46,7 @@ type distinctFp2Circuit struct{ Left, Right Fp2 }
 
 func (c *distinctFp2Circuit) Define(api frontend.API) error {
 	assertCanonical(api, c.Left.A0, c.Left.A1, c.Right.A0, c.Right.A1)
-	(field{api}).assertDistinct2(c.Left, c.Right)
+	(field{api: api}).assertDistinct2(c.Left, c.Right)
 	return nil
 }
 

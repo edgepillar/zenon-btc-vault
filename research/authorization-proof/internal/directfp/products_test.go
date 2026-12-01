@@ -18,7 +18,7 @@ func (c *boundedProductSumCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Left)
 	rangeLimbs(api, c.Right)
 	one := singleLimb(1)
-	f := field{api}
+	f := field{api: api}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, -1, nil}, {c.Left, one, 1, nil}, {c.Right, one, 1, nil},
 	}, &c.Result, true)
@@ -69,13 +69,17 @@ func TestBoundedProductSum(t *testing.T) {
 type foldedZeroProductSumCircuit struct {
 	Left, Right, Result Limbs
 	Sign                int64 `gnark:"-"`
+	Compact             bool  `gnark:"-"`
 }
 
 func (c *foldedZeroProductSumCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Left)
 	rangeLimbs(api, c.Right)
 	assertCanonical(api, c.Result)
-	f := field{api}
+	f := field{api: api}
+	if c.Compact {
+		f.compactFold = &foldedOperandCache{}
+	}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, 255 * c.Sign, nil}, {c.Result, singleLimb(1), -c.Sign, nil},
 	}, &zero, true)
@@ -88,26 +92,28 @@ func TestFoldedZeroProductSum(t *testing.T) {
 	result := new(big.Int).Mul(maximum, maximum)
 	result.Mul(result, big.NewInt(255)).Mod(result, fp.Modulus())
 	modulus := ecc.BN254.ScalarField()
-	for _, sign := range []int64{1, -1} {
-		cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign})
-		if err != nil {
-			t.Fatal(err)
-		}
-		solve := func(value *big.Int) error {
-			witness, err := frontend.NewWitness(&foldedZeroProductSumCircuit{
-				Left: ValueOfFp(maximum), Right: ValueOfFp(maximum), Result: ValueOfFp(value), Sign: sign,
-			}, modulus)
+	for _, compact := range []bool{false, true} {
+		for _, sign := range []int64{1, -1} {
+			cs, err := frontend.Compile(modulus, r1cs.NewBuilder, &foldedZeroProductSumCircuit{Sign: sign, Compact: compact})
 			if err != nil {
 				t.Fatal(err)
 			}
-			return cs.IsSolved(witness)
-		}
-		if err := solve(result); err != nil {
-			t.Fatalf("folded product at maximum weight and sign %d: %v", sign, err)
-		}
-		changed := new(big.Int).Mod(new(big.Int).Add(result, one), fp.Modulus())
-		if err := solve(changed); err == nil {
-			t.Fatalf("folded product accepted the changed remainder at sign %d", sign)
+			solve := func(value *big.Int) error {
+				witness, err := frontend.NewWitness(&foldedZeroProductSumCircuit{
+					Left: ValueOfFp(maximum), Right: ValueOfFp(maximum), Result: ValueOfFp(value), Sign: sign, Compact: compact,
+				}, modulus)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cs.IsSolved(witness)
+			}
+			if err := solve(result); err != nil {
+				t.Fatalf("folded product at maximum weight and sign %d (compact=%t): %v", sign, compact, err)
+			}
+			changed := new(big.Int).Mod(new(big.Int).Add(result, one), fp.Modulus())
+			if err := solve(changed); err == nil {
+				t.Fatalf("folded product accepted the changed remainder at sign %d (compact=%t)", sign, compact)
+			}
 		}
 	}
 }
@@ -118,7 +124,7 @@ type foldedLiteralCancellationCircuit struct {
 
 func (c *foldedLiteralCancellationCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Input)
-	f := field{api}
+	f := field{api: api}
 	pMinusOne := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
 	f.assertProductSum([]weightedProduct{
 		{c.Input, ValueOfFp(pMinusOne), 1, nil},
@@ -161,7 +167,7 @@ type boundedMillerInterceptCircuit struct {
 func (c *boundedMillerInterceptCircuit) Define(api frontend.API) error {
 	assertCanonical(api, c.Before.X.A0, c.Before.X.A1, c.Before.Y.A0, c.Before.Y.A1,
 		c.Line.C3.A0, c.Line.C3.A1, c.InterceptScale)
-	(field{api}).assertG2LineStep(c.Before, c.Before.X, c.After, c.Line, c.InterceptScale)
+	(field{api: api}).assertG2LineStep(c.Before, c.Before.X, c.After, c.Line, c.InterceptScale)
 	return nil
 }
 
@@ -230,7 +236,7 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 	for _, value := range []Limbs{c.Left, c.Scale, c.Result} {
 		rangeLimbs(api, value)
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertMillerShiftedScale(c.Scale, c.Shifted)
 	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
 	if c.ProduceRemainder {

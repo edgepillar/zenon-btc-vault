@@ -19,7 +19,7 @@ type fixedMultiplierCircuit struct {
 
 func (c *fixedMultiplierCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Value)
-	result := (field{api}).mulFixed(c.Value, c.Ratio, c.AddOne, c.BoundedOutput)
+	result := (field{api: api}).mulFixed(c.Value, c.Ratio, c.AddOne, c.BoundedOutput)
 	for i := range result {
 		api.AssertIsEqual(result[i], c.Result[i])
 	}
@@ -76,7 +76,7 @@ type fixedMillerLinearCircuit struct {
 
 func (c *fixedMillerLinearCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Value)
-	f := field{api}
+	f := field{api: api}
 	f.assertMillerShiftedScale(c.Value, c.Shifted)
 	result := f.millerFixedMul(c.Value, c.Shifted, c.Coefficient, true, false)
 	for i := range result {

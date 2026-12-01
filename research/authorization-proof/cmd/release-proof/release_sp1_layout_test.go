@@ -83,7 +83,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 	var selected *bqs.LinkedQuadraticSystem
 	var selectedBudget, selectedDomain, selectedRowPoints int
 	var selectedBytes int64
-	for _, budget := range []int{2, 32, 128, 255, sp1PraxisProductBudget, 1023, 2047} {
+	for _, budget := range []int{2, 32, 128, 255, 511, sp1PraxisProductBudget, 2047} {
 		compact, err := system.SubstituteProducts(budget)
 		if err != nil {
 			t.Fatal(err)
@@ -134,7 +134,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 			}
 		}
 		start := time.Now()
-		written, digest, err := praxis.MeasureBN254Auxiliary(t.Context(), profile, selected, 64<<20)
+		written, digest, err := praxis.MeasureBN254Auxiliary(t.Context(), profile, selected, 128<<20)
 		if err != nil {
 			t.Fatal(err)
 		}

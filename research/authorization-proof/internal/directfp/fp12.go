@@ -29,7 +29,7 @@ func AssertTargetMul(api frontend.API, a, b, result Fp12) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertCanonical12(a)
 	f.assertCanonical12(b)
 	f.convolveTower(a.powers(), b.powers(), 6, false, result.powers(), false)

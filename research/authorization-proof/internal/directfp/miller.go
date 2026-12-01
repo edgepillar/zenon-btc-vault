@@ -36,7 +36,7 @@ func AssertMillerNormalization(api frontend.API, x, y Limbs, scale MillerScale) 
 	if err := assertMulCanonical(api, y, scale.YInverse, singleLimb(1)); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	return assertMulCanonical(api, y, scale.NegXOverY, f.sub(zero, x))
 }
 
@@ -63,7 +63,7 @@ func (f field) checkMillerInputs(linked bool, elements ...Limbs) {
 		return
 	}
 	for _, element := range elements {
-		rangeLimbs(f.api, element)
+		f.rangeFoldedLimbs(element)
 	}
 }
 
@@ -108,7 +108,10 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			return errors.New("unsupported folded fixed Miller line shape")
 		}
 	}
-	f := field{api}
+	f := field{api: api}
+	if foldFixed {
+		f.compactFold = &foldedOperandCache{}
+	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
 	}
@@ -278,8 +281,8 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		work = middle[0]
 		for _, coefficient := range work.components() {
-			rangeLimbs(api, coefficient.A0)
-			rangeLimbs(api, coefficient.A1)
+			f.rangeFoldedLimbs(coefficient.A0)
+			f.rangeFoldedLimbs(coefficient.A1)
 		}
 		f.assertTowerProductEquality(before.powers(), before.powers(), work.powers(), divisor, true, !negativeResidue, false)
 	}

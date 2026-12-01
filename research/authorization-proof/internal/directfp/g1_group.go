@@ -42,7 +42,7 @@ func AssertG1Sum(api frontend.API, a, b, result G1Point) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertAffineG1(f.addProjectiveG1(f.projectiveG1(a), f.projectiveG1(b)), result)
 	return nil
 }

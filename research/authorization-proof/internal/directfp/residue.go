@@ -17,7 +17,7 @@ func AssertMillerResidue(api frontend.API, accumulator, inverse Fp12, correction
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertCanonical12(accumulator)
 	f.assertCanonical12(inverse)
 	for _, coefficient := range [...]Fp2{correction.B0, correction.B1, correction.B2} {
@@ -43,7 +43,7 @@ func AssertFoldedMillerResidue(api frontend.API, accumulator, inverse Fp12, corr
 	if widerScalarField(api.Compiler().Field()) || fixedInverse.IsZero() {
 		return errors.New("folded Miller residue requires BN254 and an invertible fixed factor")
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertCanonical12(accumulator)
 	f.assertCanonical12(inverse)
 	f.assertNonzero12(accumulator)

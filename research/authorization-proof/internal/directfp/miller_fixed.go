@@ -119,7 +119,7 @@ func AssertMillerShiftedScales(api frontend.API, scale MillerScale, powers Mille
 	if len(shifts) != 2 && len(shifts) != 5 {
 		return errors.New("expected two or five bases for the fixed Miller scales")
 	}
-	f := field{api}
+	f := field{api: api}
 	bases := [5]Limbs{scale.NegXOverY, scale.YInverse, powers.XSquared, powers.YSquared, powers.XY}
 	for i, basis := range shifts {
 		f.assertMillerShiftedScale(bases[i], basis)

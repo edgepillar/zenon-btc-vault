@@ -23,7 +23,7 @@ const (
 	sp1ProofHeaderBytes = 4 + 3*fr.Bytes
 	sp1ProofBytes       = sp1ProofHeaderBytes + 2*bn254.SizeOfG1AffineUncompressed + bn254.SizeOfG2AffineUncompressed
 
-	sp1PraxisProductBudget = 511
+	sp1PraxisProductBudget = 1023
 	sp1PraxisSearchRange   = 1_736_375_024_658_487
 
 	// Necessary Lemma B.7 (I5) limit at the fixed search range and lambda=100.

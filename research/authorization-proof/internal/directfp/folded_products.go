@@ -12,19 +12,20 @@ import (
 
 func init() { solver.RegisterHint(foldedProductSumWitness) }
 
-const foldedColumns = 2*limbCount - 1
+const compactFoldedBits = 8
 
 // Centered representatives preserve the monomials modulo the base field.
-func foldRadixPowers(coefficient *big.Int) (powers [foldedColumns]*big.Int) {
+func foldRadixPowers(coefficient *big.Int, digitBits, digits int) []*big.Int {
 	p := fp.Modulus()
 	half := new(big.Int).Rsh(p, 1)
 	power := new(big.Int).Mod(coefficient, p)
+	powers := make([]*big.Int, 2*digits-1)
 	for i := range powers {
 		powers[i] = new(big.Int).Set(power)
 		if power.Cmp(half) > 0 {
 			powers[i].Sub(powers[i], p)
 		}
-		power.Lsh(power, limbBits).Mod(power, p)
+		power.Lsh(power, uint(digitBits)).Mod(power, p)
 	}
 	return powers
 }
@@ -37,28 +38,78 @@ func centeredResidue(value, modulus *big.Int) *big.Int {
 	return result
 }
 
-// Column bounds for a regular or unit left operand and a regular, wide
-// or unit right operand. A literal is absorbed into a radix coefficient
-// before using the unit operand.
-var foldedColumnBounds = func() (bounds [2][3][foldedColumns]int64) {
-	unit := [limbCount]int64{1}
-	for i, left := range [2][limbCount]int64{boundedLimbMax, unit} {
-		for j, right := range [3][limbCount]int64{boundedLimbMax, millerWideLimbMax, unit} {
+type foldedDigitFormat struct {
+	bits, digits int
+	bounds       [2][3][]int64
+}
+
+var (
+	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
+	compactFoldedFormat = newFoldedDigitFormat(compactFoldedBits, nil)
+)
+
+// The left operand is bounded or literal one. The right operand may
+// also use the wider fixed-line encoding of the original limb format.
+func newFoldedDigitFormat(bits int, wide []int64) foldedDigitFormat {
+	format := foldedDigitFormat{bits: bits, digits: (fp.Bits + bits - 1) / bits}
+	regular := make([]int64, format.digits)
+	for i := range regular {
+		regular[i] = (1 << min(bits, fp.Bits-i*bits)) - 1
+	}
+	unit := []int64{1}
+	for i, left := range [2][]int64{regular, unit} {
+		for j, right := range [3][]int64{regular, wide, unit} {
+			columns := make([]int64, 2*format.digits-1)
 			for k, a := range left {
 				for l, b := range right {
-					bounds[i][j][k+l] += a * b
+					columns[k+l] += a * b
 				}
 			}
+			format.bounds[i][j] = columns
 		}
 	}
-	return bounds
-}()
+	return format
+}
+
+type foldedOperand struct {
+	limbs Limbs
+	words []frontend.Variable
+}
+
+type foldedOperandCache struct{ values []foldedOperand }
+
+func (f field) foldedWords(limbs Limbs) []frontend.Variable {
+	if f.compactFold == nil {
+		return limbs[:]
+	}
+	for _, operand := range f.compactFold.values {
+		if reflect.DeepEqual(operand.limbs, limbs) {
+			return operand.words
+		}
+	}
+	digits := Decompose(f.api, limbs)
+	words := make([]frontend.Variable, compactFoldedFormat.digits)
+	for i := range words {
+		start := i * compactFoldedBits
+		words[i] = f.api.FromBinary(digits[start:min(start+compactFoldedBits, len(digits))]...)
+	}
+	f.compactFold.values = append(f.compactFold.values, foldedOperand{limbs, words})
+	return words
+}
+
+func (f field) rangeFoldedLimbs(limbs Limbs) {
+	if f.compactFold == nil {
+		rangeLimbs(f.api, limbs)
+	} else {
+		f.foldedWords(limbs)
+	}
+}
 
 type foldedTerm struct {
-	left, right Limbs
+	left, right []frontend.Variable
 	coefficient *big.Int
-	bounds      *[foldedColumns]int64
-	high, low   [foldedColumns]*big.Int
+	bounds      *[]int64
+	high, low   []*big.Int
 }
 
 func literalLimbs(api frontend.API, digits Limbs) (*big.Int, bool) {
@@ -73,7 +124,8 @@ func literalLimbs(api frontend.API, digits Limbs) (*big.Int, bool) {
 	return value, true
 }
 
-func prepareFoldedTerms(api frontend.API, terms []weightedProduct, wideStart int) []foldedTerm {
+func (f field) prepareFoldedTerms(terms []weightedProduct, wideStart int, format *foldedDigitFormat) []foldedTerm {
+	api := f.api
 	p := fp.Modulus()
 	one := singleLimb(1)
 	folded := make([]foldedTerm, 0, len(terms))
@@ -99,16 +151,17 @@ func prepareFoldedTerms(api frontend.API, terms []weightedProduct, wideStart int
 		if coefficient.Sign() == 0 {
 			continue
 		}
-		bounds := &foldedColumnBounds[leftKind][rightKind]
+		bounds := &format.bounds[leftKind][rightKind]
+		leftWords, rightWords := f.foldedWords(left), f.foldedWords(right)
 		index := len(folded)
 		for j, previous := range folded {
-			if previous.bounds == bounds && reflect.DeepEqual(previous.left, left) && reflect.DeepEqual(previous.right, right) {
+			if previous.bounds == bounds && reflect.DeepEqual(previous.left, leftWords) && reflect.DeepEqual(previous.right, rightWords) {
 				index = j
 				break
 			}
 		}
 		if index == len(folded) {
-			folded = append(folded, foldedTerm{left: left, right: right, coefficient: coefficient, bounds: bounds})
+			folded = append(folded, foldedTerm{left: leftWords, right: rightWords, coefficient: coefficient, bounds: bounds})
 		} else {
 			combined := folded[index].coefficient
 			combined.Add(combined, coefficient).Mod(combined, p)
@@ -117,7 +170,8 @@ func prepareFoldedTerms(api frontend.API, terms []weightedProduct, wideStart int
 	result := folded[:0]
 	for _, term := range folded {
 		if term.coefficient.Sign() != 0 {
-			term.high = foldRadixPowers(term.coefficient)
+			term.high = foldRadixPowers(term.coefficient, format.bits, format.digits)
+			term.low = make([]*big.Int, len(term.high))
 			result = append(result, term)
 		}
 	}
@@ -140,7 +194,7 @@ func foldedSumInterval(terms []foldedTerm, low bool) (lower, upper *big.Int) {
 			powers = term.low
 		}
 		for i, value := range powers {
-			contribution.Mul(value, digit.SetInt64(term.bounds[i]))
+			contribution.Mul(value, digit.SetInt64((*term.bounds)[i]))
 			if contribution.Sign() < 0 {
 				lower.Add(lower, &contribution)
 			} else {
@@ -223,7 +277,14 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 	if wideStart < 0 || wideStart > len(products) {
 		panic("invalid folded product partition")
 	}
-	terms := prepareFoldedTerms(api, products, wideStart)
+	format := &regularFoldedFormat
+	if f.compactFold != nil {
+		if wideStart != len(products) {
+			panic("compact folded products require bounded operands")
+		}
+		format = &compactFoldedFormat
+	}
+	terms := f.prepareFoldedTerms(products, wideStart, format)
 	if len(terms) == 0 {
 		if target != nil {
 			for _, digit := range target {
@@ -240,8 +301,8 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 		}
 	}
 	shape := newFoldedProductShape(terms, remainderMax, api.Compiler().Field())
-	inputs := make([]frontend.Variable, 0, 3+len(terms)*3*limbCount)
-	inputs = append(inputs, shape.quotientBias, shape.carryBias, shape.lowBits)
+	inputs := make([]frontend.Variable, 0, 4+len(terms)*(limbCount+2*format.digits))
+	inputs = append(inputs, shape.quotientBias, shape.carryBias, shape.lowBits, format.bits)
 	for _, term := range terms {
 		coefficient := ValueOfFp(term.coefficient)
 		inputs = append(inputs, coefficient[:]...)
@@ -258,7 +319,7 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 		witness = witness[limbCount:]
 		target = &result
 		if bounded {
-			rangeLimbs(api, result)
+			f.rangeFoldedLimbs(result)
 		} else {
 			assertCanonical(api, result)
 		}
@@ -283,7 +344,7 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 
 func foldedProductSum(api frontend.API, terms []foldedTerm, low bool) frontend.Variable {
 	// Terms with the same left operand share a right linear form per digit.
-	type productRows struct{ left, right Limbs }
+	type productRows struct{ left, right []frontend.Variable }
 	var groups []productRows
 	for _, term := range terms {
 		powers := term.high
@@ -298,7 +359,11 @@ func foldedProductSum(api frontend.API, terms []foldedTerm, low bool) frontend.V
 			}
 		}
 		if index == len(groups) {
-			groups = append(groups, productRows{left: term.left, right: zero})
+			right := make([]frontend.Variable, len(term.left))
+			for i := range right {
+				right[i] = 0
+			}
+			groups = append(groups, productRows{left: term.left, right: right})
 		}
 		group := &groups[index]
 		for i := range term.left {
@@ -317,25 +382,33 @@ func foldedProductSum(api frontend.API, terms []foldedTerm, low bool) frontend.V
 }
 
 func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
-	const termWidth = 3 * limbCount
 	hasRemainder := len(out) == limbCount+2
-	if len(in) <= 3 || (len(in)-3)%termWidth != 0 || (len(out) != 2 && !hasRemainder) {
+	if len(in) <= 4 || (len(out) != 2 && !hasRemainder) {
 		return errors.New("unexpected folded product sum hint shape")
 	}
 	lowBits := in[2].Int64()
 	if lowBits < 1 || lowBits > fp.Bits {
 		return errors.New("invalid folded low modulus")
 	}
+	digitBits := int(in[3].Int64())
+	if digitBits != limbBits && digitBits != compactFoldedBits {
+		return errors.New("invalid folded digit width")
+	}
+	digits := (fp.Bits + digitBits - 1) / digitBits
+	termWidth := limbCount + 2*digits
+	if (len(in)-4)%termWidth != 0 {
+		return errors.New("unexpected folded product sum hint inputs")
+	}
 	p := fp.Modulus()
 	lowRadix := new(big.Int).Lsh(big.NewInt(1), uint(lowBits))
-	terms := in[3:]
+	terms := in[4:]
 	var sum, low, product big.Int
 	for i := 0; i < len(terms); i += termWidth {
-		powers := foldRadixPowers(fromWords(terms[i : i+limbCount]))
-		var columns [foldedColumns]big.Int
-		for left := range limbCount {
-			for right := range limbCount {
-				product.Mul(terms[i+limbCount+left], terms[i+2*limbCount+right])
+		powers := foldRadixPowers(fromWords(terms[i:i+limbCount]), digitBits, digits)
+		columns := make([]big.Int, len(powers))
+		for left := range digits {
+			for right := range digits {
+				product.Mul(terms[i+limbCount+left], terms[i+limbCount+digits+right])
 				columns[left+right].Add(&columns[left+right], &product)
 			}
 		}

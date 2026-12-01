@@ -21,7 +21,7 @@ func AssertG2Negation(api frontend.API, point, negative G2Point) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertCanonicalG2(point)
 	f.assertCanonicalG2(negative)
 	f.assertEqualG2(f.negG2(point), negative)
@@ -35,7 +35,7 @@ func AssertFiniteG2(api frontend.API, q G2Point) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertFiniteG2Curve(q)
 	// Example 1 of https://eprint.iacr.org/2022/348 gives the short-vector
 	// test Q = psi^3(2[s]Q) - psi^2([s]Q) - psi([s]Q) - [s]Q for this seed.
@@ -73,7 +73,7 @@ func AssertG2SubgroupFromMillerLoop(api frontend.API, q, loop G2Point) error {
 	if new(big.Int).GCD(nil, nil, order, big.NewInt(6)).Cmp(big.NewInt(1)) != 0 {
 		return errors.New("six must be coprime to the BN254 twist order")
 	}
-	f := field{api}
+	f := field{api: api}
 	f.assertFiniteG2Curve(q)
 	f.assertCanonicalG2(loop)
 	doubled := f.doubleG2(q)

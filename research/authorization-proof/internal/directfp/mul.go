@@ -78,7 +78,7 @@ func combineLimbs(api frontend.API, limbs []frontend.Variable) frontend.Variable
 func assertCanonical(api frontend.API, elements ...Limbs) {
 	limit := new(big.Int).Sub(fp.Modulus(), big.NewInt(1))
 	radix := 1 << windowBits
-	f := field{api}
+	f := field{api: api}
 	for _, element := range elements {
 		var windows [canonicalWindows]frontend.Variable
 		digits := Decompose(api, element)

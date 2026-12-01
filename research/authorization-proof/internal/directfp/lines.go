@@ -10,7 +10,7 @@ func AssertMillerG2Scaling(api frontend.API, s, y, interceptScale Limbs, points,
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	assertCanonical(api, s, y, interceptScale)
 	f.assertNonzeroLimbSum(f.sumLimbs(s), limbCount)
 	f.assertNonzeroLimbSum(f.sumLimbs(y), limbCount)
@@ -38,7 +38,7 @@ func AssertG2DoubleLine(api frontend.API, before, after G2Point, line MillerLine
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
 	f.checkMillerInputs(linked, line.C3.A0, line.C3.A1)
 	f.assertDoubleSlopeG2(before, line.C3, !linked)
@@ -52,7 +52,7 @@ func AssertG2DoubleAddLines(api frontend.API, before, addend, after G2Point, lin
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	first, second := lines[0].C3, lines[1].C3
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
 		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
@@ -74,7 +74,7 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	f.checkMillerInputs(linked, interceptScale, before.X.A0, before.X.A1, before.Y.A0, before.Y.A1,
 		addend.X.A0, addend.X.A1, addend.Y.A0, addend.Y.A1)
 	doubling, first, second := lines[0].C3, lines[1].C3, lines[2].C3
@@ -144,7 +144,7 @@ func AssertG2FrobeniusLines(api frontend.API, base, before G2Point, lines [2]Mil
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	f := field{api}
+	f := field{api: api}
 	first, second := lines[1].C3, lines[0].C3
 	f.checkMillerInputs(linked, interceptScale, base.X.A0, base.X.A1, base.Y.A0, base.Y.A1,
 		before.X.A0, before.X.A1, before.Y.A0, before.Y.A1)
