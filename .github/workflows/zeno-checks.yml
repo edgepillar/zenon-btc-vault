@@ -988,6 +988,10 @@ jobs:
               python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
                 --witness-bits 654480 --bn254-search-range "$range" > "$work/params-654480-$range.json"
             done
+            for coordinates in 480000 500000 520000; do
+              python3 -B "$parameter_check" --bn254-envelope --bn254-coset-size 1024 --row-points 8388608 \
+                --witness-bits "$coordinates" --bn254-search-range 4503599627370496 > "$work/params-$coordinates-4503599627370496.json"
+            done
           else
             for rows in 77 103 127; do
               python3 -B "$parameter_check" --matrix-rows "$rows" > "$work/params-$rows.json"
@@ -1020,6 +1024,7 @@ jobs:
                        (591_053, (12_288, 16_384, 32_768)),
                        ('654480-4503599627370496', (8_192, 12_288, 16_384)),
                        ('654480-18446744073709551614', (8_192, 12_288, 16_384))]
+              cases.extend((f'{bits}-{2**52}', (16_384, 32_768)) for bits in (480_000, 500_000, 520_000))
           else:
               cases = [(77, (12_288, 16_384)), (103, (16_384, 24_576)), (127, (20_480, 32_768))]
           for profile, caps in cases:
