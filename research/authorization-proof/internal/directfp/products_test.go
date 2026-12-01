@@ -66,6 +66,59 @@ func TestBoundedProductSum(t *testing.T) {
 	}
 }
 
+type boundedMillerInterceptCircuit struct {
+	Before, After  G2Point
+	Line           MillerLine
+	InterceptScale Limbs
+}
+
+func (c *boundedMillerInterceptCircuit) Define(api frontend.API) error {
+	assertCanonical(api, c.Before.X.A0, c.Before.X.A1, c.Before.Y.A0, c.Before.Y.A1,
+		c.Line.C3.A0, c.Line.C3.A1, c.InterceptScale)
+	(field{api}).assertG2LineStep(c.Before, c.Before.X, c.After, c.Line, c.InterceptScale)
+	return nil
+}
+
+func TestBoundedMillerIntercept(t *testing.T) {
+	one := big.NewInt(1)
+	pMinusOne := new(big.Int).Sub(fp.Modulus(), one)
+	pPlusOne := new(big.Int).Add(fp.Modulus(), one)
+	valid := boundedMillerInterceptCircuit{
+		Before: G2Point{X: Fp2{singleLimb(1), zero}, Y: Fp2{zero, zero}},
+		After: G2Point{X: Fp2{ValueOfFp(pMinusOne), zero}, Y: Fp2{singleLimb(2), zero}},
+		Line: MillerLine{C3: Fp2{singleLimb(1), zero}, C4: Fp2{ValueOfFp(pPlusOne), zero}},
+		InterceptScale: singleLimb(1),
+	}
+	for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
+		t.Run(curve.String(), func(t *testing.T) {
+			cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, &boundedMillerInterceptCircuit{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			solve := func(assignment boundedMillerInterceptCircuit) error {
+				w, err := frontend.NewWitness(&assignment, curve.ScalarField())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return cs.IsSolved(w)
+			}
+			if err := solve(valid); err != nil {
+				t.Fatalf("an equivalent bounded intercept was rejected: %v", err)
+			}
+			changed := valid
+			changed.Line.C4.A0 = ValueOfFp(new(big.Int).Add(pPlusOne, one))
+			if err := solve(changed); err == nil {
+				t.Fatal("a changed intercept residue was accepted")
+			}
+			changed = valid
+			changed.Line.C4.A0 = ValueOfFp(new(big.Int).Lsh(one, fp.Bits))
+			if err := solve(changed); err == nil {
+				t.Fatal("an intercept outside the 254-bit range was accepted")
+			}
+		})
+	}
+}
+
 func TestProductSumCarryBounds(t *testing.T) {
 	one := big.NewInt(1)
 	radix := new(big.Int).Lsh(one, limbBits)

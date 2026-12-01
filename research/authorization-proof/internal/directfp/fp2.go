@@ -3,6 +3,7 @@ package directfp
 import (
 	"errors"
 	"math/big"
+	"math/bits"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
@@ -84,42 +85,41 @@ func (f field) assertNonzero2(value Fp2) {
 	f.assertNonzeroLimbSum(f.api.Add(f.sumLimbs(value.A0), f.sumLimbs(value.A1)), 2*limbCount)
 }
 
-// assertDistinct2 requires a positive signed difference at a selected limb.
-// Canonical inputs are distinct in Fp2 exactly when a limb differs. Each
-// difference has magnitude below 2^limbBits, so the signed one-hot selection
-// and the range check agree as integers on both supported circuit fields.
+// assertDistinct2 selects one limb of two canonical Fp2 values. Adding
+// 2^limbBits to the selected difference puts it in [1, 2^(limbBits+1)-1].
+// Its low bits are all zero exactly when the selected difference is zero.
 func (f field) assertDistinct2(a, b Fp2) {
 	const width = 2 * limbCount
 	inputs := fp2Inputs(a, b)
-	choices := f.hint(selectDifferentLimb, 2*width, inputs...)
-	var count, gap frontend.Variable = 0, 0
-	for i := range width {
-		positive, negative := choices[i], choices[i+width]
-		f.api.AssertIsBoolean(positive)
-		f.api.AssertIsBoolean(negative)
-		count = f.api.Add(count, positive, negative)
+	choices := f.hint(selectDifferentLimb, width, inputs...)
+	var count frontend.Variable = 0
+	var gap frontend.Variable = 1 << limbBits
+	for i, selected := range choices {
+		f.api.AssertIsBoolean(selected)
+		count = f.api.Add(count, selected)
 		difference := f.api.Sub(inputs[i], inputs[i+width])
-		gap = f.api.Add(gap, f.api.Mul(f.api.Sub(positive, negative), difference))
+		gap = f.api.Add(gap, f.api.Mul(selected, difference))
 	}
 	f.api.AssertIsEqual(count, 1)
-	f.api.ToBinary(f.api.Sub(gap, 1), limbBits)
+	digits := f.api.ToBinary(gap, limbBits+1)
+	var lowWeight frontend.Variable = 0
+	for _, digit := range digits[:limbBits] {
+		lowWeight = f.api.Add(lowWeight, digit)
+	}
+	f.api.ToBinary(f.api.Sub(lowWeight, 1), bits.Len(uint(limbBits-1)))
 }
 
 func selectDifferentLimb(_ *big.Int, in, out []*big.Int) error {
 	const width = 2 * limbCount
-	if len(in) != 2*width || len(out) != 2*width {
+	if len(in) != 2*width || len(out) != width {
 		return errors.New("unexpected Fp2 limb selection hint shape")
 	}
 	for _, digit := range out {
 		digit.SetUint64(0)
 	}
 	for i := range width {
-		switch in[i].Cmp(in[i+width]) {
-		case 1:
+		if in[i].Cmp(in[i+width]) != 0 {
 			out[i].SetUint64(1)
-			return nil
-		case -1:
-			out[i+width].SetUint64(1)
 			return nil
 		}
 	}

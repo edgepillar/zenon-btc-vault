@@ -90,7 +90,7 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 	one := singleLimb(1)
 	for i, y := range [2]Limbs{addend.Y.A0, addend.Y.A1} {
 		terms := append(slopeTerms[i], middleY[i]...)
-		f.reduceProductSum(append(terms, weightedProduct{y, one, -1}), &zero, false)
+		f.reduceProductSum(append(terms, weightedProduct{y, one, -1}), &zero, true)
 	}
 	xTerms = g2SlopeX(middleX, addend.X, first)
 	x3 := Fp2{f.productSum(xTerms[0]), f.productSum(xTerms[1])}
@@ -103,15 +103,16 @@ func AssertG2DoubleThenAddLines(api frontend.API, before, addend, after G2Point,
 			term.weight *= 2
 			terms = append(terms, term)
 		}
-		f.reduceProductSum(terms, &zero, false)
+		f.reduceProductSum(terms, &zero, true)
 	}
 	for _, line := range lines[1:] {
-		assertCanonical(api, line.C4.A0, line.C4.A1)
+		rangeLimbs(api, line.C4.A0)
+		rangeLimbs(api, line.C4.A1)
 		// X*slope - interceptScale*C4 must agree with the Y from
 		// the doubling. g2LineY uses the opposite sign.
 		terms := g2LineY(middleX, line, interceptScale)
 		for i := range terms {
-			f.reduceProductSum(append(terms[i], middleY[i]...), &zero, false)
+			f.reduceProductSum(append(terms[i], middleY[i]...), &zero, true)
 		}
 	}
 	f.assertG2LineOutput(middleX, x3, after, lines[2], interceptScale)
@@ -163,8 +164,8 @@ func (f field) assertG2LineOutput(beforeX, otherX Fp2, after G2Point, line Mille
 	f.assertProductSum(xTerms[0], after.X.A0)
 	f.assertProductSum(xTerms[1], after.X.A1)
 	yTerms := g2LineY(after.X, line, interceptScale)
-	f.assertProductSum(yTerms[0], after.Y.A0)
-	f.assertProductSum(yTerms[1], after.Y.A1)
+	f.reduceProductSum(yTerms[0], &after.Y.A0, true)
+	f.reduceProductSum(yTerms[1], &after.Y.A1, true)
 }
 
 // g2LineY returns the product terms of interceptScale*C4 - slope*X.
@@ -178,12 +179,15 @@ func g2LineY(x Fp2, line MillerLine, interceptScale Limbs) [2][]weightedProduct 
 
 func (f field) assertMillerIntercept(point G2Point, line MillerLine, interceptScale Limbs) {
 	slope := line.C3
-	assertCanonical(f.api, line.C4.A0, line.C4.A1)
+	// The intercept is consumed only modulo p. Its limb representation
+	// still has the same 254-bit bound as a canonical field element.
+	rangeLimbs(f.api, line.C4.A0)
+	rangeLimbs(f.api, line.C4.A1)
 	one := singleLimb(1)
 	f.reduceProductSum([]weightedProduct{
 		{slope.A0, point.X.A0, 1}, {slope.A1, point.X.A1, -1}, {point.Y.A0, one, -1}, {line.C4.A0, interceptScale, -1},
-	}, &zero, false)
+	}, &zero, true)
 	f.reduceProductSum([]weightedProduct{
 		{slope.A0, point.X.A1, 1}, {slope.A1, point.X.A0, 1}, {point.Y.A1, one, -1}, {line.C4.A1, interceptScale, -1},
-	}, &zero, false)
+	}, &zero, true)
 }
