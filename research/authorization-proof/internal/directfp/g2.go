@@ -170,7 +170,7 @@ func (f field) addSlopeG2(a, b G2Point) Fp2 {
 	den := f.sub2(b.X, a.X)
 	f.assertNonzero2(den)
 	slope := f.slopeHint(g2AddSlopeWitness, a.Y, b.Y, den)
-	one := singleLimb(1)
+	one := Limbs{1, 0, 0, 0, 0, 0}
 	f.assertProductSum([]weightedProduct{
 		{slope.A0, den.A0, 1}, {slope.A1, den.A1, -1},
 		{a.Y.A0, one, 1}, {b.Y.A0, one, -1},
@@ -185,7 +185,7 @@ func (f field) addSlopeG2(a, b G2Point) Fp2 {
 // g2SlopeX encodes x' = slope² - x1 - x2 in one reduction per
 // coefficient. The signed products avoid intermediate field reductions.
 func g2SlopeX(x1, x2, slope Fp2) [2][]weightedProduct {
-	one := singleLimb(1)
+	one := Limbs{1, 0, 0, 0, 0, 0}
 	return [2][]weightedProduct{
 		{{slope.A0, slope.A0, 1}, {slope.A1, slope.A1, -1}, {x1.A0, one, -1}, {x2.A0, one, -1}},
 		{{slope.A0, slope.A1, 2}, {x1.A1, one, -1}, {x2.A1, one, -1}},
@@ -195,7 +195,7 @@ func g2SlopeX(x1, x2, slope Fp2) [2][]weightedProduct {
 // g2SlopeY expands y' = slope*(x1 - x') - y1 coefficient by
 // coefficient so that each output uses only one modular reduction.
 func g2SlopeY(before G2Point, x, slope Fp2) [2][]weightedProduct {
-	one := singleLimb(1)
+	one := Limbs{1, 0, 0, 0, 0, 0}
 	return [2][]weightedProduct{
 		{
 			{slope.A0, before.X.A0, 1}, {slope.A1, before.X.A1, -1},

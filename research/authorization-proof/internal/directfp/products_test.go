@@ -17,7 +17,7 @@ type boundedProductSumCircuit struct {
 func (c *boundedProductSumCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Left)
 	rangeLimbs(api, c.Right)
-	one := singleLimb(1)
+	one := Limbs{1, 0, 0, 0, 0, 0}
 	f := field{api}
 	f.reduceProductSum([]weightedProduct{
 		{c.Left, c.Right, -1}, {c.Left, one, 1}, {c.Right, one, 1},

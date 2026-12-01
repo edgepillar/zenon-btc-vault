@@ -38,7 +38,7 @@ func (f field) assertNonzero12(root Fp12) {
 			sum = f.api.Add(sum, coefficient.A0[i], coefficient.A1[i])
 		}
 	}
-	// The 180 nonnegative canonical limbs sum to less than 2^26.
+	// The 72 nonnegative canonical limbs sum to less than 2^55.
 	f.api.AssertIsDifferent(sum, 0)
 }
 
