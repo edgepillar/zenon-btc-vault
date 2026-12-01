@@ -117,10 +117,8 @@ func (c *millerWideProductCircuit) Define(api frontend.API) error {
 	for _, value := range []Limbs{c.Left, c.Scale, c.Result} {
 		rangeLimbs(api, value)
 	}
-	for _, shifted := range c.Shifted {
-		rangeLimbs(api, shifted)
-	}
 	f := field{api}
+	f.assertMillerShiftedScale(c.Scale, c.Shifted)
 	wide := f.millerFixedWide(c.Scale, c.Shifted, c.Coefficient, true, false)
 	f.assertMillerWideProductSum([]weightedProduct{{c.Left, wide, 255}, {c.Result, singleLimb(1), -1}})
 	return nil
@@ -130,16 +128,18 @@ func TestMillerWideProduct(t *testing.T) {
 	const maxDigit = 1<<millerChunkBits - 1
 	one, p := big.NewInt(1), fp.Modulus()
 	maxValue := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
-	wide := new(big.Int).Mul(maxValue, big.NewInt(millerChunkCount*maxDigit))
+	maxScale := new(big.Int).Sub(p, one)
+	coefficient := new(big.Int).Sub(new(big.Int).Lsh(one, millerChunkCount*millerChunkBits), one)
+	wide := new(big.Int).Mul(maxScale, coefficient)
 	wide.Add(wide, one)
 	result := new(big.Int).Mul(maxValue, wide)
 	result.Mul(result, big.NewInt(255)).Mod(result, p)
-	valid := millerWideProductCircuit{Left: ValueOfFp(maxValue), Scale: ValueOfFp(maxValue), Result: ValueOfFp(result)}
+	valid := millerWideProductCircuit{Left: ValueOfFp(maxValue), Scale: ValueOfFp(maxScale), Result: ValueOfFp(result)}
+	var scale fp.Element
+	scale.SetBigInt(maxScale)
+	valid.Shifted = ValueOfMillerShiftedScale(scale)
 	for i := range valid.Coefficient {
 		valid.Coefficient[i] = uint64(maxDigit)
-	}
-	for i := range valid.Shifted {
-		valid.Shifted[i] = valid.Scale
 	}
 	changed := valid
 	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(result, one), p))

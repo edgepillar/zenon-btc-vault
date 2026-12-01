@@ -123,11 +123,6 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 				return err
 			}
 		}
-		for _, shifts := range basis {
-			for _, shift := range shifts {
-				rangeLimbs(api, shift)
-			}
-		}
 		evaluated = append(evaluated, MillerLine{
 			C3: Fp2{
 				f.millerFixedMul(scale.NegXOverY, basis[0], line.R0[0], false, linkedInputs),
@@ -177,9 +172,6 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		for power, coefficient := range pair.Coefficients {
 			shifts := basis[order[power]]
-			for _, shift := range shifts {
-				rangeLimbs(api, shift)
-			}
 			terms[power] = towerTerm{power, Fp2{
 				evaluate(weights[power], shifts, coefficient[0], power == 0, linkedInputs),
 				evaluate(weights[power], shifts, coefficient[1], false, linkedInputs),

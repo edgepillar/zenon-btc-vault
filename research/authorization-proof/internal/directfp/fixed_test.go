@@ -76,10 +76,9 @@ type fixedMillerLinearCircuit struct {
 
 func (c *fixedMillerLinearCircuit) Define(api frontend.API) error {
 	rangeLimbs(api, c.Value)
-	for _, value := range c.Shifted {
-		rangeLimbs(api, value)
-	}
-	result := (field{api}).millerFixedMul(c.Value, c.Shifted, c.Coefficient, true, false)
+	f := field{api}
+	f.assertMillerShiftedScale(c.Value, c.Shifted)
+	result := f.millerFixedMul(c.Value, c.Shifted, c.Coefficient, true, false)
 	for i := range result {
 		api.AssertIsEqual(result[i], c.Result[i])
 	}
@@ -89,15 +88,16 @@ func (c *fixedMillerLinearCircuit) Define(api frontend.API) error {
 func TestFixedMillerLinear(t *testing.T) {
 	const maxDigit = 1<<millerChunkBits - 1
 	one, p := big.NewInt(1), fp.Modulus()
-	maximum := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
-	want := new(big.Int).Mul(maximum, big.NewInt(millerChunkCount*maxDigit))
+	maximum := new(big.Int).Sub(p, one)
+	coefficient := new(big.Int).Sub(new(big.Int).Lsh(one, millerChunkCount*millerChunkBits), one)
+	want := new(big.Int).Mul(maximum, coefficient)
 	want.Add(want, one).Mod(want, p)
 	valid := fixedMillerLinearCircuit{Value: ValueOfFp(maximum), Result: ValueOfFp(want)}
+	var scale fp.Element
+	scale.SetBigInt(maximum)
+	valid.Shifted = ValueOfMillerShiftedScale(scale)
 	for i := range valid.Coefficient {
 		valid.Coefficient[i] = uint64(maxDigit)
-	}
-	for i := range valid.Shifted {
-		valid.Shifted[i] = valid.Value
 	}
 	changed := valid
 	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(want, one), p))
@@ -120,6 +120,15 @@ func TestFixedMillerLinear(t *testing.T) {
 			}
 			if err := cs.IsSolved(w); err == nil {
 				t.Fatal("fixed Miller reduction accepted a changed remainder")
+			}
+			changedCarry := valid
+			changedCarry.Shifted.Carries[0] = valid.Shifted.Carries[0].(uint64) ^ 1
+			w, err = frontend.NewWitness(&changedCarry, curve.ScalarField())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cs.IsSolved(w); err == nil {
+				t.Fatal("fixed Miller reduction accepted a changed shift carry")
 			}
 		})
 	}

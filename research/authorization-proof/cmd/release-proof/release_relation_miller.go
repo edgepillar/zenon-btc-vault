@@ -52,7 +52,7 @@ type directMillerStep struct {
 	Square        bool                           `gnark:"-"`
 	LinkedInputs  bool                           `gnark:"-"`
 	Lines         []directfp.MillerLine          `gnark:",public"`
-	FixedLines    []directfp.FixedMillerLine     `gnark:",public"`
+	FixedLines    []directfp.FixedMillerLine     `gnark:"-"`
 	FixedPairs    []directfp.FixedMillerLinePair
 	Scales        []directfp.MillerScale
 	Shifted       [][]directfp.MillerShiftedScale
@@ -267,7 +267,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			}
 			changed = normalization
 			changed.Shifted = slices.Clone(normalization.Shifted)
-			shift := &changed.Shifted[0][0][0][0]
+			shift := &changed.Shifted[0][0].Quotient[0]
 			*shift = (*shift).(uint64) ^ 1
 			if err := solveReleaseRelation(normalize, &changed); !errors.As(err, &rejected) {
 				return fmt.Errorf("the normalization circuit must refuse a changed shifted scale: %v", err)
@@ -278,40 +278,28 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	// The links use the checked inverse/root for the initial accumulator
 	// and residue factors, previous canonical outputs for later rounds,
 	// checked G1 scales and G2 line outputs, or fixed key line constants.
-	compileStep := func(name string, square bool, linesPerPair, residueFactors int, pairs []directfp.FixedMillerLinePair) (constraint.ConstraintSystem, error) {
-		lineCount, fixedLines := fixedStart, len(points)-fixedStart
-		shiftCount := 2
-		if linesPerPair == 2 {
-			lineCount, fixedLines = 2*fixedStart, 0
-			shiftCount = 5
-		}
-		shifted := make([][]directfp.MillerShiftedScale, len(points)-fixedStart)
+	compileStep := func(round int, assignment *directMillerStep) (constraint.ConstraintSystem, error) {
+		shifted := make([][]directfp.MillerShiftedScale, len(assignment.Shifted))
 		for i := range shifted {
-			shifted[i] = make([]directfp.MillerShiftedScale, shiftCount)
+			shifted[i] = make([]directfp.MillerShiftedScale, len(assignment.Shifted[i]))
 		}
-		middleCount := 0
-		if square && (residueFactors != 0 || (lineCount+fixedLines+1)/2+len(pairs) > 1) {
-			middleCount = 1
-		}
-		// The coefficients of paired verifying-key lines are literals.
-		// A wide coefficient then expands into a linear form in shared
-		// scales before it enters the quadratic product equations.
-		fixedPairs := make([]directfp.FixedMillerLinePair, len(pairs))
-		for i, pair := range pairs {
+		// Compile verifying-key coefficients as literals so the collapsed
+		// shifts stay linear in the shared quotient and remainder.
+		fixedPairs := make([]directfp.FixedMillerLinePair, len(assignment.FixedPairs))
+		for i, pair := range assignment.FixedPairs {
 			fixedPairs[i].Coefficients = pair.Coefficients
 		}
-		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
-			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
-			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)-fixedStart),
-			Shifted:    shifted,
-			FixedLines: make([]directfp.FixedMillerLine, fixedLines),
-			FixedPairs: fixedPairs,
-			Middle:     make([]directfp.Fp12, middleCount),
+		return link.compileStage(fmt.Sprintf("release-%s-miller-%d", kind, round), &directMillerStep{
+			Square:        round >= 0,
+			LinkedInputs:  link != nil,
+			ResidueFactor: make([]directfp.Fp12, len(assignment.ResidueFactor)),
+			Lines:         make([]directfp.MillerLine, len(assignment.Lines)),
+			Scales:        make([]directfp.MillerScale, len(assignment.Scales)),
+			Shifted:       shifted,
+			FixedLines:    assignment.FixedLines,
+			FixedPairs:    fixedPairs,
+			Middle:        make([]directfp.Fp12, len(assignment.Middle)),
 		})
-	}
-	double, err := compileStep("double", true, 1, 0, nil)
-	if err != nil {
-		return err
 	}
 	solveStep := func(cs constraint.ConstraintSystem, step *directMillerStep) (witness.Witness, any, error) {
 		w, err := frontend.NewWitness(step, ecc.BN254.ScalarField())
@@ -385,8 +373,6 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
 					step.Lines = append(step.Lines, directMillerLine(c3, c4))
 				} else if !useFixedPair {
-					field := fmt.Sprintf("FixedLines_%d", len(step.FixedLines))
-					ports = append(ports, fixedReleasePort(field))
 					step.FixedLines = append(step.FixedLines, directfp.FixedMillerLine{R0: fixedFp2(line.R0), R1: fixedFp2(line.R1)})
 				}
 				if (pair*lineCount+i)%2 == 0 {
@@ -410,12 +396,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			ports = append(ports, sharedReleasePort("Middle_0", resultWire+".square"))
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
-		cs := double
-		if lineCount == 2 {
-			cs, err = compileStep(fmt.Sprintf("paired-%d", round), round >= 0, lineCount, len(step.ResidueFactor), step.FixedPairs)
-			if err != nil {
-				return err
-			}
+		cs, err := compileStep(round, &step)
+		if err != nil {
+			return err
 		}
 		if link != nil {
 			if err := link.addStage(fmt.Sprintf("%s-miller-%d", kind, round), cs, &step, ports...); err != nil {
