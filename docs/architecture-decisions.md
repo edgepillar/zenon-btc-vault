@@ -2737,3 +2737,29 @@ canonical comparisons saves 11,594 private G2 coordinates. The
 5,514,629,323 bytes for the complete ciphertext with a 35-byte
 payload. The necessary 100-bit witness limit stays at 470,756.
 [SP1 layout and arithmetic result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46646785682/job/142640059028)
+
+#### Carrying G2 X coordinates and checked lines
+
+The main G2 Miller schedule carries X and the preceding line. If that
+line has slope `m` and intercept `d`, the next point's Y is `d-m*X`.
+For the original intercept scale `K`, choose `e` in Fp2 with `e²*K=1`.
+Scaling the twist coordinates by `(e²,e³)` makes the geometric
+intercept the C4 coefficient of the evaluated factor with lead `e`.
+The stage at each endpoint binds the rescaled trace to the original
+one. The Frobenius tail uses the original scale.
+
+The tangent equation and the X update reduce to
+`2*m*d = X²+2*X*Xnext`. A double-add uses incidence at both points
+of each line. Each variable pair in a nonzero digit divides by `e`
+so its odd powers stay sums of input coefficients. Multiplying or
+dividing a Miller factor by `e` preserves its class modulo Fp6.
+
+At `425481089c45e6085f9de7c2d6ad7cd94cb4320f` the layout uses
+733,092 coordinates, down by 28,122. It saves 21,188 private G2
+coordinates and 9,144 shared coordinates, with 2,210 additional
+private coordinates elsewhere. The 512-form layout streamed
+33,798,976 auxiliary bytes and projects 5,312,069,131 bytes for
+the complete 35-byte-payload ciphertext. The real- and imaginary-axis
+fixtures verified the packed rows and rejected a changed accumulator.
+The necessary 100-bit witness limit remains 470,756.
+[SP1 layout and compact Miller fixtures](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46648969406/job/142647682747)
