@@ -13,8 +13,10 @@ MATRIX_GRIDS = {
 }
 COMPACT_WITNESS_BITS = 5_990_415
 COMPACT_ROW_POINTS = 4_194_304
-SP1_WITNESS_BITS = 1_389_956
+SP1_WITNESS_BITS = 1_339_341
 SP1_ROW_POINTS = 8_388_608
+PRAXIS_SEARCH_RANGE = 1_736_375_024_658_487
+MAX_BN254_SEARCH_RANGE = (1 << 64) - 2
 
 
 def coordinate_points(grid):
@@ -28,7 +30,7 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
     ring_degree = 64
     left_legs, right_legs = MATRIX_GRIDS[matrix_rows]
     quotient_chunks, remainder_chunks = 11, 8
-    search_range = 1_736_375_024_658_487
+    search_range = PRAXIS_SEARCH_RANGE
     forms = (matrix_rows + 1) * ring_degree
     points = witness_bits + 2 + row_points
     if witness_bits < 1 or points > 1 << 26 or row_points < coset * remainder_chunks or row_points & (row_points - 1):
@@ -136,10 +138,82 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
     }
 
 
-def check_bn254_envelope(*, witness_bits, row_points):
+def floor_nth_root(value, degree):
+    low, high = 0, 1 << ((value.bit_length() + degree - 1) // degree)
+    while low + 1 < high:
+        midpoint = (low + high) // 2
+        if midpoint**degree <= value:
+            low = midpoint
+        else:
+            high = midpoint
+    return low
+
+
+def has_extension_order(q, forms, extension_constant):
+    if (q - 1) % forms:
+        return False
+    remaining = forms
+    factor = 2
+    while factor * factor <= remaining:
+        if remaining % factor == 0:
+            if pow(extension_constant, (q - 1) // factor, q) == 1:
+                return False
+            while remaining % factor == 0:
+                remaining //= factor
+        factor += 1
+    return remaining == 1 or pow(extension_constant, (q - 1) // remaining, q) != 1
+
+
+def bn254_inverse_limits(q, search_range):
+    """Necessary Lemma B.7 limits at lambda=100 for one search range."""
+    if not 2**7 <= search_range <= MAX_BN254_SEARCH_RANGE:
+        raise ValueError("Expected a BN254 search range from 2^7 through 2^64-2")
+    b = search_range.bit_length() - 1
+    theta_denominator = 2**201
+    precision = 2**20
+
+    def p_lower(power):
+        # (I4) gives P1^(b-1) > 2^201/g^2 and P2^(b-1) > 2^201/g^3.
+        # Both right-hand sides exceed one over the supported uint64
+        # range. Using the largest permissible b gives lower bounds.
+        radicand = theta_denominator * precision**(b - 1) // search_range**power
+        return Fraction(floor_nth_root(radicand, b - 1), precision)
+
+    def witness_limit(coefficient):
+        # If Lambda_d*Gamma_d >= coefficient*N^(3/2), (I5) and
+        # theta < 2^-201 require N^3 < (q/(2^201*coefficient))^2.
+        squared_limit = (Fraction(q, theta_denominator) / coefficient)**2
+        return floor_nth_root((squared_limit.numerator - 1) // squared_limit.denominator, 3)
+
+    pi = Fraction(3_141_592, 1_000_000)
+    sqrt_2 = Fraction(1_414_213, 1_000_000)
+    sqrt_3 = Fraction(1_732_050, 1_000_000)
+    sqrt_6 = Fraction(2_449_489, 1_000_000)
+    radius_cubed = 20**3
+    p1, p2 = p_lower(2), p_lower(3)
+    # (I4) gives Gamma_3 > 1, A_inv > 1, Gamma_2 >= Lambda_1*P2,
+    # and Gamma_1 >= max(Lambda_1*Gamma_2, Lambda_2)*P1.
+    lambda_1_times_2 = 54 * sqrt_6 * pi * radius_cubed
+    limits = {
+        "rank_1_via_lambda_2": witness_limit(lambda_1_times_2 * p1),
+        "rank_1_via_lambda_1": witness_limit(24 * sqrt_3 * radius_cubed * p1 * p2),
+        "rank_2": witness_limit(lambda_1_times_2 * p2),
+        "rank_3": witness_limit(144 * sqrt_2 * pi * radius_cubed),
+    }
+    return {
+        "search_range": search_range,
+        "b_upper_bound": b,
+        "passes_necessary_search_range_minimum": search_range**4 > theta_denominator,
+        "witness_bits_upper_bounds": limits,
+        "witness_bits_upper_bound": min(limits.values()),
+    }
+
+
+def check_bn254_envelope(*, witness_bits, row_points, search_range=PRAXIS_SEARCH_RANGE):
     q = 21888242871839275222246405745257275088548364400416034343698204186575808495617
     ring_degree, coset, quotient_chunks, remainder_chunks = 64, 512, 11, 8
     budget = 10 * 1024**3
+    framing_bytes_for_35_byte_payload = 504 + 16 + 35
     if (witness_bits < 1 or row_points < coset * remainder_chunks
             or row_points & (row_points - 1) or witness_bits + 2 + row_points > 1 << 28):
         raise ValueError("Expected positive BN254 witness dimensions and a supported row domain")
@@ -153,8 +227,9 @@ def check_bn254_envelope(*, witness_bits, row_points):
     available_per_record = max(0, budget // (witness_bits + 1) - 32)
     maximum_forms = available_per_record**2 // (2 * 64 * 768)
     grids = []
+    point_grid_count = 0
     for forms in range(2 * ring_degree, min(maximum_forms, points) + 1, ring_degree):
-        if (q - 1) % forms or not forms <= points <= quotient_chunks * quotient_width <= points + forms:
+        if not forms <= points <= quotient_chunks * quotient_width <= points + forms or not has_extension_order(q, forms, 5):
             continue
         half = forms // 2
         for divisor in range(1, isqrt(half) + 1):
@@ -169,32 +244,38 @@ def check_bn254_envelope(*, witness_bits, row_points):
                 g2 = (12 * right * (witness_bits + 1)
                       + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
                 encoded = 32 * g1 + 64 * g2
-                if encoded <= budget:
+                point_grid_count += encoded <= budget
+                framed = encoded + framing_bytes_for_35_byte_payload
+                if framed <= budget:
                     grids.append({"forms": forms, "msis_rows": forms // ring_degree - 1,
-                                  "grid_legs": [left, right], "encoded_point_bytes": encoded})
+                                  "grid_legs": [left, right], "encoded_point_bytes": encoded,
+                                  "projected_ciphertext_bytes_for_35_byte_payload": framed})
 
     # At lambda=100, Theorem 5.9 (P5) requires theta < 2^-201.
     # In Lemma B.7 (I3)-(I5), use R >= 20, sqrt(2) > 7/5,
     # pi > 3 and Gamma_3 > 1 to bound Lambda_3*Gamma_3 from below.
     # This necessary condition depends on N and q, for every grid.
     i5_cube_bound = (q**2 - 1) // (2**402 * 4_838_400**2)
-    low, high = 0, 1 << 28
-    while low + 1 < high:
-        midpoint = (low + high) // 2
-        if midpoint**3 <= i5_cube_bound:
-            low = midpoint
-        else:
-            high = midpoint
+    search_limits = bn254_inverse_limits(q, search_range)
+    search_limits["witness_bits_within_bound"] = witness_bits <= search_limits["witness_bits_upper_bound"]
+    # P1 and P2 lower bounds decrease as the supported range grows.
+    # The most permissive uint64 range gives a bound for every such range.
+    supported_limits = bn254_inverse_limits(q, MAX_BN254_SEARCH_RANGE)
     return {
         "witness_bits": witness_bits,
         "row_points": row_points,
         "budget_bytes": budget,
         "forms_upper_bound_from_coordinate_records": maximum_forms,
-        "grid_count_within_encoded_point_budget": len(grids),
+        "grid_count_within_encoded_point_budget": point_grid_count,
+        "grid_count_within_framed_budget": len(grids),
         "largest_form_grid": max(grids, key=lambda grid: (grid["forms"], -grid["encoded_point_bytes"]), default=None),
         "necessary_i5_at_lambda_100": {
-            "witness_bits_upper_bound": low,
+            "witness_bits_upper_bound": floor_nth_root(i5_cube_bound, 3),
             "witness_bits_within_bound": witness_bits**3 <= i5_cube_bound,
+        },
+        "refined_i5_at_lambda_100": {
+            "selected_search_range": search_limits,
+            "any_supported_search_range_witness_bits_upper_bound": supported_limits["witness_bits_upper_bound"],
         },
     }
 
@@ -205,6 +286,8 @@ if __name__ == "__main__":
     parser.add_argument("--witness-bits", type=int)
     parser.add_argument("--row-points", type=int)
     parser.add_argument("--bn254-envelope", action="store_true", help="check the SP1 layout's 10 GiB size envelope")
+    parser.add_argument("--bn254-search-range", type=int, default=PRAXIS_SEARCH_RANGE,
+                        help="search range for the BN254 inverse-theorem bounds")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -212,7 +295,8 @@ if __name__ == "__main__":
     row_points = default_rows if args.row_points is None else args.row_points
     try:
         if args.bn254_envelope:
-            report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points)
+            report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points,
+                                          search_range=args.bn254_search_range)
         else:
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:

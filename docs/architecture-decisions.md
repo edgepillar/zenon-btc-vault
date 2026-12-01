@@ -2445,3 +2445,28 @@ payload projects 9,728,933,771 bytes (9.06 GiB). The necessary 100-bit
 bound is still exceeded by 86,288 Boolean coordinates.
 [Updated layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46629707540/job/142580707163) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46629707495)
+
+#### Ordinary product sums and the refined inverse-theorem bound
+
+Ordinary and wide product sums share the signed carry checks and
+witness computation. BN254 ordinary sums check 266 low bits. BW6-761
+uses 154 low bits with its larger scalar modulus. The layout has
+1,339,341 Boolean coordinates and 9,281 constraints in the same
+domain. The 512-form profile emitted 64,508,672 auxiliary bytes. Its
+complete ciphertext with a 35-byte payload projects 9,707,771,627
+bytes (9.04 GiB).
+[Size and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46630909341/job/142584888750) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46630909195)
+
+The earlier 1,255,991-coordinate ceiling uses a loose lower bound on
+the rank-3 part of (I5). At the selected search range `g`, (I4) also
+requires `P1^(b-1) > 2^201/g^2`, with `b <= floor(log2(g))`. Combining
+`Gamma_1 >= Lambda_2*P1` with the rank-1 condition
+`Lambda_1*Gamma_1 < q/2^201` gives an upper bound of 629,662 coordinates
+at `g = 1,736,375,024,658,487`. The most permissive supported `uint64`
+range gives a ceiling of 936,173 coordinates. These upper bounds use
+rational lower bounds for the coefficients and exact integer roots.
+The tracked layout exceeds both ceilings. Full admissibility still
+requires the remaining conditions and concrete Module-SIS analysis.
+[Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53) ·
+[Reproducible BN254 parameter check](../research/authorization-proof/praxis_parameter_check.py)

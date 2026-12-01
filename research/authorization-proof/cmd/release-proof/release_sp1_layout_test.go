@@ -21,6 +21,13 @@ import (
 
 const sp1Groth16KeySHA = "4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696"
 
+// Reproduced by praxis_parameter_check.py --bn254-envelope. The limit
+// applies to Lemma B.7 (I5) at the fixed search range and lambda=100.
+const (
+	sp1PraxisSearchRange  = 1_736_375_024_658_487
+	sp1PraxisWitnessLimit = 629_662
+)
+
 const sp1ProofHeaderBytes = 4 + 3*fr.Bytes
 const sp1ProofBytes = sp1ProofHeaderBytes + 2*bn254.SizeOfG1AffineUncompressed + bn254.SizeOfG2AffineUncompressed
 
@@ -111,7 +118,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 		}
 		bits, rows, coset := compact.WitnessBits(), compact.Constraints(), compact.CosetSize()
 		domain, rowPoints := bqs.QuadraticDomainSize(rows, bits, coset)
-		eligible := domain <= 1<<28 && bits <= 1_255_991
+		eligible := domain <= 1<<28 && bits <= sp1PraxisWitnessLimit
 		t.Logf("SP1_GROTH16_BQS_LAYOUT budget=%d witness_bits=%d constraints=%d coset=%d domain=%d necessary_numeric_bounds=%t",
 			budget, bits, rows, coset, domain, eligible)
 		if domain <= 1<<28 {
@@ -143,7 +150,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_BN254_AUXILIARY") == "true" {
 		profile := praxis.BN254Parameters{
 			RingDegree: 64, MatrixRows: 7, LeftLegs: 64, RightLegs: 4, QuotientChunks: 11, RemainderChunks: 8,
-			ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 1_736_375_024_658_487,
+			ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: sp1PraxisSearchRange,
 		}
 		projectedBytes, err := praxis.BN254CiphertextSize(profile, selected, 35)
 		if err != nil {
@@ -154,8 +161,9 @@ func TestSP1Groth16Layout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("SP1_GROTH16_PRAXIS_AUXILIARY forms=512 auxiliary_bytes=%d auxiliary_sha256=%x projected_ciphertext_bytes=%d within_necessary_100_bit_bound=%t elapsed_ms=%d",
-			written, digest, projectedBytes, selected.WitnessBits() <= 1_255_991, time.Since(start).Milliseconds())
+		t.Logf("SP1_GROTH16_PRAXIS_AUXILIARY forms=512 auxiliary_bytes=%d auxiliary_sha256=%x projected_ciphertext_bytes=%d search_range=%d necessary_witness_limit=%d within_necessary_100_bit_bound=%t elapsed_ms=%d",
+			written, digest, projectedBytes, sp1PraxisSearchRange, sp1PraxisWitnessLimit,
+			selected.WitnessBits() <= sp1PraxisWitnessLimit, time.Since(start).Milliseconds())
 	}
 	if proofPath != "" {
 		packed, err := selected.Pack(shared)
