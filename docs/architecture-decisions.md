@@ -1822,3 +1822,11 @@ controls. The estimate exceeds the 10 GiB target and the necessary
 100-bit numerical bound. Full encryption and opening are pending.
 [Fused layout measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46589818293/job/142444617745) ·
 [Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46589818546)
+
+Repeating the measurement with different limits on the number of
+products per row found that 255 products preserve both dimensions.
+The domain is 16,777,216 points, down from 134,217,728, and the
+point projection is 52,482,273,600 bytes (48.88 GiB). This profile
+fits the linked quotient implementation's coefficient buffer bound.
+The run did not allocate those buffers or build the full quotient.
+[Product budget comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46590366497/job/142446453392)
