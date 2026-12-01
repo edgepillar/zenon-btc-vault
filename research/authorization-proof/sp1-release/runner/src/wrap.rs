@@ -1,4 +1,4 @@
-use std::{env, fs::File, io::Read};
+use std::{env, fs::File, io::Read, time::Instant};
 
 use bincode::Options;
 use sp1_prover::worker::{
@@ -47,6 +47,7 @@ pub async fn run(elf: Elf, expected: &[u8]) {
 
     // Use the pinned SDK's local shrink and Groth16 workers. Sharing
     // the in-memory client lets the second worker read the first output.
+    println!("RELEASE_SP1_WRAP_WORKER_START");
     let artifacts = InMemoryArtifactClient::new();
     let (worker, channels) = LocalWorkerClient::init();
     let node = SP1LocalNodeBuilder {
@@ -58,7 +59,10 @@ pub async fn run(elf: Elf, expected: &[u8]) {
     .build()
     .await
     .expect("start the local wrap worker");
+    println!("RELEASE_SP1_SHRINK_WRAP_START");
+    let start = Instant::now();
     let wrapped = node.shrink_wrap(&bundle.proof).await.expect("shrink and wrap Proof B");
+    println!("RELEASE_SP1_SHRINK_WRAP_DONE elapsed_ms={}", start.elapsed().as_millis());
     let input = artifacts.create_artifact().expect("allocate wrapped proof artifact");
     let output = artifacts.create_artifact().expect("allocate outer proof artifact");
     artifacts.upload(&input, wrapped).await.expect("queue the wrapped proof");
@@ -73,9 +77,12 @@ pub async fn run(elf: Elf, expected: &[u8]) {
             requester_id: RequesterId::new("vault-release-sp1-runner"),
         },
     };
+    println!("RELEASE_SP1_GROTH16_WRAP_START");
+    let start = Instant::now();
     let task = worker.submit_task(TaskType::Groth16Wrap, request).await.expect("start Groth16");
     let subscriber = worker.subscriber(proof_id).await.expect("subscribe to Groth16").per_task();
     assert_eq!(subscriber.wait_task(task).await.expect("wait for Groth16"), TaskStatus::Succeeded);
+    println!("RELEASE_SP1_GROTH16_WRAP_DONE elapsed_ms={}", start.elapsed().as_millis());
     let outer = artifacts.download(&output).await.expect("read the Groth16 proof");
     let proof = SP1ProofWithPublicValues {
         proof: SP1Proof::Groth16(outer),

@@ -190,6 +190,12 @@ run_bounded_sp1() {
     swap_max="${proving_swap_limit:-0}"
   fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
+  if [[ "$phase" == wrap ]]; then
+    # The archived run held anonymous memory above MemoryHigh while
+    # remaining within the hard cap and the host's independent reserve.
+    memory_high=$memory_max
+  fi
+  printf 'RELEASE_SP1_PHASE_LIMITS phase=%s memory_high_bytes=%d memory_max_bytes=%d\n' "$phase" "$memory_high" "$memory_max"
   echo "RELEASE_SP1_PHASE $phase"
   sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
@@ -233,6 +239,8 @@ format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
 duration=70m
 if [[ "$mode" == execute ]]; then
   duration=5m
+elif [[ "$mode" == wrap ]]; then
+  duration=165m
 elif [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
   duration=165m
 fi

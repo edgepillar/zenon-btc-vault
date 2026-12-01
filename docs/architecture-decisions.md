@@ -2692,6 +2692,16 @@ during artifact selection.
 [Compressed proof result](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46626625232/job/142569955208) ·
 [Artifact selection for the wrap](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641776600/job/142622536451)
 
+The wrap attempt verified the archived proof and its 64-byte journal,
+then reached the 70-minute process limit with exit code 124. Its peak
+cgroup allocation was 12,526,415,872 bytes. Late samples held about
+12.5 GB of anonymous memory, above the soft memory threshold and
+below the hard limit. The attempt published no outer proof. The next
+attempt reuses the compressed artifact, has a 165-minute cap and
+sets the wrap soft threshold to the hard limit. The host memory reserve,
+hard limit and circuit installation disk reserve still apply. It records
+the worker phases, CPU use, memory throttling and OOM counters.
+[Wrap timeout and cgroup samples](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46641776600/job/142622536451)
 
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
