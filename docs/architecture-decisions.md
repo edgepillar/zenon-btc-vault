@@ -3121,6 +3121,17 @@ in the release relation, then measuring the full Boolean witness.
 [Batched pairing protocol](https://github.com/shramee/sotap/blob/8b1f8ae1e5ba2085185fb7e30dab615024b1d8ce/ches27-final/sections/5-proof-batched.tex#L166-L195) ·
 [Gnark commitment implementation](https://github.com/mistcash/tiny-gnark/blob/364fd5180c2b800cade9cd8b4821d09dce3c30d9/std/math/emulated/field_polyring.go#L375-L415)
 
+The five-bit by one-bit digit experiment ended when GitHub reported
+lost communication with its runner in run `46715530517`, attempt 1.
+The job had fetched the pinned outer proof. It left no layout
+measurement, step conclusion or downloadable log. The cause of the
+runner loss remains undetermined. The follow-up layout uses six-bit
+left digits and two-bit right digits. For a 254-bit field word this
+changes the number of left by right digit pairs from `51 * 254` to
+`43 * 127` before term grouping. The plan-only test measures the
+circuit and checks the archived proof first.
+[Five-by-one digit attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46715530517/job/142886447668)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit

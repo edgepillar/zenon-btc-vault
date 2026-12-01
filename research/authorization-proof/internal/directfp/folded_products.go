@@ -13,11 +13,13 @@ import (
 func init() { solver.RegisterHint(foldedProductSumWitness, foldedWordWitness) }
 
 const (
-	millerFoldedBits = 5
-	g2FoldedBits     = 4
-	millerWindowBits = 8
+	millerFoldedBits     = 5
+	g2FoldedBits         = 4
+	millerWindowBits     = 8
+	millerSplitLeftBits  = 6
+	millerSplitRightBits = 2
 	// A nonzero upper byte selects a different right digit width.
-	millerSplitFormatCode = 1<<8 | millerFoldedBits
+	millerSplitFormatCode = millerSplitRightBits<<8 | millerSplitLeftBits
 )
 
 // Centered representatives preserve the monomials modulo the base field.
@@ -57,7 +59,7 @@ var (
 	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
 	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
 	millerWindowFormat  = newFoldedDigitFormat(millerWindowBits, nil)
-	millerSplitFormat   = newSplitFoldedDigitFormat(millerFoldedBits, 1, millerSplitFormatCode, nil)
+	millerSplitFormat   = newSplitFoldedDigitFormat(millerSplitLeftBits, millerSplitRightBits, millerSplitFormatCode, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -131,10 +133,6 @@ func (f field) foldedWords(limbs Limbs, bits, count int) []frontend.Variable {
 	operand := &f.compactFold.values[index]
 	if words := operand.words[bits]; words != nil {
 		return words
-	}
-	if bits == 1 {
-		operand.words[bits] = operand.bits
-		return operand.bits
 	}
 	words := make([]frontend.Variable, count)
 	var expressions []frontend.Variable
