@@ -16,10 +16,13 @@ type MillerScalePowers struct{ XSquared, YSquared, XY Limbs }
 // MillerLine holds the two precomputed coefficients of a normalized line.
 type MillerLine struct{ R0, R1 Fp2 }
 
+// FixedMillerLine holds short ratios for the verifying key's line coefficients.
+type FixedMillerLine struct{ R0, R1 [2]FixedMultiplier }
+
 // FixedMillerLinePair is the product of two normalized lines with fixed
 // coefficients. The powers of the G1 scales are supplied separately.
 type FixedMillerLinePair struct {
-	Coefficients [5]Fp2
+	Coefficients [5][2]FixedMultiplier
 	Powers       MillerScalePowers
 }
 
@@ -62,19 +65,19 @@ func AssertMillerScalePowers(api frontend.API, scale MillerScale, powers MillerS
 // A linked accumulator is a bounded representative. The terminal checks
 // require canonical representatives for the externally compared values.
 func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales []MillerScale, lines []MillerLine,
-	fixedPairs []FixedMillerLinePair, residue *Fp12, middle []Fp12, linkedInputs bool) error {
+	fixedLines []FixedMillerLine, fixedPairs []FixedMillerLinePair, residue *Fp12, middle []Fp12, linkedInputs bool) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
-	if len(scales) == 0 || len(fixedPairs) > len(scales) {
+	if len(scales) == 0 || len(fixedLines)+len(fixedPairs) > len(scales) {
 		return errors.New("Miller transition requires a scale per pairing")
 	}
 	if !square && (residue != nil || len(middle) != 0) {
 		return errors.New("Miller transition without squaring cannot consume a square quotient or residue factor")
 	}
-	ordinary := len(scales) - len(fixedPairs)
-	if (len(fixedPairs) > 0 && len(lines) != 2*ordinary) ||
-		(len(fixedPairs) == 0 && len(lines) != ordinary && len(lines) != 2*ordinary) {
+	ordinary := len(scales) - len(fixedLines) - len(fixedPairs)
+	if (len(fixedPairs) > 0 && (len(fixedLines) > 0 || len(lines) != 2*ordinary)) ||
+		(len(fixedPairs) == 0 && len(lines) != ordinary && (len(fixedLines) > 0 || len(lines) != 2*ordinary)) {
 		return errors.New("Miller transition requires one or two lines per scale")
 	}
 	f := field{api}
@@ -103,7 +106,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	for _, scale := range scales {
 		checkInput(scale.NegXOverY, scale.YInverse)
 	}
-	evaluated := make([]evaluatedMillerLine, 0, len(lines))
+	evaluated := make([]evaluatedMillerLine, 0, len(lines)+len(fixedLines))
 	for i, scale := range scales[:ordinary] {
 		linesPerPair := len(lines) / ordinary
 		for _, line := range lines[i*linesPerPair : (i+1)*linesPerPair] {
@@ -113,6 +116,13 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 				c4: f.mul2ByBase(line.R1, scale.YInverse),
 			})
 		}
+	}
+	for i, line := range fixedLines {
+		scale := scales[ordinary+i]
+		evaluated = append(evaluated, evaluatedMillerLine{
+			c3: Fp2{f.mulFixed(scale.NegXOverY, line.R0[0], false), f.mulFixed(scale.NegXOverY, line.R0[1], false)},
+			c4: Fp2{f.mulFixed(scale.YInverse, line.R1[0], false), f.mulFixed(scale.YInverse, line.R1[1], false)},
+		})
 	}
 	factors := make([][]towerTerm, 0, (len(evaluated)+1)/2+len(fixedPairs))
 	for i := 0; i < len(evaluated); i += 2 {
@@ -134,15 +144,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		weights := [5]Limbs{y, scale.NegXOverY, x, scale.YInverse, xy}
 		terms := make([]towerTerm, len(weights))
 		for power, coefficient := range pair.Coefficients {
-			checkInput(coefficient.A0, coefficient.A1)
-			real := []weightedProduct{{coefficient.A0, weights[power], 1}}
-			if power == 0 {
-				one := singleLimb(1)
-				real = append(real, weightedProduct{one, one, 1})
-			}
 			terms[power] = towerTerm{power, Fp2{
-				f.reduceProductSum(real, nil, true),
-				f.reduceProductSum([]weightedProduct{{coefficient.A1, weights[power], 1}}, nil, true),
+				f.mulFixed(weights[power], coefficient[0], power == 0),
+				f.mulFixed(weights[power], coefficient[1], false),
 			}}
 		}
 		factors = append(factors, terms)

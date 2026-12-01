@@ -48,6 +48,7 @@ type directMillerStep struct {
 	Square        bool                           `gnark:"-"`
 	LinkedInputs  bool                           `gnark:"-"`
 	Lines         []directfp.MillerLine          `gnark:",public"`
+	FixedLines    []directfp.FixedMillerLine     `gnark:",public"`
 	FixedPairs    []directfp.FixedMillerLinePair
 	Scales        []directfp.MillerScale
 	ResidueFactor []directfp.Fp12
@@ -59,15 +60,19 @@ func (c *directMillerStep) Define(api frontend.API) error {
 	if len(c.ResidueFactor) > 0 {
 		residue = &c.ResidueFactor[0]
 	}
-	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedPairs, residue, c.Middle, c.LinkedInputs)
+	return directfp.AssertMillerStep(api, c.Before, c.After, c.Square, c.Scales, c.Lines, c.FixedLines, c.FixedPairs, residue, c.Middle, c.LinkedInputs)
 }
 
 type millerLineTable = [2][len(bn254.LoopCounter)]bn254.LineEvaluationAff
 
+func fixedFp2(value bn254.E2) [2]directfp.FixedMultiplier {
+	return [2]directfp.FixedMultiplier{directfp.ValueOfFixedMultiplier(value.A0), directfp.ValueOfFixedMultiplier(value.A1)}
+}
+
 // Multiplying the key lines before evaluation leaves five powers of w.
 // Their scale factors are y^2, x, x^2, y and xy respectively, where x
 // and y denote the two checked G1 scales. The constant one is added in-circuit.
-func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5]directfp.Fp2 {
+func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5][2]directfp.FixedMultiplier {
 	var coefficients [5]bn254.E2
 	var cross, nonresidue bn254.E2
 	nonresidue.A0.SetUint64(9)
@@ -77,9 +82,9 @@ func fixedMillerPairCoefficients(a, b bn254.LineEvaluationAff) [5]directfp.Fp2 {
 	coefficients[2].Mul(&a.R0, &b.R0)
 	coefficients[3].Add(&a.R1, &b.R1)
 	coefficients[4].Mul(&a.R0, &b.R1).Add(&coefficients[4], cross.Mul(&a.R1, &b.R0))
-	var result [5]directfp.Fp2
+	var result [5][2]directfp.FixedMultiplier
 	for i, coefficient := range coefficients {
-		result[i] = directfp.ValueOfFp2(coefficient)
+		result[i] = fixedFp2(coefficient)
 	}
 	return result
 }
@@ -257,17 +262,18 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	// and residue factors, previous canonical outputs for later rounds,
 	// checked G1 scales and G2 line outputs, or fixed key line constants.
 	compileStep := func(name string, square bool, linesPerPair, residueFactors int) (constraint.ConstraintSystem, error) {
-		lineCount, fixedCount := len(points), 0
+		lineCount, fixedLines, fixedCount := fixedStart, len(points)-fixedStart, 0
 		if linesPerPair == 2 {
-			lineCount, fixedCount = 2*fixedStart, len(points)-fixedStart
+			lineCount, fixedLines, fixedCount = 2*fixedStart, 0, len(points)-fixedStart
 		}
 		middleCount := 0
-		if square && (residueFactors != 0 || (lineCount+1)/2+fixedCount > 1) {
+		if square && (residueFactors != 0 || (lineCount+fixedLines+1)/2+fixedCount > 1) {
 			middleCount = 1
 		}
 		return link.compileStage("release-"+kind+"-miller-"+name, &directMillerStep{
 			Square: square, LinkedInputs: link != nil, ResidueFactor: make([]directfp.Fp12, residueFactors),
 			Lines: make([]directfp.MillerLine, lineCount), Scales: make([]directfp.MillerScale, len(points)),
+			FixedLines: make([]directfp.FixedMillerLine, fixedLines),
 			FixedPairs: make([]directfp.FixedMillerLinePair, fixedCount),
 			Middle:     make([]directfp.Fp12, middleCount),
 		})
@@ -341,14 +347,14 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				}
 				line := tables[pair][index][position]
 				pairLines[i] = line
-				if !useFixedPair {
+				if pair < fixedStart {
 					field := fmt.Sprintf("Lines_%d", len(step.Lines))
-					port := fixedReleasePort(field)
-					if pair < fixedStart {
-						port = sharedReleasePort(field, variableLineWire(position, index))
-					}
-					ports = append(ports, port)
+					ports = append(ports, sharedReleasePort(field, variableLineWire(position, index)))
 					step.Lines = append(step.Lines, directMillerLine(line))
+				} else if !useFixedPair {
+					field := fmt.Sprintf("FixedLines_%d", len(step.FixedLines))
+					ports = append(ports, fixedReleasePort(field))
+					step.FixedLines = append(step.FixedLines, directfp.FixedMillerLine{R0: fixedFp2(line.R0), R1: fixedFp2(line.R1)})
 				}
 				var c3, c4 bn254.E2
 				c3.MulByElement(&line.R0, &scales[pair].negXOverY)

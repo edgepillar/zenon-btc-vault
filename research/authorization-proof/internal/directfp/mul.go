@@ -163,10 +163,7 @@ func productBlock(api frontend.API, left, right []frontend.Variable, start, coun
 func checkLowBlocks(api frontend.API, block func(int, int) frontend.Variable, carries []frontend.Variable, width int) {
 	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
 	if widerScalarField(api.Compiler().Field()) {
-		radix := new(big.Int).Lsh(big.NewInt(1), carryBlockColumns*limbBits)
-		inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
-		carry := api.Mul(block(0, carryBlockColumns), inverse)
-		api.ToBinary(api.Add(carry, offset), width)
+		checkSingleLowBlock(api, block(0, carryBlockColumns), width)
 		return
 	}
 	var carry frontend.Variable = 0
@@ -179,6 +176,13 @@ func checkLowBlocks(api frontend.API, block func(int, int) frontend.Variable, ca
 		api.AssertIsEqual(api.Add(carry, block(start, count)), api.Mul(radix, next))
 		carry = next
 	}
+}
+
+func checkSingleLowBlock(api frontend.API, value frontend.Variable, width int) {
+	radix := new(big.Int).Lsh(big.NewInt(1), carryBlockColumns*limbBits)
+	inverse := new(big.Int).ModInverse(radix, api.Compiler().Field())
+	offset := new(big.Int).Lsh(big.NewInt(1), uint(width-1))
+	api.ToBinary(api.Add(api.Mul(value, inverse), offset), width)
 }
 
 func rangeLimbs(api frontend.API, element Limbs) {
