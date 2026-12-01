@@ -15,6 +15,7 @@ func init() { solver.RegisterHint(foldedProductSumWitness, foldedWordWitness) }
 const (
 	millerFoldedBits = 5
 	g2FoldedBits     = 4
+	millerWindowBits = 8
 )
 
 // Centered representatives preserve the monomials modulo the base field.
@@ -50,7 +51,7 @@ var (
 	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
 	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
 	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
-	millerWindowFormat  = newFoldedDigitFormat(8, nil)
+	millerWindowFormat  = newFoldedDigitFormat(millerWindowBits, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -431,7 +432,9 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		return errors.New("invalid folded low modulus")
 	}
 	digitBits := int(in[3].Int64())
-	if digitBits != limbBits && digitBits != millerFoldedBits && digitBits != g2FoldedBits {
+	switch digitBits {
+	case limbBits, millerFoldedBits, g2FoldedBits, millerWindowBits:
+	default:
 		return errors.New("invalid folded digit width")
 	}
 	digits := (fp.Bits + digitBits - 1) / digitBits
