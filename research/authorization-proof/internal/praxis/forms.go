@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"sync"
 
+	bnfr "github.com/consensys/gnark-crypto/ecc/bn254/fr"
+	bnfft "github.com/consensys/gnark-crypto/ecc/bn254/fr/fft"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr/fft"
 )
@@ -15,38 +17,73 @@ import (
 // FormMatrix is the seeded Module-SIS matrix of Praxis Definition 5.1.
 // It samples each ring element in the evaluation basis of Y^degree+1,
 // which is invertible over this field. Only row accumulators are stored.
-type FormMatrix struct {
-	seed     [32]byte
-	modulus  [fr.Bytes]byte
-	rows     int
-	degree   int
-	evaluate *fft.Domain
+type FormMatrix = curveFormMatrix[fr.Element, *fr.Element]
+
+type curveFormMatrix[E any, P encryptionScalar[E]] struct {
+	seed           [32]byte
+	modulus        []byte
+	samplingMask   byte
+	domainLabel     string
+	rows, degree   int
+	shift, root    E
+	forward        func([]E)
+	forwardCoset   func([]E)
+	inverseCoset   func([]E)
 }
 
 func NewFormMatrix(seed [32]byte, degree, rows int) (*FormMatrix, error) {
-	const maxForms = 1 << 20
-	if degree <= 0 || degree&(degree-1) != 0 || rows <= 0 || rows >= maxForms/degree {
+	if !validFormDimensions(degree, rows) {
 		return nil, errors.New("invalid Praxis form matrix dimensions")
 	}
 	shift, err := fft.Generator(uint64(2 * degree))
 	if err != nil {
 		return nil, err
 	}
-	matrix := &FormMatrix{seed: seed, rows: rows, degree: degree, evaluate: fft.NewDomain(uint64(degree), fft.WithShift(shift))}
-	fr.Modulus().FillBytes(matrix.modulus[:])
-	return matrix, nil
+	domain := fft.NewDomain(uint64(degree), fft.WithShift(shift))
+	return &FormMatrix{
+		seed: seed, modulus: fr.Modulus().Bytes(), samplingMask: byte(0xff >> (fr.Bytes*8 - fr.Bits)),
+		domainLabel: "zenon-btc-vault/praxis/bw6-761/forms/v1", rows: rows, degree: degree,
+		shift: domain.FrMultiplicativeGen, root: domain.Generator,
+		forward: func(values []fr.Element) { domain.FFT(values, fft.DIT, fft.WithNbTasks(1)) },
+		forwardCoset: func(values []fr.Element) { domain.FFT(values, fft.DIF, fft.OnCoset(), fft.WithNbTasks(1)) },
+		inverseCoset: func(values []fr.Element) { domain.FFTInverse(values, fft.DIT, fft.OnCoset(), fft.WithNbTasks(1)) },
+	}, nil
+}
+
+func newBN254FormMatrix(seed [32]byte, degree, rows int) (*curveFormMatrix[bnfr.Element, *bnfr.Element], error) {
+	if !validFormDimensions(degree, rows) {
+		return nil, errors.New("invalid Praxis form matrix dimensions")
+	}
+	shift, err := bnfft.Generator(uint64(2 * degree))
+	if err != nil {
+		return nil, err
+	}
+	domain := bnfft.NewDomain(uint64(degree), bnfft.WithShift(shift))
+	return &curveFormMatrix[bnfr.Element, *bnfr.Element]{
+		seed: seed, modulus: bnfr.Modulus().Bytes(), samplingMask: byte(0xff >> (bnfr.Bytes*8 - bnfr.Bits)),
+		domainLabel: "zenon-btc-vault/praxis/bn254/forms/v1", rows: rows, degree: degree,
+		shift: domain.FrMultiplicativeGen, root: domain.Generator,
+		forward: func(values []bnfr.Element) { domain.FFT(values, bnfft.DIT, bnfft.WithNbTasks(1)) },
+		forwardCoset: func(values []bnfr.Element) { domain.FFT(values, bnfft.DIF, bnfft.OnCoset(), bnfft.WithNbTasks(1)) },
+		inverseCoset: func(values []bnfr.Element) { domain.FFTInverse(values, bnfft.DIT, bnfft.OnCoset(), bnfft.WithNbTasks(1)) },
+	}, nil
+}
+
+func validFormDimensions(degree, rows int) bool {
+	const maxForms = 1 << 20
+	return degree > 0 && degree&(degree-1) == 0 && rows > 0 && rows < maxForms/degree
 }
 
 // WitnessForm computes all coefficients of z(w). Packed stores the
 // coordinates w1 through wN, least significant bit first in each byte.
 // The implicit coordinate w0 is one.
-func (m *FormMatrix) WitnessForm(packed []byte, witnessBits int) (fr.Vector, error) {
+func (m *curveFormMatrix[E, P]) WitnessForm(packed []byte, witnessBits int) ([]E, error) {
 	if witnessBits < 0 || (witnessBits+7)/8 != len(packed) ||
 		(witnessBits%8 != 0 && packed[len(packed)-1]>>(witnessBits%8) != 0) {
 		return nil, errors.New("invalid Praxis Boolean witness")
 	}
-	form := make(fr.Vector, (m.rows+1)*m.degree)
-	form[0].SetOne()
+	form := make([]E, (m.rows+1)*m.degree)
+	P(&form[0]).SetOne()
 	workers := min(runtime.GOMAXPROCS(0), m.rows)
 	var group sync.WaitGroup
 	for worker := range workers {
@@ -57,9 +94,9 @@ func (m *FormMatrix) WitnessForm(packed []byte, witnessBits int) (fr.Vector, err
 	return form, nil
 }
 
-func (m *FormMatrix) applyRows(form fr.Vector, packed []byte, witnessBits, first, end int) {
+func (m *curveFormMatrix[E, P]) applyRows(form []E, packed []byte, witnessBits, first, end int) {
 	d := m.degree
-	multiplier, entry := make(fr.Vector, d), make(fr.Vector, d)
+	multiplier, entry := make([]E, d), make([]E, d)
 	for row := first; row < end; row++ {
 		m.ringEvaluations(row, 0, form[row*d:(row+1)*d])
 	}
@@ -70,45 +107,47 @@ func (m *FormMatrix) applyRows(form fr.Vector, packed []byte, witnessBits, first
 			input := start + i
 			if packed[input/8]&(1<<(input%8)) != 0 {
 				nonzero = true
-				multiplier[i].SetOne()
+				P(&multiplier[i]).SetOne()
 			}
 		}
 		if !nonzero {
 			continue
 		}
-		m.evaluate.FFT(multiplier, fft.DIF, fft.OnCoset(), fft.WithNbTasks(1))
+		m.forwardCoset(multiplier)
 		for row := first; row < end; row++ {
 			m.ringEvaluations(row, start/d+1, entry)
 			sum := form[row*d : (row+1)*d]
 			for i := range sum {
-				var term fr.Element
-				sum[i].Add(&sum[i], term.Mul(&entry[i], &multiplier[i]))
+				var term E
+				P(&term).Mul(&entry[i], &multiplier[i])
+				P(&sum[i]).Add(&sum[i], &term)
 			}
 		}
 	}
 	for row := first; row < end; row++ {
-		m.evaluate.FFTInverse(form[row*d:(row+1)*d], fft.DIT, fft.OnCoset(), fft.WithNbTasks(1))
+		m.inverseCoset(form[row*d:(row+1)*d])
 	}
 }
 
 // ringEvaluations returns values in the bit-reversed coset order used
 // by the FFT. Rejection sampling keeps the entries uniform in Fr.
-func (m *FormMatrix) ringEvaluations(row, column int, dst fr.Vector) {
+func (m *curveFormMatrix[E, P]) ringEvaluations(row, column int, dst []E) {
 	stream := sha3.NewSHAKE256()
-	stream.Write([]byte("zenon-btc-vault/praxis/bw6-761/forms/v1"))
+	stream.Write([]byte(m.domainLabel))
 	stream.Write(m.seed[:])
 	var address [24]byte
 	binary.BigEndian.PutUint64(address[:8], uint64(m.degree))
 	binary.BigEndian.PutUint64(address[8:16], uint64(row))
 	binary.BigEndian.PutUint64(address[16:], uint64(column))
 	stream.Write(address[:])
-	var candidate [fr.Bytes]byte
+	var storage [fr.Bytes]byte
+	candidate := storage[:len(m.modulus)]
 	for i := range dst {
 		for {
-			stream.Read(candidate[:])
-			candidate[0] &= byte(0xff >> (fr.Bytes*8 - fr.Bits))
-			if bytes.Compare(candidate[:], m.modulus[:]) < 0 {
-				dst[i].SetBytes(candidate[:])
+			stream.Read(candidate)
+			candidate[0] &= m.samplingMask
+			if bytes.Compare(candidate, m.modulus) < 0 {
+				P(&dst[i]).SetBytes(candidate)
 				break
 			}
 		}

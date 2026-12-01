@@ -43,15 +43,39 @@ func (w *bn254PointWriter) writeG2(scalars []fr.Element) error {
 		return err
 	}
 	w.bytes = w.bytes[:0]
+	for _, point := range w.pairedG2(scalars) {
+		encoded := point.Bytes()
+		w.bytes = append(w.bytes, encoded[:]...)
+	}
+	return w.write(w.bytes)
+}
+
+func (w *bn254PointWriter) pairedG2(scalars []fr.Element) []bn254.G2Affine {
 	w.scalars = w.scalars[:0]
 	for i := range scalars {
 		var copyScalar fr.Element
 		copyScalar.Mul(&scalars[i], &w.alpha)
 		w.scalars = append(w.scalars, scalars[i], copyScalar)
 	}
-	for _, point := range bn254.BatchScalarMultiplicationG2(&w.g2, w.scalars) {
-		encoded := point.Bytes()
-		w.bytes = append(w.bytes, encoded[:]...)
+	return bn254.BatchScalarMultiplicationG2(&w.g2, w.scalars)
+}
+
+func (w *bn254PointWriter) writeCoordinateBatch(l streamLayout[fr.Element], left, right []fr.Element) error {
+	if err := w.ctx.Err(); err != nil {
+		return err
+	}
+	first := bn254.BatchScalarMultiplicationG1(&w.g1, left)
+	second := w.pairedG2(right)
+	w.bytes = w.bytes[:0]
+	for i := range len(first) / l.g1PerCoordinate {
+		for _, point := range first[i*l.g1PerCoordinate : (i+1)*l.g1PerCoordinate] {
+			encoded := point.Bytes()
+			w.bytes = append(w.bytes, encoded[:]...)
+		}
+		for _, point := range second[i*l.g2PerCoordinate : (i+1)*l.g2PerCoordinate] {
+			encoded := point.Bytes()
+			w.bytes = append(w.bytes, encoded[:]...)
+		}
 	}
 	return w.write(w.bytes)
 }

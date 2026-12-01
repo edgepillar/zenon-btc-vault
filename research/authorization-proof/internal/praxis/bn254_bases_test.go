@@ -14,7 +14,8 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 )
 
-func TestBN254AuxiliaryBases(t *testing.T) {
+func bn254Fixture(t *testing.T) (*bqs.LinkedQuadraticSystem, BN254Parameters) {
+	t.Helper()
 	source, err := frontend.Compile(fr.Modulus(), r1cs.NewBuilder, &ciphertextFixture{})
 	if err != nil {
 		t.Fatal(err)
@@ -29,8 +30,12 @@ func TestBN254AuxiliaryBases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := BN254Parameters{RingDegree: 2, MatrixRows: 1, LeftLegs: 1, RightLegs: 2,
+	return statement, BN254Parameters{RingDegree: 2, MatrixRows: 1, LeftLegs: 1, RightLegs: 2,
 		QuotientChunks: 2, RemainderChunks: 1, ExtensionConstant: *new(fr.Element).SetUint64(5), SearchRange: 16}
+}
+
+func TestBN254AuxiliaryBases(t *testing.T) {
+	statement, p := bn254Fixture(t)
 	layout, err := bn254CipherLayout(p, statement)
 	if err != nil {
 		t.Fatal(err)

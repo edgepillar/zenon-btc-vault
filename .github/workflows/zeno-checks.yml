@@ -450,7 +450,7 @@ jobs:
             -run '^Test(BoundedProductSum|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
           if [[ "$RELEASE_SP1_BN254_AUXILIARY" == true ]]; then
             timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
-              -run '^TestBN254AuxiliaryBases$' ./internal/praxis
+              -run '^TestBN254(AuxiliaryBases|CiphertextStream)$' ./internal/praxis
           fi
           timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"

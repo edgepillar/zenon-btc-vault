@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr"
-	"github.com/consensys/gnark-crypto/ecc/bw6-761/fr/fft"
 )
 
 // TieEvaluationPoints are the three arguments used for the masks of
@@ -18,27 +17,31 @@ func TieEvaluationPoints(c0 fr.Element, n int, upsilon fr.Element) ([3]fr.Elemen
 	if err != nil {
 		return [3]fr.Element{}, err
 	}
-	var points [3]fr.Element
-	points[1].Neg(&upsilon)
-	points[0].Div(&points[1], &omega)
-	points[2].Mul(&points[1], &omega)
-	return points, nil
+	return tieEvaluationPoints[fr.Element, *fr.Element](omega, upsilon), nil
+}
+
+func tieEvaluationPoints[E any, P encryptionScalar[E]](omega, upsilon E) (points [3]E) {
+	P(&points[1]).Neg(&upsilon)
+	P(&points[0]).Div(&points[1], &omega)
+	P(&points[2]).Mul(&points[1], &omega)
+	return points
 }
 
 // EvaluateColumns visits the three evaluations of each coefficient
 // z_i, from i=0 to i=N. The inputs are the statement's Boolean width
 // and the public form seed. It uses only a bounded window of columns.
-func (m *FormMatrix) EvaluateColumns(witnessBits int, points [3]fr.Element, visit func(int, [3]fr.Element) error) error {
+func (m *curveFormMatrix[E, P]) EvaluateColumns(witnessBits int, points [3]E, visit func(int, [3]E) error) error {
 	if witnessBits < 0 || visit == nil {
 		return errors.New("invalid Praxis form evaluation request")
 	}
 	weights := m.columnWeights(points)
-	first := makeColumn(m.degree)
-	m.evaluateColumn(0, weights, make(fr.Vector, m.degree), first)
-	var constant [3]fr.Element
-	one := fr.One()
+	first := makeColumn[E](m.degree)
+	m.evaluateColumn(0, weights, make([]E, m.degree), first)
+	var constant [3]E
+	var one E
+	P(&one).SetOne()
 	for i := range constant {
-		constant[i].Add(&first[i][0], &one)
+		P(&constant[i]).Add(&first[i][0], &one)
 	}
 	if err := visit(0, constant); err != nil {
 		return err
@@ -49,9 +52,9 @@ func (m *FormMatrix) EvaluateColumns(witnessBits int, points [3]fr.Element, visi
 	columns := 1 + (witnessBits-1)/m.degree
 	workers := min(runtime.GOMAXPROCS(0), columns)
 	const columnsPerWorker = 16
-	window := make([][3]fr.Vector, workers*columnsPerWorker)
+	window := make([][3][]E, workers*columnsPerWorker)
 	for i := range window {
-		window[i] = makeColumn(m.degree)
+		window[i] = makeColumn[E](m.degree)
 	}
 	for start := 1; start <= columns; start += len(window) {
 		count := min(len(window), columns-start+1)
@@ -59,7 +62,7 @@ func (m *FormMatrix) EvaluateColumns(witnessBits int, points [3]fr.Element, visi
 		for lo := 0; lo < count; lo += columnsPerWorker {
 			hi := min(lo+columnsPerWorker, count)
 			group.Go(func() {
-				entry := make(fr.Vector, m.degree)
+				entry := make([]E, m.degree)
 				for j := lo; j < hi; j++ {
 					m.evaluateColumn(start+j, weights, entry, window[j])
 				}
@@ -69,7 +72,7 @@ func (m *FormMatrix) EvaluateColumns(witnessBits int, points [3]fr.Element, visi
 		for j := range count {
 			base := (start+j-1)*m.degree + 1
 			for i := range min(m.degree, witnessBits-base+1) {
-				values := [3]fr.Element{window[j][0][i], window[j][1][i], window[j][2][i]}
+				values := [3]E{window[j][0][i], window[j][1][i], window[j][2][i]}
 				if err := visit(base+i, values); err != nil {
 					return err
 				}
@@ -79,62 +82,69 @@ func (m *FormMatrix) EvaluateColumns(witnessBits int, points [3]fr.Element, visi
 	return nil
 }
 
-type columnWeights struct {
-	ringPoints [3]fr.Vector
-	rowScales  [3]fr.Vector
-	shiftPower fr.Vector
+type columnWeights[E any] struct {
+	ringPoints [3][]E
+	rowScales  [3][]E
+	shiftPower []E
 }
 
-func (m *FormMatrix) columnWeights(points [3]fr.Element) columnWeights {
+func (m *curveFormMatrix[E, P]) columnWeights(points [3]E) columnWeights[E] {
 	d := m.degree
-	weights := columnWeights{shiftPower: make(fr.Vector, d)}
-	roots := make(fr.Vector, d)
-	shift, root := m.evaluate.FrMultiplicativeGen, m.evaluate.Generator
+	weights := columnWeights[E]{shiftPower: make([]E, d)}
+	roots := make([]E, d)
+	shift, root := m.shift, m.root
 	width := bits.Len(uint(d - 1))
-	one := fr.One()
+	var one E
+	P(&one).SetOne()
 	power, twist := one, one
 	for i := range roots {
 		j := int(bits.Reverse64(uint64(i)) >> (64 - width))
-		roots[j].Mul(&shift, &power)
-		power.Mul(&power, &root)
+		P(&roots[j]).Mul(&shift, &power)
+		P(&power).Mul(&power, &root)
 		weights.shiftPower[i] = twist
-		twist.Mul(&twist, &shift)
+		P(&twist).Mul(&twist, &shift)
 	}
-	var inverseDegree fr.Element
-	inverseDegree.SetUint64(uint64(d)).Inverse(&inverseDegree)
+	var inverseDegree E
+	P(&inverseDegree).SetUint64(uint64(d))
+	P(&inverseDegree).Inverse(&inverseDegree)
 	for i, point := range points {
-		var radix, prefactor fr.Element
-		radix.Exp(point, big.NewInt(int64(d)))
-		prefactor.Add(&radix, &one).Mul(&prefactor, &inverseDegree).Neg(&prefactor)
-		weights.rowScales[i] = make(fr.Vector, m.rows)
+		var radix, prefactor E
+		P(&radix).Exp(point, big.NewInt(int64(d)))
+		P(&prefactor).Add(&radix, &one)
+		P(&prefactor).Mul(&prefactor, &inverseDegree)
+		P(&prefactor).Neg(&prefactor)
+		weights.rowScales[i] = make([]E, m.rows)
 		scale := radix
 		for j := range weights.rowScales[i] {
 			weights.rowScales[i][j] = scale
-			scale.Mul(&scale, &radix)
+			P(&scale).Mul(&scale, &radix)
 		}
-		weights.ringPoints[i] = make(fr.Vector, d)
-		if prefactor.IsZero() {
+		weights.ringPoints[i] = make([]E, d)
+		if P(&prefactor).IsZero() {
 			for j, y := range roots {
-				if y == point {
-					weights.ringPoints[i][j].SetOne()
+				var gap E
+				P(&gap).Sub(&y, &point)
+				if P(&gap).IsZero() {
+					P(&weights.ringPoints[i][j]).SetOne()
 				}
 			}
 			continue
 		}
 		for j, y := range roots {
-			var delta, numerator fr.Element
-			numerator.Mul(&prefactor, &y)
-			weights.ringPoints[i][j].Div(&numerator, delta.Sub(&point, &y))
+			var delta, numerator E
+			P(&numerator).Mul(&prefactor, &y)
+			P(&delta).Sub(&point, &y)
+			P(&weights.ringPoints[i][j]).Div(&numerator, &delta)
 		}
 	}
 	return weights
 }
 
-func makeColumn(degree int) [3]fr.Vector {
-	return [3]fr.Vector{make(fr.Vector, degree), make(fr.Vector, degree), make(fr.Vector, degree)}
+func makeColumn[E any](degree int) [3][]E {
+	return [3][]E{make([]E, degree), make([]E, degree), make([]E, degree)}
 }
 
-func (m *FormMatrix) evaluateColumn(column int, weights columnWeights, entry fr.Vector, output [3]fr.Vector) {
+func (m *curveFormMatrix[E, P]) evaluateColumn(column int, weights columnWeights[E], entry []E, output [3][]E) {
 	for _, vector := range output {
 		clear(vector)
 	}
@@ -143,20 +153,21 @@ func (m *FormMatrix) evaluateColumn(column int, weights columnWeights, entry fr.
 		for i, vector := range output {
 			scale := &weights.rowScales[i][row-1]
 			for j := range vector {
-				var term fr.Element
-				vector[j].Add(&vector[j], term.Mul(&entry[j], scale))
+				var term E
+				P(&term).Mul(&entry[j], scale)
+				P(&vector[j]).Add(&vector[j], &term)
 			}
 		}
 	}
 	for i, vector := range output {
 		for j := range vector {
-			vector[j].Mul(&vector[j], &weights.ringPoints[i][j])
+			P(&vector[j]).Mul(&vector[j], &weights.ringPoints[i][j])
 		}
 		// A basis shift Y^s multiplies the sampled ring values by
 		// (shift*g^j)^s. The DIT multiplies by the g part for every s.
-		m.evaluate.FFT(vector, fft.DIT, fft.WithNbTasks(1))
+		m.forward(vector)
 		for j := range vector {
-			vector[j].Mul(&vector[j], &weights.shiftPower[j])
+			P(&vector[j]).Mul(&vector[j], &weights.shiftPower[j])
 		}
 	}
 }

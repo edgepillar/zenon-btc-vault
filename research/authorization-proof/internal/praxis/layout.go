@@ -17,11 +17,12 @@ import (
 
 const (
 	streamMagic      = "ZBVPX\x00\x00\x02"
+	bn254StreamMagic = "ZBVBN\x00\x00\x01"
 	gtBytes          = 6 * fp.Bytes
 	nonceBytes       = 12
 	payloadTag       = 16
 	headerBytes      = len(streamMagic) + 3*sha256.Size + gtBytes + nonceBytes + 4
-	bn254HeaderBytes = len(streamMagic) + 3*sha256.Size + 12*bnfp.Bytes + nonceBytes + 4
+	bn254HeaderBytes = len(bn254StreamMagic) + 3*sha256.Size + 12*bnfp.Bytes + nonceBytes + 4
 )
 
 // Parameters select the ring and the factor grid of Praxis Figure 9.
@@ -140,14 +141,18 @@ func BN254CiphertextSize(p BN254Parameters, statement *bqs.LinkedQuadraticSystem
 }
 
 func (l cipherLayout) digest(statement [32]byte) [32]byte {
-	encoded := append([]byte("zenon-btc-vault/praxis/bw6-761/layout/v2"), statement[:]...)
+	c0 := l.ExtensionConstant.Bytes()
+	return l.layoutDigest(statement, "zenon-btc-vault/praxis/bw6-761/layout/v2", c0[:])
+}
+
+func (l streamLayout[E]) layoutDigest(statement [32]byte, label string, extension []byte) [32]byte {
+	encoded := append([]byte(label), statement[:]...)
 	for _, n := range []int{l.bits, l.coset, l.rowPoints, l.RingDegree, l.MatrixRows,
 		l.LeftLegs, l.RightLegs, l.QuotientChunks, l.RemainderChunks} {
 		encoded = binary.BigEndian.AppendUint64(encoded, uint64(n))
 	}
 	encoded = binary.BigEndian.AppendUint64(encoded, l.SearchRange)
-	c0 := l.ExtensionConstant.Bytes()
-	return sha256.Sum256(append(encoded, c0[:]...))
+	return sha256.Sum256(append(encoded, extension...))
 }
 
 func (l streamLayout[E]) legExponent(i int) int {

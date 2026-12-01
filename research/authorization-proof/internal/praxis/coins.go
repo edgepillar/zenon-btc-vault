@@ -22,6 +22,9 @@ type encryptionScalar[E any] interface {
 	Inverse(*E) *E
 	Neg(*E) *E
 	SetOne() *E
+	SetUint64(uint64) *E
+	SetBigInt(*big.Int) *E
+	SetBytes([]byte) *E
 	SetRandom() (*E, error)
 	IsZero() bool
 	IsOne() bool
@@ -154,6 +157,11 @@ func newCurveCoins[E any, P encryptionScalar[E]](ctx context.Context, l streamLa
 
 // sampleCentered implements the integer sampler of Definition 5.3.
 func sampleCentered(ctx context.Context, count int, width uint64) (fr.Element, []uint64, error) {
+	return sampleCurveCentered[fr.Element, *fr.Element](ctx, count, width)
+}
+
+func sampleCurveCentered[E any, P encryptionScalar[E]](ctx context.Context, count int, width uint64) (E, []uint64, error) {
+	var zeroCoordinate E
 	reader := bufio.NewReaderSize(rand.Reader, 64<<10)
 	bound := new(big.Int).SetUint64(width)
 	values := make([]uint64, count)
@@ -161,25 +169,25 @@ func sampleCentered(ctx context.Context, count int, width uint64) (fr.Element, [
 	for i := range values {
 		if i%4096 == 0 {
 			if err := ctx.Err(); err != nil {
-				return fr.Element{}, nil, err
+				return zeroCoordinate, nil, err
 			}
 		}
 		x, err := rand.Int(reader, bound)
 		if err != nil {
-			return fr.Element{}, nil, err
+			return zeroCoordinate, nil, err
 		}
 		values[i] = x.Uint64() + 2
 		sum.Add(&sum, term.SetUint64(values[i]))
 	}
 	extra, err := rand.Int(reader, bound)
 	if err != nil {
-		return fr.Element{}, nil, err
+		return zeroCoordinate, nil, err
 	}
 	var centered big.Int
 	centered.SetUint64(width+1).Mul(&centered, term.SetInt64(int64(count)))
 	centered.Add(&centered, big.NewInt(1)).Rsh(&centered, 1)
 	centered.Add(&centered, term.SetUint64(extra.Uint64()+2))
 	centered.Sub(&centered, sum.Rsh(&sum, 1))
-	var zeroCoordinate fr.Element
-	return *zeroCoordinate.SetBigInt(&centered), values, nil
+	P(&zeroCoordinate).SetBigInt(&centered)
+	return zeroCoordinate, values, nil
 }
