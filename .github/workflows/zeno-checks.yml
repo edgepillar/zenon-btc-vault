@@ -1174,6 +1174,10 @@ jobs:
               matrix_rows = parameters['rows']
               rows = ZZ(parameters['rows'] * parameters['ring_degree'])
               available = parameters['columns'] * parameters['ring_degree']
+              fixed_block = mode == 'release-praxis-bn254-sis-budget' and matrix_rows == 8
+              if fixed_block:
+                  caps = (1_536, 2_048)
+                  print('PRAXIS_SIS_ESTIMATOR method=fixed_block block_size=40', flush=True)
               print(f"PRAXIS_SIS_PROFILE matrix_rows={matrix_rows} forms={report['forms']} "
                     f"ciphertext_bytes={report['projected_ciphertext_bytes_for_35_byte_payload']} "
                     f"norm_bound={parameters['norm_bound']}", flush=True)
@@ -1182,7 +1186,11 @@ jobs:
                   assert columns <= available
                   problem = SIS.Parameters(n=rows, q=ZZ(parameters['modulus']), m=ZZ(columns),
                                            length_bound=ZZ(parameters['norm_bound']), norm=oo)
-                  result = SIS.lattice(problem, red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
+                  if fixed_block:
+                      result = SIS.lattice.cost_infinity(40, problem, d=ZZ(columns),
+                                                         red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
+                  else:
+                      result = SIS.lattice(problem, red_cost_model=RC.MATZOV, red_shape_model=Simulator.GSA)
                   if bn254 and result['rop'] in (0, oo):
                       print(f"PRAXIS_SIS_REFERENCE model=MATZOV_GSA rows={rows} sample_columns={columns} "
                             "status=NO_FINITE_ESTIMATE", flush=True)
