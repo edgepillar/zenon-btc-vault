@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -231,6 +232,12 @@ func (s *sp1CiphertextSizeSink) Write(data []byte) (int, error) {
 	return n, err
 }
 
+const sp1CiphertextFixturePayload = "Public fixture for size measurement"
+
+func sp1CiphertextFixtureBinding(statementID [32]byte) [32]byte {
+	return sha256.Sum256(append([]byte("zenon-btc-vault/sp1/size-fixture/v1"), statementID[:]...))
+}
+
 func TestSP1Groth16CiphertextSize(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_CIPHERTEXT_SIZE") != "true" {
 		t.Skip("the hosted size measurement is opt-in")
@@ -245,9 +252,8 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	const limit = int64(10 << 30)
-	var payload [35]byte
-	copy(payload[:], "Public fixture for size measurement")
-	binding := sha256.Sum256(append([]byte("zenon-btc-vault/sp1/size-fixture/v1"), statementID[:]...))
+	payload := []byte(sp1CiphertextFixturePayload)
+	binding := sp1CiphertextFixtureBinding(statementID)
 	parameters := sp1PraxisParameters()
 	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
 	if err != nil || size > limit {
@@ -256,13 +262,97 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 	t.Logf("SP1_PRAXIS_CIPHERTEXT_START statement_sha256=%x witness_bits=%d projected_bytes=%d budget_bytes=%d payload_bytes=%d",
 		statementID, public.WitnessBits(), size, limit, len(payload))
 	measure := &sp1CiphertextSizeSink{digest: sha256.New()}
+	var output io.Writer = measure
+	var file *os.File
+	if path := os.Getenv("RELEASE_SP1_CIPHERTEXT_FILE"); path != "" {
+		file, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		output = io.MultiWriter(file, measure)
+	}
 	start := time.Now()
-	written, err := praxis.EncryptBN254(t.Context(), parameters, public, binding, payload[:], measure, limit)
+	written, err := praxis.EncryptBN254(t.Context(), parameters, public, binding, payload, output, limit)
 	if err != nil || written != size || written != measure.written {
 		t.Fatalf("SP1 ciphertext bytes=%d sink_bytes=%d projected_bytes=%d error=%v", written, measure.written, size, err)
 	}
+	if file != nil {
+		if err := file.Sync(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Logf("SP1_PRAXIS_CIPHERTEXT_MEASURED bytes=%d sha256=%x elapsed_seconds=%.3f payload=public_fixture",
 		written, measure.digest.Sum(nil), time.Since(start).Seconds())
+}
+
+func TestSP1Groth16CiphertextOpen(t *testing.T) {
+	if os.Getenv("RELEASE_SP1_CIPHERTEXT_OPEN") != "true" {
+		t.Skip("the complete opening is opt-in")
+	}
+	statement := retainedSP1Statement(t)
+	raw, err := readInput(os.Getenv("RELEASE_SP1_GROTH16_PROOF"), sp1ProofBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := statement.verifyOuterProof(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assigned, _, shared, err := statement.relation(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assigned, err = assigned.SubstituteProducts(sp1PraxisProductBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := assigned.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statementID, err := assigned.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The public statement and this digest were fixed before fetching the
+	// proof. DecryptBN254Pinned checks that digest through the layout header.
+	pin, err := decodeDigest(os.Getenv("RELEASE_SP1_CIPHERTEXT_SHA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(os.Getenv("RELEASE_SP1_CIPHERTEXT_FILE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	const limit = int64(10 << 30)
+	payload := []byte(sp1CiphertextFixturePayload)
+	parameters := sp1PraxisParameters()
+	size, err := praxis.BN254CiphertextSize(parameters, assigned, len(payload))
+	if err != nil || size > limit {
+		t.Fatalf("SP1 ciphertext size bytes=%d budget=%d error=%v", size, limit, err)
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
+		t.Fatalf("expected a regular %d-byte ciphertext: %v", size, err)
+	}
+	giantSteps := int64(1 << 35)
+	if int64(int(giantSteps)) != giantSteps {
+		t.Fatal("the full opening requires a 64-bit runner")
+	}
+	budget := praxis.SearchBudget{BabySteps: 1 << 28, GiantSteps: int(giantSteps)}
+	t.Logf("SP1_PRAXIS_OPEN_START statement_sha256=%x proof_sha256=%x ciphertext_sha256=%x bytes=%d baby_steps=%d giant_steps=%d",
+		statementID, sha256.Sum256(raw), pin, size, budget.BabySteps, budget.GiantSteps)
+	start := time.Now()
+	progress := newPraxisProgress(os.Stdout, "read", size)
+	got, err := praxis.DecryptBN254Pinned(t.Context(), parameters, assigned, sp1CiphertextFixtureBinding(statementID),
+		packed, len(payload), io.TeeReader(file, progress), limit, budget, pin)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("the native SP1 proof did not open the exact test payload: %v", err)
+	}
+	t.Logf("SP1_PRAXIS_OPENED statement_sha256=%x proof_sha256=%x ciphertext_sha256=%x bytes=%d elapsed_seconds=%.3f payload=public_fixture",
+		statementID, sha256.Sum256(raw), pin, size, time.Since(start).Seconds())
 }
 
 func TestSP1Groth16ProofEncoding(t *testing.T) {

@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-wrap, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -38,7 +38,7 @@ on:
         description: Archived SP1 proof in run:attempt:commit:proof-sha256 format
         type: string
       sp1_outer_source:
-        description: Archived Groth16 proof for layout replay in run:attempt:commit:proof-sha256 format
+        description: Archived Groth16 proof for layout replay or opening in run:attempt:commit:proof-sha256 format
         type: string
       sp1_proving_swap:
         description: Allow bounded hosted swap for SP1 compression or wrapping
@@ -235,13 +235,15 @@ jobs:
       inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-execute' ||
       inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-layout' ||
       inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress' ||
-      inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size'
+      inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
+      inputs.sprint_b == 'release-sp1-ciphertext-open'
     runs-on: >-
       ${{ (inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search') && inputs.praxis_layout_runner == 'ubuntu-24.04-arm' &&
       'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: >-
-      ${{ (inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-ciphertext-size') && 335 ||
+      ${{ (inputs.sprint_b == 'release-sp1-ciphertext-open' && 350) ||
+      (inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-ciphertext-size') && 335 ||
       (inputs.sprint_b == 'release-sp1-wrap' && 255) ||
       ((inputs.sprint_b == 'release-registered' || (inputs.sprint_b == 'release-sp1-compress' && inputs.sp1_proving_swap)) && 220 || 145) }}
     permissions:
@@ -363,7 +365,8 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: >-
           inputs.sprint_b != 'release-praxis-coordinate-cost' && inputs.sprint_b != 'release-praxis-auxiliary-cost' &&
-          inputs.sprint_b != 'release-praxis-native-search' && inputs.sprint_b != 'release-sp1-ciphertext-size'
+          inputs.sprint_b != 'release-praxis-native-search' && inputs.sprint_b != 'release-sp1-ciphertext-size' &&
+          inputs.sprint_b != 'release-sp1-ciphertext-open'
         with:
           name: accepted-release-witness
           path: |
@@ -448,14 +451,21 @@ jobs:
           retention-days: 90
 
       - name: Check the direct SP1 Groth16 relation and measure its layout
-        if: inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size'
+        if: >-
+          inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' ||
+          inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
+          inputs.sprint_b == 'release-sp1-ciphertext-open'
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 || 18 }}
+        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 || inputs.sprint_b == 'release-sp1-ciphertext-open' && 35 || 18 }}
         env:
-          VERIFY_OUTER_PROOF: ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' || inputs.sp1_outer_source != '' }}
+          VERIFY_OUTER_PROOF: >-
+            ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' ||
+            (inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != '') }}
           RELEASE_SP1_BN254_AUXILIARY: ${{ inputs.sprint_b == 'release-sp1-layout' }}
-          RELEASE_SP1_CIPHERTEXT_SIZE: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' }}
+          RELEASE_SP1_CIPHERTEXT_SIZE: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' || inputs.sprint_b == 'release-sp1-ciphertext-open' }}
+          RETAIN_FOR_OPENING: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' }}
+          SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
           work="$ACCEPTED_WORK"
@@ -472,9 +482,33 @@ jobs:
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
           if [[ "$RELEASE_SP1_CIPHERTEXT_SIZE" == true ]]; then
             format='SP1_PRAXIS_CIPHERTEXT_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-            timeout --kill-after=10s 300m /usr/bin/time -f "$format" \
-              go test -mod=readonly -count=1 -timeout 295m -v \
+            deadline=300m
+            test_deadline=295m
+            if [[ "$RETAIN_FOR_OPENING" == true ]]; then
+              [[ "$SP1_OUTER_SOURCE" =~ ^[1-9][0-9]{0,13}:[1-9][0-9]{0,3}:[0-9a-f]{40}:[0-9a-f]{64}$ ]]
+              plan="$(timeout --kill-after=5s 4m "$work/release-proof" praxis-plan-sp1 \
+                "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
+              [[ "$plan" =~ projected_ciphertext_bytes=([1-9][0-9]{0,10})\ within_10_gib=true\  ]]
+              expected_bytes="${BASH_REMATCH[1]}"
+              free_bytes="$(df -PB1 "$work" | awk 'NR == 2 {print $4}')"
+              [[ "$free_bytes" =~ ^[0-9]+$ ]]
+              printf 'SP1_PRAXIS_OPENING_DISK available_bytes=%d projected_bytes=%d reserve_bytes=10737418240\n' \
+                "$free_bytes" "$expected_bytes"
+              (( free_bytes >= expected_bytes + 10737418240 ))
+              export RELEASE_SP1_CIPHERTEXT_FILE="$work/sp1-ciphertext.bin"
+              deadline=29m
+              test_deadline=27m
+            fi
+            timeout --kill-after=10s "$deadline" /usr/bin/time -f "$format" \
+              go test -mod=readonly -count=1 -timeout "$test_deadline" -v \
               -run '^TestSP1Groth16CiphertextSize$' ./cmd/release-proof | tee -a "$GITHUB_STEP_SUMMARY"
+            if [[ "$RETAIN_FOR_OPENING" == true ]]; then
+              mapfile -t frames < <(sed -nE 's/^.*SP1_PRAXIS_CIPHERTEXT_MEASURED bytes=([0-9]+) sha256=([0-9a-f]{64}) elapsed_seconds=[0-9.]+ payload=public_fixture$/\1 \2/p' "$GITHUB_STEP_SUMMARY")
+              [[ "${#frames[@]}" == 1 ]]
+              read -r measured_bytes ciphertext_sha <<<"${frames[0]}"
+              [[ "$measured_bytes" == "$expected_bytes" ]]
+              printf 'RELEASE_SP1_CIPHERTEXT_SHA=%s\n' "$ciphertext_sha" >> "$GITHUB_ENV"
+            fi
             exit
           fi
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
@@ -493,6 +527,37 @@ jobs:
               -run '^Test(BN254(AuxiliaryBases|CiphertextStream|SignedSearch|FixedBase)|FixedBaseGroupEncoding|SignedSearch(ParallelRounds|WindowBoundaries))$' ./internal/praxis
           fi
           timeout --kill-after=5s 12m go test -mod=readonly -count=1 -timeout 11m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch the exact SP1 Groth16 proof after encoding the fixture
+        if: inputs.sprint_b == 'release-sp1-ciphertext-open'
+        shell: bash
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SP1_PROOF_SOURCE: ${{ inputs.sp1_outer_source }}
+        run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" groth16
+
+      - name: Open the complete ciphertext with the native SP1 proof
+        if: inputs.sprint_b == 'release-sp1-ciphertext-open'
+        shell: bash
+        working-directory: research/authorization-proof
+        timeout-minutes: 292
+        env:
+          RELEASE_SP1_CIPHERTEXT_OPEN: 'true'
+        run: |
+          umask 077
+          work="$ACCEPTED_WORK"
+          export GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" TMPDIR="$work"
+          export RELEASE_SP1_GROTH16_KEY="$work/sp1-groth16.vk"
+          export RELEASE_SP1_GROTH16_PROOF="$work/sp1-groth16-proof.bin"
+          export RELEASE_SP1_CIPHERTEXT_FILE="$work/sp1-ciphertext.bin"
+          RELEASE_SP1_REGISTERED_INSTANCE="$(jq -er '.registeredProofB.instance' "$work/accepted-release-audit.json")"
+          RELEASE_SP1_PROOF_B_KEY_SHA="$(jq -er '.registeredProofB.verifyingKeySha256' "$work/accepted-release-audit.json")"
+          export RELEASE_SP1_REGISTERED_INSTANCE RELEASE_SP1_PROOF_B_KEY_SHA
+          format='SP1_PRAXIS_OPEN_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 287m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 285m -v -run '^TestSP1Groth16CiphertextOpen$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify the optimized Praxis witness using the native Proof B

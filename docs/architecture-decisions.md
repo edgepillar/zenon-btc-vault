@@ -2908,3 +2908,14 @@ Module-SIS analysis still applies to a candidate that clears the screen.
 The active writer uses the 1,736,375,024,658,487 search range and the
 seven-row layout measured above.
 [Denser-grid reference comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46662509377/job/142695597450)
+
+The opt-in `release-sp1-ciphertext-open` workflow stages one complete
+public-fixture ciphertext in private runner scratch. It checks the
+10 GiB ciphertext cap and the independent 10 GiB free-space floor
+before the write. The stream digest is fixed before fetching the
+archived native proof. Opening verifies the proof against the
+registered journal, checks the linked witness and stream bindings,
+and compares the authenticated plaintext to the fixture. Search uses
+one bounded baby-step table and interleaved giant-step workers.
+The fixture has no Bitcoin payout. A fresh pre-Settlement seal and
+the resulting authenticated Taproot spend need their own evidence.
