@@ -2763,3 +2763,27 @@ the complete 35-byte-payload ciphertext. The real- and imaginary-axis
 fixtures verified the packed rows and rejected a changed accumulator.
 The necessary 100-bit witness limit remains 470,756.
 [SP1 layout and compact Miller fixtures](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46648969406/job/142647682747)
+
+#### Folded Miller residue and shared signed factors
+
+In the quotient by Fp6*, conjugation inverts the class of a nonzero
+Fp12 element. Positive and negative digits now share the residue
+input `I`. The two cases divide by its conjugate and by `I`,
+respectively. The terminal equation constrains `I` to be nonzero.
+
+If `A` is the terminal accumulator and `F` is the fixed Miller value,
+the final equation is `A*(I*Frob²(I))^p = C*F^-1*Frob²(I)`, with
+`C` in Fp6*. The two sides fold the Frobenius maps and fixed
+multiplication into the product coefficients. The fixed pairing
+contribution and both signs use the same residue exponent as before.
+[On Proving Pairings, Section 4](https://eprint.iacr.org/2024/640)
+
+At `574a77a045c5a051a00cbccc8aae144de871c5a3`, the public layout
+uses 714,635 coordinates. It saves 6,096 shared and 12,361 private
+coordinates. The remaining folded quotient and carry counts are
+77,673 and 78,369. At 512 forms the layout streamed 33,745,280
+auxiliary bytes and projects a 5,179,125,035-byte ciphertext
+with a 35-byte payload. The two compact fixtures used fixed
+Miller values outside Fp6, proved the packed equations and
+rejected an altered accumulator.
+[SP1 layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46651281184/job/142655844870)
