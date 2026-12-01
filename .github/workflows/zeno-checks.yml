@@ -490,7 +490,7 @@ jobs:
               jq -er '.refined_i5_at_lambda_100.selected_search_range.witness_bits_upper_bound')"
             [[ "$RELEASE_SP1_PLAN" == *" necessary_witness_limit=$parameter_limit "* ]]
             timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
-              -run '^Test(BN254(AuxiliaryBases|CiphertextStream|SignedSearch|FixedBase)|FixedBaseGroupEncoding)$' ./internal/praxis
+              -run '^Test(BN254(AuxiliaryBases|CiphertextStream|SignedSearch|FixedBase)|FixedBaseGroupEncoding|SignedSearch(ParallelRounds|WindowBoundaries))$' ./internal/praxis
           fi
           timeout --kill-after=5s 12m go test -mod=readonly -count=1 -timeout 11m -v -run '^TestSP1Groth16(Layout|ProofEncoding|CompactMiller)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"

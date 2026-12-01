@@ -175,4 +175,23 @@ func TestBN254SignedSearch(t *testing.T) {
 		got != nil || !errors.Is(err, ErrSearchBudget) {
 		t.Fatalf("out-of-budget search returned %v: %v", got, err)
 	}
+	t.Run("InterleavedBoundaries", func(t *testing.T) {
+		const babySteps, giantSteps = 8, 16_385
+		const lower, upper = -babySteps * (giantSteps - 1), babySteps*giantSteps - 1
+		bound := big.NewInt(upper + 1)
+		budget := SearchBudget{BabySteps: babySteps, GiantSteps: giantSteps}
+		for _, exponent := range []int64{lower, -61_447, 61_462, upper, lower - 1, upper + 1} {
+			want := big.NewInt(exponent)
+			var target bn254.GT
+			target.Exp(base, want)
+			got, err := searchBN254Signed(t.Context(), base, target, bound, budget)
+			if exponent < lower || exponent > upper {
+				if got != nil || !errors.Is(err, ErrSearchBudget) {
+					t.Fatalf("out-of-budget exponent %d returned %v: %v", exponent, got, err)
+				}
+			} else if err != nil || got.Cmp(want) != 0 {
+				t.Fatalf("search for %d returned %v: %v", exponent, got, err)
+			}
+		}
+	})
 }

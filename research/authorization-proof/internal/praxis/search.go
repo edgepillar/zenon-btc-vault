@@ -211,37 +211,37 @@ func fillBabySteps(ctx context.Context, base bw6.GT, start, end int, insert func
 	}
 }
 
-type giantSearch struct {
-	base, target, factor bw6.GT
-	width, lower, upper  big.Int
-	rounds               int
+type signedSearchIntervals struct {
+	width, lower, upper big.Int
+	rounds              int
 }
 
-func scanGiantSteps(ctx context.Context, table babyStepLookup, base, target bw6.GT,
-	bound *big.Int, giantSteps, count int) (*big.Int, error) {
-	search := giantSearch{base: base, target: target}
+func newSignedSearchIntervals(bound *big.Int, giantSteps, count int) signedSearchIntervals {
+	var intervals signedSearchIntervals
 	size := big.NewInt(int64(count))
 	var limit big.Int
 	limit.SetInt64(int64(giantSteps)).Mul(&limit, size)
-	search.lower.Sub(&limit, size)
-	if search.lower.Cmp(bound) > 0 {
-		search.lower.Set(bound)
+	intervals.lower.Sub(&limit, size)
+	if intervals.lower.Cmp(bound) > 0 {
+		intervals.lower.Set(bound)
 	}
-	search.lower.Neg(&search.lower)
-	search.upper.Sub(&limit, big.NewInt(1))
-	if search.upper.Cmp(bound) > 0 {
-		search.upper.Set(bound)
+	intervals.lower.Neg(&intervals.lower)
+	intervals.upper.Sub(&limit, big.NewInt(1))
+	if intervals.upper.Cmp(bound) > 0 {
+		intervals.upper.Set(bound)
 	}
 
 	// Each anchor covers b-1 steps in either direction, so successive
 	// anchors can be separated by 2b-1 with the same table and bounds.
-	width := int64(count)*2 - 1
-	search.width.SetInt64(width)
-	search.factor.Exp(base, &search.width)
+	intervals.width.SetInt64(int64(count)*2 - 1)
 	var rounds big.Int
-	rounds.SetInt64(int64(count)-1).Add(&rounds, &search.upper).Quo(&rounds, &search.width)
-	search.rounds = int(rounds.Int64()) + 1
-	workers := min(runtime.GOMAXPROCS(0), max(1, search.rounds/4096))
+	rounds.SetInt64(int64(count)-1).Add(&rounds, &intervals.upper).Quo(&rounds, &intervals.width)
+	intervals.rounds = int(rounds.Int64()) + 1
+	return intervals
+}
+
+func runSignedSearchWorkers(ctx context.Context, rounds int, scan func(context.Context, int, int) *big.Int) (*big.Int, error) {
+	workers := min(runtime.GOMAXPROCS(0), max(1, rounds/4096))
 	searchContext, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var found *big.Int
@@ -249,7 +249,7 @@ func scanGiantSteps(ctx context.Context, table babyStepLookup, base, target bw6.
 	var done sync.WaitGroup
 	for start := range workers {
 		done.Go(func() {
-			candidate := searchGiantRounds(searchContext, table, &search, start, workers)
+			candidate := scan(searchContext, start, workers)
 			if candidate != nil {
 				finish.Do(func() {
 					found = candidate
@@ -266,6 +266,20 @@ func scanGiantSteps(ctx context.Context, table babyStepLookup, base, target bw6.
 		return nil, err
 	}
 	return nil, ErrSearchBudget
+}
+
+type giantSearch struct {
+	signedSearchIntervals
+	base, target, factor bw6.GT
+}
+
+func scanGiantSteps(ctx context.Context, table babyStepLookup, base, target bw6.GT,
+	bound *big.Int, giantSteps, count int) (*big.Int, error) {
+	search := giantSearch{signedSearchIntervals: newSignedSearchIntervals(bound, giantSteps, count), base: base, target: target}
+	search.factor.Exp(base, &search.width)
+	return runSignedSearchWorkers(ctx, search.rounds, func(ctx context.Context, start, workers int) *big.Int {
+		return searchGiantRounds(ctx, table, &search, start, workers)
+	})
 }
 
 // Each worker owns every interval at its starting index modulo workers.

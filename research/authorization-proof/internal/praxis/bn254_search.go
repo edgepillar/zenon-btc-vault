@@ -88,50 +88,56 @@ func searchBN254Signed(ctx context.Context, base, target bn254.GT, bound *big.In
 }
 
 func scanBN254GiantSteps(ctx context.Context, table compactBabyStepTable, base, target bn254.GT, bound *big.Int, count, rounds int) (*big.Int, error) {
-	width := big.NewInt(int64(count))
-	var forward, backward bn254.GT
-	forward.Exp(base, width)
-	backward.Conjugate(&forward)
-	traces := [2]bn254SearchTrace{newBN254SearchTrace(&target, &backward), newBN254SearchTrace(&target, &forward)}
-	var stepTrace bn254.E6
-	stepTrace.Double(&forward.C0)
-	var stride, maxStride, lower, offset, candidate, distance big.Int
-	maxStride.Add(bound, big.NewInt(int64(count-1)))
-	lower.Mul(width, big.NewInt(1-int64(rounds)))
-	for round := 0; round < rounds && stride.Cmp(&maxStride) <= 0; round++ {
-		if round%4096 == 0 {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-		for side := range traces {
-			if side == 0 || round != 0 {
-				offset.Set(&stride)
-				if side == 1 {
-					offset.Neg(&offset)
-				}
-				matched := false
-				table.match(bn254SearchFingerprint(&traces[side].current), func(baby int) bool {
-					for _, step := range [2]int{baby, -baby} {
-						candidate.Add(&offset, distance.SetInt64(int64(step)))
-						if candidate.Cmp(&lower) < 0 || distance.Abs(&candidate).Cmp(bound) > 0 {
-							continue
-						}
+	intervals := newSignedSearchIntervals(bound, rounds, count)
+	var factor bn254.GT
+	factor.Exp(base, &intervals.width)
+	return runSignedSearchWorkers(ctx, intervals.rounds, func(ctx context.Context, start, workers int) *big.Int {
+		// Round indices are interleaved so all workers search near the
+		// center first while reading the same immutable table.
+		workerIndex := big.NewInt(int64(start))
+		workerCount := big.NewInt(int64(workers))
+		var initial, forward, backward bn254.GT
+		initial.Exp(factor, workerIndex)
+		forward.Exp(factor, workerCount)
+		backward.Conjugate(&forward)
+		var upper, lower bn254.GT
+		lower.Mul(&target, &initial)
+		upper.Mul(&target, initial.Conjugate(&initial))
+		upperTrace, lowerTrace := newBN254SearchTrace(&upper, &backward), newBN254SearchTrace(&lower, &forward)
+		var stepTrace bn254.E6
+		stepTrace.Double(&forward.C0)
+		var offset, negative, candidate, step big.Int
+		offset.Mul(&intervals.width, workerIndex)
+		stride := workerCount.Mul(&intervals.width, workerCount)
+
+		find := func(trace *bn254.E6, anchor *big.Int) bool {
+			matched := false
+			table.match(bn254SearchFingerprint(trace), func(baby int) bool {
+				for _, signed := range [2]int{baby, -baby} {
+					candidate.Add(anchor, step.SetInt64(int64(signed)))
+					if candidate.Cmp(&intervals.lower) >= 0 && candidate.Cmp(&intervals.upper) <= 0 {
 						var actual bn254.GT
 						if actual.Exp(base, &candidate).Equal(&target) {
 							matched = true
 							return true
 						}
 					}
-					return false
-				})
-				if matched {
-					return &candidate, nil
 				}
-			}
-			traces[side].advance(&stepTrace)
+				return false
+			})
+			return matched
 		}
-		stride.Add(&stride, width)
-	}
-	return nil, ErrSearchBudget
+		for round := uint64(start); round < uint64(intervals.rounds); round += uint64(workers) {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if find(&upperTrace.current, &offset) || (round != 0 && find(&lowerTrace.current, negative.Neg(&offset))) {
+				return &candidate
+			}
+			upperTrace.advance(&stepTrace)
+			lowerTrace.advance(&stepTrace)
+			offset.Add(&offset, stride)
+		}
+		return nil
+	})
 }
