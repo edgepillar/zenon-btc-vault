@@ -64,7 +64,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		for _, coefficient := range residue.components() {
 			checkInput(coefficient.A0, coefficient.A1)
 		}
-		work = f.mul12(work, *residue)
+		work = fp12FromPowers(f.convolveTower(work.powers(), residue.powers(), 6, false, nil, true))
 	}
 	evaluated := make([]evaluatedMillerLine, 0, len(lines))
 	for i, scale := range scales {
@@ -85,9 +85,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			factors = evaluated[i].powers()
 		}
 		if i+2 >= len(evaluated) {
-			f.convolveTower(work.powers(), factors, 6, false, after.powers())
+			f.convolveTower(work.powers(), factors, 6, false, after.powers(), true)
 		} else {
-			work = f.mul12Sparse(work, factors)
+			work = fp12FromPowers(f.convolveTower(work.powers(), factors, 6, false, nil, true))
 		}
 	}
 	return nil
@@ -95,7 +95,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 
 func (f field) square12(a Fp12) Fp12 {
 	terms := a.powers()
-	return fp12FromPowers(f.convolveTower(terms, terms, 6, true, nil))
+	return fp12FromPowers(f.convolveTower(terms, terms, 6, true, nil, true))
 }
 
 type evaluatedMillerLine struct{ c3, c4 Fp2 }

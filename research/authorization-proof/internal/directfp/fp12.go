@@ -30,7 +30,7 @@ func AssertTargetMul(api frontend.API, a, b, result Fp12) error {
 	f := field{api}
 	f.assertCanonical12(a)
 	f.assertCanonical12(b)
-	f.convolveTower(a.powers(), b.powers(), 6, false, result.powers())
+	f.convolveTower(a.powers(), b.powers(), 6, false, result.powers(), false)
 	return nil
 }
 
@@ -59,7 +59,7 @@ func (a Fp12) powers() []towerTerm {
 }
 
 func (f field) mul12Sparse(a Fp12, b []towerTerm) Fp12 {
-	return fp12FromPowers(f.convolveTower(a.powers(), b, 6, false, nil))
+	return fp12FromPowers(f.convolveTower(a.powers(), b, 6, false, nil, false))
 }
 
 func fp12FromPowers(product []Fp2) Fp12 {
@@ -69,7 +69,7 @@ func fp12FromPowers(product []Fp2) Fp12 {
 func (f field) mul6(a, b Fp6) Fp6 {
 	product := f.convolveTower(
 		[]towerTerm{{0, a.B0}, {1, a.B1}, {2, a.B2}},
-		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false, nil,
+		[]towerTerm{{0, b.B0}, {1, b.B1}, {2, b.B2}}, 3, false, nil, false,
 	)
 	return Fp6{product[0], product[1], product[2]}
 }
@@ -113,13 +113,13 @@ func towerProducts(a, b []towerTerm, degree int, square bool) []towerCoefficient
 // convolveTower reduces the polynomial product modulo X^degree-(9+u).
 // Each base-field coefficient has one quotient and one set of carries.
 // When a target is supplied, the reductions bind directly to its coefficients.
-func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm) []Fp2 {
+func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target []towerTerm, bounded bool) []Fp2 {
 	coefficients := towerProducts(a, b, degree, square)
 	if target != nil {
 		for _, term := range target {
 			coefficient := coefficients[term.power]
-			f.assertProductSum(coefficient.real, term.value.A0)
-			f.assertProductSum(coefficient.imaginary, term.value.A1)
+			f.reduceProductSum(coefficient.real, &term.value.A0, bounded)
+			f.reduceProductSum(coefficient.imaginary, &term.value.A1, bounded)
 		}
 		return nil
 	}
@@ -129,7 +129,7 @@ func (f field) convolveTower(a, b []towerTerm, degree int, square bool, target [
 			product[i] = Fp2{zero, zero}
 			continue
 		}
-		product[i] = Fp2{f.productSum(coefficient.real), f.productSum(coefficient.imaginary)}
+		product[i] = Fp2{f.reduceProductSum(coefficient.real, nil, bounded), f.reduceProductSum(coefficient.imaginary, nil, bounded)}
 	}
 	return product
 }
