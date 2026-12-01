@@ -2426,3 +2426,22 @@ for the complete framed ciphertext with a 35-byte payload. It exceeds
 the necessary 100-bit bound by 99,928 coordinates.
 [Updated layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46628179138/job/142575360003) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46628178848)
+
+#### Signed bounds for wide Miller reductions
+
+The wide reduction now bounds the shifted-scale limbs from the exact
+base-field modulus digits. It tracks positive and negative coefficients
+separately and sizes each carry from its own signed interval. BN254 checks
+280 low bits alongside the scalar congruence. BW6-761 checks 154 low bits
+alongside its wider scalar congruence. Their coprime moduli cover the
+integer discrepancy interval. The controls reject an altered residue at
+both signs of the largest tested coefficient weight.
+
+On the retained public statement, the layout removes 13,640 coordinates
+from the Miller steps and uses 1,342,279 Boolean coordinates and 9,281
+constraints. It keeps the `2^24` evaluation domain. The 512-form layout
+produced 64,517,216 auxiliary bytes. Its complete framing with a 35-byte
+payload projects 9,728,933,771 bytes (9.06 GiB). The necessary 100-bit
+bound is still exceeded by 86,288 Boolean coordinates.
+[Updated layout and arithmetic controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46629707540/job/142580707163) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46629707495)
