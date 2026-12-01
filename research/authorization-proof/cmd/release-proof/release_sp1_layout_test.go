@@ -28,6 +28,15 @@ const (
 )
 
 func TestSP1Groth16Layout(t *testing.T) {
+	measureSP1Groth16Layout(t, false)
+}
+
+func TestSP1Groth16MillerClassLayout(t *testing.T) {
+	measureSP1Groth16Layout(t, true)
+}
+
+func measureSP1Groth16Layout(t *testing.T, useClass bool) {
+	t.Helper()
 	path := os.Getenv("RELEASE_SP1_GROTH16_KEY")
 	if path == "" {
 		t.Skip("the SP1 profile supplies the pinned Groth16 verifying key")
@@ -47,7 +56,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 
 	publicKSum := sp1RetainedPublicPoint(t, &key)
 	_, _, g1, g2 := bn254.Generators()
-	link := &linkedRelease{wires: make(map[string]int), publicOnly: true}
+	link := &linkedRelease{wires: make(map[string]int), publicOnly: true, millerClass: useClass}
 	var alphaNeg bn254.G1Affine
 	var gammaNeg, deltaNeg bn254.G2Affine
 	alphaNeg.Neg(&key.G1.Alpha)
@@ -80,11 +89,11 @@ func TestSP1Groth16Layout(t *testing.T) {
 		bits, rows, coset := compact.WitnessBits(), compact.Constraints(), compact.CosetSize()
 		domain, rowPoints := bqs.QuadraticDomainSize(rows, bits, coset)
 		eligible := domain <= 1<<28 && bits <= 1_255_991
-		t.Logf("SP1_GROTH16_BQS_LAYOUT budget=%d witness_bits=%d constraints=%d coset=%d domain=%d necessary_numeric_bounds=%t",
-			budget, bits, rows, coset, domain, eligible)
+		t.Logf("SP1_GROTH16_BQS_LAYOUT miller_class=%t budget=%d witness_bits=%d constraints=%d coset=%d domain=%d necessary_numeric_bounds=%t",
+			useClass, budget, bits, rows, coset, domain, eligible)
 		if domain <= 1<<28 {
-			t.Logf("SP1_GROTH16_CIPHERTEXT_PROJECTION budget=%d encoded_point_bytes=%d",
-				budget, paperBN254PointBytes(bits, rowPoints, coset, 8))
+			t.Logf("SP1_GROTH16_CIPHERTEXT_PROJECTION miller_class=%t budget=%d encoded_point_bytes=%d",
+				useClass, budget, paperBN254PointBytes(bits, rowPoints, coset, 8))
 		}
 		if budget == 2047 {
 			var miller, variableG2, other int
