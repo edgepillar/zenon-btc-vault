@@ -101,6 +101,7 @@ func paperBN254PointBytes(bits, rowPoints, coset, remainderChunks int) int64 {
 	quotientWidth := (points + quotientChunks - 1) / quotientChunks
 	remainderWidth := rowPoints / remainderChunks
 	g1 := int64(2*left+1)*int64(bits+1) + int64(quotientWidth+remainderWidth-remainderWidth/coset)
-	g2 := int64(12*right)*int64(bits+1) + 2*(3*right+3*forms/2*(quotientChunks+remainderChunks)+13*forms-8)
+	g2Auxiliary := 2 * (3*right + 3*forms/2*(quotientChunks+remainderChunks) + 13*forms - 8)
+	g2 := int64(12*right)*int64(bits+1) + int64(g2Auxiliary)
 	return g1*bn254.SizeOfG1AffineCompressed + g2*bn254.SizeOfG2AffineCompressed
 }
