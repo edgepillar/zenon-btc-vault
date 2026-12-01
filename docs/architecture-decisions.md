@@ -1860,3 +1860,46 @@ BW6-761 checks. The 10 GiB ciphertext and full opening are pending.
 [Grouped products](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591474071/job/142450113989) ·
 [18-bit experiment](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591808491/job/142451235536) ·
 [Release relation regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46591634131)
+
+#### Direct Miller rows and terminal equality
+
+Gnark's automatic linear compression can allocate field-sized wires
+for long sums in the Miller equations. Keeping those sums in the
+compiled equations lets the Boolean lowering substitute the original
+products directly. With 48-bit limbs the change left the measured
+layout unchanged. With 18-bit limbs it reduced the projection to
+43,781,943,712 bytes (40.78 GiB). That layout uses 2,020,796 Boolean
+coordinates, 25,401 constraints, and a 67,108,864-point evaluation
+domain. The larger domain still fits the quotient buffer model.
+[Gnark's compression rule](https://github.com/Consensys/gnark/blob/v0.16.5/frontend/cs/r1cs/builder.go#L487-L505) ·
+[48-bit comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593294962/job/142456159358) ·
+[18-bit comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593318442/job/142456238093)
+
+The terminal residue equation now checks the two products directly.
+It computes `inverse^(p^3+p)` as `(inverse*inverse^(p^2))^p`, reusing
+the same `p^2` power on the other side. The linked accumulator uses
+bounded representatives between Miller transitions. The terminal
+and fixed-factor equations still require canonical coordinates.
+This measured 1,975,018 Boolean coordinates and 23,393 constraints,
+for a projection of 42,795,935,552 bytes (39.86 GiB). The original
+archived proof regressions passed on BN254 and BW6-761.
+[Terminal equality measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593677382/job/142457436287) ·
+[Original proof regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593677244)
+
+The tower multiplication groups products with the same left
+coefficient by adding their signed right coefficients first. The
+integer hints and bounds still use the original terms. The same
+substitution now fits the 511-product budget. The selected layout
+has 1,972,986 Boolean coordinates, 23,385 constraints, and a
+33,554,432-point evaluation domain. Its point projection is
+42,636,253,152 bytes (39.71 GiB) before the header and payout.
+[Grouped coefficient measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46594047796/job/142458659553)
+
+The hosted compressed SP1 proof attempt ended when its runner lost
+contact with GitHub. The available record establishes the runner
+failure and provides no compressed proof artifact. The retry gives
+the host build and the prover separate capped services and records
+their exit status and observed peak memory. It requires the same guest
+ELF and registered instance.
+[Runner failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46586257707/job/142432789641) ·
+[Resource-bounded retry](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46593879051)
