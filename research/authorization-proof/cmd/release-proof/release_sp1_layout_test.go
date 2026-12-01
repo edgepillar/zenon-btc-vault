@@ -61,7 +61,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	if err := bindMillerProduct("groth16", []bn254.G1Affine{g1, g1},
 		[]millerLineTable{variable, bn254.PrecomputeLines(deltaNeg)}, &fixed,
-		[]string{"proof.A", "proof.Krs"}, link); err != nil {
+		[]string{"proof.A", "proof.Krs"}, link, true); err != nil {
 		t.Fatal(err)
 	}
 	blocks, shared, _ := link.blocksWithFixedWires(link.values, make([]bool, len(link.values)))
