@@ -16,15 +16,9 @@ type weightedProduct struct {
 	weight      int64
 }
 
-type productSumShape struct {
-	bias         *big.Int
-	quotientBits int
-	carryBits    int
-}
+const maxProductSumWeight = 256
 
-func init() {
-	solver.RegisterHint(productSumWitness, productSumQuotientWitness, boundedProductSumWitness, boundedProductSumQuotientWitness)
-}
+func init() { solver.RegisterHint(productSumWitness) }
 
 // Integers in [0, 2^254) need not be canonical. This is an upper
 // bound for floor(x*y/p) throughout that interval.
@@ -36,84 +30,171 @@ var boundedProductQuotient = func() *big.Int {
 	return maximum.Quo(maximum, p)
 }()
 
-func newProductSumShape(weight, negativeWeight int64, bounded bool) productSumShape {
-	// The coefficient budget keeps the block carry equations below the
-	// scalar modulus throughout the rounded bound.
-	if weight < 1 || weight > 256 || negativeWeight < 0 || negativeWeight > weight {
-		panic("invalid base-field product sum weights")
-	}
-	p := fp.Modulus()
-	quotientBits := fp.Bits + bits.Len64(uint64(weight-1))
-	quotientBound := p
-	if bounded {
-		quotientBound = boundedProductQuotient
-		quotientBits = new(big.Int).Mul(quotientBound, big.NewInt(weight)).BitLen()
-	}
-	bias := new(big.Int).Mul(p, quotientBound)
-	bias.Mul(bias, big.NewInt(negativeWeight))
-	return productSumShape{bias, quotientBits, limbBits + bits.Len64(uint64(limbCount)*(uint64(weight)+1)-1) + 1}
+type productSumWeights struct {
+	positive, negative, widePositive, wideNegative int64
 }
 
-func (s productSumShape) quotientLimbs() int { return (s.quotientBits + limbBits - 1) / limbBits }
+func (w *productSumWeights) add(weight int64, wide bool) {
+	if weight < 0 {
+		w.negative -= weight
+		if wide {
+			w.wideNegative -= weight
+		}
+		return
+	}
+	w.positive += weight
+	if wide {
+		w.widePositive += weight
+	}
+}
+
+type productSumCarry struct {
+	columns int
+	bits    int
+	lower   int64
+}
+
+type productSumShape struct {
+	bias          *big.Int
+	quotientBits  int
+	quotientLimbs int
+	carries       []productSumCarry
+}
+
+func productSumQuotientBound(weight, wide int64, bounded bool) *big.Int {
+	limit := fp.Modulus()
+	if bounded {
+		limit = boundedProductQuotient
+	}
+	bound := new(big.Int).Mul(limit, big.NewInt(weight-wide))
+	return bound.Add(bound, new(big.Int).Mul(millerWideProductQuotient, big.NewInt(wide)))
+}
+
+func newProductSumShape(w productSumWeights, bounded, widerField bool) productSumShape {
+	if w.positive+w.negative < 1 || w.positive+w.negative > maxProductSumWeight ||
+		w.widePositive < 0 || w.widePositive > w.positive || w.wideNegative < 0 || w.wideNegative > w.negative {
+		panic("invalid base-field product sum weights")
+	}
+	negative := productSumQuotientBound(w.negative, w.wideNegative, bounded)
+	positive := productSumQuotientBound(w.positive, w.widePositive, bounded)
+	quotientBits := positive.Add(positive, negative).BitLen()
+	shape := productSumShape{
+		bias:          negative.Mul(negative, fp.Modulus()),
+		quotientBits:  quotientBits,
+		quotientLimbs: (quotientBits + limbBits - 1) / limbBits,
+	}
+	// The scalar congruence needs 266 low bits for ordinary sums and
+	// 280 for wide terms on BN254. On BW6-761, 154 low bits suffice.
+	blocks := []int{carryBlockColumns, limbCount - carryBlockColumns}
+	if w.widePositive+w.wideNegative > 0 {
+		blocks = []int{millerWideBlockColumns, millerWideTailColumns}
+	}
+	if widerField {
+		blocks = []int{millerWideBlockColumns}
+	}
+	p := fp.Modulus()
+	var start int
+	var lower, upper int64
+	for _, count := range blocks {
+		for j := start; j < start+count; j++ {
+			low, high := shape.columnBounds(p, w, j)
+			// A signed shift is floor division. Applying it once per
+			// column bounds the quotient of the entire block.
+			lower = (low + lower) >> limbBits
+			upper = (high + upper) >> limbBits
+		}
+		width := max(1, bits.Len64(uint64(upper-lower)))
+		shape.carries = append(shape.carries, productSumCarry{columns: count, bits: width, lower: lower})
+		upper = lower + 1<<width - 1
+		start += count
+	}
+	return shape
+}
+
+func (s productSumShape) columnBounds(p *big.Int, w productSumWeights, column int) (lower, upper int64) {
+	var bounded, wide, quotient int64
+	// At most 19 terms of 14 by 36 bits, with total weight at most
+	// 256. The column bounds and all admitted carries fit int64.
+	for i := max(0, column-limbCount+1); i < min(limbCount, column+1); i++ {
+		j := column - i
+		bounded += boundedLimbMax[i] * boundedLimbMax[j]
+		wide += boundedLimbMax[i] * millerWideLimbMax[j]
+	}
+	for i := max(0, column-limbCount+1); i < min(s.quotientLimbs, column+1); i++ {
+		maximum := int64(1<<min(limbBits, s.quotientBits-i*limbBits) - 1)
+		quotient += maximum * int64(limbAt(p, column-i))
+	}
+	digit := int64(limbAt(s.bias, column))
+	var remainder int64
+	if column < limbCount {
+		remainder = boundedLimbMax[column]
+	}
+	lower = digit - remainder - quotient - (w.negative-w.wideNegative)*bounded - w.wideNegative*wide
+	upper = digit + (w.positive-w.widePositive)*bounded + w.widePositive*wide
+	return lower, upper
+}
 
 func (f field) productSum(terms []weightedProduct) Limbs {
 	return f.reduceProductSum(terms, nil, false)
 }
 
-// assertProductSum uses the output's existing limb representation. The
-// quotient and carry witnesses are constrained against that output.
+// assertProductSum binds both congruences to the caller's canonical output.
 func (f field) assertProductSum(terms []weightedProduct, result Limbs) {
 	f.reduceProductSum(terms, &result, false)
 }
 
-// A bounded internal Miller value represents a residue using at most
-// 254 bits. A linked output supplied by the caller is still canonical.
+// A bounded internal value represents a residue using at most 254 bits.
+// A linked output supplied by the caller uses a canonical representation.
 func (f field) reduceProductSum(terms []weightedProduct, target *Limbs, bounded bool) Limbs {
-	shape, inputs := productSumInputs(terms, bounded)
-	n := shape.quotientLimbs()
-	hintSize := n + carryHintCount(f.api.Compiler().Field())
-	if target != nil {
-		hint := productSumQuotientWitness
-		if bounded {
-			hint = boundedProductSumQuotientWitness
-		}
-		if target != &zero {
-			assertCanonical(f.api, *target)
-		}
-		w := f.hint(hint, hintSize, inputs...)
-		checkProductSum(f.api, terms, *target, w[:n], w[n:], shape)
-		return *target
-	}
-	hint := productSumWitness
-	if bounded {
-		hint = boundedProductSumWitness
-	}
-	w := f.hint(hint, limbCount+hintSize, inputs...)
-	result := Limbs(w[:limbCount])
-	if bounded {
-		rangeLimbs(f.api, result)
-	} else {
-		assertCanonical(f.api, result)
-	}
-	checkProductSum(f.api, terms, result, w[limbCount:limbCount+n], w[limbCount+n:], shape)
-	return result
+	return f.reducePartitionedProductSum(terms, len(terms), target, bounded)
 }
 
-func productSumInputs(terms []weightedProduct, bounded bool) (productSumShape, []frontend.Variable) {
-	var weight, negativeWeight int64
-	inputs := make([]frontend.Variable, 0, len(terms)*(1+2*limbCount))
-	for _, term := range terms {
-		abs := term.weight
-		if term.weight < 0 {
-			abs = -abs
-			negativeWeight += abs
-		}
-		weight += abs
-		inputs = append(inputs, term.weight+128)
+// Terms starting at wideStart can use the unreduced fixed Miller
+// coefficients on the right. A reduction without a remainder binds zero.
+func (f field) reduceMillerWideProductSum(terms []weightedProduct, wideStart int, hasRemainder bool) Limbs {
+	var target *Limbs
+	if !hasRemainder {
+		target = &zero
+	}
+	return f.reducePartitionedProductSum(terms, wideStart, target, true)
+}
+
+func (f field) reducePartitionedProductSum(terms []weightedProduct, wideStart int, target *Limbs, bounded bool) Limbs {
+	mode := 0
+	if bounded {
+		mode = 1
+	}
+	var weights productSumWeights
+	inputs := make([]frontend.Variable, 0, 2+len(terms)*(1+2*limbCount))
+	inputs = append(inputs, wideStart, mode)
+	for i, term := range terms {
+		weights.add(term.weight, i >= wideStart)
+		inputs = append(inputs, term.weight+maxProductSumWeight)
 		inputs = append(inputs, term.left[:]...)
 		inputs = append(inputs, term.right[:]...)
 	}
-	return newProductSumShape(weight, negativeWeight, bounded), inputs
+
+	api := f.api
+	shape := newProductSumShape(weights, bounded, widerScalarField(api.Compiler().Field()))
+	n := shape.quotientLimbs
+	hintSize := n + len(shape.carries)
+	if target == nil {
+		w := f.hint(productSumWitness, limbCount+hintSize, inputs...)
+		result := Limbs(w[:limbCount])
+		if bounded {
+			rangeLimbs(api, result)
+		} else {
+			assertCanonical(api, result)
+		}
+		checkProductSum(api, terms, result, w[limbCount:limbCount+n], w[limbCount+n:], shape)
+		return result
+	}
+	if target != &zero {
+		assertCanonical(api, *target)
+	}
+	w := f.hint(productSumWitness, hintSize, inputs...)
+	checkProductSum(api, terms, *target, w[:n], w[n:], shape)
+	return *target
 }
 
 func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, quotient, carries []frontend.Variable, shape productSumShape) {
@@ -122,27 +203,40 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	}
 	p := fp.Modulus()
 	terms = groupProductTerms(api, terms)
-	var scalarSum frontend.Variable = shape.bias
+	var sum frontend.Variable = shape.bias
 	for _, term := range terms {
 		product := api.Mul(combineLimbs(api, term.left[:]), combineLimbs(api, term.right[:]))
-		scalarSum = api.Add(scalarSum, api.Mul(term.weight, product))
+		sum = api.Add(sum, api.Mul(term.weight, product))
 	}
-	api.AssertIsEqual(scalarSum, api.Add(api.Mul(p, combineLimbs(api, quotient)), combineLimbs(api, result[:])))
+	api.AssertIsEqual(sum, api.Add(api.Mul(p, combineLimbs(api, quotient)), combineLimbs(api, result[:])))
 
 	modulus := ValueOfFp(p)
-	bias := ValueOfFp(shape.bias)
-	block := func(start, count int) frontend.Variable {
-		end := start + count
-		var sum frontend.Variable = combineLimbs(api, bias[start:end])
+	var carry frontend.Variable = 0
+	start := 0
+	for i, shifted := range carries {
+		bound := shape.carries[i]
+		count := bound.columns
+		var buffer [carryBlockColumns]frontend.Variable
+		words := buffer[:count]
+		for j := range words {
+			column := start + j
+			words[j] = limbAt(shape.bias, column)
+			if column < limbCount {
+				words[j] = api.Sub(words[j], result[column])
+			}
+		}
+		low := api.Add(carry, combineLimbs(api, words))
 		for _, term := range terms {
 			product := productBlock(api, term.left[:], term.right[:], start, count)
-			sum = api.Add(sum, api.Mul(term.weight, product))
+			low = api.Add(low, api.Mul(term.weight, product))
 		}
-		return api.Sub(sum, productBlock(api, quotient, modulus[:], start, count), combineLimbs(api, result[start:end]))
+		low = api.Sub(low, productBlock(api, quotient, modulus[:], start, count))
+		api.ToBinary(shifted, bound.bits)
+		carry = api.Add(shifted, bound.lower)
+		radix := new(big.Int).Lsh(big.NewInt(1), uint(count*limbBits))
+		api.AssertIsEqual(low, api.Mul(radix, carry))
+		start += count
 	}
-	checkLowBlocks(api, block, carries, shape.carryBits)
-	// The discrepancy is below p*(2^263+1), including the 254-bit
-	// remainder. Both pairs of coprime moduli have a larger product.
 }
 
 // Group products with an identical left input into one product
@@ -172,98 +266,68 @@ func limbAt(value *big.Int, index int) uint64 {
 	return new(big.Int).Rsh(value, uint(limbBits*index)).Uint64() & (1<<limbBits - 1)
 }
 
-// The carry calculation still uses the canonical remainder from division.
-// The circuit independently requires its bound output to satisfy both
-// congruences with the supplied quotient and carries.
-func productSumQuotientWitness(fieldModulus *big.Int, in, out []*big.Int) error {
-	return productSumQuotient(fieldModulus, in, out, false)
-}
-
-func boundedProductSumQuotientWitness(fieldModulus *big.Int, in, out []*big.Int) error {
-	return productSumQuotient(fieldModulus, in, out, true)
-}
-
-func productSumQuotient(fieldModulus *big.Int, in, out []*big.Int, bounded bool) error {
-	var remainder [limbCount]big.Int
-	values := make([]*big.Int, limbCount+len(out))
-	for i := range remainder {
-		values[i] = &remainder[i]
-	}
-	copy(values[limbCount:], out)
-	return productSumWithBounds(fieldModulus, in, values, bounded)
-}
-
 func productSumWitness(fieldModulus *big.Int, in, out []*big.Int) error {
-	return productSumWithBounds(fieldModulus, in, out, false)
-}
-
-func boundedProductSumWitness(fieldModulus *big.Int, in, out []*big.Int) error {
-	return productSumWithBounds(fieldModulus, in, out, true)
-}
-
-func productSumWithBounds(fieldModulus *big.Int, in, out []*big.Int, bounded bool) error {
 	const termWidth = 1 + 2*limbCount
-	if len(in) == 0 || len(in)%termWidth != 0 {
-		return errors.New("unexpected base-field product sum hint input")
+	if len(in) <= 2 || (len(in)-2)%termWidth != 0 {
+		return errors.New("unexpected base-field product sum hint shape")
 	}
-	var weight, negativeWeight int64
-	var sum, term big.Int
-	for i := 0; i < len(in); i += termWidth {
-		factor := in[i].Int64() - 128
-		weight += factor
-		if factor < 0 {
-			weight -= 2 * factor
-			negativeWeight -= factor
-		}
-		term.Mul(fromWords(in[i+1:i+1+limbCount]), fromWords(in[i+1+limbCount:i+termWidth]))
-		term.Mul(&term, big.NewInt(factor))
-		sum.Add(&sum, &term)
+	wideStart, mode, terms := in[0].Int64(), in[1].Int64(), in[2:]
+	if wideStart < 0 || wideStart > int64(len(terms)/termWidth) || (mode != 0 && mode != 1) {
+		return errors.New("invalid base-field product sum bounds")
 	}
-	shape := newProductSumShape(weight, negativeWeight, bounded)
-	n := shape.quotientLimbs()
-	if len(out) != limbCount+n+carryHintCount(fieldModulus) {
-		return errors.New("unexpected base-field product sum hint output")
+	var weights productSumWeights
+	for i := 0; i < len(terms); i += termWidth {
+		weights.add(terms[i].Int64()-maxProductSumWeight, int64(i/termWidth) >= wideStart)
+	}
+	shape := newProductSumShape(weights, mode == 1, widerScalarField(fieldModulus))
+	size := shape.quotientLimbs + len(shape.carries)
+	hasRemainder := len(out) == size+limbCount
+	if len(out) != size && !hasRemainder {
+		return errors.New("unexpected base-field product sum output count")
+	}
+	sum := new(big.Int).Set(shape.bias)
+	var term, weight big.Int
+	for i := 0; i < len(terms); i += termWidth {
+		weight.SetInt64(terms[i].Int64() - maxProductSumWeight)
+		term.Mul(fromWords(terms[i+1:i+1+limbCount]), fromWords(terms[i+1+limbCount:i+termWidth]))
+		sum.Add(sum, term.Mul(&term, &weight))
 	}
 	p := fp.Modulus()
-	sum.Add(&sum, shape.bias)
-	var quotient, result big.Int
-	quotient.QuoRem(&sum, p, &result)
-	for i := range limbCount {
-		out[i].SetUint64(limbAt(&result, i))
-	}
-	for i := range n {
-		out[limbCount+i].SetUint64(limbAt(&quotient, i))
-	}
-	if widerScalarField(fieldModulus) {
-		return nil
-	}
-
-	var carry, digit, factor big.Int
-	offset := new(big.Int).Lsh(big.NewInt(1), uint(shape.carryBits-1))
-	for column := range limbCount {
-		digit.SetUint64(limbAt(shape.bias, column))
-		if column < limbCount {
-			digit.Sub(&digit, out[column])
+	var quotient, remainder big.Int
+	quotient.QuoRem(sum, p, &remainder)
+	if hasRemainder {
+		for i := range limbCount {
+			out[i].SetUint64(limbAt(&remainder, i))
 		}
-		for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
-			j := column - i
-			for k := 0; k < len(in); k += termWidth {
-				term.Mul(in[k+1+i], in[k+1+limbCount+j])
-				factor.SetInt64(in[k].Int64() - 128)
-				digit.Add(&digit, term.Mul(&term, &factor))
+		out = out[limbCount:]
+	}
+	for i := range shape.quotientLimbs {
+		out[i].SetUint64(limbAt(&quotient, i))
+	}
+	var carry, digit big.Int
+	var start int
+	for block, bound := range shape.carries {
+		for j := range bound.columns {
+			column := start + j
+			digit.SetInt64(int64(limbAt(shape.bias, column)) - int64(limbAt(&remainder, column)))
+			for i := max(0, column-limbCount+1); i <= min(column, limbCount-1); i++ {
+				right := column - i
+				for k := 0; k < len(terms); k += termWidth {
+					weight.SetInt64(terms[k].Int64() - maxProductSumWeight)
+					term.Mul(terms[k+1+i], terms[k+1+limbCount+right])
+					digit.Add(&digit, term.Mul(&term, &weight))
+				}
 			}
+			for i := max(0, column-limbCount+1); i <= min(column, shape.quotientLimbs-1); i++ {
+				weight.SetUint64(limbAt(p, column-i))
+				digit.Sub(&digit, term.Mul(out[i], &weight))
+			}
+			digit.Lsh(&digit, uint(j*limbBits))
+			carry.Add(&carry, &digit)
 		}
-		for i := max(0, column-limbCount+1); i <= min(column, n-1); i++ {
-			factor.SetUint64(limbAt(p, column-i))
-			digit.Sub(&digit, term.Mul(out[limbCount+i], &factor))
-		}
-		width := column%carryBlockColumns + 1
-		digit.Lsh(&digit, uint((width-1)*limbBits))
-		carry.Add(&carry, &digit)
-		if width == carryBlockColumns || column == limbCount-1 {
-			carry.Rsh(&carry, uint(width*limbBits))
-			out[limbCount+n+column/carryBlockColumns].Add(&carry, offset)
-		}
+		carry.Rsh(&carry, uint(bound.columns*limbBits))
+		out[shape.quotientLimbs+block].Sub(&carry, weight.SetInt64(bound.lower))
+		start += bound.columns
 	}
 	return nil
 }
