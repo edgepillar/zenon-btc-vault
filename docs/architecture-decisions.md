@@ -3144,6 +3144,16 @@ changes the number of left by right digit pairs from `51 * 254` to
 circuit and checks the archived proof first.
 [Five-by-one digit attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46715530517/job/142886447668)
 
+Run `46729362933`, attempt 1, at
+`ee2de182b55fce341b5f77a76fa0b6f5ecef4713` verified the same outer
+proof and rejected the changed table coordinates with six-by-two
+digits. It used 612,288 witness bits, 5,179 rows and the same
+8,388,608 row points. The 4,048-bit reduction consists of 1,746
+quotient bits and 2,302 carry bits. The projected 35-byte frame is
+4,470,907,723 bytes. The plan-only command peaked at 10,078,144
+KiB RSS and uploaded zero artifacts.
+[Six-by-two layout and proof verification](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46729362933/job/142936159614)
+
 Run `46721351002`, attempt 1, at
 `ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
 outer proof with a terminal correction fixed to one. The circuit
@@ -3270,3 +3280,20 @@ discrete logarithms in the BN254 target group.
 [Oracle accounting](https://arxiv.org/pdf/2611.28552v1#page=58) ·
 [Lifting dimensions and coefficients](https://arxiv.org/pdf/2611.28552v1#page=54) ·
 [Concrete target-group estimate](https://arxiv.org/pdf/2611.28552v1#page=36)
+
+Run `46730263743`, attempt 1, at
+`76169dd31195a392753c4471cbb7a8126de1d341` compared three search ranges
+at 494,000 coordinates and 71 Module-SIS rows. The intermediate range
+`3 * 2^52` produced MATZOV/GSA flat SIS reference costs of
+`2^107.447` and `2^107.424` at the 12,288- and 16,384-column caps.
+The smaller estimate leaves approximately `2^104.507367`
+operations above the counted reduction terms in that comparison.
+The two `2^53` estimates fall below those terms. The frame stays at
+10,722,649,355 bytes for the 35-byte fixture.
+
+For the intermediate range, the same honest exhaustion bound of
+`2^-100` at table size `2^28` needs a giant-step budget input of
+60,419,125,725. The `2^54` range needs 80,558,834,299.
+The opening benchmark uses the same deterministic offset formula
+for both ranges. Its search starts from a known group element.
+[Three-range SIS reference and counted cost comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46730263743/job/142939378610)

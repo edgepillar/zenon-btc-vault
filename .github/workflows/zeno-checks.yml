@@ -26,6 +26,11 @@ on:
         type: choice
         options: ['4', '5']
         default: '4'
+      praxis_frontier_opening_range:
+        description: Search range for the 494,000-coordinate BN254 opening benchmark
+        type: choice
+        options: ['18014398509481984', '13510798882111488']
+        default: '18014398509481984'
       accepted_release_run:
         description: Completed devnet and regtest source run ID
         type: string
@@ -1020,6 +1025,8 @@ jobs:
         if: inputs.sprint_b == 'release-sp1-frontier-opening-cost'
         shell: bash
         working-directory: research/authorization-proof
+        env:
+          PRAXIS_BN254_FRONTIER_SEARCH_RANGE: ${{ inputs.praxis_frontier_opening_range }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/praxis-frontier-opening.XXXXXX")"

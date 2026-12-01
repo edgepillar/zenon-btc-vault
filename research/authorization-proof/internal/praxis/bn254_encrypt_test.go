@@ -240,8 +240,18 @@ func TestBN254FrontierSearch(t *testing.T) {
 	if os.Getenv("PRAXIS_MEASURE_BN254_FRONTIER_SEARCH") != "true" {
 		t.Skip("the full-table frontier measurement is opt-in")
 	}
-	const witnessBits, searchRange, babySteps = 494_000, 1 << 54, 1 << 28
+	const witnessBits, babySteps = 494_000, 1 << 28
+	searchRange := int64(1 << 54)
 	giantSteps := int64(80_558_834_299)
+	// The parameter checker derives each sufficient budget for the same
+	// 2^-100 honest exhaustion bound and the same table size.
+	switch os.Getenv("PRAXIS_BN254_FRONTIER_SEARCH_RANGE") {
+	case "", "18014398509481984":
+	case "13510798882111488":
+		searchRange, giantSteps = 3<<52, 60_419_125_725
+	default:
+		t.Fatal("the selected frontier search range is not a benchmark fixture")
+	}
 	if int64(int(giantSteps)) != giantSteps {
 		t.Fatal("the frontier search requires a 64-bit runner")
 	}
