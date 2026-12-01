@@ -55,6 +55,13 @@ export PATH="$build_root/sp1-bin:$PATH"
 
 cd "$profile/guest"
 timeout --kill-after=5s 4m cargo +stable generate-lockfile
+# Restore the transitive release used to build the archived program.
+timeout --kill-after=5s 4m cargo +stable update -p byteorder --precise 1.5.0
+guest_lock_sha="$(sha256sum < Cargo.lock)"
+printf 'RELEASE_SP1_GUEST_LOCK_SHA256 %s\n' "${guest_lock_sha%% *}"
+if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
+  test "${guest_lock_sha%% *}" = f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6
+fi
 timeout --kill-after=5s 6m cargo +stable test --locked --release --test retained -- --nocapture
 echo 'RELEASE_SP1_NATIVE_PROFILE_VERIFIED'
 
@@ -81,14 +88,11 @@ cargo prove --version
 timeout --kill-after=10s 12m cargo prove build --features guest --locked \
   --rustflags="--remap-path-prefix=$GITHUB_WORKSPACE=/workspace,--remap-path-prefix=$build_root=/sp1-build" \
   --output-directory "$build_root/sp1-elf" --elf-name proof-b.elf
-sha256sum Cargo.lock | awk '{print "RELEASE_SP1_GUEST_LOCK_SHA256 " $1}'
 sha256sum "$build_root/sp1-elf/proof-b.elf" | awk '{print "RELEASE_SP1_ELF_SHA256 " $1}'
 if [[ "$mode" == guest ]]; then
   exit 0
 fi
 if [[ "$mode" == compress || "$mode" == prove || "$mode" == wrap ]]; then
-  printf '%s  %s\n' f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6 Cargo.lock |
-    sha256sum --check --status
   printf '%s  %s\n' 64c801e35e2e0d044b6875f6a58a4fe945d4c8c7ed3b15bf6c950f3c2d67b1a9 "$build_root/sp1-elf/proof-b.elf" |
     sha256sum --check --status
 fi

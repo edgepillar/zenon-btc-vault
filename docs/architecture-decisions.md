@@ -2712,6 +2712,12 @@ swap, and caps the wrapper's swap at 8 GiB. The 2 GiB host memory margin
 and the 165-minute wrap deadline still apply.
 [Shrink-wrap memory failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46655889624/job/142672119531)
 
+The first swap-enabled attempt stopped at the guest build digest
+check before allocating swap. Cargo selected `byteorder` 1.5.1,
+while the earlier matching build compiled 1.5.0. The recovery
+selects 1.5.0 before checking the original lockfile and ELF digests.
+[Guest digest refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46662093364/job/142694134462)
+
 The layout workflow can replay an archived native Groth16 result with
 `sp1_outer_source`. The selector pins the producing attempt, revision,
 archive and exact 356-byte proof. The producing SP1 step must have
