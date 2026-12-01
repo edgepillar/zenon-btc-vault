@@ -2882,9 +2882,15 @@ The first four-bit Miller trial at
 controls and stopped when the 1,023-product ciphertext plan refused
 the resulting domain or chunk layout. The plan process took 90.22
 seconds and peaked at 5,247,504 KiB. Five-bit Miller digits remain
-the measured profile. The follow-up comparison reports dimensions
-even when the selected plan rejects the candidate.
-[Four-bit trial and plan refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46666181098/job/142708642588)
+the measured profile. The follow-up comparison found 79,117,142
+coordinates at the 1,023-product budget. At 2,047 products, the
+four-bit layout passed both Miller fixtures and used 649,430
+coordinates and 16,777,216 row points. This saves 5,050 coordinates
+and doubles row points. The seven-row stream would take 4,796,395,819
+bytes at the same payload length, about 21.6 MB above the measured
+five-bit stream. The four-bit configuration remains a comparison.
+[Four-bit trial and plan refusal](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46666181098/job/142708642588) ·
+[Product budget comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46667542123/job/142713526267)
 
 The parameter checker takes the row coset size explicitly. The active
 SP1 layout uses 1,024. The archived unstructured SIS reference jobs
@@ -2931,7 +2937,13 @@ ciphertext round trip with the parallel search.
 The next revision uses a linear projection of the shared sign class
 and a reciprocal polynomial recurrence to avoid an Fp6 multiplication
 at each step. Each candidate still needs an exact target-group check.
+Projected traces matched direct group multiplication for four strides,
+and the signed boundary and ciphertext fixture controls passed. On
+hosted Linux amd64, three runs gave median fingerprint and traversal
+times of 596.0 ns per step in Fp6 and 224.9 ns in Fp. The benchmark
+excludes table probes and complete ciphertext opening.
 The fixture has no Bitcoin payout. A fresh pre-Settlement seal and
 the resulting authenticated Taproot spend need their own evidence.
 [Parallel signed-search controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663696809/job/142699785767) ·
+[Projected search controls and benchmark](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46667542123/job/142713526267) ·
 [Praxis v1, Section 5.2](https://arxiv.org/pdf/2611.28552v1#page=32)
