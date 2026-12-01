@@ -51,10 +51,9 @@ func (f field) assertEqual2(a, b Fp2) {
 }
 
 // assertNonzero2 is valid after the input's limbs have been bounded.
-// Their sum is nonnegative and less than 2^67.
+// Their sum is nonnegative and below the scalar field modulus.
 func (f field) assertNonzero2(value Fp2) {
-	f.api.AssertIsDifferent(f.api.Add(value.A0[0], value.A0[1], value.A0[2], value.A0[3],
-		value.A1[0], value.A1[1], value.A1[2], value.A1[3]), 0)
+	f.api.AssertIsDifferent(f.api.Add(f.sumLimbs(value.A0), f.sumLimbs(value.A1)), 0)
 }
 
 func (f field) slopeHint(h solver.Hint, elements ...Fp2) Fp2 {

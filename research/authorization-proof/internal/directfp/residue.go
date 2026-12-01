@@ -61,7 +61,12 @@ func (f field) frobenius12(a Fp12, power int64) Fp12 {
 			coefficients[i].A1 = f.sub(zero, coefficients[i].A1)
 		}
 		if degree != 0 {
-			coefficients[i] = f.mul2(coefficients[i], ValueOfFp2(factor[degree]))
+			if factor[degree].A1.IsZero() {
+				ratio := ValueOfFixedMultiplier(factor[degree].A0)
+				coefficients[i] = Fp2{f.mulFixed(coefficients[i].A0, ratio, false), f.mulFixed(coefficients[i].A1, ratio, false)}
+			} else {
+				coefficients[i] = f.mul2(coefficients[i], ValueOfFp2(factor[degree]))
+			}
 		}
 	}
 	return Fp12{

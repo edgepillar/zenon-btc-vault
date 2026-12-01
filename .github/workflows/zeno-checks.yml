@@ -413,7 +413,7 @@ jobs:
           url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
-            -run '^Test(BoundedProductSum|ProductSumCarryBounds|FixedMultiplier)$' ./internal/directfp
+            -run '^Test(BoundedProductSum|ProductSumCarryBounds|FixedMultiplier|NonzeroHighLimbs)$' ./internal/directfp
           timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 5m -v -run '^TestSP1Groth16(Layout|ProofEncoding)$' ./cmd/release-proof |
             tee -a "$GITHUB_STEP_SUMMARY"
 

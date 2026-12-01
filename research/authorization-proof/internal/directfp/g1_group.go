@@ -72,7 +72,7 @@ func (f field) assertAffineG1(p g1Projective, want G1Point) {
 
 func (f field) sumLimbs(a Limbs) frontend.Variable {
 	// The sum of canonical limbs cannot wrap in the scalar field.
-	return f.api.Add(a[0], a[1], a[2], a[3])
+	return f.api.Add(a[0], a[1], a[2:]...)
 }
 
 func (f field) selectG1Limbs(bit frontend.Variable, a, b Limbs) (out Limbs) {
