@@ -235,9 +235,15 @@ Groth16 job of that attempt. It ended before publishing the fixture,
 and GitHub did not return a downloadable job log. The underlying
 cause is undetermined. The same-attempt recovery job validated the
 failure annotation, downloaded the same outer proof and wrapper
-by artifact ID, and began preparing the pinned Groth16 circuit.
+by artifact ID, and prepared the pinned circuit. It generated and
+verified a 256-byte Groth16 proof for the same journal in 737.37
+seconds at 15,467,744 KiB peak RSS. The fixture SHA-256 is
+`2523045760829b3061d15b6efd27c307d8fe9ad723681c2ab7e83631b3594e34`.
+Artifact `15541499470` is the 1,422-byte archive at SHA-256
+`90d6c61777f1bf964b8a9cb62c3d7192be634c60870fab64b31f0525135bb41d`.
 [Primary Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315050) ·
-[Same-attempt Groth16 recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/143003013816)
+[Same-attempt Groth16 recovery](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/143003013816) ·
+[Recovered fixture archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15541499470)
 
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
