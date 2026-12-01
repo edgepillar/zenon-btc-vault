@@ -44,6 +44,12 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
   def ordered($names):
     . as $job |
     all(range(0; ($names | length) - 1); . as $i | $job | ordered_before($names[$i]; $names[$i + 1]));
+  def upload_window($name):
+    [.steps[] | select(.name == $name and .conclusion == "success") |
+      {startedAt: .started_at, completedAt: .completed_at}] |
+    if length == 1 and (.[0].startedAt | type) == "string" and
+      (.[0].completedAt | type) == "string" and .[0].startedAt <= .[0].completedAt
+    then .[0] else error("Expected a unique successful upload step with valid timestamps") end;
   (if any(.jobs[]; .name == "Hosted SP1 devnet and regtest" and .conclusion != "skipped")
     then "Hosted SP1 devnet and regtest" else "Isolated devnet and regtest" end) as $release_name |
   source_job($release_name; "success") as $release |
@@ -60,6 +66,7 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
   ($release | passed("Wrap the registered Proof B with SP1")) as $sp1 |
   (if $sp1 then "Upload the public Praxis seal and SP1 verifier"
     else "Upload the public Praxis seal and wrapper verifier" end) as $seal_upload |
+  "Upload the verified SP1 proof" as $sp1_upload |
   select(($registered | not) or ($profile == "signed" and ($release |
     ordered([$register, $settle, "Select the native release instance and check refusal without Proof B",
              $proof_b, $confirm, $receipt])))) |
@@ -67,7 +74,7 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
     ordered([$register, $seal, $seal_upload, $settle])))) |
   select(($sp1 | not) or ($praxis and ($release |
     ordered([$register, "Verify the same-run Proof A before sealing", $seal]) and
-    ordered([$proof_b, "Wrap the registered Proof B with SP1", "Upload the verified SP1 proof", $confirm])))) |
+    ordered([$proof_b, "Wrap the registered Proof B with SP1", $sp1_upload, $confirm])))) |
   (if $conclusion == "success" then
     source_job("groth16"; "success") as $proof |
     select($profile == "signed" or ($proof.id == 140935052772 and $release.id == 140887845505)) |
@@ -85,7 +92,11 @@ jobs="$(timeout 20s gh api "$run/attempts/1/jobs?per_page=20" | jq -ce --arg pro
       any($attempt.jobs[]; .name == $name and .conclusion == "success"))) |
     {groth16: $proof.id, primaryGroth16: $primary.id, release: $release.id}
   end) + {registeredProofB: $registered, praxisCiphertext: $praxis} +
-    (if $sp1 then {sp1ProofB: true} else {} end)
+    (if $sp1 then {sp1ProofB: true, archiveUploadWindows: {
+      "praxis-sp1-seal": ($release | upload_window($seal_upload)),
+      "sp1-proof-b": ($release | upload_window($sp1_upload))}}
+    elif $praxis then {archiveUploadWindows: {"praxis-seal": ($release | upload_window($seal_upload))}}
+    else {} end)
 ')"
 
 proof_archive=groth16
@@ -101,14 +112,18 @@ archives="$(timeout 20s gh api "$run/artifacts?per_page=20" | jq -ce --arg profi
   --argjson jobs "$jobs" '
   def required($name):
     (if $name == "groth16" then $proofArchive else $name end) as $variant |
+    (($jobs.archiveUploadWindows // {})[$name]) as $window |
     [.artifacts[] | select(.name == ("zeno-validity-release-" + $variant))] |
     if length == 1 then .[0] else error("Expected a unique source artifact") end |
     select(.expired == false and .size_in_bytes > 0 and .size_in_bytes <= 102400 and
       (.digest | test("^sha256:[0-9a-f]{64}$")) and
       .workflow_run.id == (env.SOURCE_RUN | tonumber) and
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-      .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == env.SOURCE_SHA) |
-    {name: $name, artifactName: .name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))};
+      .workflow_run.head_repository_id == .workflow_run.repository_id and .workflow_run.head_sha == env.SOURCE_SHA and
+      ($window == null or ((.created_at | type) == "string" and
+        .created_at >= $window.startedAt and .created_at <= $window.completedAt))) |
+    {name: $name, artifactName: .name, id, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:"))} +
+      (if $window == null then {} else {createdAt: .created_at} end);
   ([required("proposal"), required("groth16"), required("acceptance"), required("result")] +
     (if $jobs.registeredProofB then [required("registered-instance"), required("proof-b")] else [] end) +
     (if $jobs.sp1ProofB then [required("praxis-sp1-seal"), required("sp1-proof-b")]

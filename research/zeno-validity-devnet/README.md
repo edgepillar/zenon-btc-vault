@@ -259,6 +259,8 @@ receipt binding. For a Praxis release it also checks registration
 before sealing and seal publication before Settlement. For the SP1
 profile it requires a verified Proof A before sealing and a published
 SP1 Proof B wrapper between native proof generation and confirmation.
+Replay matches each seal or SP1 wrapper archive's creation timestamp
+to the upload step for that archive in the pinned attempt.
 [Source step selection](../../.github/scripts/fetch-accepted-release.sh)
 
 The default `full` mode uses evidence from the first attempt of the run. It
