@@ -37,6 +37,10 @@ on:
       sp1_compressed_source:
         description: Archived SP1 proof in run:attempt:commit:proof-sha256 format
         type: string
+      sp1_proving_swap:
+        description: Allow bounded hosted swap for SP1 compression
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -409,6 +413,7 @@ jobs:
         timeout-minutes: 137
         env:
           SP1_RELEASE_MODE: ${{ inputs.sprint_b == 'release-sp1-wrap' && 'wrap' || inputs.sprint_b == 'release-sp1-prove' && 'prove' || inputs.sprint_b == 'release-sp1-compress' && 'compress' || inputs.sprint_b == 'release-sp1-guest' && 'guest' || 'execute' }}
+          SP1_PROVING_SWAP: ${{ inputs.sp1_proving_swap }}
         run: bash .github/scripts/check-sp1-release.sh "$ACCEPTED_WORK" "$SP1_RELEASE_MODE"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

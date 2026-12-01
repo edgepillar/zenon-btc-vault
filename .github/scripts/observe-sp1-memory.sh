@@ -6,12 +6,14 @@ set -euo pipefail
 group="$(awk -F: '$1 == "0" && $2 == "" { print $3 }' /proc/self/cgroup)"
 [[ -n "$group" && "$group" != / ]]
 cgroup="/sys/fs/cgroup$group"
-[[ -r "$cgroup/memory.current" && -r "$cgroup/memory.peak" && -r "$cgroup/memory.stat" ]]
+[[ -r "$cgroup/memory.current" && -r "$cgroup/memory.peak" &&
+   -r "$cgroup/memory.swap.current" && -r "$cgroup/memory.stat" ]]
 
 sample_memory() {
   while true; do
-    printf 'RELEASE_SP1_CGROUP elapsed_seconds=%d current=%s peak=%s %s\n' \
+    printf 'RELEASE_SP1_CGROUP elapsed_seconds=%d current=%s peak=%s swap=%s %s\n' \
       "$SECONDS" "$(cat "$cgroup/memory.current")" "$(cat "$cgroup/memory.peak")" \
+      "$(cat "$cgroup/memory.swap.current")" \
       "$(awk '$1 ~ /^(anon|file|kernel|shmem)$/ { printf "%s=%s ", $1, $2 }' "$cgroup/memory.stat")"
     sleep 30
   done

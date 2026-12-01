@@ -138,7 +138,7 @@ run_bounded_sp1() {
   local phase="$1" status=0 variable
   shift
   local gib=1073741824
-  local memory_available_kib memory_max=$((11 * gib)) memory_high
+  local memory_available_kib memory_max=$((11 * gib)) memory_high swap_max=0
   local -a profile_env=()
   local -a service_env=()
   for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
@@ -186,12 +186,15 @@ run_bounded_sp1() {
       --setenv=ELEMENT_THRESHOLD=67108864 --setenv=HEIGHT_THRESHOLD=1048576 \
       --setenv=MINIMAL_TRACE_CHUNK_THRESHOLD=2097152)
   fi
+  if [[ "$phase" == compress ]]; then
+    swap_max="${proving_swap_limit:-0}"
+  fi
   memory_high=$((memory_max > gib ? memory_max - gib : memory_max))
   echo "RELEASE_SP1_PHASE $phase"
   sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
     --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
     --property=MemoryAccounting=yes --property="MemoryHigh=$memory_high" --property="MemoryMax=$memory_max" \
-    --property=MemorySwapMax=0 --property=CPUQuota=300% \
+    --property="MemorySwapMax=$swap_max" --property=CPUQuota=300% \
     --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
     "${profile_env[@]}" "${service_env[@]}" "$@" || status=$?
   systemctl show "vault-sp1-$phase" --property=Result,ExecMainCode,ExecMainStatus,MemoryPeak || true
@@ -204,6 +207,22 @@ if [[ -n "${worker_source:-}" ]]; then
   worker_sha="$(sha256sum < "$worker_source")"
   test "${worker_sha%% *}" = 2d0c2f727dc632ee2637e917f25c31b20c37986fd3a50877a9fb3b0f97ab72c4
   printf 'RELEASE_SP1_SHARED_PERMITS permits=1 worker_source_sha256=%s\n' "${worker_sha%% *}"
+fi
+if [[ "$mode" == compress && "${SP1_PROVING_SWAP:-false}" == true ]]; then
+  source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
+  enable_prover_swap "$build_root" 24
+  swap_available_kib="$(awk '$1 == "SwapFree:" {print $2; exit}' /proc/meminfo)"
+  [[ "$swap_available_kib" =~ ^[0-9]+$ ]]
+  proving_swap_limit=$((swap_available_kib * 1024 - 1073741824))
+  if (( proving_swap_limit <= 0 )); then
+    echo 'The Linux runner did not provide swap above the 1 GiB reserve' >&2
+    exit 1
+  fi
+  if (( proving_swap_limit > 8 * 1073741824 )); then
+    proving_swap_limit=$((8 * 1073741824))
+  fi
+  printf 'RELEASE_SP1_SWAP available_bytes=%d reserve_bytes=1073741824 service_max_bytes=%d\n' \
+    "$((swap_available_kib * 1024))" "$proving_swap_limit"
 fi
 if [[ "$mode" == wrap ]]; then
   mkdir -m 700 "$SP1_GROTH16_CIRCUIT_PATH"
