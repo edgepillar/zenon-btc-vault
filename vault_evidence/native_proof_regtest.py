@@ -277,7 +277,7 @@ def main():
     layouts.add_argument("--praxis-fused-wrapper", dest="registration_schema", action="store_const", const=5)
     layouts.add_argument("--praxis-sp1-wrapper", dest="registration_schema", action="store_const",
                          const=praxis_payout.SP1_REGISTRATION_SCHEMA)
-    parser.add_argument("--praxis-sp1-layout", choices=(praxis_payout.SP1_WINDOWED_LAYOUT,))
+    parser.add_argument("--praxis-sp1-layout", choices=praxis_payout.SP1_LAYOUTS)
     parser.add_argument("--praxis-seal-sha256")
     parser.add_argument("--praxis-ciphertext", type=Path)
     parser.add_argument("--praxis-byte-budget", type=int)

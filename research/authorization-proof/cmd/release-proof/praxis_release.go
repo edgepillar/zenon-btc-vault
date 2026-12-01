@@ -29,6 +29,8 @@ const (
 	fusedPraxisRegistration     = 5
 	sp1PraxisRegistration       = 6
 	sp1PraxisCiphertextCap       = int64(10 << 30)
+	sp1WindowedLayoutName       = "windowed"
+	sp1Adaptive47LayoutName     = "adaptive-47"
 	praxisCompletionFile        = "native-praxis-completion.json"
 	praxisCompletionSchema      = "zenon-btc-vault/praxis-ciphertext-completion-v1"
 )
@@ -95,8 +97,10 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 		}
 		switch record.PraxisSP1Layout {
 		case "":
-		case "windowed":
+		case sp1WindowedLayoutName:
 			layout = sp1MillerWindowed
+		case sp1Adaptive47LayoutName:
+			layout = sp1MillerAdaptiveDigits
 		default:
 			return selected, errors.New("unknown registered SP1 layout")
 		}
@@ -192,6 +196,16 @@ func (r praxisRegistration) parameters() praxis.Parameters {
 	return parameters
 }
 
+func (r praxisRegistration) sp1Parameters() praxis.BN254Parameters {
+	parameters := sp1PraxisParameters()
+	if r.record.PraxisSP1Layout == sp1Adaptive47LayoutName {
+		parameters.MatrixRows = 47
+		parameters.LeftLegs, parameters.RightLegs = 128, 12
+		parameters.SearchRange = 1 << 54
+	}
+	return parameters
+}
+
 func (r praxisRegistration) publicStatement() (*bqs.WideLinkedSystem, error) {
 	if r.wrapper != nil {
 		return r.wrapper.publicStatement(r.instance, r.record.Schema)
@@ -226,7 +240,7 @@ func (r praxisRegistration) sealingPlan(payloadBytes int, header io.Reader) (pra
 		if err != nil {
 			return plan, err
 		}
-		parameters := sp1PraxisParameters()
+		parameters := r.sp1Parameters()
 		plan.size, err = praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
 		if err != nil {
 			return plan, err
@@ -475,7 +489,7 @@ func (r praxisRegistration) openSP1Praxis(ctx context.Context, proofPath, proofS
 	if err != nil {
 		return nil, err
 	}
-	parameters := sp1PraxisParameters()
+	parameters := r.sp1Parameters()
 	size, err := praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
 	if err != nil {
 		return nil, err

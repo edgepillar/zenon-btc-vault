@@ -257,7 +257,7 @@ func TestSP1Groth16CiphertextSize(t *testing.T) {
 		if err := os.Mkdir(directory, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		registration := loadRetainedSP1WindowRegistration(t, directory)
+		registration := loadRetainedSP1Registration(t, directory, sp1WindowedLayoutName, sp1MillerWindowed)
 		plan, err := registration.sealingPlan(len(payload), nil)
 		if err != nil {
 			t.Fatal(err)

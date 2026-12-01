@@ -20,7 +20,7 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-func loadRetainedSP1WindowRegistration(t *testing.T, directory string) praxisRegistration {
+func loadRetainedSP1Registration(t *testing.T, directory, layoutName string, layout sp1MillerLayout) praxisRegistration {
 	t.Helper()
 	const name = "native-proof-registration.json"
 	source := os.Getenv("RELEASE_SP1_REGISTRATION_SOURCE")
@@ -56,7 +56,7 @@ func loadRetainedSP1WindowRegistration(t *testing.T, directory string) praxisReg
 	record.Schema = sp1PraxisRegistration
 	record.PraxisSP1KeySHA256 = sp1Groth16KeySHA
 	record.PraxisSP1ProgramKey = sp1ProgramKey
-	record.PraxisSP1Layout = "windowed"
+	record.PraxisSP1Layout = layoutName
 	encoded, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +68,8 @@ func loadRetainedSP1WindowRegistration(t *testing.T, directory string) praxisReg
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selection.sp1 == nil || selection.sp1.millerLayout != sp1MillerWindowed {
-		t.Fatal("the schema 6 fixture did not select the windowed verifier")
+	if selection.sp1 == nil || selection.sp1.millerLayout != layout {
+		t.Fatalf("the schema 6 fixture did not select the %s verifier", layoutName)
 	}
 	return selection
 }
@@ -98,12 +98,25 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		}
 		layout = sp1MillerUnitResidue
 	}
+	denseGrid := os.Getenv("RELEASE_SP1_WINDOW_DENSE_GRID") == "true"
+	if denseGrid && layout != sp1MillerAdaptiveDigits {
+		t.Fatal("the dense grid requires the adaptive digit layout")
+	}
+	var layoutName string
+	switch {
+	case denseGrid:
+		layoutName = sp1Adaptive47LayoutName
+	case layout == sp1MillerWindowed:
+		layoutName = sp1WindowedLayoutName
+	}
 	var statement *sp1ReleaseStatement
 	var binding [32]byte
-	if layout == sp1MillerWindowed {
-		registration := loadRetainedSP1WindowRegistration(t, t.TempDir())
+	parameters := sp1PraxisParameters()
+	if layoutName != "" {
+		registration := loadRetainedSP1Registration(t, t.TempDir(), layoutName, layout)
 		statement = registration.sp1
 		binding = registration.binding
+		parameters = registration.sp1Parameters()
 	} else {
 		statement = retainedSP1Statement(t)
 		statement.millerLayout = layout
@@ -124,23 +137,17 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layout == sp1MillerWindowed {
-		t.Logf("SP1_WINDOW_REGISTRATION layout=windowed registration_sha256=%x", binding)
+	if layoutName != "" {
+		t.Logf("SP1_WINDOW_REGISTRATION layout=%s registration_sha256=%x", layoutName, binding)
 	} else {
 		binding = sp1CiphertextFixtureBinding(statementID)
 	}
-	parameters := sp1PraxisParameters()
 	payload := []byte(sp1CiphertextFixturePayload)
-	if os.Getenv("RELEASE_SP1_WINDOW_DENSE_GRID") == "true" {
-		if layout != sp1MillerAdaptiveDigits {
-			t.Fatal("the dense grid requires the adaptive digit layout")
-		}
-		parameters.MatrixRows = 47
-		parameters.LeftLegs, parameters.RightLegs = 128, 12
-		parameters.SearchRange = 1 << 54
+	if denseGrid {
 		payload = bytes.Repeat([]byte{'x'}, maxPraxisPayoutBytes)
-		t.Logf("SP1_WINDOW_GRID ring_degree=%d matrix_rows=%d left_legs=%d right_legs=%d search_range=%d payload_bytes=%d",
-			parameters.RingDegree, parameters.MatrixRows, parameters.LeftLegs, parameters.RightLegs, parameters.SearchRange, len(payload))
+		t.Logf("SP1_WINDOW_GRID ring_degree=%d matrix_rows=%d left_legs=%d right_legs=%d quotient_chunks=%d remainder_chunks=%d search_range=%d payload_bytes=%d",
+			parameters.RingDegree, parameters.MatrixRows, parameters.LeftLegs, parameters.RightLegs,
+			parameters.QuotientChunks, parameters.RemainderChunks, parameters.SearchRange, len(payload))
 	}
 	const capBytes = int64(10 << 30)
 	size, sizeErr := praxis.BN254CiphertextSize(parameters, public, len(payload))

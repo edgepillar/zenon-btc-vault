@@ -37,6 +37,10 @@ on:
         description: Register the measured windowed verifier for the schema 6 Praxis fixture
         type: boolean
         default: false
+      praxis_sp1_adaptive_47:
+        description: Register the adaptive verifier with the experimental 47-row grid
+        type: boolean
+        default: false
       praxis_byte_budget:
         description: Optional ciphertext byte budget override for the selected Praxis schema
         type: string
@@ -78,6 +82,7 @@ env:
   PRAXIS_SP1_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' && inputs.praxis_registration_schema == '6' }}
   PRAXIS_SP1_HOSTED: ${{ inputs.mode == 'praxis-proof-gated' && inputs.praxis_registration_schema == '6' && inputs.praxis_sp1_hosted }}
   PRAXIS_SP1_WINDOWED: ${{ inputs.praxis_sp1_windowed == true }}
+  PRAXIS_SP1_ADAPTIVE_47: ${{ inputs.praxis_sp1_adaptive_47 == true }}
   CAPTURE_ONLY: 'false'
 
 jobs:
@@ -111,6 +116,10 @@ jobs:
         run: |
           if [[ "$PRAXIS_SP1_WINDOWED" == true && "$PRAXIS_SP1_RELEASE" != true ]]; then
             printf '%s\n' 'The windowed verifier requires the schema 6 Praxis release.' >&2
+            exit 2
+          fi
+          if [[ "$PRAXIS_SP1_ADAPTIVE_47" == true && ("$PRAXIS_SP1_RELEASE" != true || "$PRAXIS_SP1_WINDOWED" == true) ]]; then
+            printf '%s\n' 'The adaptive 47-row grid requires schema 6 with a single SP1 layout.' >&2
             exit 2
           fi
           umask 077
@@ -380,6 +389,8 @@ jobs:
             args+=(--praxis-sp1-wrapper)
             if [[ "$PRAXIS_SP1_WINDOWED" == true ]]; then
               args+=(--praxis-sp1-layout windowed)
+            elif [[ "$PRAXIS_SP1_ADAPTIVE_47" == true ]]; then
+              args+=(--praxis-sp1-layout adaptive-47)
             fi
           elif [[ "$PRAXIS_RELEASE" == true ]]; then
             key_sha="$(jq -er '.Stages["release-bn254"].VerifyKey.SHA256 | select(test("^[0-9a-f]{64}$"))' "$work/setup/setup.json")"

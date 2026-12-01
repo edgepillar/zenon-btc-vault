@@ -248,10 +248,25 @@ persisted devnet before the Core job began. The proposal archive
 `1674cd4f1384484c396f514764c1399981f24403d3ff3ed4e4da17c11b17c279`.
 The cold checkpoint archive `15534623332` is 49,715,549 bytes with
 SHA-256 `0fe0b0164a5acae8c10345a027c5abd6c68f701b4632d219d7e468107d07c1d4`.
-The digests identify the uploaded archives. The Core job selected
-the proposal from that attempt and started Proof A generation.
+The Core job selected that proposal, proved it in 3,433.87 seconds
+at 15,190,776 KiB peak RSS, and verified the proof for its journal.
+The proof SHA-256 is
+`a0862765a8769d4b7647e138d26493ca4ea606059dabe38db0fe7d18084ad1b4`.
+The same attempt uploaded it as archive `15539596881` with 146,349,598
+bytes and archive SHA-256
+`71a86b353b57f685d130396097cd98ffa48c7f7efdb39845994f86bed7a6f204`.
+The compression job then started on that proof.
 [Windowed capture and persistence checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282766) ·
-[Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282928)
+[Core proof job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142935282928) ·
+[Compression job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/142993496725)
+
+The optional `praxis_sp1_adaptive_47` dispatch input selects
+`praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
+registration determines the adaptive Miller verifier and the same
+47-row, 128-by-12, 11/8-chunk profile for sealing, opening and replay.
+The existing stream measurement used an archived proof and a synthetic
+16 KiB payload. The fresh windowed run above uses its own registration.
+[47-row stream measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740956440/job/142977684398)
 
 The retained replay checks the successful source step timestamps
 for registration, Settlement, Proof B, Bitcoin confirmation and

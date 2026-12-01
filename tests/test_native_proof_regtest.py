@@ -141,6 +141,9 @@ class NativeProofReleaseTests(unittest.TestCase):
             windowed = gate.registered_statement(work, "contract", "target", "signed", schema=schema,
                                                  sp1_layout=profile.SP1_WINDOWED_LAYOUT)
             self.assertEqual(windowed, {**selected, "praxisSp1Layout": "windowed"})
+            adaptive = gate.registered_statement(work, "contract", "target", "signed", schema=schema,
+                                                 sp1_layout=profile.SP1_ADAPTIVE_47_LAYOUT)
+            self.assertEqual(adaptive, {**selected, "praxisSp1Layout": "adaptive-47"})
             with self.assertRaisesRegex(RegtestError, "Unknown registered SP1 layout"):
                 gate.registered_statement(work, "contract", "target", "signed", schema=schema, sp1_layout="unknown")
             with self.assertRaisesRegex(RegtestError, "Only an SP1 registration"):
