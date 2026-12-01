@@ -67,3 +67,60 @@ func TestFixedMultiplier(t *testing.T) {
 		})
 	}
 }
+
+type fixedMillerLinearCircuit struct {
+	Value, Result Limbs
+	Shifted       MillerShiftedScale
+	Coefficient   MillerCoefficient
+}
+
+func (c *fixedMillerLinearCircuit) Define(api frontend.API) error {
+	rangeLimbs(api, c.Value)
+	for _, value := range c.Shifted {
+		rangeLimbs(api, value)
+	}
+	result := (field{api}).millerFixedMul(c.Value, c.Shifted, c.Coefficient, true, false)
+	for i := range result {
+		api.AssertIsEqual(result[i], c.Result[i])
+	}
+	return nil
+}
+
+func TestFixedMillerLinear(t *testing.T) {
+	const maxDigit = 1<<millerChunkBits - 1
+	one, p := big.NewInt(1), fp.Modulus()
+	maximum := new(big.Int).Sub(new(big.Int).Lsh(one, fp.Bits), one)
+	want := new(big.Int).Mul(maximum, big.NewInt(millerChunkCount*maxDigit))
+	want.Add(want, one).Mod(want, p)
+	valid := fixedMillerLinearCircuit{Value: ValueOfFp(maximum), Result: ValueOfFp(want)}
+	for i := range valid.Coefficient {
+		valid.Coefficient[i] = uint64(maxDigit)
+	}
+	for i := range valid.Shifted {
+		valid.Shifted[i] = valid.Value
+	}
+	changed := valid
+	changed.Result = ValueOfFp(new(big.Int).Mod(new(big.Int).Add(want, one), p))
+	for _, curve := range []ecc.ID{ecc.BN254, ecc.BW6_761} {
+		t.Run(curve.String(), func(t *testing.T) {
+			cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, &fixedMillerLinearCircuit{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := frontend.NewWitness(&valid, curve.ScalarField())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cs.IsSolved(w); err != nil {
+				t.Fatalf("maximum fixed Miller inputs failed: %v", err)
+			}
+			w, err = frontend.NewWitness(&changed, curve.ScalarField())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cs.IsSolved(w); err == nil {
+				t.Fatal("fixed Miller reduction accepted a changed remainder")
+			}
+		})
+	}
+}
