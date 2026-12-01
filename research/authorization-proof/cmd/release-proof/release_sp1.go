@@ -33,9 +33,10 @@ const (
 )
 
 type sp1ReleaseStatement struct {
-	key        groth254.VerifyingKey
-	inputs     fr.Vector
-	publicKSum bn254.G1Affine
+	key          groth254.VerifyingKey
+	inputs       fr.Vector
+	publicKSum   bn254.G1Affine
+	millerLayout sp1MillerLayout
 }
 
 func loadSP1ReleaseStatement(path string, instance, proofBKey digest) (*sp1ReleaseStatement, error) {
@@ -102,12 +103,6 @@ func (s *sp1ReleaseStatement) verifyOuterProof(raw []byte) (*groth254.Proof, err
 	return &proof, nil
 }
 
-// relation compiles public parameters with placeholder points when proof is nil.
-// Supply a native-verified outer proof to construct the assigned relation.
-func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
-	return s.relationWithMillerLayout(proof, sp1MillerRegular)
-}
-
 type sp1MillerLayout uint8
 
 const (
@@ -117,7 +112,10 @@ const (
 	sp1MillerUnitResidue
 )
 
-func (s *sp1ReleaseStatement) relationWithMillerLayout(proof *groth254.Proof, layout sp1MillerLayout) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
+// relation compiles public parameters with placeholder points when proof is nil.
+// Supply a native-verified outer proof to construct the assigned relation.
+func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
+	layout := s.millerLayout
 	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true}
 	if proof == nil {
 		_, _, g1, g2 := bn254.Generators()

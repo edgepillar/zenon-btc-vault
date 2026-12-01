@@ -138,6 +138,13 @@ class NativeProofReleaseTests(unittest.TestCase):
             self.assertEqual(selected, {**original, "schema": schema,
                                        "praxisSp1KeySha256": profile.SP1_VERIFYING_KEY_SHA256,
                                        "praxisSp1ProgramKey": profile.SP1_PROGRAM_KEY})
+            windowed = gate.registered_statement(work, "contract", "target", "signed", schema=schema,
+                                                 sp1_layout=profile.SP1_WINDOWED_LAYOUT)
+            self.assertEqual(windowed, {**selected, "praxisSp1Layout": "windowed"})
+            with self.assertRaisesRegex(RegtestError, "Unknown registered SP1 layout"):
+                gate.registered_statement(work, "contract", "target", "signed", schema=schema, sp1_layout="unknown")
+            with self.assertRaisesRegex(RegtestError, "Only an SP1 registration"):
+                gate.registered_statement(work, "contract", "target", "signed", sp1_layout=profile.SP1_WINDOWED_LAYOUT)
             key_hashes[profile.SP1_VERIFYING_KEY] = "02" * 32
             with self.assertRaisesRegex(RegtestError, "SP1 verifying key differs from its pin"):
                 gate.registered_statement(work, "contract", "target", "signed", schema=schema)

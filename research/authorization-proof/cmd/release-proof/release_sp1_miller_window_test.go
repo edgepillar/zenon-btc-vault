@@ -2,9 +2,11 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,16 +19,66 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
+func loadRetainedSP1WindowRegistration(t *testing.T) praxisRegistration {
+	t.Helper()
+	const name = "native-proof-registration.json"
+	source := os.Getenv("RELEASE_SP1_REGISTRATION_SOURCE")
+	raw, err := readPinned(filepath.Join(source, name), os.Getenv("RELEASE_SP1_REGISTRATION_PIN"), 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record publicProofRegistration
+	if err := json.Unmarshal(raw, &record); err != nil || record.Schema != directPraxisRegistration {
+		t.Fatalf("expected the retained native registration: %v", err)
+	}
+	directory := t.TempDir()
+	if err := os.Mkdir(filepath.Join(directory, "setup"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		source, name, digest string
+		limit                int64
+	}{
+		{filepath.Join(source, "setup", preparedSetupFile), filepath.Join("setup", preparedSetupFile), record.SetupSHA256, 8192},
+		{filepath.Join(source, "setup", "release-bn254.vk"), filepath.Join("setup", "release-bn254.vk"), record.VerifyingKeySHA256, setupVerifyingLimit},
+		{os.Getenv("RELEASE_SP1_GROTH16_KEY"), "sp1-groth16.vk", sp1Groth16KeySHA, 492},
+	} {
+		data, err := readPinned(fixture.source, fixture.digest, fixture.limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := writeProofArtifact(filepath.Join(directory, fixture.name), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Derive a schema 6 fixture from the pinned archival inputs without
+	// changing the original registration or the Proof B instance.
+	record.Schema = sp1PraxisRegistration
+	record.PraxisSP1KeySHA256 = sp1Groth16KeySHA
+	record.PraxisSP1ProgramKey = sp1ProgramKey
+	record.PraxisSP1Layout = "windowed"
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeProofArtifact(filepath.Join(directory, name), encoded); err != nil {
+		t.Fatal(err)
+	}
+	selection, err := loadPraxisRegistration(directory, shaHex(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selection.sp1 == nil || selection.sp1.millerLayout != sp1MillerWindowed {
+		t.Fatal("the schema 6 fixture did not select the windowed verifier")
+	}
+	return selection
+}
+
 func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if os.Getenv("RELEASE_SP1_WINDOW_LAYOUT") != "true" {
 		t.Skip("the hosted window measurement is opt-in")
 	}
-	statement := retainedSP1Statement(t)
 	raw, err := readInput(os.Getenv("RELEASE_SP1_GROTH16_PROOF"), sp1ProofBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof, err := statement.verifyOuterProof(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +92,21 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		}
 		layout = sp1MillerUnitResidue
 	}
-	publicSource, publicLink, _, err := statement.relationWithMillerLayout(nil, layout)
+	var statement *sp1ReleaseStatement
+	var binding [32]byte
+	if layout == sp1MillerWindowed {
+		registration := loadRetainedSP1WindowRegistration(t)
+		statement = registration.sp1
+		binding = registration.binding
+	} else {
+		statement = retainedSP1Statement(t)
+		statement.millerLayout = layout
+	}
+	proof, err := statement.verifyOuterProof(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicSource, publicLink, _, err := statement.relation(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +117,11 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	statementID, err := public.StatementDigest()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if layout == sp1MillerWindowed {
+		t.Logf("SP1_WINDOW_REGISTRATION layout=windowed registration_sha256=%x", binding)
+	} else {
+		binding = sp1CiphertextFixtureBinding(statementID)
 	}
 	parameters := sp1PraxisParameters()
 	payload := []byte(sp1CiphertextFixturePayload)
@@ -70,12 +141,15 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		if strings.HasPrefix(name, "groth16.miller.window.") {
 			t.Logf("SP1_WINDOW_TABLE_WIDTH stage=%s private_bits=%d", name, width)
 		}
+		if name == "groth16-residue-terminal" {
+			t.Logf("SP1_WINDOW_TERMINAL_WIDTH private_bits=%d total_shared_bits=%d", width, publicSource.SharedBits())
+		}
 	}
 	if sizeErr != nil || size > capBytes {
 		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, sizeErr)
 	}
 
-	assignedSource, link, shared, err := statement.relationWithMillerLayout(proof, layout)
+	assignedSource, link, shared, err := statement.relation(proof)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +193,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 
 	start := time.Now()
 	sink := &sp1CiphertextSizeSink{digest: sha256.New()}
-	written, err := praxis.EncryptBN254(t.Context(), parameters, assigned, sp1CiphertextFixtureBinding(statementID), payload, sink, capBytes)
+	written, err := praxis.EncryptBN254(t.Context(), parameters, assigned, binding, payload, sink, capBytes)
 	if err != nil || written != size || written != sink.written {
 		t.Fatalf("windowed ciphertext stream bytes=%d sink_bytes=%d projected_bytes=%d: %v", written, sink.written, size, err)
 	}

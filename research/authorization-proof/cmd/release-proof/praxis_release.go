@@ -44,6 +44,7 @@ type publicProofRegistration struct {
 	PraxisWrapperSetupSHA256 string `json:"praxisWrapperSetupSha256,omitempty"`
 	PraxisSP1KeySHA256        string `json:"praxisSp1KeySha256,omitempty"`
 	PraxisSP1ProgramKey       string `json:"praxisSp1ProgramKey,omitempty"`
+	PraxisSP1Layout           string `json:"praxisSp1Layout,omitempty"`
 }
 
 type praxisRegistration struct {
@@ -87,11 +88,19 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 	if wideWrapper != (record.PraxisWrapperSetupSHA256 != "") {
 		return selected, errors.New("invalid release registration")
 	}
+	layout := sp1MillerRegular
 	if record.Schema == sp1PraxisRegistration {
 		if record.PraxisSP1KeySHA256 != sp1Groth16KeySHA || record.PraxisSP1ProgramKey != sp1ProgramKey {
 			return selected, errors.New("the registration differs from the pinned SP1 verifier or program key")
 		}
-	} else if record.PraxisSP1KeySHA256 != "" || record.PraxisSP1ProgramKey != "" {
+		switch record.PraxisSP1Layout {
+		case "":
+		case "windowed":
+			layout = sp1MillerWindowed
+		default:
+			return selected, errors.New("unknown registered SP1 layout")
+		}
+	} else if record.PraxisSP1KeySHA256 != "" || record.PraxisSP1ProgramKey != "" || record.PraxisSP1Layout != "" {
 		return selected, errors.New("the registration does not select the SP1 verifier")
 	}
 	instance, err := registrationInstance(record.Contract, record.Target, record.SignedBytesSHA256)
@@ -138,6 +147,7 @@ func loadPraxisRegistration(directory, pin string) (praxisRegistration, error) {
 		if err != nil {
 			return selected, err
 		}
+		selected.sp1.millerLayout = layout
 	}
 	selected.instance = instance
 	selected.binding = sha256.Sum256(raw)

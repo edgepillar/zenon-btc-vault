@@ -16,6 +16,7 @@ from .proofs import digest32, read_json, write_private
 
 REGISTRATION = "native-proof-registration.json"
 SP1_REGISTRATION_SCHEMA = 6
+SP1_WINDOWED_LAYOUT = "windowed"
 SP1_VERIFYING_KEY = "sp1-groth16.vk"
 SP1_PROOF = "sp1-groth16-proof.bin"
 SP1_PROOF_BYTES = 356
@@ -32,6 +33,14 @@ COMPLETE = re.compile(
     rb"signed_bytes_sha256=([0-9a-f]{64}) payload_bytes=([0-9]{1,5}) "
     rb"ciphertext_bytes=([0-9]{1,19}) ciphertext_sha256=([0-9a-f]{64})"
 )
+
+
+def sp1_registration_fields(layout):
+    require(layout in (None, SP1_WINDOWED_LAYOUT), "Unknown registered SP1 layout")
+    fields = {"praxisSp1KeySha256": SP1_VERIFYING_KEY_SHA256, "praxisSp1ProgramKey": SP1_PROGRAM_KEY}
+    if layout is not None:
+        fields["praxisSp1Layout"] = layout
+    return fields
 
 
 def run_praxis(arguments, *, payload=None, timeout=None):

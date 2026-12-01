@@ -3081,6 +3081,25 @@ table outputs. The ciphertext for the 35-byte public fixture streamed
 The job used a counter and digest sink and uploaded zero artifacts.
 [Windowed proof and complete ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46709843807/job/142866015904)
 
+The schema 6 fixture can select this verifier with
+`praxis_sp1_windowed=true`. Registration pins `praxisSp1Layout: windowed`
+before sealing. Sealing, header verification, opening and retained
+release replay use that registration digest. A schema 6 registration
+without a layout field selects the original verifier.
+
+Run `46721351002`, attempt 1, at
+`ce6c6adccde7f6ff1f9d370fcc5e3b21b4b9ed01` verified the same retained
+outer proof with a terminal correction fixed to one. The circuit
+removed the correction coordinates and rejected an altered terminal
+accumulator. The complete layout used 632,872 coordinates and 5,239
+rows. The 35-byte fixture streamed 4,619,172,395 bytes in 396.925
+seconds, with SHA-256
+`ee666df0dd5cf121bbbabd71f25e369c8448e59f81956a2b62967720c49cf9a1`.
+This run uploaded zero artifacts. Compared with the earlier windowed
+measurement, this frame is 119,107,296 bytes larger. Its layout remains
+experimental.
+[Unit-correction proof and ciphertext measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46721351002/job/142907342509)
+
 The regular release path at the linked-window integration revision
 `90bce04211b1aaf92c52174634be2fe716fe389c` and the shared digit cache
 revision `ef19563219d1e12a4da84a78f2f5985b0c64b6ee` reproduced the established

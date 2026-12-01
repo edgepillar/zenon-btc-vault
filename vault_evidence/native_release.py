@@ -22,8 +22,8 @@ from .native_checkpoint import (
     checkpoint_summary, validate_segment, verify_checkpoint_record,
 )
 from .praxis_payout import (
-    REGISTRATION, SEAL, SP1_PROGRAM_KEY, SP1_PROOF, SP1_PROOF_BYTES,
-    SP1_REGISTRATION_SCHEMA, SP1_VERIFYING_KEY, SP1_VERIFYING_KEY_SHA256, load_seal, verify_layout,
+    REGISTRATION, SEAL, SP1_PROOF, SP1_PROOF_BYTES, SP1_REGISTRATION_SCHEMA, SP1_VERIFYING_KEY,
+    load_seal, sp1_registration_fields, verify_layout,
 )
 from .proofs import b64, digest32, read_json, write_private, zenon_address_bytes
 from .regtest_release import TAPROOT_PROFILE, verify_eligible_batch, verify_proposed_authorization
@@ -178,7 +178,7 @@ def replay_registered_proof(directory, receipt, payload, journal, proof_a, *, pr
         "verifyingKeySha256": key_sha,
     }
     if sp1:
-        registration.update(praxisSp1KeySha256=SP1_VERIFYING_KEY_SHA256, praxisSp1ProgramKey=SP1_PROGRAM_KEY)
+        registration.update(sp1_registration_fields(original_registration.get("praxisSp1Layout")))
     elif praxis:
         registration["praxisWrapperSetupSha256"] = digest32(original_registration["praxisWrapperSetupSha256"]).hex()
     require(original_registration == registration, "The retained Proof B registration differs from the payout")

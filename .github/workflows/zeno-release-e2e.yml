@@ -33,6 +33,10 @@ on:
         description: Run the schema 6 Praxis release across standard hosted Linux runners
         type: boolean
         default: false
+      praxis_sp1_windowed:
+        description: Register the measured windowed verifier for the schema 6 Praxis fixture
+        type: boolean
+        default: false
       praxis_byte_budget:
         description: Optional ciphertext byte budget override for the selected Praxis schema
         type: string
@@ -73,6 +77,7 @@ env:
   PRAXIS_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' }}
   PRAXIS_SP1_RELEASE: ${{ inputs.mode == 'praxis-proof-gated' && inputs.praxis_registration_schema == '6' }}
   PRAXIS_SP1_HOSTED: ${{ inputs.mode == 'praxis-proof-gated' && inputs.praxis_registration_schema == '6' && inputs.praxis_sp1_hosted }}
+  PRAXIS_SP1_WINDOWED: ${{ inputs.praxis_sp1_windowed == true }}
   CAPTURE_ONLY: 'false'
 
 jobs:
@@ -104,6 +109,10 @@ jobs:
         timeout-minutes: 55
         shell: bash
         run: |
+          if [[ "$PRAXIS_SP1_WINDOWED" == true && "$PRAXIS_SP1_RELEASE" != true ]]; then
+            printf '%s\n' 'The windowed verifier requires the schema 6 Praxis release.' >&2
+            exit 2
+          fi
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/zeno-proving-tools.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
@@ -369,6 +378,9 @@ jobs:
             key_url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
             curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$key_url" -o "$work/sp1-groth16.vk"
             args+=(--praxis-sp1-wrapper)
+            if [[ "$PRAXIS_SP1_WINDOWED" == true ]]; then
+              args+=(--praxis-sp1-layout windowed)
+            fi
           elif [[ "$PRAXIS_RELEASE" == true ]]; then
             key_sha="$(jq -er '.Stages["release-bn254"].VerifyKey.SHA256 | select(test("^[0-9a-f]{64}$"))' "$work/setup/setup.json")"
             timeout --kill-after=10s 24m "$work/release-proof" praxis-prepare-wrapper \

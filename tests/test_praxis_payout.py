@@ -45,8 +45,10 @@ class PraxisPayoutTests(unittest.TestCase):
         for schema in (4, 5, praxis.SP1_REGISTRATION_SCHEMA):
             with self.subTest(schema=schema):
                 self.check_archived_praxis_release(schema)
+        with self.subTest(schema=praxis.SP1_REGISTRATION_SCHEMA, sp1_layout="windowed"):
+            self.check_archived_praxis_release(praxis.SP1_REGISTRATION_SCHEMA, sp1_layout="windowed")
 
-    def check_archived_praxis_release(self, schema):
+    def check_archived_praxis_release(self, schema, *, sp1_layout=None):
         work = Path("/regtest-fixture")
         archive = work / native_release.REGISTERED_SOURCE
         sp1 = schema == praxis.SP1_REGISTRATION_SCHEMA
@@ -66,6 +68,8 @@ class PraxisPayoutTests(unittest.TestCase):
         }
         if sp1:
             registered.update(praxisSp1KeySha256=praxis.SP1_VERIFYING_KEY_SHA256, praxisSp1ProgramKey=praxis.SP1_PROGRAM_KEY)
+            if sp1_layout is not None:
+                registered["praxisSp1Layout"] = sp1_layout
         else:
             registered["praxisWrapperSetupSha256"] = "70" * 32
         registration = json.dumps(registered).encode("ascii")

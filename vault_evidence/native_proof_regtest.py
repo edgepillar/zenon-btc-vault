@@ -26,11 +26,13 @@ BUNDLE = "accepted-release-proof.json"
 REGISTRATION = praxis_payout.REGISTRATION
 
 
-def registered_statement(work, contract, target, signed_digest, wrapper_setup_sha=None, *, schema=None):
+def registered_statement(work, contract, target, signed_digest, wrapper_setup_sha=None, *, schema=None, sp1_layout=None):
     if schema is None:
         schema = 1 if wrapper_setup_sha is None else 2
     require(type(schema) is int and schema in (1, *praxis_payout.WRAPPER_REGISTRATION_SCHEMAS),
             "Invalid proof registration schema")
+    require(sp1_layout is None or schema == praxis_payout.SP1_REGISTRATION_SCHEMA,
+            "Only an SP1 registration can select an SP1 layout")
     if schema == 1:
         require(wrapper_setup_sha is None, "The direct registration requires a native key")
     elif schema == praxis_payout.SP1_REGISTRATION_SCHEMA:
@@ -48,7 +50,7 @@ def registered_statement(work, contract, target, signed_digest, wrapper_setup_sh
     if schema == praxis_payout.SP1_REGISTRATION_SCHEMA:
         key_sha = artifact_digest(work / praxis_payout.SP1_VERIFYING_KEY, 492)
         require(key_sha == praxis_payout.SP1_VERIFYING_KEY_SHA256, "The SP1 verifying key differs from its pin")
-        statement.update(praxisSp1KeySha256=key_sha, praxisSp1ProgramKey=praxis_payout.SP1_PROGRAM_KEY)
+        statement.update(praxis_payout.sp1_registration_fields(sp1_layout))
     elif wrapper_setup_sha is not None:
         directory = work / "praxis-wrapper"
         wrapper = praxis_payout.pinned_record(directory, "setup.json", wrapper_setup_sha)
@@ -61,7 +63,7 @@ def registered_statement(work, contract, target, signed_digest, wrapper_setup_sh
     return statement
 
 
-def register(work, wrapper_setup_sha=None, *, schema=None):
+def register(work, wrapper_setup_sha=None, *, schema=None, sp1_layout=None):
     registration = regtest_registration(work)
     _, target = registered_target(work, registration)
     _, _, pending, _ = verify_proposed_authorization(work, target)
@@ -69,7 +71,7 @@ def register(work, wrapper_setup_sha=None, *, schema=None):
             "The proof registration requires the pending devnet proposal")
     signed_digest = sha256(bytes.fromhex(registration["signed"])).hexdigest()
     statement = registered_statement(work, pending["contract"], target.hex(), signed_digest,
-                                     wrapper_setup_sha, schema=schema)
+                                     wrapper_setup_sha, schema=schema, sp1_layout=sp1_layout)
     write_private(work / REGISTRATION, (json.dumps(statement, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"NATIVE_INSTANCE_REGISTERED {statement['instance']} {statement['verifyingKeySha256']}")
 
@@ -89,7 +91,8 @@ def seal_praxis(work, registration_sha, ciphertext, byte_budget, *, encrypt_time
     raw = bytes.fromhex(registration["signed"])
     original = praxis_payout.pinned_record(work, REGISTRATION, registration_sha)
     statement = registered_statement(work, pending["contract"], target.hex(), sha256(raw).hexdigest(),
-                                     original.get("praxisWrapperSetupSha256"), schema=original["schema"])
+                                     original.get("praxisWrapperSetupSha256"), schema=original["schema"],
+                                     sp1_layout=original.get("praxisSp1Layout"))
     require(pending["genesis"] == GENESIS and statement == original,
             "The pending authorization differs from the selected Proof B registration")
     praxis_payout.write_seal(work, registration_sha, raw, ciphertext, byte_budget,
@@ -150,7 +153,8 @@ def proof_selection(work, selected, registration_sha):
     require(artifact_digest(work / REGISTRATION, 4096) == registration_sha, "The original proof registration differs")
     original = praxis_payout.pinned_record(work, REGISTRATION, registration_sha)
     registered = registered_statement(work, selected["contract"], selected["target"], selected["signedBytesSha256"],
-                                      original.get("praxisWrapperSetupSha256"), schema=original["schema"])
+                                      original.get("praxisWrapperSetupSha256"), schema=original["schema"],
+                                      sp1_layout=original.get("praxisSp1Layout"))
     require(registered == original and
             artifact_digest(work / INPUT, 48 * 1024) == selected["inputSha256"],
             "The accepted witness differs from the registered proof statement")
@@ -273,6 +277,7 @@ def main():
     layouts.add_argument("--praxis-fused-wrapper", dest="registration_schema", action="store_const", const=5)
     layouts.add_argument("--praxis-sp1-wrapper", dest="registration_schema", action="store_const",
                          const=praxis_payout.SP1_REGISTRATION_SCHEMA)
+    parser.add_argument("--praxis-sp1-layout", choices=(praxis_payout.SP1_WINDOWED_LAYOUT,))
     parser.add_argument("--praxis-seal-sha256")
     parser.add_argument("--praxis-ciphertext", type=Path)
     parser.add_argument("--praxis-byte-budget", type=int)
@@ -294,6 +299,10 @@ def main():
         parser.error("the retained Proof B digest is selected during confirmation")
     if args.registration_schema is not None and args.mode != "register":
         parser.error("the Praxis wrapper is selected during registration")
+    if args.praxis_sp1_layout is not None and (
+        args.mode != "register" or args.registration_schema != praxis_payout.SP1_REGISTRATION_SCHEMA
+    ):
+        parser.error("the Praxis SP1 layout requires an SP1 registration")
     if args.registration_schema in (3, 4, 5) and not args.praxis_wrapper_setup_sha256:
         parser.error("the selected Praxis wrapper requires the wrapper setup digest")
     if args.praxis_sp1_proof_sha256 is not None and (args.mode != "confirm" or args.praxis_seal_sha256 is None):
@@ -320,7 +329,8 @@ def main():
         parser.error("the Praxis confirmation requires the original seal digest")
     try:
         if args.mode == "register":
-            register(args.work, args.praxis_wrapper_setup_sha256, schema=args.registration_schema)
+            register(args.work, args.praxis_wrapper_setup_sha256, schema=args.registration_schema,
+                     sp1_layout=args.praxis_sp1_layout)
         elif args.mode == "seal-praxis":
             seal_praxis(args.work, args.registration_sha256, args.praxis_ciphertext, args.praxis_byte_budget,
                         encrypt_timeout=args.praxis_encrypt_timeout, recover_only=args.praxis_recover_seal)
