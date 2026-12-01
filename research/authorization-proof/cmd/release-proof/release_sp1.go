@@ -12,6 +12,7 @@ import (
 	groth254 "github.com/consensys/gnark/backend/groth16/bn254"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
@@ -104,6 +105,10 @@ func (s *sp1ReleaseStatement) verifyOuterProof(raw []byte) (*groth254.Proof, err
 // relation compiles public parameters with placeholder points when proof is nil.
 // Supply a native-verified outer proof to construct the assigned relation.
 func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
+	return s.relationWithMillerWindow(proof, false)
+}
+
+func (s *sp1ReleaseStatement) relationWithMillerWindow(proof *groth254.Proof, windowed bool) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
 	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true}
 	if proof == nil {
 		_, _, g1, g2 := bn254.Generators()
@@ -118,6 +123,20 @@ func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem
 		[]millerLineTable{bn254.PrecomputeLines(s.key.G2.Beta), bn254.PrecomputeLines(gammaNeg)})
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if windowed {
+		if err := directfp.ValidateMillerG2Window(sp1WindowDigits[:]); err != nil {
+			return nil, nil, nil, err
+		}
+		variableWindow, err := buildMillerWindowPair(proof.Bs)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		fixedWindow, err := buildMillerWindowPair(deltaNeg)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		link.millerWindow = &sp1MillerWindow{variable: variableWindow, fixed: fixedWindow}
 	}
 	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)
 	if err != nil {

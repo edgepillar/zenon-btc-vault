@@ -94,15 +94,37 @@ func g2TwistOrder() *big.Int {
 // a finite point on that twist, then checks subgroup membership from its end.
 // The Frobenius additions use their own distinctness checks.
 func ValidateMillerG2Trajectory(digits [len(bn254.LoopCounter)]int8) error {
+	return validateMillerG2Schedule(digits[:], false)
+}
+
+// ValidateMillerG2Window also checks the precomputation [4]Q+Q and
+// [5]Q+[2]Q on the full twist. The signed digits must reconstruct the
+// native scalar so the original Frobenius tail and subgroup test apply.
+func ValidateMillerG2Window(digits []int8) error {
+	if len(digits) < 3 || digits[len(digits)-2] != 0 || digits[len(digits)-3] != 0 {
+		return errors.New("the G2 window needs two initial doubles")
+	}
+	return validateMillerG2Schedule(digits, true)
+}
+
+func validateMillerG2Schedule(digits []int8, window bool) error {
 	order := g2TwistOrder()
 	last := len(digits) - 1
 	if order.Bit(0) != 1 || digits[last] != 1 {
 		return errors.New("unexpected G2 twist order or Miller leading digit")
 	}
 	state, one := big.NewInt(1), big.NewInt(1)
+	if window {
+		// The differences and sums for 4+1 and 5+2 are 3, 5, 3 and 7.
+		for _, multiple := range [...]int64{3, 5, 7} {
+			if new(big.Int).GCD(nil, nil, order, big.NewInt(multiple)).Cmp(one) != 0 {
+				return errors.New("the G2 Miller window may encounter an exceptional table addition")
+			}
+		}
+	}
 	for i := last - 1; i >= 0; i-- {
 		digit := digits[i]
-		if digit < -1 || digit > 1 {
+		if (digit < -1 || digit > 1) && (!window || (digit != -7 && digit != -5 && digit != 5 && digit != 7)) {
 			return errors.New("invalid signed G2 Miller digit")
 		}
 		d := big.NewInt(int64(digit))
@@ -122,6 +144,13 @@ func ValidateMillerG2Trajectory(digits [len(bn254.LoopCounter)]int8) error {
 		// In an odd-order group a finite point doubles to another
 		// finite point and has nonzero Y.
 		state = next
+	}
+	if window {
+		expected := new(big.Int).Mul(new(big.Int).SetUint64(bn254Seed), big.NewInt(6))
+		expected.Add(expected, big.NewInt(2))
+		if state.Cmp(expected) != 0 {
+			return errors.New("the G2 Miller window changes the native loop scalar")
+		}
 	}
 	return nil
 }

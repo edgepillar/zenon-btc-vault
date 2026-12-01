@@ -10,7 +10,7 @@ on:
       sprint_b:
         description: Select the release proof qualification mode
         type: choice
-        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
+        options: [checks, settlement-benchmark, release-prototype, release-regtest, release-accepted-input, release-accepted, release-registered, release-relation, release-qap, release-wide-qap, release-praxis-weights, release-praxis-encrypt, release-praxis-registered-prefix, release-praxis-wrapper, release-praxis-registered-wrapper, release-praxis-registered-compact-wrapper, release-praxis-registered-optimized-wrapper, release-praxis-registered-fused-wrapper, release-praxis-wrapper-layout, release-praxis-native-wrapper, release-sp1-layout, release-sp1-window-layout, release-sp1-ciphertext-size, release-sp1-ciphertext-open, release-sp1-guest, release-sp1-execute, release-sp1-compress, release-sp1-prove, release-sp1-shrink-wrap, release-sp1-wrap, release-sp1-groth16-resume, release-sp1-circuit-audit, release-praxis-sis-reference, release-praxis-bn254-sis-reference, release-praxis-bn254-sis-intermediate, release-praxis-opening-cost, release-praxis-coordinate-cost, release-praxis-auxiliary-cost, release-praxis-native-search]
         default: checks
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
@@ -41,7 +41,7 @@ on:
         description: Archived SP1 shrink-wrap proof in run:attempt:commit:proof-sha256 format
         type: string
       sp1_outer_source:
-        description: Archived Groth16 proof for layout replay or opening in run:attempt:commit:proof-sha256 format
+        description: Archived Groth16 proof for layout replay, window measurement or opening in run:attempt:commit:proof-sha256 format
         type: string
       sp1_proving_swap:
         description: Allow bounded hosted swap for SP1 compression or wrapping
@@ -237,6 +237,7 @@ jobs:
       inputs.sprint_b == 'release-praxis-coordinate-cost' || inputs.sprint_b == 'release-praxis-auxiliary-cost' ||
       inputs.sprint_b == 'release-praxis-native-search' || inputs.sprint_b == 'release-sp1-execute' ||
       inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-layout' ||
+      inputs.sprint_b == 'release-sp1-window-layout' ||
       inputs.sprint_b == 'release-sp1-guest' || inputs.sprint_b == 'release-sp1-compress' ||
       inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-shrink-wrap' ||
       inputs.sprint_b == 'release-sp1-groth16-resume' || inputs.sprint_b == 'release-sp1-ciphertext-size' ||
@@ -371,7 +372,7 @@ jobs:
         if: >-
           inputs.sprint_b != 'release-praxis-coordinate-cost' && inputs.sprint_b != 'release-praxis-auxiliary-cost' &&
           inputs.sprint_b != 'release-praxis-native-search' && inputs.sprint_b != 'release-sp1-ciphertext-size' &&
-          inputs.sprint_b != 'release-sp1-ciphertext-open'
+          inputs.sprint_b != 'release-sp1-ciphertext-open' && inputs.sprint_b != 'release-sp1-window-layout'
         with:
           name: accepted-release-witness
           path: |
@@ -431,7 +432,7 @@ jobs:
         run: bash .github/scripts/fetch-sp1-proof.sh "$ACCEPTED_WORK" shrink
 
       - name: Fetch the exact SP1 Groth16 proof for layout replay
-        if: inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != ''
+        if: (inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != '') || inputs.sprint_b == 'release-sp1-window-layout'
         shell: bash
         timeout-minutes: 3
         env:
@@ -488,21 +489,22 @@ jobs:
 
       - name: Check the direct SP1 Groth16 relation and measure its layout
         if: >-
-          inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-prove' ||
+          inputs.sprint_b == 'release-sp1-layout' || inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-prove' ||
           inputs.sprint_b == 'release-sp1-wrap' || inputs.sprint_b == 'release-sp1-groth16-resume' ||
           inputs.sprint_b == 'release-sp1-ciphertext-size' ||
           inputs.sprint_b == 'release-sp1-ciphertext-open'
         shell: bash
         working-directory: research/authorization-proof
-        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 || inputs.sprint_b == 'release-sp1-ciphertext-open' && 35 || 18 }}
+        timeout-minutes: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' && 305 || (inputs.sprint_b == 'release-sp1-ciphertext-open' || inputs.sprint_b == 'release-sp1-window-layout') && 35 || 18 }}
         env:
           VERIFY_OUTER_PROOF: >-
             ${{ inputs.sprint_b == 'release-sp1-prove' || inputs.sprint_b == 'release-sp1-wrap' ||
             inputs.sprint_b == 'release-sp1-groth16-resume' ||
-            (inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != '') }}
+            (inputs.sprint_b == 'release-sp1-layout' && inputs.sp1_outer_source != '') || inputs.sprint_b == 'release-sp1-window-layout' }}
           RELEASE_SP1_BN254_AUXILIARY: ${{ inputs.sprint_b == 'release-sp1-layout' }}
           RELEASE_SP1_CIPHERTEXT_SIZE: ${{ inputs.sprint_b == 'release-sp1-ciphertext-size' || inputs.sprint_b == 'release-sp1-ciphertext-open' }}
           RETAIN_FOR_OPENING: ${{ inputs.sprint_b == 'release-sp1-ciphertext-open' }}
+          RELEASE_SP1_WINDOW_LAYOUT: ${{ inputs.sprint_b == 'release-sp1-window-layout' }}
           SP1_OUTER_SOURCE: ${{ inputs.sp1_outer_source }}
         run: |
           umask 077
@@ -518,6 +520,11 @@ jobs:
           fi
           url=https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin
           curl --fail --silent --show-error --max-time 30 --max-filesize 492 "$url" -o "$RELEASE_SP1_GROTH16_KEY"
+          if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true ]]; then
+            timeout --kill-after=10s 33m go test -mod=readonly -count=1 -timeout 32m -v \
+              -run '^TestSP1Groth16Windowed(Miller|Layout)$' ./cmd/release-proof | tee -a "$GITHUB_STEP_SUMMARY"
+            exit
+          fi
           if [[ "$RELEASE_SP1_CIPHERTEXT_SIZE" == true ]]; then
             format='SP1_PRAXIS_CIPHERTEXT_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
             deadline=300m

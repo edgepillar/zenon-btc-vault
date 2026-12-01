@@ -34,6 +34,16 @@ func AssertMillerG2Axis(api frontend.API, scale Limbs, lead Fp2, base, end, scal
 // that Y is nonzero. With Y=dPrev-mPrev*X, the line has d=m*X-Y.
 // Substituting m²=Xnext+2*X into 2*m*Y=3*X² gives the last equation.
 func AssertCompactG2DoubleLine(api frontend.API, beforeX, afterX Fp2, previous, line MillerLine) error {
+	return assertCompactG2DoubleLine(api, beforeX, afterX, previous, line, nil)
+}
+
+// AssertCompactG2DoublePoint also materializes Y for a reused doubling
+// output in the odd-multiple table.
+func AssertCompactG2DoublePoint(api frontend.API, beforeX Fp2, after G2Point, previous, line MillerLine) error {
+	return assertCompactG2DoubleLine(api, beforeX, after.X, previous, line, &after.Y)
+}
+
+func assertCompactG2DoubleLine(api frontend.API, beforeX, afterX Fp2, previous, line MillerLine, afterY *Fp2) error {
 	if err := requireScalarField(api); err != nil {
 		return err
 	}
@@ -48,7 +58,35 @@ func AssertCompactG2DoubleLine(api frontend.API, beforeX, afterX Fp2, previous, 
 	for i := range intercept {
 		f.reduceProductSum(append(append(intercept[i], square[i]...), next[i]...), &zero, true)
 	}
+	if afterY != nil {
+		f.assertCompactG2LineOutput(afterX, *afterY, line)
+	}
 	return nil
+}
+
+// AssertCompactG2WindowAddition checks an affine addition and the evaluated
+// line. The validated window ensures distinct input X coordinates.
+func AssertCompactG2WindowAddition(api frontend.API, left, right, after G2Point, line MillerLine) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &g2FoldedFormat}}
+	f.checkCompactG2Line(left.X, line)
+	f.checkMillerInputs(true, right.X.A0, right.X.A1, after.X.A0, after.X.A1)
+	for _, point := range [...]G2Point{left, right} {
+		f.checkMillerInputs(true, point.Y.A0, point.Y.A1)
+		f.assertMillerIntercept(point, line, singleLimb(1))
+	}
+	f.assertG2NextX(left.X, right.X, line.C3, after.X)
+	f.assertCompactG2LineOutput(after.X, after.Y, line)
+	return nil
+}
+
+func (f field) assertCompactG2LineOutput(x, y Fp2, line MillerLine) {
+	f.checkMillerInputs(true, y.A0, y.A1)
+	for i, terms := range g2LineY(x, line, singleLimb(1)) {
+		f.assertProductSum(terms, [...]Limbs{y.A0, y.A1}[i])
+	}
 }
 
 // AssertCompactG2DoubleAddLines checks P+(P+d*Q). Both slopes are

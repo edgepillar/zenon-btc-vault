@@ -30,11 +30,16 @@ type directCompactG2Line struct {
 	Previous       directfp.MillerLine
 	Lines          []directfp.MillerLine
 	Addend         []directfp.G2Point
+	AfterY         []directfp.Fp2
 	Digit          int8 `gnark:"-"`
 }
 
 func (c *directCompactG2Line) Define(api frontend.API) error {
 	if c.Digit == 0 {
+		if len(c.AfterY) != 0 {
+			after := directfp.G2Point{X: c.AfterX, Y: c.AfterY[0]}
+			return directfp.AssertCompactG2DoublePoint(api, c.BeforeX, after, c.Previous, c.Lines[0])
+		}
 		return directfp.AssertCompactG2DoubleLine(api, c.BeforeX, c.AfterX, c.Previous, c.Lines[0])
 	}
 	return directfp.AssertCompactG2DoubleAddLines(api, c.BeforeX, c.AfterX, c.Addend[0], c.Digit, c.Previous,
@@ -98,6 +103,20 @@ func bindCompactVariableMillerPrefix(base bn254.G2Affine, scale millerPointScale
 			return bn254.G2Affine{}, err
 		}
 	}
+	digits := bn254.LoopCounter[:]
+	var doublingWithY constraint.ConstraintSystem
+	if window := link.millerWindow; window != nil {
+		digits, table = sp1WindowDigits[:], window.variable.lines
+		doublingWithY, err = link.compileStage("release-compact-g2-window-double", &directCompactG2Line{
+			Lines: make([]directfp.MillerLine, 1), AfterY: make([]directfp.Fp2, 1),
+		})
+		if err != nil {
+			return bn254.G2Affine{}, err
+		}
+		if err := bindMillerWindowAdditions(link, window.variable, scalePoint, evaluate); err != nil {
+			return bn254.G2Affine{}, err
+		}
+	}
 	const baseWire = "g2.scaled-axis-base"
 	var negBase bn254.G2Affine
 	negBase.Neg(&base)
@@ -108,8 +127,9 @@ func bindCompactVariableMillerPrefix(base bn254.G2Affine, scale millerPointScale
 	previousPorts := []releasePort{fixedReleasePort("Previous_C3"), sharedReleasePort("Previous_C4", baseWire+"_Y")}
 	var previousLineWire string
 	checkedDouble, checkedAdd := false, false
-	for i := len(bn254.LoopCounter) - 2; i >= 0; i-- {
-		digit := bn254.LoopCounter[i]
+	for i := len(digits) - 2; i >= 0; i-- {
+		digit := digits[i]
+		sign := digit
 		state.Double(&state)
 		assignment := directCompactG2Line{
 			BeforeX: stateX, Previous: previous,
@@ -121,18 +141,32 @@ func bindCompactVariableMillerPrefix(base bn254.G2Affine, scale millerPointScale
 		ports = append(ports, previousPorts...)
 		lastLine := 0
 		if digit != 0 {
-			addend := base
-			if digit == -1 {
+			addend, port, assigned := base, baseWire, scaledBase
+			if window := link.millerWindow; window != nil {
+				magnitude := millerDigitMagnitude(digit)
+				addend, port = window.variable.points[magnitude], millerWindowPointWire(magnitude)
+				assigned = scalePoint(addend)
+				if digit < 0 {
+					addend.Neg(&addend)
+				}
+				sign = digit / magnitude
+			} else if digit == -1 {
 				addend = negBase
 			}
 			state.Add(&state, &addend)
-			assignment.Addend = []directfp.G2Point{scaledBase}
+			assignment.Addend = []directfp.G2Point{assigned}
 			assignment.Lines = append(assignment.Lines, evaluate(table[1][i]))
-			ports = append(ports, sharedReleasePort("Lines_1", variableLineWire(i, 1)), sharedReleasePort("Addend_0", baseWire))
+			ports = append(ports, sharedReleasePort("Lines_1", variableLineWire(i, 1)), sharedReleasePort("Addend_0", port))
 			lastLine = 1
 		}
-		assignment.AfterX = scalePoint(state).X
-		stage := shapes[digit+1]
+		point := scalePoint(state)
+		assignment.AfterX = point.X
+		stage := shapes[sign+1]
+		if doublingWithY != nil && i >= len(digits)-3 {
+			assignment.AfterY = []directfp.Fp2{point.Y}
+			ports = append(ports, sharedReleasePort("AfterY_0", fmt.Sprintf("g2.state.%d_Y", i)))
+			stage = doublingWithY
+		}
 		if err := link.addStage(fmt.Sprintf("variable-line-%d", i), stage, &assignment, ports...); err != nil {
 			return bn254.G2Affine{}, err
 		}

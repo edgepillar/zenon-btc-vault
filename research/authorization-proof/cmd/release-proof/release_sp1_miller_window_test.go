@@ -1,20 +1,98 @@
 package main
 
 import (
+	"crypto/sha256"
+	"errors"
 	"math/big"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
+
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
 
-// This expansion reuses just the two additional odd multiples 5Q and 7Q.
-// The leading digit represents Q and the remaining digits are in bit order.
-var sp1WindowDigits = [65]int8{
-	64: 1, 61: 5, 55: -5, 48: -7, 44: 7, 35: 7, 30: 7,
-	26: -1, 23: 5, 17: -5, 11: 7, 7: 7, 3: 5,
+func TestSP1Groth16WindowedLayout(t *testing.T) {
+	if os.Getenv("RELEASE_SP1_WINDOW_LAYOUT") != "true" {
+		t.Skip("the hosted window measurement is opt-in")
+	}
+	statement := retainedSP1Statement(t)
+	raw, err := readInput(os.Getenv("RELEASE_SP1_GROTH16_PROOF"), sp1ProofBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof, err := statement.verifyOuterProof(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicSource, _, _, err := statement.relationWithMillerWindow(nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := publicSource.SubstituteProducts(sp1PraxisProductBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statementID, err := public.StatementDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	parameters := sp1PraxisParameters()
+	payload := []byte(sp1CiphertextFixturePayload)
+	const capBytes = int64(10 << 30)
+	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
+	if err != nil || size > capBytes {
+		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, err)
+	}
+	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
+	t.Logf("SP1_WINDOW_LAYOUT statement_sha256=%x witness_bits=%d rows=%d coset=%d domain=%d row_points=%d projected_bytes=%d",
+		statementID, public.WitnessBits(), public.Constraints(), public.CosetSize(), domain, rowPoints, size)
+
+	assignedSource, link, shared, err := statement.relationWithMillerWindow(proof, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assigned, err := assignedSource.SubstituteProducts(sp1PraxisProductBudget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignedID, err := assigned.StatementDigest()
+	if err != nil || assignedID != statementID {
+		t.Fatalf("windowed assigned and public statements differ: %v", err)
+	}
+	packed, err := assigned.Pack(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := assigned.CheckRows(packed); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"g2.state.63_Y_A0_0", "g2.window.5_X_A0_0", "groth16.miller.window.7_C0_B0_A0_0"} {
+		wire, ok := link.wires[name]
+		if !ok || assignedSource.SharedBitOffset(wire) == assignedSource.SharedBitOffset(wire+1) {
+			t.Fatalf("missing retained coordinate for %s", name)
+		}
+		bit := assignedSource.SharedBitOffset(wire)
+		packed[bit/8] ^= 1 << uint(bit%8)
+		var rejected *bqs.RejectedRow
+		if err := assigned.CheckRows(packed); !errors.As(err, &rejected) {
+			t.Fatalf("the windowed verifier must reject a changed %s coordinate: %v", name, err)
+		}
+		packed[bit/8] ^= 1 << uint(bit%8)
+	}
+	t.Logf("SP1_WINDOW_PROOF_VERIFIED proof_sha256=%x witness_bytes=%d changed_table_coordinates=rejected", sha256.Sum256(raw), len(packed))
+
+	start := time.Now()
+	sink := &sp1CiphertextSizeSink{digest: sha256.New()}
+	written, err := praxis.EncryptBN254(t.Context(), parameters, public, sp1CiphertextFixtureBinding(statementID), payload, sink, capBytes)
+	if err != nil || written != size || written != sink.written {
+		t.Fatalf("windowed ciphertext stream bytes=%d sink_bytes=%d projected_bytes=%d: %v", written, sink.written, size, err)
+	}
+	t.Logf("SP1_WINDOW_CIPHERTEXT_MEASURED bytes=%d sha256=%x elapsed_seconds=%.3f", written, sink.digest.Sum(nil), time.Since(start).Seconds())
 }
 
 func TestSP1Groth16WindowedMiller(t *testing.T) {
@@ -149,29 +227,11 @@ func checkSP1MillerWindow(t *testing.T, name string, point bn254.G1Affine, base 
 
 func multiplySP1WindowLine(t *testing.T, accumulator *bn254.E12, scale millerPointScale, left, right bn254.G2Affine, double bool) bn254.G2Affine {
 	t.Helper()
-	var numerator, denominator bn254.E2
-	if double {
-		var xSquared bn254.E2
-		xSquared.Square(&left.X)
-		numerator.Double(&xSquared).Add(&numerator, &xSquared)
-		denominator.Double(&left.Y)
-	} else {
-		numerator.Sub(&right.Y, &left.Y)
-		denominator.Sub(&right.X, &left.X)
+	line, next, err := millerWindowLine(left, right, double)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if denominator.IsZero() {
-		t.Fatal("windowed Miller line has a zero denominator")
-	}
-	var line bn254.LineEvaluationAff
-	line.R0.Div(&numerator, &denominator)
-	line.R1.Mul(&line.R0, &left.X).Sub(&line.R1, &left.Y)
 	c3, c4 := scale.evaluate(line)
 	accumulator.MulBy34(&c3, &c4)
-	var next bn254.G2Affine
-	if double {
-		next.Double(&left)
-	} else {
-		next.Add(&left, &right)
-	}
 	return next
 }

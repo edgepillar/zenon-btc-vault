@@ -353,8 +353,25 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		return w, result, err
 	}
 
-	last := len(bn254.LoopCounter) - 1
-	if bn254.LoopCounter[last] != 1 {
+	digits := bn254.LoopCounter[:]
+	tailPosition := len(digits) - 1
+	var windowAccumulators map[int8]millerWindowAccumulator
+	if link != nil && link.millerWindow != nil {
+		if !foldFixed || len(tables) != 2 {
+			return errors.New("the Miller window requires the two linked SP1 pairings")
+		}
+		window := link.millerWindow
+		windowTables := []millerLineTable{window.variable.lines, window.fixed.lines}
+		for i, table := range tables {
+			for j := range table {
+				windowTables[i][j][tailPosition] = table[j][tailPosition]
+			}
+		}
+		tables, digits = windowTables, sp1WindowDigits[:]
+		windowAccumulators = map[int8]millerWindowAccumulator{1: {residue.inverse, inverseWire}}
+	}
+	last := len(digits) - 1
+	if digits[last] != 1 {
 		return errors.New("the Miller loop must start with one inverse-root factor")
 	}
 	accumulator := residue.inverse
@@ -362,10 +379,15 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 	var finalSource constraint.ConstraintSystem
 	beforePort := sharedReleasePort("Before", inverseWire)
 	for round := last - 1; round >= -1; round-- {
+		if windowAccumulators != nil && round == last-3 {
+			if err := bindMillerWindowProducts(link, scales, &normalization, windowAccumulators); err != nil {
+				return err
+			}
+		}
 		lineCount := 2
 		var digit int8
 		if round >= 0 {
-			digit = bn254.LoopCounter[round]
+			digit = digits[round]
 			if digit == 0 {
 				lineCount = 1
 			}
@@ -390,7 +412,14 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 		var residueFactor *bn254.E12
 		if digit != 0 {
 			factor, factorWire := residue.inverse, inverseWire
-			step.NegativeResidue = digit == -1 && foldFixed
+			step.NegativeResidue = digit < 0 && foldFixed
+			if windowAccumulators != nil {
+				entry, ok := windowAccumulators[millerDigitMagnitude(digit)]
+				if !ok {
+					return errors.New("missing Miller window accumulator")
+				}
+				factor, factorWire = entry.value, entry.wire
+			}
 			if digit == -1 && !foldFixed {
 				factor, factorWire = residue.root, rootWire
 			}
@@ -422,7 +451,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			for i := range lineCount {
 				position, index := round, i
 				if round == -1 {
-					position, index = last, 1-i
+					position, index = tailPosition, 1-i
 				}
 				line := tables[pair][index][position]
 				c3, c4 := scales[pair].evaluate(line)
@@ -467,6 +496,9 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 			ports = append(ports, sharedReleasePort("Middle_0", resultWire+".square"))
 		}
 		step.After = directfp.ValueOfFp12(accumulator)
+		if windowAccumulators != nil && round >= last-2 {
+			windowAccumulators[1<<(last-round)] = millerWindowAccumulator{accumulator, resultWire}
+		}
 		cs, err := compileStep(round, &step)
 		if err != nil {
 			return err

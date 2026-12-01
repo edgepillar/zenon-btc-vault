@@ -141,27 +141,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			return errors.New("mixed Miller square directly binds its output")
 		}
 		checkAccumulator(after)
-		scale, line := scales[0], fixedLines[0]
-		fixed := []towerTerm{
-			{power: 0, value: Fp2{singleLimb(1), zero}},
-			f.foldedMillerTerm(1, scale.NegXOverY, line.R0),
-			f.foldedMillerTerm(3, scale.YInverse, line.R1),
-		}
-		variable := lines[0].powers()
-		if len(lead) != 0 {
-			variable[0].value = lead[0]
-		}
-		coefficients := towerProducts(variable, fixed, 6, false, false)
-		factors := append(f.reducePairedLineProducts(coefficients, false), variable[1:]...)
-		if len(lead) == 0 {
-			factors = append(factors, fixed[1:]...)
-		} else {
-			for i, component := range [2][2]MillerCoefficient{line.R0, line.R1} {
-				weight := axisScales[i]
-				f.checkMillerInputs(true, weight.A0, weight.A1)
-				factors = append(factors, f.foldedMillerAxisTerms(2*i+1, weight, component)...)
-			}
-		}
+		factors := f.foldedMixedMillerFactors(scales[0], lines[0], fixedLines[0], lead, axisScales)
 		f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), factors, true, true, false)
 		return nil
 	}
@@ -296,6 +276,54 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	checkAccumulator(after)
 	f.assertTowerProductEquality(work.powers(), factors[len(factors)-2], after.powers(), factors[len(factors)-1], false, true, wideFinal)
 	return nil
+}
+
+// AssertMillerWindowProduct checks the multiplication of two already
+// linked accumulators with one line from each pairing. The output is the
+// product divided by the conjugate of the mixed line factor.
+func AssertMillerWindowProduct(api frontend.API, left, right, after Fp12, scale MillerScale,
+	line MillerLine, fixed FixedMillerLine, lead Fp2, axisScales [2]Fp2) error {
+	if err := requireScalarField(api); err != nil {
+		return err
+	}
+	if widerScalarField(api.Compiler().Field()) {
+		return errors.New("Miller windows require the BN254 scalar field")
+	}
+	f := field{api: api, compactFold: &foldedOperandCache{format: &millerFoldedFormat}}
+	f.checkMillerInputs(true, lead.A0, lead.A1, scale.NegXOverY, scale.YInverse,
+		line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
+	for _, accumulator := range [...]Fp12{left, right, after} {
+		for _, coefficient := range accumulator.components() {
+			f.checkMillerInputs(true, coefficient.A0, coefficient.A1)
+		}
+	}
+	factors := f.foldedMixedMillerFactors(scale, line, fixed, []Fp2{lead}, axisScales[:])
+	f.assertTowerProductEquality(left.powers(), right.powers(), after.powers(), factors, false, true, false)
+	return nil
+}
+
+func (f field) foldedMixedMillerFactors(scale MillerScale, line MillerLine, coefficients FixedMillerLine,
+	lead, axisScales []Fp2) []towerTerm {
+	fixed := []towerTerm{
+		{power: 0, value: Fp2{singleLimb(1), zero}},
+		f.foldedMillerTerm(1, scale.NegXOverY, coefficients.R0),
+		f.foldedMillerTerm(3, scale.YInverse, coefficients.R1),
+	}
+	variable := line.powers()
+	if len(lead) != 0 {
+		variable[0].value = lead[0]
+	}
+	products := towerProducts(variable, fixed, 6, false, false)
+	factors := append(f.reducePairedLineProducts(products, false), variable[1:]...)
+	if len(lead) == 0 {
+		return append(factors, fixed[1:]...)
+	}
+	for i, component := range [2][2]MillerCoefficient{coefficients.R0, coefficients.R1} {
+		weight := axisScales[i]
+		f.checkMillerInputs(true, weight.A0, weight.A1)
+		factors = append(factors, f.foldedMillerAxisTerms(2*i+1, weight, component)...)
+	}
+	return factors
 }
 
 func (line MillerLine) powers() []towerTerm {
