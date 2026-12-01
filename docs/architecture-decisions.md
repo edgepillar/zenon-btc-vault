@@ -2163,6 +2163,14 @@ requires the exact SHA-256 of the streamed circuit archive.
 [Linux host build and guest execution](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46612144086) ·
 [Pinned local shrink API](https://github.com/succinctlabs/sp1/blob/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/prover/src/worker/node/full/mod.rs#L250-L307)
 
+The first circuit audit reached its 21-minute transfer limit and
+exited with status 124 before producing a complete manifest. The
+next audit allows 45 minutes and reports compressed bytes received
+every 256 MiB. It streams the same source and writes only the verified
+manifest to the job summary.
+[Initial transfer deadline](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46610067656/job/142512705928) ·
+[Instrumented circuit archive audit](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46613861583/job/142525723301)
+
 The instrumented compression run again verified the registered
 statement and rejected the changed opening. It logged completion of
 the first core shard and entered the normalizer. In its last sample,
