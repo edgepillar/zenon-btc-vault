@@ -1,4 +1,4 @@
-"""Reproduce the numerical Praxis v1 checks for the compact BW6-761 profile."""
+"""Reproduce Praxis v1 checks for the vault's BW6-761 and BN254 layouts."""
 
 from argparse import ArgumentParser
 from fractions import Fraction
@@ -13,6 +13,8 @@ MATRIX_GRIDS = {
 }
 COMPACT_WITNESS_BITS = 5_990_415
 COMPACT_ROW_POINTS = 4_194_304
+SP1_WITNESS_BITS = 1_427_007
+SP1_ROW_POINTS = 8_388_608
 
 
 def coordinate_points(grid):
@@ -134,15 +136,87 @@ def check_compact_profile(matrix_rows=77, *, witness_bits=COMPACT_WITNESS_BITS, 
     }
 
 
+def check_bn254_envelope(*, witness_bits, row_points):
+    q = 21888242871839275222246405745257275088548364400416034343698204186575808495617
+    ring_degree, coset, quotient_chunks, remainder_chunks = 64, 512, 11, 8
+    budget = 10 * 1024**3
+    if (witness_bits < 1 or row_points < coset * remainder_chunks
+            or row_points & (row_points - 1) or witness_bits + 2 + row_points > 1 << 28):
+        raise ValueError("Expected positive BN254 witness dimensions and a supported row domain")
+    points = witness_bits + 2 + row_points
+    quotient_width = (points + quotient_chunks - 1) // quotient_chunks
+    remainder_width = row_points // remainder_chunks
+
+    # For K1*K2 = n/2, the square of 64*K1 + 768*K2 is at
+    # least 2*64*768*n. This bounds the complete grid search using
+    # the coordinate records alone, before any auxiliary points.
+    available_per_record = max(0, budget // (witness_bits + 1) - 32)
+    maximum_forms = available_per_record**2 // (2 * 64 * 768)
+    grids = []
+    for forms in range(2 * ring_degree, min(maximum_forms, points) + 1, ring_degree):
+        if (q - 1) % forms or not forms <= points <= quotient_chunks * quotient_width <= points + forms:
+            continue
+        half = forms // 2
+        for divisor in range(1, isqrt(half) + 1):
+            if half % divisor:
+                continue
+            paired = half // divisor
+            orientations = [(divisor, paired)]
+            if divisor != paired:
+                orientations.append((paired, divisor))
+            for left, right in orientations:
+                g1 = (2 * left + 1) * (witness_bits + 1) + quotient_width + remainder_width - remainder_width // coset
+                g2 = (12 * right * (witness_bits + 1)
+                      + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
+                encoded = 32 * g1 + 64 * g2
+                if encoded <= budget:
+                    grids.append({"forms": forms, "msis_rows": forms // ring_degree - 1,
+                                  "grid_legs": [left, right], "encoded_point_bytes": encoded})
+
+    # At lambda=100, Theorem 5.9 (P5) requires theta < 2^-201.
+    # In Lemma B.7 (I3)-(I5), use R >= 20, sqrt(2) > 7/5,
+    # pi > 3 and Gamma_3 > 1 to bound Lambda_3*Gamma_3 from below.
+    # This necessary condition depends on N and q, for every grid.
+    i5_cube_bound = (q**2 - 1) // (2**402 * 4_838_400**2)
+    low, high = 0, 1 << 28
+    while low + 1 < high:
+        midpoint = (low + high) // 2
+        if midpoint**3 <= i5_cube_bound:
+            low = midpoint
+        else:
+            high = midpoint
+    return {
+        "witness_bits": witness_bits,
+        "row_points": row_points,
+        "budget_bytes": budget,
+        "forms_upper_bound_from_coordinate_records": maximum_forms,
+        "grid_count_within_encoded_point_budget": len(grids),
+        "largest_form_grid": max(grids, key=lambda grid: (grid["forms"], -grid["encoded_point_bytes"]), default=None),
+        "necessary_i5_at_lambda_100": {
+            "witness_bits_upper_bound": low,
+            "witness_bits_within_bound": witness_bits**3 <= i5_cube_bound,
+        },
+    }
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--matrix-rows", type=int, choices=MATRIX_GRIDS, default=77)
-    parser.add_argument("--witness-bits", type=int, default=COMPACT_WITNESS_BITS)
-    parser.add_argument("--row-points", type=int, default=COMPACT_ROW_POINTS)
+    parser.add_argument("--witness-bits", type=int)
+    parser.add_argument("--row-points", type=int)
+    parser.add_argument("--bn254-envelope", action="store_true", help="check the SP1 layout's 10 GiB size envelope")
     args = parser.parse_args()
+    default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
+    default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
+    witness_bits = default_bits if args.witness_bits is None else args.witness_bits
+    row_points = default_rows if args.row_points is None else args.row_points
     try:
-        report = check_compact_profile(args.matrix_rows, witness_bits=args.witness_bits, row_points=args.row_points)
+        if args.bn254_envelope:
+            report = check_bn254_envelope(witness_bits=witness_bits, row_points=row_points)
+        else:
+            report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))
     print(dumps(report, indent=2))
-    raise SystemExit(0 if all(report["numeric_checks"].values()) else 1)
+    if not args.bn254_envelope:
+        raise SystemExit(0 if all(report["numeric_checks"].values()) else 1)

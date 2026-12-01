@@ -2254,3 +2254,14 @@ Boolean coordinates before accounting for auxiliary points, the
 header and the payout. The measured relation needs a reduction of
 at least 65.06% under this profile.
 [Praxis v1, Proposition 5.7 and Table 4](https://arxiv.org/pdf/2611.28552v1#page=33)
+
+The BN254 storage envelope also allows the form count to vary while
+keeping the degree-64 ring and the measured SP1 statement. The
+coordinate byte bound excludes more than 570 forms. Among the layouts
+passing the dimension and encoded-point checks, the largest has 512
+forms, seven Module-SIS rows and a 64-by-4 grid. Its projected points
+occupy 10,339,221,280 bytes (9.63 GiB). The existing relation exceeds
+the independent 1,255,991-bit necessary condition at the 100-bit
+target. Admissibility still requires a smaller Boolean relation.
+[Reproducible storage envelope](../research/authorization-proof/praxis_parameter_check.py) ·
+[Praxis v1, Lemma B.7](https://arxiv.org/pdf/2611.28552v1#page=53)
