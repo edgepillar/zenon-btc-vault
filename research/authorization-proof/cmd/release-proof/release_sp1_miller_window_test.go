@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicSource, _, _, err := statement.relationWithMillerWindow(nil, true)
+	publicSource, publicLink, _, err := statement.relationWithMillerWindow(nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,12 +46,18 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	payload := []byte(sp1CiphertextFixturePayload)
 	const capBytes = int64(10 << 30)
 	size, err := praxis.BN254CiphertextSize(parameters, public, len(payload))
-	if err != nil || size > capBytes {
-		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, err)
-	}
 	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
 	t.Logf("SP1_WINDOW_LAYOUT statement_sha256=%x witness_bits=%d rows=%d coset=%d domain=%d row_points=%d projected_bytes=%d",
 		statementID, public.WitnessBits(), public.Constraints(), public.CosetSize(), domain, rowPoints, size)
+	for i, width := range public.BlockWitnessBits() {
+		name := publicLink.stages[i].name
+		if strings.HasPrefix(name, "groth16.miller.window.") {
+			t.Logf("SP1_WINDOW_TABLE_WIDTH stage=%s private_bits=%d", name, width)
+		}
+	}
+	if err != nil || size > capBytes {
+		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, err)
+	}
 
 	assignedSource, link, shared, err := statement.relationWithMillerWindow(proof, true)
 	if err != nil {

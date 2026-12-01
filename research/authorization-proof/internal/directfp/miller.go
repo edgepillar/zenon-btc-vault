@@ -289,7 +289,9 @@ func AssertMillerWindowProduct(api frontend.API, left, right, after Fp12, scale 
 	if widerScalarField(api.Compiler().Field()) {
 		return errors.New("Miller windows require the BN254 scalar field")
 	}
-	f := field{api: api, compactFold: &foldedOperandCache{format: &millerFoldedFormat}}
+	// The table multiplies distinct accumulator inputs. Eight-bit digits
+	// keep the larger coefficient sums within the quadratic product budget.
+	f := field{api: api, compactFold: &foldedOperandCache{format: &millerWindowFormat}}
 	f.checkMillerInputs(true, lead.A0, lead.A1, scale.NegXOverY, scale.YInverse,
 		line.C3.A0, line.C3.A1, line.C4.A0, line.C4.A1)
 	for _, accumulator := range [...]Fp12{left, right, after} {

@@ -50,6 +50,7 @@ var (
 	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
 	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
 	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
+	millerWindowFormat  = newFoldedDigitFormat(8, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
