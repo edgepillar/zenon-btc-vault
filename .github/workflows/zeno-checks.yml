@@ -451,6 +451,10 @@ jobs:
           timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
             -run '^Test(BoundedProductSum|BoundedMillerIntercept|ProductSumCarryBounds|FixedMultiplier|FixedMillerLinear|MillerWideProduct|NonzeroHighLimbs|Fp2DistinctLimbs)$' ./internal/directfp
           if [[ "$RELEASE_SP1_BN254_AUXILIARY" == true ]]; then
+            RELEASE_SP1_PLAN="$(timeout --kill-after=5s 2m "$work/release-proof" praxis-plan-sp1 \
+              "$RELEASE_SP1_GROTH16_KEY" "$instance" "$key_sha" 35)"
+            export RELEASE_SP1_PLAN
+            printf '%s\n' "$RELEASE_SP1_PLAN" | tee -a "$GITHUB_STEP_SUMMARY"
             timeout --kill-after=5s 60s go test -mod=readonly -count=1 -timeout 45s -v \
               -run '^TestBN254(AuxiliaryBases|CiphertextStream|SignedSearch)$' ./internal/praxis
           fi

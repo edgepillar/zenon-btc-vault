@@ -93,6 +93,21 @@ encoding, including refusal against a different public instance. Record the
 constraint count of that encoding before transferring the cost estimates to
 this system. [Praxis v1, Sections 6.1 and 6.3](https://arxiv.org/pdf/2611.28552v1)
 
+Build `./cmd/release-proof` from `research/authorization-proof` to run the
+SP1 planning command. Use the instance and Proof B verification key digest
+from the verified pre-Settlement registration.
+
+```sh
+release-proof praxis-plan-sp1 "$sp1_vk" "$instance" "$proof_b_key_sha256" "$payload_bytes"
+```
+
+The command pins the SP1 verification key and guest, derives the public
+journal and reports the Boolean statement digest and projected framed
+ciphertext size. It checks the 10 GiB target and the necessary witness
+limit for the selected 100-bit parameters independently. The result is a
+projection. The workflow checks that an available, native-verified SP1
+proof yields the same statement digest before checking the witness rows.
+
 For one synthetic registration, record streamed ciphertext bytes, peak RAM,
 encryption time, retrieval throughput and decryption latency. Transferring
 7.88 GiB over a steady 100 Mbit/s link alone takes at least 11 minutes before
