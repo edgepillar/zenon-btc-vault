@@ -2330,3 +2330,20 @@ grid projects 10,218,248,416 point bytes. The layout still exceeds
 the necessary 100-bit bound by 154,221 bits.
 [Shifted-scale layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46616716254/job/142535623908) ·
 [Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46616722283)
+
+The seven-bit variant groups two shifted columns into each 14-bit
+arithmetic limb. The wider shared basis adds 600 bits across five
+scales. Its narrower reduction quotients and carries save 11,704
+private Miller bits. The layout has 1,399,108 Boolean coordinates
+and 10,314 constraints. It projects 30,217,654,976 point bytes
+(28.14 GiB) in the same evaluation domain. The compact layout test
+took 23.65 seconds on this runner, compared with 17.90 seconds for
+the 14-bit shifted columns in the previous run.
+
+The 512-form grid projects 10,138,267,328 point bytes (9.44 GiB).
+The layout exceeds the necessary 100-bit bound by 143,117 witness
+bits. The altered remainder, shift carry and linked accumulator
+controls all passed. The original signed Taproot and archived P2WPKH
+Proof B profiles passed on BN254 and BW6-761.
+[Seven-bit layout and arithmetic](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46617751309/job/142539175732) ·
+[Archived Proof B regressions](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46617758318)
