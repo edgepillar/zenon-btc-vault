@@ -63,6 +63,7 @@ async fn main() {
     }
 
     if mode == "compress" {
+        println!("RELEASE_SP1_COMPRESS_STARTED");
         let proof = client
             .prove(&pk, stdin)
             .with_proof_nonce([0; 4])

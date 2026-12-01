@@ -107,9 +107,39 @@ export SP1_GROTH16_CIRCUIT_PATH="$build_root/sp1-groth16"
 
 cd "$profile/runner"
 timeout --kill-after=5s 6m cargo +stable generate-lockfile
-timeout --kill-after=10s 38m cargo +stable build --locked --release
+
+# Keep Rust workers and their descendants inside a service so the hosted
+# runner can report failures even when the prover exhausts its budget.
+run_bounded_sp1() {
+  local phase="$1" status=0 variable
+  shift
+  local -a service_env=()
+  for variable in PATH CARGO_HOME CARGO_TARGET_DIR CARGO_BUILD_JOBS CARGO_NET_GIT_FETCH_WITH_CLI CARGO_PROFILE_DEV_DEBUG \
+      GIT_TERMINAL_PROMPT GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_CONFIG_KEY_1 GIT_CONFIG_VALUE_1 \
+      GOTOOLCHAIN GOWORK PROTOC PROTOC_INCLUDE TMPDIR SP1_GROTH16_CIRCUIT_PATH RELEASE_SP1_COMPRESSED RELEASE_SP1_GROTH16_PROOF; do
+    if [[ -n "${!variable:-}" ]]; then
+      service_env+=("--setenv=$variable=${!variable}")
+    fi
+  done
+  echo "RELEASE_SP1_PHASE $phase"
+  sudo systemd-run --quiet --wait --pipe --unit="vault-sp1-$phase" \
+    --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
+    --property=MemoryHigh=10G --property=MemoryMax=11G --property=MemorySwapMax=0 --property=CPUQuota=300% \
+    --setenv=MEMORY_LIMIT=8589934592 --setenv=SHARD_SIZE=1048576 --setenv=ELEMENT_THRESHOLD=134217728 \
+    --setenv=HEIGHT_THRESHOLD=2097152 --setenv=TRACE_CHUNK_SLOTS=2 --setenv=RAYON_NUM_THREADS=3 \
+    "${service_env[@]}" "$@" || status=$?
+  systemctl show "vault-sp1-$phase" --property=Result,ExecMainCode,ExecMainStatus,MemoryPeak || true
+  printf 'RELEASE_SP1_PHASE_EXIT %s %d\n' "$phase" "$status"
+  return "$status"
+}
+
+run_bounded_sp1 build /usr/bin/timeout --kill-after=10s 38m "$(command -v cargo)" +stable build --locked --release
 format='RELEASE_SP1_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-timeout --kill-after=15s "$([[ "$mode" == execute ]] && echo 5m || echo 70m)" /usr/bin/time -f "$format" \
+duration=70m
+if [[ "$mode" == execute ]]; then
+  duration=5m
+fi
+run_bounded_sp1 "$mode" /usr/bin/timeout --kill-after=15s "$duration" /usr/bin/time -f "$format" \
   "$CARGO_TARGET_DIR/release/vault-release-sp1-runner" "$build_root/sp1-elf/proof-b.elf" \
   "$RELEASE_SP1_INPUT" "$RELEASE_SP1_PUBLIC" "$mode"
 if [[ "$mode" == compress ]]; then
