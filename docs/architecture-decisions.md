@@ -3087,3 +3087,15 @@ statement digest `d77d030add2fe23bf90b3df1027f82fcacb0aa45762280aa9e14371ab08bf7
 and verified the 81,810-byte packed witness for the retained proof. The
 registered payout mismatch control produced no ciphertext.
 [Regular release path regression](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46708201102/job/142860124814)
+
+The 616,336-coordinate layout still exceeds the numerical extraction
+bound at the retained search range. At search ranges `2^52` and
+`2^64-2`, the numerical checks pass for the largest grid in the
+10 GiB envelope. That grid has 2,496 forms and 38 Module-SIS rows,
+with a projected frame of 9,875,204,427 bytes. Run `46713120105`,
+attempt 1, at `322a53e8037121b7ee579072d439ebb7bdf4f15d` returned
+MATZOV/GSA flat SIS log2 costs of 58.412 and 66.825, respectively.
+Each estimate agreed at the 8,192, 12,288 and 16,384 column caps.
+Both estimates fall below the research screen. This reference leaves
+structured Module-SIS hardness and the 100-bit qualification open.
+[Windowed layout SIS reference](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46713120105/job/142877775890)
