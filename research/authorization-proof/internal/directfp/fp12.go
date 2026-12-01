@@ -88,8 +88,13 @@ func towerProducts(a, b []towerTerm, degree int, square, conjugateB bool) []towe
 				// Multiplication by 9+u sends (real, imaginary) to
 				// (9*real-imaginary, real+9*imaginary).
 				weight *= 9
-				out.real = append(out.real, weightedProduct{x.A0, y.A1, -multiple}, weightedProduct{x.A1, y.A0, -multiple})
-				out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A0, multiple}, weightedProduct{x.A1, y.A1, -multiple})
+				out.real = append(out.real,
+					weightedProduct{x.A0, y.A1, -multiple}, weightedProduct{x.A0, y.A0, weight},
+					weightedProduct{x.A1, y.A0, -multiple}, weightedProduct{x.A1, y.A1, -weight})
+				out.imaginary = append(out.imaginary,
+					weightedProduct{x.A0, y.A0, multiple}, weightedProduct{x.A0, y.A1, weight},
+					weightedProduct{x.A1, y.A1, -multiple}, weightedProduct{x.A1, y.A0, weight})
+				continue
 			}
 			out.real = append(out.real, weightedProduct{x.A0, y.A0, weight}, weightedProduct{x.A1, y.A1, -weight})
 			out.imaginary = append(out.imaginary, weightedProduct{x.A0, y.A1, weight}, weightedProduct{x.A1, y.A0, weight})

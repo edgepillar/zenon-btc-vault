@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math/big"
 	"math/bits"
+	"reflect"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
 	"github.com/consensys/gnark/constraint/solver"
@@ -121,6 +122,7 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 		api.ToBinary(limb, min(limbBits, shape.quotientBits-i*limbBits))
 	}
 	p := fp.Modulus()
+	terms = groupProductTerms(api, terms)
 	var scalarSum frontend.Variable = shape.bias
 	for _, term := range terms {
 		product := api.Mul(combineLimbs(api, term.left[:]), combineLimbs(api, term.right[:]))
@@ -142,6 +144,25 @@ func checkProductSum(api frontend.API, terms []weightedProduct, result Limbs, qu
 	checkLowBlocks(api, block, carries, shape.carryBits)
 	// The discrepancy is below p*(2^263+1), including the 254-bit
 	// remainder. Both pairs of coprime moduli have a larger product.
+}
+
+// Group adjacent products with an identical left input into one product
+// of that input and a linear form. The hint and integer bounds use the
+// original terms, including their individual signs.
+func groupProductTerms(api frontend.API, terms []weightedProduct) []weightedProduct {
+	grouped := make([]weightedProduct, 0, len(terms))
+	for _, term := range terms {
+		if len(grouped) == 0 || !reflect.DeepEqual(grouped[len(grouped)-1].left, term.left) {
+			grouped = append(grouped, term)
+			continue
+		}
+		last := &grouped[len(grouped)-1]
+		for i := range last.right {
+			last.right[i] = api.Add(api.Mul(last.weight, last.right[i]), api.Mul(term.weight, term.right[i]))
+		}
+		last.weight = 1
+	}
+	return grouped
 }
 
 func limbAt(value *big.Int, index int) uint64 {
