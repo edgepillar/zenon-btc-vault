@@ -137,7 +137,8 @@ func TestSP1Groth16Layout(t *testing.T) {
 		t.Logf("SP1_GROTH16_BQS_VERIFIED budget=%d witness_bytes=%d", selectedBudget, len(packed))
 	}
 	var miller, variableG2, other int
-	for i, privateBits := range selected.BlockWitnessBits() {
+	blockBits := selected.BlockWitnessBits()
+	for i, privateBits := range blockBits {
 		name := link.stages[i].name
 		switch {
 		case strings.HasPrefix(name, "groth16-miller-"):
@@ -150,6 +151,7 @@ func TestSP1Groth16Layout(t *testing.T) {
 	}
 	t.Logf("SP1_GROTH16_BQS_BREAKDOWN miller_step_bits=%d variable_g2_line_bits=%d other_private_bits=%d shared_bits=%d",
 		miller, variableG2, other, selected.WitnessBits()-miller-variableG2-other)
+	link.reportTemplateWitnessBits(t, blockBits)
 	const paperBits, paperCoset, paperRows = 391_693, 2048, 1694
 	reference := paperBN254PointBytes(paperBits, paperRows*paperCoset, paperCoset, 11)
 	if reference != 8_483_977_120 {
