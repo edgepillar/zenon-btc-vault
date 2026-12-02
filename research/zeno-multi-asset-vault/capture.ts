@@ -108,48 +108,55 @@ async function capture(ctx: Ctx) {
     approvals.push(await call(owner, "authorize", index))
   }
   const replay = await call(owners[0], "authorize", 0, 7)
-  await Promise.all([foreign, wrongAsset, replay].map(async (receipt) => {
+  const controls = Promise.all([foreign, wrongAsset, replay].map(async (receipt) => {
     // The finalization wait begins after the batch is visible in Settlement.
     await receipt.at("latest")
     await receipt.at("finalized")
   }))
 
-  const claims = []
-  const proofs = []
-  for (const [index, owner] of owners.entries()) {
-    const receipt: ReceiptResult = await approvals[index].at("finalized")
-    const batch = receipt.batchId
+  const captures = Promise.all(owners.map(async (owner, index) => {
+    // Capture the batch's views before the gateway prunes its historical state.
+    const latest: ReceiptResult = await approvals[index].at("latest")
+    const batch = latest.batchId
+    const contract = await ctx.contracts.contract(contractId, batch)
+    const target = targets[index]
+    const caller = l1Caller(owner.address).getBytes()
+    const input = latest.globalInputIndex
+    assert.ok(Number.isSafeInteger(input) && input >= 0)
+    const asset = hex(assets[index].getBytes())
+    const storageReads = await Promise.all(([
+      ["assets", asset],
+      ["payouts", BigInt(target.sats).toString(16).padStart(16, "0")],
+      ["recipients", target.recipient],
+      ["authorizations", BigInt(input).toString(16).padStart(16, "0")],
+    ] as const).map(async ([name, expected]) => {
+      const key = hex(zenoSelectorV1.storageKey(vault.iface, name, [caller, Buffer.from(target.txid, "hex"), BigInt(target.vout)]))
+      const storage = await ctx.contracts.storage(contractId, key, batch)
+      return { name, key, expected, storage }
+    }))
+
+    const finalized = await approvals[index].at("finalized")
+    assert.equal(finalized.globalInputIndex, input)
     const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
     const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, batch, height)
     const entry = await proveBatch(snapshot, snapshot.checkpoint, DOMAIN_ID, batch)
     const root = String(entry.postStateRoot).toLowerCase().replace(/^0x/, "")
     assert.match(root, /^[0-9a-f]{64}$/)
-    const contract = await ctx.contracts.contract(contractId, batch)
     proveView(contract, batch, root, "contract", { contractId })
     assert.equal(contract.result.sourceCodeHash, vault.codeHash)
     assert.equal(contract.result.upgradePolicy, "IMMUTABLE")
-
-    const target = targets[index]
-    const caller = l1Caller(owner.address).getBytes()
-    const input = receipt.globalInputIndex
-    assert.ok(Number.isSafeInteger(input) && input >= 0)
-    const asset = hex(assets[index].getBytes())
-    const storageReads = []
-    for (const [name, expected] of [
-      ["assets", asset],
-      ["payouts", BigInt(target.sats).toString(16).padStart(16, "0")],
-      ["recipients", target.recipient],
-      ["authorizations", BigInt(input).toString(16).padStart(16, "0")],
-    ] as const) {
-      const key = hex(zenoSelectorV1.storageKey(vault.iface, name, [caller, Buffer.from(target.txid, "hex"), BigInt(target.vout)]))
-      const storage = await ctx.contracts.storage(contractId, key, batch)
+    for (const { name, key, expected, storage } of storageReads) {
       proveView(storage, batch, root, "storage", { contractId, key })
       assert.equal(storage.result.value, expected, `Wrong ${name} leaf`)
-      storageReads.push({ name, key, storage })
     }
-    claims.push({ asset, owner: hex(caller), input, batch, target, checkpoint: snapshot.checkpoint })
-    proofs.push({ batchProof: snapshot.stateProof, contract, storage: storageReads })
-  }
+    return {
+      claim: { asset, owner: hex(caller), input, batch, target, checkpoint: snapshot.checkpoint },
+      proof: { batchProof: snapshot.stateProof, contract, storage: storageReads.map(({ name, key, storage }) => ({ name, key, storage })) },
+    }
+  }))
+  const [verified] = await Promise.all([captures, controls])
+  const claims = verified.map(({ claim }) => claim)
+  const proofs = verified.map(({ proof }) => proof)
   const summary = { schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, contract: contractId, module: vault.codeHash, claims }
   const evidence = JSON.stringify({ ...summary, proofs }) + "\n"
   assert.ok(Buffer.byteLength(evidence) <= 96 * 1024, "Evidence exceeded the byte limit")

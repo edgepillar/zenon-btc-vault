@@ -26,6 +26,8 @@ The same workflow exercises the handoff with two funded Bitcoin Core regtest
 outpoints and two deposits in the isolated Zeno devnet. It verifies accepted
 Phase 1 batch entries against v3 Momentum state roots, then checks the
 immutable contract and the authorization storage paths for each outpoint.
+The workflow captures the views as soon as Settlement includes their batch
+and verifies them after finalization, within the gateway's state retention.
 After both claims pass, Bitcoin Core checks and confirms the original
 sponsored Taproot spends within their CSV windows.
 
