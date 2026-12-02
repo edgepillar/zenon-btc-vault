@@ -3575,6 +3575,43 @@ for the `2^-100` honest exhaustion bound.
 [Praxis Section 3.4](https://arxiv.org/pdf/2611.28552v1#page=23) ·
 [Ring degree estimates](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46756178881/job/143032236187)
 
+#### Point encoding and the degree-one form budget
+
+The 611,194-coordinate registered layout permits 3,072 forms in the
+10 GiB envelope with 11/8 chunks and a 16 KiB payout. Packing the
+existing affine coordinates and tags at 255 bits in G1 and 509 bits
+in G2 saves 52,968,020 bytes in the model and still permits 3,072
+forms. Praxis Section 6.3 uses 766 bits per batch of one G1 and one
+G2 point or three G1 points. This is close to the sum of their
+compressed widths.
+
+Run `46804140906`, attempt 1, at
+`80b81488682e3a4ec8550275b710af6f41fd664f` varies the fixed-width
+G2 encoding while keeping the same verifier, 255-bit G1 records,
+11/8 chunks, a degree-one ring and search range `2^64-2`.
+The SIS estimator is pinned at `67e4e7d7f658b572128c22698a0fb6226e1e8358`.
+
+| G2 bits per point | Forms | Projected frame bytes | SIS log2 operations at 12,288 and 16,384 columns |
+| ---: | ---: | ---: | ---: |
+| 384 | 4,096 | 10,715,415,067 | 109.161, 109.088 |
+| 371 | 4,176 | 10,737,173,995 | 111.307, 110.985 |
+| 342 | 4,608 | 10,722,780,859 | 123.749, 123.741 |
+| 256 | 6,144 | 10,715,415,323 | 210.069, 168.952 |
+
+The 4,096-form grid allows at most 385 bits per G2 point with this
+chunk split. Both 384-bit estimates exceed the counted 107.219169
+log2 reduction cost before code and lifting. The two sample caps at
+256 bits exhibit substantially different estimates. These profiles
+assume hypothetical encodings. The run generated no ciphertext or
+artifacts. An efficient lossless codec at these widths, a complete
+reduction bound and a full opening at this search range remain
+unverified. The analytic giant-step budget for the honest
+`2^-100` tail is 91,756,926,802,953 with a `2^28` baby-step table.
+[Pinned SIS sweep](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46804140906/job/143197781784) ·
+[Praxis v1, Section 6.3](https://arxiv.org/pdf/2611.28552v1#page=36)
+
+#### Degree-one round trip and form generation
+
 Run `46756542035`, attempt 1, at
 `30d71d3962be0943f557a39919e3af6e9d115e84` exercised the existing
 BN254 encoder and opener with a degree-one, three-row form matrix.
