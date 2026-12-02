@@ -173,6 +173,10 @@ jobs:
           cd "$work/regtest-source"
           bash .github/scripts/install-bitcoind.sh "$work"
           timeout 2m python3 -B -m vault_evidence.multi_asset_regtest check-handoff "$work/bitcoin" "$work/bitcoind"
+      - name: Record the exact signed package identities from the verified capture
+        if: github.ref_name == 'payable-devnet-bitcoin-preflight'
+        shell: bash
+        run: timeout 20s python3 -B -m vault_evidence.payable_registration "$PAYABLE_RESTORE"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: github.ref_name == 'payable-devnet-bitcoin-preflight'
         with:
@@ -180,6 +184,7 @@ jobs:
           path: |
             ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.json
             ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.sha256
+            ${{ env.PAYABLE_RESTORE }}/recorded/bitcoin-registration.json
             ${{ env.PAYABLE_RESTORE }}/bitcoin/release-capture.sha256
           if-no-files-found: error
           retention-days: 30
