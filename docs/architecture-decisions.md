@@ -3580,9 +3580,30 @@ Run `46756542035`, attempt 1, at
 BN254 encoder and opener with a degree-one, three-row form matrix.
 The one-witness-bit fixture wrote and authenticated a 12,637-byte
 frame and rejected changed or truncated data. Its subtest took 0.19
-seconds. A full-size verifier at 519,509 coordinates and the runtime
-of that matrix expansion remain unverified.
+seconds.
 [Degree-one BN254 round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46756542035/job/143033527578)
+
+Run `46802069326`, attempt 1, at
+`4b967e12c3fe1d816c86b8128928b2b893060849` measured form generation
+at 519,509 coordinates and 4,176 forms. Both measurements used
+the same synthetic Boolean vector with 259,930 set bits. The
+degree-one path sums selected scalar columns directly.
+
+| Ring degree | Rows | Sampled field elements | Form-generation time |
+| ---: | ---: | ---: | ---: |
+| 1 | 4,175 | 1,085,211,925 | 243.826 seconds |
+| 8 | 521 | 269,561,232 | 26.959 seconds |
+
+The form digests are
+`0a7b296c0cfc2640c988a58c67a9a01d318786eb7e2c82e36331b6f9c873eb06`
+and `7fcc05cec6f411b64c026ad7b576e71a5072395d3517f1dd24beccf227eec460`,
+respectively. The combined test command peaked at 623,368 KiB RSS
+and uploaded zero artifacts. The multi-byte scalar column sum
+and the one-bit ciphertext fixture both passed. The large fixture
+measures the form stage with a synthetic input. Qualification still
+requires a full verifier at this width and its authenticated
+ciphertext opening.
+[Hosted form expansion and degree-one controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46802069326/job/143190742825)
 
 #### Squaring in the BN254 Miller quotient
 
@@ -3662,6 +3683,25 @@ This result establishes a finite chart assignment for the
 trace. The full quotient verifier still needs a circuit-level
 measurement of its mixed and terminal arithmetic.
 [Residue-chart and adaptive proof checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46799692562/job/143182652390)
+
+Run `46801137480`, attempt 1, at
+`126f2408d5f63f85625c48b7bd929027ff7eae09` packed the finite-chart
+zero-digit transition. It checks `2xz=x²+v` for the squared ratio
+`z` and distributes the linear difference `y-z` through the
+line product. It retains one reduced product, `yz-v`, in the
+determinant check. The packed stage used 11,984 witness bits,
+7,620 shared bits and 69 rows. It matched native arithmetic for
+finite and subfield-rescaled inputs and rejected changes to the
+square, line or output. The test also exercised the cases where
+an identity class requires selection of a different root.
+
+The finite-chart stage uses 194 more bits and 12 more rows than
+the full-field fixture. At these fixture widths, counting the
+previous accumulator once across linked rounds changes the
+estimated cost of each interior replacement to an increase of
+1,718 bits. The adaptive-47 replay again verified its 611,194
+coordinates. The job uploaded zero artifacts.
+[Finite-chart Miller transition and adaptive proof checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46801137480/job/143187577243)
 
 Replacing only the 79 shared representatives with six coefficients
 and one flag per representative would remove 120,317 coordinates.
