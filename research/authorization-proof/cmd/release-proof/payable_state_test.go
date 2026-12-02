@@ -133,8 +133,10 @@ func TestPayableStatePathInput(t *testing.T) {
 	}
 	for name, change := range map[string]func(*payableStateWitness){
 		"membership in place of absence": func(w *payableStateWitness) { w.Claims[0].PriorAbsence = w.Claims[0].Authorization },
-		"wrong pre-state root": func(w *payableStateWitness) { w.Contract.PreStateRoot = w.Contract.PostStateRoot },
-		"trailing absence value": func(w *payableStateWitness) { w.Claims[0].PriorAbsence.Proof = append(w.Claims[0].PriorAbsence.Proof, 0) },
+		"wrong pre-state root":           func(w *payableStateWitness) { w.Contract.PreStateRoot = w.Contract.PostStateRoot },
+		"trailing absence value": func(w *payableStateWitness) {
+			w.Claims[0].PriorAbsence.Proof = append(w.Claims[0].PriorAbsence.Proof, 0)
+		},
 		"swapped payout": func(w *payableStateWitness) { w.Claims[0].TargetBytes = w.Claims[1].TargetBytes },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -168,9 +170,9 @@ func TestPayableStatePathCircuit(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*payableStateCircuit){
-		"changed amount": func(c *payableStateCircuit) { c.Claims[0].Target[75] = 0 },
+		"changed amount":       func(c *payableStateCircuit) { c.Claims[0].Target[75] = 0 },
 		"wrong pre-state root": func(c *payableStateCircuit) { c.PreRoot = c.PostRoot },
-		"duplicated claim": func(c *payableStateCircuit) { c.Claims[1] = c.Claims[0] },
+		"duplicated claim":     func(c *payableStateCircuit) { c.Claims[1] = c.Claims[0] },
 		"membership digest in place of absence": func(c *payableStateCircuit) {
 			changed := selection.paths
 			changed[3].nodes[0] = changed[4].nodes[0]
