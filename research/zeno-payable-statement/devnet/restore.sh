@@ -13,13 +13,25 @@ recorded="$work/recorded"
 )
 
 research="$GITHUB_WORKSPACE/research"
-source "$research/zeno-payable-statement/sources.sh"
+source_dir="$research/zeno-payable-statement"
+source "$source_dir/sources.sh"
 export DEVNET_BIND_ADDRESS=127.0.0.1
 export GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+node="$work/zenon-network/go-zenon"
 checkout_capture_sources "$work"
+if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
+  recorded_proof="$research/zeno-settlement-proof/groth16-fixture.json"
+  printf '%s  %s\n' "$(cat "${recorded_proof%.json}.sha256")" "$recorded_proof" | sha256sum --check --strict
+  python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" \
+    "$(jq -er '.guestKey' "$recorded_proof")" \
+    0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
+  cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
+  cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
+  (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
+fi
 build_capture_witness "$work" "$research"
 
-compose=(docker compose -p zeno-devnet -f "$work/zenon-network/go-zenon/docker-compose.yml")
+compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
 nodes=(pillar pillar2 pillar3 observer rpc)
 stop_owned_devnet() {
   local result=$?
@@ -33,6 +45,9 @@ timeout 2m "${compose[@]}" create --no-build "${nodes[@]}"
 sudo timeout 3m python3 -B "$research/zeno-validity-devnet/checkpoint.py" restore "$recorded/checkpoint.tar"
 timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
 timeout 10m python3 -B "$research/zeno-withdrawal/bootstrap.py"
+if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
+  timeout 40s python3 -B "$source_dir/devnet/check-native.py" "$recorded"
+fi
 
 replay="$work/replay"
 mkdir "$replay"

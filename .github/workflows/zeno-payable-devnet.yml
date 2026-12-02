@@ -2,7 +2,7 @@ name: Zeno payable batch capture
 
 on:
   push:
-    branches: [payable-devnet-preflight, payable-devnet-settlement]
+    branches: [payable-devnet-preflight, payable-devnet-settlement, payable-devnet-native-preflight]
   pull_request:
     branches: [main]
     paths:
@@ -69,7 +69,9 @@ jobs:
           retention-days: 30
 
   restore:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/payable-devnet-preflight' && github.repository_owner == 'edgepillar'
+    if: >-
+      github.event_name == 'push' && github.repository_owner == 'edgepillar' &&
+      (github.ref_name == 'payable-devnet-preflight' || github.ref_name == 'payable-devnet-native-preflight')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -125,6 +127,8 @@ jobs:
           hydrate checkpoint 15622871682 9531857 8532c7babc40f75bb9978f537ecb688a3877eaa1f4e8b767aec14552ec9e1f46
       - name: Restore the nodes and replay the seven admitted inputs
         shell: bash
+        env:
+          PAYABLE_NATIVE_PREFLIGHT: ${{ github.ref_name == 'payable-devnet-native-preflight' }}
         run: timeout --kill-after=20s 40m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
 
   settlement:
