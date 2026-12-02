@@ -50,7 +50,7 @@ type linkedRelease struct {
 	foldFixedLines bool
 	variableAxis   bn254.E2
 	millerWindow   *sp1MillerWindow
-	lowRowBudget   int
+	lowRows        directfp.FoldedLowRowOptions
 }
 
 func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1CS, error) {
@@ -80,8 +80,8 @@ func compileReleaseRelationWithBuilder(label string, circuit frontend.Circuit, b
 
 func (r *linkedRelease) compileStage(label string, circuit frontend.Circuit) (constraint.ConstraintSystem, error) {
 	var builder frontend.NewBuilder = r1cs.NewBuilder
-	if r != nil && r.lowRowBudget != 0 {
-		builder = directfp.PackFoldedLowRows(builder, r.lowRowBudget)
+	if r != nil && r.lowRows.MaxTerms != 0 {
+		builder = directfp.PackFoldedLowRows(builder, r.lowRows)
 	}
 	source, err := compileReleaseRelationWithBuilder(label, circuit, builder)
 	if err != nil {

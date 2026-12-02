@@ -81,7 +81,11 @@ func (c *signedPackedLowRowsCircuit) Define(api frontend.API) error {
 
 func TestFoldedPackedLowRows(t *testing.T) {
 	scalar := ecc.BN254.ScalarField()
-	builder := PackFoldedLowRows(r1cs.NewBuilder, 2047)
+	overBudget := PackFoldedLowRows(r1cs.NewBuilder, FoldedLowRowOptions{MaxTerms: 2047, NarrowOperands: 32})
+	if _, err := frontend.Compile(scalar, overBudget, &foldedPackedProductsCircuit{}); err == nil {
+		t.Fatal("accepted a narrow digit limit above the product budget")
+	}
+	builder := PackFoldedLowRows(r1cs.NewBuilder, FoldedLowRowOptions{MaxTerms: 2047})
 	baseline, err := frontend.Compile(scalar, r1cs.NewBuilder, &foldedPackedProductsCircuit{}, frontend.WithCompressThreshold(0))
 	if err != nil {
 		t.Fatal(err)

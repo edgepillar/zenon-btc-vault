@@ -37,7 +37,7 @@ type sp1ReleaseStatement struct {
 	inputs       fr.Vector
 	publicKSum   bn254.G1Affine
 	millerLayout sp1MillerLayout
-	lowRowBudget int
+	lowRows      directfp.FoldedLowRowOptions
 }
 
 func loadSP1ReleaseStatement(path string, instance, proofBKey digest) (*sp1ReleaseStatement, error) {
@@ -126,7 +126,7 @@ func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem
 func (s *sp1ReleaseStatement) relationWithWindow(proof *groth254.Proof, schedule *millerWindowSchedule) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
 	layout := s.millerLayout
 	link := &linkedRelease{
-		wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true, lowRowBudget: s.lowRowBudget,
+		wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true, lowRows: s.lowRows,
 	}
 	if proof == nil {
 		_, _, g1, g2 := bn254.Generators()

@@ -18,25 +18,43 @@ type foldedLowRow struct {
 
 type foldedLowBuilder struct {
 	frontend.Builder[constraint.U64]
-	rows        []foldedLowRow
-	maxBits     int
-	maxProducts int
-	flushed     bool
+	rows           []foldedLowRow
+	maxBits        int
+	maxProducts    int
+	narrowOperands int
+	flushed        bool
+}
+
+// FoldedLowRowOptions bounds the Boolean row and optionally sets a
+// lower operand limit for the packed four-bit Miller layout.
+type FoldedLowRowOptions struct {
+	MaxTerms       int
+	NarrowOperands int
 }
 
 // PackFoldedLowRows groups exact integer low congruences within a
-// constraint system. maxTerms includes its linear term, matching the
+// constraint system. MaxTerms includes its linear term, matching the
 // Boolean quadratic system's product budget.
-func PackFoldedLowRows(builder frontend.NewBuilder, maxTerms int) frontend.NewBuilder {
+func PackFoldedLowRows(builder frontend.NewBuilder, options FoldedLowRowOptions) frontend.NewBuilder {
 	return func(scalar *big.Int, config frontend.CompileConfig) (frontend.Builder[constraint.U64], error) {
-		if scalar.Cmp(fr.Modulus()) != 0 || maxTerms < 2 {
+		if scalar.Cmp(fr.Modulus()) != 0 || options.MaxTerms < 2 {
 			return nil, errors.New("folded low row packing requires BN254 and a quadratic product budget")
+		}
+		maxProducts := options.MaxTerms - 1
+		narrowOperands := maxProducts / millerNarrowFormat.digits
+		if options.NarrowOperands < 0 || options.NarrowOperands > narrowOperands {
+			return nil, errors.New("four-bit Miller operand limit exceeds the packed product budget")
+		}
+		if options.NarrowOperands != 0 {
+			narrowOperands = options.NarrowOperands
 		}
 		base, err := builder(scalar, config)
 		if err != nil {
 			return nil, err
 		}
-		packed := &foldedLowBuilder{Builder: base, maxBits: scalar.BitLen() - 1, maxProducts: maxTerms - 1}
+		packed := &foldedLowBuilder{
+			Builder: base, maxBits: scalar.BitLen() - 1, maxProducts: maxProducts, narrowOperands: narrowOperands,
+		}
 		base.Defer(func(frontend.API) error {
 			packed.flush()
 			return nil

@@ -132,10 +132,10 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		f.groupFoldedBounds = groupedSteps
 		if digits == MillerPackedNarrowDigits {
 			builder, ok := api.(*foldedLowBuilder)
-			if !ok || builder.maxProducts < millerNarrowFormat.digits {
+			if !ok || builder.narrowOperands == 0 {
 				return errors.New("packed Miller digits require a low-row builder with a quadratic product budget")
 			}
-			f.compactFold.narrowLimit = builder.maxProducts / millerNarrowFormat.digits
+			f.compactFold.narrowLimit = builder.narrowOperands
 		}
 	}
 	for _, coefficient := range lead {

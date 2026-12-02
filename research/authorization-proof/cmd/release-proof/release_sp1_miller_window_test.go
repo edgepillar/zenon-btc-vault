@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,14 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	groupedPairBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
 	groupedStepBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS") == "true"
 	packedNarrow := os.Getenv("RELEASE_SP1_WINDOW_PACKED_NARROW_DIGITS") == "true"
+	var narrowOperands int
+	if rawLimit := os.Getenv("RELEASE_SP1_WINDOW_NARROW_OPERAND_LIMIT"); rawLimit != "" && rawLimit != "0" {
+		limit, err := strconv.Atoi(rawLimit)
+		if err != nil || !packedNarrow || limit < 15 || limit > 31 {
+			t.Fatal("a four-bit operand limit from 15 through 31 requires packed narrow digits")
+		}
+		narrowOperands = limit
+	}
 	packedLowRows := packedNarrow || os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
 	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds || packedLowRows
 	if experimental && (!denseGrid || !planOnly) {
@@ -157,7 +166,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	productBudget := sp1PraxisProductBudget
 	if packedLowRows {
 		productBudget = 2047
-		statement.lowRowBudget = productBudget
+		statement.lowRows = directfp.FoldedLowRowOptions{MaxTerms: productBudget, NarrowOperands: narrowOperands}
 	}
 	if packedNarrow {
 		statement.millerLayout = sp1MillerPackedNarrowDigits
@@ -203,6 +212,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if packedLowRows {
 		t.Logf("SP1_WINDOW_PACKED_LOW_ROWS budget=%d expanded_narrow_digits=%t within_10_gib=%t",
 			productBudget, packedNarrow, sizeErr == nil && size <= capBytes)
+		if packedNarrow && narrowOperands != 0 {
+			t.Logf("SP1_WINDOW_NARROW_OPERAND_LIMIT operands=%d", narrowOperands)
+		}
 	} else if groupedStepBounds {
 		t.Logf("SP1_WINDOW_GROUPED_STEP_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	} else if groupedPairBounds {
