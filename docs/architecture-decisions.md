@@ -3818,9 +3818,69 @@ Replacing the 79 shared twelve-coefficient trace values with four
 base-field coefficients each saves 160,528 coordinates before
 constraining the transitions. At the 519,509-coordinate design
 point that leaves 68,843 coordinates for the net additional
-arithmetic. A compiled square and mixed line step must measure
-the added coordinates and rows before the verifier can use either
-representation.
+arithmetic.
+
+#### Packed cyclotomic transitions
+
+Run `46806753706`, attempt 1, at
+`ae951d98cc65794c4070a14b404028ccb9024b03` checked the finite
+gauge of the linear representative. The mixed equation binds a
+square followed by one variable and one fixed Miller line. It
+matched a native transition with and without subfield scaling and
+rejected changes to the square, line, gauge and output. The job also
+reverified the registered adaptive layout and the 149 projected
+states. It produced zero artifacts.
+[Packed transition and adaptive proof replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46806753706/job/143206598505)
+
+Another square normalizes the coefficient of `v` to one and
+writes the input and output as `A+v` and `B+v` for `A,B` in
+`Fp4`. Let `C` be the conjugate of `B` over `Fp2`. The product
+`(A+v)^2(C+v)` has coefficients `D0=A²*C+xi`,
+`D1=A²+2A*C` and `D2=2A+C`. The two equations
+`D0=r0*D2` and `D1=r1*D2` with `r0,r1` in `Fp2` certify
+membership in `Fp6* Fp4*`. This square uses `D2` as the pivot
+and needs a different chart when the pivot vanishes.
+
+| Packed fixture | Witness bits | Rows |
+| --- | ---: | ---: |
+| Full-field square | 6,950 | 48 |
+| Cyclotomic square with finite gauge | 5,666 | 32 |
+| Cyclotomic square with coefficient pivot | 4,522 | 24 |
+| Full-field mixed step | 11,790 | 57 |
+| Cyclotomic square and mixed lines | 17,228 | 109 |
+
+Run `46807486500`, attempt 1, at
+`be5096f5124f9da8230db1256d3013cb2768bedc` measured the
+coefficient-pivot square and rejected a changed ratio. The first
+measurement-only dispatch stopped on formatting differences.
+The corrected run executed the arithmetic tests and produced
+zero artifacts. The full mixed prototype uses 5,438 more bits than
+the current stage. The cheaper square saves 1,144 bits relative
+to the finite gauge square in isolation. The quotient still
+needs a lower-cost mixed multiplication before use in the
+registered verifier.
+[Initial measurement dispatch](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46807328305/job/143208531023) ·
+[Coefficient-pivot and reference measurements](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46807486500/job/143209062467)
+
+#### Miller schedule alternatives
+
+An exact signed-digit search over precomputation chains up to
+five operations, with odd magnitudes at most 15, checked each
+selected affine addition against the full twist order. The
+active 64-doubling scalar can use 11 nonzero rounds by adding
+`3Q=Q+2Q` to the `5Q,7Q` table. The candidate needs one extra
+precomputed line and one fewer main-loop addition. The best
+10-addition schedule in the search uses five precomputation
+operations. Packed constraint counts require a compiled replay.
+
+Vercauteren's BN seed vectors `[u+1,u,u,-2u]` and
+`[2u,u+1,-u,u]` are nondegenerate at this seed. Both residue
+exponents have gcd `r` with `Phi12(p)`. Their gcds with
+`p^6+1` are `10*r` and `2*r`, respectively. A residue-root
+check needs the cyclotomic quotient or a cofactor correction.
+A seed schedule with magnitudes in `{1,5,7}` has 62 doubles
+and 13 nonzero rounds before its distinct Frobenius tail.
+[Optimal Pairings, Theorem 4 and Section IV](https://homes.esat.kuleuven.be/~fvercaut/papers/optimal.pdf#page=4)
 
 #### Projected lifting bound
 
