@@ -85,7 +85,7 @@ func TestPayableSettlement(t *testing.T) {
 		if err != nil || journal != vector.Journal || !bytes.Equal(anchor, expectedAnchor) {
 			t.Fatalf("Settlement disagreed with the executor for %d calls: %v", vector.Count, err)
 		}
-		t.Logf("Settlement journal for %d calls: %x", vector.Count, journal)
+		t.Logf("Settlement journal for %d calls: %x", vector.Count, journal[:])
 		if vector.Count == 7 {
 			checkPayableProofRefusals(t, method, validityTestContext{storage: storage, ledger: source}, block, proposed, journal)
 		}

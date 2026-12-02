@@ -22,6 +22,12 @@ checkout_capture_sources "$work"
 
 export VAULT_RECORDED_GROTH16="$research/zeno-settlement-proof/groth16-fixture.json"
 printf '%s  %s\n' "$(cat "${VAULT_RECORDED_GROTH16%.json}.sha256")" "$VAULT_RECORDED_GROTH16" | sha256sum --check --strict
+legacy="$research/zeno-native-checkpoint/fixture"
+(cd "$legacy" && sha256sum --check --strict checksums.sha256)
+export VAULT_PROPOSAL_WITNESS="$legacy/proposal.json"
+VAULT_PROPOSAL_JOURNAL="$(jq -er '.journal' "$legacy/statement.json")"
+VAULT_PROPOSAL_CHAIN_END="$(jq -er '.chainEnd' "$legacy/statement.json")"
+export VAULT_PROPOSAL_JOURNAL VAULT_PROPOSAL_CHAIN_END
 python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" \
   "$(jq -er '.guestKey' "$VAULT_RECORDED_GROTH16")" \
   0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
@@ -38,7 +44,7 @@ export VAULT_PAYABLE_VECTORS="$work/vectors.json"
 (
   cd "$node"
   timeout 10m go test -mod=mod -tags devnet -count=1 -v \
-    -run '^(TestPayableSettlement|TestAcceptBatch_.*|TestSubmitBatchValidateSendBlock)$' \
+    -run '^(TestPayableSettlement|TestVaultValidity.*|TestAcceptBatch_.*|TestSubmitBatchValidateSendBlock)$' \
     ./vm/embedded ./vm/embedded/implementation
 )
 if [[ "$mode" = settlement ]]; then
