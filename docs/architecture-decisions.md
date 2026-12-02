@@ -3618,6 +3618,51 @@ high limb. The adaptive proof replay passed. The job
 uploaded zero artifacts.
 [Packed square with aggregated identity checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46795290144/job/143167793083)
 
+Run `46798491487`, attempt 1, at
+`31c6c77f19771c2c8d257f030e924325f03d19f5` added a complete zero-digit
+transition with one variable and one fixed Miller line. For a squared
+class `[x:b]`, output class `[y:d]` and line product `E+Ow`, the
+quotient circuit checks the determinant
+`E*(yb-dx)+O*(yx-vbd)=0`. The tests covered finite and identity
+inputs and outputs, confirmed agreement with native field arithmetic
+and refused a zero line factor or changed trace fields.
+
+| Packed zero-digit transition | Witness bits | Shared bits | Rows |
+| --- | ---: | ---: | ---: |
+| Current full field | 11,790 | 9,144 | 57 |
+| Quotient with both identity charts | 13,757 | 7,623 | 93 |
+
+The first quotient construction saves 1,521 shared bits in this
+fixture and adds 1,967 total bits. The discarded square coefficients
+are outweighed by the two reduced determinant factors and the
+retained square class. The job also replayed the registered
+adaptive-47 proof and uploaded zero artifacts.
+[Mixed Miller transition and adaptive proof checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46798491487/job/143178529658)
+
+#### Finite affine charts from the residue kernel
+
+The residue equation has an order-`r` kernel in
+`Fp12*/Fp6*`. Multiplying the inverse root by a kernel generator
+preserves the terminal pairing relation. For the signed window,
+each candidate trace state is a fixed class times a signed power
+of that root. The test checks that the exponent for every state
+is nonzero modulo `r`. Each such state can therefore exclude at
+most one choice of kernel shift from the finite affine chart.
+With 149 states, 150 distinct shifts suffice. The terminal
+equation compares two classes directly.
+
+Run `46799692562`, attempt 1, at
+`0245645541c3d0257dad30ecbe87333eed1d125e` checked the 149 kernel
+actions on the retained verified SP1 proof, including the
+precomputation, signed rounds and Frobenius terms. The first
+nonzero shift kept all 149 states in finite charts, and the
+pairing correction remained in `Fp6*`. The same job reverified
+the adaptive-47 Boolean witness and uploaded zero artifacts.
+This result establishes a finite chart assignment for the
+trace. The full quotient verifier still needs a circuit-level
+measurement of its mixed and terminal arithmetic.
+[Residue-chart and adaptive proof checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46799692562/job/143182652390)
+
 Replacing only the 79 shared representatives with six coefficients
 and one flag per representative would remove 120,317 coordinates.
 This leaves 28,632 additional coordinates at the 519,509 target
