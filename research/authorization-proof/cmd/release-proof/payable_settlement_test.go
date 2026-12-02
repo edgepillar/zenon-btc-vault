@@ -142,7 +142,8 @@ func TestPayableStateJoinedSettlement(t *testing.T) {
 	}
 }
 
-func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
+func archivedPayablePaths(t *testing.T) []membership {
+	t.Helper()
 	directory := os.Getenv("PAYABLE_ACCEPTANCE_DIR")
 	if directory == "" {
 		t.Skip("source-pinned acceptance archive is unavailable")
@@ -171,16 +172,121 @@ func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
 		t.Fatal("unexpected archived checkpoint profile")
 	}
 	capture.Checkpoint = native.Cut
-	for label, state := range native.CutState {
-		capture.State = state
+	if len(native.CutState) != 2 {
+		t.Fatal("expected state paths from both original nodes")
+	}
+	var settlement payableSettlementSelection
+	for _, label := range []string{"producer", "rpc"} {
+		capture.State = native.CutState[label]
 		selection, err := decodePayableSettlement(capture)
 		if err != nil {
 			t.Fatalf("archived payable Settlement evidence at %s: %v", label, err)
 		}
 		fmt.Printf("PAYABLE_SETTLEMENT_ARCHIVE node=%s entry=%d cursor=%d anchor=%d cut=%d\n",
 			label, len(selection.paths[0].value), len(selection.paths[1].value), len(selection.paths[2].value), selection.height)
+		settlement = selection
 	}
-	if len(native.CutState) != 2 {
-		t.Fatal("expected state paths from both original nodes")
+	var archived struct {
+		Schema        int
+		ChainID       uint64
+		Domain        uint32
+		Batch         uint64
+		Contract      string
+		PreStateRoot  string
+		PostStateRoot string
+		Claims        []struct {
+			payableStateClaim
+			Target struct {
+				TxID      string
+				Vout      uint32
+				Sats      uint64
+				Recipient string
+			}
+		}
 	}
+	raw, err := readInput(filepath.Join(directory, "payable-authorizations.json"), 49_152)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &archived); err != nil {
+		t.Fatal(err)
+	}
+	if archived.Schema != 1 || archived.ChainID != 69 || archived.Domain != 1 || archived.Batch != 4 {
+		t.Fatal("unexpected archived authorization profile")
+	}
+	witness := payableStateWitness{Schema: "payable-release-witness-v1", Settlement: capture}
+	witness.Contract.Contract = archived.Contract
+	witness.Contract.PreStateRoot = archived.PreStateRoot
+	witness.Contract.PostStateRoot = archived.PostStateRoot
+	for _, row := range archived.Claims {
+		txid, err := decodeDigest(row.Target.TxID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		recipient, err := decodeDigest(row.Target.Recipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := append(fixedHex(bitcoinGenesis), txid[:]...)
+		target = binary.BigEndian.AppendUint32(target, row.Target.Vout)
+		target = binary.BigEndian.AppendUint64(target, row.Target.Sats)
+		target = append(target, 0, 34, 0x51, 0x20)
+		claim := row.payableStateClaim
+		claim.TargetBytes = hex.EncodeToString(append(target, recipient[:]...))
+		witness.Claims = append(witness.Claims, claim)
+	}
+	authorization, err := witness.decodeAuthorizationPaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindPayableClaims(settlement, authorization); err != nil {
+		t.Fatal(err)
+	}
+	return append(settlement.paths[:], authorization.paths[:]...)
+}
+
+func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
+	paths := archivedPayablePaths(t)
+	if len(paths) != 13 {
+		t.Fatal("expected all 13 Settlement and authorization paths")
+	}
+	seen := make(map[payableSegmentStatement]struct{})
+	empty := 0
+	for _, path := range paths {
+		for start := 0; start < treeDepth; start += segmentDepth {
+			statement := segmentStatement(path, start)
+			if statement.empty() {
+				empty++
+			}
+			seen[statement] = struct{}{}
+		}
+	}
+	segments := len(paths) * segmentsPerPath
+	if empty == 0 || len(seen) >= segments {
+		t.Fatal("expected reusable segments in the archived paths")
+	}
+	fmt.Printf("PAYABLE_SEGMENT_ARCHIVE paths=%d segments=%d empty=%d unique=%d reused=%d\n",
+		len(paths), segments, empty, len(seen), segments-len(seen))
+}
+
+func TestPayableStateArchivedGroupProof(t *testing.T) {
+	if os.Getenv("PAYABLE_PROVE_SEGMENT_GROUP") != "true" {
+		t.Skip("recursive proof qualification is selected separately")
+	}
+	paths := archivedPayablePaths(t)
+	firstAbsence := 3 + 3
+	group := []membership{paths[firstAbsence], paths[firstAbsence+payableClaimPaths]}
+	for _, path := range group {
+		if path.nodes[0] != (digest{}) || path.nodes[treeDepth] == (digest{}) {
+			t.Fatal("expected a real, nonempty pre-state root for each absence proof")
+		}
+	}
+	proofs, err := provePayablePathGroups([][]membership{group}, setupPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(proofs) != 1 {
+		t.Fatal("expected a verified recursive path group")
+	}
+	fmt.Printf("PAYABLE_PATH_GROUP_VERIFIED paths=%d digest=%x\n", len(group), pathSetInstance(payableGroupDomain, group))
 }

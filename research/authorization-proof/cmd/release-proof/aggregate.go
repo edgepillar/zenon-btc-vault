@@ -55,19 +55,29 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
+	digests, err := authenticateSegments(s, c.Paths[:], c.Key, false)
 	if err != nil {
 		return err
 	}
+	s.bind(hashPathSet(s, pathSetDomain, digests), c.Digest)
+	return nil
+}
+
+func authenticateSegments(s smtCircuit, paths []aggregatedPath, key segmentKey, reuseEmpty bool) ([]pathDigests, error) {
+	api := s.api
+	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
+	if err != nil {
+		return nil, err
+	}
 	verifier, err := stdgroth16.NewVerifier[sw_bls12377.ScalarField, sw_bls12377.G1Affine, sw_bls12377.G2Affine, sw_bls12377.GT](api)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	scalar := func(v frontend.Variable, width int) emulated.Element[sw_bls12377.ScalarField] {
 		return *field.FromBits(api.ToBinary(v, width)...)
 	}
-	var digests [pathCount]pathDigests
-	for i, p := range c.Paths {
+	digests := make([]pathDigests, len(paths))
+	for i, p := range paths {
 		path, leaf, root := s.bytes(p.Path[:]), s.bytes(p.Leaf[:]), s.bytes(p.Root[:])
 		digests[i] = pathDigests{path, leaf, root}
 		var route []frontend.Variable
@@ -81,6 +91,16 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 				end = p.Intermediate[j]
 			}
 			bits := route[j*segmentDepth : (j+1)*segmentDepth]
+			if reuseEmpty {
+				// All-zero siblings map a zero leaf to a zero end on any route.
+				// The shared proof uses route zero for that transition.
+				empty := api.Mul(api.IsZero(start[0]), api.IsZero(start[1]), api.IsZero(end[0]), api.IsZero(end[1]))
+				normalized := make([]frontend.Variable, segmentDepth)
+				for i, bit := range bits {
+					normalized[i] = api.Mul(api.Sub(1, empty), bit)
+				}
+				bits = normalized
+			}
 			witness := stdgroth16.Witness[sw_bls12377.ScalarField]{
 				Public: []emulated.Element[sw_bls12377.ScalarField]{
 					scalar(start[0], 128), scalar(start[1], 128),
@@ -88,14 +108,13 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 					*field.FromBits(bits...),
 				},
 			}
-			if err := verifier.AssertProof(c.Key, proof, witness, stdgroth16.WithSubgroupCheck()); err != nil {
-				return err
+			if err := verifier.AssertProof(key, proof, witness, stdgroth16.WithSubgroupCheck()); err != nil {
+				return nil, err
 			}
 			start = end
 		}
 	}
-	s.bind(pathSetHash(s, digests), c.Digest)
-	return nil
+	return digests, nil
 }
 
 func proveAndVerify(curve, outer ecc.ID, label string, cs constraint.ConstraintSystem,

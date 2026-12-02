@@ -11,7 +11,7 @@ jobs:
   state-paths:
     if: github.repository == 'edgepillar/zenon-btc-vault'
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 32
     permissions:
       actions: read
       contents: read
@@ -66,3 +66,12 @@ jobs:
           gofmt -d cmd/release-proof/payable_*.go
           timeout --kill-after=10s 12m go test -mod=readonly -count=1 -timeout 11m -v \
             -run '^TestPayableState' ./cmd/release-proof
+      - name: Prove both archived absence paths as one recursive group
+        shell: bash
+        working-directory: research/authorization-proof
+        env:
+          PAYABLE_ACCEPTANCE_DIR: ${{ runner.temp }}/payable-settlement-audit
+          PAYABLE_PROVE_SEGMENT_GROUP: 'true'
+        run: |
+          timeout --kill-after=10s 20m go test -mod=readonly -count=1 -timeout 19m -v \
+            -run '^TestPayableStateArchivedGroupProof$' ./cmd/release-proof
