@@ -26,7 +26,11 @@ stop_owned_devnet() {
 }
 
 bash .github/scripts/install-bitcoind.sh "$work"
-timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind"
+handoff=()
+if [[ "${REGTEST_HANDOFF:-false}" = true ]]; then
+  handoff=(--handoff)
+fi
+timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind" "${handoff[@]}"
 
 trap stop_owned_devnet EXIT
 timeout 12m "${compose[@]}" build pillar
@@ -51,4 +55,4 @@ test "$ready" = 1
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
 # The two asset configurations and the Phase 1 finalization delay run at devnet block cadence.
 devnet_command 25m flows/multi-asset-capture.ts "$artifact" "$work/targets.json" "$work/verified-authorizations.json"
-timeout 4m python3 -B -m vault_evidence.multi_asset_regtest confirm "$work" "$work/bitcoind"
+timeout 4m python3 -B -m vault_evidence.multi_asset_regtest confirm "$work" "$work/bitcoind" "${handoff[@]}"

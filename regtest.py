@@ -74,7 +74,7 @@ class BitcoinRPC:
 
 
 @contextmanager
-def start_regtest(bitcoind, datadir, *, resume_tip=None, resume=False):
+def start_regtest(bitcoind, datadir, *, resume_tip=None, resume=False, disable_wallet=False):
     if resume or resume_tip is not None:
         require((datadir / "regtest" / "blocks" / "blk00000.dat").is_file(), "Missing the owned regtest chain")
     else:
@@ -89,7 +89,7 @@ def start_regtest(bitcoind, datadir, *, resume_tip=None, resume=False):
             "-networkactive=0", "-listen=0", "-dnsseed=0", "-fixedseeds=0",
             "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}",
             "-fallbackfee=0.0002", "-printtoconsole=0",
-        ],
+        ] + (["-disablewallet=1"] if disable_wallet else []),
         cwd=datadir,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

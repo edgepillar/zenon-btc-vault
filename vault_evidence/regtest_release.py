@@ -35,6 +35,7 @@ from .regtest_capture import prepare_registration
 MODULE = bytes.fromhex("b372ca2a5ba902364c07af2e2a2719acf4a524fcaed11b130588a77fa9ac73bd")
 GUEST_KEY = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
 TAPROOT_PROFILE = "taproot-musig2"
+TAPROOT_SPONSOR_FEE_SATS = 5_000
 
 
 def prepare_taproot_registration(rpc):
@@ -170,19 +171,26 @@ def check_pending(work, bitcoind, registration):
     print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
 
 
-def confirm_taproot_release(rpc, withdrawal, registration):
+def confirm_taproot_release(rpc, withdrawal, registration, *, signed_child=None):
     funding = taproot_funding_block(registration)
     opened_at = require_open_window(rpc, withdrawal, funding)
     require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
-    wallets = rpc.call("listwallets")
-    require("recipient" not in wallets, "The recipient wallet must remain unloaded")
-    if "relayer" not in wallets:
-        rpc.call("loadwallet", "relayer")
-
     raw = registration["signed"]
     parent = rpc.call("decoderawtransaction", raw)["txid"]
-    child_fee = 5_000
-    child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
+    child_fee = TAPROOT_SPONSOR_FEE_SATS
+    if signed_child is None:
+        wallets = rpc.call("listwallets")
+        require("recipient" not in wallets, "The recipient wallet must remain unloaded")
+        if "relayer" not in wallets:
+            rpc.call("loadwallet", "relayer")
+        child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
+    else:
+        child = signed_child
+        candidate = rpc.call("decoderawtransaction", child)
+        inputs = [(vin["txid"], vin["vout"]) for vin in candidate["vin"]]
+        sponsor = registration["sponsor"]
+        require(candidate["version"] == 3 and inputs == [(parent, 1), (sponsor["txid"], sponsor["vout"])],
+                "The signed child does not use the registered anchor and sponsor")
     checked = register_taproot_release(rpc, withdrawal, raw, funding, child)
     require(checked.release_signed_transaction(withdrawal) == raw, "The release bytes differ from registration")
     txids = submit_release_package(rpc, raw, child, child_fee)
@@ -190,6 +198,9 @@ def confirm_taproot_release(rpc, withdrawal, registration):
     sponsor_txid, = txids - {parent}
     block, = rpc.call("generatetoaddress", 1, registration["miner"])
     require(set(rpc.call("getblock", block)["tx"][1:]) == txids, "The release package was not confirmed together")
+    if signed_child is not None:
+        confirmed_child = rpc.call("getrawtransaction", sponsor_txid, False, block)
+        require(confirmed_child == signed_child, "Bitcoin confirmed different signed sponsor bytes")
     require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
     return parent, block, {"profile": TAPROOT_PROFILE, "fundingHeight": funding.height, "releaseTipHeight": opened_at,
                            "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
