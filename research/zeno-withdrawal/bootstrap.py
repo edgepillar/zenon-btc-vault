@@ -47,10 +47,12 @@ def wait_for_transport_switch():
             and abs(time.time() - rpc["timestamp"]) <= 60
         ):
             print(f"Devnet transport ready at producer {pillar_height} and RPC {rpc_height}", flush=True)
-            return True, pillar_height
+            return True, pillar_height, rpc_height
         if time.monotonic() >= deadline:
-            print(f"Devnet transport pending at producer {pillar_height} and RPC {rpc_height}", flush=True)
-            return False, pillar_height
+            rpc_age = int(time.time() - rpc["timestamp"]) if rpc else None
+            print(f"Devnet transport pending at producer {pillar_height} and RPC {rpc_height} (RPC age {rpc_age}s)",
+                  flush=True)
+            return False, pillar_height, rpc_height
         time.sleep(5)
 
 
@@ -72,13 +74,21 @@ def restart_bootstrap_services(services):
     subprocess.run(["docker", "restart", "--timeout", "10", *containers], check=True, timeout=75)
 
 
-if __name__ == "__main__":
-    ready, producer_height = wait_for_transport_switch()
-    if not ready:
-        services = ("rpc",) if producer_height and producer_height >= 11 else (
-            "pillar", "pillar2", "pillar3", "observer", "rpc",
-        )
-        restart_bootstrap_services(services)
-        ready, _ = wait_for_transport_switch()
+def bootstrap_transport():
+    ready, producer_height, rpc_height = wait_for_transport_switch()
+    if ready:
+        return
+    services = ("rpc",) if producer_height is not None and producer_height >= 11 else (
+        "pillar", "pillar2", "pillar3", "observer", "rpc",
+    )
+    restart_bootstrap_services(services)
+    ready, new_producer, new_rpc = wait_for_transport_switch()
+    if not ready and (new_producer or 0) > (producer_height or 0) and (new_rpc or 0) > (rpc_height or 0):
+        print("Both isolated nodes advanced after restart. Waiting once more for the transport switch.", flush=True)
+        ready, _, _ = wait_for_transport_switch()
     if not ready:
         raise SystemExit("The isolated devnet did not pass the transport switch")
+
+
+if __name__ == "__main__":
+    bootstrap_transport()
