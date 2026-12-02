@@ -372,9 +372,15 @@ December 2, 2026. The receiver published the 6,837-byte acceptance archive
 and the 8,733-byte checkpoint archive `15554476242` at SHA-256
 `f89071d99152b9e363723c453e41c0a11e55c50732b80e64f26ef86d6c0d6479`.
 Replay of the signed checkpoint and refusal without Proof B both passed.
-The registered native Proof B step started at 00:04:23 UTC.
 [Windowed acceptance archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15554712378) ·
 [Windowed checkpoint archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15554476242)
+
+The receiver generated and verified the registered native Proof B from
+00:04:23 to 00:35:12 UTC. The same attempt published the 4,541-byte
+archive `15556580829` at SHA-256
+`d10054a00a48a3d77ec725874a822548b7afc3c6b1b6d6aab167255a52bc1991`.
+The SP1 wrapper started at 00:35:13 UTC after the upload.
+[Windowed native Proof B archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15556580829)
 
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
