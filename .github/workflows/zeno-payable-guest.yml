@@ -186,6 +186,7 @@ jobs:
       CORE_TOOL_SOURCE: 7eb05c01cb4cc200f331a832250cbe5acbe35c81
       CORE_TOOL_ARTIFACT: '15625231656'
       CORE_TOOL_ARCHIVE_SHA256: 94443c63aaf3cf354c3a11680e08fe699bfaec55efbda156d7cc6a4c3439b8ac
+      RELEASE_CAPTURE_JOURNAL: 64d5b20f8c5a96ec9df485f92e3786dd143aaa756f60a4f9bfff54a1c5beb980
       ELEMENT_THRESHOLD: '55000000'
       TRACE_GEN_WORKERS: '1'
       CHECKPOINTS_CHANNEL_CAPACITY: '2'
@@ -246,6 +247,7 @@ jobs:
           export CAPTURE_RUN="$RELEASE_CAPTURE_RUN" CAPTURE_ARTIFACT="$RELEASE_CAPTURE_ARTIFACT"
           export CAPTURE_SOURCE="$RELEASE_CAPTURE_SOURCE"
           JOURNAL="$(jq -er '.journal | select(test("^[0-9a-f]{64}$"))' recorded/statement.json)"
+          test "$JOURNAL" = "$RELEASE_CAPTURE_JOURNAL"
           WITNESS_SHA256="$(sha256sum < witness.json | cut -d ' ' -f 1)"
           CORE_TOOL_SHA256="$(sha256sum < "$host" | cut -d ' ' -f 1)"
           RELEASE_CAPTURE_SHA256="$(sha256sum < bitcoin/release-capture.sha256 | cut -d ' ' -f 1)"

@@ -32,12 +32,11 @@ timeout 20s gh api "$run" | jq -e '
   .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and
   .status == "completed" and .conclusion == "success"
 ' >/dev/null
-job="$(timeout 20s gh api "$run/jobs?per_page=20" | jq -ce '
-  .jobs[] | select(.head_sha == env.CAPTURE_SOURCE and .id == (env.CAPTURE_JOB | tonumber)
-    and .run_attempt == 1 and .name == "capture" and .conclusion == "success"
+timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
+  any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == (env.CAPTURE_JOB | tonumber)
+    and .run_attempt == 1 and .name == "capture" and .status == "completed" and .conclusion == "success"
     and any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
-  | {start: .started_at, end: .completed_at}
-')"
+' >/dev/null
 hydrate() {
   local kind="$1" id="$2" size="$3" sha256="$4"
   local format="${5:-$kind}" output="${6:-$work/recorded}"
@@ -54,28 +53,13 @@ hydrate() {
 }
 if [[ "$scope" = release ]]; then
   mkdir "$work/bitcoin"
-  artifacts="$(timeout 20s gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/artifacts?per_page=20")"
-  hydrate_release() {
-    local kind="$1" format="$2" output="$3" selected id size digest
-    selected="$(jq -er --arg name "payable-devnet-$kind" --argjson job "$job" '
-      [.artifacts[] | select(.name == $name)] | select(length == 1) | .[0] |
-      select(.created_at >= $job.start and .created_at <= $job.end and .expired == false and
-        (.digest | test("^sha256:[0-9a-f]{64}$")) and .size_in_bytes > 0 and .id > 0 and
-        .workflow_run.head_repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) |
-      [.id, .size_in_bytes, (.digest | ltrimstr("sha256:"))] | @tsv
-    ' <<<"$artifacts")"
-    IFS=$'\t' read -r id size digest <<<"$selected"
-    printf 'PAYABLE_CAPTURE_SELECTION %s %s %s %s\n' "$kind" "$id" "$size" "$digest"
-    hydrate "$kind" "$id" "$size" "$digest" "$format" "$output"
-    if [[ "$kind" = proposal ]]; then
-      printf 'RELEASE_CAPTURE_ARTIFACT=%s\n' "$id" >> "$GITHUB_ENV"
-    fi
-  }
-  hydrate_release proposal proposal "$work/recorded"
-  hydrate_release checkpoint release-checkpoint "$work/recorded"
-  hydrate_release bitcoin-handoff bitcoin-handoff "$work/bitcoin"
+  proposal_artifact=15635210732
+  hydrate proposal "$proposal_artifact" 14923 30ee34f19ebf031558a65b02ea85a9d89cc97ca8d1bd49e625611d8213af9839
+  hydrate checkpoint 15636610222 9732055 bc0d5cd36b048c1682f6dec66009434f3006ea0b034e0f0ea89d82f76b4497cc release-checkpoint
+  hydrate bitcoin-handoff 15635355658 12806 29f136743c5691d6bb14b37bf98cef597f9b9eff022ca4ed1c2c2d25adac35ff bitcoin-handoff "$work/bitcoin"
   bash research/zeno-payable-statement/devnet/check-release-capture.sh "$work"
-  printf 'RELEASE_CAPTURE_RUN=%s\nRELEASE_CAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_SOURCE" >> "$GITHUB_ENV"
+  printf 'RELEASE_CAPTURE_RUN=%s\nRELEASE_CAPTURE_SOURCE=%s\nRELEASE_CAPTURE_ARTIFACT=%s\n' \
+    "$CAPTURE_RUN" "$CAPTURE_SOURCE" "$proposal_artifact" >> "$GITHUB_ENV"
 else
   hydrate proposal 15622162656 14932 ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e
   if [[ "$scope" = checkpoint ]]; then
