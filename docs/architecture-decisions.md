@@ -3871,7 +3871,38 @@ active 64-doubling scalar can use 11 nonzero rounds by adding
 `3Q=Q+2Q` to the `5Q,7Q` table. The candidate needs one extra
 precomputed line and one fewer main-loop addition. The best
 10-addition schedule in the search uses five precomputation
-operations. Packed constraint counts require a compiled replay.
+operations.
+
+Runs `46808621874` and `46808621792`, both attempt 1, compared
+the 12- and 11-addition schedules at
+`65335105d9114fa49595958d8e79b029542641e1`. Both used the same
+retained release registration, 356-byte SP1 proof, adaptive
+digits, 47-row grid, 11/8 chunks and 16 KiB payload. Both replayed
+the native pairing class, matched their public and assigned
+statement digests and checked the complete Boolean witness.
+The candidate also rejected mutations to the linked `3Q` point
+and its Miller table value.
+
+| Measured schedule | Witness coordinates | Quadratic rows | Projected frame bytes |
+| --- | ---: | ---: | ---: |
+| Registered 12 additions | 611,194 | 5,179 | 10,735,282,664 |
+| Experimental 11 additions | 613,896 | 5,203 | 10,782,413,416 |
+
+The 12-addition statement reproduced digest
+`ce775d7d6c1543b0c4d1aaedf44c7a48c7bdf967a114804b120b600e5edb4b7c`.
+The 11-addition statement has digest
+`14238b07057ca2a215839c71795c53403aae02ec5c15d7b456cee9058a46b64d`.
+One fewer main-loop addition saves 540 private Miller coordinates
+and 730 private G2 line coordinates. The remaining private
+coordinates increase by 2,956, including 2,534 in the `3Q`
+Miller product, and shared coordinates increase by 1,016. The
+result adds 2,702 coordinates and exceeds 10 GiB by 44,995,176
+bytes at the registered grid. The same-domain envelope selects
+at most 2,784 forms at degree one or 2,496 at degree 64 for the
+candidate, including with 22/16 chunks. Both replays ran in plan
+mode with zero uploaded artifacts.
+[Registered schedule replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46808621874/job/143212874990) ·
+[Eleven-addition schedule replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46808621792/job/143212874511)
 
 Vercauteren's BN seed vectors `[u+1,u,u,-2u]` and
 `[2u,u+1,-u,u]` are nondegenerate at this seed. Both residue
