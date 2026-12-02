@@ -10,6 +10,14 @@ const WITNESS_LIMIT: u64 = 49_152;
 const PROOF_LIMIT: u64 = 536_870_912;
 const MAX_CYCLES: u64 = 300_000_000;
 
+fn cycle_limit() -> u64 {
+    let limit = env::var("ZENO_GUEST_MAX_CYCLES")
+        .map(|value| value.parse::<u64>().expect("invalid guest cycle limit"))
+        .unwrap_or(MAX_CYCLES);
+    assert!((1..=2_000_000_000).contains(&limit), "guest cycle limit out of bounds");
+    limit
+}
+
 fn read_witness(path: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     fs::File::open(path)
@@ -27,7 +35,7 @@ fn read_witness(path: &str) -> Vec<u8> {
 fn execute(client: &ProverClient, raw: &[u8], digest: &[u8]) {
     let (journal, report) = client
         .execute(ELF, &stdin(raw))
-        .max_cycles(MAX_CYCLES)
+        .max_cycles(cycle_limit())
         .run()
         .expect("positive guest execution failed");
     assert_eq!(journal.as_slice(), digest, "guest journal differs");
@@ -46,13 +54,15 @@ fn stdin(raw: &[u8]) -> ZKMStdin {
 
 fn reject(client: &ProverClient, name: &str, witness: &Value) {
     let raw = serde_json::to_vec(witness).expect("encode control witness");
-    assert!(
-        client
-            .execute(ELF, &stdin(&raw))
-            .max_cycles(MAX_CYCLES)
-            .run()
-            .is_err(),
-        "{name} unexpectedly executed successfully"
+    let error = client
+        .execute(ELF, &stdin(&raw))
+        .max_cycles(cycle_limit())
+        .run()
+        .expect_err("modified witness unexpectedly executed successfully");
+    assert_eq!(
+        error.to_string(),
+        "execution failed with exit code 1",
+        "{name} did not reach a guest refusal"
     );
     println!("BATCH_GUEST_REJECTED {name}");
 }
@@ -138,7 +148,7 @@ fn main() {
             // Bound the terminal global-memory shards on the hosted CPU runner.
             core.split_opts.memory = 32_768;
             let mut context = ZKMContextBuilder::default();
-            context.max_cycles(MAX_CYCLES);
+            context.max_cycles(cycle_limit());
             println!("BATCH_PROVER_CORE_STARTED memory_events_per_shard=32768");
             let (proof, _) = client
                 .prover

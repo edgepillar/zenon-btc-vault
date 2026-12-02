@@ -93,6 +93,8 @@ jobs:
       - name: Check the journal, guest key and refusal controls
         timeout-minutes: 10
         shell: bash
+        env:
+          ZENO_GUEST_MAX_CYCLES: '1200000000'
         run: |
           cd "$PAYABLE_GUEST_WORK"
           timeout 90s target/release/simple-go-host guest-key
