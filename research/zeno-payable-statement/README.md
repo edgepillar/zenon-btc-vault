@@ -38,4 +38,14 @@ The replay checks the four accepted setup batches and the assignments'
 proofs before it writes the candidate commitment and journal. The cold
 checkpoint includes only the disposable Zenon chain databases.
 
+The dedicated Bitcoin capture workflow preserves the synthetic funding
+blocks and the original signed Taproot packages from the same run. Before
+saving the handoff, it restores the funding tip into a fresh regtest node
+with wallet support disabled and checks both packages without submitting
+them. The archive includes the regtest blocks, registrations, targets and
+manifests. The release manifest binds the proposal and checkpoint digests
+to those Bitcoin records. A later release run must use the exact artifacts
+from the selected capture and verify Phase 2 acceptance and eligibility
+before submitting either package.
+
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)

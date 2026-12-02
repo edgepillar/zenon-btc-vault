@@ -1,6 +1,8 @@
 name: Zeno payable batch capture
 
 on:
+  push:
+    branches: [payable-devnet-bitcoin-capture]
   pull_request:
     branches: [main]
     paths:
@@ -24,13 +26,14 @@ env:
 
 jobs:
   capture:
+    if: github.event_name == 'pull_request' || github.repository == 'edgepillar/zenon-btc-vault'
     runs-on: ubuntu-24.04
     timeout-minutes: 58
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.0'
@@ -41,6 +44,8 @@ jobs:
           package-manager-cache: false
       - name: Bind the pending proposal to admitted devnet inputs
         shell: bash
+        env:
+          PAYABLE_BITCOIN_HANDOFF: ${{ github.event_name == 'push' }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/payable-devnet.XXXXXX")"
@@ -62,5 +67,17 @@ jobs:
         with:
           name: payable-devnet-checkpoint
           path: ${{ env.PAYABLE_CAPTURE }}/checkpoint.tar
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.event_name == 'push'
+        with:
+          name: payable-devnet-bitcoin-handoff
+          path: |
+            ${{ env.PAYABLE_CAPTURE }}/bitcoin-blocks.json
+            ${{ env.PAYABLE_CAPTURE }}/registrations.json
+            ${{ env.PAYABLE_CAPTURE }}/targets.json
+            ${{ env.PAYABLE_CAPTURE }}/bitcoin-handoff.json
+            ${{ env.PAYABLE_CAPTURE }}/release-capture.sha256
           if-no-files-found: error
           retention-days: 30

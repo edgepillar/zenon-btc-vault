@@ -13,7 +13,7 @@ build_vault() (
   local work="$1"
   local sdk="$work/sdk" vault="$work/vault-pr-19"
   checkout "$sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git bc1548d75473797f24bb3eb79f5594969c596e39
-  checkout "$vault" https://github.com/edgepillar/zenon-btc-vault.git 063eb81102b4646d49fed1cde66925f6e7123e44
+  checkout "$vault" https://github.com/edgepillar/zenon-btc-vault.git b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
   cd "$work/zeno/zeno-executor"
   timeout 5m go build -mod=readonly -trimpath -o "$work/zeno-exec" ./cmd/zeno-exec
   cd "$sdk"

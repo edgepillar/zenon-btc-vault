@@ -42,7 +42,14 @@ chmod 0644 "$devnet/config/gateway.json"
 (
   cd "$work/vault-pr-19"
   bash .github/scripts/install-bitcoind.sh "$work"
-  timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind"
+  handoff=()
+  if [[ "${PAYABLE_BITCOIN_HANDOFF:-false}" = true ]]; then
+    handoff=(--handoff)
+  fi
+  timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind" "${handoff[@]}"
+  if [[ ${#handoff[@]} -gt 0 ]]; then
+    timeout 2m python3 -B -m vault_evidence.multi_asset_regtest check-handoff "$work" "$work/bitcoind"
+  fi
 )
 
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
@@ -92,4 +99,7 @@ chmod 0600 "$work/checkpoint.tar"
 (
   cd "$work"
   sha256sum pending.json assigned-inputs.json proposal.json statement.json targets.json checkpoint.tar > capture.sha256
+  if [[ "${PAYABLE_BITCOIN_HANDOFF:-false}" = true ]]; then
+    sha256sum capture.sha256 bitcoin-handoff.json > release-capture.sha256
+  fi
 )
