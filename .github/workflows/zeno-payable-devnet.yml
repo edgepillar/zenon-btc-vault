@@ -109,6 +109,7 @@ jobs:
         env:
           PAYABLE_NATIVE_PREFLIGHT: ${{ github.ref_name != 'payable-devnet-preflight' }}
           PAYABLE_SUBMIT_MODE: ${{ (github.ref_name == 'payable-devnet-submit-preflight' || github.ref_name == 'payable-devnet-bitcoin-native') && 'preflight-payable' || '' }}
+          PAYABLE_REGISTRATION_SHA256: ${{ github.ref_name == 'payable-devnet-bitcoin-native' && '36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad' || '' }}
         run: timeout --kill-after=20s 40m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
 
   settlement:

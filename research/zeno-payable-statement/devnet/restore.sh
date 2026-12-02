@@ -85,6 +85,20 @@ done
 cd "$replay"
 printf 'PAYABLE_RESTORED proposal, statement and assigned proofs match\n'
 sha256sum proposal.json statement.json assigned-inputs.json
+if [[ "$submit_mode" = submit-payable ||
+      ( "$submit_mode" = preflight-payable && -n "${PAYABLE_REGISTRATION_SHA256:-}" ) ]]; then
+  (
+    cd "$GITHUB_WORKSPACE"
+    timeout 90s "$work/capture-witness" --authorizations "$recorded"
+    timeout 30s python3 -B -m vault_evidence.payable_authorizations "$recorded"
+    if [[ -n "${PAYABLE_REGISTRATION_SHA256:-}" ]]; then
+      [[ "$PAYABLE_REGISTRATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      timeout 20s python3 -B -m vault_evidence.payable_registration "$work"
+      printf '%s  %s\n' "$PAYABLE_REGISTRATION_SHA256" "$recorded/bitcoin-registration.json" |
+        sha256sum --check --strict
+    fi
+  )
+fi
 if [[ -n "$submit_mode" ]]; then
   submit_timeout=5m
   if [[ "$submit_mode" = submit-payable ]]; then
