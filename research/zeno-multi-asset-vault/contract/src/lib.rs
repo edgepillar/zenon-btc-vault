@@ -24,12 +24,19 @@ mod vault {
 
     #[contract_error]
     pub enum VaultError {
+        /// The outpoint, recipient program or payout amount is invalid.
         InvalidTarget = 1,
+        /// Registration requires a nonzero source asset deposit.
         MissingDeposit = 2,
+        /// The source deposit does not match the fixed satoshi payout.
         DepositAmountMismatch = 3,
+        /// This caller has already registered the outpoint.
         AlreadyRegistered = 4,
+        /// The outpoint has no vault record for this caller.
         UnknownVault = 5,
+        /// The asset, amount or recipient differs from the registration.
         TargetMismatch = 6,
+        /// The registered vault has already issued its authorization.
         AlreadyAuthorized = 7,
     }
 
