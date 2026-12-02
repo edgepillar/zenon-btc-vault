@@ -167,6 +167,13 @@ func capturePayable(work string) error {
 }
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--authorizations" {
+		if err := extractPayableAuthorizations(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "expected the owned devnet work directory")
 		os.Exit(2)

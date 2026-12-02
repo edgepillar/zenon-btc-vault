@@ -2,7 +2,12 @@ name: Zeno payable batch capture
 
 on:
   push:
-    branches: [payable-devnet-preflight, payable-devnet-settlement, payable-devnet-native-preflight, payable-devnet-submit-preflight]
+    branches:
+      - payable-devnet-preflight
+      - payable-devnet-settlement
+      - payable-devnet-native-preflight
+      - payable-devnet-submit-preflight
+      - payable-devnet-authorizations
   pull_request:
     branches: [main]
     paths:
@@ -118,3 +123,46 @@ jobs:
       - name: Verify the payable SubmitBatch profile
         shell: bash
         run: bash research/zeno-payable-statement/check.sh settlement
+
+  authorizations:
+    if: github.event_name == 'push' && github.ref_name == 'payable-devnet-authorizations' && github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Verify the original proposal and targets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh proposal
+      - name: Replay and independently verify both authorization paths
+        shell: bash
+        run: |
+          umask 077
+          research="$GITHUB_WORKSPACE/research"
+          work="$PAYABLE_RESTORE"
+          export GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+          source "$research/zeno-payable-statement/sources.sh"
+          checkout_capture_sources "$work"
+          build_capture_witness "$work" "$research"
+          timeout 90s "$work/capture-witness" --authorizations "$work/recorded"
+          timeout 30s python3 -B -m vault_evidence.payable_authorizations "$work/recorded"
+          cd "$work/recorded"
+          sha256sum payable-authorizations.json > payable-authorizations.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-authorization-paths
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.sha256
+          if-no-files-found: error
+          retention-days: 30

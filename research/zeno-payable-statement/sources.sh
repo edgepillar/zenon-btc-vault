@@ -25,7 +25,7 @@ build_capture_witness() (
   cp "$research/zeno-validity-statement/statement/statement.go" "$source/statement/payable.go" "$shared/"
   cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
     "$research/zeno-validity-devnet/witness.go" "$source/executor/payable.go" "$source/executor/replay.go" \
-    "$source/devnet/capture-main.go" "$command/"
+    "$source/devnet/capture-main.go" "$source/devnet/authorization.go" "$command/"
   cd "$executor"
   timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/payable-capture
 )

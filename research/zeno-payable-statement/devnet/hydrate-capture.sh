@@ -3,6 +3,11 @@ set -euo pipefail
 
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
+scope="${1:-checkpoint}"
+case "$scope" in
+  proposal|checkpoint) ;;
+  *) exit 2 ;;
+esac
 
 export CAPTURE_RUN=46907572606
 export CAPTURE_JOB=143553856186
@@ -36,5 +41,7 @@ hydrate() {
     research/zeno-payable-statement/devnet/read-capture.py "$kind" "$size" "$sha256" "$work/recorded"
 }
 hydrate proposal 15622162656 14932 ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e
-hydrate checkpoint 15622871682 9531857 8532c7babc40f75bb9978f537ecb688a3877eaa1f4e8b767aec14552ec9e1f46
+if [[ "$scope" = checkpoint ]]; then
+  hydrate checkpoint 15622871682 9531857 8532c7babc40f75bb9978f537ecb688a3877eaa1f4e8b767aec14552ec9e1f46
+fi
 printf 'PAYABLE_RESTORE=%s\n' "$work" >> "$GITHUB_ENV"
