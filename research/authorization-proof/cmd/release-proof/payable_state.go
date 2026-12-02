@@ -34,7 +34,7 @@ type payableStateClaim struct {
 type payableStateWitness struct {
 	Schema     string
 	Settlement payableSettlementCapture
-	Contract struct {
+	Contract   struct {
 		Contract      string
 		PreStateRoot  string
 		PostStateRoot string
