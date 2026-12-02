@@ -34,6 +34,7 @@ from .regtest_capture import prepare_registration
 
 MODULE = bytes.fromhex("b372ca2a5ba902364c07af2e2a2719acf4a524fcaed11b130588a77fa9ac73bd")
 GUEST_KEY = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
+PAYABLE_GUEST_KEY = "0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da"
 TAPROOT_PROFILE = "taproot-musig2"
 
 
@@ -116,14 +117,15 @@ def verify_contract(work, registration):
     return withdrawal, target, target_digest, proposal, pending
 
 
-def verify_eligible_batch(work, proposal, pending):
+def verify_eligible_batch(work, proposal, pending, *, payable=False):
     acceptance = read_json(work / "acceptance.json")
     statement = read_json(work / "statement.json", 2048)
     fixture = read_json(work / "fixture.json", 8192)
-    require(acceptance["schema"] == 1 and (acceptance["chainId"], acceptance["domain"], acceptance["batch"]) == (69, 1, 4),
+    schema, count, guest = (2, 7, PAYABLE_GUEST_KEY) if payable else (1, 3, GUEST_KEY)
+    require(acceptance["schema"] == schema and (acceptance["chainId"], acceptance["domain"], acceptance["batch"]) == (69, 1, 4),
             "Acceptance uses an unexpected profile")
     require(acceptance["genesis"] == pending["genesis"] and acceptance["inputSends"] == pending["sends"] and
-            b64(acceptance["commitment"]) == proposal and fixture["guestKey"] == acceptance["guestKey"] == GUEST_KEY and
+            b64(acceptance["commitment"]) == proposal and fixture["guestKey"] == acceptance["guestKey"] == guest and
             fixture["journal"] == acceptance["journal"] == statement["journal"], "Acceptance differs from the verified pending proposal")
     proof = bytes.fromhex(fixture["proof"])
     require(len(proof) == 256 and sha256(proof).hexdigest() == acceptance["proofSha256"], "The accepted proof digest differs")
@@ -131,6 +133,20 @@ def verify_eligible_batch(work, proposal, pending):
     cursor_key = bytes([3]) + pack(">I", 1)
     anchor_key = bytes([241]) + pack(">I", 1)
     before, accepted, eligible = (acceptance[name] for name in ("before", "accepted", "eligible"))
+    if payable:
+        require((pending["schema"], pending["domain"], pending["batch"], len(pending["sends"])) == (2, 1, 4, count)
+                and len(proposal) == 499 and proposal[18:30] == pack(">IQ", 1, 4),
+                "Unexpected payable commitment or admitted range")
+        native = read_json(work / "native.json", 2048)
+        require((native["height"], native["hash"], native["root"], native["journal"]) ==
+                (pending["height"], pending["hash"], pending["root"], statement["journal"]),
+                "Native payable journal differs from the selected checkpoint")
+        require(digest32(statement["preStateRoot"]) == proposal[46:78] and
+                digest32(statement["postStateRoot"]) == proposal[78:110], "Payable state roots differ")
+        chain_end = native["chainEnd"]
+        anchor_key += b"\x02"
+    else:
+        chain_end = statement["chainEnd"]
     require((before["height"], before["hash"], before["root"]) == (pending["height"], pending["hash"], pending["root"]),
             "The independently selected devnet checkpoint differs")
     require(read_leaf(before, "batch", batch_key) is None, "Proposal was already accepted when proving started")
@@ -144,10 +160,23 @@ def verify_eligible_batch(work, proposal, pending):
     submitted, finalizes = word(entry, 12), word(entry, 13)
     require(0 < submitted <= accepted["height"] < finalizes == eligible["finalizeAtHeight"] == eligible["height"] and
             finalizes - submitted == 30 and word(entry, 16) == 0, "The selected devnet entry is ineligible")
+    consumed = 4 + count
     cursor = read_leaf(eligible, "cursor", cursor_key)
-    require(cursor is not None and word(cursor, 0) == 7 and word(cursor, 1) == 5, "The validity cursor did not advance")
+    require(cursor is not None and word(cursor, 0) == consumed and word(cursor, 1) == 5, "The validity cursor did not advance")
     anchor = read_leaf(eligible, "anchor", anchor_key)
-    require(anchor == pack(">QQ", 5, 7) + digest32(statement["chainEnd"]), "The successor input link differs")
+    require(anchor == pack(">QQ", 5, consumed) + digest32(chain_end), "The successor input link differs")
+    if payable:
+        summary_offset = word(entry, 14)
+        require(summary_offset % 32 == 0 and 17 * 32 <= summary_offset <= len(entry) - 32,
+                "Invalid payable asset flow offset in the batch entry")
+        summary_size = word(entry, summary_offset // 32)
+        require(summary_size == 196 and entry[summary_offset + 32:summary_offset + 32 + summary_size] == proposal[299:-4],
+                "The eligible dual-asset summary differs from the proposal")
+        prior_cursor = read_leaf(before, "cursor", cursor_key)
+        require(prior_cursor is not None and word(prior_cursor, 0) == 4 and word(prior_cursor, 1) == 4 and
+                read_leaf(before, "anchor", anchor_key) is None, "Payable state was already advanced at the checkpoint")
+        require(read_leaf(accepted, "cursor", cursor_key) == cursor and read_leaf(accepted, "anchor", anchor_key) == anchor,
+                "Payable cursor or anchor changed before eligibility")
     return accepted, eligible
 
 

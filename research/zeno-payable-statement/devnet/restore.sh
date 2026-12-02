@@ -36,6 +36,11 @@ if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
   cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
   cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
 fi
+if [[ "$submit_mode" = submit-payable ]]; then
+  native_checkpoint="$research/zeno-native-checkpoint"
+  cp "$native_checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/"
+  GOPROXY=off GOSUMDB=off timeout 3m go build -trimpath -o "$work/verify-signatures" "$native_checkpoint/verify-signatures.go"
+fi
 build_capture_witness "$work" "$research"
 if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
   (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
@@ -89,4 +94,8 @@ if [[ -n "$submit_mode" ]]; then
     cd "$devnet"
     timeout "$submit_timeout" npm exec --offline -- tsx flows/validity-submit.ts "$submit_mode" "$recorded"
   )
+fi
+if [[ "$submit_mode" = submit-payable ]]; then
+  cd "$GITHUB_WORKSPACE"
+  timeout 10m python3 -B -m vault_evidence.native_checkpoint "$recorded" --payable "$work/verify-signatures"
 fi

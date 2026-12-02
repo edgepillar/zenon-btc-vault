@@ -338,12 +338,17 @@ jobs:
       - name: Verify the exact Groth16 handoff
         shell: bash
         run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
-      - name: Submit Batch 4 to the restored devnet and prove its acceptance
+      - name: Submit Batch 4 and retain its signed devnet checkpoint
         shell: bash
         env:
           PAYABLE_NATIVE_PREFLIGHT: 'true'
           PAYABLE_SUBMIT_MODE: submit-payable
         run: timeout --kill-after=30s 43m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
+      - name: Replay the signed checkpoint and cut state without the nodes
+        shell: bash
+        run: |
+          timeout 2m python3 -B -m vault_evidence.native_checkpoint "$PAYABLE_RESTORE/recorded" \
+            --replay-payable "$PAYABLE_RESTORE/verify-signatures"
       - name: Bind the acceptance evidence to the verified proof
         shell: bash
         run: |
@@ -362,14 +367,17 @@ jobs:
             .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value and
             .eligible.nextBatch == 5 and .eligible.consumed == 11
           ' acceptance.json >/dev/null
-          sha256sum acceptance.json > acceptance.sha256
-          acceptance_sha="$(cut -d ' ' -f 1 acceptance.sha256)"
-          jq --arg acceptanceSha256 "$acceptance_sha" '
+          sha256sum acceptance.json native.json native-checkpoint.json native-replay.json > acceptance.sha256
+          acceptance_sha="$(awk '$2 == "acceptance.json" {print $1}' acceptance.sha256)"
+          checkpoint_sha="$(awk '$2 == "native-checkpoint.json" {print $1}' acceptance.sha256)"
+          jq --arg acceptanceSha256 "$acceptance_sha" --arg checkpointSha256 "$checkpoint_sha" --slurpfile replay native-replay.json '
             {schema:1,repository:env.GITHUB_REPOSITORY,source:env.GITHUB_SHA,
              run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
              groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
-             fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,journal,guestKey,
-             send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height}
+             fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,
+             checkpointSha256:$checkpointSha256,journal,guestKey,
+             send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height,
+             cut:$replay[0].cut,headerSignatures:$replay[0].headerSignatures,cutStatePaths:$replay[0].cutStatePaths}
           ' acceptance.json > submission.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
@@ -378,5 +386,8 @@ jobs:
             ${{ env.PAYABLE_RESTORE }}/recorded/acceptance.json
             ${{ env.PAYABLE_RESTORE }}/recorded/acceptance.sha256
             ${{ env.PAYABLE_RESTORE }}/recorded/submission.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/native.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/native-checkpoint.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/native-replay.json
           if-no-files-found: error
           retention-days: 90
