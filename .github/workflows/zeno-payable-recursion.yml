@@ -16,6 +16,7 @@ env:
   TOOLS_ARTIFACT: '15631151152'
   PINNED_COMPRESSOR_SHA256: c42c0d298d1b54d00b81ae51a3b9e239575f417c1fe3c35e25d5c8aa95846475
   PINNED_WRAPPER_SHA256: b9a3bcd8bc976455864feffaba4c9dfbb458192fe8df14f91d90120264f94f1c
+  CIRCUIT_VK_SHA256: b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
   GOTOOLCHAIN: local
   GOWORK: 'off'
   GIT_TERMINAL_PROMPT: '0'
@@ -237,11 +238,14 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      attempt: ${{ steps.record.outputs.attempt }}
+      sha256: ${{ steps.prove.outputs.sha256 }}
     env:
       INPUT_ARTIFACT: ${{ needs.outer.outputs.artifact }}
       INPUT_ATTEMPT: ${{ needs.outer.outputs.attempt }}
       INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
-      CIRCUIT_VK_SHA256: b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
       GOGC: '60'
       RUST_LOG: info
       ZKM_IMM_WRAP_VK: 'false'
@@ -276,11 +280,13 @@ jobs:
         shell: bash
         run: WRAPPER_SHA256="$PINNED_WRAPPER_SHA256" bash research/zeno-validity-devnet/prove.sh groth16 "$PAYABLE_RECURSION"
       - name: Record the Groth16 proof and its outer proof input
+        id: record
         shell: bash
         env:
           OUTPUT_SHA256: ${{ steps.prove.outputs.sha256 }}
         run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff groth16 "$PAYABLE_RECURSION"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
         with:
           name: payable-devnet-groth16-proof
           path: |
@@ -288,5 +294,89 @@ jobs:
             ${{ env.PAYABLE_RECURSION }}/fixture.sha256
             ${{ env.PAYABLE_RECURSION }}/groth16.json
           compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+
+  submit:
+    needs: [outer, groth16]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      actions: read
+      contents: read
+    env:
+      INPUT_ARTIFACT: ${{ needs.groth16.outputs.artifact }}
+      INPUT_ATTEMPT: ${{ needs.groth16.outputs.attempt }}
+      INPUT_SHA256: ${{ needs.groth16.outputs.sha256 }}
+      OUTER_ARTIFACT: ${{ needs.outer.outputs.artifact }}
+      OUTER_ATTEMPT: ${{ needs.outer.outputs.attempt }}
+      OUTER_SHA256: ${{ needs.outer.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Hydrate the original payable checkpoint
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          bash research/zeno-payable-statement/devnet/hydrate-capture.sh
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ env.INPUT_ARTIFACT }}
+          path: ${{ env.PAYABLE_RESTORE }}/recorded
+          digest-mismatch: error
+      - name: Verify the exact Groth16 handoff
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
+      - name: Submit Batch 4 to the restored devnet and prove its acceptance
+        shell: bash
+        env:
+          PAYABLE_NATIVE_PREFLIGHT: 'true'
+          PAYABLE_SUBMIT_MODE: submit-payable
+        run: timeout --kill-after=30s 43m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
+      - name: Bind the acceptance evidence to the verified proof
+        shell: bash
+        run: |
+          umask 077
+          cd "$PAYABLE_RESTORE/recorded"
+          proof_sha="$(jq -er '.proof' fixture.json | xxd -r -p | sha256sum | cut -d ' ' -f 1)"
+          jq -e --arg proof "$proof_sha" '
+            .schema == 2 and .chainId == 69 and .domain == 1 and .batch == 4 and
+            .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and .proofSha256 == $proof and
+            (.inputSends | length) == 7 and (.admitted.ordinals | length) == 7 and
+            .before.nextBatch == 4 and .before.consumed == 4 and
+            .resumed.nextBatch == 4 and .resumed.consumed == 4 and
+            .accepted.receiveCode == 1 and .accepted.nextBatch == 5 and .accepted.consumed == 11 and
+            (.accepted.send | test("^[0-9a-f]{64}$")) and (.accepted.receive | test("^[0-9a-f]{64}$")) and
+            .eligible.height == .eligible.finalizeAtHeight and .eligible.height > .accepted.height and
+            .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value and
+            .eligible.nextBatch == 5 and .eligible.consumed == 11
+          ' acceptance.json >/dev/null
+          sha256sum acceptance.json > acceptance.sha256
+          acceptance_sha="$(cut -d ' ' -f 1 acceptance.sha256)"
+          jq --arg acceptanceSha256 "$acceptance_sha" '
+            {schema:1,repository:env.GITHUB_REPOSITORY,source:env.GITHUB_SHA,
+             run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
+             groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
+             fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,journal,guestKey,
+             send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height}
+          ' acceptance.json > submission.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-acceptance
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/recorded/acceptance.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/acceptance.sha256
+            ${{ env.PAYABLE_RESTORE }}/recorded/submission.json
           if-no-files-found: error
           retention-days: 90

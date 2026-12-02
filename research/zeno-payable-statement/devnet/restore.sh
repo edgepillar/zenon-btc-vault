@@ -5,8 +5,16 @@ umask 077
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
 work="$1"
+submit_mode="${PAYABLE_SUBMIT_MODE:-}"
+case "$submit_mode" in
+  ""|preflight-payable|submit-payable) ;;
+  *) exit 2 ;;
+esac
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
 recorded="$work/recorded"
+if [[ "$submit_mode" = submit-payable ]]; then
+  test -s "$recorded/fixture.json"
+fi
 (
   cd "$recorded"
   sha256sum --check --strict capture.sha256
@@ -32,7 +40,7 @@ build_capture_witness "$work" "$research"
 if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
   (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
 fi
-if [[ "${PAYABLE_SUBMIT_PREFLIGHT:-false}" = true ]]; then
+if [[ -n "$submit_mode" ]]; then
   test "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true
   devnet="$work/devnet"
   checkout "$devnet" https://github.com/Zeno-L2/zeno-devnet.git cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
@@ -72,9 +80,13 @@ done
 cd "$replay"
 printf 'PAYABLE_RESTORED proposal, statement and assigned proofs match\n'
 sha256sum proposal.json statement.json assigned-inputs.json
-if [[ "${PAYABLE_SUBMIT_PREFLIGHT:-false}" = true ]]; then
+if [[ -n "$submit_mode" ]]; then
+  submit_timeout=5m
+  if [[ "$submit_mode" = submit-payable ]]; then
+    submit_timeout=18m
+  fi
   (
     cd "$devnet"
-    timeout 5m npm exec --offline -- tsx flows/validity-submit.ts preflight-payable "$recorded"
+    timeout "$submit_timeout" npm exec --offline -- tsx flows/validity-submit.ts "$submit_mode" "$recorded"
   )
 fi

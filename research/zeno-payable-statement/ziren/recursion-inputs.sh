@@ -51,6 +51,14 @@ proof_bytes() {
   printf '%s\n' "$size"
 }
 
+check_groth16_fixture() {
+  jq -e '
+    .schema == "zeno-settlement-r4-groth16-v1" and .version == "v2.0.0" and
+    .verificationKeySha256 == env.CIRCUIT_VK_SHA256 and
+    .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and (.proof | test("^[0-9a-f]{512}$"))
+  ' "$1" >/dev/null
+}
+
 case "$1" in
   select)
     core="$(select_artifact "$CORE_RUN" "$CORE_JOB" "$CORE_SOURCE" .github/workflows/zeno-payable-guest.yml \
@@ -154,6 +162,14 @@ case "$1" in
     ' "$manifest" >/dev/null
     [[ "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
     printf '%s  %s\n' "$INPUT_SHA256" "$file" | sha256sum --check --strict
+    if [[ "$stage" = groth16 ]]; then
+      jq -e '
+        .inputArtifact == (env.OUTER_ARTIFACT | tonumber) and .inputAttempt == (env.OUTER_ATTEMPT | tonumber) and
+        .inputSha256 == env.OUTER_SHA256 and (.inputSha256 | test("^[0-9a-f]{64}$"))
+      ' "$manifest" >/dev/null
+      cmp fixture.sha256 <(printf '%s  %s\n' "$INPUT_SHA256" "$file")
+      check_groth16_fixture "$file"
+    fi
     ;;
   record-handoff)
     stage="$2"
@@ -166,11 +182,7 @@ case "$1" in
       tool_sha="$PINNED_COMPRESSOR_SHA256"
     fi
     if [[ "$stage" = groth16 ]]; then
-      jq -e '
-        .schema == "zeno-settlement-r4-groth16-v1" and .version == "v2.0.0" and
-        .verificationKeySha256 == env.CIRCUIT_VK_SHA256 and
-        .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and (.proof | test("^[0-9a-f]{512}$"))
-      ' "$file" >/dev/null
+      check_groth16_fixture "$file"
       printf '%s  %s\n' "$OUTPUT_SHA256" "$file" > fixture.sha256
     fi
     printf '%s  %s\n' "$OUTPUT_SHA256" "$file" | sha256sum --check --strict
