@@ -85,6 +85,13 @@ done
 cd "$replay"
 printf 'PAYABLE_RESTORED proposal, statement and assigned proofs match\n'
 sha256sum proposal.json statement.json assigned-inputs.json
+if [[ "$submit_mode" = submit-payable ]]; then
+  (
+    cd "$GITHUB_WORKSPACE"
+    timeout 90s "$work/capture-witness" --authorizations "$recorded"
+    timeout 30s python3 -B -m vault_evidence.payable_authorizations "$recorded"
+  )
+fi
 if [[ -n "$submit_mode" ]]; then
   submit_timeout=5m
   if [[ "$submit_mode" = submit-payable ]]; then

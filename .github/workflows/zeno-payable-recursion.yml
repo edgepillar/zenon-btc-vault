@@ -367,15 +367,17 @@ jobs:
             .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value and
             .eligible.nextBatch == 5 and .eligible.consumed == 11
           ' acceptance.json >/dev/null
-          sha256sum acceptance.json native.json native-checkpoint.json native-replay.json > acceptance.sha256
+          sha256sum acceptance.json native.json native-checkpoint.json native-replay.json payable-authorizations.json > acceptance.sha256
           acceptance_sha="$(awk '$2 == "acceptance.json" {print $1}' acceptance.sha256)"
           checkpoint_sha="$(awk '$2 == "native-checkpoint.json" {print $1}' acceptance.sha256)"
-          jq --arg acceptanceSha256 "$acceptance_sha" --arg checkpointSha256 "$checkpoint_sha" --slurpfile replay native-replay.json '
+          authorizations_sha="$(awk '$2 == "payable-authorizations.json" {print $1}' acceptance.sha256)"
+          jq --arg acceptanceSha256 "$acceptance_sha" --arg checkpointSha256 "$checkpoint_sha" \
+            --arg authorizationsSha256 "$authorizations_sha" --slurpfile replay native-replay.json '
             {schema:1,repository:env.GITHUB_REPOSITORY,source:env.GITHUB_SHA,
              run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
              groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
              fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,
-             checkpointSha256:$checkpointSha256,journal,guestKey,
+             checkpointSha256:$checkpointSha256,authorizationsSha256:$authorizationsSha256,journal,guestKey,
              send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height,
              cut:$replay[0].cut,headerSignatures:$replay[0].headerSignatures,cutStatePaths:$replay[0].cutStatePaths}
           ' acceptance.json > submission.json
@@ -389,5 +391,6 @@ jobs:
             ${{ env.PAYABLE_RESTORE }}/recorded/native.json
             ${{ env.PAYABLE_RESTORE }}/recorded/native-checkpoint.json
             ${{ env.PAYABLE_RESTORE }}/recorded/native-replay.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.json
           if-no-files-found: error
           retention-days: 90
