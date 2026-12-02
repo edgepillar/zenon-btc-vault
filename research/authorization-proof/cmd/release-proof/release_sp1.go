@@ -115,6 +115,7 @@ const (
 	sp1MillerGroupedPairBounds
 	sp1MillerGroupedStepBounds
 	sp1MillerPackedNarrowDigits
+	sp1MillerPackedFiveByOneDigits
 )
 
 // relation compiles public parameters with placeholder points when proof is nil.
@@ -166,6 +167,8 @@ func (s *sp1ReleaseStatement) relationWithWindow(proof *groth254.Proof, schedule
 			digits = directfp.MillerGroupedStepBounds
 		case sp1MillerPackedNarrowDigits:
 			digits = directfp.MillerPackedNarrowDigits
+		case sp1MillerPackedFiveByOneDigits:
+			digits = directfp.MillerPackedFiveByOneDigits
 		}
 		link.millerWindow = &sp1MillerWindow{
 			variable: variableWindow, fixed: fixedWindow,

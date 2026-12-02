@@ -88,6 +88,10 @@ on:
         description: Optional four-bit operand limit from 15 through 31 for a packed narrow plan
         type: number
         default: 0
+      sp1_window_five_by_one_digits:
+        description: Use five-bit left and one-bit right digits where the baseline four-bit digits do not fit
+        type: boolean
+        default: false
       sp1_window_dense_grid:
         description: Measure or open the registered 47-row adaptive grid with a 16 KiB payload
         type: boolean
@@ -577,6 +581,7 @@ jobs:
           RELEASE_SP1_WINDOW_PACKED_LOW_ROWS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_packed_low_rows }}
           RELEASE_SP1_WINDOW_PACKED_NARROW_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_packed_narrow_digits }}
           RELEASE_SP1_WINDOW_NARROW_OPERAND_LIMIT: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_narrow_operand_limit || '0' }}
+          RELEASE_SP1_WINDOW_FIVE_BY_ONE_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_five_by_one_digits }}
           RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sp1_window_dense_grid && (inputs.sprint_b == 'release-sp1-window-split-digits' || inputs.sprint_b == 'release-sp1-ciphertext-open') }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           RELEASE_SP1_WINDOW_PLAN_ONLY: ${{ (inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && inputs.sp1_window_plan_only }}

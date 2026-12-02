@@ -124,6 +124,10 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	groupedPairBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
 	groupedStepBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS") == "true"
 	packedNarrow := os.Getenv("RELEASE_SP1_WINDOW_PACKED_NARROW_DIGITS") == "true"
+	fiveByOne := os.Getenv("RELEASE_SP1_WINDOW_FIVE_BY_ONE_DIGITS") == "true"
+	if fiveByOne && packedNarrow {
+		t.Fatal("measure five-by-one digits independently of the expanded four-bit layout")
+	}
 	var narrowOperands int
 	if rawLimit := os.Getenv("RELEASE_SP1_WINDOW_NARROW_OPERAND_LIMIT"); rawLimit != "" && rawLimit != "0" {
 		limit, err := strconv.Atoi(rawLimit)
@@ -132,7 +136,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		}
 		narrowOperands = limit
 	}
-	packedLowRows := packedNarrow || os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
+	packedLowRows := fiveByOne || packedNarrow || os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
 	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds || packedLowRows
 	if experimental && (!denseGrid || !planOnly) {
 		t.Fatal("the experimental measurement requires a dense grid plan")
@@ -168,7 +172,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		productBudget = 2047
 		statement.lowRows = directfp.FoldedLowRowOptions{MaxTerms: productBudget, NarrowOperands: narrowOperands}
 	}
-	if packedNarrow {
+	if fiveByOne {
+		statement.millerLayout = sp1MillerPackedFiveByOneDigits
+	} else if packedNarrow {
 		statement.millerLayout = sp1MillerPackedNarrowDigits
 	} else if groupedStepBounds || packedLowRows {
 		statement.millerLayout = sp1MillerGroupedStepBounds
@@ -212,6 +218,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if packedLowRows {
 		t.Logf("SP1_WINDOW_PACKED_LOW_ROWS budget=%d expanded_narrow_digits=%t within_10_gib=%t",
 			productBudget, packedNarrow, sizeErr == nil && size <= capBytes)
+		if fiveByOne {
+			t.Log("SP1_WINDOW_DIGIT_FORMAT left=5 right=1 fallback=true")
+		}
 		if packedNarrow && narrowOperands != 0 {
 			t.Logf("SP1_WINDOW_NARROW_OPERAND_LIMIT operands=%d", narrowOperands)
 		}

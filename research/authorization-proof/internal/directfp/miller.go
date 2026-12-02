@@ -36,6 +36,7 @@ const (
 	MillerGroupedPairBounds
 	MillerGroupedStepBounds
 	MillerPackedNarrowDigits
+	MillerPackedFiveByOneDigits
 )
 
 // AssertMillerNormalization links the scale to X and Y. The inverse
@@ -123,10 +124,13 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	f := field{api: api}
 	if foldFixed {
 		format := &millerFoldedFormat
-		groupedSteps := digits == MillerGroupedStepBounds || digits == MillerPackedNarrowDigits
+		groupedSteps := digits == MillerGroupedStepBounds || digits == MillerPackedNarrowDigits || digits == MillerPackedFiveByOneDigits
 		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds || groupedSteps
 		if digits == MillerSplitDigits || adaptive {
 			format = &millerSplitFormat
+		}
+		if digits == MillerPackedFiveByOneDigits {
+			format = &millerFiveByOneFormat
 		}
 		f.compactFold = &foldedOperandCache{format: format, preferNarrow: adaptive}
 		f.groupFoldedBounds = groupedSteps

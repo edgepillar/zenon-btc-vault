@@ -19,9 +19,12 @@ const (
 	millerSplitLeftBits  = 6
 	millerSplitRightBits = 2
 	millerNarrowLeftBits = 4
+	millerFiveLeftBits   = 5
+	millerFiveRightBits  = 1
 	// A nonzero upper byte selects a different right digit width.
-	millerSplitFormatCode  = millerSplitRightBits<<8 | millerSplitLeftBits
-	millerNarrowFormatCode = millerSplitRightBits<<8 | millerNarrowLeftBits
+	millerSplitFormatCode     = millerSplitRightBits<<8 | millerSplitLeftBits
+	millerNarrowFormatCode    = millerSplitRightBits<<8 | millerNarrowLeftBits
+	millerFiveByOneFormatCode = millerFiveRightBits<<8 | millerFiveLeftBits
 )
 
 // Centered representatives preserve the monomials modulo the base field.
@@ -58,12 +61,13 @@ type foldedDigitFormat struct {
 }
 
 var (
-	regularFoldedFormat = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
-	millerFoldedFormat  = newFoldedDigitFormat(millerFoldedBits, nil)
-	g2FoldedFormat      = newFoldedDigitFormat(g2FoldedBits, nil)
-	millerWindowFormat  = newFoldedDigitFormat(millerWindowBits, nil)
-	millerSplitFormat   = newSplitFoldedDigitFormat(millerSplitLeftBits, millerSplitRightBits, millerSplitFormatCode, nil)
-	millerNarrowFormat  = newSplitFoldedDigitFormat(millerNarrowLeftBits, millerSplitRightBits, millerNarrowFormatCode, nil)
+	regularFoldedFormat  = newFoldedDigitFormat(limbBits, millerWideLimbMax[:])
+	millerFoldedFormat   = newFoldedDigitFormat(millerFoldedBits, nil)
+	g2FoldedFormat       = newFoldedDigitFormat(g2FoldedBits, nil)
+	millerWindowFormat   = newFoldedDigitFormat(millerWindowBits, nil)
+	millerSplitFormat    = newSplitFoldedDigitFormat(millerSplitLeftBits, millerSplitRightBits, millerSplitFormatCode, nil)
+	millerNarrowFormat    = newSplitFoldedDigitFormat(millerNarrowLeftBits, millerSplitRightBits, millerNarrowFormatCode, nil)
+	millerFiveByOneFormat = newSplitFoldedDigitFormat(millerFiveLeftBits, millerFiveRightBits, millerFiveByOneFormatCode, nil)
 )
 
 // The left operand is bounded or literal one. The right operand may
@@ -605,6 +609,8 @@ func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {
 		format = &millerSplitFormat
 	case millerNarrowFormatCode:
 		format = &millerNarrowFormat
+	case millerFiveByOneFormatCode:
+		format = &millerFiveByOneFormat
 	default:
 		return errors.New("invalid folded digit width")
 	}
