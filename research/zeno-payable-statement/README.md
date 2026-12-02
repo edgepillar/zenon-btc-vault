@@ -24,11 +24,9 @@ from the captured leaves and requires the same complete commitment.
 It refuses a missing interior call and a changed pre-state leaf.
 
 This uses a separate journal domain from the archived three-call proof.
-The hosted run retains a bounded synthetic witness. The payable guest
-workflow pins that archive to its source revision and producer run.
-It runs the same replay in Ziren, compares the public journal with the
-native result, and checks modified witnesses. Proof generation and a
-proof-bearing `SubmitBatch` on an isolated devnet remain open.
+The hosted run retains a bounded synthetic witness. Its first Ziren
+replay returned the same public journal and rejected four modified
+witnesses. [Synthetic replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46905009234/job/143544670062)
 
 The devnet capture funds two Bitcoin Core regtest outpoints, deploys the
 same WASM into a new chain-69 domain, and pauses the executor after the
@@ -37,5 +35,12 @@ admitted and unconsumed at a v3 Momentum observed on two local nodes.
 The replay checks the four accepted setup batches and the assignments'
 proofs before it writes the candidate commitment and journal. The cold
 checkpoint includes only the disposable Zenon chain databases.
+[Devnet capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/job/143553856186)
+
+The payable guest workflow now pins the admitted proposal archive to
+its source revision and producer run. It checks the guest ELF and key
+against the qualified synthetic run and compares the resulting journal
+with the devnet host replay. Proof generation and a proof-bearing
+`SubmitBatch` remain open.
 
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)

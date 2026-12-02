@@ -18,17 +18,21 @@ raw = sys.stdin.buffer.read(size + 1)
 if len(raw) != size or sha256(raw).hexdigest() != digest:
     raise SystemExit("Payable witness archive differs from the selected artifact")
 
+limits = {
+    "pending.json": 8192, "assigned-inputs.json": 49_152, "proposal.json": 49_152,
+    "statement.json": 2048, "targets.json": 2048, "capture.sha256": 1024,
+}
 with ZipFile(BytesIO(raw)) as archive:
     members = archive.infolist()
-    if len(members) != 1 or members[0].filename != "payable-wasm-witness.json":
-        raise SystemExit("Unexpected payable witness archive members")
-    member = members[0]
-    mode = stat.S_IFMT(member.external_attr >> 16)
-    if mode not in (0, stat.S_IFREG) or not 0 < member.file_size <= 49_152:
-        raise SystemExit("Unexpected payable witness member")
-    with archive.open(member) as source:
-        witness = source.read(49_153)
-    if len(witness) != member.file_size:
+    if len(members) != len(limits) or {item.filename for item in members} != set(limits):
+        raise SystemExit("Unexpected payable capture archive members")
+    for member in members:
+        mode = stat.S_IFMT(member.external_attr >> 16)
+        if mode not in (0, stat.S_IFREG) or not 0 < member.file_size <= limits[member.filename]:
+            raise SystemExit("Unexpected payable capture member")
+    with archive.open("proposal.json") as source:
+        witness = source.read(limits["proposal.json"] + 1)
+    if len(witness) != archive.getinfo("proposal.json").file_size:
         raise SystemExit("Payable witness member size differs")
 
 decoded = json.loads(witness)

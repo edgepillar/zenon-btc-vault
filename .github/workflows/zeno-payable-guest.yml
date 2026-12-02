@@ -16,13 +16,15 @@ permissions:
   contents: read
 
 env:
-  CAPTURE_RUN: '46902393470'
-  CAPTURE_JOB: '143535245796'
-  CAPTURE_SOURCE: 07c9277c66fee6d0b051f2db11f8cc5890820f33
-  CAPTURE_ARTIFACT: '15616192110'
-  CAPTURE_BYTES: '9770'
-  CAPTURE_SHA256: b3a1c8b4a3365b3f3c05cf6fff5b9fb5dd01c717e3b81fb005a551c070fab83e
-  JOURNAL: 9c774583537f1bb0504e7e030dbcfda7a852bb6b2796d4e0084164b4ad6794aa
+  CAPTURE_RUN: '46907572606'
+  CAPTURE_JOB: '143553856186'
+  CAPTURE_SOURCE: df417f016e275443c8680155f8166ddfeda2fa00
+  CAPTURE_ARTIFACT: '15622162656'
+  CAPTURE_BYTES: '14932'
+  CAPTURE_SHA256: ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e
+  JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
+  GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
+  GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
   GOTOOLCHAIN: local
   GOWORK: 'off'
   GIT_TERMINAL_PROMPT: '0'
@@ -48,7 +50,7 @@ jobs:
         with:
           go-version: '1.25.4'
           cache: false
-      - name: Verify the source and archive for the native WASM witness
+      - name: Verify the source and archive for the admitted devnet proposal
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,10 +68,11 @@ jobs:
           ' >/dev/null
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
             any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == (env.CAPTURE_JOB | tonumber)
-              and .name == "payable-statement" and .conclusion == "success")
+              and .name == "capture" and .conclusion == "success"
+              and any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
           ' >/dev/null
           timeout 20s gh api "$artifact" | jq -e '
-            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "payable-wasm-witness" and
+            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "payable-devnet-proposal" and
             .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
             .digest == ("sha256:" + env.CAPTURE_SHA256) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
             .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
@@ -97,5 +100,8 @@ jobs:
           ZENO_GUEST_MAX_CYCLES: '1200000000'
         run: |
           cd "$PAYABLE_GUEST_WORK"
-          timeout 90s target/release/simple-go-host guest-key
+          elf="$(find target/release/build -type f -name vault-guest)"
+          test -f "$elf"
+          printf '%s  %s\n' "$GUEST_ELF" "$elf" | sha256sum --check --strict
+          timeout 90s target/release/simple-go-host guest-key | grep -Fx "BATCH_GUEST_KEY $GUEST_KEY"
           timeout --kill-after=10s 7m target/release/simple-go-host execute witness.json "$JOURNAL"
