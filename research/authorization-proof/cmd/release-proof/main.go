@@ -25,6 +25,8 @@ func run(args []string) error {
 		return printAcceptedInstance(args[1], args[2])
 	case len(args) == 3 && args[0] == "check-payable-paths":
 		return printPayableStatePaths(args[1], args[2])
+	case len(args) == 3 && args[0] == "check-payable-settlement-paths":
+		return printPayableJoinedPaths(args[1], args[2])
 	case len(args) == 4 && args[0] == "select-registration":
 		return printRegistrationInstance(args[1], args[2], args[3])
 	case len(args) == 2 && args[0] == "prepare-registered":

@@ -33,12 +33,7 @@ type payableStateClaim struct {
 
 type payableStateWitness struct {
 	Schema     string
-	Settlement struct {
-		ChainID uint64
-		Genesis string
-		Domain  uint32
-		Batch   uint64
-	}
+	Settlement payableSettlementCapture
 	Contract struct {
 		Contract      string
 		PreStateRoot  string
@@ -115,10 +110,14 @@ func (state *payableStateSelection) decodeClaim(index int, raw payableStateClaim
 
 func decodePayableState(raw []byte) (payableStateSelection, error) {
 	var witness payableStateWitness
-	var selection payableStateSelection
 	if err := json.Unmarshal(raw, &witness); err != nil {
-		return selection, errors.New("invalid payable release witness")
+		return payableStateSelection{}, errors.New("invalid payable release witness")
 	}
+	return witness.decodeAuthorizationPaths()
+}
+
+func (witness payableStateWitness) decodeAuthorizationPaths() (payableStateSelection, error) {
+	var selection payableStateSelection
 	if witness.Schema != "payable-release-witness-v1" || witness.Settlement.ChainID != 69 ||
 		witness.Settlement.Genesis != sourceGenesis || witness.Settlement.Domain != 1 || witness.Settlement.Batch != 4 ||
 		len(witness.Claims) != payableClaimCount {

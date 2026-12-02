@@ -25,20 +25,24 @@ type payableStateCircuit struct {
 }
 
 func assertDifferentBytes(s smtCircuit, left, right []uints.U8) {
-	var matches frontend.Variable = 0
-	for i, value := range left {
-		matches = s.api.Add(matches, s.api.IsZero(s.api.Sub(s.b.Value(value), s.b.Value(right[i]))))
-	}
-	s.api.AssertIsDifferent(matches, len(left))
+	s.api.AssertIsEqual(sameBytes(s, left, right), 0)
 }
 
-func (c *payableStateCircuit) paths(s smtCircuit) [payableClaimCount * payableClaimPaths]pathDigests {
-	contract, pre, post := s.bytes(c.Contract[:]), s.bytes(c.PreRoot[:]), s.bytes(c.PostRoot[:])
+func sameBytes(s smtCircuit, left, right []uints.U8) frontend.Variable {
+	var differences frontend.Variable = 0
+	for i, value := range left {
+		differences = s.api.Add(differences, s.api.Sub(1, s.api.IsZero(s.api.Sub(s.b.Value(value), s.b.Value(right[i])))))
+	}
+	return s.api.IsZero(differences)
+}
+
+func payableAuthorizationPaths(s smtCircuit, contract, pre, post []uints.U8,
+	claims [payableClaimCount]payableStateClaimCircuit) [payableClaimCount * payableClaimPaths]pathDigests {
 	var paths [payableClaimCount * payableClaimPaths]pathDigests
 	var previousAsset, previousOwner, previousOutpoint []uints.U8
 	var previousInput frontend.Variable
 	zero := uints.NewU8Array(make([]byte, 32))
-	for i, claim := range c.Claims {
+	for i, claim := range claims {
 		asset, owner, target := s.bytes(claim.Asset[:]), s.bytes(claim.Owner[:]), s.bytes(claim.Target[:])
 		input := s.bytes(claim.Input[:])
 		outpoint := target[32:68]
@@ -83,7 +87,7 @@ func (c *payableStateCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	paths := c.paths(s)
+	paths := payableAuthorizationPaths(s, s.bytes(c.Contract[:]), s.bytes(c.PreRoot[:]), s.bytes(c.PostRoot[:]), c.Claims)
 	s.bind(hashPathSet(s, payableStateDomain, paths[:]), c.PathDigest)
 	return nil
 }

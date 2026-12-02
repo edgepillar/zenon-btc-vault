@@ -190,11 +190,16 @@ func loadSettlement(path string) (settlementCapture, membership, error) {
 }
 
 func decodeSettlementLeaf(leaf settlementLeaf, root digest) (membership, error) {
-	key := batchKey(1, 4)
-	fullKey, err := hex.DecodeString(settlementPrefix + hex.EncodeToString(key))
-	if err != nil || leaf.Key != hex.EncodeToString(key) || leaf.TreeKey != hex.EncodeToString(fullKey) ||
-		len(leaf.Value) != batchEntrySize {
-		return membership{}, errors.New("unexpected Settlement storage key or entry size")
+	if len(leaf.Value) != batchEntrySize {
+		return membership{}, errors.New("unexpected Settlement entry size")
+	}
+	return decodeSettlementPath(batchKey(1, 4), leaf, root)
+}
+
+func decodeSettlementPath(key []byte, leaf settlementLeaf, root digest) (membership, error) {
+	fullKey := append(fixedHex(settlementPrefix), key...)
+	if leaf.Key != hex.EncodeToString(key) || leaf.TreeKey != hex.EncodeToString(fullKey) {
+		return membership{}, errors.New("unexpected Settlement storage key")
 	}
 	return decodeMembership(sha3.Sum256(fullKey), root, leaf.Value, leaf.Proof)
 }
