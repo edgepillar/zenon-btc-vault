@@ -49,5 +49,6 @@ done
 test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-devnet_command 18m flows/multi-asset-capture.ts "$artifact" "$work/targets.json" "$work/verified-authorizations.json"
+# The two asset configurations and the Phase 1 finalization delay run at devnet block cadence.
+devnet_command 25m flows/multi-asset-capture.ts "$artifact" "$work/targets.json" "$work/verified-authorizations.json"
 timeout 4m python3 -B -m vault_evidence.multi_asset_regtest confirm "$work" "$work/bitcoind"

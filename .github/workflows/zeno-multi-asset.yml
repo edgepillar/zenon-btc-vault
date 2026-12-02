@@ -95,7 +95,7 @@ jobs:
           timeout 2m npm run typecheck
       - name: Verify the isolated Settlement to Bitcoin handoff
         shell: bash
-        timeout-minutes: 45
+        timeout-minutes: 50
         run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
