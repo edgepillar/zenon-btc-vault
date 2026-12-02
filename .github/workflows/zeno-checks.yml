@@ -574,7 +574,7 @@ jobs:
           fi
           if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true ]]; then
             timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
-              -run '^TestFoldedZeroProductSum$' ./internal/directfp
+              -run '^Test(FoldedZeroProductSum|MillerTorusSquare)$' ./internal/directfp
             format='SP1_WINDOW_LAYOUT_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
             timeout --kill-after=10s 33m /usr/bin/time -f "$format" go test -mod=readonly -count=1 -timeout 32m -v \
               -run '^TestSP1Groth16Windowed(Miller|Layout)$' ./cmd/release-proof | tee -a "$GITHUB_STEP_SUMMARY"
