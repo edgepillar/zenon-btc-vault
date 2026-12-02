@@ -79,7 +79,7 @@ func compileReleaseRelationWithBuilder(label string, circuit frontend.Circuit, b
 }
 
 func (r *linkedRelease) compileStage(label string, circuit frontend.Circuit) (constraint.ConstraintSystem, error) {
-	builder := r1cs.NewBuilder
+	var builder frontend.NewBuilder = r1cs.NewBuilder
 	if r != nil && r.lowRowBudget != 0 {
 		builder = directfp.PackFoldedLowRows(builder, r.lowRowBudget)
 	}
