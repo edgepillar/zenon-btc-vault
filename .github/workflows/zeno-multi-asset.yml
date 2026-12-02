@@ -1,0 +1,68 @@
+name: Zeno multi-asset vault contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'research/zeno-multi-asset-vault/**'
+      - '.github/workflows/zeno-multi-asset.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SDK_SHA: bc1548d75473797f24bb3eb79f5594969c596e39
+      EXECUTOR_SHA: a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Execute the pinned multi-asset contract tests
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/multi-asset-vault.XXXXXX")"
+          fetch_source() {
+            git init --quiet "$1"
+            timeout 120s git -C "$1" fetch --quiet --depth 1 "$2" "$3"
+            git -C "$1" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_source "$work/executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
+          fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
+          (
+            cd "$work/executor"
+            GOTOOLCHAIN=local GOWORK=off timeout 5m go build \
+              -mod=readonly -trimpath -o "$work/zeno-exec" ./cmd/zeno-exec
+          )
+          cd "$work/sdk"
+          rustc --version
+          cargo fetch --locked
+          cp -R "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/contract" examples/multi_asset_vault
+          cargo update --workspace --offline
+          python3 -B - <<'PY'
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          old = tomllib.loads(subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], text=True))
+          new = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          new["package"].remove({
+              "name": "multi_asset_vault", "version": "0.1.0",
+              "dependencies": ["zeno-contract", "zeno-testing"],
+          })
+          if new != old:
+              raise SystemExit("Only the local vault package may change the SDK lock")
+          PY
+          cargo build --locked --package cargo-zeno
+          ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
+          ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
