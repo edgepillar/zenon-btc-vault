@@ -1,0 +1,81 @@
+name: Zeno payable recursive proving tools
+
+on:
+  push:
+    branches: [payable-devnet-recursion-tools]
+
+permissions:
+  contents: read
+
+env:
+  GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
+  GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
+  GOTOOLCHAIN: local
+  GOWORK: 'off'
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: 'git@github.com:'
+
+jobs:
+  tools:
+    if: github.repository_owner == 'edgepillar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 57
+    env:
+      CARGO_BUILD_JOBS: '3'
+      RAYON_NUM_THREADS: '4'
+      RUSTFLAGS: '-C target-cpu=x86-64-v3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.25.4'
+          cache: false
+      - name: Build the compressor and wrapper for the qualified guest
+        id: build
+        timeout-minutes: 51
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-recursion-tools.XXXXXX")"
+          printf 'PAYABLE_TOOLS=%s\n' "$work" >> "$GITHUB_ENV"
+          bash research/zeno-validity-devnet/build-tools.sh "$work" payable
+      - name: Bind the binaries to the guest and this build
+        shell: bash
+        env:
+          COMPRESSOR_SHA256: ${{ steps.build.outputs.compressor_sha256 }}
+          WRAPPER_SHA256: ${{ steps.build.outputs.wrapper_sha256 }}
+        run: |
+          umask 077
+          cd "$PAYABLE_TOOLS"
+          test "$RUNNER_OS" = Linux && test "$(uname -m)" = x86_64
+          printf '%s  %s\n' "$COMPRESSOR_SHA256" validity-compressor "$WRAPPER_SHA256" validity-wrapper |
+            sha256sum --check --strict
+          compressor_bytes="$(stat -c%s validity-compressor)"
+          wrapper_bytes="$(stat -c%s validity-wrapper)"
+          test "$(df -PB1 . | awk 'NR == 2 { print $4 }')" -ge "$((10 * 1024**3 + compressor_bytes + wrapper_bytes + 1024**2))"
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg elf "$GUEST_ELF" --arg key "$GUEST_KEY" \
+            --arg compressor "$COMPRESSOR_SHA256" --argjson compressorBytes "$compressor_bytes" \
+            --arg wrapper "$WRAPPER_SHA256" --argjson wrapperBytes "$wrapper_bytes" \
+            '{schema:1,repository:$repository,source:$source,run:$run,attempt:$attempt,platform:"linux-x86_64",
+              guestElfSha256:$elf,guestKey:$key,tools:{
+                "validity-compressor":{sha256:$compressor,bytes:$compressorBytes},
+                "validity-wrapper":{sha256:$wrapper,bytes:$wrapperBytes}
+              }}' > tools.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-recursion-tools
+          path: |
+            ${{ env.PAYABLE_TOOLS }}/validity-compressor
+            ${{ env.PAYABLE_TOOLS }}/validity-wrapper
+            ${{ env.PAYABLE_TOOLS }}/tools.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30

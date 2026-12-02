@@ -11,6 +11,14 @@ const CORE_SHARDS: usize = 171;
 const LIVE_CORE_LIMIT: u64 = 512 * 1024 * 1024;
 const COMPRESSED_LIMIT: u64 = 16 * 1024 * 1024;
 
+fn live_core_limit() -> u64 {
+    let limit = env::var("ZENO_CORE_MAX_BYTES")
+        .map(|value| value.parse::<u64>().expect("invalid Core proof size limit"))
+        .unwrap_or(LIVE_CORE_LIMIT);
+    assert!((1..=2_147_483_648).contains(&limit), "Core proof size limit out of bounds");
+    limit
+}
+
 fn load(
     file: &str,
     digest: &[u8],
@@ -26,7 +34,7 @@ fn load(
 
 fn compress(client: &ProverClient, source: &str, output: &str, digest: &[u8], expected: Option<(u64, usize)>) {
     assert!(!Path::new(output).exists(), "proof output already exists");
-    let sizes = expected.map_or(1..=LIVE_CORE_LIMIT, |(size, _)| size..=size);
+    let sizes = expected.map_or_else(|| 1..=live_core_limit(), |(size, _)| size..=size);
     let bundle = load(source, digest, sizes);
     let (_, vk) = client.setup(ELF);
     client.verify(&bundle, &vk).expect("verify the retained core proof");
@@ -97,6 +105,10 @@ fn main() {
         prover: Box::new(CpuProver::from_prover(ZKMProver::uninitialized_with(Some(true)))),
     };
     match args.as_slice() {
+        [mode] if mode == "guest-key" => {
+            let (_, vk) = client.setup(ELF);
+            println!("SETTLEMENT_COMPRESSOR_GUEST_KEY {}", vk.bytes32());
+        }
         [mode, digest, source, output] if mode == "compress" || mode == "compress-live" => {
             let digest = hex::decode(digest).expect("witness SHA-256");
             assert_eq!(digest.len(), 32, "invalid witness digest length");
@@ -108,6 +120,6 @@ fn main() {
             assert_eq!(digest.len(), 32, "invalid witness digest length");
             verify_compressed(&client, file, &digest);
         }
-        _ => panic!("usage: compress|compress-live JOURNAL CORE COMPRESSED | verify-compressed JOURNAL COMPRESSED"),
+        _ => panic!("usage: guest-key | compress|compress-live JOURNAL CORE COMPRESSED | verify-compressed JOURNAL COMPRESSED"),
     }
 }
