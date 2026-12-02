@@ -1,8 +1,8 @@
-name: Zeno payable recursive proving tools
+name: Zeno payable recursive proving
 
 on:
   push:
-    branches: [payable-devnet-recursion-tools]
+    branches: [payable-devnet-recursion-tools, payable-devnet-recursion]
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ env:
 
 jobs:
   tools:
-    if: github.repository_owner == 'edgepillar'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && github.ref_name == 'payable-devnet-recursion-tools'
     runs-on: ubuntu-24.04
     timeout-minutes: 57
     env:
@@ -53,7 +53,8 @@ jobs:
         run: |
           umask 077
           cd "$PAYABLE_TOOLS"
-          test "$RUNNER_OS" = Linux && test "$(uname -m)" = x86_64
+          test "$RUNNER_OS" = Linux
+          test "$(uname -m)" = x86_64
           printf '%s  %s\n' "$COMPRESSOR_SHA256" validity-compressor "$WRAPPER_SHA256" validity-wrapper |
             sha256sum --check --strict
           compressor_bytes="$(stat -c%s validity-compressor)"
@@ -76,6 +77,100 @@ jobs:
             ${{ env.PAYABLE_TOOLS }}/validity-compressor
             ${{ env.PAYABLE_TOOLS }}/validity-wrapper
             ${{ env.PAYABLE_TOOLS }}/tools.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  compress:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && github.ref_name == 'payable-devnet-recursion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CORE_RUN: '46915638608'
+      CORE_JOB: '143588207221'
+      CORE_SOURCE: 7eb05c01cb4cc200f331a832250cbe5acbe35c81
+      TOOLS_RUN: '46922071821'
+      TOOLS_JOB: '143606191633'
+      TOOLS_SOURCE: eb84b340b5dffccfbbfe1785f41157a563bd2130
+      CAPTURE_RUN: '46907572606'
+      CAPTURE_ARTIFACT: '15622162656'
+      CAPTURE_SOURCE: df417f016e275443c8680155f8166ddfeda2fa00
+      WITNESS_SHA256: b63bbe610c49aa8b267c12f43cef8bc00462bebfabfd866b12effc0cdb0cdfca
+      JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
+      ZENO_CORE_MAX_BYTES: '2147483648'
+      ZENO_RECURSION_TIMEOUT_MINUTES: '320'
+      PROVER_CORE_CACHE_SIZE: '4'
+      FIX_RECURSION_SHAPES: 'true'
+      RAYON_NUM_THREADS: '4'
+      RUST_LOG: info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the successful Core and tools attempts
+        id: select
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh select
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CORE_RUN }}
+          artifact-ids: ${{ steps.select.outputs.core_id }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TOOLS_RUN }}
+          artifact-ids: ${{ steps.select.outputs.tools_id }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - name: Verify the proof and tools manifests and bytes
+        id: inputs
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh check "$PAYABLE_RECURSION"
+      - name: Compress and verify the full payable Core proof
+        id: compress
+        shell: bash
+        env:
+          INPUT_SHA256: ${{ steps.inputs.outputs.input_sha256 }}
+          COMPRESSOR_SHA256: ${{ steps.inputs.outputs.compressor_sha256 }}
+        run: bash research/zeno-validity-devnet/prove.sh compress "$PAYABLE_RECURSION"
+      - name: Record the recursive proof and its verified input
+        shell: bash
+        env:
+          CORE_ARTIFACT: ${{ steps.select.outputs.core_id }}
+          TOOLS_ARTIFACT: ${{ steps.select.outputs.tools_id }}
+          INPUT_SHA256: ${{ steps.inputs.outputs.input_sha256 }}
+          COMPRESSOR_SHA256: ${{ steps.inputs.outputs.compressor_sha256 }}
+          COMPRESSED_SHA256: ${{ steps.compress.outputs.sha256 }}
+        run: |
+          umask 077
+          cd "$PAYABLE_RECURSION"
+          bytes="$(stat -c%s compressed.bin)"
+          test "$bytes" -gt 0
+          test "$bytes" -le 16777216
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --argjson coreRun "$CORE_RUN" --argjson coreArtifact "$CORE_ARTIFACT" --arg coreSha256 "$INPUT_SHA256" \
+            --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolSha256 "$COMPRESSOR_SHA256" \
+            --arg elf "$GUEST_ELF" --arg key "$GUEST_KEY" --arg journal "$JOURNAL" \
+            --argjson bytes "$bytes" --arg sha256 "$COMPRESSED_SHA256" \
+            '{schema:1,repository:$repository,source:$source,run:$run,attempt:$attempt,
+              coreRun:$coreRun,coreArtifact:$coreArtifact,coreSha256:$coreSha256,
+              toolsRun:$toolsRun,toolsArtifact:$toolsArtifact,toolSha256:$toolSha256,
+              guestElfSha256:$elf,guestKey:$key,journal:$journal,bytes:$bytes,sha256:$sha256}' > compressed.json
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-compressed-proof
+          path: |
+            ${{ env.PAYABLE_RECURSION }}/compressed.bin
+            ${{ env.PAYABLE_RECURSION }}/compressed.json
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
