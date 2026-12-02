@@ -519,12 +519,12 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 	// The low equality is exact over the integers by the selected
 	// interval. Together with scalar divisibility, CRT forces equality
 	// since the product of the two moduli exceeds the discrepancy bound.
-	low, products := foldedProductSum(api, terms, format, true)
+	low, productCount := foldedProductSum(api, terms, format, true)
 	remainder := combineLimbs(api, target[:shape.lowColumns])
 	left := api.Sub(low, remainder, api.Mul(shape.lowPrime, quotient))
 	right := api.Mul(shape.lowRadix, carry)
 	if builder, packed := api.(*foldedLowBuilder); packed {
-		builder.add(foldedLowRow{api.Sub(left, right), shape.lowResidualBits, products})
+		builder.add(foldedLowRow{api.Sub(left, right), shape.lowResidualBits, productCount})
 	} else {
 		api.AssertIsEqual(left, right)
 	}
