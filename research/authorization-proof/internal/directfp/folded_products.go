@@ -117,6 +117,7 @@ type foldedOperand struct {
 type foldedOperandCache struct {
 	format       *foldedDigitFormat
 	preferNarrow bool
+	narrowLimit  int
 	values       []foldedOperand
 }
 
@@ -204,11 +205,7 @@ func literalLimbs(api frontend.API, digits Limbs) (*big.Int, bool) {
 	return value, true
 }
 
-func fitsNarrowMillerProducts(api frontend.API, products []weightedProduct) bool {
-	// Fifteen distinct variable operands at 64 left digits each give at
-	// most 960 products in either folded equation. Literal operands
-	// contribute only linear terms.
-	const maxOperands = 15
+func fitsNarrowMillerProducts(api frontend.API, products []weightedProduct, maxOperands int) bool {
 	lefts := make([]Limbs, 0, maxOperands)
 	for _, product := range products {
 		if _, literal := literalLimbs(api, product.left); literal {
@@ -459,8 +456,16 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 			panic("compact folded products require bounded operands")
 		}
 		format = f.compactFold.format
-		if f.compactFold.preferNarrow && fitsNarrowMillerProducts(api, products) {
-			format = &millerNarrowFormat
+		if f.compactFold.preferNarrow {
+			limit := f.compactFold.narrowLimit
+			if limit == 0 {
+				// Fifteen operands with 64 digits each fit the
+				// registered 1,023-product budget.
+				limit = 15
+			}
+			if fitsNarrowMillerProducts(api, products, limit) {
+				format = &millerNarrowFormat
+			}
 		}
 	}
 	terms := f.prepareFoldedTerms(products, wideStart, format)

@@ -35,6 +35,7 @@ const (
 	MillerAdaptiveDigits
 	MillerGroupedPairBounds
 	MillerGroupedStepBounds
+	MillerPackedNarrowDigits
 )
 
 // AssertMillerNormalization links the scale to X and Y. The inverse
@@ -122,12 +123,20 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	f := field{api: api}
 	if foldFixed {
 		format := &millerFoldedFormat
-		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds || digits == MillerGroupedStepBounds
+		groupedSteps := digits == MillerGroupedStepBounds || digits == MillerPackedNarrowDigits
+		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds || groupedSteps
 		if digits == MillerSplitDigits || adaptive {
 			format = &millerSplitFormat
 		}
 		f.compactFold = &foldedOperandCache{format: format, preferNarrow: adaptive}
-		f.groupFoldedBounds = digits == MillerGroupedStepBounds
+		f.groupFoldedBounds = groupedSteps
+		if digits == MillerPackedNarrowDigits {
+			builder, ok := api.(*foldedLowBuilder)
+			if !ok || builder.maxProducts < millerNarrowFormat.digits {
+				return errors.New("packed Miller digits require a low-row builder with a quadratic product budget")
+			}
+			f.compactFold.narrowLimit = builder.maxProducts / millerNarrowFormat.digits
+		}
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)

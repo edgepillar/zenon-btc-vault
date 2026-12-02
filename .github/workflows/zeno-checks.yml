@@ -80,6 +80,10 @@ on:
         description: Measure packed integer low congruences in the dense adaptive layout plan
         type: boolean
         default: false
+      sp1_window_packed_narrow_digits:
+        description: Apply four-bit left digits up to the packed row product budget in the dense adaptive layout plan
+        type: boolean
+        default: false
       sp1_window_dense_grid:
         description: Measure or open the registered 47-row adaptive grid with a 16 KiB payload
         type: boolean
@@ -567,6 +571,7 @@ jobs:
           RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_grouped_pair_bounds }}
           RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_grouped_step_bounds }}
           RELEASE_SP1_WINDOW_PACKED_LOW_ROWS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_packed_low_rows }}
+          RELEASE_SP1_WINDOW_PACKED_NARROW_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_packed_narrow_digits }}
           RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sp1_window_dense_grid && (inputs.sprint_b == 'release-sp1-window-split-digits' || inputs.sprint_b == 'release-sp1-ciphertext-open') }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           RELEASE_SP1_WINDOW_PLAN_ONLY: ${{ (inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && inputs.sp1_window_plan_only }}

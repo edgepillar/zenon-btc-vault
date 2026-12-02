@@ -122,7 +122,8 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	elevenAdditions := schedule == &sp1ElevenAdditionSchedule
 	groupedPairBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
 	groupedStepBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS") == "true"
-	packedLowRows := os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
+	packedNarrow := os.Getenv("RELEASE_SP1_WINDOW_PACKED_NARROW_DIGITS") == "true"
+	packedLowRows := packedNarrow || os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
 	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds || packedLowRows
 	if experimental && (!denseGrid || !planOnly) {
 		t.Fatal("the experimental measurement requires a dense grid plan")
@@ -158,7 +159,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		productBudget = 2047
 		statement.lowRowBudget = productBudget
 	}
-	if groupedStepBounds || packedLowRows {
+	if packedNarrow {
+		statement.millerLayout = sp1MillerPackedNarrowDigits
+	} else if groupedStepBounds || packedLowRows {
 		statement.millerLayout = sp1MillerGroupedStepBounds
 	} else if groupedPairBounds {
 		statement.millerLayout = sp1MillerGroupedPairBounds
@@ -198,7 +201,8 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		t.Logf("SP1_WINDOW_ELEVEN_ADDITIONS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	}
 	if packedLowRows {
-		t.Logf("SP1_WINDOW_PACKED_LOW_ROWS budget=%d within_10_gib=%t", productBudget, sizeErr == nil && size <= capBytes)
+		t.Logf("SP1_WINDOW_PACKED_LOW_ROWS budget=%d expanded_narrow_digits=%t within_10_gib=%t",
+			productBudget, packedNarrow, sizeErr == nil && size <= capBytes)
 	} else if groupedStepBounds {
 		t.Logf("SP1_WINDOW_GROUPED_STEP_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	} else if groupedPairBounds {
