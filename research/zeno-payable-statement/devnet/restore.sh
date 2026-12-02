@@ -27,9 +27,11 @@ if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
     0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
   cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
   cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
-  (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
 fi
 build_capture_witness "$work" "$research"
+if [[ "${PAYABLE_NATIVE_PREFLIGHT:-false}" = true ]]; then
+  (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
+fi
 
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
 nodes=(pillar pillar2 pillar3 observer rpc)
