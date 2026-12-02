@@ -1124,7 +1124,7 @@ jobs:
         working-directory: research/authorization-proof
         run: |
           timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 90s -v \
-            -run '^Test(FoldedGroupedInterval|Miller(Torus(Square|MixedStep)|CyclotomicMixedStep))$' ./internal/directfp
+            -run '^Test(Folded(GroupedInterval|PackedLowRows)|Miller(Torus(Square|MixedStep)|CyclotomicMixedStep))$' ./internal/directfp
 
   praxis-sis-reference:
     if: >-

@@ -63,7 +63,7 @@ func (c *foldedPackedProductsCircuit) Define(api frontend.API) error {
 	return nil
 }
 
-type signedPackedLowRowsCircuit struct{ First, Second frontend.Variable }
+type signedPackedLowRowsCircuit struct{ First, Second, Deferred frontend.Variable }
 
 func (c *signedPackedLowRowsCircuit) Define(api frontend.API) error {
 	packed := api.(*foldedLowBuilder)
@@ -71,6 +71,11 @@ func (c *signedPackedLowRowsCircuit) Define(api frontend.API) error {
 		api.ToBinary(api.Add(value, 7), 4)
 		packed.add(foldedLowRow{value: value, bits: 4})
 	}
+	api.Compiler().Defer(func(api frontend.API) error {
+		api.ToBinary(api.Add(c.Deferred, 7), 4)
+		packed.add(foldedLowRow{value: c.Deferred, bits: 4})
+		return nil
+	})
 	return nil
 }
 
@@ -107,9 +112,10 @@ func TestFoldedPackedLowRows(t *testing.T) {
 	}{
 		{"valid products", packed, &valid, true},
 		{"changed product", packed, &changed, false},
-		{"zero residuals", signed, &signedPackedLowRowsCircuit{0, 0}, true},
-		{"opposite residuals", signed, &signedPackedLowRowsCircuit{-1, 1}, false},
-		{"radix cancellation outside range", signed, &signedPackedLowRowsCircuit{-16, 1}, false},
+		{"zero residuals", signed, &signedPackedLowRowsCircuit{0, 0, 0}, true},
+		{"opposite residuals", signed, &signedPackedLowRowsCircuit{-1, 1, 0}, false},
+		{"radix cancellation outside range", signed, &signedPackedLowRowsCircuit{-16, 1, 0}, false},
+		{"changed deferred residual", signed, &signedPackedLowRowsCircuit{0, 0, 1}, false},
 	} {
 		input, err := frontend.NewWitness(fixture.assignment, scalar)
 		if err != nil {

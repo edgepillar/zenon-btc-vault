@@ -21,6 +21,7 @@ type foldedLowBuilder struct {
 	rows        []foldedLowRow
 	maxBits     int
 	maxProducts int
+	flushed     bool
 }
 
 // PackFoldedLowRows groups exact integer low congruences within a
@@ -45,7 +46,8 @@ func PackFoldedLowRows(builder frontend.NewBuilder, maxTerms int) frontend.NewBu
 }
 
 func (b *foldedLowBuilder) add(row foldedLowRow) {
-	if row.bits > b.maxBits || row.products > b.maxProducts {
+	// A later compiler callback can add a row after this batch flushes.
+	if b.flushed || row.bits > b.maxBits || row.products > b.maxProducts {
 		b.AssertIsEqual(row.value, 0)
 		return
 	}
@@ -53,6 +55,7 @@ func (b *foldedLowBuilder) add(row foldedLowRow) {
 }
 
 func (b *foldedLowBuilder) flush() {
+	b.flushed = true
 	// Prefer to place expensive rows first so smaller rows can fill
 	// their remaining product budget.
 	slices.SortStableFunc(b.rows, func(a, c foldedLowRow) int {
@@ -87,4 +90,5 @@ func (b *foldedLowBuilder) flush() {
 	for _, row := range packed {
 		b.AssertIsEqual(row.value, 0)
 	}
+	b.rows = nil
 }
