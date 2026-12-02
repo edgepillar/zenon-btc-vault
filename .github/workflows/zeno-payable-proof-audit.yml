@@ -1,0 +1,86 @@
+name: Payable Groth16 evidence audit
+
+on:
+  push:
+    branches: [audit-payable-groth16]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_RUN: '46940295960'
+      SOURCE_JOB: '143836806700'
+      SOURCE_REVISION: 06d5d85143f151b8f0e0981ed076c98c0d09938d
+      PROOF_ARCHIVE: '15662024190'
+      PROOF_ARCHIVE_SHA256: 15ac60b6a38fdd688d80e546e98e63e6d5ad0809547a10f2ecb5af8d08dccf32
+      FIXTURE_SHA256: fb0457faf92f30c9e9d532f8d0923b84058c433d5b736037b29b975ed128a838
+      JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Verify the selected proof producer and archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/jobs/$SOURCE_JOB" | jq -e '
+            .id == (env.SOURCE_JOB | tonumber) and .run_id == (env.SOURCE_RUN | tonumber) and
+            .run_attempt == 1 and .head_sha == env.SOURCE_REVISION and .name == "groth16" and
+            .status == "completed" and .conclusion == "success" and
+            any(.steps[]; .name == "Generate and verify the Groth16 proof" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$api/artifacts/$PROOF_ARCHIVE" | jq -e '
+            .id == (env.PROOF_ARCHIVE | tonumber) and .name == "payable-devnet-groth16-proof" and
+            .expired == false and .size_in_bytes == 2354 and .digest == ("sha256:" + env.PROOF_ARCHIVE_SHA256) and
+            .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_REVISION and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          artifact-ids: ${{ env.PROOF_ARCHIVE }}
+          path: ${{ runner.temp }}/payable-proof-audit
+          digest-mismatch: error
+      - name: Verify both Groth16 profiles and reject mismatched proofs
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-offline-audit.XXXXXX")"
+          audit=research/zeno-release-audit
+          fixture="$RUNNER_TEMP/payable-proof-audit/fixture.json"
+          legacy="$audit/fixture/fixture.json"
+          printf '%s  %s\n' "$FIXTURE_SHA256" "$fixture" | sha256sum --check --strict
+          GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" \
+            timeout --kill-after=5s 9m bash "$audit/build-checker.sh" "$work"
+          checker="$work/checker/verify-groth16"
+          key="$work/checker/groth16_vk.bin"
+          legacy_journal="$(jq -er .journal "$legacy")"
+          "$checker" "$key" "$legacy_journal" < "$legacy"
+          "$checker" --payable "$key" "$JOURNAL" < "$fixture"
+
+          require_rejection() {
+            local control="$1" status=0
+            shift
+            "$checker" "$@" || status=$?
+            test "$status" = 1
+            printf 'PAYABLE_GROTH16_CONTROL_REFUSED %s\n' "$control"
+          }
+          require_rejection legacy-profile "$key" "$JOURNAL" < "$fixture"
+          require_rejection payable-profile --payable "$key" "$legacy_journal" < "$legacy"
+          require_rejection wrong-journal --payable "$key" "$legacy_journal" < "$fixture"
+          jq --slurpfile other "$legacy" '.proof = $other[0].proof' "$fixture" > "$work/changed.json"
+          require_rejection different-proof --payable "$key" "$JOURNAL" < "$work/changed.json"
+          printf 'PAYABLE_GROTH16_OFFLINE_VERIFIED %s %s\n' "$JOURNAL" "$FIXTURE_SHA256"
