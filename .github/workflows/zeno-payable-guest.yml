@@ -2,7 +2,7 @@ name: Zeno payable batch guest
 
 on:
   push:
-    branches: [payable-devnet-core]
+    branches: [payable-devnet-core, payable-devnet-bitcoin-core]
   pull_request:
     branches: [main]
     paths:
@@ -42,6 +42,7 @@ env:
 
 jobs:
   execute:
+    if: github.ref_name != 'payable-devnet-bitcoin-core'
     runs-on: ubuntu-24.04
     timeout-minutes: 57
     outputs:
@@ -171,6 +172,94 @@ jobs:
           path: |
             ${{ env.PAYABLE_CORE_WORK }}/proof.bin
             ${{ env.PAYABLE_CORE_WORK }}/proof.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  release-core:
+    if: github.event_name == 'push' && github.ref_name == 'payable-devnet-bitcoin-core' && github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CORE_TOOL_RUN: '46915638608'
+      CORE_TOOL_JOB: '143582709079'
+      CORE_TOOL_SOURCE: 7eb05c01cb4cc200f331a832250cbe5acbe35c81
+      CORE_TOOL_ARTIFACT: '15625231656'
+      CORE_TOOL_ARCHIVE_SHA256: 94443c63aaf3cf354c3a11680e08fe699bfaec55efbda156d7cc6a4c3439b8ac
+      ELEMENT_THRESHOLD: '55000000'
+      TRACE_GEN_WORKERS: '1'
+      CHECKPOINTS_CHANNEL_CAPACITY: '2'
+      RECORDS_AND_TRACES_CHANNEL_CAPACITY: '1'
+      ZENO_GUEST_MAX_CYCLES: '1200000000'
+      ZENO_CORE_MAX_BYTES: '2147483648'
+      RUST_LOG: zkm_core_machine::utils::prove=info,zkm_prover=info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the paired Settlement and Bitcoin capture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+      - name: Select the qualified Ziren host without reusing its original witness
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$RUNNER_OS" = Linux
+          test "$(uname -m)" = x86_64
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/jobs/$CORE_TOOL_JOB" | jq -e '
+            .id == (env.CORE_TOOL_JOB | tonumber) and .run_id == (env.CORE_TOOL_RUN | tonumber) and
+            .run_attempt == 1 and .head_sha == env.CORE_TOOL_SOURCE and .name == "execute" and
+            .status == "completed" and .conclusion == "success" and
+            any(.steps[]; .name == "Check the journal, guest key and refusal controls" and .conclusion == "success") and
+            any(.steps[]; .name == "Record the qualified Core tool" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$api/artifacts/$CORE_TOOL_ARTIFACT" | jq -e '
+            .id == (env.CORE_TOOL_ARTIFACT | tonumber) and .name == "payable-core-inputs" and
+            .expired == false and .size_in_bytes == 85337979 and .digest == ("sha256:" + env.CORE_TOOL_ARCHIVE_SHA256) and
+            .workflow_run.id == (env.CORE_TOOL_RUN | tonumber) and .workflow_run.head_sha == env.CORE_TOOL_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+            .workflow_run.head_repository_id == .workflow_run.repository_id
+          ' >/dev/null
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CORE_TOOL_RUN }}
+          artifact-ids: ${{ env.CORE_TOOL_ARTIFACT }}
+          path: ${{ env.PAYABLE_RESTORE }}/tool
+          digest-mismatch: error
+      - name: Execute the new witness and prove its exact journal
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          host=target/release/simple-go-host
+          cd "$work"
+          test -f "tool/$host" && test ! -L "tool/$host"
+          test "$(stat -c%s "tool/$host")" -gt 0
+          mv tool/target target
+          install -m 0600 recorded/proposal.json witness.json
+          jq -e '.schema == 2 and (.inputs | length) == 7' witness.json >/dev/null
+          export CAPTURE_RUN="$RELEASE_CAPTURE_RUN" CAPTURE_ARTIFACT="$RELEASE_CAPTURE_ARTIFACT"
+          export CAPTURE_SOURCE="$RELEASE_CAPTURE_SOURCE"
+          JOURNAL="$(jq -er '.journal | select(test("^[0-9a-f]{64}$"))' recorded/statement.json)"
+          WITNESS_SHA256="$(sha256sum < witness.json | cut -d ' ' -f 1)"
+          CORE_TOOL_SHA256="$(sha256sum < "$host" | cut -d ' ' -f 1)"
+          RELEASE_CAPTURE_SHA256="$(sha256sum < bitcoin/release-capture.sha256 | cut -d ' ' -f 1)"
+          export JOURNAL WITNESS_SHA256 CORE_TOOL_SHA256 RELEASE_CAPTURE_SHA256
+          chmod 0500 "$host"
+          timeout 90s "$host" guest-key | grep -Fx "BATCH_GUEST_KEY $GUEST_KEY"
+          timeout --kill-after=10s 7m "$host" execute witness.json "$JOURNAL"
+          bash "$GITHUB_WORKSPACE/research/zeno-payable-statement/ziren/prove-core.sh" "$work"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-release-core-proof
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/proof.bin
+            ${{ env.PAYABLE_RESTORE }}/proof.json
           if-no-files-found: error
           compression-level: 0
           retention-days: 30

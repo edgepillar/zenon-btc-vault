@@ -67,11 +67,15 @@ if [[ "$scope" = release ]]; then
     IFS=$'\t' read -r id size digest <<<"$selected"
     printf 'PAYABLE_CAPTURE_SELECTION %s %s %s %s\n' "$kind" "$id" "$size" "$digest"
     hydrate "$kind" "$id" "$size" "$digest" "$format" "$output"
+    if [[ "$kind" = proposal ]]; then
+      printf 'RELEASE_CAPTURE_ARTIFACT=%s\n' "$id" >> "$GITHUB_ENV"
+    fi
   }
   hydrate_release proposal proposal "$work/recorded"
   hydrate_release checkpoint release-checkpoint "$work/recorded"
   hydrate_release bitcoin-handoff bitcoin-handoff "$work/bitcoin"
   bash research/zeno-payable-statement/devnet/check-release-capture.sh "$work"
+  printf 'RELEASE_CAPTURE_RUN=%s\nRELEASE_CAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_SOURCE" >> "$GITHUB_ENV"
 else
   hydrate proposal 15622162656 14932 ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e
   if [[ "$scope" = checkpoint ]]; then

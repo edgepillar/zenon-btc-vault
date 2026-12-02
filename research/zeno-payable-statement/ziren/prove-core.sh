@@ -9,6 +9,9 @@ source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
 cd "$work"
 host=target/release/simple-go-host
 [[ "$CORE_TOOL_SHA256" =~ ^[0-9a-f]{64}$ && "$WITNESS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+if [[ -n "${RELEASE_CAPTURE_SHA256:-}${CORE_TOOL_ARCHIVE_SHA256:-}" ]]; then
+  [[ "$RELEASE_CAPTURE_SHA256" =~ ^[0-9a-f]{64}$ && "$CORE_TOOL_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+fi
 printf '%s  %s\n' "$CORE_TOOL_SHA256" "$host" "$WITNESS_SHA256" witness.json | sha256sum --check --strict
 chmod 0500 "$host"
 timeout 90s "$host" guest-key | grep -Fx "BATCH_GUEST_KEY $GUEST_KEY"
@@ -32,7 +35,9 @@ jq -n --arg repo "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
   --argjson capture "$CAPTURE_RUN" --argjson artifact "$CAPTURE_ARTIFACT" --arg captureSource "$CAPTURE_SOURCE" \
   --arg witness "$WITNESS_SHA256" --arg journal "$JOURNAL" --arg elf "$GUEST_ELF" \
   --arg guestKey "$GUEST_KEY" --arg tool "$CORE_TOOL_SHA256" --argjson bytes "$size" --arg sha256 "$digest" \
+  --arg release "${RELEASE_CAPTURE_SHA256:-}" --arg toolArchive "${CORE_TOOL_ARCHIVE_SHA256:-}" \
   '{repository:$repo,source:$source,run:$run,attempt:$attempt,captureRun:$capture,captureArtifact:$artifact,
     captureSource:$captureSource,witnessSha256:$witness,journal:$journal,guestElfSha256:$elf,
-    guestKey:$guestKey,coreToolSha256:$tool,bytes:$bytes,sha256:$sha256}' > proof.json
+    guestKey:$guestKey,coreToolSha256:$tool,bytes:$bytes,sha256:$sha256} +
+    if $release == "" then {} else {releaseCaptureSha256:$release,coreToolArchiveSha256:$toolArchive} end' > proof.json
 printf 'PAYABLE_CORE_SHA256 %s %s\n' "$size" "$digest"
