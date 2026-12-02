@@ -21,3 +21,16 @@ It builds the WASM and invokes it through the SDK's `zeno-exec` harness. The
 test uses two callers, distinct assets and two outpoints in one transaction.
 It checks both successful authorizations and refusal of altered terms,
 foreign callers, repeat registration and repeat authorization.
+
+The same workflow exercises the handoff with two funded Bitcoin Core regtest
+outpoints and two deposits in the isolated Zeno devnet. It verifies accepted
+Phase 1 batch entries against v3 Momentum state roots, then checks the
+immutable contract and the authorization storage paths for each outpoint.
+After both claims pass, Bitcoin Core checks and confirms the original
+sponsored Taproot spends within their CSV windows.
+
+The resulting receipt records state proofs and regtest confirmations. The
+isolated devnet supplies the Momentum checkpoints through its local RPC. This
+test covers Phase 1 execution and Bitcoin release under those checkpoints.
+Phase 2 validity proofs, independent Zenon consensus finality and production
+release remain separate research milestones.
