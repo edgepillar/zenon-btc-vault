@@ -5,6 +5,7 @@ import (
 	"crypto/sha3"
 	"encoding/binary"
 	"errors"
+	"math/bits"
 	"runtime"
 	"sync"
 
@@ -96,6 +97,10 @@ func (m *curveFormMatrix[E, P]) WitnessForm(packed []byte, witnessBits int) ([]E
 
 func (m *curveFormMatrix[E, P]) applyRows(form []E, packed []byte, witnessBits, first, end int) {
 	d := m.degree
+	if d == 1 {
+		m.applyScalarRows(form, packed, first, end)
+		return
+	}
 	multiplier, entry := make([]E, d), make([]E, d)
 	for row := first; row < end; row++ {
 		m.ringEvaluations(row, 0, form[row*d:(row+1)*d])
@@ -126,6 +131,25 @@ func (m *curveFormMatrix[E, P]) applyRows(form []E, packed []byte, witnessBits, 
 	}
 	for row := first; row < end; row++ {
 		m.inverseCoset(form[row*d:(row+1)*d])
+	}
+}
+
+func (m *curveFormMatrix[E, P]) applyScalarRows(form []E, packed []byte, first, end int) {
+	// In F[Y]/(Y+1) each entry is a scalar. A set witness bit
+	// selects a whole column, and the implicit first bit is one.
+	for row := first; row < end; row++ {
+		m.ringEvaluations(row, 0, form[row:row+1])
+	}
+	var sample [1]E
+	for offset, selected := range packed {
+		for selected != 0 {
+			column := 8*offset + bits.TrailingZeros8(selected) + 1
+			for row := first; row < end; row++ {
+				m.ringEvaluations(row, column, sample[:])
+				P(&form[row]).Add(&form[row], &sample[0])
+			}
+			selected &= selected - 1
+		}
 	}
 }
 
