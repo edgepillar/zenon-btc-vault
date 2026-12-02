@@ -3913,6 +3913,56 @@ A seed schedule with magnitudes in `{1,5,7}` has 62 doubles
 and 13 nonzero rounds before its distinct Frobenius tail.
 [Optimal Pairings, Theorem 4 and Section IV](https://homes.esat.kuleuven.be/~fvercaut/papers/optimal.pdf#page=4)
 
+#### Grouped bounds for folded Miller arithmetic
+
+Each folded product sum has a signed quotient interval and a
+second congruence with a small power-of-two modulus. The second
+congruence has its own signed carry interval. The compiler can
+group four left digits of a bilinear term and check the corners
+of their box. With those digits fixed at a corner, the sign of
+each combined right coefficient determines the right endpoint
+that maximizes or minimizes the sum. Adding the intervals for
+the groups and folded terms bounds the full integer sum. The
+compiler derives the quotient width, low modulus and carry
+width from those bounds and checks the CRT conditions as before.
+
+Runs `46810396052` and `46810395748`, both attempt 1, compared
+the registered compiler and grouping limited to the variable and
+fixed line pairs in the zero-digit rounds. They ran revision
+`67323f7a6858267131ea937185889517ada7fa3b` on the same 356-byte
+SP1 proof and retained release registration. The mixed-step
+fixture dropped from 11,790 to 11,780 bits at 57 rows. The full
+replay saved 312 quotient coordinates and 212 carry coordinates.
+It checked the complete Boolean witness and reused the 5,179-row
+shape. Both jobs uploaded zero artifacts.
+[Registered baseline](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46810396052/job/143218857858) ·
+[Grouped line-pair bounds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46810395748/job/143218884818)
+
+Run `46811354135`, attempt 1, at
+`e964531ed20df82609ada1a3b592a97a58b44f2f` applied grouping to
+the full linked Miller steps. The mixed-step fixture used 11,756
+bits at 57 rows. The archived proof passed the native verifier,
+the public and assigned statements matched, and the linked
+Boolean witness and mutation checks passed. The statement
+digest is
+`c158745c87901308609e1b82fa8a425440f08644ff0dab1ee29bf7e1a8a059ab`.
+The job uploaded zero artifacts.
+
+| Grouping scope | Witness coordinates | Quotient bits | Carry bits | Projected 16 KiB frame bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Registered baseline | 611,194 | 41,858 | 42,427 | 10,735,282,664 |
+| Mixed line pairs | 610,670 | 41,546 | 42,215 | 10,726,142,600 |
+| Main Miller steps | 608,678 | 40,480 | 41,289 | 10,691,396,328 |
+
+Grouping in the main steps saves 2,516 coordinates and projects
+a 43,886,336-byte reduction at the 47-row, 11/8-chunk grid. Each
+profile has 109,220 folded remainder coordinates, 5,179
+quadratic rows and 8,388,608 row points. The degree-one envelope
+at `2^64-2` selects 3,072 forms for all three measurements.
+The narrowest statement is 89,169 coordinates above the
+519,509-coordinate design point for 4,176 forms.
+[Grouped Miller-step bounds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46811354135/job/143222102648)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
