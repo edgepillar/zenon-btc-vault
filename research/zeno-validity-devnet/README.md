@@ -355,8 +355,26 @@ SHA-256 is
 It published the 1,421-byte archive `15552886609` at SHA-256
 `496615e176847b3d99fb6bc253a04a0ef67dac89dfe6ddbb4c63c1f48553f050`.
 The windowed receiver selected that archive, ran the native Proof A
-precheck and started sealing.
+precheck and started sealing at 23:45:28 UTC on December 1, 2026.
 [Recovered windowed fixture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15552886609)
+
+The receiver completed sealing at 23:52:56 UTC and published the seal
+and SP1 verifier during the successful upload step. The 1,111-byte
+archive `15552613981` has SHA-256
+`5a4cb41bfbb74740fc2d27e9659df5e2ea0ed5f6702ac19de4c5d1e9caa8fece`.
+The native checkpoint gate started after the upload.
+[Windowed seal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15552613981)
+
+The native Settlement checkpoint gate succeeded at 00:04:20 UTC on
+December 2, 2026. The receiver published the 6,837-byte acceptance archive
+`15554712378` at SHA-256
+`bcbe50e466149c17d81c517a7916a7a8bca3543f970833d1591a3596e510ede1`
+and the 8,733-byte checkpoint archive `15554476242` at SHA-256
+`f89071d99152b9e363723c453e41c0a11e55c50732b80e64f26ef86d6c0d6479`.
+Replay of the signed checkpoint and refusal without Proof B both passed.
+The registered native Proof B step started at 00:04:23 UTC.
+[Windowed acceptance archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15554712378) ·
+[Windowed checkpoint archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15554476242)
 
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
