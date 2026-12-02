@@ -28,6 +28,29 @@ select_artifact() {
   '
 }
 
+proof_file() {
+  case "$1" in
+    compressed) printf '%s\n' compressed.bin ;;
+    outer) printf '%s\n' outer.bin ;;
+    groth16) printf '%s\n' fixture.json ;;
+    *) return 2 ;;
+  esac
+}
+
+proof_bytes() {
+  local name="$1" file="$2" cap size
+  case "$name" in
+    compressed) cap=16777216 ;;
+    outer) cap=268435456 ;;
+    groth16) cap=8192 ;;
+    *) return 2 ;;
+  esac
+  [[ -f "$file" && ! -L "$file" ]] || return
+  size="$(stat -c%s "$file")" || return
+  test "$size" -gt 0 && test "$size" -le "$cap" || return
+  printf '%s\n' "$size"
+}
+
 case "$1" in
   select)
     core="$(select_artifact "$CORE_RUN" "$CORE_JOB" "$CORE_SOURCE" .github/workflows/zeno-payable-guest.yml \
@@ -79,6 +102,90 @@ case "$1" in
     done
     printf 'input_sha256=%s\n' "$input_sha" >> "$GITHUB_OUTPUT"
     printf 'compressor_sha256=%s\n' "$(jq -er '.tools["validity-compressor"].sha256' tools.json)" >> "$GITHUB_OUTPUT"
+    ;;
+  allocate)
+    [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
+    case "$2" in
+      outer) target_gib=32; circuit_bytes=0 ;;
+      groth16)
+        target_gib=42
+        # Total size of the four retained members of the pinned v2.0.0 circuit archive.
+        circuit_bytes=15535514416
+        ;;
+      *) exit 2 ;;
+    esac
+    memory_kib="$(awk '/^(MemTotal|SwapTotal):/ {sum += $2} END {print sum}' /proc/meminfo)"
+    swap_gib="$((target_gib - memory_kib / 1024 / 1024))"
+    if [[ "$swap_gib" -lt 0 ]]; then
+      swap_gib=0
+    fi
+    # Account for the prover's 12 GiB spill floor and 1 GiB for proof and tool transport.
+    minimum="$((circuit_bytes + (13 + swap_gib) * 1024**3))"
+    base="$RUNNER_TEMP"
+    free_bytes="$(df -PB1 "$base" | awk 'NR == 2 { print $4 }')"
+    if [[ "$2" = groth16 && -d /mnt && -w /mnt ]]; then
+      mounted="$(df -PB1 /mnt | awk 'NR == 2 { print $4 }')"
+      if [[ "$mounted" -gt "$free_bytes" ]]; then
+        base=/mnt
+        free_bytes="$mounted"
+      fi
+    fi
+    printf 'PAYABLE_STAGE_DISK phase=%s free=%s required=%s swapGiB=%s\n' "$2" "$free_bytes" "$minimum" "$swap_gib"
+    test "$free_bytes" -ge "$minimum"
+    work="$(mktemp -d "$base/payable-$2.XXXXXX")"
+    printf 'PAYABLE_RECURSION=%s\n' "$work" >> "$GITHUB_ENV"
+    ;;
+  verify-handoff)
+    stage="$2"
+    cd "$3"
+    file="$(proof_file "$stage")"
+    bytes="$(proof_bytes "$stage" "$file")"
+    manifest="$stage.json"
+    [[ -f "$manifest" && ! -L "$manifest" ]]
+    test "$(stat -c%s "$manifest")" -le 4096
+    jq -e --arg stage "$stage" --argjson bytes "$bytes" '
+      .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
+      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.INPUT_ATTEMPT | tonumber) and
+      .toolsRun == (env.TOOLS_RUN | tonumber) and .toolsArtifact == (env.TOOLS_ARTIFACT | tonumber) and
+      .inputRun == ((if $stage == "compressed" then env.CORE_RUN else env.GITHUB_RUN_ID end) | tonumber) and
+      .guestElfSha256 == env.GUEST_ELF and .guestKey == env.GUEST_KEY and .journal == env.JOURNAL and
+      .bytes == $bytes and .sha256 == env.INPUT_SHA256 and
+      .toolSha256 == (if $stage == "compressed" then env.PINNED_COMPRESSOR_SHA256 else env.PINNED_WRAPPER_SHA256 end)
+    ' "$manifest" >/dev/null
+    [[ "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    printf '%s  %s\n' "$INPUT_SHA256" "$file" | sha256sum --check --strict
+    ;;
+  record-handoff)
+    stage="$2"
+    cd "$3"
+    file="$(proof_file "$stage")"
+    bytes="$(proof_bytes "$stage" "$file")"
+    [[ "$OUTPUT_SHA256" =~ ^[0-9a-f]{64}$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    tool_sha="$PINNED_WRAPPER_SHA256"
+    if [[ "$stage" = compressed ]]; then
+      tool_sha="$PINNED_COMPRESSOR_SHA256"
+    fi
+    if [[ "$stage" = groth16 ]]; then
+      jq -e '
+        .schema == "zeno-settlement-r4-groth16-v1" and .version == "v2.0.0" and
+        .verificationKeySha256 == env.CIRCUIT_VK_SHA256 and
+        .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and (.proof | test("^[0-9a-f]{512}$"))
+      ' "$file" >/dev/null
+      printf '%s  %s\n' "$OUTPUT_SHA256" "$file" > fixture.sha256
+    fi
+    printf '%s  %s\n' "$OUTPUT_SHA256" "$file" | sha256sum --check --strict
+    jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+      --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+      --argjson inputRun "${INPUT_RUN:-$GITHUB_RUN_ID}" --argjson inputArtifact "$INPUT_ARTIFACT" \
+      --argjson inputAttempt "$INPUT_ATTEMPT" --arg inputSha256 "$INPUT_SHA256" \
+      --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolSha256 "$tool_sha" \
+      --arg elf "$GUEST_ELF" --arg key "$GUEST_KEY" --arg journal "$JOURNAL" \
+      --argjson bytes "$bytes" --arg sha256 "$OUTPUT_SHA256" \
+      '{schema:1,repository:$repository,source:$source,run:$run,attempt:$attempt,
+        inputRun:$inputRun,inputArtifact:$inputArtifact,inputAttempt:$inputAttempt,inputSha256:$inputSha256,
+        toolsRun:$toolsRun,toolsArtifact:$toolsArtifact,toolSha256:$toolSha256,
+        guestElfSha256:$elf,guestKey:$key,journal:$journal,bytes:$bytes,sha256:$sha256}' > "$stage.json"
+    printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
     ;;
   *) exit 2 ;;
 esac

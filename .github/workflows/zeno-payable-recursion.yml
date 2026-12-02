@@ -10,6 +10,12 @@ permissions:
 env:
   GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
   GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
+  JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
+  CORE_RUN: '46915638608'
+  TOOLS_RUN: '46922071821'
+  TOOLS_ARTIFACT: '15631151152'
+  PINNED_COMPRESSOR_SHA256: c42c0d298d1b54d00b81ae51a3b9e239575f417c1fe3c35e25d5c8aa95846475
+  PINNED_WRAPPER_SHA256: b9a3bcd8bc976455864feffaba4c9dfbb458192fe8df14f91d90120264f94f1c
   GOTOOLCHAIN: local
   GOWORK: 'off'
   GIT_TERMINAL_PROMPT: '0'
@@ -88,22 +94,20 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      attempt: ${{ steps.record.outputs.attempt }}
+      sha256: ${{ steps.compress.outputs.sha256 }}
     env:
-      CORE_RUN: '46915638608'
       CORE_JOB: '143588207221'
       CORE_SOURCE: 7eb05c01cb4cc200f331a832250cbe5acbe35c81
-      TOOLS_RUN: '46922071821'
       TOOLS_JOB: '143606191633'
       TOOLS_SOURCE: eb84b340b5dffccfbbfe1785f41157a563bd2130
-      TOOLS_ARTIFACT: '15631151152'
       TOOLS_ARCHIVE_SHA256: 9e07d7dca17705b98ef07481f989f4f8192ba6d5b78002a231bec1b25c2b1e31
-      PINNED_COMPRESSOR_SHA256: c42c0d298d1b54d00b81ae51a3b9e239575f417c1fe3c35e25d5c8aa95846475
-      PINNED_WRAPPER_SHA256: b9a3bcd8bc976455864feffaba4c9dfbb458192fe8df14f91d90120264f94f1c
       CAPTURE_RUN: '46907572606'
       CAPTURE_ARTIFACT: '15622162656'
       CAPTURE_SOURCE: df417f016e275443c8680155f8166ddfeda2fa00
       WITNESS_SHA256: b63bbe610c49aa8b267c12f43cef8bc00462bebfabfd866b12effc0cdb0cdfca
-      JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
       ZENO_CORE_MAX_BYTES: '2147483648'
       ZENO_RECURSION_TIMEOUT_MINUTES: '320'
       PROVER_CORE_CACHE_SIZE: '4'
@@ -146,30 +150,17 @@ jobs:
           COMPRESSOR_SHA256: ${{ steps.inputs.outputs.compressor_sha256 }}
         run: bash research/zeno-validity-devnet/prove.sh compress "$PAYABLE_RECURSION"
       - name: Record the recursive proof and its verified input
+        id: record
         shell: bash
         env:
-          CORE_ARTIFACT: ${{ steps.select.outputs.core_id }}
-          TOOLS_ARTIFACT: ${{ steps.select.outputs.tools_id }}
+          INPUT_RUN: ${{ env.CORE_RUN }}
+          INPUT_ARTIFACT: ${{ steps.select.outputs.core_id }}
+          INPUT_ATTEMPT: '1'
           INPUT_SHA256: ${{ steps.inputs.outputs.input_sha256 }}
-          COMPRESSOR_SHA256: ${{ steps.inputs.outputs.compressor_sha256 }}
-          COMPRESSED_SHA256: ${{ steps.compress.outputs.sha256 }}
-        run: |
-          umask 077
-          cd "$PAYABLE_RECURSION"
-          bytes="$(stat -c%s compressed.bin)"
-          test "$bytes" -gt 0
-          test "$bytes" -le 16777216
-          jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
-            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
-            --argjson coreRun "$CORE_RUN" --argjson coreArtifact "$CORE_ARTIFACT" --arg coreSha256 "$INPUT_SHA256" \
-            --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolSha256 "$COMPRESSOR_SHA256" \
-            --arg elf "$GUEST_ELF" --arg key "$GUEST_KEY" --arg journal "$JOURNAL" \
-            --argjson bytes "$bytes" --arg sha256 "$COMPRESSED_SHA256" \
-            '{schema:1,repository:$repository,source:$source,run:$run,attempt:$attempt,
-              coreRun:$coreRun,coreArtifact:$coreArtifact,coreSha256:$coreSha256,
-              toolsRun:$toolsRun,toolsArtifact:$toolsArtifact,toolSha256:$toolSha256,
-              guestElfSha256:$elf,guestKey:$key,journal:$journal,bytes:$bytes,sha256:$sha256}' > compressed.json
+          OUTPUT_SHA256: ${{ steps.compress.outputs.sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff compressed "$PAYABLE_RECURSION"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
         with:
           name: payable-devnet-compressed-proof
           path: |
@@ -178,3 +169,124 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 30
+
+  outer:
+    needs: compress
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      attempt: ${{ steps.record.outputs.attempt }}
+      sha256: ${{ steps.prove.outputs.sha256 }}
+    env:
+      INPUT_ARTIFACT: ${{ needs.compress.outputs.artifact }}
+      INPUT_ATTEMPT: ${{ needs.compress.outputs.attempt }}
+      INPUT_SHA256: ${{ needs.compress.outputs.sha256 }}
+      RAYON_NUM_THREADS: '4'
+      RUST_LOG: info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Allocate the outer proof workspace
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh allocate outer
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ env.INPUT_ARTIFACT }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TOOLS_RUN }}
+          artifact-ids: ${{ env.TOOLS_ARTIFACT }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - name: Verify the recursive proof handoff
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff compressed "$PAYABLE_RECURSION"
+      - name: Construct and verify the BN254 outer proof
+        id: prove
+        shell: bash
+        run: WRAPPER_SHA256="$PINNED_WRAPPER_SHA256" bash research/zeno-validity-devnet/prove.sh outer "$PAYABLE_RECURSION"
+      - name: Record the outer proof and its recursive input
+        id: record
+        shell: bash
+        env:
+          OUTPUT_SHA256: ${{ steps.prove.outputs.sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff outer "$PAYABLE_RECURSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: payable-devnet-outer-proof
+          path: |
+            ${{ env.PAYABLE_RECURSION }}/outer.bin
+            ${{ env.PAYABLE_RECURSION }}/outer.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  groth16:
+    needs: outer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 215
+    permissions:
+      actions: read
+      contents: read
+    env:
+      INPUT_ARTIFACT: ${{ needs.outer.outputs.artifact }}
+      INPUT_ATTEMPT: ${{ needs.outer.outputs.attempt }}
+      INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
+      CIRCUIT_VK_SHA256: b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
+      GOGC: '60'
+      RUST_LOG: info
+      ZKM_IMM_WRAP_VK: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reserve the circuit workspace
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh allocate groth16
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ env.INPUT_ARTIFACT }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TOOLS_RUN }}
+          artifact-ids: ${{ env.TOOLS_ARTIFACT }}
+          path: ${{ env.PAYABLE_RECURSION }}
+          digest-mismatch: error
+      - name: Verify the outer proof handoff
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff outer "$PAYABLE_RECURSION"
+      - name: Prepare the pinned Groth16 circuit
+        timeout-minutes: 47
+        shell: bash
+        run: bash research/zeno-validity-devnet/prove.sh groth16-prepare "$PAYABLE_RECURSION"
+      - name: Generate and verify the Groth16 proof
+        id: prove
+        shell: bash
+        run: WRAPPER_SHA256="$PINNED_WRAPPER_SHA256" bash research/zeno-validity-devnet/prove.sh groth16 "$PAYABLE_RECURSION"
+      - name: Record the Groth16 proof and its outer proof input
+        shell: bash
+        env:
+          OUTPUT_SHA256: ${{ steps.prove.outputs.sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff groth16 "$PAYABLE_RECURSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-groth16-proof
+          path: |
+            ${{ env.PAYABLE_RECURSION }}/fixture.json
+            ${{ env.PAYABLE_RECURSION }}/fixture.sha256
+            ${{ env.PAYABLE_RECURSION }}/groth16.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
