@@ -3,7 +3,7 @@
 from argparse import ArgumentParser
 from fractions import Fraction
 from json import dumps
-from math import comb, isqrt, log2
+from math import comb, gcd, isqrt, log2
 
 
 MATRIX_GRIDS = {
@@ -361,8 +361,11 @@ def bn254_projected_lift_bound(beta, witness_bits):
 def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, search_range=PRAXIS_SEARCH_RANGE,
                          payload_bytes=SP1_FIXTURE_PAYLOAD_BYTES, budget=SP1_MAX_CIPHERTEXT_BYTES,
                          quotient_chunks=BN254_QUOTIENT_CHUNKS, remainder_chunks=BN254_REMAINDER_CHUNKS,
-                         ring_degree=BN254_RING_DEGREE):
+                         ring_degree=BN254_RING_DEGREE, point_bits_model=None):
     q = BN254_SCALAR_MODULUS
+    g1_bits, g2_bits = (256, 512) if point_bits_model is None else point_bits_model
+    if not (q.bit_length() <= g1_bits <= 256 and q.bit_length() <= g2_bits <= 512):
+        raise ValueError("Expected modeled BN254 point widths of 254–256 bits for G1 and 254–512 bits for G2")
     if ring_degree < 1 or ring_degree & (ring_degree - 1) or (q - 1) % (2 * ring_degree):
         raise ValueError("Expected a power-of-two BN254 ring degree with a root of twice that order")
     if not 1 <= budget <= SP1_MAX_CIPHERTEXT_BYTES:
@@ -408,11 +411,12 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
     quotient_width = (points + quotient_chunks - 1) // quotient_chunks
     remainder_width = row_points // remainder_chunks
 
-    # For K1*K2 = n/2, the square of 64*K1 + 768*K2 is at
-    # least 2*64*768*n. This bounds the complete grid search using
-    # the coordinate records alone, before any auxiliary points.
-    available_per_record = max(0, budget // (witness_bits + 1) - 32)
-    maximum_forms = available_per_record**2 // (2 * 64 * 768)
+    # For K1*K2 = n/2, (a*K1 + b*K2)^2 >= 2*a*b*n.
+    # Bound the grid search from the coordinate records alone.
+    left_coefficient, right_coefficient = 2 * g1_bits, 12 * g2_bits
+    bit_alignment = gcd(8, g1_bits, g2_bits)
+    available_per_record = max(0, 8 * budget // ((witness_bits + 1) * bit_alignment) * bit_alignment - g1_bits)
+    maximum_forms = available_per_record**2 // (2 * left_coefficient * right_coefficient)
     grids = []
     point_grid_count = 0
     for forms in range(2 * ring_degree, min(maximum_forms, points, 1 << 20) + 1, max(2, ring_degree)):
@@ -430,7 +434,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
                 g1 = (2 * left + 1) * (witness_bits + 1) + quotient_width + remainder_width - remainder_width // coset
                 g2 = (12 * right * (witness_bits + 1)
                       + 2 * (3 * right + 3 * forms // 2 * (quotient_chunks + remainder_chunks) + 13 * forms - 8))
-                encoded = 32 * g1 + 64 * g2
+                encoded = (g1_bits * g1 + g2_bits * g2 + 7) // 8
                 point_grid_count += encoded <= budget
                 framed = encoded + framing_overhead + payload_bytes
                 if framed <= budget:
@@ -547,6 +551,7 @@ def check_bn254_envelope(*, witness_bits, row_points, coset=SP1_COSET_SIZE, sear
         "remainder_chunks": remainder_chunks,
         "budget_bytes": budget,
         "payload_bytes": payload_bytes,
+        **({"modeled_point_bits": {"g1": g1_bits, "g2": g2_bits}} if point_bits_model is not None else {}),
         "single_challenge_gcm_switching": {
             "distinct_aes_inputs": aes_blocks,
             "distance_numerator": gcm_switching_numerator,
@@ -591,6 +596,8 @@ if __name__ == "__main__":
                         help="remainder chunks for the BN254 envelope (default 8)")
     parser.add_argument("--bn254-ring-degree", type=int,
                         help="form matrix ring degree for the BN254 envelope (default 64)")
+    parser.add_argument("--bn254-model-point-bits", type=int, nargs=2, metavar=("G1", "G2"),
+                        help="model fixed-width point packing without changing the actual BN254 encoding")
     args = parser.parse_args()
     default_bits = SP1_WITNESS_BITS if args.bn254_envelope else COMPACT_WITNESS_BITS
     default_rows = SP1_ROW_POINTS if args.bn254_envelope else COMPACT_ROW_POINTS
@@ -609,12 +616,12 @@ if __name__ == "__main__":
                                           coset=args.bn254_coset_size, search_range=args.bn254_search_range,
                                           payload_bytes=payload_bytes, budget=budget,
                                           quotient_chunks=quotient_chunks, remainder_chunks=remainder_chunks,
-                                          ring_degree=ring_degree)
+                                          ring_degree=ring_degree, point_bits_model=args.bn254_model_point_bits)
         else:
             if any(value is not None for value in (args.bn254_payload_bytes, args.bn254_budget_bytes,
                                                     args.bn254_quotient_chunks, args.bn254_remainder_chunks,
-                                                    args.bn254_ring_degree)):
-                raise ValueError("BN254 payload, budget, chunks and ring degree require --bn254-envelope")
+                                                    args.bn254_ring_degree, args.bn254_model_point_bits)):
+                raise ValueError("BN254 payload, budget, chunks, ring degree and point widths require --bn254-envelope")
             report = check_compact_profile(args.matrix_rows, witness_bits=witness_bits, row_points=row_points)
     except ValueError as exc:
         parser.error(str(exc))
