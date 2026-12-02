@@ -90,6 +90,12 @@ if [[ "$submit_mode" = submit-payable ]]; then
     cd "$GITHUB_WORKSPACE"
     timeout 90s "$work/capture-witness" --authorizations "$recorded"
     timeout 30s python3 -B -m vault_evidence.payable_authorizations "$recorded"
+    if [[ -n "${PAYABLE_REGISTRATION_SHA256:-}" ]]; then
+      [[ "$PAYABLE_REGISTRATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      timeout 20s python3 -B -m vault_evidence.payable_registration "$work"
+      printf '%s  %s\n' "$PAYABLE_REGISTRATION_SHA256" "$recorded/bitcoin-registration.json" |
+        sha256sum --check --strict
+    fi
   )
 fi
 if [[ -n "$submit_mode" ]]; then

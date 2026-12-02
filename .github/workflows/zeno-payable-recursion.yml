@@ -323,6 +323,9 @@ jobs:
       OUTER_ARTIFACT: ${{ needs.outer.outputs.artifact }}
       OUTER_ATTEMPT: ${{ needs.outer.outputs.attempt }}
       OUTER_SHA256: ${{ needs.outer.outputs.sha256 }}
+      PAYABLE_REGISTRATION_RUN: '46934256923'
+      PAYABLE_REGISTRATION_ARTIFACT: '15635876598'
+      PAYABLE_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -350,6 +353,7 @@ jobs:
       - name: Verify the exact Groth16 handoff
         shell: bash
         run: |
+          [[ "$PAYABLE_REGISTRATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
           capture_sha="$(sha256sum <"$PAYABLE_RESTORE/bitcoin/release-capture.sha256")"
           test "$RELEASE_CAPTURE_SHA256" = "${capture_sha%% *}"
           bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
@@ -382,7 +386,8 @@ jobs:
             .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value and
             .eligible.nextBatch == 5 and .eligible.consumed == 11
           ' acceptance.json >/dev/null
-          sha256sum acceptance.json native.json native-checkpoint.json native-replay.json payable-authorizations.json > acceptance.sha256
+          sha256sum acceptance.json native.json native-checkpoint.json native-replay.json \
+            payable-authorizations.json bitcoin-registration.json > acceptance.sha256
           acceptance_sha="$(awk '$2 == "acceptance.json" {print $1}' acceptance.sha256)"
           checkpoint_sha="$(awk '$2 == "native-checkpoint.json" {print $1}' acceptance.sha256)"
           authorizations_sha="$(awk '$2 == "payable-authorizations.json" {print $1}' acceptance.sha256)"
@@ -393,6 +398,9 @@ jobs:
              groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
              captureRun:(env.CAPTURE_RUN|tonumber),captureArtifact:(env.CAPTURE_ARTIFACT|tonumber),
              releaseCaptureSha256:env.RELEASE_CAPTURE_SHA256,
+             bitcoinRegistrationRun:(env.PAYABLE_REGISTRATION_RUN|tonumber),
+             bitcoinRegistrationArtifact:(env.PAYABLE_REGISTRATION_ARTIFACT|tonumber),
+             bitcoinRegistrationSha256:env.PAYABLE_REGISTRATION_SHA256,
              fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,
              checkpointSha256:$checkpointSha256,authorizationsSha256:$authorizationsSha256,journal,guestKey,
              send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height,
@@ -409,5 +417,6 @@ jobs:
             ${{ env.PAYABLE_RESTORE }}/recorded/native-checkpoint.json
             ${{ env.PAYABLE_RESTORE }}/recorded/native-replay.json
             ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/bitcoin-registration.json
           if-no-files-found: error
           retention-days: 90
