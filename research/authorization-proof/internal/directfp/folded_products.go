@@ -294,6 +294,7 @@ type foldedProductShape struct {
 	quotientBias, carryBias *big.Int
 	lowRadix, lowPrime      *big.Int
 	lowBits, lowColumns     int
+	lowResidualBits         int
 }
 
 func foldedSumInterval(terms []foldedTerm, low bool) (lower, upper *big.Int) {
@@ -442,6 +443,7 @@ func newFoldedProductShape(terms []foldedTerm, remainderMax, scalar *big.Int, in
 		lowPrime:     lowPrime,
 		lowBits:      lowBits,
 		lowColumns:   lowColumns,
+		lowResidualBits: max(deviationLow.BitLen(), deviationHigh.BitLen()),
 	}
 }
 
@@ -511,19 +513,25 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 	api.ToBinary(witness[1], shape.carryBits)
 	quotient := api.Sub(witness[0], shape.quotientBias)
 	carry := api.Sub(witness[1], shape.carryBias)
-	sum := foldedProductSum(api, terms, format, false)
+	sum, _ := foldedProductSum(api, terms, format, false)
 	api.AssertIsEqual(sum, api.Add(combineLimbs(api, target[:]), api.Mul(fp.Modulus(), quotient)))
 
 	// The low equality is exact over the integers by the selected
 	// interval. Together with scalar divisibility, CRT forces equality
 	// since the product of the two moduli exceeds the discrepancy bound.
-	low := foldedProductSum(api, terms, format, true)
+	low, products := foldedProductSum(api, terms, format, true)
 	remainder := combineLimbs(api, target[:shape.lowColumns])
-	api.AssertIsEqual(api.Sub(low, remainder, api.Mul(shape.lowPrime, quotient)), api.Mul(shape.lowRadix, carry))
+	left := api.Sub(low, remainder, api.Mul(shape.lowPrime, quotient))
+	right := api.Mul(shape.lowRadix, carry)
+	if builder, packed := api.(*foldedLowBuilder); packed {
+		builder.add(foldedLowRow{api.Sub(left, right), shape.lowResidualBits, products})
+	} else {
+		api.AssertIsEqual(left, right)
+	}
 	return *target
 }
 
-func foldedProductSum(api frontend.API, terms []foldedTerm, format *foldedDigitFormat, low bool) frontend.Variable {
+func foldedProductSum(api frontend.API, terms []foldedTerm, format *foldedDigitFormat, low bool) (frontend.Variable, int) {
 	// Terms with the same left operand share a right linear form per digit.
 	type productRows struct {
 		left  []frontend.Variable
@@ -565,7 +573,7 @@ func foldedProductSum(api frontend.API, terms []foldedTerm, format *foldedDigitF
 			products = append(products, api.Mul(left, api.Add(0, 0, summands...)))
 		}
 	}
-	return api.Add(0, 0, products...)
+	return api.Add(0, 0, products...), len(products)
 }
 
 func foldedProductSumWitness(_ *big.Int, in, out []*big.Int) error {

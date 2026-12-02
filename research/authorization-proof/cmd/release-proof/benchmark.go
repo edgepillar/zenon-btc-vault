@@ -24,8 +24,12 @@ func timer(label string) func() {
 }
 
 func compilePath(curve ecc.ID, label string, circuit frontend.Circuit, options ...frontend.CompileOption) (constraint.ConstraintSystem, error) {
+	return compilePathWithBuilder(curve, label, circuit, r1cs.NewBuilder, options...)
+}
+
+func compilePathWithBuilder(curve ecc.ID, label string, circuit frontend.Circuit, builder frontend.NewBuilder, options ...frontend.CompileOption) (constraint.ConstraintSystem, error) {
 	done := timer(label + "-compile")
-	cs, err := frontend.Compile(curve.ScalarField(), r1cs.NewBuilder, circuit, options...)
+	cs, err := frontend.Compile(curve.ScalarField(), builder, circuit, options...)
 	done()
 	if err == nil {
 		fmt.Printf("SMT_R1CS %s constraints=%d internal=%d secret=%d public=%d\n", label,

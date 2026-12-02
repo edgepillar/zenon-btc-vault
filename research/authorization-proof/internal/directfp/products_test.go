@@ -6,6 +6,7 @@ import (
 
 	"github.com/consensys/gnark-crypto/ecc"
 	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
+	"github.com/consensys/gnark/constraint"
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 )
@@ -45,6 +46,78 @@ func TestFoldedGroupedInterval(t *testing.T) {
 	oldLo, oldHi := foldedSumInterval(terms, false)
 	if lo.Cmp(oldLo) < 0 || hi.Cmp(oldHi) > 0 || (lo.Cmp(oldLo) == 0 && hi.Cmp(oldHi) == 0) {
 		t.Fatalf("grouped interval [%s,%s] did not tighten [%s,%s]", lo, hi, oldLo, oldHi)
+	}
+}
+
+type foldedPackedProductsCircuit struct {
+	Left, Right, Result [2]Limbs
+}
+
+func (c *foldedPackedProductsCircuit) Define(api frontend.API) error {
+	f := field{api: api}
+	for i := range c.Result {
+		rangeLimbs(api, c.Left[i])
+		rangeLimbs(api, c.Right[i])
+		f.reduceProductSum([]weightedProduct{{c.Left[i], c.Right[i], 1, nil}}, &c.Result[i], true)
+	}
+	return nil
+}
+
+type signedPackedLowRowsCircuit struct{ First, Second frontend.Variable }
+
+func (c *signedPackedLowRowsCircuit) Define(api frontend.API) error {
+	packed := api.(*foldedLowBuilder)
+	for _, value := range []frontend.Variable{c.First, c.Second} {
+		api.ToBinary(api.Add(value, 7), 4)
+		packed.add(foldedLowRow{value: value, bits: 4})
+	}
+	return nil
+}
+
+func TestFoldedPackedLowRows(t *testing.T) {
+	scalar := ecc.BN254.ScalarField()
+	builder := PackFoldedLowRows(r1cs.NewBuilder, 2047)
+	baseline, err := frontend.Compile(scalar, r1cs.NewBuilder, &foldedPackedProductsCircuit{}, frontend.WithCompressThreshold(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, err := frontend.Compile(scalar, builder, &foldedPackedProductsCircuit{}, frontend.WithCompressThreshold(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if packed.GetNbConstraints()+1 != baseline.GetNbConstraints() {
+		t.Fatalf("packed products used %d constraints, baseline %d", packed.GetNbConstraints(), baseline.GetNbConstraints())
+	}
+	valid := foldedPackedProductsCircuit{
+		Left: [2]Limbs{ValueOfFp(big.NewInt(2)), ValueOfFp(big.NewInt(7))},
+		Right: [2]Limbs{ValueOfFp(big.NewInt(3)), ValueOfFp(big.NewInt(11))},
+		Result: [2]Limbs{ValueOfFp(big.NewInt(6)), ValueOfFp(big.NewInt(77))},
+	}
+	changed := valid
+	changed.Result[1] = ValueOfFp(big.NewInt(78))
+	signed, err := frontend.Compile(scalar, builder, &signedPackedLowRowsCircuit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fixture := range []struct {
+		label      string
+		system     constraint.ConstraintSystem
+		assignment frontend.Circuit
+		accept     bool
+	}{
+		{"valid products", packed, &valid, true},
+		{"changed product", packed, &changed, false},
+		{"zero residuals", signed, &signedPackedLowRowsCircuit{0, 0}, true},
+		{"opposite residuals", signed, &signedPackedLowRowsCircuit{-1, 1}, false},
+		{"radix cancellation outside range", signed, &signedPackedLowRowsCircuit{-16, 1}, false},
+	} {
+		input, err := frontend.NewWitness(fixture.assignment, scalar)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.system.IsSolved(input); (err == nil) != fixture.accept {
+			t.Fatalf("%s: acceptance=%t: %v", fixture.label, fixture.accept, err)
+		}
 	}
 }
 

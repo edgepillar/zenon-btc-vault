@@ -12,6 +12,7 @@ import (
 	"github.com/consensys/gnark/constraint"
 	bn254cs "github.com/consensys/gnark/constraint/bn254"
 	"github.com/consensys/gnark/frontend"
+	"github.com/consensys/gnark/frontend/cs/r1cs"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
@@ -49,9 +50,14 @@ type linkedRelease struct {
 	foldFixedLines bool
 	variableAxis   bn254.E2
 	millerWindow   *sp1MillerWindow
+	lowRowBudget   int
 }
 
 func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1CS, error) {
+	return compileReleaseRelationWithBuilder(label, circuit, r1cs.NewBuilder)
+}
+
+func compileReleaseRelationWithBuilder(label string, circuit frontend.Circuit, builder frontend.NewBuilder) (*bn254cs.R1CS, error) {
 	var options []frontend.CompileOption
 	switch circuit.(type) {
 	case *directMillerStep, *directMillerResidue, *directCompactG2Line, *directG2MillerAxis,
@@ -61,7 +67,7 @@ func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1
 		// making the prover supply a scalar for each compressed sum.
 		options = append(options, frontend.WithCompressThreshold(0))
 	}
-	cs, err := compilePath(ecc.BN254, label, circuit, options...)
+	cs, err := compilePathWithBuilder(ecc.BN254, label, circuit, builder, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +79,11 @@ func compileReleaseRelation(label string, circuit frontend.Circuit) (*bn254cs.R1
 }
 
 func (r *linkedRelease) compileStage(label string, circuit frontend.Circuit) (constraint.ConstraintSystem, error) {
-	source, err := compileReleaseRelation(label, circuit)
+	builder := r1cs.NewBuilder
+	if r != nil && r.lowRowBudget != 0 {
+		builder = directfp.PackFoldedLowRows(builder, r.lowRowBudget)
+	}
+	source, err := compileReleaseRelationWithBuilder(label, circuit, builder)
 	if err != nil {
 		return nil, err
 	}

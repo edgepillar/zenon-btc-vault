@@ -76,6 +76,10 @@ on:
         description: Measure grouped reduction bounds for the full Miller steps in the dense adaptive layout plan
         type: boolean
         default: false
+      sp1_window_packed_low_rows:
+        description: Measure packed integer low congruences in the dense adaptive layout plan
+        type: boolean
+        default: false
       sp1_window_dense_grid:
         description: Measure or open the registered 47-row adaptive grid with a 16 KiB payload
         type: boolean
@@ -562,6 +566,7 @@ jobs:
           RELEASE_SP1_WINDOW_ELEVEN_ADDITIONS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_eleven_additions }}
           RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_grouped_pair_bounds }}
           RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_grouped_step_bounds }}
+          RELEASE_SP1_WINDOW_PACKED_LOW_ROWS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_packed_low_rows }}
           RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sp1_window_dense_grid && (inputs.sprint_b == 'release-sp1-window-split-digits' || inputs.sprint_b == 'release-sp1-ciphertext-open') }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           RELEASE_SP1_WINDOW_PLAN_ONLY: ${{ (inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && inputs.sp1_window_plan_only }}
@@ -589,7 +594,7 @@ jobs:
           fi
           if [[ "$RELEASE_SP1_WINDOW_LAYOUT" == true ]]; then
             timeout --kill-after=5s 2m go test -mod=readonly -count=1 -timeout 90s -v \
-              -run '^Test(Folded(ZeroProductSum|GroupedInterval)|MillerTorus(Square|MixedStep)|MillerCyclotomicMixedStep)$' ./internal/directfp
+              -run '^Test(Folded(ZeroProductSum|GroupedInterval|PackedLowRows)|MillerTorus(Square|MixedStep)|MillerCyclotomicMixedStep)$' ./internal/directfp
             format='SP1_WINDOW_LAYOUT_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
             timeout --kill-after=10s 33m /usr/bin/time -f "$format" go test -mod=readonly -count=1 -timeout 32m -v \
               -run '^TestSP1Groth16Windowed(Miller|Layout)$' ./cmd/release-proof | tee -a "$GITHUB_STEP_SUMMARY"

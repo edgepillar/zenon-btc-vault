@@ -122,12 +122,13 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	elevenAdditions := schedule == &sp1ElevenAdditionSchedule
 	groupedPairBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
 	groupedStepBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS") == "true"
-	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds
+	packedLowRows := os.Getenv("RELEASE_SP1_WINDOW_PACKED_LOW_ROWS") == "true"
+	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds || packedLowRows
 	if experimental && (!denseGrid || !planOnly) {
 		t.Fatal("the experimental measurement requires a dense grid plan")
 	}
-	if elevenAdditions && (groupedPairBounds || groupedStepBounds) {
-		t.Fatal("measure grouped bounds on the registered schedule")
+	if elevenAdditions && (groupedPairBounds || groupedStepBounds || packedLowRows) {
+		t.Fatal("measure grouped bounds and packed rows on the registered schedule")
 	}
 	var layoutName string
 	switch {
@@ -152,7 +153,12 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if groupedStepBounds {
+	productBudget := sp1PraxisProductBudget
+	if packedLowRows {
+		productBudget = 2047
+		statement.lowRowBudget = productBudget
+	}
+	if groupedStepBounds || packedLowRows {
 		statement.millerLayout = sp1MillerGroupedStepBounds
 	} else if groupedPairBounds {
 		statement.millerLayout = sp1MillerGroupedPairBounds
@@ -161,7 +167,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := publicSource.SubstituteProducts(sp1PraxisProductBudget)
+	public, err := publicSource.SubstituteProducts(productBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +197,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if elevenAdditions {
 		t.Logf("SP1_WINDOW_ELEVEN_ADDITIONS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	}
-	if groupedStepBounds {
+	if packedLowRows {
+		t.Logf("SP1_WINDOW_PACKED_LOW_ROWS budget=%d within_10_gib=%t", productBudget, sizeErr == nil && size <= capBytes)
+	} else if groupedStepBounds {
 		t.Logf("SP1_WINDOW_GROUPED_STEP_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	} else if groupedPairBounds {
 		t.Logf("SP1_WINDOW_GROUPED_PAIR_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
@@ -221,7 +229,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assigned, err := assignedSource.SubstituteProducts(sp1PraxisProductBudget)
+	assigned, err := assignedSource.SubstituteProducts(productBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
