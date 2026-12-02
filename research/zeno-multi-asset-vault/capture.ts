@@ -108,7 +108,11 @@ async function capture(ctx: Ctx) {
     approvals.push(await call(owner, "authorize", index))
   }
   const replay = await call(owners[0], "authorize", 0, 7)
-  await Promise.all([foreign, wrongAsset, replay].map((receipt) => receipt.at("finalized")))
+  await Promise.all([foreign, wrongAsset, replay].map(async (receipt) => {
+    // The finalization wait begins after the batch is visible in Settlement.
+    await receipt.at("latest")
+    await receipt.at("finalized")
+  }))
 
   const claims = []
   const proofs = []
