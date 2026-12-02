@@ -6,6 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/consensys/gnark-crypto/ecc"
+	"github.com/consensys/gnark/frontend"
 )
 
 func TestPayableRegisteredInstance(t *testing.T) {
@@ -97,6 +100,43 @@ func TestPayableRegisteredInstance(t *testing.T) {
 		changed.Packages[0], changed.Packages[1] = changed.Packages[1], changed.Packages[0]
 		if _, err := decodePayableRegistration(auth, encode(changed)); err == nil {
 			t.Fatal("accepted a package for a different payable authorization")
+		}
+	})
+	t.Run("BN254 registration circuit", func(t *testing.T) {
+		shape := &payableRegistrationCircuit{RosterDigest: roster.digest}
+		cs, err := compilePath(ecc.BN254, "payable-registered-instance", shape)
+		if err != nil {
+			t.Fatal(err)
+		}
+		solve := func(t *testing.T, assignment *payableRegistrationCircuit) error {
+			t.Helper()
+			witness, err := frontend.NewWitness(assignment, ecc.BN254.ScalarField())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return cs.IsSolved(witness)
+		}
+		if err := solve(t, payableRegistrationAssignment(registration, roster.digest)); err != nil {
+			t.Fatal(err)
+		}
+		for name, change := range map[string]func(*payableRegistrationCircuit){
+			"changed funding block": func(c *payableRegistrationCircuit) {
+				c.FundingBlock[0] = registration.fundingBlock[0] ^ 1
+			},
+			"changed child": func(c *payableRegistrationCircuit) {
+				c.Claims[1].Child[0] = registration.claims[1].child[0] ^ 1
+			},
+			"swapped claims": func(c *payableRegistrationCircuit) {
+				c.Claims[0], c.Claims[1] = c.Claims[1], c.Claims[0]
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				assignment := payableRegistrationAssignment(registration, roster.digest)
+				change(assignment)
+				if err := solve(t, assignment); err == nil {
+					t.Fatal("the circuit accepted a changed payable registration")
+				}
+			})
 		}
 	})
 }
