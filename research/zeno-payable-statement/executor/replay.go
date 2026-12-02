@@ -39,6 +39,10 @@ func verifyPayableWitness(raw []byte) (statement.Digest, error) {
 	return verifyPayableReplay(witness)
 }
 
+func payableContractPath(contract types.Hash, key []byte) types.Hash {
+	return types.NewHash(append(bytes.Clone(contract[:]), key...))
+}
+
 func executePayableBatch(w payableWitness, proposed codec.BatchCommitment) (batch.Batch, error) {
 	var empty batch.Batch
 	module := types.NewHash(w.Module)
@@ -47,11 +51,29 @@ func executePayableBatch(w payableWitness, proposed codec.BatchCommitment) (batc
 		return empty, errors.New("unexpected payable module, pre-state or input count")
 	}
 	changes := make([]domain.StateDiffEntry, len(w.Leaves))
+	codePath := payableContractPath(w.Contract, []byte{0, 1})
+	sourcePath := payableContractPath(w.Contract, []byte{0, 2})
+	policyPath := payableContractPath(w.Contract, []byte{0, 3})
+	var metered types.Hash
+	var pinnedSource, immutable bool
 	for i, leaf := range w.Leaves {
 		if leaf.Value == nil || (i > 0 && bytes.Compare(w.Leaves[i-1].Path[:], leaf.Path[:]) >= 0) {
 			return empty, errors.New("expected ordered distinct payable pre-state leaves")
 		}
 		changes[i] = domain.StateDiffEntry{Path: trie.Path(leaf.Path), Value: leaf.Value}
+		switch leaf.Path {
+		case codePath:
+			if len(leaf.Value) == len(metered) {
+				metered = types.Hash(leaf.Value)
+			}
+		case sourcePath:
+			pinnedSource = bytes.Equal(leaf.Value, module[:])
+		case policyPath:
+			immutable = bytes.Equal(leaf.Value, []byte{0})
+		}
+	}
+	if metered.IsZero() || !pinnedSource || !immutable {
+		return empty, errors.New("pre-state does not identify the immutable payable module")
 	}
 	store := state.OpenEmpty()
 	root, err := store.Apply(changes)
@@ -78,8 +100,9 @@ func executePayableBatch(w payableWitness, proposed codec.BatchCommitment) (batc
 		return empty, fmt.Errorf("payable proposal did not replay its complete input range: %v", err)
 	}
 	for _, receipt := range result.Receipts {
-		if receipt.ContractID != w.Contract || receipt.CodeHash != module || receipt.OutboxCount != 0 {
-			return empty, errors.New("payable batch includes a receipt outside the selected vault")
+		if receipt.ContractID != w.Contract || receipt.CodeHash != metered || receipt.OutboxCount != 0 {
+			return empty, fmt.Errorf("receipt %d for %s has unexpected status %s/%d, code hash %s or outbox count %d",
+				receipt.InputIndex, receipt.ContractID, receipt.Status, receipt.AbortCode, receipt.CodeHash, receipt.OutboxCount)
 		}
 	}
 	return result, nil

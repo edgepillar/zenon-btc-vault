@@ -128,9 +128,10 @@ func TestTwoVaultWasmReplay(t *testing.T) {
 	}
 	var iface struct {
 		Encoding string `json:"encoding"`
+		CodeHash string `json:"code_hash"`
 		Methods  []struct{ Name, Selector string } `json:"methods"`
 	}
-	if err := json.Unmarshal(flags, &iface); err != nil || iface.Encoding != "zeno-selector-v1" {
+	if err := json.Unmarshal(flags, &iface); err != nil || iface.Encoding != "zeno-selector-v1" || iface.CodeHash != multiAssetModule {
 		t.Fatalf("unexpected interface: %v", err)
 	}
 	selectors := make(map[string][]byte)
@@ -140,6 +141,9 @@ func TestTwoVaultWasmReplay(t *testing.T) {
 			t.Fatal("expected a four-byte selector")
 		}
 		selectors[method.Name] = sel
+	}
+	if len(selectors["register"]) != 4 || len(selectors["authorize"]) != 4 {
+		t.Fatal("expected both vault selectors")
 	}
 	alice, bob := types.PubKeyToAddress([]byte{1}), types.PubKeyToAddress([]byte{2})
 	contract, parent, leaves := deployment(t, module, alice)
@@ -187,6 +191,28 @@ func TestTwoVaultWasmReplay(t *testing.T) {
 		}
 		if receipt.Status != want || receipt.AbortCode != calls[i].abort {
 			t.Fatalf("input %d returned %s/%d, expected %s/%d", i, receipt.Status, receipt.AbortCode, want, calls[i].abort)
+		}
+	}
+	bundle, err := codec.DecodeBundle(result.Bundle)
+	if err != nil || len(bundle) != len(calls) {
+		t.Fatalf("unexpected payable bundle: %v", err)
+	}
+	for _, i := range []int{4, 5} {
+		call := calls[i]
+		owner := types.NewHash(append([]byte("L1_CALLER:"), call.owner[:]...))
+		key := append([]byte{4}, owner[:]...)
+		key = append(key, call.terms.outpoint[:]...)
+		key = binary.BigEndian.AppendUint32(key, call.terms.vout)
+		slot := payableContractPath(contract, types.NewHash(key).Bytes())
+		value := binary.BigEndian.AppendUint64(nil, w.Inputs[i].Ctx.GlobalInputIndex)
+		effects, err := codec.DecodeExecutionResult(bundle[i].ExecutionResult)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(effects.StateDiff, func(write codec.StateDiffEntry) bool {
+			return types.Hash(write.Key) == slot && bytes.Equal(write.Value, value)
+		}) {
+			t.Fatalf("input %d did not write the authorization marker for its owner and outpoint", i)
 		}
 	}
 	if len(result.Commitment.AssetFlowSummary) != 2 {
