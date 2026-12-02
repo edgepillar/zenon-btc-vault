@@ -29,27 +29,37 @@ func (c *torusSquareCircuit) Define(api frontend.API) error {
 	output := [...]Fp2{c.Output.B0, c.Output.B1, c.Output.B2}
 	one, inputFlag, outputFlag := singleLimb(1), singleLimb(e), singleLimb(d)
 	var before, after []towerTerm
+	var beforeTail, afterTail []frontend.Variable
 	for i := range input {
 		for j, pair := range [2][2]Limbs{
 			{input[i].A0, output[i].A0},
 			{input[i].A1, output[i].A1},
 		} {
 			f.checkMillerInputs(true, pair[0], pair[1])
-			unit := zero
+			start := 0
 			if i == 0 && j == 0 {
-				unit = one
+				start = 1
 			}
-			for k := range unit {
-				api.AssertIsEqual(api.Mul(e, api.Sub(pair[0][k], unit[k])), 0)
-				api.AssertIsEqual(api.Mul(d, api.Sub(pair[1][k], unit[k])), 0)
-				// An identity square requires x=e, covering both the
-				// identity input and the class of w.
-				api.AssertIsEqual(api.Mul(d, api.Sub(pair[0][k], api.Mul(e, unit[k]))), 0)
-			}
+			beforeTail = append(beforeTail, pair[0][start:]...)
+			afterTail = append(afterTail, pair[1][start:]...)
 		}
 		before = append(before, towerTerm{power: i, value: input[i]})
 		after = append(after, towerTerm{power: i, value: output[i]})
 	}
+	// Each sum covers 113 nonnegative, at most 14-bit limbs. Its
+	// value in the scalar field is zero exactly when every limb is zero.
+	beforeSum := api.Add(beforeTail[0], beforeTail[1], beforeTail[2:]...)
+	afterSum := api.Add(afterTail[0], afterTail[1], afterTail[2:]...)
+	inputLow, outputLow := input[0].A0[0], output[0].A0[0]
+	api.AssertIsEqual(api.Mul(e, beforeSum), 0)
+	api.AssertIsEqual(api.Mul(e, api.Sub(inputLow, 1)), 0)
+	api.AssertIsEqual(api.Mul(d, afterSum), 0)
+	api.AssertIsEqual(api.Mul(d, api.Sub(outputLow, 1)), 0)
+	// An identity square requires x=e, covering both the identity
+	// input and the class of w.
+	api.AssertIsEqual(api.Mul(d, beforeSum), 0)
+	api.AssertIsEqual(api.Mul(d, api.Sub(inputLow, e)), 0)
+
 	// w²=v. Cross-multiplication verifies
 	// 2y(x-e) = (1-d)(x²+v(1-e)). The identity condition above lets
 	// d*x² be replaced by d*e, leaving six quadratic equalities.
@@ -147,6 +157,11 @@ func TestMillerTorusSquare(t *testing.T) {
 		ratio.Mul(&value.C0, &inverse)
 		return ValueOfFp12(bn254.E12{C0: ratio}).C0, 0
 	}
+	unscaled, unscaledFlag := encode(ordinary)
+	rescaled, rescaledFlag := encode(scaled)
+	if unscaled != rescaled || unscaledFlag != rescaledFlag {
+		t.Fatal("multiplication by a nonzero Fp6 value changed the torus encoding")
+	}
 	for _, item := range []struct {
 		name  string
 		value bn254.E12
@@ -163,11 +178,13 @@ func TestMillerTorusSquare(t *testing.T) {
 			if err := check(packedFull, &fullMillerSquareCircuit{ValueOfFp12(item.value), ValueOfFp12(squared)}); err != nil {
 				t.Fatalf("packed extension-field square differs from the native square: %v", err)
 			}
-			changedFlag, changedCoefficient := assignment, assignment
+			changedFlag, changedCoefficient, changedTail := assignment, assignment, assignment
 			changedFlag.OutputIdentity = 1 - afterFlag
 			limb := &changedCoefficient.Output.B0.A0[0]
 			*limb = (*limb).(uint64) ^ 1
-			for _, changed := range []torusSquareCircuit{changedFlag, changedCoefficient} {
+			limb = &changedTail.Output.B2.A1[limbCount-1]
+			*limb = (*limb).(uint64) ^ 1
+			for _, changed := range []torusSquareCircuit{changedFlag, changedCoefficient, changedTail} {
 				err := check(packedTorus, &changed)
 				var row *bqs.RejectedRow
 				var constraint *bn254cs.UnsatisfiedConstraintError
