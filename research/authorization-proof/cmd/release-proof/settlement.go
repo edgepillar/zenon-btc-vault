@@ -89,15 +89,29 @@ func memberParent(path digest, level int, node, sibling digest) digest {
 }
 
 func decodeMembership(path, root digest, value, proof []byte) (membership, error) {
-	if len(proof) < 103 || proof[0] != 1 || !bytes.Equal(proof[1:33], path[:]) {
-		return membership{}, errors.New("the selected proof is not membership at the required path")
+	return decodeStatePath(path, root, value, proof, true)
+}
+
+func decodeAbsence(path, root digest, proof []byte) (membership, error) {
+	return decodeStatePath(path, root, nil, proof, false)
+}
+
+func decodeStatePath(path, root digest, value, proof []byte, present bool) (membership, error) {
+	marker, tailSize := byte(0), 0
+	if present {
+		marker, tailSize = 1, 4+len(value)
+	}
+	if len(proof) < 99 || proof[0] != marker || !bytes.Equal(proof[1:33], path[:]) {
+		return membership{}, errors.New("the selected proof has the wrong leaf type or path")
 	}
 	count := int(binary.BigEndian.Uint16(proof[97:99]))
-	if count > treeDepth || len(proof) != 103+32*count+len(value) {
+	if count > treeDepth || len(proof) != 99+32*count+tailSize {
 		return membership{}, errors.New("the selected proof has an invalid length")
 	}
 	m := membership{path: path, value: bytes.Clone(value)}
-	m.nodes[0] = sha3.Sum256(bytes.Join([][]byte{path[:], value}, nil))
+	if present {
+		m.nodes[0] = sha3.Sum256(bytes.Join([][]byte{path[:], value}, nil))
+	}
 	if !bytes.Equal(proof[33:65], m.nodes[0][:]) {
 		return membership{}, errors.New("the captured leaf hash differs")
 	}
@@ -116,8 +130,10 @@ func decodeMembership(path, root digest, value, proof []byte) (membership, error
 		m.nodes[level+1] = memberParent(path, level, m.nodes[level], m.siblings[level])
 	}
 	tail := proof[99+32*count:]
-	if len(siblings) != 0 || binary.BigEndian.Uint32(tail) != uint32(len(value)) ||
-		!bytes.Equal(tail[4:], value) || m.nodes[treeDepth] != root {
+	if present && (binary.BigEndian.Uint32(tail) != uint32(len(value)) || !bytes.Equal(tail[4:], value)) {
+		return membership{}, errors.New("the archived path does not reproduce its value")
+	}
+	if len(siblings) != 0 || m.nodes[treeDepth] != root {
 		return membership{}, errors.New("the archived path does not reproduce its root and value")
 	}
 	return m, nil

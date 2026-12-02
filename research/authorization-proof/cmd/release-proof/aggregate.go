@@ -27,7 +27,11 @@ type pathDigests struct {
 }
 
 func pathSetHash(s smtCircuit, paths [pathCount]pathDigests) []uints.U8 {
-	parts := [][]uints.U8{uints.NewU8Array([]byte(pathSetDomain))}
+	return hashPathSet(s, pathSetDomain, paths[:])
+}
+
+func hashPathSet(s smtCircuit, domain string, paths []pathDigests) []uints.U8 {
+	parts := [][]uints.U8{uints.NewU8Array([]byte(domain))}
 	for _, path := range paths {
 		parts = append(parts, path.path, path.leaf, path.root)
 	}

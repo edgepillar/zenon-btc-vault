@@ -1,0 +1,33 @@
+name: Payable authorization SMT checks
+
+on:
+  push:
+    branches: [payable-release-smt]
+
+permissions:
+  contents: read
+
+jobs:
+  state-paths:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Verify canonical inputs and solve the payable state circuits
+        shell: bash
+        working-directory: research/authorization-proof
+        run: |
+          gofmt -d cmd/release-proof/payable_state*.go
+          timeout --kill-after=10s 12m go test -mod=readonly -count=1 -timeout 11m -v \
+            -run '^TestPayableState' ./cmd/release-proof

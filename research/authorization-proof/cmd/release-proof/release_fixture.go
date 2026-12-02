@@ -85,7 +85,11 @@ func releaseInstance(c releaseCase, roster digest) digest {
 }
 
 func pathsInstance(paths [pathCount]membership) digest {
-	parts := [][]byte{[]byte(pathSetDomain)}
+	return pathSetInstance(pathSetDomain, paths[:])
+}
+
+func pathSetInstance(domain string, paths []membership) digest {
+	parts := [][]byte{[]byte(domain)}
 	for _, m := range paths {
 		parts = append(parts, m.path[:], m.nodes[0][:], m.nodes[treeDepth][:])
 	}
