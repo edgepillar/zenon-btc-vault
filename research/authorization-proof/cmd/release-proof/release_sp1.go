@@ -116,6 +116,10 @@ const (
 // relation compiles public parameters with placeholder points when proof is nil.
 // Supply a native-verified outer proof to construct the assigned relation.
 func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
+	return s.relationWithWindow(proof, &sp1WindowSchedule)
+}
+
+func (s *sp1ReleaseStatement) relationWithWindow(proof *groth254.Proof, schedule *millerWindowSchedule) (*bqs.LinkedSystem, *linkedRelease, fr.Vector, error) {
 	layout := s.millerLayout
 	link := &linkedRelease{wires: make(map[string]int), publicOnly: proof == nil, foldFixedLines: true}
 	if proof == nil {
@@ -133,14 +137,14 @@ func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem
 		return nil, nil, nil, err
 	}
 	if layout != sp1MillerRegular {
-		if err := directfp.ValidateMillerG2Window(sp1WindowDigits[:]); err != nil {
+		if err := directfp.ValidateMillerG2Window(schedule.digits[:], schedule.additions); err != nil {
 			return nil, nil, nil, err
 		}
-		variableWindow, err := buildMillerWindowPair(proof.Bs)
+		variableWindow, err := buildMillerWindowPair(proof.Bs, schedule)
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		fixedWindow, err := buildMillerWindowPair(deltaNeg)
+		fixedWindow, err := buildMillerWindowPair(deltaNeg, schedule)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -153,7 +157,7 @@ func (s *sp1ReleaseStatement) relation(proof *groth254.Proof) (*bqs.LinkedSystem
 		}
 		link.millerWindow = &sp1MillerWindow{
 			variable: variableWindow, fixed: fixedWindow,
-			digits: digits, unitResidue: layout == sp1MillerUnitResidue,
+			schedule: schedule, digits: digits, unitResidue: layout == sp1MillerUnitResidue,
 		}
 	}
 	variable, err := bindVariableMillerLines(proof.Bs, proof.Ar, link)

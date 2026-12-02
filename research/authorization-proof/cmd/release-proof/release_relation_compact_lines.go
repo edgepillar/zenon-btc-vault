@@ -106,7 +106,7 @@ func bindCompactVariableMillerPrefix(base bn254.G2Affine, scale millerPointScale
 	digits := bn254.LoopCounter[:]
 	var doublingWithY constraint.ConstraintSystem
 	if window := link.millerWindow; window != nil {
-		digits, table = sp1WindowDigits[:], window.variable.lines
+		digits, table = window.schedule.digits[:], window.variable.lines
 		doublingWithY, err = link.compileStage("release-compact-g2-window-double", &directCompactG2Line{
 			Lines: make([]directfp.MillerLine, 1), AfterY: make([]directfp.Fp2, 1),
 		})

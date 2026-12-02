@@ -398,7 +398,7 @@ func bindMillerProduct(kind string, points []bn254.G1Affine, tables []millerLine
 				windowTables[i][j][tailPosition] = table[j][tailPosition]
 			}
 		}
-		tables, digits = windowTables, sp1WindowDigits[:]
+		tables, digits = windowTables, window.schedule.digits[:]
 		unitResidue = window.unitResidue
 		if unitResidue && !publicOnly {
 			if fixed == nil || fixed.IsZero() {

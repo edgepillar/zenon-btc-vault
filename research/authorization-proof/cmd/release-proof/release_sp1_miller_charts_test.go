@@ -17,7 +17,7 @@ type millerChartState struct {
 	exponent *big.Int
 }
 
-func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *groth254.Proof) {
+func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *groth254.Proof, schedule *millerWindowSchedule) {
 	t.Helper()
 	var alphaNeg bn254.G1Affine
 	var gammaNeg, deltaNeg bn254.G2Affine
@@ -40,15 +40,15 @@ func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *gr
 	if err != nil {
 		t.Fatal(err)
 	}
-	variable, err := buildMillerWindowPair(proof.Bs)
+	variable, err := buildMillerWindowPair(proof.Bs, schedule)
 	if err != nil {
 		t.Fatal(err)
 	}
-	constant, err := buildMillerWindowPair(deltaNeg)
+	constant, err := buildMillerWindowPair(deltaNeg, schedule)
 	if err != nil {
 		t.Fatal(err)
 	}
-	window := sp1MillerWindow{variable: variable, fixed: constant}
+	window := sp1MillerWindow{variable: variable, fixed: constant, schedule: schedule}
 	tables := []millerLineTable{variable.lines, constant.lines}
 	for i := range tables {
 		tail := len(tables[i][0]) - 1
@@ -207,25 +207,26 @@ func windowMillerChartStates(window sp1MillerWindow, tables []millerLineTable, s
 	}
 	rootPower := big.NewInt(1)
 	record("inverse", root, rootPower)
-	var table [8]bn254.E12
-	table[1] = root
+	table := map[int8]bn254.E12{1: root}
 	work := root
-	last := len(sp1WindowDigits) - 1
+	last := len(window.schedule.digits) - 1
 	for round := last - 1; round >= 0; round-- {
 		if round == last-3 {
-			for index, operands := range sp1WindowAdditions {
+			for index, operands := range window.schedule.additions {
 				multiple := operands[0] + operands[1]
 				factor, _, _ := window.productLine(index, scales, axis)
-				value := &table[multiple]
-				value.Mul(&table[operands[0]], &table[operands[1]]).Mul(value, &factor)
-				record(fmt.Sprintf("window-%d", multiple), *value, big.NewInt(int64(multiple)))
+				left, right := table[operands[0]], table[operands[1]]
+				var value bn254.E12
+				value.Mul(&left, &right).Mul(&value, &factor)
+				table[multiple] = value
+				record(fmt.Sprintf("window-%d", multiple), value, big.NewInt(int64(multiple)))
 			}
 		}
 		rootPower.Lsh(rootPower, 1)
 		var squared bn254.E12
 		squared.Square(&work)
 		record(fmt.Sprintf("square-%d", round), squared, rootPower)
-		digit := sp1WindowDigits[round]
+		digit := window.schedule.digits[round]
 		lineCount := 1
 		var residue *bn254.E12
 		if digit != 0 {

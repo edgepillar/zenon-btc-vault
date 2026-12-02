@@ -12,30 +12,40 @@ import (
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 )
 
-// The leading digit is Q. Two initial doublings supply the 2Q and 4Q
-// used to build 5Q and 7Q and their corresponding Miller factors.
-var sp1WindowDigits = [65]int8{
-	64: 1, 61: 5, 55: -5, 48: -7, 44: 7, 35: 7, 30: 7,
-	26: -1, 23: 5, 17: -5, 11: 7, 7: 7, 3: 5,
+type millerWindowSchedule struct {
+	digits    [65]int8
+	additions [][2]int8
 }
 
-var sp1WindowAdditions = [2][2]int8{{4, 1}, {5, 2}}
+// The leading digit is Q. Two initial doublings supply the 2Q and 4Q
+// used to build 5Q and 7Q and their corresponding Miller factors.
+var sp1WindowSchedule = millerWindowSchedule{
+	digits: [65]int8{
+		64: 1, 61: 5, 55: -5, 48: -7, 44: 7, 35: 7, 30: 7,
+		26: -1, 23: 5, 17: -5, 11: 7, 7: 7, 3: 5,
+	},
+	additions: [][2]int8{{4, 1}, {5, 2}},
+}
 
 type millerWindowPair struct {
 	lines     millerLineTable
-	additions [len(sp1WindowAdditions)]bn254.LineEvaluationAff
+	additions []bn254.LineEvaluationAff
 	points    map[int8]bn254.G2Affine
 }
 
 type sp1MillerWindow struct {
 	variable, fixed millerWindowPair
+	schedule        *millerWindowSchedule
 	digits          directfp.MillerDigits
 	unitResidue     bool
 }
 
-func buildMillerWindowPair(base bn254.G2Affine) (millerWindowPair, error) {
-	pair := millerWindowPair{points: map[int8]bn254.G2Affine{1: base}}
-	last := len(sp1WindowDigits) - 1
+func buildMillerWindowPair(base bn254.G2Affine, schedule *millerWindowSchedule) (millerWindowPair, error) {
+	pair := millerWindowPair{
+		points:    map[int8]bn254.G2Affine{1: base},
+		additions: make([]bn254.LineEvaluationAff, len(schedule.additions)),
+	}
+	last := len(schedule.digits) - 1
 	state := base
 	for i, multiple := range [...]int8{2, 4} {
 		line, next, err := millerWindowLine(state, state, true)
@@ -44,7 +54,7 @@ func buildMillerWindowPair(base bn254.G2Affine) (millerWindowPair, error) {
 		}
 		pair.lines[0][last-1-i], state, pair.points[multiple] = line, next, next
 	}
-	for i, operands := range sp1WindowAdditions {
+	for i, operands := range schedule.additions {
 		line, point, err := millerWindowLine(pair.points[operands[0]], pair.points[operands[1]], false)
 		if err != nil {
 			return pair, err
@@ -52,7 +62,7 @@ func buildMillerWindowPair(base bn254.G2Affine) (millerWindowPair, error) {
 		pair.additions[i], pair.points[operands[0]+operands[1]] = line, point
 	}
 	for i := last - 3; i >= 0; i-- {
-		digit := sp1WindowDigits[i]
+		digit := schedule.digits[i]
 		if digit == 0 {
 			line, next, err := millerWindowLine(state, state, true)
 			if err != nil {
@@ -116,9 +126,9 @@ func millerWindowPointWire(multiple int8) string {
 	case 1:
 		return "g2.scaled-axis-base"
 	case 2:
-		return fmt.Sprintf("g2.state.%d", len(sp1WindowDigits)-2)
+		return fmt.Sprintf("g2.state.%d", len(sp1WindowSchedule.digits)-2)
 	case 4:
-		return fmt.Sprintf("g2.state.%d", len(sp1WindowDigits)-3)
+		return fmt.Sprintf("g2.state.%d", len(sp1WindowSchedule.digits)-3)
 	default:
 		return fmt.Sprintf("g2.window.%d", multiple)
 	}
@@ -143,7 +153,7 @@ func bindMillerWindowAdditions(link *linkedRelease, pair millerWindowPair, scale
 	if err != nil {
 		return err
 	}
-	for i, operands := range sp1WindowAdditions {
+	for i, operands := range link.millerWindow.schedule.additions {
 		multiple := operands[0] + operands[1]
 		assignment := directMillerWindowAddition{
 			Left: scalePoint(pair.points[operands[0]]), Right: scalePoint(pair.points[operands[1]]),
@@ -188,10 +198,9 @@ func (w *sp1MillerWindow) productLine(index int, scales []millerPointScale, axis
 }
 
 func (w *sp1MillerWindow) normalizeResidue(inverse, fixed bn254.E12, tables []millerLineTable, scales []millerPointScale, axis *bn254.E2) (bn254.E12, error) {
-	var table [8]bn254.E12
-	table[1] = inverse
+	table := map[int8]bn254.E12{1: inverse}
 	work := inverse
-	last := len(sp1WindowDigits) - 1
+	last := len(w.schedule.digits) - 1
 	// Scaling the starting inverse by s in Fp6* scales a table entry
 	// for d by s^d. Both signs divide by that same power because
 	// conjugation fixes s. The tail leaves the scale unchanged.
@@ -199,14 +208,15 @@ func (w *sp1MillerWindow) normalizeResidue(inverse, fixed bn254.E12, tables []mi
 	var digitDegree big.Int
 	for round := last - 1; round >= 0; round-- {
 		if round == last-3 {
-			for i, operands := range sp1WindowAdditions {
-				left, right := &table[operands[0]], &table[operands[1]]
+			for i, operands := range w.schedule.additions {
+				left, right := table[operands[0]], table[operands[1]]
 				factor, _, _ := w.productLine(i, scales, *axis)
-				result := &table[operands[0]+operands[1]]
-				result.Mul(left, right).Mul(result, &factor)
+				var result bn254.E12
+				result.Mul(&left, &right).Mul(&result, &factor)
+				table[operands[0]+operands[1]] = result
 			}
 		}
-		digit := sp1WindowDigits[round]
+		digit := w.schedule.digits[round]
 		magnitude := millerDigitMagnitude(digit)
 		degree.Lsh(degree, 1).Sub(degree, digitDegree.SetInt64(int64(magnitude)))
 		var residue *bn254.E12
@@ -248,7 +258,7 @@ func (w *sp1MillerWindow) normalizeResidue(inverse, fixed bn254.E12, tables []mi
 
 func bindMillerWindowProducts(link *linkedRelease, scales []millerPointScale, normalization *directMillerNormalization,
 	accumulators map[int8]millerWindowAccumulator) error {
-	for i, operands := range sp1WindowAdditions {
+	for i, operands := range link.millerWindow.schedule.additions {
 		multiple := operands[0] + operands[1]
 		left, right := accumulators[operands[0]], accumulators[operands[1]]
 		fixedLine := link.millerWindow.fixed.additions[i]

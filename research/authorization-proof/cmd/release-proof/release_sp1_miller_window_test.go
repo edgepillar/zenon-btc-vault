@@ -13,12 +13,27 @@ import (
 	"time"
 
 	"github.com/consensys/gnark-crypto/ecc/bn254"
-	"github.com/consensys/gnark-crypto/ecc/bn254/fp"
-	"github.com/consensys/gnark-crypto/ecc/bn254/fr"
 
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bqs"
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/directfp"
 	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/praxis"
 )
+
+// Replace -2^26 + 5*2^23 with -3*2^23 and precompute 3Q.
+var sp1ElevenAdditionSchedule = millerWindowSchedule{
+	digits: [65]int8{
+		64: 1, 61: 5, 55: -5, 48: -7, 44: 7, 35: 7, 30: 7,
+		23: -3, 17: -5, 11: 7, 7: 7, 3: 5,
+	},
+	additions: [][2]int8{{1, 2}, {4, 1}, {5, 2}},
+}
+
+func sp1MeasuredWindow() *millerWindowSchedule {
+	if os.Getenv("RELEASE_SP1_WINDOW_ELEVEN_ADDITIONS") == "true" {
+		return &sp1ElevenAdditionSchedule
+	}
+	return &sp1WindowSchedule
+}
 
 func loadRetainedSP1Registration(t *testing.T, directory, layoutName string, layout sp1MillerLayout) praxisRegistration {
 	t.Helper()
@@ -102,6 +117,12 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if denseGrid && layout != sp1MillerAdaptiveDigits {
 		t.Fatal("the dense grid requires the adaptive digit layout")
 	}
+	planOnly := os.Getenv("RELEASE_SP1_WINDOW_PLAN_ONLY") == "true"
+	schedule := sp1MeasuredWindow()
+	experimental := schedule == &sp1ElevenAdditionSchedule
+	if experimental && (!denseGrid || !planOnly) {
+		t.Fatal("the eleven-addition measurement requires a dense grid plan")
+	}
 	var layoutName string
 	switch {
 	case denseGrid:
@@ -125,7 +146,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publicSource, publicLink, _, err := statement.relation(nil)
+	publicSource, publicLink, _, err := statement.relationWithWindow(nil, schedule)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +158,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layoutName != "" {
+	if experimental {
+		t.Logf("SP1_WINDOW_SOURCE_REGISTRATION layout=%s registration_sha256=%x", layoutName, binding)
+	} else if layoutName != "" {
 		t.Logf("SP1_WINDOW_REGISTRATION layout=%s registration_sha256=%x", layoutName, binding)
 	} else {
 		binding = sp1CiphertextFixtureBinding(statementID)
@@ -154,6 +177,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
 	t.Logf("SP1_WINDOW_LAYOUT statement_sha256=%x witness_bits=%d rows=%d coset=%d domain=%d row_points=%d projected_bytes=%d",
 		statementID, public.WitnessBits(), public.Constraints(), public.CosetSize(), domain, rowPoints, size)
+	if experimental {
+		t.Logf("SP1_WINDOW_ELEVEN_ADDITIONS within_10_gib=%t", sizeErr == nil && size <= capBytes)
+	}
 	widths, err := public.HintOutputWitnessBits(".foldedProductSumWitness", 2)
 	if err != nil {
 		t.Fatal(err)
@@ -171,11 +197,11 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 			t.Logf("SP1_WINDOW_TERMINAL_WIDTH private_bits=%d total_shared_bits=%d", width, publicSource.SharedBits())
 		}
 	}
-	if sizeErr != nil || size > capBytes {
+	if sizeErr != nil || (!experimental && size > capBytes) {
 		t.Fatalf("windowed ciphertext projection bytes=%d cap=%d: %v", size, capBytes, sizeErr)
 	}
 
-	assignedSource, link, shared, err := statement.relation(proof)
+	assignedSource, link, shared, err := statement.relationWithWindow(proof, schedule)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +228,11 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		}
 		t.Log("SP1_WINDOW_UNIT_RESIDUE normalized_correction_one=true altered_terminal_accumulator=rejected correction_coordinates=0")
 	}
-	for _, name := range []string{"g2.state.63_Y_A0_0", "g2.window.5_X_A0_0", "groth16.miller.window.7_C0_B0_A0_0"} {
+	changedWires := []string{"g2.state.63_Y_A0_0", "g2.window.5_X_A0_0", "groth16.miller.window.7_C0_B0_A0_0"}
+	if experimental {
+		changedWires = append(changedWires, "g2.window.3_X_A0_0", "groth16.miller.window.3_C0_B0_A0_0")
+	}
+	for _, name := range changedWires {
 		wire, ok := link.wires[name]
 		if !ok || assignedSource.SharedBitOffset(wire) == assignedSource.SharedBitOffset(wire+1) {
 			t.Fatalf("missing retained coordinate for %s", name)
@@ -216,7 +246,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		packed[bit/8] ^= 1 << uint(bit%8)
 	}
 	t.Logf("SP1_WINDOW_PROOF_VERIFIED proof_sha256=%x witness_bytes=%d changed_table_coordinates=rejected", sha256.Sum256(raw), len(packed))
-	if os.Getenv("RELEASE_SP1_WINDOW_PLAN_ONLY") == "true" {
+	if planOnly {
 		return
 	}
 
@@ -277,41 +307,29 @@ func openRegisteredSP1Fixture(t *testing.T, directory string) {
 func TestSP1Groth16WindowedMiller(t *testing.T) {
 	// Before the subgroup check, the circuit relies on the order of the
 	// full twist to exclude exceptional affine additions.
-	one := big.NewInt(1)
-	r := fr.Modulus()
-	order := new(big.Int).Lsh(fp.Modulus(), 1)
-	order.Sub(order, r).Mul(order, r)
-	requireUnit := func(multiple *big.Int) {
-		if new(big.Int).GCD(nil, nil, order, multiple).Cmp(one) != 0 {
-			t.Fatalf("exceptional Miller multiple %s", multiple)
-		}
-	}
-	for _, multiple := range []int64{2, 3, 5, 7} {
-		requireUnit(big.NewInt(multiple))
+	schedule := sp1MeasuredWindow()
+	if err := directfp.ValidateMillerG2Window(schedule.digits[:], schedule.additions); err != nil {
+		t.Fatal(err)
 	}
 	var referenceScalar big.Int
 	for i := len(bn254.LoopCounter) - 1; i >= 0; i-- {
 		referenceScalar.Lsh(&referenceScalar, 1).Add(&referenceScalar, big.NewInt(int64(bn254.LoopCounter[i])))
 	}
-	state := big.NewInt(1)
 	additions := 0
-	for i := len(sp1WindowDigits) - 2; i >= 0; i-- {
-		d := big.NewInt(int64(sp1WindowDigits[i]))
-		next := new(big.Int).Lsh(state, 1)
-		next.Add(next, d)
-		if d.Sign() != 0 {
+	for _, digit := range schedule.digits[:len(schedule.digits)-1] {
+		if digit != 0 {
 			additions++
-			requireUnit(new(big.Int).Sub(state, d))
-			requireUnit(new(big.Int).Add(state, d))
-			requireUnit(next)
 		}
-		state = next
 	}
-	if sp1WindowDigits[len(sp1WindowDigits)-1] != 1 || state.Cmp(&referenceScalar) != 0 {
-		t.Fatalf("windowed Miller scalar %s, want %s", state, &referenceScalar)
+	wantAdditions := 12
+	if schedule == &sp1ElevenAdditionSchedule {
+		wantAdditions = 11
+		if err := directfp.ValidateMillerG2Window(schedule.digits[:], schedule.additions[1:]); err == nil {
+			t.Fatal("the Miller schedule accepted a missing 3Q entry")
+		}
 	}
-	if additions != 12 {
-		t.Fatalf("expected 12 nonzero rounds, got %d", additions)
+	if additions != wantAdditions {
+		t.Fatalf("expected %d nonzero rounds, got %d", wantAdditions, additions)
 	}
 
 	_, _, g1, g2 := bn254.Generators()
@@ -319,8 +337,8 @@ func TestSP1Groth16WindowedMiller(t *testing.T) {
 	var negativeG2 bn254.G2Affine
 	doubleG1.Double(&g1)
 	negativeG2.Neg(&g2)
-	checkSP1MillerWindow(t, "generator", g1, g2, &referenceScalar)
-	checkSP1MillerWindow(t, "signed-multiple", doubleG1, negativeG2, &referenceScalar)
+	checkSP1MillerWindow(t, "generator", g1, g2, &referenceScalar, schedule)
+	checkSP1MillerWindow(t, "signed-multiple", doubleG1, negativeG2, &referenceScalar, schedule)
 	if path := os.Getenv("RELEASE_SP1_GROTH16_PROOF"); path != "" {
 		statement := retainedSP1Statement(t)
 		raw, err := readInput(path, sp1ProofBytes)
@@ -333,16 +351,17 @@ func TestSP1Groth16WindowedMiller(t *testing.T) {
 		}
 		var deltaNeg bn254.G2Affine
 		deltaNeg.Neg(&statement.key.G2.Delta)
-		checkSP1MillerWindow(t, "verified-proof-A-B", proof.Ar, proof.Bs, &referenceScalar)
-		checkSP1MillerWindow(t, "verified-proof-C-delta", proof.Krs, deltaNeg, &referenceScalar)
-		checkSP1MillerResidueCharts(t, statement, proof)
+		checkSP1MillerWindow(t, "verified-proof-A-B", proof.Ar, proof.Bs, &referenceScalar, schedule)
+		checkSP1MillerWindow(t, "verified-proof-C-delta", proof.Krs, deltaNeg, &referenceScalar, schedule)
+		checkSP1MillerResidueCharts(t, statement, proof, schedule)
 	}
-	t.Logf("SP1_MILLER_WINDOW doublings=%d addition_rounds=%d extra_odd_multiples=2 table_lines=4", len(sp1WindowDigits)-1, additions)
+	t.Logf("SP1_MILLER_WINDOW doublings=%d addition_rounds=%d extra_odd_multiples=%d table_lines=%d",
+		len(schedule.digits)-1, additions, len(schedule.additions), 2+len(schedule.additions))
 }
 
 // checkSP1MillerWindow compares representatives modulo Fp6* with the
 // inverse-root factor folded into the same precomputation as each f_d.
-func checkSP1MillerWindow(t *testing.T, name string, point bn254.G1Affine, base bn254.G2Affine, scalar *big.Int) {
+func checkSP1MillerWindow(t *testing.T, name string, point bn254.G1Affine, base bn254.G2Affine, scalar *big.Int, schedule *millerWindowSchedule) {
 	t.Helper()
 	lines := bn254.PrecomputeLines(base)
 	native, err := bn254.MillerLoopFixedQ([]bn254.G1Affine{point}, []millerLineTable{lines})
@@ -360,7 +379,7 @@ func checkSP1MillerWindow(t *testing.T, name string, point bn254.G1Affine, base 
 	expectedFactor.Exp(inverseRoot, scalar)
 	native.Mul(&native, &expectedFactor)
 	table := map[int8]entry{1: {point: base, function: inverseRoot}}
-	for _, pair := range [][2]int8{{1, 1}, {2, 1}, {2, 3}, {2, 5}} {
+	for _, pair := range append([][2]int8{{1, 1}, {2, 2}}, schedule.additions...) {
 		left, right := table[pair[0]], table[pair[1]]
 		var value entry
 		value.function.Mul(&left.function, &right.function)
@@ -368,9 +387,9 @@ func checkSP1MillerWindow(t *testing.T, name string, point bn254.G1Affine, base 
 		table[pair[0]+pair[1]] = value
 	}
 	state, accumulator := base, inverseRoot
-	for i := len(sp1WindowDigits) - 2; i >= 0; i-- {
+	for i := len(schedule.digits) - 2; i >= 0; i-- {
 		accumulator.Square(&accumulator)
-		digit := sp1WindowDigits[i]
+		digit := schedule.digits[i]
 		if digit == 0 {
 			state = multiplySP1WindowLine(t, &accumulator, scale, state, state, true)
 			continue

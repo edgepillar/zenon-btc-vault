@@ -64,6 +64,10 @@ on:
         description: Measure narrower digits in split-layout equations that fit the product budget
         type: boolean
         default: false
+      sp1_window_eleven_additions:
+        description: Measure the eleven-addition window in the dense adaptive layout plan
+        type: boolean
+        default: false
       sp1_window_dense_grid:
         description: Measure or open the registered 47-row adaptive grid with a 16 KiB payload
         type: boolean
@@ -547,6 +551,7 @@ jobs:
           RELEASE_SP1_WINDOW_LAYOUT: ${{ inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_SPLIT_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' }}
           RELEASE_SP1_WINDOW_ADAPTIVE_DIGITS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_adaptive_digits }}
+          RELEASE_SP1_WINDOW_ELEVEN_ADDITIONS: ${{ inputs.sprint_b == 'release-sp1-window-split-digits' && inputs.sp1_window_eleven_additions }}
           RELEASE_SP1_WINDOW_DENSE_GRID: ${{ inputs.sp1_window_dense_grid && (inputs.sprint_b == 'release-sp1-window-split-digits' || inputs.sprint_b == 'release-sp1-ciphertext-open') }}
           RELEASE_SP1_WINDOW_UNIT_RESIDUE: ${{ inputs.sprint_b == 'release-sp1-window-layout' && inputs.sp1_window_unit_residue }}
           RELEASE_SP1_WINDOW_PLAN_ONLY: ${{ (inputs.sprint_b == 'release-sp1-window-layout' || inputs.sprint_b == 'release-sp1-window-split-digits') && inputs.sp1_window_plan_only }}

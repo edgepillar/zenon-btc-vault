@@ -94,37 +94,49 @@ func g2TwistOrder() *big.Int {
 // a finite point on that twist, then checks subgroup membership from its end.
 // The Frobenius additions use their own distinctness checks.
 func ValidateMillerG2Trajectory(digits [len(bn254.LoopCounter)]int8) error {
-	return validateMillerG2Schedule(digits[:], false)
+	return validateMillerG2Schedule(digits[:], nil)
 }
 
-// ValidateMillerG2Window also checks the precomputation [4]Q+Q and
-// [5]Q+[2]Q on the full twist. The signed digits must reconstruct the
-// native scalar so the original Frobenius tail and subgroup test apply.
-func ValidateMillerG2Window(digits []int8) error {
+// ValidateMillerG2Window checks the ordered table additions on the full
+// twist. The signed digits must reconstruct the native scalar so the
+// original Frobenius tail and subgroup test apply.
+func ValidateMillerG2Window(digits []int8, additions [][2]int8) error {
 	if len(digits) < 3 || digits[len(digits)-2] != 0 || digits[len(digits)-3] != 0 {
 		return errors.New("the G2 window needs two initial doubles")
 	}
-	return validateMillerG2Schedule(digits, true)
+	order, one := g2TwistOrder(), big.NewInt(1)
+	points := map[int8]bool{1: true, 2: true, 4: true}
+	windowDigits := make(map[int8]bool)
+	for _, operands := range additions {
+		left, right := operands[0], operands[1]
+		sum := int64(left) + int64(right)
+		if !points[left] || !points[right] || left == right || sum > 127 || points[int8(sum)] {
+			return errors.New("invalid G2 Miller table addition")
+		}
+		for _, multiple := range [...]int64{int64(left) - int64(right), sum} {
+			if new(big.Int).GCD(nil, nil, order, big.NewInt(multiple)).Cmp(one) != 0 {
+				return errors.New("the G2 Miller window may encounter an exceptional table addition")
+			}
+		}
+		multiple := int8(sum)
+		points[multiple] = true
+		if multiple%2 != 0 {
+			windowDigits[multiple], windowDigits[-multiple] = true, true
+		}
+	}
+	return validateMillerG2Schedule(digits, windowDigits)
 }
 
-func validateMillerG2Schedule(digits []int8, window bool) error {
+func validateMillerG2Schedule(digits []int8, windowDigits map[int8]bool) error {
 	order := g2TwistOrder()
 	last := len(digits) - 1
 	if order.Bit(0) != 1 || digits[last] != 1 {
 		return errors.New("unexpected G2 twist order or Miller leading digit")
 	}
 	state, one := big.NewInt(1), big.NewInt(1)
-	if window {
-		// The differences and sums for 4+1 and 5+2 are 3, 5, 3 and 7.
-		for _, multiple := range [...]int64{3, 5, 7} {
-			if new(big.Int).GCD(nil, nil, order, big.NewInt(multiple)).Cmp(one) != 0 {
-				return errors.New("the G2 Miller window may encounter an exceptional table addition")
-			}
-		}
-	}
 	for i := last - 1; i >= 0; i-- {
 		digit := digits[i]
-		if (digit < -1 || digit > 1) && (!window || (digit != -7 && digit != -5 && digit != 5 && digit != 7)) {
+		if (digit < -1 || digit > 1) && !windowDigits[digit] {
 			return errors.New("invalid signed G2 Miller digit")
 		}
 		d := big.NewInt(int64(digit))
@@ -145,7 +157,7 @@ func validateMillerG2Schedule(digits []int8, window bool) error {
 		// finite point and has nonzero Y.
 		state = next
 	}
-	if window {
+	if windowDigits != nil {
 		expected := new(big.Int).Mul(new(big.Int).SetUint64(bn254Seed), big.NewInt(6))
 		expected.Add(expected, big.NewInt(2))
 		if state.Cmp(expected) != 0 {
