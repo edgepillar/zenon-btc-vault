@@ -62,7 +62,7 @@ check_groth16_fixture() {
 case "$1" in
   select)
     core="$(select_artifact "$CORE_RUN" "$CORE_JOB" "$CORE_SOURCE" .github/workflows/zeno-payable-guest.yml \
-      core 'Generate and verify the payable Core proof' payable-devnet-core-proof 2148532224)"
+      release-core 'Execute the new witness and prove its exact journal' payable-devnet-release-core-proof 2148532224)"
     tools="$(select_artifact "$TOOLS_RUN" "$TOOLS_JOB" "$TOOLS_SOURCE" .github/workflows/zeno-payable-recursion.yml \
       tools 'Bind the binaries to the guest and this build' payable-devnet-recursion-tools 537919488)"
     IFS=$'\t' read -r core_id core_bytes core_digest <<<"$core"
@@ -76,6 +76,10 @@ case "$1" in
     printf 'PAYABLE_RECURSION_ARCHIVES core %s %s tools %s %s\n' "$core_id" "$core_digest" "$tools_id" "$tools_digest"
     ;;
   check)
+    witness_sha="$(sha256sum <"$PAYABLE_RESTORE/recorded/proposal.json")"
+    release_sha="$(sha256sum <"$PAYABLE_RESTORE/bitcoin/release-capture.sha256")"
+    witness_sha="${witness_sha%% *}"
+    release_sha="${release_sha%% *}"
     cd "$2"
     for file in proof.json tools.json proof.bin validity-compressor validity-wrapper; do
       [[ -f "$file" && ! -L "$file" ]]
@@ -83,11 +87,12 @@ case "$1" in
     for manifest in proof.json tools.json; do
       test "$(stat -c%s "$manifest")" -le 4096
     done
-    jq -e --argjson bytes "$(stat -c%s proof.bin)" '
+    jq -e --arg witness "$witness_sha" --arg release "$release_sha" --argjson bytes "$(stat -c%s proof.bin)" '
       .repository == env.GITHUB_REPOSITORY and .source == env.CORE_SOURCE and .run == (env.CORE_RUN | tonumber) and
       .attempt == 1 and .captureRun == (env.CAPTURE_RUN | tonumber) and
       .captureArtifact == (env.CAPTURE_ARTIFACT | tonumber) and .captureSource == env.CAPTURE_SOURCE and
-      .witnessSha256 == env.WITNESS_SHA256 and .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and
+      .witnessSha256 == $witness and .releaseCaptureSha256 == $release and
+      .coreToolArchiveSha256 == env.CORE_TOOL_ARCHIVE_SHA256 and .journal == env.JOURNAL and .guestKey == env.GUEST_KEY and
       .guestElfSha256 == env.GUEST_ELF and .bytes == $bytes and $bytes > 0 and $bytes <= 2147483648 and
       (.sha256 | test("^[0-9a-f]{64}$")) and (.coreToolSha256 | test("^[0-9a-f]{64}$"))
     ' proof.json >/dev/null
@@ -110,6 +115,7 @@ case "$1" in
     done
     printf 'input_sha256=%s\n' "$input_sha" >> "$GITHUB_OUTPUT"
     printf 'compressor_sha256=%s\n' "$(jq -er '.tools["validity-compressor"].sha256' tools.json)" >> "$GITHUB_OUTPUT"
+    printf 'capture_sha256=%s\n' "$release_sha" >> "$GITHUB_OUTPUT"
     ;;
   allocate)
     [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]] || exit 1
@@ -146,6 +152,7 @@ case "$1" in
   verify-handoff)
     stage="$2"
     cd "$3"
+    [[ "$RELEASE_CAPTURE_SHA256" =~ ^[0-9a-f]{64}$ ]]
     file="$(proof_file "$stage")"
     bytes="$(proof_bytes "$stage" "$file")"
     manifest="$stage.json"
@@ -157,6 +164,7 @@ case "$1" in
       .toolsRun == (env.TOOLS_RUN | tonumber) and .toolsArtifact == (env.TOOLS_ARTIFACT | tonumber) and
       .inputRun == ((if $stage == "compressed" then env.CORE_RUN else env.GITHUB_RUN_ID end) | tonumber) and
       .guestElfSha256 == env.GUEST_ELF and .guestKey == env.GUEST_KEY and .journal == env.JOURNAL and
+      .releaseCaptureSha256 == env.RELEASE_CAPTURE_SHA256 and
       .bytes == $bytes and .sha256 == env.INPUT_SHA256 and
       .toolSha256 == (if $stage == "compressed" then env.PINNED_COMPRESSOR_SHA256 else env.PINNED_WRAPPER_SHA256 end)
     ' "$manifest" >/dev/null
@@ -176,7 +184,7 @@ case "$1" in
     cd "$3"
     file="$(proof_file "$stage")"
     bytes="$(proof_bytes "$stage" "$file")"
-    [[ "$OUTPUT_SHA256" =~ ^[0-9a-f]{64}$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$OUTPUT_SHA256" =~ ^[0-9a-f]{64}$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ && "$RELEASE_CAPTURE_SHA256" =~ ^[0-9a-f]{64}$ ]]
     tool_sha="$PINNED_WRAPPER_SHA256"
     if [[ "$stage" = compressed ]]; then
       tool_sha="$PINNED_COMPRESSOR_SHA256"
@@ -192,12 +200,14 @@ case "$1" in
       --argjson inputAttempt "$INPUT_ATTEMPT" --arg inputSha256 "$INPUT_SHA256" \
       --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolSha256 "$tool_sha" \
       --arg elf "$GUEST_ELF" --arg key "$GUEST_KEY" --arg journal "$JOURNAL" \
+      --arg release "$RELEASE_CAPTURE_SHA256" \
       --argjson bytes "$bytes" --arg sha256 "$OUTPUT_SHA256" \
       '{schema:1,repository:$repository,source:$source,run:$run,attempt:$attempt,
         inputRun:$inputRun,inputArtifact:$inputArtifact,inputAttempt:$inputAttempt,inputSha256:$inputSha256,
         toolsRun:$toolsRun,toolsArtifact:$toolsArtifact,toolSha256:$toolSha256,
-        guestElfSha256:$elf,guestKey:$key,journal:$journal,bytes:$bytes,sha256:$sha256}' > "$stage.json"
+        guestElfSha256:$elf,guestKey:$key,journal:$journal,releaseCaptureSha256:$release,bytes:$bytes,sha256:$sha256}' > "$stage.json"
     printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+    printf 'capture_sha256=%s\n' "$RELEASE_CAPTURE_SHA256" >> "$GITHUB_OUTPUT"
     ;;
   *) exit 2 ;;
 esac

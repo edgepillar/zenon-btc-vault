@@ -2,7 +2,7 @@ name: Zeno payable recursive proving
 
 on:
   push:
-    branches: [payable-devnet-recursion-tools, payable-devnet-recursion]
+    branches: [payable-devnet-recursion-tools, payable-devnet-bitcoin-recursion]
 
 permissions:
   contents: read
@@ -10,8 +10,11 @@ permissions:
 env:
   GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
   GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
-  JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
-  CORE_RUN: '46915638608'
+  JOURNAL: 64d5b20f8c5a96ec9df485f92e3786dd143aaa756f60a4f9bfff54a1c5beb980
+  CORE_RUN: '46933478832'
+  CAPTURE_RUN: '46930351236'
+  CAPTURE_ARTIFACT: '15635210732'
+  CAPTURE_SOURCE: 963ecadddb77053b52d4d23f041df1d908fe8030
   TOOLS_RUN: '46922071821'
   TOOLS_ARTIFACT: '15631151152'
   PINNED_COMPRESSOR_SHA256: c42c0d298d1b54d00b81ae51a3b9e239575f417c1fe3c35e25d5c8aa95846475
@@ -89,7 +92,7 @@ jobs:
           retention-days: 30
 
   compress:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && github.ref_name == 'payable-devnet-recursion'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && github.ref_name == 'payable-devnet-bitcoin-recursion'
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -99,16 +102,14 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       attempt: ${{ steps.record.outputs.attempt }}
       sha256: ${{ steps.compress.outputs.sha256 }}
+      capture_sha256: ${{ steps.record.outputs.capture_sha256 }}
     env:
-      CORE_JOB: '143588207221'
-      CORE_SOURCE: 7eb05c01cb4cc200f331a832250cbe5acbe35c81
+      CORE_JOB: '143648633891'
+      CORE_SOURCE: 7b9fb10566c5253bd92b11a95295ce1c40b1e505
+      CORE_TOOL_ARCHIVE_SHA256: 94443c63aaf3cf354c3a11680e08fe699bfaec55efbda156d7cc6a4c3439b8ac
       TOOLS_JOB: '143606191633'
       TOOLS_SOURCE: eb84b340b5dffccfbbfe1785f41157a563bd2130
       TOOLS_ARCHIVE_SHA256: 9e07d7dca17705b98ef07481f989f4f8192ba6d5b78002a231bec1b25c2b1e31
-      CAPTURE_RUN: '46907572606'
-      CAPTURE_ARTIFACT: '15622162656'
-      CAPTURE_SOURCE: df417f016e275443c8680155f8166ddfeda2fa00
-      WITNESS_SHA256: b63bbe610c49aa8b267c12f43cef8bc00462bebfabfd866b12effc0cdb0cdfca
       ZENO_CORE_MAX_BYTES: '2147483648'
       ZENO_RECURSION_TIMEOUT_MINUTES: '320'
       PROVER_CORE_CACHE_SIZE: '4'
@@ -125,6 +126,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh select
+      - name: Independently verify the paired capture files
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           github-token: ${{ github.token }}
@@ -159,6 +165,7 @@ jobs:
           INPUT_ATTEMPT: '1'
           INPUT_SHA256: ${{ steps.inputs.outputs.input_sha256 }}
           OUTPUT_SHA256: ${{ steps.compress.outputs.sha256 }}
+          RELEASE_CAPTURE_SHA256: ${{ steps.inputs.outputs.capture_sha256 }}
         run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff compressed "$PAYABLE_RECURSION"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload
@@ -182,10 +189,12 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       attempt: ${{ steps.record.outputs.attempt }}
       sha256: ${{ steps.prove.outputs.sha256 }}
+      capture_sha256: ${{ steps.record.outputs.capture_sha256 }}
     env:
       INPUT_ARTIFACT: ${{ needs.compress.outputs.artifact }}
       INPUT_ATTEMPT: ${{ needs.compress.outputs.attempt }}
       INPUT_SHA256: ${{ needs.compress.outputs.sha256 }}
+      RELEASE_CAPTURE_SHA256: ${{ needs.compress.outputs.capture_sha256 }}
       RAYON_NUM_THREADS: '4'
       RUST_LOG: info
     steps:
@@ -242,10 +251,12 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       attempt: ${{ steps.record.outputs.attempt }}
       sha256: ${{ steps.prove.outputs.sha256 }}
+      capture_sha256: ${{ steps.record.outputs.capture_sha256 }}
     env:
       INPUT_ARTIFACT: ${{ needs.outer.outputs.artifact }}
       INPUT_ATTEMPT: ${{ needs.outer.outputs.attempt }}
       INPUT_SHA256: ${{ needs.outer.outputs.sha256 }}
+      RELEASE_CAPTURE_SHA256: ${{ needs.outer.outputs.capture_sha256 }}
       GOGC: '60'
       RUST_LOG: info
       ZKM_IMM_WRAP_VK: 'false'
@@ -308,6 +319,7 @@ jobs:
       INPUT_ARTIFACT: ${{ needs.groth16.outputs.artifact }}
       INPUT_ATTEMPT: ${{ needs.groth16.outputs.attempt }}
       INPUT_SHA256: ${{ needs.groth16.outputs.sha256 }}
+      RELEASE_CAPTURE_SHA256: ${{ needs.groth16.outputs.capture_sha256 }}
       OUTER_ARTIFACT: ${{ needs.outer.outputs.artifact }}
       OUTER_ATTEMPT: ${{ needs.outer.outputs.attempt }}
       OUTER_SHA256: ${{ needs.outer.outputs.sha256 }}
@@ -329,7 +341,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
-          bash research/zeno-payable-statement/devnet/hydrate-capture.sh
+          bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           artifact-ids: ${{ env.INPUT_ARTIFACT }}
@@ -337,7 +349,10 @@ jobs:
           digest-mismatch: error
       - name: Verify the exact Groth16 handoff
         shell: bash
-        run: bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
+        run: |
+          capture_sha="$(sha256sum <"$PAYABLE_RESTORE/bitcoin/release-capture.sha256")"
+          test "$RELEASE_CAPTURE_SHA256" = "${capture_sha%% *}"
+          bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
       - name: Submit Batch 4 and retain its signed devnet checkpoint
         shell: bash
         env:
@@ -376,6 +391,8 @@ jobs:
             {schema:1,repository:env.GITHUB_REPOSITORY,source:env.GITHUB_SHA,
              run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
              groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
+             captureRun:(env.CAPTURE_RUN|tonumber),captureArtifact:(env.CAPTURE_ARTIFACT|tonumber),
+             releaseCaptureSha256:env.RELEASE_CAPTURE_SHA256,
              fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,
              checkpointSha256:$checkpointSha256,authorizationsSha256:$authorizationsSha256,journal,guestKey,
              send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height,
