@@ -10,6 +10,44 @@ import (
 	"github.com/consensys/gnark/frontend/cs/r1cs"
 )
 
+func TestFoldedGroupedInterval(t *testing.T) {
+	format := foldedDigitFormat{
+		leftStride: 1, leftBounds: []int64{1, 2, 1, 1, 1}, rightBounds: []int64{1, 2},
+	}
+	powers := []*big.Int{
+		big.NewInt(1), big.NewInt(-1), big.NewInt(1), big.NewInt(-1), big.NewInt(1), big.NewInt(-1),
+	}
+	format.bounds[0][0] = make([]int64, len(powers))
+	for i, left := range format.leftBounds {
+		for j, right := range format.rightBounds {
+			format.bounds[0][0][format.columnIndex(i, j)] += left * right
+		}
+	}
+	terms := []foldedTerm{{high: powers, bounds: &format.bounds[0][0]}}
+	lo, hi := format.groupedFoldedSumInterval(terms, false)
+	var exactLo, exactHi int64
+	for leftCorner := 0; leftCorner < 1<<len(format.leftBounds); leftCorner++ {
+		for rightCorner := 0; rightCorner < 1<<len(format.rightBounds); rightCorner++ {
+			var sum int64
+			for i, left := range format.leftBounds {
+				for j, right := range format.rightBounds {
+					if leftCorner&(1<<i) != 0 && rightCorner&(1<<j) != 0 {
+						sum += left * right * powers[format.columnIndex(i, j)].Int64()
+					}
+				}
+			}
+			exactLo, exactHi = min(exactLo, sum), max(exactHi, sum)
+		}
+	}
+	if lo.Int64() > exactLo || hi.Int64() < exactHi {
+		t.Fatalf("grouped interval [%s,%s] misses extrema [%d,%d]", lo, hi, exactLo, exactHi)
+	}
+	oldLo, oldHi := foldedSumInterval(terms, false)
+	if lo.Cmp(oldLo) < 0 || hi.Cmp(oldHi) > 0 || (lo.Cmp(oldLo) == 0 && hi.Cmp(oldHi) == 0) {
+		t.Fatalf("grouped interval [%s,%s] did not tighten [%s,%s]", lo, hi, oldLo, oldHi)
+	}
+}
+
 type boundedProductSumCircuit struct {
 	Left, Right, Result Limbs
 }

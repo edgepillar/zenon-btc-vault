@@ -90,6 +90,7 @@ func (c *torusMixedMillerCircuit) Define(api frontend.API) error {
 type fullMixedMillerCircuit struct {
 	Before, After Fp12
 	Lines         mixedMillerLines
+	GroupedBounds bool `gnark:"-"`
 }
 
 type affineMixedMillerCircuit struct {
@@ -162,9 +163,13 @@ func (c *fullMixedMillerCircuit) Define(api frontend.API) error {
 	if err := c.Lines.check(api); err != nil {
 		return err
 	}
+	digits := MillerAdaptiveDigits
+	if c.GroupedBounds {
+		digits = MillerGroupedPairBounds
+	}
 	return AssertMillerStep(api, c.Before, c.After, true, []MillerScale{c.Lines.Scale},
 		[]MillerLine{c.Lines.Variable}, []FixedMillerLine{c.Lines.Fixed}, nil, nil, nil, nil,
-		[]Fp2{c.Lines.Lead}, c.Lines.AxisWeights[:], true, true, false, MillerAdaptiveDigits)
+		[]Fp2{c.Lines.Lead}, c.Lines.AxisWeights[:], true, true, false, digits)
 }
 
 func TestMillerTorusMixedStep(t *testing.T) {
@@ -179,6 +184,7 @@ func TestMillerTorusMixedStep(t *testing.T) {
 	torus, packedTorus := linkedMillerMeasurement(t, &torusMixedMillerCircuit{Lines: mixedMillerLines{Fixed: fixed}})
 	affine, packedAffine := linkedMillerMeasurement(t, &affineMixedMillerCircuit{Lines: mixedMillerLines{Fixed: fixed}})
 	full, packedFull := linkedMillerMeasurement(t, &fullMixedMillerCircuit{Lines: mixedMillerLines{Fixed: fixed}})
+	_, packedGrouped := linkedMillerMeasurement(t, &fullMixedMillerCircuit{Lines: mixedMillerLines{Fixed: fixed}, GroupedBounds: true})
 
 	var x, y fp.Element
 	x.SetUint64(2)
@@ -248,10 +254,17 @@ func TestMillerTorusMixedStep(t *testing.T) {
 			if err := checkPackedMiller(packedTorus, &assignment); err != nil {
 				t.Fatalf("packed torus mixed step differs from the native transition: %v", err)
 			}
-			fullAssignment := fullMixedMillerCircuit{ValueOfFp12(item.before), ValueOfFp12(fullAfter), lineInput}
+			fullAssignment := fullMixedMillerCircuit{Before: ValueOfFp12(item.before), After: ValueOfFp12(fullAfter), Lines: lineInput}
 			if err := checkPackedMiller(packedFull, &fullAssignment); err != nil {
 				t.Fatalf("packed full field mixed step differs from the native transition: %v", err)
 			}
+			if err := checkPackedMiller(packedGrouped, &fullAssignment); err != nil {
+				t.Fatalf("packed mixed step with grouped bounds differs from the native transition: %v", err)
+			}
+			changedPair := fullAssignment
+			changed := &changedPair.Lines.Variable.C4.A1[0]
+			*changed = (*changed).(uint64) ^ 1
+			requireMillerRejection(t, checkPackedMiller(packedGrouped, &changedPair))
 			middleChanged, afterChanged, flagChanged, lineChanged := assignment, assignment, assignment, assignment
 			limb := &middleChanged.Squared.B0.A0[0]
 			*limb = (*limb).(uint64) ^ 1
@@ -295,4 +308,6 @@ func TestMillerTorusMixedStep(t *testing.T) {
 	t.Logf("MILLER_TORUS_AFFINE_STEP affine_bits=%d affine_shared=%d affine_rows=%d full_bits=%d full_shared=%d full_rows=%d",
 		packedAffine.WitnessBits(), affine.SharedBits(), packedAffine.Constraints(),
 		packedFull.WitnessBits(), full.SharedBits(), packedFull.Constraints())
+	t.Logf("MILLER_GROUPED_PAIR_BOUNDS bits=%d rows=%d full_bits=%d full_rows=%d",
+		packedGrouped.WitnessBits(), packedGrouped.Constraints(), packedFull.WitnessBits(), packedFull.Constraints())
 }

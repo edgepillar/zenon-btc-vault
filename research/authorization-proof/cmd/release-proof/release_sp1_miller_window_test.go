@@ -119,9 +119,14 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	}
 	planOnly := os.Getenv("RELEASE_SP1_WINDOW_PLAN_ONLY") == "true"
 	schedule := sp1MeasuredWindow()
-	experimental := schedule == &sp1ElevenAdditionSchedule
+	elevenAdditions := schedule == &sp1ElevenAdditionSchedule
+	groupedBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
+	experimental := elevenAdditions || groupedBounds
 	if experimental && (!denseGrid || !planOnly) {
-		t.Fatal("the eleven-addition measurement requires a dense grid plan")
+		t.Fatal("the experimental measurement requires a dense grid plan")
+	}
+	if elevenAdditions && groupedBounds {
+		t.Fatal("measure grouped pair bounds on the registered schedule")
 	}
 	var layoutName string
 	switch {
@@ -145,6 +150,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	proof, err := statement.verifyOuterProof(raw)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if groupedBounds {
+		statement.millerLayout = sp1MillerGroupedPairBounds
 	}
 	publicSource, publicLink, _, err := statement.relationWithWindow(nil, schedule)
 	if err != nil {
@@ -177,8 +185,11 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	domain, rowPoints := bqs.QuadraticDomainSize(public.Constraints(), public.WitnessBits(), public.CosetSize())
 	t.Logf("SP1_WINDOW_LAYOUT statement_sha256=%x witness_bits=%d rows=%d coset=%d domain=%d row_points=%d projected_bytes=%d",
 		statementID, public.WitnessBits(), public.Constraints(), public.CosetSize(), domain, rowPoints, size)
-	if experimental {
+	if elevenAdditions {
 		t.Logf("SP1_WINDOW_ELEVEN_ADDITIONS within_10_gib=%t", sizeErr == nil && size <= capBytes)
+	}
+	if groupedBounds {
+		t.Logf("SP1_WINDOW_GROUPED_PAIR_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	}
 	widths, err := public.HintOutputWitnessBits(".foldedProductSumWitness", 2)
 	if err != nil {
@@ -229,7 +240,7 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 		t.Log("SP1_WINDOW_UNIT_RESIDUE normalized_correction_one=true altered_terminal_accumulator=rejected correction_coordinates=0")
 	}
 	changedWires := []string{"g2.state.63_Y_A0_0", "g2.window.5_X_A0_0", "groth16.miller.window.7_C0_B0_A0_0"}
-	if experimental {
+	if elevenAdditions {
 		changedWires = append(changedWires, "g2.window.3_X_A0_0", "groth16.miller.window.3_C0_B0_A0_0")
 	}
 	for _, name := range changedWires {

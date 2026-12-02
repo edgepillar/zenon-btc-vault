@@ -21,8 +21,9 @@ func singleLimb(low frontend.Variable) Limbs {
 // field is used after the initial inputs have been checked for canonicality.
 // Each operation supplies and checks the canonical result of its own hint.
 type field struct {
-	api         frontend.API
-	compactFold *foldedOperandCache
+	api               frontend.API
+	compactFold       *foldedOperandCache
+	groupFoldedBounds bool
 }
 
 func init() {

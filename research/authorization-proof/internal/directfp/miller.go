@@ -33,6 +33,7 @@ const (
 	MillerDefaultDigits MillerDigits = iota
 	MillerSplitDigits
 	MillerAdaptiveDigits
+	MillerGroupedPairBounds
 )
 
 // AssertMillerNormalization links the scale to X and Y. The inverse
@@ -120,10 +121,11 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	f := field{api: api}
 	if foldFixed {
 		format := &millerFoldedFormat
-		if digits == MillerSplitDigits || digits == MillerAdaptiveDigits {
+		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds
+		if digits == MillerSplitDigits || adaptive {
 			format = &millerSplitFormat
 		}
-		f.compactFold = &foldedOperandCache{format: format, preferNarrow: digits == MillerAdaptiveDigits}
+		f.compactFold = &foldedOperandCache{format: format, preferNarrow: adaptive}
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
@@ -154,7 +156,9 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 			return errors.New("mixed Miller square directly binds its output")
 		}
 		checkAccumulator(after)
-		factors := f.foldedMixedMillerFactors(scales[0], lines[0], fixedLines[0], lead, axisScales)
+		pairField := f
+		pairField.groupFoldedBounds = digits == MillerGroupedPairBounds
+		factors := pairField.foldedMixedMillerFactors(scales[0], lines[0], fixedLines[0], lead, axisScales)
 		f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), factors, true, true, false)
 		return nil
 	}

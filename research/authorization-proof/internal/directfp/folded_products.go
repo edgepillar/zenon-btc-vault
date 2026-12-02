@@ -49,11 +49,12 @@ func centeredResidue(value, modulus *big.Int) *big.Int {
 }
 
 type foldedDigitFormat struct {
-	bits, digits           int
-	rightBits, rightDigits int
-	leftStride             int
-	code                   int
-	bounds                 [2][3][]int64
+	bits, digits             int
+	rightBits, rightDigits   int
+	leftStride               int
+	code                     int
+	leftBounds, rightBounds []int64
+	bounds                   [2][3][]int64
 }
 
 var (
@@ -79,9 +80,11 @@ func newSplitFoldedDigitFormat(leftBits, rightBits, code int, wide []int64) fold
 		rightBits: rightBits, rightDigits: (fp.Bits + rightBits - 1) / rightBits,
 		leftStride: leftBits / rightBits, code: code,
 	}
+	format.leftBounds = foldedDigitBounds(leftBits, format.digits)
+	format.rightBounds = foldedDigitBounds(rightBits, format.rightDigits)
 	unit := []int64{1}
-	for i, left := range [2][]int64{foldedDigitBounds(leftBits, format.digits), unit} {
-		for j, right := range [3][]int64{foldedDigitBounds(rightBits, format.rightDigits), wide, unit} {
+	for i, left := range [2][]int64{format.leftBounds, unit} {
+		for j, right := range [3][]int64{format.rightBounds, wide, unit} {
 			columns := make([]int64, format.columnCount())
 			for k, a := range left {
 				for l, b := range right {
@@ -313,11 +316,74 @@ func foldedSumInterval(terms []foldedTerm, low bool) (lower, upper *big.Int) {
 	return lower, upper
 }
 
+// Bound rows in groups of four so terms that share a right digit
+// cannot independently place that digit at opposite endpoints.
+// For a group of left digits, a bilinear form on a box attains
+// its extrema at corners. At each left corner the right extrema
+// follow from the signs of the combined coefficients.
+func (f *foldedDigitFormat) groupedFoldedSumInterval(terms []foldedTerm, low bool) (lower, upper *big.Int) {
+	const groupSize = 4
+	lower, upper = new(big.Int), new(big.Int)
+	var leftWeights [groupSize]big.Int
+	var corners, lows, highs [1 << groupSize]big.Int
+	var digit big.Int
+	for i, term := range terms {
+		if term.bounds != &f.bounds[0][0] {
+			lo, hi := foldedSumInterval(terms[i:i+1], low)
+			lower.Add(lower, lo)
+			upper.Add(upper, hi)
+			continue
+		}
+		powers := term.high
+		if low {
+			powers = term.low
+		}
+		for start := 0; start < len(f.leftBounds); start += groupSize {
+			size := min(groupSize, len(f.leftBounds)-start)
+			count := 1 << size
+			for corner := 1; corner < count; corner++ {
+				lows[corner].SetInt64(0)
+				highs[corner].SetInt64(0)
+			}
+			for right, rightMax := range f.rightBounds {
+				for i := 0; i < size; i++ {
+					column := f.columnIndex(start+i, right)
+					digit.SetInt64(f.leftBounds[start+i] * rightMax)
+					leftWeights[i].Mul(powers[column], &digit)
+				}
+				for i := 0; i < size; i++ {
+					for previous := 0; previous < 1<<i; previous++ {
+						corner := previous | 1<<i
+						value := corners[corner].Add(&corners[previous], &leftWeights[i])
+						if value.Sign() < 0 {
+							lows[corner].Add(&lows[corner], value)
+						} else {
+							highs[corner].Add(&highs[corner], value)
+						}
+					}
+				}
+			}
+			lo, hi := &lows[0], &highs[0]
+			for corner := 1; corner < count; corner++ {
+				if lows[corner].Cmp(lo) < 0 {
+					lo = &lows[corner]
+				}
+				if highs[corner].Cmp(hi) > 0 {
+					hi = &highs[corner]
+				}
+			}
+			lower.Add(lower, lo)
+			upper.Add(upper, hi)
+		}
+	}
+	return lower, upper
+}
+
 // Choose both witness intervals from the signed sums that the circuit
 // evaluates. Include every quotient and carry admitted by the bit widths.
-func newFoldedProductShape(terms []foldedTerm, remainderMax, scalar *big.Int) foldedProductShape {
+func newFoldedProductShape(terms []foldedTerm, remainderMax, scalar *big.Int, interval func([]foldedTerm, bool) (*big.Int, *big.Int)) foldedProductShape {
 	one, p := big.NewInt(1), fp.Modulus()
-	lower, upper := foldedSumInterval(terms, false)
+	lower, upper := interval(terms, false)
 	lower.Sub(lower, remainderMax)
 	qLower := new(big.Int).Div(lower, p)
 	qUpper := new(big.Int).Div(upper, p)
@@ -347,7 +413,7 @@ func newFoldedProductShape(terms []foldedTerm, remainderMax, scalar *big.Int) fo
 	if remainderMax.Cmp(lowRemainderMax) < 0 {
 		lowRemainderMax.Set(remainderMax)
 	}
-	lowLower, lowUpper := foldedSumInterval(terms, true)
+	lowLower, lowUpper := interval(terms, true)
 	qProductLow := new(big.Int).Mul(qLower, lowPrime)
 	qProductHigh := new(big.Int).Mul(qUpper, lowPrime)
 	if lowPrime.Sign() < 0 {
@@ -411,7 +477,11 @@ func (f field) reduceFoldedProductSum(products []weightedProduct, wideStart int,
 			remainderMax.Lsh(big.NewInt(1), fp.Bits).Sub(remainderMax, big.NewInt(1))
 		}
 	}
-	shape := newFoldedProductShape(terms, remainderMax, api.Compiler().Field())
+	interval := foldedSumInterval
+	if f.groupFoldedBounds {
+		interval = format.groupedFoldedSumInterval
+	}
+	shape := newFoldedProductShape(terms, remainderMax, api.Compiler().Field(), interval)
 	inputs := make([]frontend.Variable, 0, 4+len(terms)*(limbCount+format.digits+format.rightDigits))
 	inputs = append(inputs, shape.quotientBias, shape.carryBias, shape.lowBits, format.code)
 	for _, term := range terms {
