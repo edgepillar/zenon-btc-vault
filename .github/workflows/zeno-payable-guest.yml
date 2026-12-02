@@ -1,0 +1,99 @@
+name: Zeno payable batch guest
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/zeno-payable-guest.yml'
+      - 'research/zeno-payable-statement/ziren/**'
+      - 'research/zeno-payable-statement/executor/payable.go'
+      - 'research/zeno-payable-statement/executor/replay.go'
+      - 'research/zeno-payable-statement/statement/**'
+      - 'research/zeno-batch-proof/ziren/**'
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  CAPTURE_RUN: '46902393470'
+  CAPTURE_JOB: '143535245796'
+  CAPTURE_SOURCE: 07c9277c66fee6d0b051f2db11f8cc5890820f33
+  CAPTURE_ARTIFACT: '15616192110'
+  CAPTURE_BYTES: '9770'
+  CAPTURE_SHA256: b3a1c8b4a3365b3f3c05cf6fff5b9fb5dd01c717e3b81fb005a551c070fab83e
+  JOURNAL: 9c774583537f1bb0504e7e030dbcfda7a852bb6b2796d4e0084164b4ad6794aa
+  GOTOOLCHAIN: local
+  GOWORK: 'off'
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: 'git@github.com:'
+  RAYON_NUM_THREADS: '4'
+  CARGO_BUILD_JOBS: '3'
+  RUSTFLAGS: '-C target-cpu=x86-64-v3'
+
+jobs:
+  execute:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 57
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.25.4'
+          cache: false
+      - name: Verify the source and archive for the native WASM witness
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-guest.XXXXXX")"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((23 * 1024 * 1024 * 1024))"
+          printf 'PAYABLE_GUEST_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ARTIFACT"
+          timeout 20s gh api "$run" | jq -e '
+            .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.CAPTURE_SOURCE and .event == "pull_request" and
+            .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
+            any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == (env.CAPTURE_JOB | tonumber)
+              and .name == "payable-statement" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "payable-wasm-witness" and
+            .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
+            .digest == ("sha256:" + env.CAPTURE_SHA256) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
+            .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 30s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
+            research/zeno-payable-statement/ziren/read-witness.py "$CAPTURE_BYTES" "$CAPTURE_SHA256" "$work/witness.json"
+      - name: Build the pinned payable guest and Ziren host
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_GUEST_WORK"
+          export CARGO_HOME="$work/cargo" GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+          if ! command -v protoc >/dev/null; then
+            timeout 180s sudo apt-get -q update
+            timeout 180s sudo apt-get -q install -y protobuf-compiler
+          fi
+          timeout --kill-after=10s 37m bash research/zeno-batch-proof/ziren/build.sh "$work" '' '' \
+            "$GITHUB_WORKSPACE/research/zeno-payable-statement"
+      - name: Check the journal, guest key and refusal controls
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          cd "$PAYABLE_GUEST_WORK"
+          timeout 90s target/release/simple-go-host guest-key
+          timeout --kill-after=10s 7m target/release/simple-go-host execute witness.json "$JOURNAL"

@@ -5,6 +5,7 @@ work="$1"
 source_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 host_source="${2:-$source_dir/ziren/host.rs}"
 proposal_source="${3:-}"
+payable_source="${4:-}"
 executor="$work/zeno/zeno-executor"
 zenon="$work/zenon-network/go-zenon"
 ziren="$work/ziren"
@@ -25,7 +26,14 @@ checkout "$ziren" https://github.com/ProjectZKM/Ziren.git c9988a098d92bc55a85ca9
 guest="$executor/cmd/vault-batch-guest"
 mkdir "$guest"
 cp "$source_dir/batch-witness.go" "$guest/"
-if [[ -n "$proposal_source" ]]; then
+if [[ -n "$payable_source" ]]; then
+  test -z "$proposal_source"
+  legacy="$source_dir/../zeno-validity-statement"
+  cp "$legacy/proposal.go" "$payable_source/executor/payable.go" "$payable_source/executor/replay.go" \
+    "$payable_source/ziren/guest.go" "$guest/"
+  mkdir "$zenon/common/vaultvalidity"
+  cp "$legacy/statement/statement.go" "$payable_source/statement/payable.go" "$zenon/common/vaultvalidity/"
+elif [[ -n "$proposal_source" ]]; then
   cp "$proposal_source/guest.go" "$proposal_source/proposal.go" "$proposal_source/recorded.go" "$guest/"
   mkdir "$zenon/common/vaultvalidity"
   cp "$proposal_source/statement/statement.go" "$zenon/common/vaultvalidity/"
