@@ -3013,8 +3013,10 @@ Run `46685817658`, attempt 1, at
 It then fetched the verified native SP1 proof from run `46680919057`
 and opened those bytes to the original 35-byte public fixture. The
 authenticated opening took 665.157 seconds and the process peaked at
-9,021,480 KiB RSS. The job uploaded zero artifacts. The 100-bit
-parameter gate and a fresh Bitcoin regtest payout remain pending.
+9,021,480 KiB RSS. The job uploaded zero artifacts. A later hosted
+release used a fresh registration and confirmed the original signed
+payout in Bitcoin regtest. The 100-bit parameter gate remains open.
+[Confirmed payout and independent replay](../research/zeno-validity-devnet/README.md#confirmed-original-bitcoin-regtest-payout) ·
 [Complete ciphertext opening](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46685817658/job/142779404857) ·
 [Parallel signed-search controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46663696809/job/142699785767) ·
 [Projected search controls and benchmark](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46667542123/job/142713526267) ·

@@ -281,6 +281,56 @@ attempt uploaded the 4,554-byte archive `15549071287`, with SHA-256
 before starting the SP1 wrapper.
 [Native Proof B archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15549071287)
 
+#### Confirmed original Bitcoin regtest payout
+
+The hosted release job verified the SP1 wrapper at 01:50:30 UTC on
+December 2, 2026, and retained it in the 469-byte archive `15561581400`
+at SHA-256
+`757165876a094368880b9440fe36e0dc6ebcd047b7f98cf4a5dd018c6ebc803d`.
+It then opened the complete 4,774,813,015-byte ciphertext. The
+confirmation command checked the opened payout against the original
+signed transaction commitment, mined the spend and compared the
+Bitcoin Core block transaction with the opened bytes. It completed
+in 987.18 seconds at 8,555,224 KiB peak RSS. The receipt checkpoint
+binding passed at 02:06:58 UTC, and the hosted release job succeeded.
+[Verified SP1 archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15561581400) ·
+[Confirmed release job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/job/142970315098)
+
+| Field | Recorded value |
+| --- | --- |
+| Settlement send | `dff2314e83352c1859ed2bb45f942127dc4dae927341e7f8d10d34bb36a43929` |
+| Acceptance and eligibility | Momentum 134 and Momentum 163 |
+| Registered Proof B bundle SHA-256 | `4f7628ba4c6ff399a073627f735d785cfe9ab07a4a62c55d03ef4701041cc6b2` |
+| SP1 Groth16 proof SHA-256 | `e774044363c57f1b2a52d10ecd8f9f1d7cedd801848486ebe5d2f51cffe37593` |
+| Ciphertext SHA-256 | `4344fd6a314ca6a9c5d422d43f8ddbdd67c7afcb5156b52c18d2fe52d0b47159` |
+| Signed transaction SHA-256 | `996b024332e440ad76b551db6b1a6bffb31e4e907b8dca1d691c73239966f65d` |
+| Bitcoin regtest transaction ID | `d9bac3c5a6c0985935b94865fd79cdd28fe4c8ec585cb574878b40c3077a254e` |
+| Bitcoin regtest witness transaction ID | `1795fdb28d6251da165bd25ba48bf30a698af85bb8d6ad1578b3c6fa718074d0` |
+| Bitcoin regtest block hash | `7143b0f9a6e4fc2d94808b9169d9d9da098259d03e2afbf0533c99310f824d42` |
+| Payout | 1,000,000 satoshis in block 107 with one confirmation |
+
+The 11,338-byte release receipt archive `15561912771` has SHA-256
+`ead142228964dee75cbd1fd25a09de0bb3f9a0752d4d96eb30ce9ac6e4018069`.
+The workflow retained its overall failure status from the primary
+Groth16 runner communication failure. The recovery and hosted release
+jobs both succeeded in the same attempt.
+[Release receipt archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/artifacts/15561912771) ·
+[Source workflow attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46699924687/attempts/1)
+
+Independent hosted run `46792657077`, attempt 1, at
+`e6053b7d5aa193c01bc2e7ffb817d4ef76584346` replayed the source
+archives. It reverified Proof A and Settlement, 31 header signatures,
+six cut state paths, the registered Proof B, the SP1 wrapper and the
+Bitcoin witness commitment in the recorded block. The replay bound
+the ciphertext seal to the same signed transaction digest. The live
+source job performed the ciphertext opening and Bitcoin Core
+confirmation. The replay retained the 4,626-byte audit archive
+`15562502766` at SHA-256
+`1208f9861fe87d915ccd60232c7bc205f9becaa118902dcd72ab63121afa4dcf`.
+The archive expires on March 2, 2027.
+[Independent release replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46792657077/job/143158728723) ·
+[Replay audit archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46792657077/artifacts/15562502766)
+
 The hosted schema 6 release caps the ciphertext at 10 GiB. The
 release job also checks for 24 GiB of free workspace above the
 configured cap before restoring the cold devnet. The ciphertext

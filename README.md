@@ -36,6 +36,8 @@ The [live proof-bearing SubmitBatch experiment](research/zeno-validity-devnet/RE
 
 The [validity-backed regtest release](research/zeno-validity-devnet/README.md#verified-run) binds the accepted batch to a registered Bitcoin payout. The [offline release audit](research/zeno-release-audit/README.md) replays the archived evidence against the selected devnet checkpoints.
 
+A hosted Praxis release accepted the devnet Settlement, verified registered Proof B and its SP1 wrapper, then opened 4,774,813,015 bytes of ciphertext. Bitcoin Core confirmed the original signed Taproot transaction at regtest height 107. A separate hosted runner reverified the archived Settlement, proof and Bitcoin block evidence. [Confirmed payout and independent replay](research/zeno-validity-devnet/README.md#confirmed-original-bitcoin-regtest-payout)
+
 The [native checkpoint experiment](research/zeno-native-checkpoint/README.md) verifies the selected devnet header and 30 successors on two local nodes. The [Praxis release statement](docs/praxis-release-statement.md) describes the evidence a later decryption witness would need.
 
 The [mainnet readiness report](research/mainnet-readiness/README.md) records
