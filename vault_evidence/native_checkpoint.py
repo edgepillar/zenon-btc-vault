@@ -218,10 +218,8 @@ def check_signatures(verifier, headers):
     return subprocess.run([str(verifier)], input=payload, capture_output=True, timeout=10)
 
 
-def replay_checkpoint(work, verifier, *, payable=False):
+def verify_checkpoint_record(record, eligible, verifier, *, payable=False):
     keys = PAYABLE_SETTLEMENT_KEYS if payable else SETTLEMENT_KEYS
-    eligible = eligible_checkpoint(work, payable=payable)
-    record = read_json(work / "native-checkpoint.json", MAX_RECORD)
     require((record["schema"], record["nodeRevision"], record["requiredSuccessors"]) == (2, NODE_REVISION, SUCCESSORS),
             "Unexpected native checkpoint record")
     if payable:
@@ -251,9 +249,15 @@ def replay_checkpoint(work, verifier, *, payable=False):
     else:
         raise RegtestError("The state proof control accepted a different batch")
 
-    result = {"schema": 1, "selected": selected, "cut": cut, "headerSignatures": len(headers),
-              "cutStatePaths": len(keys) * len(NODES),
-              "controls": ["altered signature refused", "altered batch leaf refused"]}
+    return {"schema": 1, "selected": selected, "cut": cut, "headerSignatures": len(headers),
+            "cutStatePaths": len(keys) * len(NODES),
+            "controls": ["altered signature refused", "altered batch leaf refused"]}
+
+
+def replay_checkpoint(work, verifier, *, payable=False):
+    eligible = eligible_checkpoint(work, payable=payable)
+    record = read_json(work / "native-checkpoint.json", MAX_RECORD)
+    result = verify_checkpoint_record(record, eligible, verifier, payable=payable)
     write_private(work / "native-replay.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"Verified {result['headerSignatures']} Momentum signatures and {result['cutStatePaths']} cut state paths")
 

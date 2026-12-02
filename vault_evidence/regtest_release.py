@@ -121,6 +121,11 @@ def verify_eligible_batch(work, proposal, pending, *, payable=False):
     acceptance = read_json(work / "acceptance.json")
     statement = read_json(work / "statement.json", 2048)
     fixture = read_json(work / "fixture.json", 8192)
+    native = read_json(work / "native.json", 2048) if payable else None
+    return verify_eligible_records(acceptance, statement, fixture, proposal, pending, payable=payable, native=native)
+
+
+def verify_eligible_records(acceptance, statement, fixture, proposal, pending, *, payable=False, native=None):
     schema, count, guest = (2, 7, PAYABLE_GUEST_KEY) if payable else (1, 3, GUEST_KEY)
     require(acceptance["schema"] == schema and (acceptance["chainId"], acceptance["domain"], acceptance["batch"]) == (69, 1, 4),
             "Acceptance uses an unexpected profile")
@@ -137,7 +142,6 @@ def verify_eligible_batch(work, proposal, pending, *, payable=False):
         require((pending["schema"], pending["domain"], pending["batch"], len(pending["sends"])) == (2, 1, 4, count)
                 and len(proposal) == 499 and proposal[18:30] == pack(">IQ", 1, 4),
                 "Unexpected payable commitment or admitted range")
-        native = read_json(work / "native.json", 2048)
         require((native["height"], native["hash"], native["root"], native["journal"]) ==
                 (pending["height"], pending["hash"], pending["root"], statement["journal"]),
                 "Native payable journal differs from the selected checkpoint")
