@@ -2,12 +2,12 @@ import assert from "node:assert/strict"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import {
   l1Caller, parseInterface, prepareCall, prepareDeploy, sha3, verifyProofs, wasmPathDerivation,
-  zenoSelectorV1, type ReadResult,
+  zenoSelectorV1, type ReadResult, type ReceiptResult,
 } from "zeno-client"
 import { Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, keyPair, waitHeight } from "../src/devnet.js"
 import { observeBatch, proveBatch } from "./batch-proof.js"
-import { PLASMA_LIMIT, buyStorage, expectStatus, flow, send, track, user, type Ctx } from "./lib.js"
+import { PLASMA_LIMIT, buyStorage, expectStatus, flow, send, track, user, type Ctx, type Tracked } from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -96,14 +96,14 @@ async function capture(ctx: Ctx) {
     })
   }
 
-  const registrations = []
+  const registrations: Tracked[] = []
   for (const [index, owner] of owners.entries()) {
     registrations.push(await call(owner, "register", index))
   }
   await Promise.all(registrations.map((receipt) => receipt.at("latest")))
   const foreign = await call(owners[1], "authorize", 0, 5)
   const wrongAsset = await call(owners[0], "authorize", 0, 6, assets[1])
-  const approvals = []
+  const approvals: Tracked[] = []
   for (const [index, owner] of owners.entries()) {
     approvals.push(await call(owner, "authorize", index))
   }
@@ -113,7 +113,7 @@ async function capture(ctx: Ctx) {
   const claims = []
   const proofs = []
   for (const [index, owner] of owners.entries()) {
-    const receipt = await approvals[index].at("finalized")
+    const receipt: ReceiptResult = await approvals[index].at("finalized")
     const batch = receipt.batchId
     const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
     const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, batch, height)
