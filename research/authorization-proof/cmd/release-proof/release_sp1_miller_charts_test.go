@@ -79,6 +79,11 @@ func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *gr
 	if generator.IsZero() || generator.C1.IsZero() || !orderCheck.IsOne() {
 		t.Fatal("the pairing generator lacks order r in the Miller quotient")
 	}
+	projectedGenerator := projectMillerCyclotomic(generator)
+	orderCheck.Exp(projectedGenerator, r)
+	if projectedGenerator.IsOne() || !orderCheck.IsOne() {
+		t.Fatal("cyclotomic projection loses the prime-order kernel action")
+	}
 	baseline := trace(base.inverse)
 	for _, state := range baseline {
 		if new(big.Int).Mod(state.exponent, r).Sign() == 0 {
@@ -101,6 +106,7 @@ func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *gr
 			t.Fatal("a residue shift changed the shape of the Miller trace")
 		}
 		finite := true
+		projected := make([]bn254.E12, len(shifted))
 		for i, state := range shifted {
 			original := baseline[i]
 			var expected, quotient bn254.E12
@@ -109,9 +115,11 @@ func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *gr
 			if state.name != original.name || quotient.IsZero() || !quotient.C1.IsZero() {
 				t.Fatalf("wrong residue kernel action at %s", state.name)
 			}
-			finite = finite && !state.value.C1.IsZero()
+			projected[i] = projectMillerCyclotomic(state.value)
+			finite = finite && !state.value.C1.IsZero() && !projected[i].IsOne()
 		}
 		if finite {
+			checkMillerCyclotomicCharts(t, shifted, projected)
 			t.Logf("SP1_MILLER_RESIDUE_CHARTS checked_states=%d nonzero_kernel_actions=%d finite_shift=%d verified_outer_proof=true",
 				len(shifted), len(baseline), choice)
 			return
@@ -119,6 +127,76 @@ func checkSP1MillerResidueCharts(t *testing.T, s *sp1ReleaseStatement, proof *gr
 		shift.Mul(&shift, &generator)
 	}
 	t.Fatal("no affine chart assignment found within the residue kernel bound")
+}
+
+// The exponent (p^6-1)(p^2+1) kills both Fp6* and Fp4*.
+func projectMillerCyclotomic(value bn254.E12) bn254.E12 {
+	var projected, p2 bn254.E12
+	projected.Conjugate(&value)
+	value.Inverse(&value)
+	projected.Mul(&projected, &value)
+	p2.FrobeniusSquare(&projected)
+	projected.Mul(&projected, &p2)
+	return projected
+}
+
+func checkMillerCyclotomicCharts(t *testing.T, states []millerChartState, projected []bn254.E12) {
+	t.Helper()
+	var one, w3, xi, fp4Scale bn254.E12
+	one.SetOne()
+	w3.C1.B1.SetOne()
+	xi.Square(&w3)
+	fp4Scale.Add(&one, &w3)
+	var third bn254.E2
+	third.A0.SetUint64(3)
+	third.A0.Inverse(&third.A0)
+	var terminalLeft, terminalRight bn254.E12
+	for i, z := range projected {
+		name := states[i].name
+		var numerator, denominator, ratio bn254.E12
+		numerator.Add(&z, &one).Mul(&numerator, &w3)
+		denominator.Sub(&z, &one).Inverse(&denominator)
+		ratio.Mul(&numerator, &denominator)
+		if !ratio.C1.IsZero() || ratio.C0.B1.IsZero() {
+			t.Fatalf("no two-coordinate cyclotomic chart at %s", name)
+		}
+
+		// For v=w², write ratio=t0+t1*v+t2*v². The norm to Fp4
+		// gives t2=(t0²+xi/3)/(xi*t1), with xi=w^6.
+		var numerator2, denominator2, t2 bn254.E2
+		numerator2.Mul(&xi.C0.B0, &third)
+		t2.Square(&ratio.C0.B0).Add(&t2, &numerator2)
+		denominator2.Mul(&xi.C0.B0, &ratio.C0.B1).Inverse(&denominator2)
+		t2.Mul(&t2, &denominator2)
+		if !t2.Equal(&ratio.C0.B2) {
+			t.Fatalf("cyclotomic chart norm mismatch at %s", name)
+		}
+		ratio.C0.B2 = t2
+		numerator.Add(&ratio, &w3)
+		denominator.Sub(&ratio, &w3).Inverse(&denominator)
+		numerator.Mul(&numerator, &denominator)
+		if !numerator.Equal(&z) {
+			t.Fatalf("cyclotomic chart reconstruction mismatch at %s", name)
+		}
+
+		var scaled bn254.E12
+		scaled.Mul(&states[i].value, &fp4Scale)
+		scaled = projectMillerCyclotomic(scaled)
+		if !scaled.Equal(&z) {
+			t.Fatalf("cyclotomic chart changed under an Fp4 scale at %s", name)
+		}
+		switch name {
+		case "terminal-left":
+			terminalLeft = z
+		case "terminal-right":
+			terminalRight = z
+		}
+	}
+	if terminalLeft.IsZero() || !terminalLeft.Equal(&terminalRight) {
+		t.Fatal("cyclotomic projection changed the terminal pairing equality")
+	}
+	t.Logf("SP1_MILLER_CYCLOTOMIC_CHARTS checked_states=%d fp2_coordinates=2 fp4_scale_invariant=true terminal_equality=true",
+		len(projected))
 }
 
 func windowMillerChartStates(window sp1MillerWindow, tables []millerLineTable, scales []millerPointScale,
