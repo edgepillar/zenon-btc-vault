@@ -3758,6 +3758,70 @@ for an unbuilt verifier. The larger row domains still need opening
 and SIS measurements.
 [BN254 envelope calculator](../research/authorization-proof/praxis_parameter_check.py)
 
+#### Cyclotomic quotient of the Miller trace
+
+The map `P(m) = m^((p^6-1)(p^2+1))` maps nonzero Miller values to
+the subgroup of order `Phi12(p) = p^4-p^2+1`. Its kernel is exactly
+`Fp6* Fp4*`. For the BN254 prime subgroup order `r`, the projection
+exponent is coprime to `r` and the residue exponent
+`lambda = 6u+2+p^3-p^2+p` has gcd `r` with `Phi12(p)`. Thus the
+projected residue equality `P(m) P(root)^lambda = 1` holds for some
+nonzero root exactly when the final exponent of `m` is one. Each
+nonzero trace exponent still excludes at most one shift.
+
+Let `v=w^2`, `a=w^3` and `xi=w^6` in the existing BN254 tower.
+For a nonidentity projection `z`, the Cayley ratio
+`t=a(z+1)/(z-1)` lies in `Fp6`. Writing
+`t=t0+t1*v+t2*v^2`, the norm of `z` to `Fp4` gives
+`3*t0^2+xi=3*xi*t1*t2`. Since `-3` is square and `xi` is nonsquare
+in `Fp2`, both `t1` and `t2` are nonzero. The pair `(t0,t1)`
+therefore determines the projection.
+
+Run `46804891411`, attempt 1, selected the default release archive,
+which lacks the registration required by this replay, and stopped
+before circuit tests. Run `46805166190`, attempt 1, ran revision
+`144e32d4d03890acc66e5b8536c624b1b9ceffca` with the matching
+release and Groth16 archive pins. It reconstructed the
+two-coordinate projection at all 149 states of the verified SP1
+trace on the first nonzero shift. Every projection was invariant
+under the tested nonzero `Fp4` scaling, and the terminal pairing
+equality held. The same job checked the registered 611,194-bit
+adaptive layout across 5,179 rows. It produced zero artifacts.
+[Archive selection failure](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46804891411/job/143200306944) ·
+[Pinned cyclotomic trace and adaptive proof replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46805166190/job/143201239420)
+
+There is also a linear representative of the same quotient. First
+divide by a nonzero `Fp6` scalar so that the representative is
+`t+a`, with `t` outside `Fp2` for a nonidentity class. Multiplying
+by `1+h*a` changes the ratio to `(t+xi*h)/(1+h*t)`. For
+`k=t1^2-t0*t2` nonzero, choose `h=t2/k`. The highest coefficient
+of `(1+h*t)^-1` has numerator `h*(h*k-t2)`, so the new ratio
+has degree at most one in `v`. If `k=0`, multiply by `a`; the
+new ratio `xi/t` has the same property. For a degree-one ratio with
+nonzero linear coefficient, the only scale that keeps this form is
+the trivial one modulo `Fp2*`. Each nonidentity class has a unique
+representative `b0+b1*v+a` with `b1` nonzero. Independent field
+arithmetic checked both normalization branches and invariance under
+nonzero factors from both subfields.
+
+For the native sparse line `1+c*w+d*w^3` with `c` nonzero,
+multiplication by `1-d*a` gives its representative coefficients
+`b0=-xi*d` and `c*b1=1-xi*d^2`. The case `c=0` lies in
+`Fp4*` and represents the identity. Inversion negates both
+coordinates. Frobenius maps stay within the linear slice because
+the images of `v` and `a` are fixed `Fp2` multiples of those
+basis elements. Field tests checked eight nonidentity lines,
+the identity line branch, inversion and the first three Frobenius
+maps. The mixed multiplication still needs its quadratic encoding.
+
+Replacing the 79 shared twelve-coefficient trace values with four
+base-field coefficients each saves 160,528 coordinates before
+constraining the transitions. At the 519,509-coordinate design
+point that leaves 68,843 coordinates for the net additional
+arithmetic. A compiled square and mixed line step must measure
+the added coordinates and rows before the verifier can use either
+representation.
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
