@@ -432,12 +432,58 @@ archive `15556580829` at SHA-256
 The SP1 wrapper started at 00:35:13 UTC after the upload.
 [Windowed native Proof B archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15556580829)
 
+#### Confirmed original payout with the windowed verifier
+
+The same attempt verified its SP1 wrapper at 02:31:30 UTC and
+retained it in the 469-byte archive `15563342972` at SHA-256
+`469d8512c303c00f3023f633355673e0b1fddff30114a7ec23b936a605dbb895`.
+It authenticated and opened the 4,500,065,239-byte ciphertext,
+confirmed the opened bytes as the original signed transaction in
+Bitcoin Core and bound the receipt to the native checkpoint at
+02:42:01 UTC. The confirmation command took 630.13 seconds and
+peaked at 8,369,224 KiB RSS.
+[Windowed SP1 proof archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15563342972) ·
+[Windowed confirmation job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/job/143054052866)
+
+| Field | Recorded value |
+| --- | --- |
+| Settlement send | `1d1a59323e02bf93189fad820f4954626005543c26bfd088ef572e2011a1989b` |
+| Acceptance and eligibility | Momentum 137 and Momentum 166 |
+| Registered Proof B bundle SHA-256 | `17b5a7965bb4d2c8bcb5d71fc324b47b49b3df1a0d16c5d5052bebbd3711ce86` |
+| SP1 Groth16 proof SHA-256 | `fd8a59a8a9ee12d296c775b33ace98856753b85c39b57ce7175ce33d6c55b1f8` |
+| Ciphertext SHA-256 | `fee376b90004b774f3d75d968e5d1ee3051ad9eabe63ad60e788809eef42f746` |
+| Signed transaction SHA-256 | `b0067e1c0df282229c5865fc09d5d67f73cda349fff7f9390351c29adb9ef22b` |
+| Bitcoin regtest transaction ID | `ec266eec814ebabcc7d90eb25533f1ae6eaaf185270296138a520018d5eff92c` |
+| Bitcoin regtest witness transaction ID | `1768e4f4d9f2b205c941ee1be409f7e6cd953bb6070a17ec1a8820922cecf9c7` |
+| Bitcoin regtest block hash | `4f935db70a5753d4b76c9400c9324fb6f733f15f65292c0a547dcae093f76253` |
+| Payout | 1,000,000 satoshis in block 107 with one confirmation |
+
+The 11,864-byte receipt archive `15564458511` has SHA-256
+`508feee40b914526f057960dff1df60c2d140123493c116c1302c14ec124aede`.
+GitHub retained the workflow's overall failure from the primary
+Groth16 runner communication error. The same-attempt recovery
+and hosted release jobs both succeeded.
+[Windowed release receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272/artifacts/15564458511)
+
+Independent hosted run `46797083700`, attempt 1, at
+`ae47f0d916e718008da5e4bcacdff70934a5b9f5` verified the archived
+Settlement acceptance, 31 header signatures, six cut state paths,
+Proof B, the SP1 wrapper and the Bitcoin witness commitment. It
+matched the windowed seal and signed transaction digest to the
+recorded block. The 4,639-byte replay audit archive `15564553555`
+has SHA-256
+`9a130c7b118ce47c66222b1aba075731e2dfd49097babfb87cadedaf0ccd219d`.
+The archive expires on March 2, 2027.
+[Independent windowed replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46797083700/job/143173758685) ·
+[Windowed replay audit archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46797083700/artifacts/15564553555)
+
 The optional `praxis_sp1_adaptive_47` dispatch input selects
 `praxisSp1Layout: adaptive-47` for a new schema 6 registration. The
 registration determines the adaptive Miller verifier and the same
 47-row, 128-by-12, 11/8-chunk profile for sealing, opening and replay.
 The existing stream measurement used an archived proof and a synthetic
-16 KiB payload. The fresh windowed run above uses its own registration.
+16 KiB payload. The fresh windowed run above confirmed the payout from
+its own registration and ciphertext.
 [47-row stream measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46740956440/job/142977684398)
 
 Run `46745730290`, attempt 1, at

@@ -3584,6 +3584,58 @@ seconds. A full-size verifier at 519,509 coordinates and the runtime
 of that matrix expansion remain unverified.
 [Degree-one BN254 round trip](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46756542035/job/143033527578)
 
+#### Squaring in the BN254 Miller quotient
+
+The adaptive layout measured 204,216 shared coordinates for Miller
+accumulators and 36,576 for intermediate squares. Those counts cover
+79 twelve-coefficient representatives. An element `a+b*w` modulo
+`Fp6*` can use the ratio `a/b` with a separate flag for the identity
+class. The experiment checks the square in that representation using
+six base-field equalities. It handles the identity and the class of
+`w`, whose square lies in `Fp6*`.
+[Adaptive coordinate measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46738308120/job/142968189762) ·
+[Algebraic torus representation](https://eprint.iacr.org/2003/039)
+
+Run `46794130460`, attempt 1, at
+`aeeeddb5c86974c838937d994b2181e3c6a92715` packed and checked the
+Boolean rows for one square. The quotient circuit used 3,316 witness
+bits, with 3,050 shared, and 356 rows. The full extension-field square
+used 6,950 witness bits, with 6,096 shared, and 48 rows. The quotient
+circuit agreed with the native square for ordinary, rescaled, order-two,
+and identity inputs and rejected a changed output coordinate or flag.
+The same job reverified the archived SP1 proof in the existing
+611,194-coordinate adaptive layout and uploaded zero artifacts.
+[Packed square and adaptive layout controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46794130460/job/143163855784)
+
+Run `46795290144`, attempt 1, at
+`ae47f0d916e718008da5e4bcacdff70934a5b9f5` aggregated the identity
+checks into sums of at most 113 range-checked limbs. Each sum is
+strictly below the scalar modulus. The quotient square kept its
+3,316 witness bits and used 20 rows. The tests checked the same
+four native inputs, the invariance of the encoding under a nonzero
+subfield scale, and refusal of changes to the flag, low limb and
+high limb. The adaptive proof replay passed. The job
+uploaded zero artifacts.
+[Packed square with aggregated identity checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46795290144/job/143167793083)
+
+Replacing only the 79 shared representatives with six coefficients
+and one flag per representative would remove 120,317 coordinates.
+This leaves 28,632 additional coordinates at the 519,509 target
+relative to the current count, before any change in private
+allocations. The complete mixed square and line products, table
+products and terminal relation still need a compiled quotient
+relation that fits that budget.
+
+With degree one, 519,509 witness coordinates, a 16 KiB payout, the
+`2^62` search range and 11/8 chunks, the envelope permits 4,176
+forms at both 8,388,608 and 16,777,216 row points. The projected
+frames are 10,671,331,432 and 10,729,256,328 bytes. At
+33,554,432 row points the same calculation selects 3,744 forms
+and a 10,244,335,816-byte frame. These are parameter calculations
+for an unbuilt verifier. The larger row domains still need opening
+and SIS measurements.
+[BN254 envelope calculator](../research/authorization-proof/praxis_parameter_check.py)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
