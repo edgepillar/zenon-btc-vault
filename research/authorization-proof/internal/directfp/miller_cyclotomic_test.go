@@ -95,10 +95,10 @@ func (c *cyclotomicPivotSquareCircuit) Define(api frontend.API) error {
 }
 
 type cyclotomicMixedMillerCircuit struct {
-	Square  cyclotomicSquareCircuit
-	After   [2]Fp2
-	Gauge   Fp2
-	Lines   mixedMillerLines
+	Square cyclotomicSquareCircuit
+	After  [2]Fp2
+	Gauge  Fp2
+	Lines  mixedMillerLines
 }
 
 func (c *cyclotomicMixedMillerCircuit) Define(api frontend.API) error {
@@ -287,10 +287,10 @@ func TestMillerCyclotomicMixedStep(t *testing.T) {
 	leadX.MulByElement(&variableLine.C0.B0, &x)
 	leadY.MulByElement(&variableLine.C0.B0, &y)
 	lineInput := mixedMillerLines{
-		Variable: MillerLine{ValueOfFp2(variableLine.C1.B0), ValueOfFp2(variableLine.C1.B1)},
-		Fixed:    fixed,
-		Scale:    MillerScale{ValueOfFp(big.NewInt(2)), ValueOfFp(big.NewInt(3))},
-		Lead:     ValueOfFp2(variableLine.C0.B0),
+		Variable:    MillerLine{ValueOfFp2(variableLine.C1.B0), ValueOfFp2(variableLine.C1.B1)},
+		Fixed:       fixed,
+		Scale:       MillerScale{ValueOfFp(big.NewInt(2)), ValueOfFp(big.NewInt(3))},
+		Lead:        ValueOfFp2(variableLine.C0.B0),
 		AxisWeights: [2]Fp2{ValueOfFp2(leadX), ValueOfFp2(leadY)},
 	}
 	toChart := func(value bn254.E12) [2]Fp2 {

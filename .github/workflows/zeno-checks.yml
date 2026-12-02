@@ -1098,7 +1098,6 @@ jobs:
         shell: bash
         working-directory: research/authorization-proof
         run: |
-          gofmt -d internal/directfp/miller_cyclotomic_test.go
           timeout --kill-after=5s 6m go test -mod=readonly -count=1 -timeout 90s -v \
             -run '^TestMiller(Torus(Square|MixedStep)|CyclotomicMixedStep)$' ./internal/directfp
 
