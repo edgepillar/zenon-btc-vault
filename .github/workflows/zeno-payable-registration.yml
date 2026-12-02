@@ -61,9 +61,9 @@ jobs:
         run: |
           (
             cd "$PAYABLE_REGISTRATION_DIR"
-            sha256sum --check --strict payable-authorizations.sha256
-            digest="$(sha256sum <release-capture.sha256)"
-            test "${digest%% *}" = "$(jq -er .releaseCaptureSha256 bitcoin-registration.json)"
+            (cd recorded && sha256sum --check --strict payable-authorizations.sha256)
+            digest="$(sha256sum <bitcoin/release-capture.sha256)"
+            test "${digest%% *}" = "$(jq -er .releaseCaptureSha256 recorded/bitcoin-registration.json)"
           )
           gofmt -d cmd/release-proof/payable_registration*.go
           timeout --kill-after=5s 8m go test -mod=readonly -count=1 -timeout 7m -v \

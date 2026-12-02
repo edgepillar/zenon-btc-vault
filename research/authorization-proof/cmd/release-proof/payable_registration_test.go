@@ -13,8 +13,8 @@ func TestPayableRegisteredInstance(t *testing.T) {
 	if directory == "" {
 		t.Skip("source-pinned registration archive is unavailable")
 	}
-	authPath := filepath.Join(directory, "payable-authorizations.json")
-	regPath := filepath.Join(directory, "bitcoin-registration.json")
+	authPath := filepath.Join(directory, "recorded", "payable-authorizations.json")
+	regPath := filepath.Join(directory, "recorded", "bitcoin-registration.json")
 	auth, err := readInput(authPath, 49_152)
 	if err != nil {
 		t.Fatal(err)
