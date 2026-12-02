@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/Zeno-L2/zeno-executor/domain"
+	"github.com/Zeno-L2/zeno-executor/internal/batch"
+	"github.com/Zeno-L2/zeno-executor/internal/codec"
+	"github.com/Zeno-L2/zeno-executor/internal/ledger"
+	"github.com/Zeno-L2/zeno-executor/internal/state"
+	"github.com/Zeno-L2/zeno-executor/plugins/wasm"
+	"github.com/zenon-network/go-zenon/common/trie"
+	"github.com/zenon-network/go-zenon/common/types"
+	"github.com/zenon-network/go-zenon/common/vaultvalidity"
+)
+
+// multiAssetModule is the source code hash from the verified PR #19 run.
+const multiAssetModule = "2533c865cc03771e99a7a5983c209bc36c863034226ba54eb4f3444b46d9e62e"
+
+type payableWitness struct {
+	Schema     int            `json:"schema"`
+	Commitment []byte         `json:"commitment"`
+	Ordinal    uint64         `json:"firstOrdinal"`
+	Start      types.Hash     `json:"inputChainStart"`
+	Contract   types.Hash     `json:"contract"`
+	Module     []byte         `json:"module"`
+	Leaves     []batchLeaf    `json:"leaves"`
+	Inputs     []ledger.Input `json:"inputs"`
+}
+
+func verifyPayableWitness(raw []byte) (statement.Digest, error) {
+	var witness payableWitness
+	if len(raw) > maxWitnessSize || json.Unmarshal(raw, &witness) != nil {
+		return statement.Digest{}, errors.New("invalid payable witness bytes")
+	}
+	return verifyPayableReplay(witness)
+}
+
+func executePayableBatch(w payableWitness, proposed codec.BatchCommitment) (batch.Batch, error) {
+	var empty batch.Batch
+	module := types.NewHash(w.Module)
+	if module.String() != multiAssetModule || w.Contract.IsZero() || len(w.Leaves) == 0 ||
+		len(w.Leaves) > 64 || len(w.Inputs) == 0 || len(w.Inputs) > codec.MaxBatchInputs {
+		return empty, errors.New("unexpected payable module, pre-state or input count")
+	}
+	changes := make([]domain.StateDiffEntry, len(w.Leaves))
+	for i, leaf := range w.Leaves {
+		if leaf.Value == nil || (i > 0 && bytes.Compare(w.Leaves[i-1].Path[:], leaf.Path[:]) >= 0) {
+			return empty, errors.New("expected ordered distinct payable pre-state leaves")
+		}
+		changes[i] = domain.StateDiffEntry{Path: trie.Path(leaf.Path), Value: leaf.Value}
+	}
+	store := state.OpenEmpty()
+	root, err := store.Apply(changes)
+	if err != nil || root != proposed.PreStateRoot {
+		return empty, errors.New("payable pre-state root differs")
+	}
+	plugin, err := wasm.New(wasm.Config{NetworkName: "devnet", FetchModule: func(hash types.Hash) ([]byte, bool, error) {
+		return w.Module, hash == module, nil
+	}})
+	if err != nil {
+		return empty, err
+	}
+	defer plugin.Close()
+	stream := &proposalInputs{inputs: w.Inputs}
+	driver, err := batch.New(batch.Config{
+		DomainID: proposed.DomainID, ExecutorID: proposed.ExecutorID, FirstBatchID: proposed.BatchID,
+		Domain: plugin, Store: store, Inputs: stream, Bundles: &proposalBundle{}, Receipts: proposalReceipts{},
+	})
+	if err != nil {
+		return empty, err
+	}
+	result, ok, err := driver.NextBatchTo(proposed.LastInputSeq)
+	if err != nil || !ok || stream.next != len(w.Inputs) || len(result.Receipts) != len(w.Inputs) {
+		return empty, fmt.Errorf("payable proposal did not replay its complete input range: %v", err)
+	}
+	for _, receipt := range result.Receipts {
+		if receipt.ContractID != w.Contract || receipt.CodeHash != module || receipt.OutboxCount != 0 {
+			return empty, errors.New("payable batch includes a receipt outside the selected vault")
+		}
+	}
+	return result, nil
+}
+
+func verifyPayableReplay(w payableWitness) (statement.Digest, error) {
+	var zero statement.Digest
+	if w.Schema != 2 {
+		return zero, errors.New("unexpected payable witness schema")
+	}
+	proposed, err := codec.DecodeBatchCommitment(w.Commitment)
+	if err != nil || proposed.DomainID != domainID {
+		return zero, errors.New("unexpected payable batch commitment")
+	}
+	journal, _, err := payableExecutorJournal(chainID, w.Ordinal, w.Start, w.Inputs, w.Commitment)
+	if err != nil {
+		return zero, err
+	}
+	result, err := executePayableBatch(w, proposed)
+	if err != nil {
+		return zero, err
+	}
+	commitment, err := result.Commitment.Encode()
+	if err != nil || !bytes.Equal(commitment, w.Commitment) {
+		return zero, errors.New("payable commitment differs from full WASM replay")
+	}
+	return journal, nil
+}

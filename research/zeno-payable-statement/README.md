@@ -13,11 +13,19 @@ The vectors include ZNN and QSR deposits and calls without a deposit.
 The controls check amount and asset binding, omitted ordinals and
 out-of-order inputs.
 
+The hosted check also rebuilds the immutable multi-asset module from
+[PR #19](https://github.com/edgepillar/zenon-btc-vault/pull/19) and uses
+the native executor to deploy it and buy storage. The fixture starts from
+the resulting state and executes seven calls in one batch using synthetic
+accounts and outpoints. Two registrations credit ZNN and QSR separately.
+Both authorizations succeed, and the foreign owner, wrong asset and
+repeat authorization calls revert. The replay reconstructs the pre-state
+from the captured leaves and requires the same complete commitment.
+It refuses a missing interior call and a changed pre-state leaf.
+
 This uses a separate journal domain from the archived three-call proof.
-The hosted conformance check stages both readers in pinned disposable
-checkouts. The current guest and node overlay keep their existing build
-inputs. A later step must connect this statement to full WASM replay,
-register a corresponding guest key and verify a proof-bearing batch
-through Settlement on an isolated devnet.
+The hosted run retains a bounded synthetic witness for the next proving
+step. Ziren execution of this witness and a proof-bearing `SubmitBatch`
+on an isolated devnet remain to be verified.
 
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)
