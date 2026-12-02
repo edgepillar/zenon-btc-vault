@@ -36,6 +36,8 @@ case "$1" in
       tools 'Bind the binaries to the guest and this build' payable-devnet-recursion-tools 537919488)"
     IFS=$'\t' read -r core_id core_bytes core_digest <<<"$core"
     IFS=$'\t' read -r tools_id tools_bytes tools_digest <<<"$tools"
+    test "$tools_id" = "$TOOLS_ARTIFACT"
+    test "$tools_digest" = "sha256:$TOOLS_ARCHIVE_SHA256"
     work="$(mktemp -d "$RUNNER_TEMP/payable-recursion.XXXXXX")"
     test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((12 * 1024**3 + 2 * (core_bytes + tools_bytes)))"
     printf 'PAYABLE_RECURSION=%s\n' "$work" >> "$GITHUB_ENV"
@@ -62,7 +64,9 @@ case "$1" in
       .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.TOOLS_SOURCE and
       .run == (env.TOOLS_RUN | tonumber) and .attempt == 1 and .platform == "linux-x86_64" and
       .guestKey == env.GUEST_KEY and .guestElfSha256 == env.GUEST_ELF and
-      (.tools | keys == ["validity-compressor", "validity-wrapper"])
+      (.tools | keys == ["validity-compressor", "validity-wrapper"]) and
+      .tools["validity-compressor"].sha256 == env.PINNED_COMPRESSOR_SHA256 and
+      .tools["validity-wrapper"].sha256 == env.PINNED_WRAPPER_SHA256
     ' tools.json >/dev/null
     input_sha="$(jq -er '.sha256' proof.json)"
     printf '%s  %s\n' "$input_sha" proof.bin | sha256sum --check --strict
