@@ -2,7 +2,7 @@ name: Zeno payable batch capture
 
 on:
   push:
-    branches: [payable-devnet-preflight, payable-devnet-settlement, payable-devnet-native-preflight]
+    branches: [payable-devnet-preflight, payable-devnet-settlement, payable-devnet-native-preflight, payable-devnet-submit-preflight]
   pull_request:
     branches: [main]
     paths:
@@ -71,7 +71,8 @@ jobs:
   restore:
     if: >-
       github.event_name == 'push' && github.repository_owner == 'edgepillar' &&
-      (github.ref_name == 'payable-devnet-preflight' || github.ref_name == 'payable-devnet-native-preflight')
+      (github.ref_name == 'payable-devnet-preflight' || github.ref_name == 'payable-devnet-native-preflight' ||
+      github.ref_name == 'payable-devnet-submit-preflight')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -89,6 +90,11 @@ jobs:
         with:
           go-version: '1.26.0'
           cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: github.ref_name == 'payable-devnet-submit-preflight'
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
       - name: Verify and hydrate the captured checkpoint
         shell: bash
         env:
@@ -128,7 +134,8 @@ jobs:
       - name: Restore the nodes and replay the seven admitted inputs
         shell: bash
         env:
-          PAYABLE_NATIVE_PREFLIGHT: ${{ github.ref_name == 'payable-devnet-native-preflight' }}
+          PAYABLE_NATIVE_PREFLIGHT: ${{ github.ref_name != 'payable-devnet-preflight' }}
+          PAYABLE_SUBMIT_PREFLIGHT: ${{ github.ref_name == 'payable-devnet-submit-preflight' }}
         run: timeout --kill-after=20s 40m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
 
   settlement:

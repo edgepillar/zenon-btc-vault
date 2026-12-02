@@ -44,4 +44,8 @@ for port in (35991, 35997):
     ends.add(chain_end)
 if len(ends) != 1:
     raise SystemExit("Native input-chain ends differ between the restored views")
-print("PAYABLE_NATIVE_CHECKPOINT " + json.dumps({**expected, "chainEnd": ends.pop()}, sort_keys=True))
+evidence = json.dumps({**expected, "chainEnd": ends.pop()}, sort_keys=True)
+if len(sys.argv) == 3:
+    with Path(sys.argv[2]).open("x", encoding="ascii") as output:
+        output.write(evidence + "\n")
+print("PAYABLE_NATIVE_CHECKPOINT " + evidence)

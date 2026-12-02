@@ -2,15 +2,22 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { AccountBlockTemplate, EmbeddedContract, Hash, SETTLEMENT_ADDRESS, ZNN_ZTS, settlement, type LedgerApi } from "znn-typescript-sdk"
+import { AccountBlockTemplate, EmbeddedContract, Hash, QSR_ZTS, SETTLEMENT_ADDRESS, ZNN_ZTS, settlement, type LedgerApi } from "znn-typescript-sdk"
 import { CHAIN_ID, CONFIRMATION_DEPTH, DOMAIN_ID, PILLAR_NAME, PILLAR_URL, WITHDRAWAL_DELAY,
   connect, keyPair, sendAndWait, waitFor, waitHeight } from "../src/devnet.js"
 import { compose } from "./lib.js"
 
 const BATCH = 4n
-const GUEST_KEY = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
+const FIRST_ORDINAL = 4
 const VK_SHA256 = "b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb"
-const ANCHOR_KEY = Buffer.from("f100000001", "hex")
+const LEGACY = {
+  schema: 1, calls: 3, anchorKey: Buffer.from("f100000001", "hex"),
+  guestKey: "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4",
+}
+const PAYABLE = {
+  schema: 2, calls: 7, anchorKey: Buffer.from("f10000000102", "hex"),
+  guestKey: "0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da",
+}
 const KEYS = settlement.SettlementKeys
 
 class SubmitBatchContract extends EmbeddedContract {
@@ -33,9 +40,17 @@ interface Pending {
 }
 
 interface Proposal {
+  schema?: number
   commitment: string
   firstOrdinal: number
   inputs: { Ctx: { GlobalInputIndex: number; MomentumHeight: number; MomentumHash: string } }[]
+}
+
+interface Statement {
+  journal: string
+  chainEnd?: string
+  preStateRoot?: string
+  postStateRoot?: string
 }
 
 async function readJson<T>(path: string, limit: number): Promise<T> {
@@ -101,18 +116,19 @@ function checkEntry(entry: Record<string, any>, height: number, commitment: Buff
   assert.equal(BigInt(entry.finalizeAtHeight) - submitted, WITHDRAWAL_DELAY)
 }
 
-async function observe(ledger: LedgerApi, height: number, accepted: boolean, commitment: Buffer, chainEnd: string) {
+async function observe(ledger: LedgerApi, height: number, accepted: boolean, commitment: Buffer, chainEnd: string,
+  profile: typeof LEGACY) {
   const head = await checkpoint(ledger, height)
   const [batch, cursor, anchor] = await Promise.all([
     readState(ledger, head, KEYS.batchEntry(DOMAIN_ID, BATCH), "batchEntry"),
     readState(ledger, head, KEYS.inputSequenceCursor(DOMAIN_ID), "inputSequenceCursor"),
-    readState(ledger, head, ANCHOR_KEY),
+    readState(ledger, head, profile.anchorKey),
   ])
   assert.ok(cursor.decoded, "missing proven cursor")
   const next = BigInt(cursor.decoded.nextBatchId)
   const consumed = BigInt(cursor.decoded.consumedInputCount)
-  assert.equal(next, accepted ? 5n : 4n)
-  assert.equal(consumed, accepted ? 7n : 4n)
+  assert.equal(next, accepted ? BATCH + 1n : BATCH)
+  assert.equal(consumed, BigInt(FIRST_ORDINAL + (accepted ? profile.calls : 0)))
   if (accepted) {
     assert.ok(batch.decoded && anchor.evidence.value, "verified batch and chain anchor must exist")
     checkEntry(batch.decoded, height, commitment)
@@ -134,7 +150,7 @@ async function observe(ledger: LedgerApi, height: number, accepted: boolean, com
 async function pendingInputs(ledger: LedgerApi, head: Awaited<ReturnType<typeof checkpoint>>, pending: Pending, proposal: Proposal) {
   const count = await readState(ledger, head, KEYS.domainInputCounter(DOMAIN_ID), "domainInputCounter")
   assert.ok(count.decoded)
-  assert.equal(BigInt(count.decoded.count), 7n)
+  assert.equal(BigInt(count.decoded.count), BigInt(proposal.firstOrdinal + proposal.inputs.length))
   const ordinals = []
   for (const [i, send] of pending.sends.entries()) {
     const { Ctx } = proposal.inputs[i]
@@ -163,24 +179,62 @@ function withProof(commitment: Buffer, proof: Buffer): Buffer {
   return Buffer.concat([commitment.subarray(0, -4), length, proof])
 }
 
+function checkPayableCommitment(commitment: Buffer, statement: Statement) {
+  assert.equal(commitment.length, 307 + 2 * 96)
+  assert.equal(commitment.readUInt32BE(299), 2)
+  assert.equal(commitment.subarray(46, 78).toString("hex"), statement.preStateRoot)
+  assert.equal(commitment.subarray(78, 110).toString("hex"), statement.postStateRoot)
+  const deposits = new Map([
+    [settlement.assetIdFromZts(ZNN_ZTS).toString(), 1_000_000n],
+    [settlement.assetIdFromZts(QSR_ZTS).toString(), 1_250_000n],
+  ])
+  for (const offset of [303, 399]) {
+    const asset = commitment.subarray(offset, offset + 32).toString("hex")
+    const credit = BigInt("0x" + commitment.subarray(offset + 32, offset + 64).toString("hex"))
+    assert.equal(credit, deposits.get(asset))
+    assert.ok(deposits.delete(asset))
+    assert.ok(commitment.subarray(offset + 64, offset + 96).every((byte) => byte === 0))
+  }
+}
+
 async function main(mode: string, work: string) {
-  assert.ok(mode === "preflight" || mode === "submit" || mode === "submit-release")
+  const payable = mode === "preflight-payable" || mode === "submit-payable"
+  assert.ok(payable || mode === "preflight" || mode === "submit" || mode === "submit-release")
+  const profile = payable ? PAYABLE : LEGACY
   const pending = await readJson<Pending>(join(work, "pending.json"), 8192)
   const proposal = await readJson<Proposal>(join(work, "proposal.json"), 49_152)
-  const statement = await readJson<{ journal: string; chainEnd: string }>(join(work, "statement.json"), 2048)
-  assert.equal(pending.schema, 1)
+  const statement = await readJson<Statement>(join(work, "statement.json"), 2048)
+  assert.equal(pending.schema, profile.schema)
   assert.equal(pending.chainId, CHAIN_ID)
   assert.equal(pending.domain, DOMAIN_ID)
   assert.equal(BigInt(pending.batch), BATCH)
-  assert.equal(proposal.firstOrdinal, 4)
-  assert.equal(pending.sends.length, 3)
-  assert.equal(proposal.inputs.length, 3)
+  assert.equal(proposal.firstOrdinal, FIRST_ORDINAL)
+  assert.equal(pending.sends.length, profile.calls)
+  assert.equal(proposal.inputs.length, profile.calls)
   assert.match(statement.journal, /^[0-9a-f]{64}$/)
-  assert.match(statement.chainEnd, /^[0-9a-f]{64}$/)
+  let chainEnd = statement.chainEnd
   const commitment = Buffer.from(proposal.commitment, "base64")
-  assert.equal(commitment.length, 307)
-  assert.equal(commitment.readUInt32BE(299), 0, "expected zero asset flow")
-  assert.equal(commitment.readUInt32BE(303), 0, "expected empty proof field in the journal")
+  if (payable) {
+    assert.equal(proposal.schema, profile.schema)
+    checkPayableCommitment(commitment, statement)
+    const native = await readJson<{ height: number; hash: string; root: string; journal: string; chainEnd: string }>(
+      join(work, "native.json"), 2048,
+    )
+    assert.equal(native.height, pending.height)
+    assert.equal(native.hash, pending.hash)
+    assert.equal(native.root, pending.root)
+    assert.equal(native.journal, statement.journal)
+    chainEnd = native.chainEnd
+  } else {
+    assert.equal(commitment.length, 307)
+    assert.equal(commitment.readUInt32BE(299), 0, "expected zero asset flow")
+  }
+  assert.ok(chainEnd)
+  assert.match(chainEnd, /^[0-9a-f]{64}$/)
+  assert.equal(commitment.readUInt32BE(18), DOMAIN_ID)
+  assert.equal(commitment.readBigUInt64BE(22), BATCH)
+  assert.equal(commitment.readBigUInt64BE(291), 0n, "expected zero submitted height")
+  assert.equal(commitment.readUInt32BE(commitment.length - 4), 0, "expected empty proof field in the journal")
   const executor = keyPair("executor")
   assert.equal(executor.address.toString(), pending.submitter)
   assert.deepEqual(commitment.subarray(271, 291), Buffer.from(executor.address.getBytes()))
@@ -194,20 +248,23 @@ async function main(mode: string, work: string) {
   assert.equal(frozen.hash, pending.hash)
   assert.equal(frozen.root, pending.root)
   const admitted = await pendingInputs(ledger, frozen, pending, proposal)
-  const before = await observe(ledger, pending.height, false, commitment, statement.chainEnd)
+  const before = await observe(ledger, pending.height, false, commitment, chainEnd, profile)
   const live = await waitFor("the resumed devnet to extend the checkpoint", 150_000, async () => {
     const front = await ledger.getFrontierMomentum()
     return front.height > pending.height ? front : undefined
   })
-  const resumed = await observe(ledger, live.height, false, commitment, statement.chainEnd)
+  const resumed = await observe(ledger, live.height, false, commitment, chainEnd, profile)
   console.log(`VALIDITY_RESTORED ${frozen.height} ${frozen.hash} ${resumed.height} ${resumed.hash}`)
-  if (mode === "preflight") return
+  if (mode === "preflight-payable") {
+    console.log(`PAYABLE_SUBMIT_PREFLIGHT ${profile.calls} ${resumed.nextBatch} ${resumed.consumed} ${statement.journal}`)
+  }
+  if (mode === "preflight" || mode === "preflight-payable") return
 
   const fixture = await readJson<{ schema: string; version: string; verificationKeySha256: string; guestKey: string; journal: string; proof: string }>(join(work, "fixture.json"), 8192)
   assert.equal(fixture.schema, "zeno-settlement-r4-groth16-v1")
   assert.equal(fixture.version, "v2.0.0")
   assert.equal(fixture.verificationKeySha256, VK_SHA256)
-  assert.equal(fixture.guestKey, GUEST_KEY)
+  assert.equal(fixture.guestKey, profile.guestKey)
   assert.equal(fixture.journal, statement.journal)
   assert.match(fixture.proof, /^[0-9a-f]{512}$/)
   const proof = Buffer.from(fixture.proof, "hex")
@@ -224,27 +281,27 @@ async function main(mode: string, work: string) {
   assert.deepEqual(Buffer.from(included.data), Buffer.from(transaction.data))
   const receiveCode = Number(Buffer.from(receive.data).readBigUInt64BE())
   assert.equal(receiveCode, 1)
-  const observed = await observe(ledger, sent.receiveHeight, true, commitment, statement.chainEnd)
+  const observed = await observe(ledger, sent.receiveHeight, true, commitment, chainEnd, profile)
   const accepted = {
     send: sent.hash.toString(), receive: receive.hash.toString(), receiveCode,
     dataBytes: transaction.data.length, basePlasma: included.basePlasma, usedPlasma: included.usedPlasma, ...observed,
   }
   let eligible: (Awaited<ReturnType<typeof observe>> & { finalizeAtHeight: number }) | undefined
-  if (mode === "submit-release") {
+  if (mode === "submit-release" || payable) {
     const finalized = await readState(ledger, await checkpoint(ledger, accepted.height), KEYS.batchEntry(DOMAIN_ID, BATCH), "batchEntry")
     assert.ok(finalized.decoded)
     const finalizeAtHeight = Number(finalized.decoded.finalizeAtHeight)
     assert.ok(Number.isSafeInteger(finalizeAtHeight) && accepted.height < finalizeAtHeight)
     await waitHeight(finalizeAtHeight + CONFIRMATION_DEPTH)
-    const observation = await observe(ledger, finalizeAtHeight, true, commitment, statement.chainEnd)
+    const observation = await observe(ledger, finalizeAtHeight, true, commitment, chainEnd, profile)
     assert.equal(observation.batch.value, accepted.batch.value)
     assert.equal(observation.anchor.value, accepted.anchor.value)
     eligible = { ...observation, finalizeAtHeight }
     console.log(`VALIDITY_ELIGIBLE ${eligible.height} ${eligible.hash}`)
   }
   const result = JSON.stringify({
-    schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, batch: Number(BATCH), genesis: pending.genesis,
-    journal: statement.journal, guestKey: GUEST_KEY, chainEnd: statement.chainEnd, commitment: proposal.commitment,
+    schema: profile.schema, chainId: CHAIN_ID, domain: DOMAIN_ID, batch: Number(BATCH), genesis: pending.genesis,
+    journal: statement.journal, guestKey: profile.guestKey, chainEnd, commitment: proposal.commitment,
     proofSha256: createHash("sha256").update(proof).digest("hex"), inputSends: pending.sends,
     admitted, before, resumed, accepted, ...(eligible ? { eligible } : {}),
   }) + "\n"
