@@ -9,6 +9,27 @@ checkout() {
   printf 'PAYABLE_SOURCE %s %s\n' "$2" "$3"
 }
 
+checkout_capture_sources() {
+  local work="$1"
+  checkout "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git 2835c436b197fece5c76adf4ba8dc1decca2e3ea
+  checkout "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+}
+
+build_capture_witness() (
+  local work="$1" research="$2"
+  local source="$research/zeno-payable-statement"
+  local shared="$work/zenon-network/go-zenon/common/vaultvalidity"
+  local executor="$work/zeno/zeno-executor"
+  local command="$executor/cmd/payable-capture"
+  mkdir -p "$shared" "$command"
+  cp "$research/zeno-validity-statement/statement/statement.go" "$source/statement/payable.go" "$shared/"
+  cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
+    "$research/zeno-validity-devnet/witness.go" "$source/executor/payable.go" "$source/executor/replay.go" \
+    "$source/devnet/capture-main.go" "$command/"
+  cd "$executor"
+  timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/payable-capture
+)
+
 build_vault() (
   local work="$1"
   local sdk="$work/sdk" vault="$work/vault-pr-19"
