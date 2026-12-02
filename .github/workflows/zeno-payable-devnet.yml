@@ -8,6 +8,7 @@ on:
       - payable-devnet-native-preflight
       - payable-devnet-submit-preflight
       - payable-devnet-authorizations
+      - payable-devnet-bitcoin-preflight
   pull_request:
     branches: [main]
     paths:
@@ -125,7 +126,9 @@ jobs:
         run: bash research/zeno-payable-statement/check.sh settlement
 
   authorizations:
-    if: github.event_name == 'push' && github.ref_name == 'payable-devnet-authorizations' && github.repository == 'edgepillar/zenon-btc-vault'
+    if: >-
+      github.event_name == 'push' && github.repository == 'edgepillar/zenon-btc-vault' &&
+      (github.ref_name == 'payable-devnet-authorizations' || github.ref_name == 'payable-devnet-bitcoin-preflight')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -143,7 +146,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh proposal
+          CAPTURE_SCOPE: ${{ github.ref_name == 'payable-devnet-bitcoin-preflight' && 'release' || 'proposal' }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh "$CAPTURE_SCOPE"
       - name: Replay and independently verify both authorization paths
         shell: bash
         run: |
@@ -158,7 +162,29 @@ jobs:
           timeout 30s python3 -B -m vault_evidence.payable_authorizations "$work/recorded"
           cd "$work/recorded"
           sha256sum payable-authorizations.json > payable-authorizations.sha256
+      - name: Restore the captured Bitcoin funding chain and check both signed packages
+        if: github.ref_name == 'payable-devnet-bitcoin-preflight'
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          source research/zeno-payable-statement/sources.sh
+          checkout "$work/regtest-source" https://github.com/edgepillar/zenon-btc-vault.git b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+          cd "$work/regtest-source"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          timeout 2m python3 -B -m vault_evidence.multi_asset_regtest check-handoff "$work/bitcoin" "$work/bitcoind"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref_name == 'payable-devnet-bitcoin-preflight'
+        with:
+          name: payable-devnet-bitcoin-inputs-verified
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.json
+            ${{ env.PAYABLE_RESTORE }}/recorded/payable-authorizations.sha256
+            ${{ env.PAYABLE_RESTORE }}/bitcoin/release-capture.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref_name == 'payable-devnet-authorizations'
         with:
           name: payable-devnet-authorization-paths
           path: |

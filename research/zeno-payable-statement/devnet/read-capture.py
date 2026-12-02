@@ -1,4 +1,4 @@
-"""Hydrate the pinned payable proposal and checkpoint archives separately."""
+"""Hydrate the pinned payable capture archives with per-member bounds."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -17,6 +17,11 @@ formats = {
         "statement.json": 2_048, "targets.json": 2_048, "capture.sha256": 1_024,
     }),
     "checkpoint": (10 * 1024 * 1024, {"checkpoint.tar": 42_321_920}),
+    "release-checkpoint": (24 * 1024 * 1024, {"checkpoint.tar": 96 * 1024 * 1024}),
+    "bitcoin-handoff": (576 * 1024, {
+        "bitcoin-blocks.json": 2 * 256 * 1024 + 4096, "registrations.json": 8192,
+        "targets.json": 2048, "bitcoin-handoff.json": 1024, "release-capture.sha256": 256,
+    }),
 }
 max_zip, limits = formats[kind]
 if not 0 < size <= max_zip:
