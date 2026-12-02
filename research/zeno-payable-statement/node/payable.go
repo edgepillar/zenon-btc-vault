@@ -7,7 +7,6 @@ import (
 	"errors"
 	"math"
 
-	"github.com/zenon-network/go-zenon/chain/nom"
 	"github.com/zenon-network/go-zenon/common/db"
 	"github.com/zenon-network/go-zenon/common/types"
 	"github.com/zenon-network/go-zenon/common/vaultvalidity"
