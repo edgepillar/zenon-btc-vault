@@ -335,6 +335,7 @@ func TestSP1Groth16WindowedMiller(t *testing.T) {
 		deltaNeg.Neg(&statement.key.G2.Delta)
 		checkSP1MillerWindow(t, "verified-proof-A-B", proof.Ar, proof.Bs, &referenceScalar)
 		checkSP1MillerWindow(t, "verified-proof-C-delta", proof.Krs, deltaNeg, &referenceScalar)
+		checkSP1MillerResidueCharts(t, statement, proof)
 	}
 	t.Logf("SP1_MILLER_WINDOW doublings=%d addition_rounds=%d extra_odd_multiples=2 table_lines=4", len(sp1WindowDigits)-1, additions)
 }
