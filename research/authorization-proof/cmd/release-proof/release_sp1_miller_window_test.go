@@ -120,13 +120,14 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	planOnly := os.Getenv("RELEASE_SP1_WINDOW_PLAN_ONLY") == "true"
 	schedule := sp1MeasuredWindow()
 	elevenAdditions := schedule == &sp1ElevenAdditionSchedule
-	groupedBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
-	experimental := elevenAdditions || groupedBounds
+	groupedPairBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_PAIR_BOUNDS") == "true"
+	groupedStepBounds := os.Getenv("RELEASE_SP1_WINDOW_GROUPED_STEP_BOUNDS") == "true"
+	experimental := elevenAdditions || groupedPairBounds || groupedStepBounds
 	if experimental && (!denseGrid || !planOnly) {
 		t.Fatal("the experimental measurement requires a dense grid plan")
 	}
-	if elevenAdditions && groupedBounds {
-		t.Fatal("measure grouped pair bounds on the registered schedule")
+	if elevenAdditions && (groupedPairBounds || groupedStepBounds) {
+		t.Fatal("measure grouped bounds on the registered schedule")
 	}
 	var layoutName string
 	switch {
@@ -151,7 +152,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if groupedBounds {
+	if groupedStepBounds {
+		statement.millerLayout = sp1MillerGroupedStepBounds
+	} else if groupedPairBounds {
 		statement.millerLayout = sp1MillerGroupedPairBounds
 	}
 	publicSource, publicLink, _, err := statement.relationWithWindow(nil, schedule)
@@ -188,7 +191,9 @@ func TestSP1Groth16WindowedLayout(t *testing.T) {
 	if elevenAdditions {
 		t.Logf("SP1_WINDOW_ELEVEN_ADDITIONS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	}
-	if groupedBounds {
+	if groupedStepBounds {
+		t.Logf("SP1_WINDOW_GROUPED_STEP_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
+	} else if groupedPairBounds {
 		t.Logf("SP1_WINDOW_GROUPED_PAIR_BOUNDS within_10_gib=%t", sizeErr == nil && size <= capBytes)
 	}
 	widths, err := public.HintOutputWitnessBits(".foldedProductSumWitness", 2)

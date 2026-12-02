@@ -34,6 +34,7 @@ const (
 	MillerSplitDigits
 	MillerAdaptiveDigits
 	MillerGroupedPairBounds
+	MillerGroupedStepBounds
 )
 
 // AssertMillerNormalization links the scale to X and Y. The inverse
@@ -121,11 +122,12 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 	f := field{api: api}
 	if foldFixed {
 		format := &millerFoldedFormat
-		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds
+		adaptive := digits == MillerAdaptiveDigits || digits == MillerGroupedPairBounds || digits == MillerGroupedStepBounds
 		if digits == MillerSplitDigits || adaptive {
 			format = &millerSplitFormat
 		}
 		f.compactFold = &foldedOperandCache{format: format, preferNarrow: adaptive}
+		f.groupFoldedBounds = digits == MillerGroupedStepBounds
 	}
 	for _, coefficient := range lead {
 		f.checkMillerInputs(linkedInputs, coefficient.A0, coefficient.A1)
@@ -157,7 +159,7 @@ func AssertMillerStep(api frontend.API, before, after Fp12, square bool, scales 
 		}
 		checkAccumulator(after)
 		pairField := f
-		pairField.groupFoldedBounds = digits == MillerGroupedPairBounds
+		pairField.groupFoldedBounds = f.groupFoldedBounds || digits == MillerGroupedPairBounds
 		factors := pairField.foldedMixedMillerFactors(scales[0], lines[0], fixedLines[0], lead, axisScales)
 		f.assertTowerProductEquality(before.powers(), before.powers(), after.powers(), factors, true, true, false)
 		return nil
