@@ -8,7 +8,24 @@ from pathlib import Path
 from struct import pack
 
 from mock_release import RegisteredRelease, Withdrawal
-from regtest import COIN, RegtestError, confirm_spend, register_release, require, start_regtest
+from regtest import (
+    COIN, VAULT_SATS, RegtestError, bitcoin_amount, confirm_spend, fund_vault, register_release, require, start_regtest,
+)
+from regtest_fee_paths import submit_release_package
+from regtest_taproot import (
+    P2A_SCRIPT,
+    REFUND_DELAY,
+    SPONSOR_SATS,
+    FundingBlock,
+    create_vault_wallets,
+    fund_depositor_vault,
+    install_vault_descriptor,
+    register_taproot_release,
+    require_confirmed_payout,
+    require_open_window,
+    sign_key_path,
+    sign_sponsor,
+)
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
 from .proofs import b64, check_proof, digest32, read_json, read_leaf, word, write_private
@@ -17,27 +34,60 @@ from .regtest_capture import prepare_registration
 
 MODULE = bytes.fromhex("b372ca2a5ba902364c07af2e2a2719acf4a524fcaed11b130588a77fa9ac73bd")
 GUEST_KEY = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
+TAPROOT_PROFILE = "taproot-musig2"
 
 
-def prepare(work, bitcoind):
+def prepare_taproot_registration(rpc):
+    create_vault_wallets(rpc)
+    miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
+    depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
+    recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
+    relayer = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
+    anchor = rpc.call("decodescript", P2A_SCRIPT)["address"]
+    vault = install_vault_descriptor(rpc)
+
+    rpc.call("generatetoaddress", 103, miner)
+    deposit_coin = fund_vault(rpc, depositor, amount_sats=VAULT_SATS + 25_000, wallet="miner")
+    sponsor = fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner")
+    rpc.call("generatetoaddress", 1, miner)
+    outpoint = fund_depositor_vault(rpc, deposit_coin, vault, VAULT_SATS)
+    funding_hash, = rpc.call("generatetoaddress", 1, miner)
+    funding = FundingBlock(rpc.call("getblockcount"), funding_hash, rpc.call("validateaddress", vault)["scriptPubKey"])
+    withdrawal = Withdrawal("zenon:69", "1", "single-contract-slot", amount_sats=VAULT_SATS,
+                            recipient_script_pubkey=rpc.call("validateaddress", recipient)["scriptPubKey"], **outpoint)
+    raw = sign_key_path(rpc, outpoint, [{recipient: bitcoin_amount(VAULT_SATS)}, {anchor: 0}])
+    parent = rpc.call("decoderawtransaction", raw)["txid"]
+    child = sign_sponsor(rpc, parent, sponsor, relayer, 2_000)
+    registered = register_taproot_release(rpc, withdrawal, raw, funding, child)
+    require(not rpc.call("getrawmempool") and rpc.call("getbestblockhash") == funding_hash,
+            "Taproot registration changed the Bitcoin mempool or tip")
+    rpc.call("unloadwallet", "recipient", False)
+    return registered, {
+        "profile": TAPROOT_PROFILE, "vaultScript": funding.vault_script, "miner": miner,
+        "refundHeight": funding.height + REFUND_DELAY, "tip": funding.block_hash, "height": funding.height,
+        "genesis": REGTEST_GENESIS, "sponsor": sponsor, "relayer": relayer,
+    }
+
+
+def prepare(work, bitcoind, *, taproot=False):
     datadir = work / "bitcoin"
     datadir.mkdir(mode=0o700)
     with start_regtest(bitcoind, datadir) as rpc:
-        registered, miner, refund_height, vault, tip, genesis = prepare_registration(rpc)
-        target = encode_bitcoin_target(registered.withdrawal, genesis)
+        if taproot:
+            registered, bitcoin = prepare_taproot_registration(rpc)
+        else:
+            registered, miner, refund_height, vault, tip, genesis = prepare_registration(rpc)
+            bitcoin = {"vaultScript": rpc.call("validateaddress", vault)["scriptPubKey"], "miner": miner,
+                       "refundHeight": refund_height, "tip": tip, "height": rpc.call("getblockcount"), "genesis": genesis}
+        target = encode_bitcoin_target(registered.withdrawal, bitcoin["genesis"])
         registration = {
             "withdrawal": asdict(registered.withdrawal),
             "signed": registered.signed_transaction,
-            "vaultScript": rpc.call("validateaddress", vault)["scriptPubKey"],
-            "miner": miner,
-            "refundHeight": refund_height,
-            "tip": tip,
-            "height": rpc.call("getblockcount"),
-            "genesis": genesis,
+            **bitcoin,
         }
     write_private(work / "registration.json", json.dumps(registration, separators=(",", ":")).encode("ascii"))
     write_private(work / "target.hex", target.hex().encode("ascii") + b"\n")
-    print(f"RELEASE_REGTEST_REGISTERED {tip} {sha256(bytes.fromhex(registered.signed_transaction)).hexdigest()}")
+    print(f"RELEASE_REGTEST_REGISTERED {bitcoin['tip']} {sha256(bytes.fromhex(registered.signed_transaction)).hexdigest()}")
 
 
 def verify_contract(work, registration):
@@ -101,29 +151,82 @@ def verify_eligible_batch(work, proposal, pending):
     return accepted, eligible
 
 
+def taproot_funding_block(registration):
+    funding = FundingBlock(registration["height"], registration["tip"], registration["vaultScript"])
+    require(registration["refundHeight"] == funding.height + REFUND_DELAY, "The registered CSV refund height differs")
+    return funding
+
+
+def check_pending(work, bitcoind, registration):
+    withdrawal, _, _, _, _ = verify_contract(work, registration)
+    if registration.get("profile") == TAPROOT_PROFILE:
+        funding = taproot_funding_block(registration)
+        with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
+            if require_open_window(rpc, withdrawal, funding) == funding.height:
+                rpc.call("generatetoaddress", 1, registration["miner"])
+            height = require_open_window(rpc, withdrawal, funding)
+            require(height > funding.height, "Bitcoin did not advance while the proposal was pending")
+        print(f"RELEASE_PENDING_BITCOIN_ADVANCED {funding.height} {height}")
+    print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
+
+
+def confirm_taproot_release(rpc, withdrawal, registration):
+    funding = taproot_funding_block(registration)
+    opened_at = require_open_window(rpc, withdrawal, funding)
+    require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
+    wallets = rpc.call("listwallets")
+    require("recipient" not in wallets, "The recipient wallet must remain unloaded")
+    if "relayer" not in wallets:
+        rpc.call("loadwallet", "relayer")
+
+    raw = registration["signed"]
+    parent = rpc.call("decoderawtransaction", raw)["txid"]
+    child_fee = 5_000
+    child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
+    checked = register_taproot_release(rpc, withdrawal, raw, funding, child)
+    require(checked.release_signed_transaction(withdrawal) == raw, "The release bytes differ from registration")
+    txids = submit_release_package(rpc, raw, child, child_fee)
+    require(len(txids) == 2 and parent in txids, "Expected the registered parent and its sponsor")
+    sponsor_txid, = txids - {parent}
+    block, = rpc.call("generatetoaddress", 1, registration["miner"])
+    require(set(rpc.call("getblock", block)["tx"][1:]) == txids, "The release package was not confirmed together")
+    require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
+    return parent, block, {"profile": TAPROOT_PROFILE, "fundingHeight": funding.height, "releaseTipHeight": opened_at,
+                           "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
+
+
 def release(work, bitcoind, registration, *, checkpoint_guard=None):
+    profile = registration.get("profile")
+    require(profile is None or profile == TAPROOT_PROFILE, "Unknown Bitcoin release profile")
+    require(profile is None or checkpoint_guard is not None, "The Taproot release requires a native checkpoint gate")
     withdrawal, target, commitment, proposal, pending = verify_contract(work, registration)
     accepted, eligible = verify_eligible_batch(work, proposal, pending)
     source = {"txid": withdrawal.txid, "vout": withdrawal.vout}
-    with start_regtest(bitcoind, work / "bitcoin", resume_tip=registration["tip"]) as rpc:
+    resume = {"resume": True} if profile == TAPROOT_PROFILE else {"resume_tip": registration["tip"]}
+    with start_regtest(bitcoind, work / "bitcoin", **resume) as rpc:
         require(rpc.call("getblockhash", 0) == registration["genesis"] == REGTEST_GENESIS, "The Bitcoin genesis differs")
         checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
-        tip = rpc.call("getblockchaininfo")
-        require(tip["bestblockhash"] == registration["tip"] and
-                tip["blocks"] == registration["height"] < registration["refundHeight"], "The Bitcoin release window changed")
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
         signed = registration["signed"]
-        checked = register_release(rpc, withdrawal, signed, vault_script=registration["vaultScript"])
-        require(isinstance(checked, RegisteredRelease), "The exact signed release was not registered")
-        raw = checked.release_signed_transaction(withdrawal)
-        require(raw == signed, "The release bytes differ from registration")
-        txid, block = confirm_spend(rpc, raw, source, withdrawal.recipient_script_pubkey, registration["miner"])
+        if profile == TAPROOT_PROFILE:
+            require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
+            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration)
+        else:
+            tip = rpc.call("getblockchaininfo")
+            require(tip["bestblockhash"] == registration["tip"] and tip["blocks"] ==
+                    registration["height"] < registration["refundHeight"], "The Bitcoin release window changed")
+            checked = register_release(rpc, withdrawal, signed, vault_script=registration["vaultScript"])
+            require(isinstance(checked, RegisteredRelease), "The exact signed release was not registered")
+            raw = checked.release_signed_transaction(withdrawal)
+            require(raw == signed, "The release bytes differ from registration")
+            txid, block = confirm_spend(rpc, raw, source, withdrawal.recipient_script_pubkey, registration["miner"])
+            bitcoin_details = {}
         confirmed = rpc.call("getrawtransaction", txid, False, block)
         payout = rpc.call("gettxout", txid, 0, False)
         require(bytes.fromhex(confirmed) == bytes.fromhex(signed) and payout["value"] * COIN == withdrawal.amount_sats,
                 "Bitcoin Core confirmed a different release payload")
         result = {
-            "schema": 1,
+            "schema": 2 if profile == TAPROOT_PROFILE else 1,
             "target": target.hex(),
             "authorizationCommitment": commitment.hex(),
             "zeno": {"chainId": 69, "domain": 1, "batch": 4, "contract": pending["contract"],
@@ -133,7 +236,7 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
                         "fundingTip": registration["tip"], "refundHeight": registration["refundHeight"],
                         "txid": txid, "block": block, "height": rpc.call("getblockcount"),
                         "payoutSats": withdrawal.amount_sats, "confirmations": payout["confirmations"],
-                        "signedBytesSha256": sha256(bytes.fromhex(confirmed)).hexdigest()},
+                        "signedBytesSha256": sha256(bytes.fromhex(confirmed)).hexdigest(), **bitcoin_details},
         }
         if checkpoint is not None:
             result["nativeCheckpoint"] = checkpoint
@@ -146,15 +249,17 @@ def main():
     parser.add_argument("mode", choices=("prepare", "check-pending", "release"))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
+    parser.add_argument("--taproot", action="store_true", help="Register the sponsored Taproot profile")
     args = parser.parse_args()
+    if args.taproot and args.mode != "prepare":
+        parser.error("--taproot is only available with prepare")
     try:
         if args.mode == "prepare":
-            prepare(args.work, args.bitcoind)
+            prepare(args.work, args.bitcoind, taproot=args.taproot)
         else:
             registration = read_json(args.work / "registration.json", 16_384)
             if args.mode == "check-pending":
-                verify_contract(args.work, registration)
-                print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
+                check_pending(args.work, args.bitcoind, registration)
             else:
                 release(args.work, args.bitcoind, registration)
     except (RegtestError, OSError, ValueError, KeyError, TypeError) as exc:

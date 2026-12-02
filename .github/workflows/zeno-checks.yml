@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      replay_taproot_capture:
+        description: Replay the recorded Taproot capture archive
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,7 +26,57 @@ env:
   GIT_CONFIG_VALUE_1: 'git@github.com:'
 
 jobs:
+  taproot-capture:
+    if: inputs.replay_taproot_capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    env:
+      CAPTURE_RUN: '46225702118'
+      CAPTURE_ARTIFACT: '15296467493'
+      CAPTURE_SOURCE: dbc1b47352f09b8760e64b36e8c22862431411c9
+      CAPTURE_BYTES: '7653'
+      CAPTURE_ARCHIVE_SHA: 97e9296fd7a5936492baf6a2aebc01c78b51eed2039ad90173107859a5b80b29
+      CAPTURE_TARGET_SHA: 81946e232cd2f127fa21791ea52f7aeba62d2b998fa461d986dcec1e905021fc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Replay the source-bound proposal archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ARTIFACT"
+          timeout 20s gh api "$run" | jq -e '
+            .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.CAPTURE_SOURCE and .event == "workflow_dispatch" and
+            .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
+            any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == 141230155676 and .conclusion == "success" and
+              any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success"))
+          ' >/dev/null
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "zeno-validity-release-proposal" and
+            .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
+            .digest == ("sha256:" + env.CAPTURE_ARCHIVE_SHA) and
+            .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+            .workflow_run.head_sha == env.CAPTURE_SOURCE
+          ' >/dev/null
+          result="$(timeout 35s gh api --allow-escape-sequences "$artifact/zip" | python3 -B -m vault_evidence.capture_audit \
+            "$CAPTURE_BYTES" "$CAPTURE_ARCHIVE_SHA")"
+          jq -e '.targetFileSha256 == env.CAPTURE_TARGET_SHA and .pendingMomentum == 110 and .batch == 4' \
+            <<<"$result" >/dev/null
+          printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
+
   evidence:
+    if: inputs.replay_taproot_capture != true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -86,6 +141,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
+    if: inputs.replay_taproot_capture != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -125,6 +181,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
+    if: inputs.replay_taproot_capture != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:

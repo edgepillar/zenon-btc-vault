@@ -6,6 +6,13 @@ from dataclasses import dataclass, field
 
 MAX_BITCOIN_SATS = 21_000_000 * 100_000_000
 MAX_OUTPUT_INDEX = (1 << 32) - 1
+# Bitcoin Core's default dust relay rate for these fixed-output script forms.
+PAYOUT_DUST_SATS = (
+    (r"76a914[0-9a-f]{40}88ac", 546),
+    (r"a914[0-9a-f]{40}87", 540),
+    (r"0014[0-9a-f]{40}", 294),
+    (r"(?:0020|5120)[0-9a-f]{64}", 330),
+)
 
 
 class ReleaseRefused(ValueError):
@@ -49,6 +56,14 @@ class Withdrawal:
             raise ReleaseRefused("amount_sats must be a positive integer within the Bitcoin money range")
         if not _is_lowercase_hex(self.recipient_script_pubkey):
             raise ReleaseRefused("recipient_script_pubkey must be nonempty lowercase hexadecimal bytes")
+        threshold = next(
+            (sats for pattern, sats in PAYOUT_DUST_SATS if re.fullmatch(pattern, self.recipient_script_pubkey)),
+            None,
+        )
+        if threshold is None:
+            raise ReleaseRefused("recipient_script_pubkey must use a supported standard payout script")
+        if self.amount_sats < threshold:
+            raise ReleaseRefused("Payout is below the default dust threshold for its script")
 
 
 @dataclass(frozen=True)
@@ -61,8 +76,8 @@ class RegisteredRelease:
     def __post_init__(self) -> None:
         if type(self.withdrawal) is not Withdrawal:
             raise ReleaseRefused("registration requires a Withdrawal record")
-        if type(self.signed_transaction) is not str or not _is_lowercase_hex(self.signed_transaction.lower()):
-            raise ReleaseRefused("signed_transaction must be nonempty hexadecimal bytes")
+        if not _is_lowercase_hex(self.signed_transaction):
+            raise ReleaseRefused("signed_transaction must be nonempty lowercase hexadecimal bytes")
 
     def release_signed_transaction(self, supplied: Withdrawal) -> str:
         """Return the registered bytes for an exact withdrawal match."""

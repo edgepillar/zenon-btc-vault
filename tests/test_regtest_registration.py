@@ -23,7 +23,7 @@ class RegisterReleaseTests(unittest.TestCase):
             txid="12" * 32,
             vout=0,
             amount_sats=100_000,
-            recipient_script_pubkey="51",
+            recipient_script_pubkey="0014" + "56" * 20,
         )
         self.raw = "01ab"
         self.tx_input = {

@@ -15,11 +15,14 @@ The unit tests require Python 3.9 or later. The integration runner uses Bitcoin 
 python3 -B -m unittest discover -s tests -v
 python3 -B regtest.py --bitcoind path/to/bitcoind --datadir path/to/empty-directory
 python3 -B regtest_fee_paths.py --bitcoind path/to/bitcoind --datadir path/to/second-empty-directory
+python3 -B regtest_taproot.py --bitcoind path/to/bitcoind --datadir path/to/third-empty-directory
 ```
 
 The fixture funds a P2WSH vault and registers one pre-signed release transaction. Setup checks the confirmed outpoint, the expected P2WSH commitment and funding value, the payout, and the immediate release branch and `SIGHASH_ALL` signature. Bitcoin Core checks the proposed spend without broadcasting it. The mock returns only the stored bytes for an exact synthetic withdrawal match. The run checks that registration rejects otherwise admissible spends of an unconfirmed output and another vault. It also checks the confirmed payout, rejection of an altered output and rebroadcast of the confirmed transaction, and a separate vault's `OP_CHECKLOCKTIMEVERIFY` refund.
 
 The fee fixture checks a zero-fee parent and recipient-signed child in an unsubmitted candidate block at registration and stores only the parent. It opens that parent using an inclusion proof for the exact Bitcoin authorization under a synthetic outbox root, then submits it with a fresh fee child. The run observes standalone rejection, package acceptance, both replacement orders at or after refund maturity, and the confirmed payout after the child fee. These are single-node Bitcoin Core 32.1 regtest observations with peer networking disabled. [Authorization encoding and evidence](docs/withdrawal-authorization.md) · [Withdrawal policy](docs/withdrawal-policy.md)
+
+The Taproot fixture uses Bitcoin Core's MuSig2 wallets, a depositor-only relative refund, and a zero-fee version 3 parent. A relayer spends the P2A anchor using its own confirmed coin, so the fixed recipient receives the full registered amount. The fixture advances Bitcoin before authorizing a release and exercises both replacement orders at refund maturity. [Taproot regtest profile](docs/withdrawal-policy.md#taproot-regtest-profile)
 
 The [Zeno contract authorization fixture](research/zeno-contract-authorization/README.md) uses a deployed immutable WASM contract on an isolated devnet. It verifies the stored Bitcoin target commitment under a selected Momentum checkpoint before mining the exact registered release on Bitcoin regtest.
 

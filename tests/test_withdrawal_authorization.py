@@ -27,7 +27,7 @@ class WithdrawalAuthorizationTests(unittest.TestCase):
             amount_sats=123_456,
             recipient_script_pubkey="0014" + "ef" * 20,
         )
-        self.registration = RegisteredRelease(self.withdrawal, "01aB")
+        self.registration = RegisteredRelease(self.withdrawal, "01ab")
         self.message = encode_authorization(self.withdrawal, self.source, REGTEST_GENESIS)
 
     def open_release(self, gate, message, proof=EMPTY_BRANCH, observed_genesis=REGTEST_GENESIS):
@@ -63,7 +63,7 @@ class WithdrawalAuthorizationTests(unittest.TestCase):
         root = sha3_256(b"\x01" + intermediate + right).digest()
         proof = b"\x00\x00\x00\x02\x00" + left + b"\x01" + right
         gate = AuthorizedRelease(self.registration, self.source, REGTEST_GENESIS, root)
-        self.assertEqual(self.open_release(gate, self.message, proof), "01aB")
+        self.assertEqual(self.open_release(gate, self.message, proof), "01ab")
         with self.assertRaisesRegex(ReleaseRefused, "trusted root"):
             self.open_release(gate, self.message, proof[:-1] + bytes([proof[-1] ^ 1]))
 
@@ -140,7 +140,7 @@ class WithdrawalAuthorizationTests(unittest.TestCase):
             self.withdrawal, domain_id="1",
             outbox_id="1636921647869704a88d495c22f8dcae4b338690075a06de203452c9400a96d1",
         )
-        gate = AuthorizedRelease(RegisteredRelease(claim, "01aB"), source, REGTEST_GENESIS, root)
+        gate = AuthorizedRelease(RegisteredRelease(claim, "01ab"), source, REGTEST_GENESIS, root)
         self.assertEqual(outbox_root(message, EMPTY_BRANCH), root)
         with self.assertRaisesRegex(ReleaseRefused, "does not authorize the registered Bitcoin withdrawal"):
             self.open_release(gate, message)
