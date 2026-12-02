@@ -30,4 +30,12 @@ It runs the same replay in Ziren, compares the public journal with the
 native result, and checks modified witnesses. Proof generation and a
 proof-bearing `SubmitBatch` on an isolated devnet remain open.
 
+The devnet capture funds two Bitcoin Core regtest outpoints, deploys the
+same WASM into a new chain-69 domain, and pauses the executor after the
+four setup inputs. It verifies that the seven subsequent calls are
+admitted and unconsumed at a v3 Momentum observed on two local nodes.
+The replay checks the four accepted setup batches and the assignments'
+proofs before it writes the candidate commitment and journal. The cold
+checkpoint includes only the disposable Zenon chain databases.
+
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)

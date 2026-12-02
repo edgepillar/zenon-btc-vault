@@ -70,8 +70,8 @@ func checkCheckpoint(client *znnd.Client, pending pendingCapture) error {
 }
 
 func readInputs(pending pendingCapture, client *znnd.Client, reader *settlement.Reader, view *settlement.View) ([]ledger.Input, error) {
-	const inputTotal = setupBatches + callCount
-	last, ok, err := view.DomainInputOrdinal(domainID, inputTotal-1)
+	inputTotal := setupBatches + len(pending.Sends)
+	last, ok, err := view.DomainInputOrdinal(domainID, uint64(inputTotal-1))
 	if err != nil || !ok {
 		return nil, errors.New("last admitted ordinal is unavailable")
 	}
@@ -301,15 +301,4 @@ func run(work string) error {
 		Journal  string `json:"journal"`
 		ChainEnd string `json:"chainEnd"`
 	}{hex.EncodeToString(journal[:]), hex.EncodeToString(end[:])})
-}
-
-func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "expected the owned devnet work directory")
-		os.Exit(2)
-	}
-	if err := run(os.Args[1]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 }

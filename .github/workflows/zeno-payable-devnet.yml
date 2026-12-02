@@ -1,0 +1,66 @@
+name: Zeno payable batch capture
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/zeno-payable-devnet.yml'
+      - 'research/zeno-payable-statement/devnet/**'
+      - 'research/zeno-payable-statement/sources.sh'
+      - 'research/zeno-payable-statement/executor/*.go'
+
+permissions:
+  contents: read
+
+env:
+  GOTOOLCHAIN: local
+  GOWORK: 'off'
+  GIT_TERMINAL_PROMPT: '0'
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+  GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+  GIT_CONFIG_VALUE_1: 'git@github.com:'
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Bind the pending proposal to admitted devnet inputs
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-devnet.XXXXXX")"
+          printf 'PAYABLE_CAPTURE=%s\n' "$work" >> "$GITHUB_ENV"
+          timeout --kill-after=20s 53m bash research/zeno-payable-statement/devnet/run.sh "$work"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-proposal
+          path: |
+            ${{ env.PAYABLE_CAPTURE }}/pending.json
+            ${{ env.PAYABLE_CAPTURE }}/assigned-inputs.json
+            ${{ env.PAYABLE_CAPTURE }}/proposal.json
+            ${{ env.PAYABLE_CAPTURE }}/statement.json
+            ${{ env.PAYABLE_CAPTURE }}/targets.json
+            ${{ env.PAYABLE_CAPTURE }}/capture.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-checkpoint
+          path: ${{ env.PAYABLE_CAPTURE }}/checkpoint.tar
+          if-no-files-found: error
+          retention-days: 30

@@ -111,7 +111,8 @@ fi
 if [[ "$capture" = true ]]; then
   command="$executor/cmd/vault-validity-witness"
   mkdir "$command"
-  cp "$research/zeno-batch-proof/batch-witness.go" "$research/zeno-validity-statement/proposal.go" "$source_dir/witness.go" "$command/"
+  cp "$research/zeno-batch-proof/batch-witness.go" "$research/zeno-validity-statement/proposal.go" \
+    "$source_dir/witness.go" "$source_dir/witness-main.go" "$command/"
   (
     cd "$executor"
     timeout 8m go build -mod=mod -trimpath -o "$work/validity-witness" ./cmd/vault-validity-witness
