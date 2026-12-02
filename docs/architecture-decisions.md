@@ -3963,6 +3963,76 @@ The narrowest statement is 89,169 coordinates above the
 519,509-coordinate design point for 4,176 forms.
 [Grouped Miller-step bounds](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46811354135/job/143222102648)
 
+#### Packing exact low congruences
+
+The compiler derives a strict signed bound `|e_i| < 2^b_i` for
+each folded low residual from the digit, quotient and carry
+intervals. It combines residuals in one row by weighting each
+`e_i` by `2^(sum of preceding b_i)`. The absolute value of the
+sum is less than `2^(sum of b_i)`. With at most 253 bits in the
+row, that bound is below the BN254 scalar modulus. A zero field
+sum is therefore zero over the integers. Reducing successively
+modulo each `2^b_i` forces every signed residual to zero. The
+compiler keeps the product budget per row and checks each high
+congruence separately.
+
+The packed layout uses a 2,047-term limit. It must stay at or
+below 4,096 rows to preserve 8,388,608 row points with a
+2,048-point coset. Packing reduced the row count from 5,179 to
+3,839. The larger term budget also changed the variable G2 line
+compiler's decomposition, which added 254 witness coordinates.
+
+| Layout | Witness coordinates | Quadratic rows | Coset | Row points | Projected 16 KiB frame bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Grouped Miller steps | 608,678 | 5,179 | 1,024 | 8,388,608 | 10,691,396,328 |
+| Packed low residuals | 608,932 | 3,839 | 2,048 | 8,388,608 | 10,695,843,208 |
+| Packed low residuals with more four-bit digits | 606,062 | 4,289 | 2,048 | 16,777,216 | 10,703,723,336 |
+
+The baseline and packed runs used revision
+`a6cc37781e24d45ceee772cf00a41f885c88c703`, attempt 1, with
+the same archived 356-byte SP1 proof. Its SHA-256 is
+`50dd1922defb91978e9e5d199f436cf6ebcf37343bdf183260eab8bc0eb0826c`.
+Both replays checked the native proof, the Boolean witness and
+rejection of changed table coordinates. These plan jobs
+uploaded zero artifacts. The frame estimates use the registered
+47-row grid with an 11/8 chunk split.
+[Grouped baseline replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46813231430/job/143228414400) ·
+[Packed layout replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46813231249/job/143228413510)
+
+Run `46813535789`, attempt 1, at
+`1be4f8756eec226c7ff64d1dbba480e1cee19443` allowed four-bit
+left digits for up to 31 variable operands. The same proof,
+complete witness and mutation check passed. The job uploaded
+zero artifacts. The statement digest is
+`1fa939791ca7a93f95ca6870a44a6f80bbf659245c4c06dad9cc2e1a1c41b2c0`.
+The candidate saved 1,486 quotient coordinates and 1,384 carry
+coordinates compared with packing alone. It exceeded the
+4,096-row threshold by 193 rows and doubled the row points.
+At the registered chunk split, the 16 KiB frame projects
+12,327,008 bytes larger than the grouped baseline.
+[Expanded four-bit digit replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46813535789/job/143229425946)
+
+Recomputing the envelope with 22/16 chunks gives 10,656,107,176
+bytes for the expanded four-bit layout and 10,672,755,176 for
+the grouped baseline at the same grid. The degree-one and
+degree-64 envelopes still fit at most 3,072 forms for all three
+layouts with either chunk split. The narrowest measured layout
+remains 86,553 coordinates above the 519,509-coordinate design
+point for 4,176 forms. Ciphertext sizes here are projections
+from replayed circuits. A full authenticated opening of one of
+these layouts with a 100-bit parameter justification remains open.
+
+The first two revisions stopped at Go compilation. The fixes
+disambiguated the compiled product count and supplied the
+concrete R1CS builder type. The targeted compiler run at
+`d17b6d924294c727b2eadc38b2e87fc1eac7094e`, attempt 1, checked
+changed outputs, signed residual cancellation, an out-of-range
+input and a residual from a later deferred callback. It also
+uploaded zero artifacts.
+[Product count compilation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46812861325) ·
+[Builder type compilation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46813024674) ·
+[Targeted compiler checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46813823498/job/143230393551)
+
 #### Projected lifting bound
 
 A separate analysis bounds the cost of finding a short multiple in
