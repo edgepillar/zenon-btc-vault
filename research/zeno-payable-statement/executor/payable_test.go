@@ -51,6 +51,11 @@ func TestPayableExecutor(t *testing.T) {
 			t.Fatal("executor accepted a truncated range")
 		}
 		if count > 2 {
+			incomplete := slices.Delete(slices.Clone(inputs), 1, 2)
+			shortJournal, shortEnd, err := payableExecutorJournal(fixture.Chain, fixture.Ordinal, fixture.Anchor(), incomplete, commitment)
+			if err != nil || shortJournal == journal || shortEnd == end {
+				t.Fatal("omitting an interior call must change the bound journal and input chain even with the same endpoints")
+			}
 			shuffled := slices.Clone(inputs)
 			shuffled[1], shuffled[2] = shuffled[2], shuffled[1]
 			if _, _, err := payableExecutorJournal(fixture.Chain, fixture.Ordinal, fixture.Anchor(), shuffled, commitment); err == nil {
