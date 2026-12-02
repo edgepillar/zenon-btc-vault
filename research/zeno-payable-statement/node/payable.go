@@ -1,8 +1,11 @@
+//go:build devnet
+
 package implementation
 
 import (
 	"bytes"
 	"errors"
+	"math"
 
 	"github.com/zenon-network/go-zenon/chain/nom"
 	"github.com/zenon-network/go-zenon/common/db"
@@ -12,48 +15,63 @@ import (
 	"github.com/zenon-network/go-zenon/vm/embedded/definition"
 )
 
-type payableCallSource interface {
-	GetAccountBlockByHash(types.Hash) (*nom.AccountBlock, error)
-	GetBlockConfirmationHeight(types.Hash) (uint64, error)
-	GetMomentumByHeight(uint64) (*nom.Momentum, error)
+func NewPayableSettlementSubmitBatchMethod(name string) *SettlementValiditySubmitBatchMethod {
+	return &SettlementValiditySubmitBatchMethod{
+		MethodName: name,
+		profile: &validityProfile{
+			deriveJournal: derivePayableJournal,
+			anchorKey:     payableAnchorKey,
+		},
+	}
 }
 
-// derivePayableJournal reads the native admission records. The caller supplies
-// the input-chain anchor for the selected profile.
-func derivePayableJournal(storage db.DB, source payableCallSource, chain uint64, start statement.Digest, commitment []byte) (statement.Digest, statement.Digest, error) {
-	var zero statement.Digest
-	entry, _, submitted, err := decodeBatchCommitment(commitment)
-	if err != nil || submitted != 0 || entry.BatchId == 0 {
-		return zero, zero, errors.New("invalid payable batch commitment")
+func payableAnchorKey(domain uint32) []byte {
+	// Give the payable statement its own input-chain anchor.
+	return append(validityAnchorKey(domain), 2)
+}
+
+func derivePayableJournal(storage db.DB, source admittedCallSource, proposed validityBatch) (types.Hash, []byte, error) {
+	var zero types.Hash
+	entry := proposed.entry
+	if !validityProtected(entry) || entry.BatchId == math.MaxUint64 {
+		return zero, nil, errors.New("invalid payable batch commitment")
 	}
 	cursor, err := definition.GetInputSequenceCursor(storage, entry.DomainId)
 	if err != nil || cursor.NextBatchId != entry.BatchId {
-		return zero, zero, errors.New("payable batch does not extend the cursor")
+		return zero, nil, errors.New("payable batch does not extend the cursor")
 	}
 	parent, err := definition.GetBatchEntry(storage, entry.DomainId, entry.BatchId-1)
 	if err != nil || parent.PostStateRoot != entry.PreStateRoot {
-		return zero, zero, errors.New("payable batch pre-state differs from the accepted parent")
+		return zero, nil, errors.New("payable batch pre-state differs from the accepted parent")
+	}
+	start, err := readValidityStart(storage, cursor, parent.PostStateRoot, payableAnchorKey(entry.DomainId))
+	if err != nil {
+		return zero, nil, err
 	}
 	records, err := collectBatchInputs(storage, entry.DomainId, cursor.ConsumedInputCount, entry.FirstInputSeq, entry.LastInputSeq)
 	if err != nil {
-		return zero, zero, err
+		return zero, nil, err
 	}
 	calls := make([]statement.PayableCall, 0, len(records))
 	for i, record := range records {
 		ordinal, err := definition.GetDomainInputOrdinal(storage, entry.DomainId, cursor.ConsumedInputCount+uint64(i))
 		if err != nil {
-			return zero, zero, err
+			return zero, nil, err
 		}
-		call, err := readPayableCall(source, chain, ordinal, record)
+		call, err := readPayableCall(source, validityChainID, ordinal, record)
 		if err != nil {
-			return zero, zero, err
+			return zero, nil, err
 		}
 		calls = append(calls, call)
 	}
-	return statement.PayableJournal(chain, cursor.ConsumedInputCount, entry.FirstInputSeq, entry.LastInputSeq, start, calls, commitment)
+	journal, end, err := statement.PayableJournal(validityChainID, cursor.ConsumedInputCount, entry.FirstInputSeq, entry.LastInputSeq, start, calls, proposed.commitment)
+	if err != nil {
+		return zero, nil, err
+	}
+	return journal, encodeValidityAnchor(entry.BatchId+1, cursor.ConsumedInputCount+uint64(len(calls)), end), nil
 }
 
-func readPayableCall(source payableCallSource, chain uint64, ordinal *definition.DomainInputOrdinal, record *definition.AssignedIndexRecord) (statement.PayableCall, error) {
+func readPayableCall(source admittedCallSource, chain uint64, ordinal *definition.DomainInputOrdinal, record *definition.AssignedIndexRecord) (statement.PayableCall, error) {
 	var call statement.PayableCall
 	send, err := source.GetAccountBlockByHash(ordinal.SourceAccountBlockHash)
 	if err != nil {

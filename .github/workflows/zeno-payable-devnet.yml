@@ -2,7 +2,7 @@ name: Zeno payable batch capture
 
 on:
   push:
-    branches: [payable-devnet-preflight]
+    branches: [payable-devnet-preflight, payable-devnet-settlement]
   pull_request:
     branches: [main]
     paths:
@@ -69,7 +69,7 @@ jobs:
           retention-days: 30
 
   restore:
-    if: github.event_name == 'push' && github.repository_owner == 'edgepillar'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/payable-devnet-preflight' && github.repository_owner == 'edgepillar'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -126,3 +126,19 @@ jobs:
       - name: Restore the nodes and replay the seven admitted inputs
         shell: bash
         run: timeout --kill-after=20s 40m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
+
+  settlement:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/payable-devnet-settlement' && github.repository_owner == 'edgepillar'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.23.12'
+          cache: false
+      - name: Verify the payable SubmitBatch profile
+        shell: bash
+        run: bash research/zeno-payable-statement/check.sh settlement
