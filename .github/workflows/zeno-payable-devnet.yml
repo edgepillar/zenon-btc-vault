@@ -9,6 +9,7 @@ on:
       - payable-devnet-submit-preflight
       - payable-devnet-authorizations
       - payable-devnet-bitcoin-preflight
+      - payable-devnet-bitcoin-native
   pull_request:
     branches: [main]
     paths:
@@ -76,9 +77,9 @@ jobs:
 
   restore:
     if: >-
-      github.event_name == 'push' && github.repository_owner == 'edgepillar' &&
+      github.event_name == 'push' && github.repository == 'edgepillar/zenon-btc-vault' &&
       (github.ref_name == 'payable-devnet-preflight' || github.ref_name == 'payable-devnet-native-preflight' ||
-      github.ref_name == 'payable-devnet-submit-preflight')
+      github.ref_name == 'payable-devnet-submit-preflight' || github.ref_name == 'payable-devnet-bitcoin-native')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -93,7 +94,7 @@ jobs:
           go-version: '1.26.0'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: github.ref_name == 'payable-devnet-submit-preflight'
+        if: github.ref_name == 'payable-devnet-submit-preflight' || github.ref_name == 'payable-devnet-bitcoin-native'
         with:
           node-version: '24.17.0'
           package-manager-cache: false
@@ -101,12 +102,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh
+          CAPTURE_SCOPE: ${{ github.ref_name == 'payable-devnet-bitcoin-native' && 'release' || 'checkpoint' }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh "$CAPTURE_SCOPE"
       - name: Restore the nodes and replay the seven admitted inputs
         shell: bash
         env:
           PAYABLE_NATIVE_PREFLIGHT: ${{ github.ref_name != 'payable-devnet-preflight' }}
-          PAYABLE_SUBMIT_MODE: ${{ github.ref_name == 'payable-devnet-submit-preflight' && 'preflight-payable' || '' }}
+          PAYABLE_SUBMIT_MODE: ${{ (github.ref_name == 'payable-devnet-submit-preflight' || github.ref_name == 'payable-devnet-bitcoin-native') && 'preflight-payable' || '' }}
         run: timeout --kill-after=20s 40m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
 
   settlement:

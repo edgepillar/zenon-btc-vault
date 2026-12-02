@@ -11,11 +11,13 @@ recorded = Path(sys.argv[1])
 pending = json.loads((recorded / "pending.json").read_bytes())
 proposal = json.loads((recorded / "proposal.json").read_bytes())
 statement = json.loads((recorded / "statement.json").read_bytes())
-if (pending["schema"], pending["height"], pending["batch"], len(pending["sends"])) != (2, 125, 4, 7):
+height = pending["height"]
+if ((pending["schema"], pending["batch"], len(pending["sends"])) != (2, 4, 7)
+        or type(height) is not int or height < 2):
     raise SystemExit("Expected the retained seven-input Batch 4 proposal")
 
 expected = {
-    "height": pending["height"],
+    "height": height,
     "hash": pending["hash"],
     "root": pending["root"],
     "journal": statement["journal"],
@@ -24,7 +26,7 @@ query = json.dumps({
     "jsonrpc": "2.0",
     "id": 1,
     "method": "ledger.getVaultPayableJournal",
-    "params": [pending["height"], pending["hash"], pending["submitter"], proposal["commitment"]],
+    "params": [height, pending["hash"], pending["submitter"], proposal["commitment"]],
 }).encode()
 opener = build_opener(ProxyHandler({}))
 ends = set()
