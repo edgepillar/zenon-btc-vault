@@ -43,4 +43,11 @@ against the qualified synthetic run and compares the resulting journal
 with the devnet host replay. Proof generation and a proof-bearing
 `SubmitBatch` remain open.
 
+The dedicated `payable-devnet-core` branch runs Core proving against this
+same admitted proposal on a clean GitHub-hosted Linux runner. It uses the
+existing prover with a bounded proof file and records the producer run,
+witness, journal and guest key in the proof manifest after read-back
+verification. Recursion and Settlement use that verified Core output in
+later stages.
+
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)
