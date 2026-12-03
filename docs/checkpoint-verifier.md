@@ -164,3 +164,32 @@ signer bit of 2. The measurement uses embedded keys and weights. Dynamic
 committee authentication, canonical bitmap decoding, proof of possession,
 and full-width stake arithmetic require separate qualification.
 [Hosted comparison, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47172087621/job/144487897159)
+
+## Committed committee and full-width weights
+
+Vault revision `584c77188ada2de5a04d13bbda950261069edc96` moved all
+eight keys and weights into the witness. The circuit checks the SHA3-256
+commitment to the chain identifier, epoch, and ordered key/weight list
+against a public digest selected by the verifier. It validates each G1
+key and compares `3 * signed_weight > 2 * total_weight` using two
+128-bit limbs with carry and a 261-bit comparison. Each weight is a
+positive unsigned 256-bit integer.
+[Committed committee fixture](https://github.com/edgepillar/zenon-btc-vault/blob/584c77188ada2de5a04d13bbda950261069edc96/research/authorization-proof/cmd/phase-a-qc-cost/committed_committee_test.go)
+
+| Same CI run | R1CS constraints | Compile | First accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Signed header and fixed weighted committee | 2,179,971 | 7.64 s | 1.49 s | 2,772,028 KiB |
+| Signed header and committed weighted committee | 3,331,160 | 14.94 s | 1.63 s | 3,439,596 KiB |
+
+Two different commitments and weight assignments passed. The test
+weights sum to more than 256 bits. A valid signature at exactly
+two-thirds failed. Under the original commitment, a changed weight, a
+changed epoch, and exchanged unsigned keys also failed.
+[Hosted comparison, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47173196147/job/144491890701)
+
+The added 1,151,189 constraints cover the costs of this specific
+eight-member profile, including commitment hashing, per-key checks and
+wide arithmetic. The digest uses a fixture encoding. The verifier still
+needs the consensus-authenticated commitment, epoch transitions, key
+registration with proof of possession, canonical QC bytes and the
+selected Bitcoin anchor and Settlement rules.
