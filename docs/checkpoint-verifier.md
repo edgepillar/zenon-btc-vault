@@ -109,9 +109,30 @@ different message point.
 | Test process elapsed | 2.79 s |
 | Test process peak RSS | 911,264 KiB |
 
-This measurement covers compilation and witness solving for the pairing
-equation. Canonical QC decoding and message hashing, authenticated
-validator selection and quorum, the Bitcoin anchor, and Settlement
-paths need separate measurements in the eventual verifier. The existing
-Zeno checks workflow exposes this measurement through its
-`measure_phase_a_qc` dispatch input.
+## Binding the signed header
+
+Vault revision `722afe25fdfa92ae2b7aeca3d2f571f9c497c6e7`
+added a synthetic 208-byte Momentum v3-shaped preimage. It computes
+SHA3-256 and BLS hash-to-G2 inside BN254, binds the public height,
+state root and Momentum hash, and checks the two-signer aggregate with
+the G2-signature PoP ciphersuite domain. The fixture signs the bare
+Momentum hash. The Phase A signing transcript still needs a canonical
+upstream definition and vectors.
+[V3 preimage and parent certificate](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/virtual-momentum-projection.md#L102-L140)
+· [BLS signature ciphersuites](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-bls-signature-06#section-4.2.3)
+
+| Same CI run | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Pairing with a supplied message point | 871,012 | 2.31 s | 470 ms | 1,110,188 KiB |
+| Header hash, hash-to-G2 and pairing | 2,168,744 | 6.17 s | 1.04 s | 2,299,168 KiB |
+
+The solver accepted the signed header and refused changes to the
+public height, public root, and a rehashed header with the original
+signature. Peak RSS is measured per test process, including its
+witness controls. The Zeno checks workflow exposes both measurements
+through the `measure_phase_a_qc` dispatch input.
+[Hosted comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47164541245/job/144460885265)
+
+The release verifier still requires authenticated validator selection
+and quorum, certified-parent and activation rules, canonical QC
+decoding, the Bitcoin anchor, and the Settlement paths.
