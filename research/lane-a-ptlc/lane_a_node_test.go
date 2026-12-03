@@ -2,6 +2,7 @@
 package node
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"testing"
@@ -44,7 +45,7 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := common.NewMockClock(time.Unix(genesis+10, 0).UTC())
-	n, err := NewMockNode(ctx, MockNodeOptions{
+	options := MockNodeOptions{
 		Name:          "vault-lane-a",
 		DataPath:      t.TempDir(),
 		GenesisConfig: gen,
@@ -53,18 +54,39 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		Clock:         clock,
 		DisableP2P:    true,
 		EnableRPC:     true,
-	})
-	if err != nil {
-		t.Fatal(err)
+	}
+	var n *MockNode
+	open := func() {
+		t.Helper()
+		started, err := NewMockNode(ctx, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n = started
+		host, _, err := net.SplitHostPort(n.HTTPAddr())
+		if err != nil || !net.ParseIP(host).IsLoopback() || n.P2P() != nil {
+			t.Fatal("node must have loopback HTTP and no P2P transport")
+		}
 	}
 	defer func() {
-		if err := n.Stop(); err != nil {
-			t.Errorf("stop isolated node: %v", err)
+		if n != nil {
+			if err := n.Stop(); err != nil {
+				t.Errorf("stop isolated node: %v", err)
+			}
 		}
 	}()
-	host, _, err := net.SplitHostPort(n.HTTPAddr())
-	if err != nil || !net.ParseIP(host).IsLoopback() || n.P2P() != nil {
-		t.Fatal("node must have loopback HTTP and no P2P transport")
+	open()
+	restart := func() {
+		t.Helper()
+		height, hash := n.MomentumPool().Height(), n.MomentumPool().Hash()
+		if err := n.Stop(); err != nil {
+			t.Fatalf("stop for restart: %v", err)
+		}
+		n = nil
+		open()
+		if n.MomentumPool().Height() != height || n.MomentumPool().Hash() != hash {
+			t.Fatal("reopened node must retain the exact confirmed momentum tip")
+		}
 	}
 
 	balance := func(addr types.Address) common.Uint256 {
@@ -77,7 +99,7 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		}
 		return value
 	}
-	confirm := func(block *nom.AccountBlock) uint64 {
+	confirm := func(block *nom.AccountBlock) *nom.AccountBlock {
 		t.Helper()
 		store, release := n.MomentumPool().GetFrontierMomentumStore()
 		defer release()
@@ -89,7 +111,7 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		if err != nil || stored == nil || stored.Hash != block.Hash || stored.BlockType != block.BlockType {
 			t.Fatalf("confirmed account block lookup for type %d: %v", block.BlockType, err)
 		}
-		return height
+		return stored
 	}
 
 	step := uint64(n.Consensus().EpochTicker().BlockTime)
@@ -163,16 +185,29 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		t.Fatal("signed PTLC call did not yield a confirmed contract receive")
 		return nil, nil
 	}
-	entryPresent := func(id types.Hash) bool {
+	entry := func(id types.Hash) []byte {
 		t.Helper()
 		store, release := n.MomentumPool().GetFrontierMomentumStore()
 		defer release()
 		key := ptlc.PtlcInfoKey(id)
-		_, present, err := store.GetAccountStore(types.PtlcContract).GetStorage(key[:])
+		value, present, err := store.GetAccountStore(types.PtlcContract).GetStorage(key[:])
 		if err != nil {
 			t.Fatal(err)
 		}
-		return present
+		if !present {
+			return nil
+		}
+		return bytes.Clone(value)
+	}
+	hasReceived := func(payee types.Address, payout types.Hash) bool {
+		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		received, err := store.GetAccountStore(payee).IsReceived(payout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return received
 	}
 	receivePayout := func(execution *nom.AccountBlock, payee *wallet.KeyPair, amount common.Uint256) {
 		t.Helper()
@@ -185,6 +220,9 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 			t.Fatal("confirmed PTLC payout must match the exact ZNN amount and destination")
 		}
 		confirm(payout)
+		if hasReceived(payee.Address, payout.Hash) {
+			t.Fatal("contract payout is already recorded as received")
+		}
 
 		account, release := n.AccountPool().GetFrontierAccountStore(payee.Address)
 		previous, err := account.Identifier()
@@ -216,11 +254,8 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		receive.Signature = signature[:]
 		publish(receive)
 
-		store, release := n.MomentumPool().GetFrontierMomentumStore()
-		defer release()
-		received, err := store.GetAccountStore(payee.Address).IsReceived(payout.Hash)
-		if err != nil || !received {
-			t.Fatalf("confirmed payout was not recorded as received: %v", err)
+		if !hasReceived(payee.Address, payout.Hash) {
+			t.Fatal("confirmed payout was not recorded as received")
 		}
 	}
 
@@ -237,21 +272,33 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 	createData := pack("Create", expiresAt, ptlc.PointTypeBIP340, point[:], recipient.Address)
 	lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma, createData)
 	timeoutLock, timeoutCreate := ptlcCall(locker, secondAmount, pow.EmbeddedSimplePlasma, createData)
+	lockBytes, timeoutBytes := entry(lock.Hash), entry(timeoutLock.Hash)
 	if len(create.DescendantBlocks) != 0 || len(timeoutCreate.DescendantBlocks) != 0 ||
-		!entryPresent(lock.Hash) || !entryPresent(timeoutLock.Hash) {
+		len(lockBytes) == 0 || len(timeoutBytes) == 0 {
 		t.Fatal("both confirmed Create calls must store the locks without paying either recipient")
 	}
+	restart()
+	confirm(lock)
+	confirm(timeoutLock)
+	if !active() || !bytes.Equal(entry(lock.Hash), lockBytes) || !bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
+		t.Fatal("reopened node must retain activation and both exact PTLC entries")
+	}
+	t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
 
 	message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
 	witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
-	receivePayout(unlock, recipient, firstAmount)
-	if entryPresent(lock.Hash) || !entryPresent(timeoutLock.Hash) {
-		t.Fatal("Unlock must consume only the original lock")
+	unlockSend, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
+	restart()
+	execution := confirm(unlock)
+	if execution.FromBlockHash != unlockSend.Hash || entry(lock.Hash) != nil ||
+		!bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
+		t.Fatal("reopened node must retain the unlock and consume only its original lock")
 	}
+	t.Logf("reopened the confirmed unlock before the user receive at momentum %d", n.MomentumPool().Height())
+	receivePayout(execution, recipient, firstAmount)
 	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
 
 	frontier, err := n.MomentumPool().Frontier()
@@ -266,7 +313,7 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 	}
 	_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", timeoutLock.Hash))
 	receivePayout(reclaim, locker, secondAmount)
-	if entryPresent(timeoutLock.Hash) {
+	if entry(timeoutLock.Hash) != nil {
 		t.Fatal("Reclaim must consume the expired lock")
 	}
 	wantLocker, underflow := lockerStart.Sub(firstAmount)
