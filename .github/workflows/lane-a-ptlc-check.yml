@@ -1,0 +1,59 @@
+name: Lane A Zenon PTLC contract qualification
+
+on:
+  push:
+    branches: [codex/lane-a-ptlc-check]
+    paths:
+      - .github/workflows/lane-a-ptlc-check.yml
+      - research/lane-a-ptlc/lane_a_ptlc_test.go
+
+permissions:
+  contents: read
+
+jobs:
+  lane-a:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0x3639/go-zenon-v1
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Check the fixed-recipient unlock and exact-expiry reclaim
+        timeout-minutes: 12
+        working-directory: zenon-source
+        shell: bash
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$ZENON_SOURCE"
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-ptlc.XXXXXX")"
+          mkdir "$work/go-tmp"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
+          fixture=internal/vm/contracts/ptlc/lane_a_vault_test.go
+          test ! -e "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_ptlc_test.go" "$fixture"
+          go version
+          timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json \
+            -run '^TestVaultLaneABIP340$' ./internal/vm/contracts/ptlc | tee "$work/tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneABIP340", "TestVaultLaneABIP340/fixed_recipient_unlock", "TestVaultLaneABIP340/locker_reclaims_at_exact_expiry"]
+          ' "$work/tests.jsonl"
+          git diff --exit-code
