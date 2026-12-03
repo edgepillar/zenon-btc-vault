@@ -15,6 +15,10 @@ on:
         description: Verify the archived Taproot release proof and changed-input controls
         type: boolean
         default: false
+      measure_phase_a_qc:
+        description: Measure the Phase A pairing equation in a BN254 circuit
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,8 +47,28 @@ jobs:
           go-version-file: research/authorization-proof/go.mod
           cache: false
       - name: Test the release proof and setup pinning
+        if: inputs.measure_phase_a_qc != true
         working-directory: research/authorization-proof
         run: go test -mod=readonly -count=1 -v ./cmd/release-proof
+      - name: Measure the Phase A pairing equation
+        if: inputs.measure_phase_a_qc
+        working-directory: research/authorization-proof
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/phase-a-qc.XXXXXX")"
+          mkdir "$work/go-tmp"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
+          export GOMEMLIMIT=4GiB
+          go version
+          timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/phase-a-qc.test" ./cmd/phase-a-qc-cost
+          /usr/bin/time -f 'PHASE_A_QC_PROCESS elapsed_s=%e peak_rss_kib=%M' \
+            timeout --kill-after=5s 3m "$work/phase-a-qc.test" \
+              -test.v -test.count=1 -test.run '^TestPhaseAPairingCost$' -test.timeout=170s
 
   release-relation:
     if: inputs.replay_release_proof
@@ -167,7 +191,7 @@ jobs:
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
 
   evidence:
-    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true
+    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -232,7 +256,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
-    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true
+    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -272,7 +296,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
-    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true
+    if: inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
