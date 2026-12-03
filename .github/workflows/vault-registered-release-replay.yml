@@ -2,7 +2,7 @@ name: Registered Vault release replay
 
 on:
   push:
-    branches: [codex/vault-registered-release-replay]
+    branches: [codex/vault-registered-release-replay, codex/vault-release-receipt-tip]
 
 permissions:
   actions: read
@@ -45,6 +45,15 @@ jobs:
           go-version-file: research/authorization-proof/go.mod
           cache: false
 
+      - name: Bind the archives to the successful source upload steps
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" \
+            > "$REPLAY_WORK/archive-lineage.json"
+
       - name: Restore the original registered release evidence
         shell: bash
         working-directory: retained-audit
@@ -81,15 +90,18 @@ jobs:
           mv "$work/accepted-release-input.json" "$work/archived-replayed-input.json"
           python3 -B -m vault_evidence.native_release audit "${args[@]}" > "$work/combined-audit.json"
           cmp "$work/archived-replayed-input.json" "$work/accepted-release-input.json"
-          jq -e --slurpfile combined "$work/combined-audit.json" '
-            . as $replay | $combined[0] as $current |
+          jq -e --slurpfile combined "$work/combined-audit.json" --slurpfile lineage "$work/archive-lineage.json" '
+            . as $replay | $combined[0] as $current | $lineage[0] as $producer |
             select(.source.runId == (env.SOURCE_RUN | tonumber) and .source.headSha == env.SOURCE_SHA and
                    .source.runAttempt == 1 and .source.runConclusion == "success" and
                    .source.jobs.registeredProofB == true and
                    .registeredProofB.inputSha256 == .inputSha256 and .registeredProofB.proofASha256 == .proofASha256 and
                    .recordedPayoutSats == 1000000 and .headerSignaturesReplayed == 31 and .cutStatePathsReplayed > 0 and
+                   all(.source.archives[]; . as $loaded |
+                     any($producer.artifacts[]; .id == $loaded.id and .name == $loaded.artifactName and
+                                                .bytes == $loaded.bytes and .sha256 == $loaded.sha256)) and
                    all(["source", "inputSha256", "proofASha256", "journal", "checkpoint", "cut",
                         "recordedRegtestTxid", "recordedPayoutSats"][]; $replay[.] == $current[.])) |
             {source: .source, inputSha256, journal, checkpoint, cut, headerSignaturesReplayed, cutStatePathsReplayed,
-             registeredProofB, recordedRegtestTxid, recordedPayoutSats}
+             registeredProofB, recordedRegtestTxid, recordedPayoutSats, uploadLineage: $producer.artifacts}
           ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
