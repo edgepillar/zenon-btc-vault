@@ -18,8 +18,8 @@ from regtest_taproot import (
     sign_refund,
     sign_sponsor,
 )
-from vault_evidence.lane_a_timing import DisclosureBudget, require_disclosure_window
-from vault_evidence.proofs import digest32, read_json
+from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
+from vault_evidence.proofs import read_json
 from vault_evidence.regtest_release import prepare_taproot_registration
 
 
@@ -32,19 +32,42 @@ def require_refusal(action, reason):
         raise RegtestError(f"Expected timing refusal: {reason}")
 
 
-def run_controls(rpc, zenon_observations):
+def run_freshness_controls(rpc, withdrawal, funding, observations):
+    original, replacement, reclaimed = observations
+    require(original.chain_id == replacement.chain_id == reclaimed.chain_id == 1777 and
+            original.ptlc_id == replacement.ptlc_id == reclaimed.ptlc_id == withdrawal.outbox_id and
+            original.height == replacement.height < reclaimed.height and
+            original.momentum_hash != replacement.momentum_hash and original.timestamp < replacement.timestamp and
+            original.expiry is not None and original.expiry == replacement.expiry and
+            original.lock_sha256 == replacement.lock_sha256 and reclaimed.expiry is None,
+            "Expected the same lock on competing frontiers followed by its confirmed refund")
+    budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
+                              bitcoin_wait_seconds=20, zenon_claim_seconds=10)
+
+    def check(approved, observe):
+        return require_disclosure_window(rpc, withdrawal, funding, approved_lock=approved,
+                                         observe_lock=observe, budget=budget)
+
+    require(check(original, lambda _: original) == funding.height + 2 and
+            check(replacement, lambda _: replacement) == funding.height + 2,
+            "Both frontiers should have usable timing margins when freshly selected")
+    require_refusal(lambda: check(original, lambda _: replacement), "The approved Zenon PTLC observation changed")
+    changing = iter((original, replacement))
+    require_refusal(lambda: check(original, lambda _: next(changing)), "The approved Zenon PTLC observation changed")
+    require_refusal(lambda: check(replacement, lambda _: reclaimed), "The Zenon PTLC is absent from the current frontier")
+    print("PASS: same-height Zenon branch replacement and a reclaimed PTLC invalidated the approved observation", flush=True)
+
+
+def run_controls(rpc, zenon_observations, reorg_observations):
     early, cutoff = zenon_observations
-    for observation in (early, cutoff):
-        require(observation["chain_id"] == 1777, "Expected the isolated Zenon chain")
-        digest32(observation["momentum_hash"])
-        digest32(observation["ptlc_id"])
-    require((early["ptlc_id"], early["expiry"]) == (cutoff["ptlc_id"], cutoff["expiry"]) and
-            early["height"] < cutoff["height"] and early["momentum_hash"] != cutoff["momentum_hash"] and
-            early["timestamp"] < cutoff["timestamp"] < cutoff["expiry"],
+    require(early.chain_id == cutoff.chain_id == 1777 and early.ptlc_id == cutoff.ptlc_id and
+            early.lock_sha256 == cutoff.lock_sha256 and early.expiry == cutoff.expiry and cutoff.expiry is not None and
+            early.height < cutoff.height and early.momentum_hash != cutoff.momentum_hash and
+            early.timestamp < cutoff.timestamp < cutoff.expiry,
             "Expected two confirmed observations of the same open PTLC")
     budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
                               bitcoin_wait_seconds=40, zenon_claim_seconds=20)
-    require(cutoff["expiry"] - cutoff["timestamp"] == budget.bitcoin_wait_seconds + budget.zenon_claim_seconds,
+    require(cutoff.expiry - cutoff.timestamp == budget.bitcoin_wait_seconds + budget.zenon_claim_seconds,
             "The Zenon cutoff fixture must land on the exact budget boundary")
 
     create_vault_wallets(rpc)
@@ -58,18 +81,19 @@ def run_controls(rpc, zenon_observations):
     outpoint = fund_depositor_vault(rpc, coin, vault, VAULT_SATS)
     funding_hash, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), funding_hash, rpc.call("validateaddress", vault)["scriptPubKey"])
-    withdrawal = Withdrawal("zenon:1777", "lane-a", early["ptlc_id"], **outpoint, amount_sats=VAULT_SATS,
+    withdrawal = Withdrawal("zenon:1777", "lane-a", early.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=rpc.call("validateaddress", recipient)["scriptPubKey"])
     refund = sign_refund(rpc, outpoint, depositor, VAULT_SATS - 1_500)
 
     def check_window(observation):
-        return require_disclosure_window(rpc, withdrawal, funding, momentum_time=observation["timestamp"],
-                                         ptlc_expiry=observation["expiry"], budget=budget)
+        return require_disclosure_window(rpc, withdrawal, funding, approved_lock=observation,
+                                         observe_lock=lambda _: observation, budget=budget)
 
     rpc.call("generatetoaddress", 2, miner)
     require(check_window(early) == funding.height + 2, "Expected an open window on both chains")
     require_refusal(lambda: check_window(cutoff), "Zenon claim budget reaches PTLC expiration")
-    print(f"PASS: Zenon refused at {cutoff['expiry'] - cutoff['timestamp']} seconds remaining", flush=True)
+    print(f"PASS: Zenon refused at {cutoff.expiry - cutoff.timestamp} seconds remaining", flush=True)
+    run_freshness_controls(rpc, withdrawal, funding, reorg_observations)
 
     rpc.call("generatetoaddress", 1, miner)
     require_refusal(lambda: check_window(early), "Bitcoin payout confirmation budget reaches CSV maturity")
@@ -184,14 +208,17 @@ def main():
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("datadir", type=Path)
     parser.add_argument("zenon_observations", type=Path)
+    parser.add_argument("zenon_reorg_observations", type=Path)
     args = parser.parse_args()
     require(args.datadir.is_dir() and not any(args.datadir.iterdir()), "Use an existing empty data directory")
     timing = args.datadir / "timing"
     reconciliation = args.datadir / "reconciliation"
     timing.mkdir(mode=0o700)
     reconciliation.mkdir(mode=0o700)
+    observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_observations, 2_048)]
+    reorg_observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_reorg_observations, 2_048)]
     with start_regtest(args.bitcoind, timing) as rpc:
-        run_controls(rpc, read_json(args.zenon_observations, 2_048))
+        run_controls(rpc, observations, reorg_observations)
     with start_regtest(args.bitcoind, reconciliation) as rpc:
         run_payout_reorganization(rpc)
 
