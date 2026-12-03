@@ -68,10 +68,10 @@ jobs:
           test ! -e "$LANE_A_TIMING_OBSERVATIONS"
           cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_node_test.go" "$fixture"
           timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=90s \
-            -run '^TestVaultLaneA(IsolatedNode|AbruptRecovery)$' ./internal/node | tee "$work/node-tests.jsonl"
+            -run '^TestVaultLaneA(IsolatedNode|AbruptRecovery|UnlockReorg)$' ./internal/node | tee "$work/node-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
-              ["TestVaultLaneAAbruptRecovery", "TestVaultLaneAIsolatedNode"]
+              ["TestVaultLaneAAbruptRecovery", "TestVaultLaneAIsolatedNode", "TestVaultLaneAUnlockReorg"]
           ' "$work/node-tests.jsonl"
           git diff --exit-code
           test -s "$LANE_A_TIMING_OBSERVATIONS"
