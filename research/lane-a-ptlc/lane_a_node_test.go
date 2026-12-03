@@ -4,7 +4,9 @@ package node
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net"
+	"os"
 	"testing"
 	"time"
 
@@ -199,6 +201,30 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		}
 		return bytes.Clone(value)
 	}
+	type timingObservation struct {
+		ChainID      uint64 `json:"chain_id"`
+		MomentumHash string `json:"momentum_hash"`
+		Height       uint64 `json:"height"`
+		Timestamp    uint64 `json:"timestamp"`
+		PtlcID       string `json:"ptlc_id"`
+		Expiry       int64  `json:"expiry"`
+	}
+	observeTiming := func(frontier *nom.Momentum, id types.Hash) timingObservation {
+		t.Helper()
+		var stored ptlc.PtlcInfo
+		if err := ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", entry(id)); err != nil {
+			t.Fatalf("decode the confirmed PTLC: %v", err)
+		}
+		if stored.ExpirationTime != expiresAt || stored.Destination != recipient.Address ||
+			frontier.ChainIdentifier != chainID || frontier.TimestampUnix >= uint64(stored.ExpirationTime) {
+			t.Fatal("timing observation must bind the active PTLC and its confirmed expiration")
+		}
+		return timingObservation{
+			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(),
+			Height: frontier.Height, Timestamp: frontier.TimestampUnix,
+			PtlcID: id.String(), Expiry: stored.ExpirationTime,
+		}
+	}
 	hasReceived := func(payee types.Address, payout types.Hash) bool {
 		t.Helper()
 		store, release := n.MomentumPool().GetFrontierMomentumStore()
@@ -284,6 +310,11 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		t.Fatal("reopened node must retain activation and both exact PTLC entries")
 	}
 	t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
+	frontier, err := n.MomentumPool().Frontier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlyTiming := observeTiming(frontier, timeoutLock.Hash)
 
 	message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
 	witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
@@ -301,13 +332,21 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 	receivePayout(execution, recipient, firstAmount)
 	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
 
-	frontier, err := n.MomentumPool().Frontier()
+	frontier, err = n.MomentumPool().Frontier()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frontier.TimestampUnix >= uint64(expiresAt) {
-		t.Fatal("fixture must finish the unlock before the reclaim deadline")
+	const budgetCutoff = uint64(expiresAt - 60)
+	if frontier.TimestampUnix >= budgetCutoff {
+		t.Fatal("fixture must finish the unlock before the disclosure budget cutoff")
 	}
+	for frontier.TimestampUnix < budgetCutoff {
+		frontier = produce().Momentum
+	}
+	if frontier.TimestampUnix != budgetCutoff {
+		t.Fatal("fixture must reach the exact disclosure budget cutoff")
+	}
+	cutoffTiming := observeTiming(frontier, timeoutLock.Hash)
 	for frontier.TimestampUnix < uint64(expiresAt) {
 		frontier = produce().Momentum
 	}
@@ -326,4 +365,13 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		t.Fatal("confirmed ZNN balances must reflect only the successful unlock")
 	}
 	t.Logf("expired lock reclaimed and final ZNN balances checked at momentum %d", n.MomentumPool().Height())
+	if path := os.Getenv("LANE_A_TIMING_OBSERVATIONS"); path != "" {
+		data, err := json.Marshal([2]timingObservation{earlyTiming, cutoffTiming})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

@@ -7,6 +7,9 @@ on:
       - .github/workflows/lane-a-ptlc-check.yml
       - research/lane-a-ptlc/lane_a_ptlc_test.go
       - research/lane-a-ptlc/lane_a_node_test.go
+      - vault_evidence/lane_a_timing.py
+      - tests/regtest_lane_a_timing.py
+      - regtest_taproot.py
 
 permissions:
   contents: read
@@ -34,7 +37,7 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Check the PTLC contract and isolated node
+      - name: Check the PTLC contract, isolated node and disclosure window
         timeout-minutes: 12
         working-directory: zenon-source
         shell: bash
@@ -58,8 +61,10 @@ jobs:
               ["TestVaultLaneABIP340", "TestVaultLaneABIP340/fixed_recipient_unlock", "TestVaultLaneABIP340/locker_reclaims_at_exact_expiry"]
           ' "$work/tests.jsonl"
           export TMPDIR="$work/node-tmp"
+          export LANE_A_TIMING_OBSERVATIONS="$work/zenon-timing.json"
           fixture=internal/node/lane_a_vault_node_test.go
           test ! -e "$fixture"
+          test ! -e "$LANE_A_TIMING_OBSERVATIONS"
           cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_node_test.go" "$fixture"
           timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=90s \
             -run '^TestVaultLaneAIsolatedNode$' ./internal/node | tee "$work/node-tests.jsonl"
@@ -68,3 +73,9 @@ jobs:
               ["TestVaultLaneAIsolatedNode"]
           ' "$work/node-tests.jsonl"
           git diff --exit-code
+          test -s "$LANE_A_TIMING_OBSERVATIONS"
+          cd "$GITHUB_WORKSPACE"
+          mkdir "$work/bitcoin"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_timing \
+            "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS"
