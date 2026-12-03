@@ -1,0 +1,130 @@
+name: Vault Proof B build audit
+
+on:
+  push:
+    branches: [codex/vault-proof-b-build-audit]
+    paths:
+      - .github/workflows/vault-proof-b-build-audit.yml
+      - vault_evidence/go_build_inventory.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  build-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GIT_TERMINAL_PROMPT: '0'
+      HELD_SOURCE: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      COMBINED_SOURCE: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      HELD_RUN: '46820756817'
+    steps:
+      - name: Reserve the build workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 13 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-build-audit.XXXXXX")"
+          mkdir "$work/evidence"
+          {
+            printf 'AUDIT_WORK=%s\n' "$work"
+            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HELD_SOURCE }}
+          path: held-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMBINED_SOURCE }}
+          path: combined-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Rebuild both release binaries and inventory their inputs
+        id: inventory
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          umask 077
+          test "$(git -C held-source rev-parse HEAD)" = "$HELD_SOURCE"
+          test "$(git -C combined-source rev-parse HEAD)" = "$COMBINED_SOURCE"
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          for role in held combined
+          do
+            checkout="$GITHUB_WORKSPACE/$role-source"
+            module="$checkout/research/authorization-proof"
+            executable="$AUDIT_WORK/$role-release-proof"
+            test -z "$(git -C "$checkout" status --porcelain)"
+            (
+              cd "$module"
+              timeout --kill-after=5s 3m go build -mod=readonly -trimpath -o "$executable" ./cmd/release-proof
+            )
+            python3 -B -m vault_evidence.go_build_inventory "$module" "$executable" \
+              "$(git -C "$checkout" rev-parse HEAD)" > "$AUDIT_WORK/evidence/$role.json"
+          done
+
+      - name: Compare with the program pinned before the original Settlement submission
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          evidence="$AUDIT_WORK/evidence"
+          bash .github/scripts/verify-registered-release-uploads.sh "$HELD_RUN" "$HELD_SOURCE" \
+            > "$AUDIT_WORK/archives.json"
+          read -r artifact bytes digest < <(jq -er '
+            .artifacts[] | select(.name == "zeno-validity-release-registered-instance") |
+            [.id, .bytes, .sha256] | @tsv
+          ' "$AUDIT_WORK/archives.json")
+          timeout --kill-after=5s 35s gh api --allow-escape-sequences \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" |
+            python3 -B -c '
+          import json
+          import sys
+          from vault_evidence.archives import checked_archive, read_member
+
+          limits = {"native-proof-registration.json": 4096, "setup/setup.json": 8192,
+                    "setup/release-bn254.vk": 64 * 1024}
+          with checked_archive(sys.stdin.buffer, int(sys.argv[1]), sys.argv[2], limits) as archive:
+              setup = json.loads(read_member(archive, "setup/setup.json", limits["setup/setup.json"]))
+              if setup["Schema"] != "zenon-btc-vault/registered-proof-setup-v1":
+                  raise ValueError("Unexpected setup schema")
+              pin = setup["Program"]
+              print(json.dumps({"bytes": pin["Bytes"], "sha256": pin["SHA256"]}))
+          ' "$bytes" "$digest" > "$evidence/registered-program.json"
+          jq -e --slurpfile original "$evidence/registered-program.json" --slurpfile combined "$evidence/combined.json" '
+            def third_party: .sourcePackages | with_entries(select(.value.module |
+              startswith("github.com/edgepillar/zenon-btc-vault/") | not));
+            . as $held | $combined[0] as $fresh |
+            {originalArtifact: 15579713423, heldSource: .sourceRevision, combinedSource: $fresh.sourceRevision,
+             heldProgram: .binary, registeredProgram: $original[0], combinedProgram: $fresh.binary,
+             byteIdenticalHeldBuild: (.binary == $original[0]), sameEmbeddedModules: (.modules == $fresh.modules),
+             sameThirdPartySources: (($held | third_party) == ($fresh | third_party)),
+             thirdPartyPackages: (third_party | length), standardPackages: (.standardPackages | length),
+             compiledModules: .modules}
+          ' "$evidence/held.json" | tee "$evidence/comparison.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.byteIdenticalHeldBuild' "$evidence/comparison.json" >/dev/null
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ !cancelled() && steps.inventory.conclusion == 'success' }}
+        with:
+          name: proof-b-build-audit
+          path: ${{ env.AUDIT_WORK }}/evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
