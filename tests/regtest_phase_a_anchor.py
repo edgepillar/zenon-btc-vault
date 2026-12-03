@@ -6,6 +6,7 @@ from pathlib import Path
 
 from regtest import RegtestError, require, start_regtest
 from tests.test_phase_a_anchor import ANCHOR, EXPECTED_PAYLOAD
+from vault_evidence.proofs import write_private
 from withdrawal_authorization import REGTEST_GENESIS
 
 
@@ -33,7 +34,18 @@ def require_refusal(call, reason):
         raise RegtestError(f"Expected checkpoint refusal for {reason!r}")
 
 
-def run_controls(rpc):
+def write_headers(rpc, path, first, last):
+    require(0 <= first <= last < 256, "Unexpected regtest header range")
+    headers = []
+    for height in range(first, last + 1):
+        block_hash = rpc.call("getblockhash", height)
+        raw = bytes.fromhex(rpc.call("getblockheader", block_hash, False))
+        require(len(raw) == 80, "Expected a serialized Bitcoin header")
+        headers.append(raw)
+    write_private(path, b"".join(headers))
+
+
+def run_controls(rpc, evidence=None):
     rpc.call("createwallet", "miner")
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     rpc.call("generatetoaddress", 101, miner)
@@ -51,6 +63,12 @@ def run_controls(rpc):
     rpc.call("generatetoaddress", 1, miner)
     require_checkpoint(rpc, ANCHOR, txid, block_hash, proof)
     print(f"PASS: 48-byte checkpoint and exact transaction proof at block {height} with two confirmations", flush=True)
+    if evidence is not None:
+        write_headers(rpc, evidence / "prefix.headers", 0, height - 1)
+        write_headers(rpc, evidence / "original.headers", height, rpc.call("getblockcount"))
+        write_private(evidence / "original.proof", bytes.fromhex(proof))
+        write_private(evidence / "anchor.tx", bytes.fromhex(signed["hex"]))
+        write_private(evidence / "anchor.script", ANCHOR.op_return_script())
 
     for anchor in (
         replace(ANCHOR, chain_id=ANCHOR.chain_id + 1),
@@ -67,10 +85,13 @@ def run_controls(rpc):
     replacement = rpc.call("generateblock", replacement_miner, [signed["hex"]])["hash"]
     require(replacement != block_hash and rpc.call("getblockcount") == height,
             "The checkpoint must be remined at the same height in a new block")
-    rpc.call("generatetoaddress", 1, miner)
+    rpc.call("generatetoaddress", 2, miner)
     replacement_proof = rpc.call("gettxoutproof", [txid], replacement)
     require_checkpoint(rpc, ANCHOR, txid, replacement, replacement_proof)
     require_refusal(lambda: rpc.call("verifytxoutproof", proof), "verifytxoutproof: RPC error -5")
+    if evidence is not None:
+        write_headers(rpc, evidence / "replacement.headers", height, rpc.call("getblockcount"))
+        write_private(evidence / "replacement.proof", bytes.fromhex(replacement_proof))
     print("PASS: reconfirmation required the new block's proof and the original proof remained invalid", flush=True)
 
 
@@ -78,9 +99,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("datadir", type=Path)
     parser.add_argument("bitcoind", type=Path)
+    parser.add_argument("--spv-evidence", type=Path)
     args = parser.parse_args()
     with start_regtest(args.bitcoind, args.datadir) as rpc:
-        run_controls(rpc)
+        run_controls(rpc, args.spv_evidence)
 
 
 if __name__ == "__main__":
