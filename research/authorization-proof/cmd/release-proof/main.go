@@ -35,6 +35,12 @@ func run(args []string) error {
 		return writePayableProofB(args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	case len(args) == 5 && args[0] == "verify-payable-devnet":
 		return readPayableProofB(args[1], args[2], args[3], args[4])
+	case len(args) == 6 && args[0] == "stage-payable-sp1":
+		return stagePayableSP1(args[1], args[2], args[3], args[4], args[5])
+	case len(args) == 5 && args[0] == "praxis-plan-payable-sp1":
+		return planPayableSP1Praxis(args[1], args[2], args[3], args[4])
+	case len(args) == 6 && args[0] == "verify-payable-sp1":
+		return verifyPayableSP1(args[1], args[2], args[3], args[4], args[5])
 	case len(args) == 2 && args[0] == "prepare-registered":
 		return prepareRegisteredSetup(args[1])
 	case len(args) == 4 && args[0] == "praxis-prepare-wrapper":

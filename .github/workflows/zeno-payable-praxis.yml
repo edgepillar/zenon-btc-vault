@@ -1,0 +1,45 @@
+name: Payable Proof B Praxis compatibility
+
+on:
+  push:
+    branches: [payable-proof-b-praxis]
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOMAXPROCS: '2'
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Verify packet staging with a native BN254 format fixture
+        working-directory: research/authorization-proof
+        run: |
+          test -z "$(gofmt -l cmd/release-proof/payable_praxis*.go)"
+          timeout --kill-after=10s 10m go test -mod=readonly -count=1 -timeout 9m -v \
+            -run '^TestStagePayableSP1$' ./cmd/release-proof
+      - name: Project the adaptive-47 ciphertext for a fixture journal
+        working-directory: research/authorization-proof
+        run: |
+          umask 077
+          key="$RUNNER_TEMP/payable-sp1-groth16.vk"
+          curl --fail --silent --show-error --max-time 30 --max-filesize 492 \
+            https://raw.githubusercontent.com/succinctlabs/sp1/d454975ac7c1126097e36eceda9bce2cb9899da4/crates/verifier/vk-artifacts/groth16_vk.bin \
+            -o "$key"
+          printf '%s  %s\n' 4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696 "$key" |
+            sha256sum --check --status
+          timeout --kill-after=10s 15m go run -mod=readonly ./cmd/release-proof praxis-plan-payable-sp1 \
+            "$key" 0000000000000000000000000000000400000000000000000000000000000003 \
+            29cb170bf1cc66f4b0f07adf793eb478680d808c19e311c9f63345e025548807 1024

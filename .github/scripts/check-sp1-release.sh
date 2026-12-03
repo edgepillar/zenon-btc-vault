@@ -15,7 +15,7 @@ esac
 profile="$GITHUB_WORKSPACE/research/authorization-proof/sp1-release"
 
 # Select and pin the proof independently of the guest. Existing archive
-# jobs use the fixed source; a fresh registration requires all three pins.
+# jobs use the fixed source; registered and payable jobs require explicit pins.
 PYTHONPATH="$GITHUB_WORKSPACE" python3 -B -m vault_evidence.sp1_release "${3:-archived}" "$work" "${@:4}"
 export RELEASE_SP1_INPUT="$work/sp1-input.bin" RELEASE_SP1_PUBLIC="$work/sp1-public.bin"
 # Work paths affect Rust crate metadata and paths embedded in the ELF.

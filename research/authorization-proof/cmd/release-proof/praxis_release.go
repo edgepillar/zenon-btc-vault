@@ -197,12 +197,17 @@ func (r praxisRegistration) parameters() praxis.Parameters {
 }
 
 func (r praxisRegistration) sp1Parameters() praxis.BN254Parameters {
-	parameters := sp1PraxisParameters()
 	if r.record.PraxisSP1Layout == sp1Adaptive47LayoutName {
-		parameters.MatrixRows = 47
-		parameters.LeftLegs, parameters.RightLegs = 128, 12
-		parameters.SearchRange = 1 << 54
+		return adaptive47PraxisParameters()
 	}
+	return sp1PraxisParameters()
+}
+
+func adaptive47PraxisParameters() praxis.BN254Parameters {
+	parameters := sp1PraxisParameters()
+	parameters.MatrixRows = 47
+	parameters.LeftLegs, parameters.RightLegs = 128, 12
+	parameters.SearchRange = 1 << 54
 	return parameters
 }
 
