@@ -4,6 +4,12 @@ umask 077
 
 export GOENV=off GOOS=linux GOARCH=amd64 GOAMD64=v1 GOFLAGS=''
 work="$REPLAY_WORK"
+tool_dir="$(go env GOTOOLDIR)"
+for tool in compile asm link; do
+    digest="$(sha256sum < "$tool_dir/$tool" | cut -d' ' -f1)"
+    printf 'Go tool: name=%s sha256=%s\n' "$tool" "$digest"
+done
+
 for replica in a b; do
     checkout="$GITHUB_WORKSPACE/rebuild-$replica"
     test "$(git -C "$checkout" rev-parse HEAD)" = "$REBUILD_SHA"
@@ -36,8 +42,12 @@ if cmp -s "$work/release-cgo-1-a" "$work/release-cgo-1-b"; then
     printf 'CGO_ENABLED=1 byte equality: true\n'
 else
     printf 'CGO_ENABLED=1 byte equality: false\n'
-    python3 -B - "$work/release-cgo-1-a" "$work/release-cgo-1-b" <<'PY'
+fi
+
+python3 -B - "$work" <<'PY'
 import hashlib
+import json
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -65,17 +75,20 @@ def file_backed_sections(path):
             payload = binary.read(length)
             if len(payload) != length:
                 raise ValueError("Incomplete ELF section")
-            sections[name] = hashlib.sha256(payload).hexdigest()
+            sections[name] = {"offset": int(offset, 16), "bytes": length,
+                              "sha256": hashlib.sha256(payload).hexdigest()}
     if ".text" not in sections:
         raise ValueError("Missing ELF code section")
     return sections
 
 
-first, second = map(file_backed_sections, sys.argv[1:])
-changed = sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
-print("ELF sections with differing contents or presence: " + (", ".join(changed) or "none"))
+work = Path(sys.argv[1])
+for profile in ("0", "1"):
+    first, second = (file_backed_sections(work / f"release-cgo-{profile}-{replica}") for replica in ("a", "b"))
+    changed = sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
+    print("ELF section inventory: " + json.dumps({"cgo": int(profile), "sections": first,
+                                                 "differentSectionsInReplicaB": changed}, sort_keys=True))
 PY
-fi
 
 if ! cmp -s "$work/release-cgo-0-a" "$work/release-cgo-0-b"; then
     printf 'CGO_ENABLED=0 byte equality: false\n'
