@@ -1,4 +1,4 @@
-"""Prepare a release proof witness from one completed devnet and regtest run."""
+"""Replay signed devnet Settlement and registered regtest release evidence."""
 
 import argparse
 from hashlib import sha256
@@ -31,6 +31,7 @@ ARCHIVES = {
     "proposal": CAPTURE_LIMITS,
     "groth16": {"fixture.json": 8192, "fixture.sha256": 1024},
     "acceptance": {"acceptance.json": 96 * 1024},
+    "checkpoint": {"native-checkpoint.json": MAX_RECORD},
     "result": {"release.json": 4096, "release.sha256": 1024,
                "native-checkpoint.json": MAX_RECORD, "native-replay.json": 4096},
 }
@@ -111,6 +112,26 @@ def verify_execution(directory, commitment, pending, verifier, key):
     return accepted, eligible, journal, acceptance["proofSha256"]
 
 
+def audit_settlement(directory, verifier, key, signature_verifier):
+    capture = verify_manifest(directory, "capture.sha256", CAPTURE_LIMITS)
+    verify_manifest(directory, "fixture.sha256", ARCHIVES["groth16"])
+    target_file = read_member(directory, "target.hex", CAPTURE_LIMITS["target.hex"])
+    target = bytes.fromhex(target_file.decode("ascii"))
+    require(len(target) == 112 and target[:32].hex() == REGTEST_GENESIS and
+            unpack_fields(">QH", target[68:78]) == (VAULT_SATS, 34) and target[78:80] == b"\x51\x20" and
+            target_file == target.hex().encode("ascii") + b"\n",
+            "Expected the canonical regtest target in the captured proposal")
+    _, commitment, pending, _ = verify_proposed_authorization(directory, target)
+    accepted, eligible, journal, proof_a = verify_execution(directory, commitment, pending, verifier, key)
+    raw_checkpoint = read_member(directory, "native-checkpoint.json", MAX_RECORD)
+    replay = verify_checkpoint_record(json.loads(raw_checkpoint), eligible, signature_verifier)
+    return {
+        "journal": journal, "proofASha256": proof_a,
+        "targetFileSha256": capture["target.hex"], "checkpointSha256": sha256(raw_checkpoint).hexdigest(),
+        "acceptedHeight": accepted["height"], "acceptedSend": accepted["send"], **replay,
+    }
+
+
 def replay_signed_checkpoint(directory, eligible, verifier):
     checkpoint = read_json(directory / "native-checkpoint.json", MAX_RECORD)
     replay = verify_checkpoint_record(checkpoint, eligible, verifier)
@@ -187,17 +208,20 @@ def main():
     unpack_parser.add_argument("profile", choices=("signed", "observed"))
     unpack_parser.add_argument("bytes", type=int)
     unpack_parser.add_argument("digest")
-    audit_parser = modes.add_parser("audit")
-    audit_parser.add_argument("directory", type=Path)
-    audit_parser.add_argument("verifier", type=Path)
-    audit_parser.add_argument("key", type=Path)
-    audit_parser.add_argument("signature_verifier", type=Path)
+    for name in ("audit", "audit-settlement"):
+        audit_parser = modes.add_parser(name)
+        audit_parser.add_argument("directory", type=Path)
+        audit_parser.add_argument("verifier", type=Path)
+        audit_parser.add_argument("key", type=Path)
+        audit_parser.add_argument("signature_verifier", type=Path)
     args = parser.parse_args()
     try:
         if args.mode == "unpack":
             unpack_archive(args.directory, args.name, args.profile, args.bytes, args.digest)
         else:
-            print(json.dumps(audit(args.directory, args.verifier, args.key, args.signature_verifier), separators=(",", ":")))
+            verifier = audit_settlement if args.mode == "audit-settlement" else audit
+            result = verifier(args.directory, args.verifier, args.key, args.signature_verifier)
+            print(json.dumps(result, separators=(",", ":")))
     except (BadZipFile, RegtestError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError,
             OverflowError, StructError, subprocess.SubprocessError) as exc:
         detail = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__

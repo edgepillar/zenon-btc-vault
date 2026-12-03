@@ -1,0 +1,84 @@
+name: Vault Settlement checkpoint replay
+
+on:
+  push:
+    branches: [codex/vault-fresh-proposal-check]
+    paths:
+      - .github/workflows/vault-settlement-checkpoint-replay.yml
+      - .github/scripts/verify-registered-release-uploads.sh
+      - vault_evidence/native_release.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  settlement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      SOURCE_RUN: '46820756817'
+      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      EXPECTED_JOURNAL: e2e316c97fde100291309d591b6f6c403ea1986aff3f9d5bb902c1054d0ee731
+    steps:
+      - name: Reserve an isolated replay workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-settlement-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Restore only the original Settlement evidence
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          work="$REPLAY_WORK"
+          bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" checkpoint \
+            > "$work/lineage.json"
+          rows="$(jq -er '
+            select(.stage == "checkpoint" and (.artifacts | map(.name) | sort) ==
+                   ["zeno-validity-release-acceptance", "zeno-validity-release-checkpoint",
+                    "zeno-validity-release-groth16", "zeno-validity-release-proposal"]) |
+            .artifacts[] | [(.name | ltrimstr("zeno-validity-release-")), .id, .bytes, .sha256] | @tsv
+          ' "$work/lineage.json")"
+          while IFS=$'\t' read -r role id bytes digest; do
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences \
+              "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" |
+              python3 -B -m vault_evidence.native_release unpack "$work" "$role" signed "$bytes" "$digest"
+          done <<< "$rows"
+
+      - name: Build the pinned Groth16 and Momentum signature verifiers
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+
+      - name: Verify the three admitted calls and signed Settlement checkpoint
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          work="$REPLAY_WORK"
+          python3 -B -m vault_evidence.native_release audit-settlement "$work" \
+              "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures" |
+            jq -ce --slurpfile lineage "$work/lineage.json" '
+              select(.journal == env.EXPECTED_JOURNAL and .headerSignatures == 31 and .cutStatePaths == 6 and
+                     .acceptedHeight < .selected.height and .cut.height == .selected.height + 30) |
+              . + $lineage[0]
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
