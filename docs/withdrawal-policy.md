@@ -85,3 +85,13 @@ binds Settlement acceptance, the isolated devnet checkpoint, the verified
 Proof B bundle and the registered transaction bytes. The run predates the
 staged cutoff controls above.
 [Registered Proof B and Taproot receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/job/143257103401)
+
+## Bitcoin checkpoint fixture
+
+The proposed 48-byte checkpoint payload binds the source chain, genesis,
+epoch, height, Momentum hash, state root, and QC digest. Bitcoin Core
+regtest confirms its exact script and checks inclusion. A separate Rust
+verifier checks the commitment, headers, work, and inclusion proof across
+the original and replacement branches. The manual regtest input
+`verify_mainnet_retarget` also checks a pinned historical prefix through
+height 32,257, including the difficulty change at height 32,256.
