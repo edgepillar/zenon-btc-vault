@@ -251,8 +251,9 @@ func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
 		t.Fatal("expected all 13 Settlement and authorization paths")
 	}
 	seen := make(map[payableSegmentStatement]struct{})
-	empty := 0
+	empty, omitted := 0, 0
 	for _, path := range paths {
+		omitted += leadingEmptySegments(path)
 		for start := 0; start < treeDepth; start += segmentDepth {
 			statement := segmentStatement(path, start)
 			if statement.empty() {
@@ -262,11 +263,11 @@ func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
 		}
 	}
 	segments := len(paths) * segmentsPerPath
-	if empty == 0 || len(seen) >= segments {
+	if empty == 0 || omitted == 0 || len(seen) >= segments {
 		t.Fatal("expected reusable segments in the archived paths")
 	}
-	fmt.Printf("PAYABLE_SEGMENT_ARCHIVE paths=%d segments=%d empty=%d unique=%d reused=%d\n",
-		len(paths), segments, empty, len(seen), segments-len(seen))
+	fmt.Printf("PAYABLE_SEGMENT_ARCHIVE paths=%d segments=%d empty=%d unique=%d reused=%d omitted_empty=%d slots=%d\n",
+		len(paths), segments, empty, len(seen), segments-len(seen), omitted, segments-omitted)
 }
 
 func TestPayableStateArchivedGroupProof(t *testing.T) {
@@ -279,6 +280,9 @@ func TestPayableStateArchivedGroupProof(t *testing.T) {
 	for _, path := range group {
 		if path.nodes[0] != (digest{}) || path.nodes[treeDepth] == (digest{}) {
 			t.Fatal("expected a real, nonempty pre-state root for each absence proof")
+		}
+		if leadingEmptySegments(path) != segmentsPerPath-1 {
+			t.Fatal("expected the archived absence path to have one remaining segment")
 		}
 	}
 	proofs, err := provePayablePathGroups([][]membership{group}, setupPath)
