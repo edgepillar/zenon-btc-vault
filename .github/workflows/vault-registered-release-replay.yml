@@ -2,7 +2,10 @@ name: Registered Vault release replay
 
 on:
   push:
-    branches: [codex/vault-registered-release-replay]
+    branches: [codex/vault-registered-release-replay, codex/vault-release-receipt-tip, codex/vault-fresh-proposal-check]
+    paths:
+      - .github/workflows/vault-registered-release-replay.yml
+      - .github/scripts/verify-registered-release-uploads.sh
 
 permissions:
   actions: read
@@ -45,6 +48,15 @@ jobs:
           go-version-file: research/authorization-proof/go.mod
           cache: false
 
+      - name: Bind the archives to the successful source upload steps
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" \
+            > "$REPLAY_WORK/archive-lineage.json"
+
       - name: Restore the original registered release evidence
         shell: bash
         working-directory: retained-audit
@@ -54,6 +66,41 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$AUDITOR_SHA"
           bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
+
+      - name: Match the standalone checkpoint to the release receipt archive
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$REPLAY_WORK"
+          row="$(jq -er '
+            [.artifacts[] | select(.name == "zeno-validity-release-checkpoint")] |
+            select(length == 1) | .[0] | [.id, .bytes, .sha256] | @tsv
+          ' "$work/archive-lineage.json")"
+          IFS=$'\t' read -r artifact bytes digest <<< "$row"
+          timeout --kill-after=5s 35s gh api --allow-escape-sequences \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" |
+            python3 -B -c '
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import sys
+
+          from vault_evidence.archives import checked_archive, read_member
+          from vault_evidence.native_release import ARCHIVES
+
+          artifact, size, archive_digest, work = sys.argv[1:]
+          member = "native-checkpoint.json"
+          limit = ARCHIVES["result"][member]
+          with checked_archive(sys.stdin.buffer, int(size), archive_digest, {member: limit}) as archive:
+              standalone = read_member(archive, member, limit)
+          if standalone != read_member(Path(work), member, limit):
+              raise SystemExit("The standalone checkpoint differs from the result archive")
+          print(json.dumps({"artifactId": int(artifact), "archiveSha256": archive_digest,
+                            "checkpointBytes": len(standalone), "checkpointSha256": sha256(standalone).hexdigest()}))
+          ' "$artifact" "$bytes" "$digest" "$work" > "$work/checked-checkpoint.json"
 
       - name: Build the combined release and checkpoint verifiers
         shell: bash
@@ -81,15 +128,23 @@ jobs:
           mv "$work/accepted-release-input.json" "$work/archived-replayed-input.json"
           python3 -B -m vault_evidence.native_release audit "${args[@]}" > "$work/combined-audit.json"
           cmp "$work/archived-replayed-input.json" "$work/accepted-release-input.json"
-          jq -e --slurpfile combined "$work/combined-audit.json" '
-            . as $replay | $combined[0] as $current |
+          jq -e --slurpfile combined "$work/combined-audit.json" --slurpfile lineage "$work/archive-lineage.json" \
+            --slurpfile checkpoint "$work/checked-checkpoint.json" '
+            . as $replay | $combined[0] as $current | $lineage[0] as $producer | $checkpoint[0] as $checked |
             select(.source.runId == (env.SOURCE_RUN | tonumber) and .source.headSha == env.SOURCE_SHA and
                    .source.runAttempt == 1 and .source.runConclusion == "success" and
                    .source.jobs.registeredProofB == true and
                    .registeredProofB.inputSha256 == .inputSha256 and .registeredProofB.proofASha256 == .proofASha256 and
+                   .registeredProofB.checkpointSha256 == $checked.checkpointSha256 and
                    .recordedPayoutSats == 1000000 and .headerSignaturesReplayed == 31 and .cutStatePathsReplayed > 0 and
+                   (.source.archives | map(.name) | sort) ==
+                     ["acceptance", "groth16", "proof-b", "proposal", "registered-instance", "result"] and
+                   all(.source.archives[]; . as $loaded |
+                     any($producer.artifacts[]; .id == $loaded.id and .name == $loaded.artifactName and
+                                                .bytes == $loaded.bytes and .sha256 == $loaded.sha256)) and
                    all(["source", "inputSha256", "proofASha256", "journal", "checkpoint", "cut",
                         "recordedRegtestTxid", "recordedPayoutSats"][]; $replay[.] == $current[.])) |
             {source: .source, inputSha256, journal, checkpoint, cut, headerSignaturesReplayed, cutStatePathsReplayed,
-             registeredProofB, recordedRegtestTxid, recordedPayoutSats}
+             registeredProofB, recordedRegtestTxid, recordedPayoutSats, uploadLineage: $producer.artifacts,
+             standaloneCheckpoint: $checked}
           ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
