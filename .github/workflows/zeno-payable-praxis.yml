@@ -1,8 +1,8 @@
-name: Payable Proof B Praxis compatibility
+name: Payable Praxis byte-budget preflight
 
 on:
   push:
-    branches: [payable-proof-b-praxis]
+    branches: [payable-praxis-preflight]
 
 permissions:
   actions: read
@@ -29,7 +29,13 @@ jobs:
       REGISTRATION_ARCHIVE_SHA256: 7bb38c0390af0ee556a06cf5517b565b2d9961d8a600009fdbbfe9d4104cae6e
       REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
       BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
-      FIXTURE_PROOF_KEY_SHA256: 29cb170bf1cc66f4b0f07adf793eb478680d808c19e311c9f63345e025548807
+      PROOF_B_RUN: '47014554731'
+      PROOF_B_JOB: '143940649394'
+      PROOF_B_REVISION: 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+      PROOF_B_ARTIFACT: '15683853146'
+      PROOF_B_ARCHIVE_SHA256: d3860b25422cacbad825129d2636ad733a2d624f2d7f56ba7ac7491c9a05a597
+      PROOF_B_BUNDLE_SHA256: 4904d199da26a8a9855e125a39a4a00467a919a7658d7debe877aeb284e893b0
+      PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,13 +44,7 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Verify packet staging with a native BN254 format fixture
-        working-directory: research/authorization-proof
-        run: |
-          test -z "$(gofmt -l cmd/release-proof/payable_praxis*.go)"
-          timeout --kill-after=10s 10m go test -mod=readonly -count=1 -timeout 9m -v \
-            -run '^TestStagePayableSP1$' ./cmd/release-proof
-      - name: Select the exact original Bitcoin handoff and verified registration
+      - name: Pin the original Bitcoin handoff, registration and verified Proof B
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,6 +69,9 @@ jobs:
           verify_source "$REGISTRATION_JOB" "$REGISTRATION_RUN" "$REGISTRATION_REVISION" \
             'Record the exact signed package identities from the verified capture' "$REGISTRATION_ARTIFACT" \
             payable-devnet-bitcoin-inputs-verified 4603 "$REGISTRATION_ARCHIVE_SHA256"
+          verify_source "$PROOF_B_JOB" "$PROOF_B_RUN" "$PROOF_B_REVISION" \
+            'Prove all 13 authenticated paths for the original packages' "$PROOF_B_ARTIFACT" \
+            paired-devnet-proof-b 2035 "$PROOF_B_ARCHIVE_SHA256"
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           github-token: ${{ github.token }}
@@ -83,12 +86,20 @@ jobs:
           artifact-ids: ${{ env.CAPTURE_ARTIFACT }}
           path: ${{ runner.temp }}/payable-praxis-capture
           digest-mismatch: error
-      - name: Check the four signed transaction digests and project their exact payload
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.PROOF_B_RUN }}
+          artifact-ids: ${{ env.PROOF_B_ARTIFACT }}
+          path: ${{ runner.temp }}/payable-praxis-proof-b
+          digest-mismatch: error
+      - name: Verify the original signed packages and calculate their ciphertext byte budget
         working-directory: research/authorization-proof
         run: |
           umask 077
           work="$RUNNER_TEMP/payable-praxis-input"
           capture="$RUNNER_TEMP/payable-praxis-capture"
+          proof="$RUNNER_TEMP/payable-praxis-proof-b"
           registration="$work/recorded/bitcoin-registration.json"
           printf '%s  %s\n' "$BITCOIN_REGISTRATION_SHA256" "$registration" | sha256sum --check --status
           cmp -s "$work/bitcoin/release-capture.sha256" "$capture/release-capture.sha256"
@@ -102,10 +113,18 @@ jobs:
           mv "$capture/registrations.json" "$work/bitcoin/registrations.json"
           binary="$RUNNER_TEMP/payable-release-proof"
           timeout --kill-after=10s 9m go build -mod=readonly -o "$binary" ./cmd/release-proof
+          jq -e '
+            .schema == "zenon-btc-vault/paired-proof-b-receipt-v1" and .instance == env.REGISTERED_INSTANCE and
+            .proofB.sha256 == env.PROOF_B_BUNDLE_SHA256 and .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and
+            .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256 and
+            .workflow == {run:(env.PROOF_B_RUN | tonumber),attempt:1,revision:env.PROOF_B_REVISION}
+          ' "$proof/receipt.json" >/dev/null
+          timeout 30s "$binary" verify-payable-devnet "$proof/payable-proof-b.json" "$PROOF_B_BUNDLE_SHA256" \
+            "$PROOF_B_KEY_SHA256" "$REGISTERED_INSTANCE"
           selection="$work/praxis-selection.json"
           "$binary" praxis-select-payable-sp1 "$work" "$auth_sha" "$BITCOIN_REGISTRATION_SHA256" \
-            "$payload_sha" "$FIXTURE_PROOF_KEY_SHA256" "$selection"
-          jq -e '.instance == env.REGISTERED_INSTANCE and .proofBKeySha256 == env.FIXTURE_PROOF_KEY_SHA256' \
+            "$payload_sha" "$PROOF_B_KEY_SHA256" "$selection"
+          jq -e '.instance == env.REGISTERED_INSTANCE and .proofBKeySha256 == env.PROOF_B_KEY_SHA256' \
             "$selection" >/dev/null
           selection_sha="$(sha256sum < "$selection" | cut -d ' ' -f 1)"
           PAYABLE_PRAXIS_WORK="$work" PAYABLE_PRAXIS_SELECTION_SHA="$selection_sha" \
@@ -118,4 +137,4 @@ jobs:
           printf '%s  %s\n' 4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696 "$key" |
             sha256sum --check --status
           timeout --kill-after=10s 15m "$binary" praxis-plan-payable-sp1 \
-            "$key" "$REGISTERED_INSTANCE" "$FIXTURE_PROOF_KEY_SHA256" "$(jq -er .payloadBytes "$selection")"
+            "$key" "$REGISTERED_INSTANCE" "$PROOF_B_KEY_SHA256" "$(jq -er .payloadBytes "$selection")"
