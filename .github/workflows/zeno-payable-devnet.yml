@@ -8,6 +8,14 @@ on:
       - 'research/zeno-payable-statement/devnet/**'
       - 'research/zeno-payable-statement/sources.sh'
       - 'research/zeno-payable-statement/executor/*.go'
+      - 'research/zeno-payable-statement/statement/**'
+      - 'research/zeno-batch-proof/batch-witness.go'
+      - 'research/zeno-validity-statement/proposal.go'
+      - 'research/zeno-validity-statement/statement/statement.go'
+      - 'research/zeno-validity-devnet/witness.go'
+      - 'research/zeno-validity-devnet/submit.ts'
+      - 'research/zeno-validity-devnet/checkpoint.py'
+      - 'research/zeno-withdrawal/bootstrap.py'
 
 permissions:
   contents: read

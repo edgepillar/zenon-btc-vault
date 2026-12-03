@@ -10,6 +10,9 @@ on:
       - 'research/zeno-payable-statement/executor/replay.go'
       - 'research/zeno-payable-statement/statement/**'
       - 'research/zeno-batch-proof/ziren/**'
+      - 'research/zeno-batch-proof/batch-witness.go'
+      - 'research/zeno-validity-statement/proposal.go'
+      - 'research/zeno-validity-statement/statement/statement.go'
 
 permissions:
   actions: read
