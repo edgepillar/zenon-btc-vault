@@ -17,12 +17,13 @@ import (
 )
 
 const (
-	keySHA       = "b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb"
-	guestKey     = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
-	circuitRoot  = "007ad39482c4460fe91d19534ecc20e27d374c3e17c0fe5f44d7cf7cb0fd2349"
-	keySize      = 428
-	proofSize    = 2*curve.SizeOfG1AffineUncompressed + curve.SizeOfG2AffineUncompressed
-	fixtureLimit = 8192
+	keySHA          = "b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb"
+	legacyGuestKey  = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
+	payableGuestKey = "0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da"
+	circuitRoot     = "007ad39482c4460fe91d19534ecc20e27d374c3e17c0fe5f44d7cf7cb0fd2349"
+	keySize         = 428
+	proofSize       = 2*curve.SizeOfG1AffineUncompressed + curve.SizeOfG2AffineUncompressed
+	fixtureLimit    = 8192
 )
 
 type fixture struct {
@@ -54,7 +55,7 @@ func readKey(path string) (*groth16.VerifyingKey, error) {
 	return key, nil
 }
 
-func verify(path, journal string, capture io.Reader) error {
+func verify(path, journal, guestKey string, capture io.Reader) error {
 	raw, err := io.ReadAll(io.LimitReader(capture, fixtureLimit+1))
 	if err != nil || len(raw) > fixtureLimit {
 		return errors.New("unexpected Groth16 fixture size")
@@ -117,11 +118,17 @@ func verify(path, journal string, capture io.Reader) error {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fmt.Fprintln(os.Stderr, "usage: verify-groth16 KEY JOURNAL < FIXTURE")
+	args := os.Args[1:]
+	guestKey := legacyGuestKey
+	if len(args) > 0 && args[0] == "--payable" {
+		args = args[1:]
+		guestKey = payableGuestKey
+	}
+	if len(args) != 2 {
+		fmt.Fprintln(os.Stderr, "usage: verify-groth16 [--payable] KEY JOURNAL < FIXTURE")
 		os.Exit(2)
 	}
-	if err := verify(os.Args[1], os.Args[2], os.Stdin); err != nil {
+	if err := verify(args[0], args[1], guestKey, os.Stdin); err != nil {
 		fmt.Fprintf(os.Stderr, "Groth16 verification failed: %v\n", err)
 		os.Exit(1)
 	}
