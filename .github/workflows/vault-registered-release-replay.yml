@@ -28,9 +28,15 @@ jobs:
           [[ "$free_bytes" =~ ^[0-9]+$ ]]
           (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work="$(mktemp -d "$RUNNER_TEMP/vault-release-replay.XXXXXX")"
+          modules="$work/modules"
+          if [[ "$GITHUB_REF_NAME" == codex/vault-proof-b-build-audit ]]; then
+            # The Go line table retains module cache paths on this toolchain.
+            modules="$RUNNER_TEMP/vault-release-replay-modules"
+            mkdir -m 700 "$modules"
+          fi
           {
             printf 'REPLAY_WORK=%s\n' "$work"
-            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+            printf 'GOMODCACHE=%s\nGOCACHE=%s/go-cache\n' "$modules" "$work"
           } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
