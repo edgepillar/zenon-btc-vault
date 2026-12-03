@@ -36,7 +36,19 @@ select_job() {
       any(.steps[]; .name == $last and .conclusion == "success")) | .id
   ' <<< "$jobs"
 }
-groth16_job="$(select_job groth16 'Generate and verify the Groth16 proof' 'Record the Groth16 proof and its outer proof input')"
+case "${PAIRED_SOURCE_KIND:-generated}" in
+  generated)
+    groth16_job="$(select_job groth16 'Generate and verify the Groth16 proof' 'Record the Groth16 proof and its outer proof input')"
+    ;;
+  verified-log-recovery)
+    jq -e '.head_branch == "payable-devnet-groth16-recovery"' <<< "$run" >/dev/null
+    groth16_job="$(select_job recover-groth16 'Independently verify the recovered Groth16 fixture' 'Bind the recovered proof to its original outer input')"
+    ;;
+  *)
+    echo 'Unexpected paired Proof A source kind' >&2
+    exit 1
+    ;;
+esac
 submit_job="$(select_job submit 'Replay the signed checkpoint and cut state without the nodes' 'Bind the acceptance evidence to the verified proof')"
 archives="$(timeout 20s gh api "$api/runs/$PAIRED_RUN/artifacts?per_page=100")"
 select_artifact() {

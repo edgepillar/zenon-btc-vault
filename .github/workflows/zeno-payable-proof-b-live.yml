@@ -150,12 +150,14 @@ jobs:
           bundle_sha="$(sha256sum < "$bundle" | cut -d ' ' -f 1)"
           key_sha="$(jq -er .verifyingKey "$bundle" | base64 --decode | sha256sum | cut -d ' ' -f 1)"
           timeout 30s "$work/release-proof" verify-payable-devnet "$bundle" "$bundle_sha" "$key_sha" "$REGISTERED_INSTANCE"
-          jq -n --arg auth "$auth_sha" --arg bundle "$bundle_sha" --arg key "$key_sha" '
+          jq -n --arg auth "$auth_sha" --arg bundle "$bundle_sha" --arg key "$key_sha" \
+            --slurpfile submission "$recorded/submission.json" '
             {schema:"zenon-btc-vault/paired-proof-b-receipt-v1", instance:env.REGISTERED_INSTANCE,
              proofB:{sha256:$bundle,keySha256:$key,proverRevision:env.PROVER_REVISION},
              bitcoinRegistrationSha256:env.BITCOIN_REGISTRATION_SHA256, authorizationsSha256:$auth,
              witnessSha256:env.WITNESS_SHA, submissionSha256:env.SUBMISSION_SHA,
              source:{run:(env.PAIRED_RUN|tonumber),attempt:1,revision:env.PAIRED_REVISION,
+               proofOrigin:$submission[0].proofOrigin,
                groth16:{job:(env.GROTH16_JOB|tonumber),artifact:(env.GROTH16_ID|tonumber),sha256:env.GROTH16_SHA},
                acceptance:{job:(env.SUBMIT_JOB|tonumber),artifact:(env.ACCEPTANCE_ID|tonumber),sha256:env.ACCEPTANCE_SHA}},
              workflow:{run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),revision:env.GITHUB_SHA}}

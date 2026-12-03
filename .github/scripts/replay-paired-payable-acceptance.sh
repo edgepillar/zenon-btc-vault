@@ -15,13 +15,20 @@ timeout 60s gh api --allow-escape-sequences "$api/$ACCEPTANCE_ID/zip" |
   sha256sum acceptance.json native.json native-checkpoint.json native-replay.json \
     payable-authorizations.json bitcoin-registration.json | cmp -s - acceptance.sha256
 )
-jq -e '
+jq -e --slurpfile groth16 "$recorded/groth16.json" '
   .repository == env.GITHUB_REPOSITORY and .run == (env.PAIRED_RUN | tonumber) and .attempt == 1 and
   .source == env.PAIRED_REVISION and .groth16Artifact == (env.GROTH16_ID | tonumber) and .groth16Attempt == 1 and
   .captureRun == (env.RELEASE_CAPTURE_RUN | tonumber) and .captureArtifact == (env.RELEASE_CAPTURE_ARTIFACT | tonumber) and
   .bitcoinRegistrationRun == (env.REGISTRATION_RUN | tonumber) and
   .bitcoinRegistrationArtifact == (env.REGISTRATION_ARTIFACT | tonumber) and
-  .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256
+  .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256 and
+  (if env.PAIRED_SOURCE_KIND == "verified-log-recovery" then
+    .fixtureSha256 == env.PAIRED_FIXTURE_SHA256 and .proofOrigin == $groth16[0].proofOrigin and
+    .proofOrigin == {mode:"verified-log-recovery",run:(env.PAIRED_ORIGIN_RUN|tonumber),job:(env.PAIRED_ORIGIN_JOB|tonumber),
+      revision:env.PAIRED_ORIGIN_REVISION,fixtureSha256:env.PAIRED_FIXTURE_SHA256}
+   else
+    .proofOrigin == null and $groth16[0].proofOrigin == null
+   end)
 ' "$recorded/submission.json" >/dev/null
 printf '%s  %s\n' "$BITCOIN_REGISTRATION_SHA256" "$recorded/bitcoin-registration.json" | sha256sum --check --status
 submission_sha="$(sha256sum < "$recorded/submission.json" | cut -d ' ' -f 1)"
