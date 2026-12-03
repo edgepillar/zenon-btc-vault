@@ -140,3 +140,27 @@ through the `measure_phase_a_qc` dispatch input.
 The release verifier still requires authenticated validator selection
 and quorum, certified-parent and activation rules, canonical QC
 decoding, the Bitcoin anchor, and the Settlement paths.
+
+## Fixed committee and weighted quorum
+
+Vault revision `210c681889bfd37d9709aa58736ceb89d7b1067d` measured
+signer selection for eight fixed synthetic BLS keys and weights. The
+circuit constrains each public signer bit, sums the selected weights and
+derives the aggregate key from the same bits before verifying the signed
+header. Total weight is 18 and the strict two-thirds rule requires 13.
+[Fixed committee profile](https://github.com/edgepillar/zenon-btc-vault/blob/210c681889bfd37d9709aa58736ceb89d7b1067d/research/authorization-proof/cmd/phase-a-qc-cost/fixed_committee_test.go)
+· [Weighted quorum rule](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/system-model-and-crypto.md#L15-L33)
+
+| Same CI run | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Signed header with a supplied aggregate key | 2,168,744 | 5.75 s | 1.02 s | 2,204,180 KiB |
+| Signed header and fixed weighted committee | 2,179,971 | 5.78 s | 1.04 s | 2,352,356 KiB |
+
+The extra 11,227 constraints cover fixed-key aggregation, boolean signer
+selection and the threshold check in this fixture. The circuit accepted
+weight 13 and refused a valid signature at weight 12. It also refused
+the original signature after exchanging two equal-weight signers, and a
+signer bit of 2. The measurement uses embedded keys and weights. Dynamic
+committee authentication, canonical bitmap decoding, proof of possession,
+and full-width stake arithmetic require separate qualification.
+[Hosted comparison, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47172087621/job/144487897159)
