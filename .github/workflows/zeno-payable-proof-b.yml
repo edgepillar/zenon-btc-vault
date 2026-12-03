@@ -1,0 +1,82 @@
+name: Payable devnet Proof B qualification
+
+on:
+  push:
+    branches: [payable-proof-b]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  proof-b:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      SOURCE_RUN: '46940295960'
+      SOURCE_JOB: '143851969290'
+      SOURCE_REVISION: 06d5d85143f151b8f0e0981ed076c98c0d09938d
+      ACCEPTANCE_ARTIFACT: '15662549729'
+      ARCHIVE_SHA256: 022c8106cfe50ebf2162981f9cc4ac96995c6d2f364882d201c0719dd2040e5b
+      GOMAXPROCS: '2'
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Select the verified devnet acceptance archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/jobs/$SOURCE_JOB" | jq -e '
+            .id == (env.SOURCE_JOB | tonumber) and .run_id == (env.SOURCE_RUN | tonumber) and
+            .run_attempt == 1 and .head_sha == env.SOURCE_REVISION and .conclusion == "success" and
+            any(.steps[]; .name == "Replay the signed checkpoint and cut state without the nodes" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$api/artifacts/$ACCEPTANCE_ARTIFACT" | jq -e '
+            .id == (env.ACCEPTANCE_ARTIFACT | tonumber) and .name == "payable-devnet-acceptance" and
+            .expired == false and .size_in_bytes == 23320 and .digest == ("sha256:" + env.ARCHIVE_SHA256) and
+            .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_REVISION and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          artifact-ids: ${{ env.ACCEPTANCE_ARTIFACT }}
+          path: ${{ runner.temp }}/payable-proof-b-state
+          digest-mismatch: error
+      - name: Verify all grouped inputs against the accepted checkpoint
+        shell: bash
+        working-directory: research/authorization-proof
+        env:
+          PAYABLE_ACCEPTANCE_DIR: ${{ runner.temp }}/payable-proof-b-state
+        run: |
+          (cd "$PAYABLE_ACCEPTANCE_DIR" && sha256sum --check --strict acceptance.sha256)
+          gofmt -d cmd/release-proof/payable_proof_b*.go
+          timeout --kill-after=10s 8m go test -mod=readonly -count=1 -timeout 7m -v \
+            -run '^TestPayableProofBArchiveInputs$' ./cmd/release-proof
+      - name: Prove all 13 archived paths with fixture Bitcoin package digests
+        shell: bash
+        working-directory: research/authorization-proof
+        env:
+          PAYABLE_ACCEPTANCE_DIR: ${{ runner.temp }}/payable-proof-b-state
+          PAYABLE_PROOF_B_OUTPUT: ${{ runner.temp }}/payable-proof-b-qualification.json
+        run: |
+          umask 077
+          timeout --kill-after=30s 218m go test -mod=readonly -count=1 -timeout 215m -v \
+            -run '^TestPayableProofBArchiveFull$' ./cmd/release-proof
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-proof-b-qualification
+          path: ${{ runner.temp }}/payable-proof-b-qualification.json
+          if-no-files-found: error
+          retention-days: 30

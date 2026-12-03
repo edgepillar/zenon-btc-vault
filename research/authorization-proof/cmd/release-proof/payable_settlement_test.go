@@ -142,7 +142,7 @@ func TestPayableStateJoinedSettlement(t *testing.T) {
 	}
 }
 
-func archivedPayablePaths(t *testing.T) []membership {
+func archivedPayableWitness(t *testing.T) payableStateWitness {
 	t.Helper()
 	directory := os.Getenv("PAYABLE_ACCEPTANCE_DIR")
 	if directory == "" {
@@ -175,7 +175,6 @@ func archivedPayablePaths(t *testing.T) []membership {
 	if len(native.CutState) != 2 {
 		t.Fatal("expected state paths from both original nodes")
 	}
-	var settlement payableSettlementSelection
 	for _, label := range []string{"producer", "rpc"} {
 		capture.State = native.CutState[label]
 		selection, err := decodePayableSettlement(capture)
@@ -184,7 +183,6 @@ func archivedPayablePaths(t *testing.T) []membership {
 		}
 		fmt.Printf("PAYABLE_SETTLEMENT_ARCHIVE node=%s entry=%d cursor=%d anchor=%d cut=%d\n",
 			label, len(selection.paths[0].value), len(selection.paths[1].value), len(selection.paths[2].value), selection.height)
-		settlement = selection
 	}
 	var archived struct {
 		Schema        int
@@ -235,14 +233,16 @@ func archivedPayablePaths(t *testing.T) []membership {
 		claim.TargetBytes = hex.EncodeToString(append(target, recipient[:]...))
 		witness.Claims = append(witness.Claims, claim)
 	}
-	authorization, err := witness.decodeAuthorizationPaths()
+	return witness
+}
+
+func archivedPayablePaths(t *testing.T) []membership {
+	t.Helper()
+	selection, err := payableProofBInputs(archivedPayableWitness(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := bindPayableClaims(settlement, authorization); err != nil {
-		t.Fatal(err)
-	}
-	return append(settlement.paths[:], authorization.paths[:]...)
+	return append(selection.settlement.paths[:], selection.authorization.paths[:]...)
 }
 
 func TestPayableStateAcceptedSettlementArchive(t *testing.T) {

@@ -44,8 +44,12 @@ func verifyPublic(proof groth16.Proof, vk groth16.VerifyingKey, instance digest)
 }
 
 func decodeReleaseBundle(bundle releaseBundle, expected, keySHA256 string) (releaseCertificate, error) {
+	return decodeBundleForSchema(bundle, releaseBundleSchema, expected, keySHA256)
+}
+
+func decodeBundleForSchema(bundle releaseBundle, schema, expected, keySHA256 string) (releaseCertificate, error) {
 	var cert releaseCertificate
-	if bundle.Schema != releaseBundleSchema || bundle.Instance != expected || shaHex(bundle.VerifyingKey) != keySHA256 {
+	if bundle.Schema != schema || bundle.Instance != expected || shaHex(bundle.VerifyingKey) != keySHA256 {
 		return cert, errors.New("the bundle differs from the verifier-selected instance or key")
 	}
 	instance, err := decodeDigest(expected)

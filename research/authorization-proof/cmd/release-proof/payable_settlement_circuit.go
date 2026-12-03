@@ -96,18 +96,29 @@ func (c *payableJoinedCircuit) assertCredits(s smtCircuit, commitment []uints.U8
 }
 
 func (c *payableJoinedCircuit) Define(api frontend.API) error {
-	summary, proof, err := payableEntryOffsets(len(c.Entry))
-	if err != nil {
-		return err
-	}
 	s, err := newSMT(api)
 	if err != nil {
 		return err
 	}
-	root, entry := s.bytes(c.Root[:]), s.bytes(c.Entry)
+	root := s.bytes(c.Root[:])
+	s.bind(root, c.StateRoot)
+	paths, err := c.joinedPaths(s, root)
+	if err != nil {
+		return err
+	}
+	s.bind(hashPathSet(s, payableJoinedDomain, paths), c.PathDigest)
+	return nil
+}
+
+func (c *payableJoinedCircuit) joinedPaths(s smtCircuit, root []uints.U8) ([]pathDigests, error) {
+	summary, proof, err := payableEntryOffsets(len(c.Entry))
+	if err != nil {
+		return nil, err
+	}
+	api := s.api
+	entry := s.bytes(c.Entry)
 	cursor, anchor := s.bytes(c.Cursor[:]), s.bytes(c.Anchor[:])
 	commitment := s.bytes(c.Commitment[:])
-	s.bind(root, c.StateRoot)
 	c.assertEntry(s, entry, commitment, summary, proof)
 	c.assertCredits(s, commitment)
 	api.AssertIsEqual(s.entryWord64(cursor, 0), 11)
@@ -124,9 +135,7 @@ func (c *payableJoinedCircuit) Define(api frontend.API) error {
 		paths = append(paths, pathDigests{pathBytes, s.sum(pathBytes, values[i]), root})
 	}
 	authorization := payableAuthorizationPaths(s, s.bytes(c.Contract[:]), entry[96:128], entry[128:160], c.Claims)
-	paths = append(paths, authorization[:]...)
-	s.bind(hashPathSet(s, payableJoinedDomain, paths), c.PathDigest)
-	return nil
+	return append(paths, authorization[:]...), nil
 }
 
 func payableJoinedAssignment(settlement payableSettlementSelection, authorization payableStateSelection) *payableJoinedCircuit {
