@@ -1,0 +1,916 @@
+name: Vault research replays
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/research-replays.yml
+      - .github/scripts/verify-registered-release-uploads.sh
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Select a source-pinned evidence replay
+        type: choice
+        required: true
+        options:
+          - proposal-registration
+          - proof-a
+          - settlement
+          - registered-release
+          - paired-csv
+          - babe-archive
+          - babe-proof-profile
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  proposal:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'proposal-registration' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      CAPTURE_RUN: '47181613501'
+      CAPTURE_JOB: '144528480281'
+      CAPTURE_ARTIFACT: '15765632041'
+      CAPTURE_SOURCE: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      CAPTURE_BYTES: '7650'
+      CAPTURE_SHA256: 9118d8e24cf969dbabae14e262be183a0572812e4b526604c813497edab2edda
+      REGISTRATION_ARTIFACT: '15769228465'
+      REGISTRATION_BYTES: '1889'
+      REGISTRATION_SHA256: 301a8e55cfb2cc2e0f74d013b4dc3705b2e2dcaa71c8b40891af0fb49a75c170
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - name: Check the hosted runner storage floor
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-registration-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CAPTURE_SOURCE }}
+          path: captured-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: captured-source/research/authorization-proof/go.mod
+          cache: false
+
+      - name: Build the selected registration verifier
+        working-directory: captured-source/research/authorization-proof
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$CAPTURE_SOURCE"
+          CGO_ENABLED=0 timeout --kill-after=5s 150s go build -mod=readonly -trimpath \
+            -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Verify the pending proposal and registered Proof B inputs
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$CAPTURE_RUN/attempts/1" | jq -e '
+            .id == (env.CAPTURE_RUN | tonumber) and .head_sha == env.CAPTURE_SOURCE and
+            .run_attempt == 1 and .event == "workflow_dispatch" and .path == ".github/workflows/zeno-release-e2e.yml" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
+          ' >/dev/null
+          job="$(timeout 20s gh api "$api/jobs/$CAPTURE_JOB" | jq -ce '
+            select(.id == (env.CAPTURE_JOB | tonumber) and .run_id == (env.CAPTURE_RUN | tonumber) and
+                   .run_attempt == 1 and .head_sha == env.CAPTURE_SOURCE and .name == "Isolated devnet and regtest")
+          ')"
+          verified_archive() {
+            local role="$1" id="$2" bytes="$3" digest="$4" stage="$5" window artifact
+            window="$(jq -ce --arg stage "$stage" '
+              .steps as $steps |
+              [$steps[] | select(.name == $stage and .conclusion == "success")] |
+              select(length == 1) | .[0] as $producer |
+              $steps[] | select(.number == $producer.number + 1 and .conclusion == "success" and
+                               (.name | startswith("Run actions/upload-artifact@")) and
+                               ($producer.completed_at | type) == "string" and
+                               (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                               $producer.completed_at <= .started_at) |
+              {start: .started_at, end: .completed_at}
+            ' <<< "$job")" || return
+            artifact="$api/artifacts/$id"
+            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" --argjson bytes "$bytes" \
+              --arg digest "$digest" --argjson window "$window" '
+              .id == $id and .name == ("zeno-validity-release-" + $role) and
+              .expired == false and .size_in_bytes == $bytes and .digest == ("sha256:" + $digest) and
+              .workflow_run.id == (env.CAPTURE_RUN | tonumber) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
+              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+              .workflow_run.head_repository_id == .workflow_run.repository_id and
+              (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+            ' >/dev/null || return
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+          }
+
+          replay="$(verified_archive proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256" \
+            'Capture the three pending calls and verify the selected target' |
+            python3 -B -m vault_evidence.capture_audit "$CAPTURE_BYTES" "$CAPTURE_SHA256")"
+          jq -ce --argjson artifact "$CAPTURE_ARTIFACT" '
+            select(.batch == 4 and .payoutSats == 1000000 and .pendingMomentum > 0) |
+            del(.contract) + {phase: "pending-proposal", runId: (env.CAPTURE_RUN | tonumber), runAttempt: 1,
+                 jobId: (env.CAPTURE_JOB | tonumber), artifactId: $artifact,
+                 source: env.CAPTURE_SOURCE}
+          ' <<< "$replay" | tee -a "$GITHUB_STEP_SUMMARY"
+          read -r contract target_sha < <(jq -er '[.contract, .targetFileSha256] | @tsv' <<< "$replay")
+          verified_archive registered-instance "$REGISTRATION_ARTIFACT" "$REGISTRATION_BYTES" "$REGISTRATION_SHA256" \
+            'Register the proof instance and verifying key before Settlement submission' |
+            python3 -B -m vault_evidence.registration_audit "$REGISTRATION_BYTES" "$REGISTRATION_SHA256" \
+              "$contract" "$target_sha" "$REPLAY_WORK/release-proof" |
+            jq -ce '. + {phase: "registered-instance", runId: (env.CAPTURE_RUN | tonumber), runAttempt: 1,
+                         jobId: (env.CAPTURE_JOB | tonumber), artifactId: (env.REGISTRATION_ARTIFACT | tonumber),
+                         proposalArtifactId: (env.CAPTURE_ARTIFACT | tonumber), source: env.CAPTURE_SOURCE}' |
+            tee -a "$GITHUB_STEP_SUMMARY"
+
+  proof-a:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'proof-a' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      SOURCE_RUN: '47181613501'
+      SOURCE_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      PROPOSAL_JOB: '144528480281'
+      PROPOSAL_ID: '15765632041'
+      PROPOSAL_BYTES: '7650'
+      PROPOSAL_SHA256: 9118d8e24cf969dbabae14e262be183a0572812e4b526604c813497edab2edda
+      FIXTURE_JOB: '144640946369'
+      FIXTURE_ID: '15777669610'
+      FIXTURE_BYTES: '1422'
+      FIXTURE_SHA256: 60747071b2b158bcd3e894a0f782cc969b40185a634275f59338ce9199e3a768
+      EXPECTED_JOURNAL: 5e2a7754ef1db30324ea312a9dcec53e71303656bcc351e8a0aba53f764cbaf7
+    steps:
+      - name: Reserve an isolated verifier workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-proof-a-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Build the pinned independent Groth16 verifier
+        timeout-minutes: 4
+        shell: bash
+        run: bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+
+      - name: Reconstruct the captured journal and verify its Proof A
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          source="$(timeout 20s gh api "$api/runs/$SOURCE_RUN/attempts/1" | jq -ce '
+            select(.id == (env.SOURCE_RUN | tonumber) and .head_sha == env.SOURCE_SHA and
+                   .run_attempt == 1 and .event == "workflow_dispatch" and
+                   .path == ".github/workflows/zeno-release-e2e.yml" and
+                   .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id) |
+            {sourceRunStatus: .status, sourceRunConclusion: .conclusion}
+          ')"
+
+          verified_archive() {
+            local role="$1" job="$2" job_name="$3" stage="$4" id="$5" bytes="$6" digest="$7"
+            local window artifact="$api/artifacts/$id"
+            window="$(timeout 20s gh api "$api/jobs/$job" | jq -ce --argjson job "$job" \
+                --arg job_name "$job_name" --arg stage "$stage" '
+              select(.id == $job and .run_id == (env.SOURCE_RUN | tonumber) and
+                     .run_attempt == 1 and .head_sha == env.SOURCE_SHA and .name == $job_name and
+                     ($job_name != "groth16" or (.status == "completed" and .conclusion == "success"))) |
+              .steps as $steps |
+              [$steps[] | select(.name == $stage and .conclusion == "success")] |
+              select(length == 1) | .[0] as $producer |
+              [$steps[] | select(.number == $producer.number + 1 and .conclusion == "success" and
+                                 (.name | startswith("Run actions/upload-artifact@")) and
+                                 ($producer.completed_at | type) == "string" and
+                                 (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                                 $producer.completed_at <= .started_at)] |
+              select(length == 1) | .[0] | {start: .started_at, end: .completed_at}
+            ')" || return
+            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" \
+                --argjson bytes "$bytes" --arg digest "$digest" --argjson window "$window" '
+              .id == $id and .name == ("zeno-validity-release-" + $role) and
+              .expired == false and .size_in_bytes == $bytes and .size_in_bytes <= 12288 and
+              .digest == ("sha256:" + $digest) and
+              .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_SHA and
+              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+              .workflow_run.head_repository_id == .workflow_run.repository_id and
+              (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+            ' >/dev/null || return
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+          }
+
+          journal="$(verified_archive proposal "$PROPOSAL_JOB" 'Isolated devnet and regtest' \
+              'Capture the three pending calls and verify the selected target' \
+              "$PROPOSAL_ID" "$PROPOSAL_BYTES" "$PROPOSAL_SHA256" |
+            python3 -B -m vault_evidence.capture_audit "$PROPOSAL_BYTES" "$PROPOSAL_SHA256" |
+            jq -er '.journal | select(. == env.EXPECTED_JOURNAL)')"
+          verified_archive groth16 "$FIXTURE_JOB" groth16 'Generate and verify the Groth16 proof for the same journal' \
+              "$FIXTURE_ID" "$FIXTURE_BYTES" "$FIXTURE_SHA256" |
+            python3 -B -m vault_evidence.proof_a_audit "$FIXTURE_BYTES" "$FIXTURE_SHA256" "$journal" \
+              "$REPLAY_WORK/checker/verify-groth16" "$REPLAY_WORK/checker/groth16_vk.bin" |
+            jq -ce --argjson source "$source" '
+              . + $source + {source: env.SOURCE_SHA, runId: (env.SOURCE_RUN | tonumber), runAttempt: 1,
+                             jobId: (env.FIXTURE_JOB | tonumber), artifactId: (env.FIXTURE_ID | tonumber),
+                             proposalJobId: (env.PROPOSAL_JOB | tonumber), proposalArtifactId: (env.PROPOSAL_ID | tonumber),
+                             proposalArchiveSha256: env.PROPOSAL_SHA256}
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  settlement:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'settlement' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      SOURCE_RUN: '47181613501'
+      SOURCE_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      EXPECTED_JOURNAL: 5e2a7754ef1db30324ea312a9dcec53e71303656bcc351e8a0aba53f764cbaf7
+      EXPECTED_ARTIFACTS: '[15765632041,15777669610,15781355502,15781270556]'
+    steps:
+      - name: Reserve an isolated replay workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-settlement-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Restore only the original Settlement evidence
+        timeout-minutes: 3
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          work="$REPLAY_WORK"
+          bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" checkpoint \
+            > "$work/lineage.json"
+          rows="$(jq -er '
+            select(.stage == "checkpoint" and (.artifacts | map(.id) | sort) == (env.EXPECTED_ARTIFACTS | fromjson | sort)
+                   and (.artifacts | map(.name) | sort) ==
+                   ["zeno-validity-release-acceptance", "zeno-validity-release-checkpoint",
+                    "zeno-validity-release-groth16", "zeno-validity-release-proposal"]) |
+            .artifacts[] | [(.name | ltrimstr("zeno-validity-release-")), .id, .bytes, .sha256] | @tsv
+          ' "$work/lineage.json")"
+          while IFS=$'\t' read -r role id bytes digest; do
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences \
+              "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" |
+              python3 -B -m vault_evidence.native_release unpack "$work" "$role" signed "$bytes" "$digest"
+          done <<< "$rows"
+
+      - name: Build the pinned Groth16 and Momentum signature verifiers
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+
+      - name: Verify the three admitted calls and signed Settlement checkpoint
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          work="$REPLAY_WORK"
+          python3 -B -m vault_evidence.native_release audit-settlement "$work" \
+              "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures" |
+            jq -ce --slurpfile lineage "$work/lineage.json" '
+              select(.journal == env.EXPECTED_JOURNAL and .headerSignatures == 31 and .cutStatePaths == 6 and
+                     .acceptedHeight < .selected.height and .cut.height == .selected.height + 30) |
+              . + $lineage[0]
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
+
+  replay:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      AUDITOR_SHA: c735e313f08854c14b393a3e3be4f584f6209bd6
+      SOURCE_RUN: '46820756817'
+      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+    steps:
+      - name: Reserve the isolated replay workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-release-replay.XXXXXX")"
+          {
+            printf 'REPLAY_WORK=%s\n' "$work"
+            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AUDITOR_SHA }}
+          path: retained-audit
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Bind the archives to the successful source upload steps
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" \
+            > "$REPLAY_WORK/archive-lineage.json"
+
+      - name: Restore the original registered release evidence
+        shell: bash
+        working-directory: retained-audit
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$AUDITOR_SHA"
+          bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
+
+      - name: Match the standalone checkpoint to the release receipt archive
+        shell: bash
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$REPLAY_WORK"
+          row="$(jq -er '
+            [.artifacts[] | select(.name == "zeno-validity-release-checkpoint")] |
+            select(length == 1) | .[0] | [.id, .bytes, .sha256] | @tsv
+          ' "$work/archive-lineage.json")"
+          IFS=$'\t' read -r artifact bytes digest <<< "$row"
+          timeout --kill-after=5s 35s gh api --allow-escape-sequences \
+            "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" |
+            python3 -B -c '
+          from hashlib import sha256
+          import json
+          from pathlib import Path
+          import sys
+
+          from vault_evidence.archives import checked_archive, read_member
+          from vault_evidence.native_release import ARCHIVES
+
+          artifact, size, archive_digest, work = sys.argv[1:]
+          member = "native-checkpoint.json"
+          limit = ARCHIVES["result"][member]
+          with checked_archive(sys.stdin.buffer, int(size), archive_digest, {member: limit}) as archive:
+              standalone = read_member(archive, member, limit)
+          if standalone != read_member(Path(work), member, limit):
+              raise SystemExit("The standalone checkpoint differs from the result archive")
+          print(json.dumps({"artifactId": int(artifact), "archiveSha256": archive_digest,
+                            "checkpointBytes": len(standalone), "checkpointSha256": sha256(standalone).hexdigest()}))
+          ' "$artifact" "$bytes" "$digest" "$work" > "$work/checked-checkpoint.json"
+
+      - name: Build the combined release and checkpoint verifiers
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+          cd research/authorization-proof
+          go build -mod=readonly -trimpath -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Verify the original Proof B and compare the reconstructed Settlement input
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          umask 077
+          work="$REPLAY_WORK"
+          args=("$work" "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures")
+          (
+            cd retained-audit
+            python3 -B -m vault_evidence.native_release audit "${args[@]}"
+          ) > "$work/audit.json"
+          mv "$work/accepted-release-input.json" "$work/archived-replayed-input.json"
+          python3 -B -m vault_evidence.native_release audit "${args[@]}" > "$work/combined-audit.json"
+          cmp "$work/archived-replayed-input.json" "$work/accepted-release-input.json"
+          jq -e --slurpfile combined "$work/combined-audit.json" --slurpfile lineage "$work/archive-lineage.json" \
+            --slurpfile checkpoint "$work/checked-checkpoint.json" '
+            . as $replay | $combined[0] as $current | $lineage[0] as $producer | $checkpoint[0] as $checked |
+            select(.source.runId == (env.SOURCE_RUN | tonumber) and .source.headSha == env.SOURCE_SHA and
+                   .source.runAttempt == 1 and .source.runConclusion == "success" and
+                   .source.jobs.registeredProofB == true and
+                   .registeredProofB.inputSha256 == .inputSha256 and .registeredProofB.proofASha256 == .proofASha256 and
+                   .registeredProofB.checkpointSha256 == $checked.checkpointSha256 and
+                   .recordedPayoutSats == 1000000 and .headerSignaturesReplayed == 31 and .cutStatePathsReplayed > 0 and
+                   (.source.archives | map(.name) | sort) ==
+                     ["acceptance", "groth16", "proof-b", "proposal", "registered-instance", "result"] and
+                   all(.source.archives[]; . as $loaded |
+                     any($producer.artifacts[]; .id == $loaded.id and .name == $loaded.artifactName and
+                                                .bytes == $loaded.bytes and .sha256 == $loaded.sha256)) and
+                   all(["source", "inputSha256", "proofASha256", "journal", "checkpoint", "cut",
+                        "recordedRegtestTxid", "recordedPayoutSats"][]; $replay[.] == $current[.])) |
+            {source: .source, inputSha256, journal, checkpoint, cut, headerSignaturesReplayed, cutStatePathsReplayed,
+             registeredProofB, recordedRegtestTxid, recordedPayoutSats, uploadLineage: $producer.artifacts,
+             standaloneCheckpoint: $checked} +
+            (if $current.recordedRegtestWitness then {recordedRegtestWitness: $current.recordedRegtestWitness}
+             else {} end)
+          ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  cutoff:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'paired-csv' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      AUDITOR_REVISION: 0de7c5c44b51db11ba46211ef047d601fe7fc97c
+      PROVER_REVISION: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+      HANDOFF_REVISION: b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+      PAIRED_RUN: '47012441839'
+      PAIRED_REVISION: eb6b4bd2d15517119ab80fb33145adcb13b1b38c
+      PAIRED_SOURCE_KIND: verified-log-recovery
+      PAIRED_ORIGIN_RUN: '46978917384'
+      PAIRED_ORIGIN_JOB: '143916315488'
+      PAIRED_ORIGIN_REVISION: affd18cac6a0dd4fe79f41de06ded531a9e243e7
+      PAIRED_FIXTURE_SHA256: b1bde6140a635dfbd81d14b937a2cb65f1063439399908f1168512b4632e75e9
+      PAIRED_GROTH16_ARCHIVE_SHA256: fab9c5ad4eeb722e577b72077341de5d517602cd4b39fbb9048ac24a0cf5ded7
+      PAIRED_ACCEPTANCE_ARCHIVE_SHA256: f09f38bfe0fb4579912aaedbb31aee1c06ad1b989cbe92719c10f78189fb927c
+      REGISTRATION_RUN: '46934256923'
+      REGISTRATION_ARTIFACT: '15635876598'
+      BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      RECOVERY_PROOF_B_RUN: '47014554731'
+      RECOVERY_PROOF_B_JOB: '143940649394'
+      RECOVERY_PROOF_B_REVISION: 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+      RECOVERY_PROOF_B_ARTIFACT: '15683853146'
+      RECOVERY_PROOF_B_ARCHIVE_SHA256: d3860b25422cacbad825129d2636ad733a2d624f2d7f56ba7ac7491c9a05a597
+      RECOVERY_PROOF_B_BUNDLE_SHA256: 4904d199da26a8a9855e125a39a4a00467a919a7658d7debe877aeb284e893b0
+      RECOVERY_PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AUDITOR_REVISION }}
+          path: retained-audit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PROVER_REVISION }}
+          path: retained-prover
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HANDOFF_REVISION }}
+          path: retained-handoff
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Select the original attempt and restore its proposal and funding blocks
+        id: archive
+        timeout-minutes: 4
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$AUDITOR_REVISION"
+          bash .github/scripts/select-paired-payable-acceptance.sh
+          bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+
+      - name: Build the pinned release verifiers and install Bitcoin Core regtest
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/modules"
+          test "$(git -C retained-prover rev-parse HEAD)" = "$PROVER_REVISION"
+          test "$(git -C retained-handoff rev-parse HEAD)" = "$HANDOFF_REVISION"
+          (
+            cd retained-prover/research/authorization-proof
+            go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$work/verify-signatures" \
+            retained-audit/research/zeno-native-checkpoint/verify-signatures.go
+          bash retained-audit/research/zeno-release-audit/build-checker.sh "$work"
+          bash .github/scripts/install-bitcoind.sh "$work"
+
+      - name: Verify the original Proof A and reconstruct the release witness
+        id: witness
+        timeout-minutes: 4
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROTH16_ID: ${{ steps.archive.outputs.groth16_id }}
+          GROTH16_SIZE: ${{ steps.archive.outputs.groth16_size }}
+          GROTH16_SHA: ${{ steps.archive.outputs.groth16_sha }}
+          ACCEPTANCE_ID: ${{ steps.archive.outputs.acceptance_id }}
+          ACCEPTANCE_SIZE: ${{ steps.archive.outputs.acceptance_size }}
+          ACCEPTANCE_SHA: ${{ steps.archive.outputs.acceptance_sha }}
+        run: bash .github/scripts/replay-paired-payable-acceptance.sh
+
+      - name: Verify the original Proof B and its registered instance
+        timeout-minutes: 3
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
+          WITNESS_SHA: ${{ steps.witness.outputs.witness_sha }}
+          GROTH16_ID: ${{ steps.archive.outputs.groth16_id }}
+          ACCEPTANCE_ID: ${{ steps.archive.outputs.acceptance_id }}
+        run: |
+          work="$PAYABLE_RESTORE"
+          recorded="$work/recorded"
+          auth_sha="$(jq -er '.authorizationsSha256 | select(test("^[0-9a-f]{64}$"))' "$recorded/submission.json")"
+          selected="$("$work/release-proof" select-payable-registration \
+            "$recorded/payable-authorizations.json" "$auth_sha" \
+            "$recorded/bitcoin-registration.json" "$BITCOIN_REGISTRATION_SHA256")"
+          test "$selected" = "$REGISTERED_INSTANCE"
+          bash .github/scripts/recover-paired-proof-b.sh
+
+      - name: Replay the original funding chain without keys
+        timeout-minutes: 2
+        shell: bash
+        working-directory: retained-handoff
+        run: |
+          umask 077
+          mkdir "$PAYABLE_RESTORE/csv-replay"
+          python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+
+          from regtest import start_regtest
+          from vault_evidence.multi_asset_regtest import read_handoff, restore_blocks
+
+          work = Path(os.environ["PAYABLE_RESTORE"])
+          registrations, chain, _ = read_handoff(work / "bitcoin")
+          with start_regtest(work / "bitcoind", work / "csv-replay", disable_wallet=True) as rpc:
+              restore_blocks(rpc, chain, registrations)
+          print(f"Restored the original funding tip at height {chain['height']}")
+          PY
+
+      - name: Refuse both original Taproot payouts at the CSV cutoff and after a funding reorg
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          work="$PAYABLE_RESTORE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m tests.regtest_retained_proof_b_cutoff "$work" "$work/bitcoind" "$work/csv-replay"
+
+  archived-profile:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'babe-archive' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      G16_SOURCE: 0834f30d37c143b322de4f37505ef968d23c6b7c
+      PROFILE_RUN: '47139186220'
+      PROFILE_JOB: '144369668964'
+      PROFILE_SOURCE: fbd85bbc33d0268aeba14d8f2b2cd056c36b4094
+      PROFILE_ARTIFACT: '15743151262'
+      PROFILE_BYTES: '1788'
+      PROFILE_SHA256: bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+      PROJECTED_VK_SHA256: 266855bae4c07be24ca07dc0045eee86d9d28464f5104255d80415bacbac0300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: babylonlabs-io/g16
+          ref: ${{ env.G16_SOURCE }}
+          path: g16-source
+          persist-credentials: false
+      - name: Build the pinned Arkworks verifier
+        timeout-minutes: 14
+        working-directory: g16-source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$G16_SOURCE"
+          work_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$work_bytes" =~ ^[0-9]+$ ]]
+          (( work_bytes >= 12 * 1024 * 1024 * 1024 ))
+          cp "$GITHUB_WORKSPACE/research/babe-profile-replay/verify_projected_proof.rs" g16ckt/examples/
+          rustc --version
+          timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example verify_projected_proof
+          git diff --exit-code -- Cargo.lock
+      - name: Verify the archived release and BABE pairing equation
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1" | jq -e '
+            .id == (env.PROFILE_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.PROFILE_SOURCE and .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1/jobs" | jq -e '
+            any(.jobs[]; .id == (env.PROFILE_JOB | tonumber) and .head_sha == env.PROFILE_SOURCE and
+              .name == "proof-profile" and .conclusion == "success" and
+              any(.steps[]; .name == "Bind the serialized profile to its producing runs" and .conclusion == "success"))
+          ' >/dev/null
+          artifact="$api/artifacts/$PROFILE_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.PROFILE_ARTIFACT | tonumber) and .name == "vault-sp1-projected-profile" and
+            .expired == false and .digest == ("sha256:" + env.PROFILE_SHA256) and
+            .size_in_bytes == (env.PROFILE_BYTES | tonumber) and
+            .workflow_run.id == (env.PROFILE_RUN | tonumber) and .workflow_run.head_sha == env.PROFILE_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 45s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B -m vault_evidence.babe_profile \
+              --bytes "$PROFILE_BYTES" --archive-sha256 "$PROFILE_SHA256" \
+              --instance "$REGISTERED_INSTANCE" --proof-b-key-sha256 "$PROOF_B_KEY_SHA256" \
+              --projected-key-sha256 "$PROJECTED_VK_SHA256" \
+              --arkworks-checker "$GITHUB_WORKSPACE/g16-source/target/release/examples/verify_projected_proof"
+
+  proof-profile:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'babe-proof-profile')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      SP1_SOURCE: a0c0399b57b5d77f2249d42089d243d50d596c93
+      SP1_RUN_SOURCE: 0de7c5c44b51db11ba46211ef047d601fe7fc97c
+      G16_SOURCE: 0834f30d37c143b322de4f37505ef968d23c6b7c
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+      SP1_KEY_SHA256: 4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696
+      SP1_PROOF_SHA256: 16947c75ca7e5624358d7a98b80a5defe512780dbbea7fdfeebdb4f51dc12c36
+      SP1_ARCHIVE_SHA256: ea2475dc32902feab929bf92d641190c330ed289adadb1bb7375a20c12565dd4
+      PROJECTED_VK_SHA256: 266855bae4c07be24ca07dc0045eee86d9d28464f5104255d80415bacbac0300
+      SP1_RUN: '47032125371'
+      SP1_ARTIFACT: '15691943767'
+      SP1_JOB: '143999721762'
+      PROFILE_RUN: '47139186220'
+      PROFILE_JOB: '144369668964'
+      PROFILE_SOURCE: fbd85bbc33d0268aeba14d8f2b2cd056c36b4094
+      PROFILE_ARTIFACT: '15743151262'
+      PROFILE_BYTES: '1788'
+      PROFILE_SHA256: bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SP1_RUN_SOURCE }}
+          path: receipt-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SP1_SOURCE }}
+          path: sp1-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: babylonlabs-io/g16
+          ref: ${{ env.G16_SOURCE }}
+          path: g16-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: sp1-source/research/authorization-proof/go.mod
+          cache: false
+      - name: Restore the verified SP1 archive
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          umask 077
+          test "$(git -C receipt-source rev-parse HEAD)" = "$SP1_RUN_SOURCE"
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/babe-profile.XXXXXX")"
+          echo "VAULT_BABE_INPUT=$work" >> "$GITHUB_ENV"
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$SP1_RUN/attempts/1/jobs" | jq -e '
+            any(.jobs[]; .id == (env.SP1_JOB | tonumber) and .head_sha == env.SP1_RUN_SOURCE and .conclusion == "success")
+          ' >/dev/null
+          artifact="$api/artifacts/$SP1_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.SP1_ARTIFACT | tonumber) and .name == "paired-devnet-sp1-proof-b" and
+            .expired == false and .digest == ("sha256:" + env.SP1_ARCHIVE_SHA256) and .size_in_bytes == 1728 and
+            .workflow_run.id == (env.SP1_RUN | tonumber) and .workflow_run.head_sha == env.SP1_RUN_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 45s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B receipt-source/research/zeno-payable-statement/devnet/read-capture.py \
+              sp1-proof 1728 "$SP1_ARCHIVE_SHA256" "$work"
+          jq -e '
+            .schema == "zenon-btc-vault/paired-sp1-receipt-v1" and .instance == env.REGISTERED_INSTANCE and
+            .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and .sp1.proverRevision == env.SP1_SOURCE and
+            .sp1.sha256 == env.SP1_PROOF_SHA256 and .sp1.keySha256 == env.SP1_KEY_SHA256 and
+            .workflow.run == (env.SP1_RUN | tonumber) and .workflow.attempt == 1 and .workflow.revision == env.SP1_RUN_SOURCE
+          ' "$work/sp1-receipt.json" >/dev/null
+          printf '%s  %s\n' "$SP1_PROOF_SHA256" "$work/sp1-groth16-proof.bin" "$SP1_KEY_SHA256" "$work/sp1-groth16.vk" |
+            sha256sum --check --strict
+      - name: Verify and export the original release statement
+        timeout-minutes: 9
+        working-directory: sp1-source/research/authorization-proof
+        run: |
+          test "$(git rev-parse HEAD)" = "$SP1_SOURCE"
+          cp "$GITHUB_WORKSPACE/research/babe-proof-profile/export_test.go" cmd/release-proof/g16_export_test.go
+          timeout --kill-after=10s 8m go test -mod=readonly -count=1 -v ./cmd/release-proof \
+            -run '^TestExportG16ReleaseStatement$'
+          sha256sum < "$VAULT_BABE_INPUT/g16-statement.json"
+      - name: Verify and serialize the three-input projection
+        timeout-minutes: 30
+        working-directory: g16-source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$G16_SOURCE"
+          cp "$GITHUB_WORKSPACE/research/babe-proof-profile/vault_sp1_profile.rs" g16ckt/examples/vault_sp1_profile.rs
+          rustc --version
+          timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example vault_sp1_profile
+          git diff --exit-code -- Cargo.lock
+          args=("$VAULT_BABE_INPUT/g16-statement.json" "$VAULT_BABE_INPUT/projected-profile")
+          if [[ "$GITHUB_REF_NAME" == codex/vault-babe-profile-reproduction ]]; then
+            args+=(--serialize-only)
+          fi
+          /usr/bin/time -f 'VAULT_G16_EXEC elapsed_s=%e peak_rss_kib=%M' \
+            timeout --kill-after=10s 16m target/release/examples/vault_sp1_profile \
+              "${args[@]}"
+      - name: Match the regenerated profile to its original archive
+        if: github.ref_name == 'codex/vault-babe-profile-reproduction'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1" | jq -e '
+            .id == (env.PROFILE_RUN | tonumber) and .run_attempt == 1 and .event == "push" and
+            .path == ".github/workflows/zeno-babe-proof-profile.yml" and .head_sha == env.PROFILE_SOURCE and
+            .status == "completed" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
+          ' >/dev/null
+          window="$(timeout 20s gh api "$api/jobs/$PROFILE_JOB" | jq -ce '
+            select(.id == (env.PROFILE_JOB | tonumber) and .run_id == (env.PROFILE_RUN | tonumber) and
+                   .run_attempt == 1 and .head_sha == env.PROFILE_SOURCE and .name == "proof-profile" and
+                   .status == "completed" and .conclusion == "success") |
+            .steps as $steps |
+            [$steps[] | select(.name == "Bind the serialized profile to its producing runs" and
+                               .conclusion == "success")] | select(length == 1) | .[0] as $profile |
+            $steps[] | select(.number == $profile.number + 1 and .conclusion == "success" and
+                             (.name | startswith("Run actions/upload-artifact@")) and
+                             ($profile.completed_at | type) == "string" and
+                             (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                             $profile.completed_at <= .started_at) |
+            {start: .started_at, end: .completed_at}
+          ')"
+          artifact="$api/artifacts/$PROFILE_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e --argjson window "$window" '
+            .id == (env.PROFILE_ARTIFACT | tonumber) and .name == "vault-sp1-projected-profile" and
+            .expired == false and .digest == ("sha256:" + env.PROFILE_SHA256) and
+            .size_in_bytes == (env.PROFILE_BYTES | tonumber) and
+            .workflow_run.id == (env.PROFILE_RUN | tonumber) and .workflow_run.head_sha == env.PROFILE_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+            .workflow_run.head_repository_id == .workflow_run.repository_id and
+            (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+          ' >/dev/null
+          timeout --kill-after=5s 40s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B -c '
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          from vault_evidence.babe_profile import SIZES, read_verified_profile
+
+          env = os.environ
+          archived = read_verified_profile(
+              sys.stdin.buffer, int(env["PROFILE_BYTES"]), env["PROFILE_SHA256"],
+              env["REGISTERED_INSTANCE"], env["PROOF_B_KEY_SHA256"], env["PROJECTED_VK_SHA256"],
+          )
+          generated = Path(env["VAULT_BABE_INPUT"]) / "projected-profile"
+          offset = 0
+          members = {}
+          for name, size in SIZES.items():
+              with (generated / name).open("rb") as source:
+                  rebuilt = source.read(size + 1)
+              if rebuilt != archived[offset:offset + size]:
+                  raise SystemExit(f"Regenerated profile member differs: {name}")
+              members[name] = {"bytes": size, "sha256": sha256(rebuilt).hexdigest()}
+              offset += size
+          print(json.dumps({"byteExact": True, "sourceProfileRun": int(env["PROFILE_RUN"]),
+                            "sourceSP1Run": int(env["SP1_RUN"]), "sourceProfileArtifact": int(env["PROFILE_ARTIFACT"]),
+                            "sourceSP1ProofSha256": env["SP1_PROOF_SHA256"], "profileBytes": offset,
+                            "members": members}, sort_keys=True))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Bind the serialized profile to its producing runs
+        if: github.ref_name == 'babe-proof-profile'
+        timeout-minutes: 1
+        run: |
+          cd "$VAULT_BABE_INPUT/projected-profile"
+          python3 -B - <<'PY'
+          import json
+          import os
+          from hashlib import sha256
+          from pathlib import Path
+
+          env = os.environ
+          sizes = {"verifying-key.bin": 360, "proof.bin": 128, "public-inputs.bin": 96}
+          files = {}
+          for name, size in sizes.items():
+              path = Path(name)
+              if not path.is_file() or path.is_symlink() or path.stat().st_size != size:
+                  raise SystemExit(f"Unexpected projected profile member {name}")
+              files[name] = {"bytes": size, "sha256": sha256(path.read_bytes()).hexdigest()}
+          if files["verifying-key.bin"]["sha256"] != env["PROJECTED_VK_SHA256"]:
+              raise SystemExit("The projected key differs from the verified g16 profile")
+
+          manifest = {
+              "schema": "zenon-btc-vault/projected-sp1-profile-v1",
+              "instance": env["REGISTERED_INSTANCE"],
+              "proofBKeySha256": env["PROOF_B_KEY_SHA256"],
+              "sp1": {
+                  "proofSha256": env["SP1_PROOF_SHA256"],
+                  "keySha256": env["SP1_KEY_SHA256"],
+                  "proverRevision": env["SP1_SOURCE"],
+                  "archive": {
+                      "id": int(env["SP1_ARTIFACT"]),
+                      "sha256": env["SP1_ARCHIVE_SHA256"],
+                      "run": int(env["SP1_RUN"]),
+                      "attempt": 1,
+                      "revision": env["SP1_RUN_SOURCE"],
+                  },
+              },
+              "projection": {"publicSlots": [0, 1, 3], "exitCode": 0, "nonce": 0},
+              "g16Revision": env["G16_SOURCE"],
+              "qualification": {
+                  "run": int(env["GITHUB_RUN_ID"]),
+                  "attempt": int(env["GITHUB_RUN_ATTEMPT"]),
+                  "revision": env["GITHUB_SHA"],
+              },
+              "files": files,
+          }
+          encoded = (json.dumps(manifest, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
+          with Path("manifest.json").open("xb") as output:
+              output.write(encoded)
+          print(f'VAULT_PROJECTED_PROFILE_COMPLETE manifest_sha256={sha256(encoded).hexdigest()} '
+                f'profile_bytes={sum(sizes.values())} manifest_bytes={len(encoded)}')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.1
+        if: github.ref_name == 'babe-proof-profile'
+        with:
+          name: vault-sp1-projected-profile
+          path: |
+            ${{ env.VAULT_BABE_INPUT }}/projected-profile/verifying-key.bin
+            ${{ env.VAULT_BABE_INPUT }}/projected-profile/proof.bin
+            ${{ env.VAULT_BABE_INPUT }}/projected-profile/public-inputs.bin
+            ${{ env.VAULT_BABE_INPUT }}/projected-profile/manifest.json
+          if-no-files-found: error
+          retention-days: 90
