@@ -35,6 +35,27 @@ func run(args []string) error {
 		return writePayableProofB(args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8])
 	case len(args) == 5 && args[0] == "verify-payable-devnet":
 		return readPayableProofB(args[1], args[2], args[3], args[4])
+	case len(args) == 6 && args[0] == "stage-payable-sp1":
+		return stagePayableSP1(args[1], args[2], args[3], args[4], args[5])
+	case len(args) == 5 && args[0] == "praxis-plan-payable-sp1":
+		return planPayableSP1Praxis(args[1], args[2], args[3], args[4])
+	case len(args) == 6 && args[0] == "verify-payable-sp1":
+		return verifyPayableSP1(args[1], args[2], args[3], args[4], args[5])
+	case len(args) == 7 && args[0] == "praxis-select-payable-sp1":
+		return selectPayablePraxis(args[1], args[2], args[3], args[4], args[5], args[6])
+	case len(args) == 8 && args[0] == "praxis-encrypt-payable-sp1":
+		progress, closeProgress := openPraxisProgress()
+		defer closeProgress()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return encryptPayablePraxis(ctx, args[1], args[2], args[3], args[4], args[5], args[6], args[7], progress)
+	case len(args) == 12 && args[0] == "praxis-decrypt-payable-sp1":
+		progress, closeProgress := openPraxisProgress()
+		defer closeProgress()
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return decryptPayablePraxis(ctx, args[1], args[2], args[3], args[4], args[5], args[6],
+			args[7], args[8], args[9], args[10], args[11], progress)
 	case len(args) == 2 && args[0] == "prepare-registered":
 		return prepareRegisteredSetup(args[1])
 	case len(args) == 4 && args[0] == "praxis-prepare-wrapper":

@@ -11,7 +11,12 @@ from regtest import RegtestError, require
 from . import native_proof_regtest as release, praxis_payout
 from .archives import read_member
 from .proofs import b64, digest32, read_json, write_private
-from .release_proof_regtest import verify_selected_proof
+from .release_proof_regtest import proof_command, verify_selected_proof
+
+
+PAYABLE_BUNDLE = "payable-proof-b.json"
+SP1_KEY_BYTES = 560
+SP1_PROOF_BYTES = 196
 
 
 def select_archived(work):
@@ -49,29 +54,54 @@ def proof_packet(source, selected):
     instance = digest32(selected["instance"])
     key_digest = digest32(selected["verifyingKeySha256"])
     key, proof = b64(bundle["verifyingKey"]), b64(bundle["proof"])
-    require((len(key), len(proof)) == (560, 196) and sha256(key).digest() == key_digest,
+    require((len(key), len(proof)) == (SP1_KEY_BYTES, SP1_PROOF_BYTES) and sha256(key).digest() == key_digest,
             "Proof B differs from the SP1 guest input format or selected verifying key")
     return instance + key + proof, instance + key_digest
 
 
+def stage_payable(work, bundle_sha, key_sha, instance):
+    digest32(bundle_sha)
+    journal = digest32(instance) + digest32(key_sha)
+    result = proof_command(work / "release-proof", "stage-payable-sp1", work / PAYABLE_BUNDLE, bundle_sha,
+                           key_sha, instance, work / "sp1-input.bin")
+    require(result.returncode == 0, "The selected payable Proof B could not be staged for SP1")
+    key_end = 32 + SP1_KEY_BYTES
+    packet_bytes = key_end + SP1_PROOF_BYTES
+    packet = read_member(work, "sp1-input.bin", packet_bytes)
+    marker = (f"PAYABLE_SP1_STAGED instance={instance} key_sha256={key_sha} bundle_sha256={bundle_sha} "
+              f"packet_sha256={sha256(packet).hexdigest()}")
+    require(len(packet) == packet_bytes and packet[:32] == journal[:32] and
+            sha256(packet[32:key_end]).digest() == journal[32:] and marker in result.stdout.splitlines(),
+            "The staged payable SP1 packet differs from the selected proof")
+    write_private(work / "sp1-public.bin", journal)
+    return journal
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=("archived", "registered"))
+    parser.add_argument("profile", choices=("archived", "registered", "payable"))
     parser.add_argument("work", type=Path)
     parser.add_argument("pins", nargs="*", metavar="SHA256")
     args = parser.parse_args()
-    if len(args.pins) != (3 if args.profile == "registered" else 0):
-        parser.error("the registered profile requires registration, seal and Proof B digests")
+    pin_labels = {"registered": "registration, seal and Proof B", "payable": "Proof B, verifying key and instance"}
+    if len(args.pins) != (0 if args.profile == "archived" else 3):
+        if args.profile == "archived":
+            parser.error("the archived profile uses its retained pins")
+        parser.error(f"the {args.profile} profile requires {pin_labels[args.profile]} digests")
     try:
-        if args.profile == "registered":
-            source, selected = select_registered(args.work, *args.pins)
+        if args.profile == "payable":
+            bundle_sha, key_sha, instance = args.pins
+            journal = stage_payable(args.work, bundle_sha, key_sha, instance)
         else:
-            source, selected = select_archived(args.work)
-        packet, journal = proof_packet(source, selected)
-        write_private(args.work / "sp1-input.bin", packet)
-        write_private(args.work / "sp1-public.bin", journal)
-        print(f"RELEASE_SP1_INPUT instance={selected['instance']} key_sha256={selected['verifyingKeySha256']} "
-              f"proof_b_sha256={selected['bundleSha256']} journal_sha256={sha256(journal).hexdigest()}")
+            source, selected = (select_registered(args.work, *args.pins) if args.profile == "registered"
+                                else select_archived(args.work))
+            packet, journal = proof_packet(source, selected)
+            write_private(args.work / "sp1-input.bin", packet)
+            write_private(args.work / "sp1-public.bin", journal)
+            instance, key_sha, bundle_sha = (selected["instance"], selected["verifyingKeySha256"],
+                                             selected["bundleSha256"])
+        print(f"RELEASE_SP1_INPUT instance={instance} key_sha256={key_sha} proof_b_sha256={bundle_sha} "
+              f"journal_sha256={sha256(journal).hexdigest()}")
     except (RegtestError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.SubprocessError) as exc:
         details = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__
         parser.exit(1, f"SP1 proof input refused: {details}\n")

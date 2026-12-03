@@ -126,6 +126,46 @@ prover mode verifies compression before running the Groth16 wrap under
 its separate resource limit. The deployment of that mode in the full
 devnet and regtest workflow remains pending.
 
+### Paired payable Proof B
+
+The payable SP1 profile takes a separate Proof B bundle for the two
+preregistered Taproot packages. Select the instance from the paired
+authorization and Bitcoin registration records. Select the verification
+key from the trusted setup for that circuit. Verify the exact bundle
+before staging it for the pinned SP1 guest.
+
+```sh
+python3 -B -m vault_evidence.sp1_release payable "$work" \
+  "$proof_b_sha256" "$proof_b_key_sha256" "$instance"
+release-proof praxis-plan-payable-sp1 "$sp1_vk" "$instance" "$proof_b_key_sha256" "$payload_bytes"
+release-proof verify-payable-sp1 "$sp1_vk" "$instance" "$proof_b_key_sha256" "$sp1_proof" "$sp1_proof_sha256"
+```
+
+The work directory contains `release-proof` and `payable-proof-b.json`.
+Staging checks the payable bundle schema and the guest's single-commitment
+format, runs native BN254 verification and binds the exact instance and
+key to the SP1 journal. The adaptive-47 plan reports projected framed
+ciphertext bytes against the 10 GiB budget. Qualification of paired
+encryption, opening and regtest confirmation requires the original
+packages and a verified wrapped payable proof.
+
+Use the hash-pinned handoff manifest to select the digest of the original
+`bitcoin/registrations.json`. The payable seal records this exact payload
+and independently verifies each parent and sponsor against the public
+registration. Opening checks the wrapped proof, the full ciphertext
+digest and all four signed transaction digests before writing the
+original payload bytes.
+
+```sh
+release-proof praxis-select-payable-sp1 "$work" "$authorizations_sha256" \
+  "$bitcoin_registration_sha256" "$payload_sha256" "$proof_b_key_sha256" "$selection"
+release-proof praxis-encrypt-payable-sp1 "$work" "$sp1_vk" "$selection" "$selection_sha256" \
+  "$registrations" 10737418240 "$ciphertext"
+release-proof praxis-decrypt-payable-sp1 "$work" "$sp1_vk" "$selection" "$selection_sha256" \
+  "$sp1_proof" "$sp1_proof_sha256" "$ciphertext" "$ciphertext_sha256" \
+  "$baby_steps" "$giant_steps" "$opened_registrations"
+```
+
 For one synthetic registration, record streamed ciphertext bytes, peak RAM,
 encryption time, retrieval throughput and decryption latency. Transferring
 7.88 GiB over a steady 100 Mbit/s link alone takes at least 11 minutes before

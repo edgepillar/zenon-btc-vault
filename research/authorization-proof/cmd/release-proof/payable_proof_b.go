@@ -315,14 +315,22 @@ func writePayableProofB(witness, witnessSHA, auth, authSHA, bitcoin, bitcoinSHA,
 	return writeReleaseBundle(bundle, output)
 }
 
-func readPayableProofB(path, bundleSHA, keySHA, expected string) error {
+func readPayableProofBBundle(path, bundleSHA string) (releaseBundle, error) {
+	var bundle releaseBundle
 	raw, err := readPinned(path, bundleSHA, 8192)
 	if err != nil {
-		return err
+		return bundle, err
 	}
-	var bundle releaseBundle
 	if err := json.Unmarshal(raw, &bundle); err != nil {
-		return errors.New("invalid payable Proof B bundle")
+		return bundle, errors.New("invalid payable Proof B bundle")
+	}
+	return bundle, nil
+}
+
+func readPayableProofB(path, bundleSHA, keySHA, expected string) error {
+	bundle, err := readPayableProofBBundle(path, bundleSHA)
+	if err != nil {
+		return err
 	}
 	if err := verifyPayableProofB(bundle, expected, keySHA); err != nil {
 		return err
