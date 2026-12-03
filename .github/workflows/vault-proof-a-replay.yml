@@ -1,0 +1,96 @@
+name: Vault Proof A fixture replay
+
+on:
+  push:
+    branches: [codex/vault-fresh-proposal-check]
+    paths:
+      - .github/workflows/vault-proof-a-replay.yml
+      - vault_evidence/proof_a_audit.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  proof-a:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      SOURCE_RUN: '46820756817'
+      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      SOURCE_JOB: '143338087768'
+      FIXTURE_ID: '15587067703'
+      FIXTURE_BYTES: '1421'
+      FIXTURE_SHA256: ef20e74789fee71c694d97f39971be6dcd982d6faa89158955d0ddfcac01e8bc
+      JOURNAL: e2e316c97fde100291309d591b6f6c403ea1986aff3f9d5bb902c1054d0ee731
+    steps:
+      - name: Reserve an isolated verifier workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-proof-a-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Build the pinned independent Groth16 verifier
+        timeout-minutes: 4
+        shell: bash
+        run: bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+
+      - name: Bind the fixture upload and verify the expected journal
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          source="$(timeout 20s gh api "$api/runs/$SOURCE_RUN/attempts/1" | jq -ce '
+            select(.id == (env.SOURCE_RUN | tonumber) and .head_sha == env.SOURCE_SHA and
+                   .run_attempt == 1 and .event == "workflow_dispatch" and
+                   .path == ".github/workflows/zeno-release-e2e.yml" and
+                   .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id) |
+            {sourceRunStatus: .status, sourceRunConclusion: .conclusion}
+          ')"
+          window="$(timeout 20s gh api "$api/jobs/$SOURCE_JOB" | jq -ce '
+            select(.id == (env.SOURCE_JOB | tonumber) and .run_id == (env.SOURCE_RUN | tonumber) and
+                   .run_attempt == 1 and .head_sha == env.SOURCE_SHA and .name == "groth16" and
+                   .status == "completed" and .conclusion == "success") |
+            .steps as $steps |
+            [$steps[] | select(.name == "Generate and verify the Groth16 proof for the same journal" and
+                               .conclusion == "success")] | select(length == 1) | .[0] as $proof |
+            $steps[] | select(.number == $proof.number + 1 and .conclusion == "success" and
+                             (.name | startswith("Run actions/upload-artifact@")) and
+                             ($proof.completed_at | type) == "string" and
+                             (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                             $proof.completed_at <= .started_at) |
+            {start: .started_at, end: .completed_at}
+          ')"
+          artifact="$api/artifacts/$FIXTURE_ID"
+          timeout 20s gh api "$artifact" | jq -e --argjson window "$window" '
+            .id == (env.FIXTURE_ID | tonumber) and .name == "zeno-validity-release-groth16" and
+            .expired == false and .size_in_bytes == (env.FIXTURE_BYTES | tonumber) and .size_in_bytes <= 12288 and
+            .digest == ("sha256:" + env.FIXTURE_SHA256) and
+            .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_SHA and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+            .workflow_run.head_repository_id == .workflow_run.repository_id and
+            (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+          ' >/dev/null
+          timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B -m vault_evidence.proof_a_audit "$FIXTURE_BYTES" "$FIXTURE_SHA256" "$JOURNAL" \
+              "$REPLAY_WORK/checker/verify-groth16" "$REPLAY_WORK/checker/groth16_vk.bin" |
+            jq -ce --argjson source "$source" '
+              . + $source + {source: env.SOURCE_SHA, runId: (env.SOURCE_RUN | tonumber), runAttempt: 1,
+                             jobId: (env.SOURCE_JOB | tonumber), artifactId: (env.FIXTURE_ID | tonumber)}
+            ' | tee -a "$GITHUB_STEP_SUMMARY"
