@@ -108,16 +108,15 @@ func (c *committedCommitteeCircuit) Define(api frontend.API) error {
 	return c.Header.assertSigned(api, aggregate)
 }
 
-func committedCommitteeWitness(t *testing.T, bitmap uint8, extraWeight int64) committedCommitteeCircuit {
+func committedCommitteeWitness(t *testing.T, bitmap uint8, extraWeight int64, preimage [momentumPreimageBytes]byte) committedCommitteeCircuit {
 	t.Helper()
-	fixed := committeeWitness(t, bitmap)
+	fixed := committeeWitness(t, bitmap, preimage)
 	var witness committedCommitteeCircuit
 	witness.Header = fixed.Header
 	witness.Signers = fixed.Signers
 	var epoch [8]byte
 	binary.BigEndian.PutUint64(epoch[:], 9)
 	copy(witness.Epoch[:], uints.NewU8Array(epoch[:]))
-	preimage := fixtureMomentumPreimage()
 	hasher := sha3.New256()
 	hasher.Write([]byte(committeeDomain))
 	hasher.Write(preimage[8:16])
@@ -144,9 +143,10 @@ func committedCommitteeWitness(t *testing.T, bitmap uint8, extraWeight int64) co
 }
 
 func TestPhaseACommittedCommitteeCost(t *testing.T) {
-	valid := committedCommitteeWitness(t, 0b00010111, 0)
-	otherProfile := committedCommitteeWitness(t, 0b00010111, 1)
-	belowQuorum := committedCommitteeWitness(t, 0b00000111, 0)
+	preimage := fixtureMomentumPreimage()
+	valid := committedCommitteeWitness(t, 0b00010111, 0, preimage)
+	otherProfile := committedCommitteeWitness(t, 0b00010111, 1, preimage)
+	belowQuorum := committedCommitteeWitness(t, 0b00000111, 0, preimage)
 	changedWeight := otherProfile
 	changedWeight.Root = valid.Root
 	changedEpoch := valid

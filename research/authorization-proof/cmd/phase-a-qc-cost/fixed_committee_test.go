@@ -53,9 +53,8 @@ func (c *fixedCommitteeCircuit) Define(api frontend.API) error {
 	return c.Header.assertSigned(api, aggregate)
 }
 
-func committeeWitness(t *testing.T, bitmap uint8) fixedCommitteeCircuit {
+func committeeWitness(t *testing.T, bitmap uint8, preimage [momentumPreimageBytes]byte) fixedCommitteeCircuit {
 	t.Helper()
-	preimage := fixtureMomentumPreimage()
 	digest := sha3.Sum256(preimage[:])
 	message, err := bls.HashToG2(digest[:], []byte(blsSignatureDomain))
 	if err != nil {
@@ -88,8 +87,9 @@ func committeeWitness(t *testing.T, bitmap uint8) fixedCommitteeCircuit {
 }
 
 func TestPhaseAFixedCommitteeCost(t *testing.T) {
-	valid := committeeWitness(t, 0b00010111) // 13 of 18 weight
-	belowQuorum := committeeWitness(t, 0b00000111) // 12 of 18, with its own valid signature
+	preimage := fixtureMomentumPreimage()
+	valid := committeeWitness(t, 0b00010111, preimage)       // 13 of 18 weight
+	belowQuorum := committeeWitness(t, 0b00000111, preimage) // 12 of 18, with its own valid signature
 	changedSigners := valid
 	changedSigners.Signers[4], changedSigners.Signers[5] = 0, 1 // Same weight, different key
 	nonBoolean := valid
