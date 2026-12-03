@@ -16,7 +16,7 @@ on:
         type: boolean
         default: false
       measure_phase_a_qc:
-        description: Measure Phase A pairing and header binding in BN254
+        description: Measure Phase A pairing, header and fixed committee in BN254
         type: boolean
         default: false
 
@@ -50,7 +50,7 @@ jobs:
         if: inputs.measure_phase_a_qc != true
         working-directory: research/authorization-proof
         run: go test -mod=readonly -count=1 -v ./cmd/release-proof
-      - name: Measure Phase A pairing and header binding
+      - name: Measure Phase A pairing, header and fixed committee
         if: inputs.measure_phase_a_qc
         working-directory: research/authorization-proof
         shell: bash
@@ -66,7 +66,7 @@ jobs:
           export GOMEMLIMIT=4GiB
           go version
           timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/phase-a-qc.test" ./cmd/phase-a-qc-cost
-          for test_name in TestPhaseAPairingCost TestPhaseAHeaderBindingCost; do
+          for test_name in TestPhaseAPairingCost TestPhaseAHeaderBindingCost TestPhaseAFixedCommitteeCost; do
             /usr/bin/time -f "PHASE_A_QC_PROCESS test=$test_name elapsed_s=%e peak_rss_kib=%M" \
               timeout --kill-after=5s 3m "$work/phase-a-qc.test" \
                 -test.v -test.count=1 -test.run "^$test_name$" -test.timeout=170s

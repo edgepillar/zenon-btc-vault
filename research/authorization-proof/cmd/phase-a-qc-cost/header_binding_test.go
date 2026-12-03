@@ -24,16 +24,24 @@ const (
 
 // The fixture signs the bare hash of a synthetic Momentum-shaped
 // preimage to measure the cost of binding the message in-circuit.
-type headerBindingCircuit struct {
+type headerBinding struct {
 	Height       [8]uints.U8  `gnark:",public"`
 	Root         [32]uints.U8 `gnark:",public"`
 	MomentumHash [32]uints.U8 `gnark:",public"`
 	Preimage     [momentumPreimageBytes]uints.U8
-	AggregateKey sw.G1Affine
 	Signature    sw.G2Affine
 }
 
+type headerBindingCircuit struct {
+	Header       headerBinding
+	AggregateKey sw.G1Affine
+}
+
 func (c *headerBindingCircuit) Define(api frontend.API) error {
+	return c.Header.assertSigned(api, &c.AggregateKey)
+}
+
+func (c *headerBinding) assertSigned(api frontend.API, aggregate *sw.G1Affine) error {
 	bytes, err := uints.NewBytes(api)
 	if err != nil {
 		return err
@@ -59,10 +67,10 @@ func (c *headerBindingCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	return assertFixturePairing(api, &c.AggregateKey, point, &c.Signature)
+	return assertFixturePairing(api, aggregate, point, &c.Signature)
 }
 
-func TestPhaseAHeaderBindingCost(t *testing.T) {
+func fixtureMomentumPreimage() [momentumPreimageBytes]byte {
 	var preimage [momentumPreimageBytes]byte
 	binary.BigEndian.PutUint64(preimage[0:8], 3)
 	binary.BigEndian.PutUint64(preimage[8:16], 1777)
@@ -78,6 +86,20 @@ func TestPhaseAHeaderBindingCost(t *testing.T) {
 		value := sha3.Sum256([]byte(field.label))
 		copy(preimage[field.offset:], value[:])
 	}
+	return preimage
+}
+
+func fixtureHeader(preimage [momentumPreimageBytes]byte, digest [32]byte, signature bls.G2Affine) headerBinding {
+	fixture := headerBinding{Signature: sw.NewG2Affine(signature)}
+	copy(fixture.Height[:], uints.NewU8Array(preimage[momentumHeightOffset:momentumHeightOffset+8]))
+	copy(fixture.Root[:], uints.NewU8Array(preimage[momentumRootOffset:]))
+	copy(fixture.MomentumHash[:], uints.NewU8Array(digest[:]))
+	copy(fixture.Preimage[:], uints.NewU8Array(preimage[:]))
+	return fixture
+}
+
+func TestPhaseAHeaderBindingCost(t *testing.T) {
+	preimage := fixtureMomentumPreimage()
 	digest := sha3.Sum256(preimage[:])
 	point, err := bls.HashToG2(digest[:], []byte(blsSignatureDomain))
 	if err != nil {
@@ -86,25 +108,19 @@ func TestPhaseAHeaderBindingCost(t *testing.T) {
 	key, signature := signFixtureMessage(&point)
 
 	valid := headerBindingCircuit{
+		Header:       fixtureHeader(preimage, digest, signature),
 		AggregateKey: sw.NewG1Affine(key),
-		Signature:    sw.NewG2Affine(signature),
 	}
-	copy(valid.Height[:], uints.NewU8Array(preimage[48:56]))
-	copy(valid.Root[:], uints.NewU8Array(preimage[momentumRootOffset:]))
-	copy(valid.MomentumHash[:], uints.NewU8Array(digest[:]))
-	copy(valid.Preimage[:], uints.NewU8Array(preimage[:]))
 
 	wrongHeight := valid
-	wrongHeight.Height[7] = uints.NewU8(145)
+	wrongHeight.Header.Height[7] = uints.NewU8(145)
 	wrongRoot := valid
-	wrongRoot.Root[31] = uints.NewU8(preimage[momentumPreimageBytes-1] ^ 1)
+	wrongRoot.Header.Root[31] = uints.NewU8(preimage[momentumPreimageBytes-1] ^ 1)
 	changedAndRehashed := valid
 	changedPreimage := preimage
 	changedPreimage[momentumPreimageBytes-1] ^= 1
 	changedHash := sha3.Sum256(changedPreimage[:])
-	copy(changedAndRehashed.Preimage[:], uints.NewU8Array(changedPreimage[:]))
-	copy(changedAndRehashed.Root[:], uints.NewU8Array(changedPreimage[momentumRootOffset:]))
-	copy(changedAndRehashed.MomentumHash[:], uints.NewU8Array(changedHash[:]))
+	changedAndRehashed.Header = fixtureHeader(changedPreimage, changedHash, signature)
 
 	start := time.Now()
 	field := ecc.BN254.ScalarField()
