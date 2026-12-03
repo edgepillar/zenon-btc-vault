@@ -127,6 +127,41 @@ def verify_proposed_authorization(work, target):
     return target_digest, proposal, pending, evidence
 
 
+def verify_settlement_paths(acceptance, commitment, end):
+    batch_key = b"\x02" + pack(">IQ", 1, 4)
+    cursor_key = b"\x03" + pack(">I", 1)
+    anchor_key = b"\xf1" + pack(">I", 1)
+    next_anchor = pack(">QQ", 5, 7) + end
+    stages = (("before", 4, 4, None), ("resumed", 4, 4, None),
+              ("accepted", 7, 5, next_anchor), ("eligible", 7, 5, next_anchor))
+    entries = {}
+    for name, consumed, next_batch, anchor in stages:
+        view = acceptance[name]
+        cursor = read_leaf(view, "cursor", cursor_key)
+        require(cursor is not None and (word(cursor, 0), word(cursor, 1)) == (consumed, next_batch) and
+                (view["consumed"], view["nextBatch"]) == (consumed, next_batch),
+                f"The {name} Settlement cursor differs")
+        require(read_leaf(view, "anchor", anchor_key) == anchor, f"The {name} Settlement input link differs")
+        entries[name] = read_leaf(view, "batch", batch_key)
+
+    before, resumed, accepted, eligible = (acceptance[name] for name, *_ in stages)
+    require(entries["before"] is None and entries["resumed"] is None,
+            "Expected the proposal to be absent at both pre-submission checkpoints")
+    require(accepted["receiveCode"] == 1 and 0 < before["height"] < resumed["height"] <
+            accepted["height"] < eligible["height"], "Expected a successful receive followed by eligibility")
+    entry = entries["eligible"]
+    require(entry is not None and entry == entries["accepted"], "Accepted batch changed before eligibility")
+    require(entry[96:320] == commitment[46:270] and word(entry, 0) == int.from_bytes(commitment[:2], "big") and
+            word(entry, 1) == int.from_bytes(commitment[30:38], "big") and
+            word(entry, 2) == int.from_bytes(commitment[38:46], "big"),
+            "Settlement entry does not commit to the proposed execution")
+    submitted, deadline = word(entry, 12), word(entry, 13)
+    require(0 < submitted <= accepted["height"] < deadline == eligible["finalizeAtHeight"] and
+            eligible["height"] >= deadline and deadline - submitted == 30 and word(entry, 16) == 0,
+            "The selected devnet entry is ineligible")
+    return deadline
+
+
 def verify_eligible_batch(work, proposal, pending):
     acceptance = read_json(work / "acceptance.json")
     statement = read_json(work / "statement.json", 2048)
@@ -138,27 +173,11 @@ def verify_eligible_batch(work, proposal, pending):
             fixture["journal"] == acceptance["journal"] == statement["journal"], "Acceptance differs from the verified pending proposal")
     proof = bytes.fromhex(fixture["proof"])
     require(len(proof) == 256 and sha256(proof).hexdigest() == acceptance["proofSha256"], "The accepted proof digest differs")
-    batch_key = bytes([2]) + pack(">IQ", 1, 4)
-    cursor_key = bytes([3]) + pack(">I", 1)
-    anchor_key = bytes([241]) + pack(">I", 1)
     before, accepted, eligible = (acceptance[name] for name in ("before", "accepted", "eligible"))
     require((before["height"], before["hash"], before["root"]) == (pending["height"], pending["hash"], pending["root"]),
             "The independently selected devnet checkpoint differs")
-    require(read_leaf(before, "batch", batch_key) is None, "Proposal was already accepted when proving started")
-    require(accepted["receiveCode"] == 1 and before["height"] < accepted["height"] < eligible["height"],
-            "Expected a successful receive followed by eligibility")
-    entry = read_leaf(eligible, "batch", batch_key)
-    require(entry is not None and entry == read_leaf(accepted, "batch", batch_key), "Accepted batch changed before eligibility")
-    require(entry[96:320] == proposal[46:270] and word(entry, 0) == int.from_bytes(proposal[:2], "big") and
-            word(entry, 1) == int.from_bytes(proposal[30:38], "big") and word(entry, 2) == int.from_bytes(proposal[38:46], "big"),
-            "Settlement entry does not commit to the proposed execution")
-    submitted, finalizes = word(entry, 12), word(entry, 13)
-    require(0 < submitted <= accepted["height"] < finalizes == eligible["finalizeAtHeight"] == eligible["height"] and
-            finalizes - submitted == 30 and word(entry, 16) == 0, "The selected devnet entry is ineligible")
-    cursor = read_leaf(eligible, "cursor", cursor_key)
-    require(cursor is not None and word(cursor, 0) == 7 and word(cursor, 1) == 5, "The validity cursor did not advance")
-    anchor = read_leaf(eligible, "anchor", anchor_key)
-    require(anchor == pack(">QQ", 5, 7) + digest32(statement["chainEnd"]), "The successor input link differs")
+    deadline = verify_settlement_paths(acceptance, proposal, digest32(statement["chainEnd"]))
+    require(eligible["height"] == deadline, "Expected the earliest eligible devnet checkpoint")
     return accepted, eligible
 
 

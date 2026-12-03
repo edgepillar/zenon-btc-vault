@@ -7,6 +7,8 @@ on:
       - .github/workflows/vault-settlement-checkpoint-replay.yml
       - .github/scripts/verify-registered-release-uploads.sh
       - vault_evidence/native_release.py
+      - vault_evidence/regtest_release.py
+      - vault_evidence/release_audit.py
 
 permissions:
   actions: read
