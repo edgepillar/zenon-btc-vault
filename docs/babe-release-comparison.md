@@ -137,6 +137,18 @@ pinned SP1 values. It checks the projected key against its registered
 digest and passes the original compressed proof to the native
 Arkworks Groth16 verifier. [Archive replay workflow](../.github/workflows/zeno-babe-profile-replay.yml)
 
+## Public pairing equation
+
+The archive replay at `578dba4` split the verification key's input
+point into fixed program and recursion terms and a journal term. The
+sum matched Arkworks' prepared input. Its BABE target
+`Y = e(alpha, beta) + e(X, gamma)` matched `e(A, B) - e(C, delta)`
+for the original Vault proof. The equation and Arkworks both refused a
+changed journal and a changed proof point `A`. This verifies the public
+equation for the registered statement. Setup and opening remain subject
+to the release gate below. [BABE §4](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf#page=20)
+· [Hosted archive replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47166086493/job/144466436887)
+
 ## Release gate
 
 The Taproot regtest gate runs an opening operation between two checks
