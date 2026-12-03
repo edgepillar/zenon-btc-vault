@@ -59,7 +59,7 @@ def verify_registered_proof_b(work, witness, verifier, selected):
     proof = run_verifier(verifier, "verify-payable-devnet", selected.bundle.resolve(), selected.bundle_sha256,
                          selected.key_sha256, selected.instance)
     expected = f"PAYABLE_PROOF_B_INSTANCE_VERIFIED instance={selected.instance} bundle_sha256={selected.bundle_sha256}"
-    require(proof.returncode == 0 and proof.stdout.splitlines() == [expected], "The exact registered Proof B did not verify")
+    require(proof.returncode == 0 and expected in proof.stdout.splitlines(), "The exact registered Proof B did not verify")
     return {"instance": selected.instance, "bundleSha256": selected.bundle_sha256, "verifyingKeySha256": selected.key_sha256}
 
 

@@ -24,7 +24,7 @@ class PayableRegtestProofBTests(unittest.TestCase):
         verify.side_effect = [
             CompletedProcess([], 0, self.selected.instance + "\n"),
             CompletedProcess([], 0,
-                             f"PAYABLE_PROOF_B_INSTANCE_VERIFIED instance={self.selected.instance} "
+                             f"Groth16 verifier diagnostics\nPAYABLE_PROOF_B_INSTANCE_VERIFIED instance={self.selected.instance} "
                              f"bundle_sha256={self.selected.bundle_sha256}\n"),
         ]
         proof = release.verify_registered_proof_b(self.work, self.witness, self.verifier, self.selected)
