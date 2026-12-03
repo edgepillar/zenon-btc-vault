@@ -65,7 +65,7 @@ jobs:
           if [[ "$VERIFY_MAINNET_RETARGET" == true ]]; then
             headers="$work_dir/mainnet-headers.bin"
             status="$(curl --disable --fail --silent --show-error --proto '=https' \
-              --connect-timeout 10 --max-time 45 --max-filesize 2580640 \
+              --connect-timeout 10 --max-time 150 --max-filesize 2580640 \
               --range 0-2580639 --output "$headers" --write-out '%{http_code}' \
               https://download.electrum.org/blockchain_headers)"
             test "$status" = 206
