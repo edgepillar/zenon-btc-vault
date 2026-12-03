@@ -3,7 +3,11 @@ use ark_ec::AffineRepr;
 use ark_groth16::{Groth16, Proof, VerifyingKey};
 use ark_serialize::CanonicalSerialize;
 use ark_snark::SNARK;
-use g16ckt::{Groth16VerifyInput, circuit::CircuitBuilder, groth16_verify};
+use g16ckt::{
+    Groth16VerifyInput,
+    circuit::{CircuitBuilder, StreamingResult},
+    groth16_verify,
+};
 use serde::Deserialize;
 use std::{env, fs, str::FromStr, time::Instant};
 
@@ -79,7 +83,7 @@ fn main() {
     );
 
     let start = Instant::now();
-    let result = CircuitBuilder::streaming_execute(
+    let result: StreamingResult<_, _, bool> = CircuitBuilder::streaming_execute(
         Groth16VerifyInput {
             a: proof.a.into_group(),
             b: proof.b.into_group(),
