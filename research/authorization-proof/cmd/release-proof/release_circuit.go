@@ -40,33 +40,28 @@ func (s smtCircuit) selectTargetHash(taproot frontend.Variable, target []uints.U
 	return current
 }
 
-func (s smtCircuit) entryWord64(entry []uints.U8, word int) frontend.Variable {
-	raw := entry[word*32 : (word+1)*32]
-	for _, b := range raw[:24] {
-		s.api.AssertIsEqual(s.b.Value(b), 0)
-	}
-	return s.unsigned(raw[24:])
+func (c *releaseCircuit) Define(api frontend.API) error {
+	return c.defineRelease(api, testAuthorityCheckpointVerifier{
+		roster: c.Roster, indices: c.Signers, signatures: c.Signatures,
+	})
 }
 
-func (c *releaseCircuit) Define(api frontend.API) error {
+func (c *releaseCircuit) defineRelease(api frontend.API, checkpoint CheckpointVerifier) error {
 	s, err := newSMT(api)
 	if err != nil {
 		return err
 	}
 	constant := uints.NewU8Array
 	height, hash, state := s.bytes(c.Height[:]), s.bytes(c.BlockHash[:]), s.bytes(c.StateRoot[:])
-	pointDigest, err := assertCheckpoint(s, height, hash, state, c.Roster, c.Signers, c.Signatures)
+	pointDigest, err := checkpoint.AssertCheckpoint(s, height, hash, state)
 	if err != nil {
 		return err
 	}
 
 	entry := s.bytes(c.BatchEntry[:])
-	submitted, finalizes := s.entryWord64(entry, 12), s.entryWord64(entry, 13)
-	api.AssertIsEqual(s.entryWord64(entry, 0), 1)
-	api.AssertIsEqual(s.entryWord64(entry, 16), 0)
-	api.AssertIsDifferent(submitted, 0)
-	api.AssertIsEqual(finalizes, api.Add(submitted, 30))
-	api.AssertIsLessOrEqual(finalizes, s.unsigned(height))
+	if err := checkpoint.AssertEligible(s, height, entry); err != nil {
+		return err
+	}
 
 	contract, target, signed := s.bytes(c.Contract[:]), s.bytes(c.Target[:]), s.bytes(c.SignedDigest[:])
 	api.AssertIsBoolean(c.Taproot)

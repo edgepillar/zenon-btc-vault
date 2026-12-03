@@ -72,8 +72,7 @@ func (r authorityRoster) sign(c checkpoint, selected [quorumSize]int) ([quorumSi
 	return signatures, nil
 }
 
-func assertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8, roster [rosterSize]eddsa.PublicKey,
-	indices [quorumSize]frontend.Variable, signatures [quorumSize]eddsa.Signature) ([]uints.U8, error) {
+func (v testAuthorityCheckpointVerifier) AssertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8) ([]uints.U8, error) {
 	constant := uints.NewU8Array
 	hash := s.sum(constant([]byte(checkpointDomain)), constant(sourceContext[:8]), constant(fixedHex(sourceGenesis)),
 		height, blockHash, root)
@@ -89,10 +88,10 @@ func assertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8, roster [
 	h.Write(halves[:]...)
 	message := h.Sum()
 	h.Reset()
-	s.api.AssertIsDifferent(indices[0], indices[1])
-	for i, index := range indices {
+	s.api.AssertIsDifferent(v.indices[0], v.indices[1])
+	for i, index := range v.indices {
 		var selected, x, y frontend.Variable = 0, 0, 0
-		for j, key := range roster {
+		for j, key := range v.roster {
 			match := s.api.IsZero(s.api.Sub(index, j))
 			selected = s.api.Add(selected, match)
 			x = s.api.Add(x, s.api.Mul(match, key.A.X))
@@ -100,7 +99,7 @@ func assertCheckpoint(s smtCircuit, height, blockHash, root []uints.U8, roster [
 		}
 		s.api.AssertIsEqual(selected, 1)
 		pk := eddsa.PublicKey{A: gadgetEdwards.Point{X: x, Y: y}}
-		if err := eddsa.Verify(curve, signatures[i], message, pk, &h); err != nil {
+		if err := eddsa.Verify(curve, v.signatures[i], message, pk, &h); err != nil {
 			return nil, err
 		}
 		h.Reset()
