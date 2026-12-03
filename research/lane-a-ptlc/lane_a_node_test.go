@@ -22,7 +22,11 @@ import (
 )
 
 func TestVaultLaneAIsolatedNode(t *testing.T) {
-	runLaneANode(t, t.TempDir(), nil, "")
+	runLaneANode(t, t.TempDir(), nil, "", false)
+}
+
+func TestVaultLaneAUnlockReorg(t *testing.T) {
+	runLaneANode(t, t.TempDir(), nil, "", true)
 }
 
 const crashAfterUnlockExitCode = 87
@@ -47,7 +51,7 @@ func TestVaultLaneAAbruptRecovery(t *testing.T) {
 	const crashDirEnv = "VAULT_LANE_A_CRASH_TEST_DIR"
 	const receiptName = "confirmed-unlock.json"
 	if dir := os.Getenv(crashDirEnv); dir != "" {
-		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName))
+		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName), false)
 		t.Fatal("child returned without exiting at the confirmed unlock")
 	}
 
@@ -70,10 +74,10 @@ func TestVaultLaneAAbruptRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("child exited without node shutdown after the confirmed unlock at momentum %d", recovery.Height)
-	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "")
+	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "", false)
 }
 
-func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string) {
+func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string, rollbackAfterReceive bool) {
 	t.Helper()
 	const (
 		chainID   uint64 = 1777
@@ -277,7 +281,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		}
 		return received
 	}
-	receivePayout := func(execution *nom.AccountBlock, payee *wallet.KeyPair, amount common.Uint256) {
+	receivePayout := func(execution *nom.AccountBlock, payee *wallet.KeyPair, amount common.Uint256) types.Hash {
 		t.Helper()
 		if len(execution.DescendantBlocks) != 1 {
 			t.Fatalf("contract receive has %d descendants, want 1", len(execution.DescendantBlocks))
@@ -325,10 +329,12 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		if !hasReceived(payee.Address, payout.Hash) {
 			t.Fatal("confirmed payout was not recorded as received")
 		}
+		return receive.Hash
 	}
 
 	firstAmount, secondAmount := common.FromUint64(12_345), common.FromUint64(23_456)
 	var earlyTiming timingObservation
+	var firstEntry []byte
 	if recovery == nil {
 		if active() {
 			t.Fatal("PTLC spork must be inactive at genesis")
@@ -361,6 +367,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma, createData)
 		timeoutLock, timeoutCreate := ptlcCall(locker, secondAmount, pow.EmbeddedSimplePlasma, createData)
 		lockBytes, timeoutBytes := entry(lock.Hash), entry(timeoutLock.Hash)
+		firstEntry = lockBytes
 		if len(create.DescendantBlocks) != 0 || len(timeoutCreate.DescendantBlocks) != 0 ||
 			len(lockBytes) == 0 || len(timeoutBytes) == 0 {
 			t.Fatal("both confirmed Create calls must store the locks without paying either recipient")
@@ -413,7 +420,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 	if !active() || n.MomentumPool().Height() != recovery.Height || n.MomentumPool().Hash() != recovery.Tip {
 		t.Fatal("recovered node must retain activation and the exact confirmed unlock tip")
 	}
-	confirm(&nom.AccountBlock{Hash: recovery.UnlockSend, BlockType: nom.BlockTypeUserSend})
+	unlocked := confirm(&nom.AccountBlock{Hash: recovery.UnlockSend, BlockType: nom.BlockTypeUserSend})
 	execution := confirm(&nom.AccountBlock{Hash: recovery.UnlockReceive, BlockType: nom.BlockTypeContractReceive})
 	if execution.FromBlockHash != recovery.UnlockSend || entry(recovery.FirstLock) != nil ||
 		len(recovery.TimeoutEntry) == 0 || !bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
@@ -421,8 +428,63 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		t.Fatal("reopened node must retain the unlock and consume only its original lock")
 	}
 	t.Logf("reopened the confirmed unlock before the user receive at momentum %d", n.MomentumPool().Height())
-	receivePayout(execution, recipient, firstAmount)
+	firstReceive := receivePayout(execution, recipient, firstAmount)
 	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
+	if rollbackAfterReceive {
+		oldHeight, oldHash := n.MomentumPool().Height(), n.MomentumPool().Hash()
+		if err := n.MomentumPool().RollbackTo(earlyTiming.Height); err != nil {
+			t.Fatalf("replace the confirmed unlock branch: %v", err)
+		}
+		if n.MomentumPool().Height() != earlyTiming.Height ||
+			n.MomentumPool().Hash().String() != earlyTiming.MomentumHash {
+			t.Fatal("rollback must return to the exact confirmed lock checkpoint")
+		}
+		lockedAmount, overflow := firstAmount.Add(secondAmount)
+		lockedLocker, underflow := recovery.LockerStart.Sub(lockedAmount)
+		lockedContract, contractOverflow := recovery.ContractStart.Add(lockedAmount)
+		if overflow || underflow || contractOverflow {
+			t.Fatal("fixture balances cannot represent both locks")
+		}
+		requireRestoredLocks := func() {
+			t.Helper()
+			if !active() || !bytes.Equal(entry(recovery.FirstLock), firstEntry) ||
+				!bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+				balance(locker.Address) != lockedLocker || balance(recipient.Address) != recovery.RecipientStart ||
+				balance(types.PtlcContract) != lockedContract {
+				t.Fatal("the canonical state must restore both exact locks and remove the recipient credit")
+			}
+			store, release := n.MomentumPool().GetFrontierMomentumStore()
+			defer release()
+			for _, hash := range []types.Hash{recovery.UnlockSend, recovery.UnlockReceive, recovery.Payout, firstReceive} {
+				if _, confirmed, err := store.GetBlockConfirmationHeight(hash); err != nil || confirmed {
+					t.Fatalf("replaced account block still has canonical confirmation: confirmed=%t err=%v", confirmed, err)
+				}
+			}
+		}
+		requireRestoredLocks()
+		restart()
+		for n.MomentumPool().Height() < oldHeight {
+			produce()
+		}
+		if n.MomentumPool().Hash() == oldHash {
+			t.Fatal("the replacement chain must reach the same height with a different tip")
+		}
+		requireRestoredLocks()
+		t.Logf("replacement Momentum %d restored both locks and removed the original unlock and receive", oldHeight)
+
+		send, replacement := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, unlocked.Data)
+		replacementReceive := receivePayout(replacement, recipient, firstAmount)
+		wantRecipient, overflow := recovery.RecipientStart.Add(firstAmount)
+		wantContract, contractOverflow := recovery.ContractStart.Add(secondAmount)
+		if overflow || contractOverflow || send.Hash == recovery.UnlockSend || replacementReceive == firstReceive ||
+			entry(recovery.FirstLock) != nil || !bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+			balance(locker.Address) != lockedLocker || balance(recipient.Address) != wantRecipient ||
+			balance(types.PtlcContract) != wantContract {
+			t.Fatal("the replacement branch must record exactly one recipient credit and keep the independent lock")
+		}
+		t.Logf("replacement-branch unlock and exactly one recipient credit confirmed at Momentum %d", n.MomentumPool().Height())
+		return
+	}
 
 	frontier, err := n.MomentumPool().Frontier()
 	if err != nil {
