@@ -9,7 +9,24 @@ from unittest.mock import Mock, patch
 
 from regtest import BitcoinRPC, RegtestError
 from vault_evidence import native_checkpoint, regtest_release
+from vault_evidence.proofs import b64, digest32, read_json
 from withdrawal_authorization import REGTEST_GENESIS
+
+
+class SettlementTransitionEvidenceTests(unittest.TestCase):
+    def test_replays_paths_at_each_recorded_momentum(self):
+        fixtures = Path(__file__).resolve().parents[1] / "research/zeno-native-checkpoint/fixture"
+        acceptance = read_json(fixtures / "acceptance.json")
+        pending = read_json(fixtures / "pending.json", 8192)
+        commitment = b64(acceptance["commitment"])
+        accepted, eligible = regtest_release.verify_eligible_batch(fixtures, commitment, pending)
+        self.assertEqual((accepted["height"], eligible["height"]), (122, 151))
+        end = digest32(acceptance["chainEnd"])
+        for stage, path, replacement in (("resumed", "cursor", "before"), ("accepted", "anchor", "eligible")):
+            with self.subTest(stage=stage, path=path):
+                changed = {**acceptance, stage: {**acceptance[stage], path: acceptance[replacement][path]}}
+                with self.assertRaisesRegex(RegtestError, "State proof did not reproduce the selected root"):
+                    regtest_release.verify_settlement_paths(changed, commitment, end)
 
 
 class NativeCheckpointReleaseTests(unittest.TestCase):

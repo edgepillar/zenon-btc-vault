@@ -11,8 +11,8 @@ import sys
 from regtest import RegtestError, require
 from withdrawal_authorization import REGTEST_GENESIS
 
-from .proofs import b64, check_proof, digest32, read_leaf, word, zenon_address_bytes
-from .regtest_release import GUEST_KEY, MODULE
+from .proofs import b64, check_proof, digest32, read_leaf, zenon_address_bytes
+from .regtest_release import GUEST_KEY, MODULE, verify_settlement_paths
 
 
 PROFILE = Path(__file__).resolve().parents[1] / "research" / "zeno-release-audit" / "profile.json"
@@ -26,9 +26,6 @@ FILE_LIMITS = {
     "release.json": 4096,
 }
 DOMAIN = pack(">I", 1)
-BATCH_KEY = b"\x02" + DOMAIN + pack(">Q", 4)
-CURSOR_KEY = b"\x03" + DOMAIN
-ANCHOR_KEY = b"\xf1" + DOMAIN
 
 
 def read_evidence(directory, pins):
@@ -108,29 +105,9 @@ def derive_journal(witness, pending, acceptance, commitment):
 
 
 def verify_settlement(acceptance, checkpoints, commitment, end):
-    entries = {}
     for name in ("before", "resumed", "accepted", "eligible"):
-        view = acceptance[name]
-        match_checkpoint(view, checkpoints[name])
-        entry = read_leaf(view, "batch", BATCH_KEY)
-        cursor = read_leaf(view, "cursor", CURSOR_KEY)
-        anchor = read_leaf(view, "anchor", ANCHOR_KEY)
-        if name in ("before", "resumed"):
-            require(entry is None and anchor is None and (word(cursor, 0), word(cursor, 1)) == (4, 4),
-                    "Expected an unaccepted proposal")
-        else:
-            require(entry is not None and anchor == pack(">QQ", 5, 7) + end and
-                    (word(cursor, 0), word(cursor, 1)) == (7, 5), "Unexpected accepted batch or successor cursor")
-            entries[name] = entry
-    require(acceptance["accepted"]["receiveCode"] == 1 and entries["accepted"] == entries["eligible"],
-            "Batch acceptance differs from the eligible entry")
-    entry = entries["eligible"]
-    require(entry[96:320] == commitment[46:270] and word(entry, 0) == 1 and
-            word(entry, 1) == int.from_bytes(commitment[30:38], "big") and
-            word(entry, 2) == int.from_bytes(commitment[38:46], "big"), "Batch entry does not bind the commitment")
-    submitted, deadline = word(entry, 12), word(entry, 13)
-    require(0 < submitted <= acceptance["accepted"]["height"] < deadline and deadline - submitted == 30 and
-            word(entry, 16) == 0 and acceptance["eligible"]["finalizeAtHeight"] == deadline, "Withdrawal delay differs")
+        match_checkpoint(acceptance[name], checkpoints[name])
+    deadline = verify_settlement_paths(acceptance, commitment, end)
     select_release_checkpoint(acceptance["eligible"], checkpoints["eligible"], deadline)
     check_checkpoint_controls(acceptance, checkpoints["eligible"], deadline)
     return deadline
