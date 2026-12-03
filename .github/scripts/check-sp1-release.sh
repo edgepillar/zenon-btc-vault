@@ -29,14 +29,9 @@ mkdir -m 700 "$build_root/sp1-bin" "$build_root/succinct" "$build_root/sp1-elf"
 export PATH="$build_root/sp1-bin:$PATH"
 
 cd "$profile/guest"
-timeout --kill-after=5s 4m cargo +stable generate-lockfile
-# Restore the transitive release used to build the archived program.
-timeout --kill-after=5s 4m cargo +stable update -p byteorder --precise 1.5.0
 guest_lock_sha="$(sha256sum < Cargo.lock)"
 printf 'RELEASE_SP1_GUEST_LOCK_SHA256 %s\n' "${guest_lock_sha%% *}"
-if [[ "$mode" != guest && "$mode" != execute ]]; then
-  test "${guest_lock_sha%% *}" = f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6
-fi
+test "${guest_lock_sha%% *}" = f8df9201cc6b14bd83f5f0bfb9d67a5546c6f469107fba69dffbaa5fad429be6
 timeout --kill-after=5s 6m cargo +stable test --locked --release --test retained -- --nocapture
 echo 'RELEASE_SP1_NATIVE_PROFILE_VERIFIED'
 
