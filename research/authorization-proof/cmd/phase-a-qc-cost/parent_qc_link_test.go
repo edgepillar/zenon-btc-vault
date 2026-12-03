@@ -76,6 +76,8 @@ func fixtureSuccessor(parent [momentumPreimageBytes]byte) [momentumPreimageBytes
 	copy(successor[momentumPreviousOffset:momentumHeightOffset], parentHash[:])
 	height := binary.BigEndian.Uint64(parent[momentumHeightOffset:])
 	binary.BigEndian.PutUint64(successor[momentumHeightOffset:], height+1)
+	stateRoot := sha3.Sum256([]byte("successor state"))
+	copy(successor[momentumRootOffset:], stateRoot[:])
 	return successor
 }
 
@@ -108,6 +110,8 @@ func TestPhaseAParentQCLinkCost(t *testing.T) {
 	wrongHash := valid
 	successorHash := sha3.Sum256(successor[:])
 	wrongHash.SuccessorHash[31] = uints.NewU8(successorHash[31] ^ 1)
+	wrongCertifiedRoot := valid
+	copy(wrongCertifiedRoot.Certified.Header.Root[:], uints.NewU8Array(successor[momentumRootOffset:]))
 	wrongSuccessorVersion := successor
 	binary.BigEndian.PutUint64(wrongSuccessorVersion[:], 2)
 	wrongParentVersion := parent
@@ -135,6 +139,7 @@ func TestPhaseAParentQCLinkCost(t *testing.T) {
 		{"successor_references_another_parent", withSuccessor(valid, wrongPrevious), false},
 		{"successor_skips_height", withSuccessor(valid, wrongHeight), false},
 		{"different_public_successor_hash", wrongHash, false},
+		{"successor_root_substituted_for_certified_root", wrongCertifiedRoot, false},
 		{"v2_successor", withSuccessor(valid, wrongSuccessorVersion), false},
 		{"signed_v2_parent", certifiedParentWitness(t, wrongParentVersion, chain), false},
 		{"signed_parent_and_successor_on_another_chain", certifiedParentWitness(t, wrongChain, chain), false},
