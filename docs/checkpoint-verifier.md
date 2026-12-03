@@ -35,6 +35,32 @@ release relation. The test-only stub refuses circuit compilation. Phase A
 proof generation requires a real QC and anchor verifier with upstream
 vectors and applicable dependency audit coverage.
 
+## Proposed Bitcoin checkpoint vector
+
+The reference format uses a 48-byte payload and a 50-byte Bitcoin
+`OP_RETURN` script. The payload starts with `ZNN1`, a big-endian
+32-bit epoch and a big-endian 64-bit height. The remaining 32 bytes
+hold the full SHA-256 digest of this preimage.
+
+```text
+"zenon-btc-vault/phase-a-checkpoint" || 00 || 01
+|| be_u64(chain_id) || genesis[32]
+|| "ZNN1" || be_u32(epoch) || be_u64(height)
+|| momentum_hash[32] || state_root[32] || qc_hash[32]
+```
+
+The fixture compares a fixed payload vector and changes each bound
+field independently. Its Bitcoin Core regtest mines the vector in a
+funded transaction, recovers the exact zero-value script after two
+confirmations, and checks the transaction inclusion proof. Reconfirming
+the same transaction at the same height after a reorg requires the new
+block's inclusion proof. The old proof is rejected by the regtest node.
+
+These controls cover the proposed wire representation and Core's
+active-chain inclusion view. The Phase A verifier still needs the
+consensus-selected anchor profile, Bitcoin header and work validation,
+and a QC that certifies the recorded Momentum and state root.
+
 ## BLS12-381 pairing measurement
 
 Vault revision `ada8ba82e1060f82de6cfe2339c7fd59d69e8404` measured

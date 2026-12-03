@@ -20,10 +20,13 @@ jobs:
       - name: Run unit tests
         run: python3 -B -m unittest discover -s tests -v
 
-      - name: Run legacy and Taproot vault integrations against Bitcoin Core 32.1
+      - name: Run Vault and checkpoint regtests against Bitcoin Core 32.1
         shell: bash
         run: |
           umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work_dir="$(mktemp -d "${RUNNER_TEMP}/zenon-btc-vault.XXXXXX")"
           bash .github/scripts/install-bitcoind.sh "$work_dir"
           datadir="$(mktemp -d "${work_dir}/regtest-data.XXXXXX")"
@@ -34,3 +37,5 @@ jobs:
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
           staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
           python3 -B -m tests.regtest_staged_taproot "$staged_datadir" "${work_dir}/bitcoind"
+          anchor_datadir="$(mktemp -d "${work_dir}/regtest-phase-a-anchor.XXXXXX")"
+          python3 -B -m tests.regtest_phase_a_anchor "$anchor_datadir" "${work_dir}/bitcoind"
