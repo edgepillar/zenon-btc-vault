@@ -2,7 +2,7 @@ name: Registered Vault release replay
 
 on:
   push:
-    branches: [codex/vault-registered-release-replay, codex/vault-release-receipt-tip]
+    branches: [codex/vault-registered-release-replay, codex/vault-release-receipt-tip, codex/vault-proof-b-build-audit]
 
 permissions:
   actions: read
@@ -11,13 +11,14 @@ permissions:
 jobs:
   replay:
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
       AUDITOR_SHA: c735e313f08854c14b393a3e3be4f584f6209bd6
       SOURCE_RUN: '46820756817'
       SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      REBUILD_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
     steps:
       - name: Reserve the isolated replay workspace
         shell: bash
@@ -39,6 +40,18 @@ jobs:
         with:
           ref: ${{ env.AUDITOR_SHA }}
           path: retained-audit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_name == 'codex/vault-proof-b-build-audit'
+        with:
+          ref: ${{ env.REBUILD_SHA }}
+          path: rebuild-a
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.ref_name == 'codex/vault-proof-b-build-audit'
+        with:
+          ref: ${{ env.REBUILD_SHA }}
+          path: rebuild-b
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
@@ -64,7 +77,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$AUDITOR_SHA"
           bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
 
-      - name: Build the combined release and checkpoint verifiers
+      - name: Build the checkpoint verifiers
         shell: bash
         timeout-minutes: 6
         run: |
@@ -73,8 +86,21 @@ jobs:
           bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
           GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
             research/zeno-native-checkpoint/verify-signatures.go
-          cd research/authorization-proof
+
+      - name: Build the combined release verifier
+        if: github.ref_name != 'codex/vault-proof-b-build-audit'
+        shell: bash
+        timeout-minutes: 3
+        working-directory: research/authorization-proof
+        run: |
           go build -mod=readonly -trimpath -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Compare independently built Linux release verifiers
+        if: github.ref_name == 'codex/vault-proof-b-build-audit'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          bash .github/scripts/rebuild-release-verifier.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify the original Proof B and compare the reconstructed Settlement input
         shell: bash
