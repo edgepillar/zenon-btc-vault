@@ -269,13 +269,10 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 	if entryPresent(timeoutLock.Hash) {
 		t.Fatal("Reclaim must consume the expired lock")
 	}
-	wantLocker, err := lockerStart.Sub(firstAmount)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRecipient, err := recipientStart.Add(firstAmount)
-	if err != nil {
-		t.Fatal(err)
+	wantLocker, underflow := lockerStart.Sub(firstAmount)
+	wantRecipient, overflow := recipientStart.Add(firstAmount)
+	if underflow || overflow {
+		t.Fatal("fixture balances cannot represent the expected ZNN transfer")
 	}
 	if balance(locker.Address) != wantLocker || balance(recipient.Address) != wantRecipient ||
 		balance(types.PtlcContract) != contractStart {
