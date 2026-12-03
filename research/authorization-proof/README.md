@@ -1,5 +1,10 @@
 # Groth16 authorization statement for the Zeno vault fixture
 
+The [Proof B release circuit](cmd/release-proof/) binds the accepted
+Settlement entry to the registered Taproot payout. See the
+[architecture decisions](../../docs/architecture-decisions.md) for
+its checkpoint, registration and verification requirements.
+
 This experiment proves the successful authorization call in the recorded
 [Zeno execution replay](../zeno-execution-replay/README.md). The verifier selects
 its expected statement by re-executing the digest-pinned devnet capture and

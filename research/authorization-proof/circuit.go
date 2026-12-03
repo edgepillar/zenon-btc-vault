@@ -7,7 +7,8 @@ import (
 
 	"github.com/consensys/gnark/frontend"
 	"github.com/consensys/gnark/std/math/uints"
-	"github.com/consensys/gnark/std/permutation/keccakf"
+
+	"github.com/edgepillar/zenon-btc-vault/research/authorization-proof/internal/bitsha3"
 )
 
 const (
@@ -44,53 +45,6 @@ type authorizationCircuit struct {
 	Target    [bitcoinTargetLen]frontend.Variable
 }
 
-// constrainBytes uses bit decomposition for width checks. All packed bytes
-// feed the upstream Keccak-f circuit without byte lookup commitments.
-func constrainBytes(api frontend.API, b *uints.Bytes, src []frontend.Variable) []uints.U8 {
-	result := make([]uints.U8, len(src))
-	for i, v := range src {
-		result[i] = b.FromBits(api.ToBinary(v, 8)...)
-	}
-	return result
-}
-
-// fixedSHA3 uses fixed-length FIPS 202 padding and bitwise absorption with
-// gnark's Keccak-f permutation. It keeps the relation in ordinary R1CS.
-func fixedSHA3(api frontend.API, b *uints.Bytes, u *uints.BinaryField[uints.U64], parts ...[]uints.U8) []uints.U8 {
-	const rate = 136
-	var message []uints.U8
-	for _, part := range parts {
-		message = append(message, part...)
-	}
-	padding := make([]byte, rate-len(message)%rate)
-	padding[0] = 0x06
-	padding[len(padding)-1] |= 0x80
-	message = append(message, uints.NewU8Array(padding)...)
-
-	var state [25]uints.U64
-	for lane := range state {
-		state[lane] = uints.NewU64(0)
-	}
-	for offset := 0; offset < len(message); offset += rate {
-		for lane := 0; lane < rate/8; lane++ {
-			bits := u.ToBits(state[lane])
-			for j := 0; j < 8; j++ {
-				in := b.ToBits(message[offset+lane*8+j])
-				for k := range in {
-					bits[j*8+k] = api.Xor(bits[j*8+k], in[k])
-				}
-			}
-			state[lane] = u.FromBits(bits...)
-		}
-		state = keccakf.Permute(u, state)
-	}
-	out := make([]uints.U8, 0, 32)
-	for _, lane := range state[:4] {
-		out = append(out, u.UnpackLSB(lane)...)
-	}
-	return out
-}
-
 func (c *authorizationCircuit) Define(api frontend.API) error {
 	b, err := uints.NewBytes(api)
 	if err != nil {
@@ -100,13 +54,13 @@ func (c *authorizationCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	pub := constrainBytes(api, b, c.Statement[:])
-	context := constrainBytes(api, b, c.Context[:])
-	caller := constrainBytes(api, b, c.Caller[:])
-	send := constrainBytes(api, b, c.SendHash[:])
-	target := constrainBytes(api, b, c.Target[:])
+	pub := bitsha3.Bytes(api, b, c.Statement[:])
+	context := bitsha3.Bytes(api, b, c.Context[:])
+	caller := bitsha3.Bytes(api, b, c.Caller[:])
+	send := bitsha3.Bytes(api, b, c.SendHash[:])
+	target := bitsha3.Bytes(api, b, c.Target[:])
 	constant := uints.NewU8Array
-	hash := func(parts ...[]uints.U8) []uints.U8 { return fixedSHA3(api, b, u, parts...) }
+	hash := func(parts ...[]uints.U8) []uints.U8 { return bitsha3.Sum256(api, b, u, parts...) }
 
 	for i, x := range custodian {
 		b.AssertIsEqual(caller[i], uints.NewU8(x))

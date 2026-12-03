@@ -2,24 +2,21 @@
 
 import argparse
 from dataclasses import asdict
-from hashlib import sha256
-from io import BytesIO
 import json
-import stat
 from struct import error as StructError, unpack
 import sys
-from zipfile import BadZipFile, Path, ZipFile
+from zipfile import BadZipFile
 
 from mock_release import Withdrawal
 from regtest import VAULT_SATS, RegtestError, require
 from withdrawal_authorization import REGTEST_GENESIS
 
+from .archives import checked_archive, verify_manifest
 from .check_statement import reconstruct_statement
-from .proofs import b64, digest32, read_json
+from .proofs import b64, read_json
 from .regtest_release import verify_contract
 
 
-MAX_ARCHIVE_BYTES = 100 * 1024
 MEMBER_LIMITS = {
     "authorization.json": 16_384,
     "pending.json": 8_192,
@@ -31,31 +28,8 @@ MEMBER_LIMITS = {
 
 
 def verify_archive(stream, byte_count, expected_digest):
-    require(0 < byte_count <= MAX_ARCHIVE_BYTES, "Capture archive exceeds its transport limit")
-    data = stream.read(byte_count + 1)
-    require(len(data) == byte_count and sha256(data).digest() == digest32(expected_digest),
-            "Capture archive does not match its original digest and size")
-
-    with ZipFile(BytesIO(data)) as archive:
-        members = archive.infolist()
-        require(len(members) == len(MEMBER_LIMITS) and {item.filename for item in members} == set(MEMBER_LIMITS),
-                "Unexpected capture archive members")
-        for member in members:
-            mode = stat.S_IFMT(member.external_attr >> 16)
-            require(mode in (0, stat.S_IFREG) and 0 < member.file_size <= MEMBER_LIMITS[member.filename],
-                    "Capture archive contains an invalid member type or size")
-
-        root = Path(archive)
-        manifest = {}
-        for line in (root / "capture.sha256").read_text(encoding="ascii").splitlines():
-            digest, name = line.split("  ", 1)
-            require(name in MEMBER_LIMITS and name != "capture.sha256" and name not in manifest,
-                    "Unexpected capture manifest entry")
-            require(sha256((root / name).read_bytes()).digest() == digest32(digest),
-                    "Capture member does not match the manifest")
-            manifest[name] = digest
-        require(set(manifest) == MEMBER_LIMITS.keys() - {"capture.sha256"}, "Capture manifest is incomplete")
-
+    with checked_archive(stream, byte_count, expected_digest, MEMBER_LIMITS) as root:
+        manifest = verify_manifest(root, "capture.sha256", MEMBER_LIMITS)
         raw_target = (root / "target.hex").read_bytes()
         target = bytes.fromhex(raw_target.decode("ascii"))
         require(len(target) == 112 and raw_target == target.hex().encode("ascii") + b"\n" and
