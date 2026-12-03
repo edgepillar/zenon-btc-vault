@@ -42,11 +42,13 @@ type payableSettlementCapture struct {
 	State      payableSettlementState
 }
 
+const payableSettlementPaths = 3
+
 type payableSettlementSelection struct {
 	height     uint64
 	root       digest
 	commitment []byte
-	paths      [3]membership
+	paths      [payableSettlementPaths]membership
 }
 
 func payableSettlementKeys() [3][]byte {

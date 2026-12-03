@@ -2,7 +2,7 @@ name: Payable devnet Proof B qualification
 
 on:
   push:
-    branches: [payable-proof-b, payable-proof-b-outer-profile]
+    branches: [payable-proof-b, payable-proof-b-single-group]
 
 permissions:
   actions: read
@@ -83,13 +83,23 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Compile the complete outer circuit and check the SP1 commitment format
-        if: github.ref_name == 'payable-proof-b-outer-profile'
+        if: github.ref_name == 'payable-proof-b-single-group'
         shell: bash
         working-directory: research/authorization-proof
         env:
           PAYABLE_ACCEPTANCE_DIR: ${{ runner.temp }}/payable-proof-b-state
         run: |
           format='PAYABLE_PROOF_B_OUTER_COMPILE elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=15s 26m /usr/bin/time -f "$format" \
-            go test -mod=readonly -count=1 -timeout 25m -v \
-              -run '^TestPayableProofBOuterCommitmentProfile$' ./cmd/release-proof
+          status=0
+          sudo systemd-run --wait --pipe --unit=payable-proof-b-outer-profile \
+            --uid="$(id -u)" --gid="$(id -g)" --working-directory="$PWD" \
+            --property=MemoryAccounting=yes --property=MemoryHigh=12G --property=MemoryMax=13G \
+            --setenv="PAYABLE_ACCEPTANCE_DIR=$PAYABLE_ACCEPTANCE_DIR" \
+            --setenv="GOMODCACHE=$(go env GOMODCACHE)" --setenv="GOCACHE=$(go env GOCACHE)" \
+            --setenv=GOTOOLCHAIN=local --setenv=GOWORK=off --setenv=GOMAXPROCS=2 \
+            --setenv=GOMEMLIMIT=10GiB --setenv=GOGC=50 \
+            /usr/bin/timeout --kill-after=15s 26m /usr/bin/time -f "$format" \
+              "$(command -v go)" test -mod=readonly -count=1 -timeout 25m -v \
+              -run '^TestPayableProofBOuterCommitmentProfile$' ./cmd/release-proof || status=$?
+          systemctl show payable-proof-b-outer-profile --property=Result,ExecMainStatus,MemoryPeak || true
+          exit "$status"

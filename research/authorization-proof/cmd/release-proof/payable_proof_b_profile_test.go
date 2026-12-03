@@ -68,6 +68,6 @@ func TestPayableProofBOuterCommitmentProfile(t *testing.T) {
 	if externalWires != 0 {
 		t.Fatalf("the SP1 guest expects only private committed wires, got %d external wires", externalWires)
 	}
-	fmt.Printf("PAYABLE_PROOF_B_OUTER_PROFILE paths=13 groups=%d entry_bytes=%d constraints=%d public=%d commitments=%d external_committed_wires=%d\n",
-		payableGroupCount, entryBytes, cs.GetNbConstraints(), public, len(commitments), externalWires)
+	fmt.Printf("PAYABLE_PROOF_B_OUTER_PROFILE paths=%d groups=%d entry_bytes=%d constraints=%d public=%d commitments=%d external_committed_wires=%d\n",
+		payableProofBPaths, payableGroupCount, entryBytes, cs.GetNbConstraints(), public, len(commitments), externalWires)
 }

@@ -22,10 +22,11 @@ const (
 	payableProofBSchema = "zenon-btc-vault/payable-devnet-release-proof-bn254-v1"
 	payableProofAGuest  = "0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da"
 	payableProofAKey    = "b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb"
-	payableGroupCount   = 1 + payableClaimCount
+	payableProofBPaths  = payableSettlementPaths + payableClaimCount*payableClaimPaths
+	payableGroupCount   = 1
 )
 
-var payableGroupSizes = [payableGroupCount]int{3, payableClaimPaths, payableClaimPaths}
+var payableGroupSizes = [payableGroupCount]int{payableProofBPaths}
 
 type payableProofBCase struct {
 	settlement    payableSettlementSelection
@@ -265,8 +266,9 @@ func createPayableProofB(c payableProofBCase, roster authorityRoster, keys relea
 	if err := verifyPayableProofB(bundle, instance, shaHex(bundle.VerifyingKey)); err != nil {
 		return bundle, err
 	}
-	fmt.Printf("PAYABLE_PROOF_B_VERIFIED paths=13 groups=3 cutoff=%d proof_bytes=%d key_bytes=%d commitments=%d\n",
-		c.checkpoint.height, proofBytes.Len(), keyBytes.Len(), len(proof.(*bn254.Proof).Commitments))
+	fmt.Printf("PAYABLE_PROOF_B_VERIFIED paths=%d groups=%d cutoff=%d proof_bytes=%d key_bytes=%d commitments=%d\n",
+		payableProofBPaths, payableGroupCount, c.checkpoint.height, proofBytes.Len(), keyBytes.Len(),
+		len(proof.(*bn254.Proof).Commitments))
 	return bundle, nil
 }
 

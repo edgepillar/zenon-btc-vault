@@ -146,7 +146,7 @@ func assignPayablePathGroups(groups [][]membership, depth int, keys releaseKeySo
 		return nil, errors.New("expected at least one payable path group")
 	}
 	for _, group := range groups {
-		if len(group) == 0 || len(group) > payableClaimPaths {
+		if len(group) == 0 || len(group) > payableProofBPaths {
 			return nil, errors.New("invalid payable path group size")
 		}
 	}
