@@ -55,7 +55,7 @@ type payableProofBCircuit struct {
 	GroupProofs   [payableGroupCount]pathsProof
 	GroupKeys     [payableGroupCount]pathsKey `gnark:"-"`
 	Roster        [rosterSize]eddsa.PublicKey `gnark:"-"`
-	RosterDigest  digest                     `gnark:"-"`
+	RosterDigest  digest                      `gnark:"-"`
 }
 
 func (c *payableProofBCircuit) Define(api frontend.API) error {
