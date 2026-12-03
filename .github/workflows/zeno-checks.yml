@@ -24,9 +24,16 @@ on:
         type: boolean
         default: false
       compare_registered_program:
-        description: Compare rebuilt bytes to the historical registered program
+        description: Compare rebuilt bytes to the recorded program
         type: boolean
         default: false
+      registered_program_source:
+        description: Producer to verify when compare_registered_program is enabled
+        type: choice
+        default: historical
+        options:
+          - historical
+          - three-call
 
 permissions:
   contents: read
@@ -401,11 +408,13 @@ jobs:
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GIT_TERMINAL_PROMPT: '0'
-      HELD_SOURCE: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
-      COMBINED_SOURCE: c6c83e25976a07bef2ac8370d6123970ff96db4c
-      HELD_RUN: '46820756817'
-      # The selected producer logged this workspace suffix in job 143257103401, attempt 1.
-      HELD_WORKSPACE_SUFFIX: '9WfRA9'
+      HELD_SOURCE: ${{ inputs.registered_program_source == 'three-call' && 'c6c83e25976a07bef2ac8370d6123970ff96db4c' || '6136c3e25c1f89faf7a38c0c91e09dc50dce0278' }}
+      COMBINED_SOURCE: ${{ github.sha }}
+      HELD_RUN: ${{ inputs.registered_program_source == 'three-call' && '47181613501' || '46820756817' }}
+      HELD_ARCHIVE: ${{ inputs.registered_program_source == 'three-call' && '15769228465' || '15579713423' }}
+      HELD_ARCHIVE_SHA: ${{ inputs.registered_program_source == 'three-call' && '301a8e55cfb2cc2e0f74d013b4dc3705b2e2dcaa71c8b40891af0fb49a75c170' || '2f632deafefc7a37506ad2769a6e87d59195fa6e9a433d934153152cf3331d5e' }}
+      # The producer logs for jobs 144528480281 and 143257103401 record the corresponding workspace suffixes.
+      HELD_WORKSPACE_SUFFIX: ${{ inputs.registered_program_source == 'three-call' && 'tIkMmZ' || '9WfRA9' }}
     steps:
       - name: Reserve the build workspace
         shell: bash
@@ -497,6 +506,7 @@ jobs:
             > "$AUDIT_WORK/archives.json"
           read -r artifact bytes digest < <(jq -er '
             .artifacts[] | select(.name == "zeno-validity-release-registered-instance") |
+            select(.id == (env.HELD_ARCHIVE | tonumber) and .sha256 == env.HELD_ARCHIVE_SHA) |
             [.id, .bytes, .sha256] | @tsv
           ' "$AUDIT_WORK/archives.json")
           timeout --kill-after=5s 35s gh api --allow-escape-sequences \
@@ -519,11 +529,16 @@ jobs:
             --slurpfile no_cgo "$evidence/held-no-cgo.json" --slurpfile host "$evidence/build-host.json" '
             def third_party: .sourcePackages | with_entries(select(.value.module |
               startswith("github.com/edgepillar/zenon-btc-vault/") | not));
+            def vault: .sourcePackages | with_entries(select(.value.module |
+              startswith("github.com/edgepillar/zenon-btc-vault/")));
             . as $held | $combined[0] as $fresh |
-            {originalArtifact: 15579713423, heldSource: .sourceRevision, combinedSource: $fresh.sourceRevision,
+            {producerRun: (env.HELD_RUN | tonumber), producerAttempt: 1,
+             originalArtifact: (env.HELD_ARCHIVE | tonumber), originalArchiveSha256: env.HELD_ARCHIVE_SHA,
+             heldSource: .sourceRevision, combinedSource: $fresh.sourceRevision,
              heldProgram: .binary, registeredProgram: $original[0], combinedProgram: $fresh.binary,
              byteIdenticalHeldBuild: (.binary == $original[0]), sameEmbeddedModules: (.modules == $fresh.modules),
              sameThirdPartySources: (($held | third_party) == ($fresh | third_party)),
+             sameVaultSources: (($held | vault) == ($fresh | vault)),
              cgoPackages: .cgoPackages, heldNoCgoProgram: $no_cgo[0].binary,
              byteIdenticalHeldNoCgoBuild: ($no_cgo[0].binary == $original[0]), buildHost: $host[0],
              thirdPartyPackages: (third_party | length), standardPackages: (.standardPackages | length),

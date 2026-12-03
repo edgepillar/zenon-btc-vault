@@ -78,12 +78,14 @@ tests and nested packages and establishes source differences only.
 · [gnark comparison](https://github.com/Consensys-Incorporated/gnark/compare/3a0fa0f316437854d56bf10a1e75811df9697f46...6c651a19662077489e8ac7a4b356d05a45a2ca46)
 · [gnark-crypto comparison](https://github.com/Consensys-Incorporated/gnark-crypto/compare/703a260c2f991d01e245adf53d20f76af4210c5f...1b28c4e97311e794ff62652e118e446ba6239de5)
 
-The August 2023 Worldcoin report covers the generated Solidity
-Groth16 verifier change in gnark PR 810. The Vault uses the native
-Groth16 verifier and BLS12-377 → BW6-761 → BN254 recursion. Review
-covering those verification paths and the Vault release composition
-at the selected revisions remains open.
-[Worldcoin report, scope and revisions](https://leastauthority.com/wp-content/uploads/2023/08/Worldcoin_Groth16_Verifier_in_EVM_Smart_Contract_Final_Audit_Report.pdf#page=4)
+The Worldcoin report covers the generated Solidity Groth16 verifier.
+Linea Phase 2 covers its PLONK recursion and selected gnark code at
+`7512178a`. The Vault uses native Groth16 and BLS12-377 → BW6-761
+→ BN254 recursion. Review of that verifier, the registered keys and
+public inputs at each recursion layer, and the Vault release composition
+remains open.
+[Worldcoin report](https://leastauthority.com/wp-content/uploads/2023/08/Worldcoin_Groth16_Verifier_in_EVM_Smart_Contract_Final_Audit_Report.pdf#page=4)
+· [Linea Phase 2 report](https://leastauthority.com/wp-content/uploads/2024/12/Least-Authority-Consensys-Software-Inc.-Linea-zkEVM-crypto-beta-v1-Final-Audit-Report.pdf#page=4)
 
 The Zeno checks workflow tests key pinning and can replay the
 retained Taproot proof with changed-instance, commitment and
