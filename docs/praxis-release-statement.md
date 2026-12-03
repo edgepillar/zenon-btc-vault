@@ -149,6 +149,23 @@ ciphertext bytes against the 10 GiB budget. Qualification of paired
 encryption, opening and regtest confirmation requires the original
 packages and a verified wrapped payable proof.
 
+Use the hash-pinned handoff manifest to select the digest of the original
+`bitcoin/registrations.json`. The payable seal records this exact payload
+and independently verifies each parent and sponsor against the public
+registration. Opening checks the wrapped proof, the full ciphertext
+digest and all four signed transaction digests before writing the
+original payload bytes.
+
+```sh
+release-proof praxis-select-payable-sp1 "$work" "$authorizations_sha256" \
+  "$bitcoin_registration_sha256" "$payload_sha256" "$proof_b_key_sha256" "$selection"
+release-proof praxis-encrypt-payable-sp1 "$work" "$sp1_vk" "$selection" "$selection_sha256" \
+  "$registrations" 10737418240 "$ciphertext"
+release-proof praxis-decrypt-payable-sp1 "$work" "$sp1_vk" "$selection" "$selection_sha256" \
+  "$sp1_proof" "$sp1_proof_sha256" "$ciphertext" "$ciphertext_sha256" \
+  "$baby_steps" "$giant_steps" "$opened_registrations"
+```
+
 For one synthetic registration, record streamed ciphertext bytes, peak RAM,
 encryption time, retrieval throughput and decryption latency. Transferring
 7.88 GiB over a steady 100 Mbit/s link alone takes at least 11 minutes before

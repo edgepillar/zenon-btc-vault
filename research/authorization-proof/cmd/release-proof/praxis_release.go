@@ -241,28 +241,7 @@ func praxisPayoutLength(length string) (int, error) {
 func (r praxisRegistration) sealingPlan(payloadBytes int, header io.Reader) (praxisSealingPlan, error) {
 	var plan praxisSealingPlan
 	if r.sp1 != nil {
-		statement, err := r.sp1.publicStatement()
-		if err != nil {
-			return plan, err
-		}
-		parameters := r.sp1Parameters()
-		plan.size, err = praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
-		if err != nil {
-			return plan, err
-		}
-		if plan.size > sp1PraxisCiphertextCap {
-			return plan, praxis.ErrCiphertextBudget
-		}
-		if header != nil {
-			if err := praxis.CheckBN254CiphertextHeader(parameters, statement, r.binding, payloadBytes, header, plan.size); err != nil {
-				return plan, err
-			}
-		}
-		plan.statementDigest = statement.StatementDigest
-		plan.encrypt = func(ctx context.Context, payload []byte, dst io.Writer, budget int64) (int64, error) {
-			return praxis.EncryptBN254(ctx, parameters, statement, r.binding, payload, dst, budget)
-		}
-		return plan, nil
+		return r.sp1.sealingPlan(r.sp1Parameters(), r.binding, payloadBytes, header)
 	}
 	statement, err := r.publicStatement()
 	if err != nil {
@@ -281,6 +260,32 @@ func (r praxisRegistration) sealingPlan(payloadBytes int, header io.Reader) (pra
 	plan.statementDigest = statement.StatementDigest
 	plan.encrypt = func(ctx context.Context, payload []byte, dst io.Writer, budget int64) (int64, error) {
 		return praxis.Encrypt(ctx, parameters, statement, r.binding, payload, dst, budget)
+	}
+	return plan, nil
+}
+
+func (s *sp1ReleaseStatement) sealingPlan(parameters praxis.BN254Parameters, binding digest,
+	payloadBytes int, header io.Reader) (praxisSealingPlan, error) {
+	var plan praxisSealingPlan
+	statement, err := s.publicStatement()
+	if err != nil {
+		return plan, err
+	}
+	plan.size, err = praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
+	if err != nil {
+		return plan, err
+	}
+	if plan.size > sp1PraxisCiphertextCap {
+		return plan, praxis.ErrCiphertextBudget
+	}
+	if header != nil {
+		if err := praxis.CheckBN254CiphertextHeader(parameters, statement, binding, payloadBytes, header, plan.size); err != nil {
+			return plan, err
+		}
+	}
+	plan.statementDigest = statement.StatementDigest
+	plan.encrypt = func(ctx context.Context, payload []byte, dst io.Writer, budget int64) (int64, error) {
+		return praxis.EncryptBN254(ctx, parameters, statement, binding, payload, dst, budget)
 	}
 	return plan, nil
 }
@@ -482,6 +487,13 @@ func decryptReleasePraxis(ctx context.Context, directory, pin, proofPath, proofS
 
 func (r praxisRegistration) openSP1Praxis(ctx context.Context, proofPath, proofSHA, ciphertextPath string,
 	ciphertextSHA digest, payloadBytes int, budget praxis.SearchBudget, progress io.Writer) ([]byte, error) {
+	return r.sp1.openPraxis(ctx, r.sp1Parameters(), r.binding, proofPath, proofSHA, ciphertextPath,
+		ciphertextSHA, payloadBytes, budget, progress)
+}
+
+func (s *sp1ReleaseStatement) openPraxis(ctx context.Context, parameters praxis.BN254Parameters, binding digest,
+	proofPath, proofSHA, ciphertextPath string,
+	ciphertextSHA digest, payloadBytes int, budget praxis.SearchBudget, progress io.Writer) ([]byte, error) {
 	raw, err := readPinned(proofPath, proofSHA, sp1ProofBytes)
 	if err != nil {
 		return nil, err
@@ -490,11 +502,10 @@ func (r praxisRegistration) openSP1Praxis(ctx context.Context, proofPath, proofS
 	if err != nil {
 		return nil, err
 	}
-	statement, packed, err := r.sp1.packProof(raw)
+	statement, packed, err := s.packProof(raw)
 	if err != nil {
 		return nil, err
 	}
-	parameters := r.sp1Parameters()
 	size, err := praxis.BN254CiphertextSize(parameters, statement, payloadBytes)
 	if err != nil {
 		return nil, err
@@ -508,7 +519,7 @@ func (r praxisRegistration) openSP1Praxis(ctx context.Context, proofPath, proofS
 	}
 	defer src.Close()
 	stream := io.TeeReader(src, newPraxisProgress(progress, "read", size))
-	return praxis.DecryptBN254Pinned(ctx, parameters, statement, r.binding, packed, payloadBytes, stream, size, budget, ciphertextSHA)
+	return praxis.DecryptBN254Pinned(ctx, parameters, statement, binding, packed, payloadBytes, stream, size, budget, ciphertextSHA)
 }
 
 func statPraxisCiphertextFile(path string) (os.FileInfo, error) {
