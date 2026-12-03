@@ -1,0 +1,162 @@
+name: Paired Proof B CSV cutoff replay
+
+on:
+  push:
+    branches: [codex/vault-paired-csv-replay]
+    paths:
+      - .github/workflows/vault-paired-csv-replay.yml
+      - tests/regtest_retained_proof_b_cutoff.py
+      - vault_evidence/regtest_release.py
+      - regtest_taproot.py
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  cutoff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      AUDITOR_REVISION: 0de7c5c44b51db11ba46211ef047d601fe7fc97c
+      PROVER_REVISION: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+      HANDOFF_REVISION: b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+      PAIRED_RUN: '47012441839'
+      PAIRED_REVISION: eb6b4bd2d15517119ab80fb33145adcb13b1b38c
+      PAIRED_SOURCE_KIND: verified-log-recovery
+      PAIRED_ORIGIN_RUN: '46978917384'
+      PAIRED_ORIGIN_JOB: '143916315488'
+      PAIRED_ORIGIN_REVISION: affd18cac6a0dd4fe79f41de06ded531a9e243e7
+      PAIRED_FIXTURE_SHA256: b1bde6140a635dfbd81d14b937a2cb65f1063439399908f1168512b4632e75e9
+      PAIRED_GROTH16_ARCHIVE_SHA256: fab9c5ad4eeb722e577b72077341de5d517602cd4b39fbb9048ac24a0cf5ded7
+      PAIRED_ACCEPTANCE_ARCHIVE_SHA256: f09f38bfe0fb4579912aaedbb31aee1c06ad1b989cbe92719c10f78189fb927c
+      REGISTRATION_RUN: '46934256923'
+      REGISTRATION_ARTIFACT: '15635876598'
+      BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      RECOVERY_PROOF_B_RUN: '47014554731'
+      RECOVERY_PROOF_B_JOB: '143940649394'
+      RECOVERY_PROOF_B_REVISION: 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+      RECOVERY_PROOF_B_ARTIFACT: '15683853146'
+      RECOVERY_PROOF_B_ARCHIVE_SHA256: d3860b25422cacbad825129d2636ad733a2d624f2d7f56ba7ac7491c9a05a597
+      RECOVERY_PROOF_B_BUNDLE_SHA256: 4904d199da26a8a9855e125a39a4a00467a919a7658d7debe877aeb284e893b0
+      RECOVERY_PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AUDITOR_REVISION }}
+          path: retained-audit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.PROVER_REVISION }}
+          path: retained-prover
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HANDOFF_REVISION }}
+          path: retained-handoff
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Select the original attempt and restore its proposal and funding blocks
+        id: archive
+        timeout-minutes: 4
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$AUDITOR_REVISION"
+          bash .github/scripts/select-paired-payable-acceptance.sh
+          bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+
+      - name: Build the pinned release verifiers and install Bitcoin Core regtest
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/modules"
+          test "$(git -C retained-prover rev-parse HEAD)" = "$PROVER_REVISION"
+          test "$(git -C retained-handoff rev-parse HEAD)" = "$HANDOFF_REVISION"
+          (
+            cd retained-prover/research/authorization-proof
+            go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$work/verify-signatures" \
+            retained-audit/research/zeno-native-checkpoint/verify-signatures.go
+          bash retained-audit/research/zeno-release-audit/build-checker.sh "$work"
+          bash .github/scripts/install-bitcoind.sh "$work"
+
+      - name: Verify the original Proof A and reconstruct the release witness
+        id: witness
+        timeout-minutes: 4
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROTH16_ID: ${{ steps.archive.outputs.groth16_id }}
+          GROTH16_SIZE: ${{ steps.archive.outputs.groth16_size }}
+          GROTH16_SHA: ${{ steps.archive.outputs.groth16_sha }}
+          ACCEPTANCE_ID: ${{ steps.archive.outputs.acceptance_id }}
+          ACCEPTANCE_SIZE: ${{ steps.archive.outputs.acceptance_size }}
+          ACCEPTANCE_SHA: ${{ steps.archive.outputs.acceptance_sha }}
+        run: bash .github/scripts/replay-paired-payable-acceptance.sh
+
+      - name: Verify the original Proof B and its registered instance
+        timeout-minutes: 3
+        shell: bash
+        working-directory: retained-audit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
+          WITNESS_SHA: ${{ steps.witness.outputs.witness_sha }}
+          GROTH16_ID: ${{ steps.archive.outputs.groth16_id }}
+          ACCEPTANCE_ID: ${{ steps.archive.outputs.acceptance_id }}
+        run: |
+          work="$PAYABLE_RESTORE"
+          recorded="$work/recorded"
+          auth_sha="$(jq -er '.authorizationsSha256 | select(test("^[0-9a-f]{64}$"))' "$recorded/submission.json")"
+          selected="$("$work/release-proof" select-payable-registration \
+            "$recorded/payable-authorizations.json" "$auth_sha" \
+            "$recorded/bitcoin-registration.json" "$BITCOIN_REGISTRATION_SHA256")"
+          test "$selected" = "$REGISTERED_INSTANCE"
+          bash .github/scripts/recover-paired-proof-b.sh
+
+      - name: Replay the original funding chain without keys
+        timeout-minutes: 2
+        shell: bash
+        working-directory: retained-handoff
+        run: |
+          umask 077
+          mkdir "$PAYABLE_RESTORE/csv-replay"
+          python3 -B - <<'PY'
+          import os
+          from pathlib import Path
+
+          from regtest import start_regtest
+          from vault_evidence.multi_asset_regtest import read_handoff, restore_blocks
+
+          work = Path(os.environ["PAYABLE_RESTORE"])
+          registrations, chain, _ = read_handoff(work / "bitcoin")
+          with start_regtest(work / "bitcoind", work / "csv-replay", disable_wallet=True) as rpc:
+              restore_blocks(rpc, chain, registrations)
+          print(f"Restored the original funding tip at height {chain['height']}")
+          PY
+
+      - name: Refuse both original Taproot payouts at the CSV cutoff
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          work="$PAYABLE_RESTORE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m tests.regtest_retained_proof_b_cutoff "$work" "$work/bitcoind" "$work/csv-replay"
