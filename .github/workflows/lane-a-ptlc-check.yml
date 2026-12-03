@@ -1,4 +1,4 @@
-name: Lane A Zenon PTLC contract qualification
+name: Lane A Zenon PTLC qualification
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc-check.yml
       - research/lane-a-ptlc/lane_a_ptlc_test.go
+      - research/lane-a-ptlc/lane_a_node_test.go
 
 permissions:
   contents: read
@@ -33,7 +34,7 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Check the fixed-recipient unlock and exact-expiry reclaim
+      - name: Check the PTLC contract and isolated node
         timeout-minutes: 12
         working-directory: zenon-source
         shell: bash
@@ -44,7 +45,7 @@ jobs:
           [[ "$free_bytes" =~ ^[0-9]+$ ]]
           (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work="$(mktemp -d "$RUNNER_TEMP/lane-a-ptlc.XXXXXX")"
-          mkdir "$work/go-tmp"
+          mkdir "$work/go-tmp" "$work/node-tmp"
           export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
           fixture=internal/vm/contracts/ptlc/lane_a_vault_test.go
           test ! -e "$fixture"
@@ -56,4 +57,14 @@ jobs:
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
               ["TestVaultLaneABIP340", "TestVaultLaneABIP340/fixed_recipient_unlock", "TestVaultLaneABIP340/locker_reclaims_at_exact_expiry"]
           ' "$work/tests.jsonl"
+          export TMPDIR="$work/node-tmp"
+          fixture=internal/node/lane_a_vault_node_test.go
+          test ! -e "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_node_test.go" "$fixture"
+          timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=90s \
+            -run '^TestVaultLaneAIsolatedNode$' ./internal/node | tee "$work/node-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] ==
+              ["TestVaultLaneAIsolatedNode"]
+          ' "$work/node-tests.jsonl"
           git diff --exit-code
