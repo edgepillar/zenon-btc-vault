@@ -43,14 +43,6 @@ jobs:
             "$anchor_datadir" "${work_dir}/bitcoind" --spv-evidence "$anchor_evidence"
           export CARGO_HOME="$work_dir/cargo" CARGO_TARGET_DIR="$work_dir/rust-target"
           manifest=research/phase-a-bitcoin-spv/Cargo.toml
-          lock=research/phase-a-bitcoin-spv/Cargo.lock
           rustup toolchain install 1.96.0 --profile minimal
           rustc +1.96.0 --version
-          if [[ ! -f "$lock" ]]; then
-            cargo +1.96.0 generate-lockfile --manifest-path "$manifest"
-            [[ "$(wc -c < "$lock")" -le 8192 ]]
-            printf 'PHASE_A_CARGO_LOCK '
-            base64 -w0 "$lock"
-            printf '\n'
-          fi
           cargo +1.96.0 run --locked --manifest-path "$manifest" -- "$anchor_evidence"
