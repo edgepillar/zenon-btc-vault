@@ -1,0 +1,113 @@
+name: Vault Groth16 proof profile
+
+on:
+  push:
+    branches: [babe-proof-profile]
+    paths:
+      - .github/workflows/zeno-babe-proof-profile.yml
+      - research/babe-proof-profile/**
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  proof-profile:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GOWORK: 'off'
+      GOTOOLCHAIN: local
+      SP1_SOURCE: a0c0399b57b5d77f2249d42089d243d50d596c93
+      SP1_RUN_SOURCE: 0de7c5c44b51db11ba46211ef047d601fe7fc97c
+      G16_SOURCE: 0834f30d37c143b322de4f37505ef968d23c6b7c
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+      SP1_KEY_SHA256: 4388a21c687fdd5f218d7e3d13190cac4c5355818d3605fd5fb811df468ee696
+      SP1_PROOF_SHA256: 16947c75ca7e5624358d7a98b80a5defe512780dbbea7fdfeebdb4f51dc12c36
+      SP1_ARCHIVE_SHA256: ea2475dc32902feab929bf92d641190c330ed289adadb1bb7375a20c12565dd4
+      SP1_RUN: '47032125371'
+      SP1_ARTIFACT: '15691943767'
+      SP1_JOB: '143999721762'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SP1_RUN_SOURCE }}
+          path: receipt-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SP1_SOURCE }}
+          path: sp1-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: babylonlabs-io/g16
+          ref: ${{ env.G16_SOURCE }}
+          path: g16-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: sp1-source/research/authorization-proof/go.mod
+          cache: false
+      - name: Restore the verified SP1 archive
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          umask 077
+          test "$(git -C receipt-source rev-parse HEAD)" = "$SP1_RUN_SOURCE"
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/babe-profile.XXXXXX")"
+          echo "VAULT_BABE_INPUT=$work" >> "$GITHUB_ENV"
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$SP1_RUN/attempts/1/jobs" | jq -e '
+            any(.jobs[]; .id == (env.SP1_JOB | tonumber) and .head_sha == env.SP1_RUN_SOURCE and .conclusion == "success")
+          ' >/dev/null
+          artifact="$api/artifacts/$SP1_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.SP1_ARTIFACT | tonumber) and .name == "paired-devnet-sp1-proof-b" and
+            .expired == false and .digest == ("sha256:" + env.SP1_ARCHIVE_SHA256) and .size_in_bytes == 1728 and
+            .workflow_run.id == (env.SP1_RUN | tonumber) and .workflow_run.head_sha == env.SP1_RUN_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 45s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B receipt-source/research/zeno-payable-statement/devnet/read-capture.py \
+              sp1-proof 1728 "$SP1_ARCHIVE_SHA256" "$work"
+          jq -e '
+            .schema == "zenon-btc-vault/paired-sp1-receipt-v1" and .instance == env.REGISTERED_INSTANCE and
+            .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and .sp1.proverRevision == env.SP1_SOURCE and
+            .sp1.sha256 == env.SP1_PROOF_SHA256 and .sp1.keySha256 == env.SP1_KEY_SHA256 and
+            .workflow.run == (env.SP1_RUN | tonumber) and .workflow.attempt == 1 and .workflow.revision == env.SP1_RUN_SOURCE
+          ' "$work/sp1-receipt.json" >/dev/null
+          printf '%s  %s\n' "$SP1_PROOF_SHA256" "$work/sp1-groth16-proof.bin" "$SP1_KEY_SHA256" "$work/sp1-groth16.vk" |
+            sha256sum --check --strict
+      - name: Verify and export the original release statement
+        timeout-minutes: 9
+        working-directory: sp1-source/research/authorization-proof
+        run: |
+          test "$(git rev-parse HEAD)" = "$SP1_SOURCE"
+          cp "$GITHUB_WORKSPACE/research/babe-proof-profile/export_test.go" cmd/release-proof/g16_export_test.go
+          timeout --kill-after=10s 8m go test -mod=readonly -count=1 -v ./cmd/release-proof \
+            -run '^TestExportG16ReleaseStatement$'
+          sha256sum < "$VAULT_BABE_INPUT/g16-statement.json"
+      - name: Verify the three-input projection and evaluate the g16 circuit
+        timeout-minutes: 30
+        working-directory: g16-source
+        run: |
+          test "$(git rev-parse HEAD)" = "$G16_SOURCE"
+          cp "$GITHUB_WORKSPACE/research/babe-proof-profile/vault_sp1_profile.rs" g16ckt/examples/vault_sp1_profile.rs
+          rustc --version
+          timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example vault_sp1_profile
+          git diff --exit-code -- Cargo.lock
+          /usr/bin/time -f 'VAULT_G16_EXEC elapsed_s=%e peak_rss_kib=%M' \
+            timeout --kill-after=10s 16m target/release/examples/vault_sp1_profile \
+              "$VAULT_BABE_INPUT/g16-statement.json" "$VAULT_BABE_INPUT/projected-vk.bin"
+          sha256sum < "$VAULT_BABE_INPUT/projected-vk.bin"
