@@ -1,4 +1,4 @@
-name: Paired Proof B CSV cutoff replay
+name: Paired Proof B Bitcoin release replay
 
 on:
   push:
@@ -153,7 +153,7 @@ jobs:
           print(f"Restored the original funding tip at height {chain['height']}")
           PY
 
-      - name: Refuse both original Taproot payouts at the CSV cutoff
+      - name: Refuse both original Taproot payouts at the CSV cutoff and after a funding reorg
         timeout-minutes: 2
         shell: bash
         run: |
