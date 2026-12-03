@@ -28,6 +28,8 @@ formats = {
         "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 8192,
         "payable-authorizations.json": 49_152, "bitcoin-registration.json": 8192,
     }),
+    "proof-b": (24 * 1024, {"payable-proof-b.json": 8192, "receipt.json": 8192}),
+    "sp1-proof": (16 * 1024, {"sp1-groth16-proof.bin": 356, "sp1-groth16.vk": 492, "sp1-receipt.json": 8192}),
 }
 max_zip, limits = formats[kind]
 if not 0 < size <= max_zip:
