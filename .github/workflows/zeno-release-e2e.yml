@@ -333,7 +333,8 @@ jobs:
               .releaseProof.preProofBlock == $selected.preProofBlock and
               .releaseProof.preProofHeight == $selected.preProofHeight and
               .releaseProof.registrationSha256 == $selected.registrationSha256 and
-              .bitcoin.signedBytesSha256 == $selected.signedBytesSha256 and .bitcoin.payoutSats == 1000000
+              .bitcoin.signedBytesSha256 == $selected.signedBytesSha256 and .bitcoin.payoutSats == 1000000 and
+              (.bitcoin.wtxid | test("^[0-9a-f]{64}$")) and (.bitcoin.witnessBlock | type) == "object"
             ' "$work/release.json" >/dev/null
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

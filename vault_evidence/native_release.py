@@ -15,6 +15,7 @@ from regtest_taproot import REFUND_DELAY
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
 from .archives import checked_archive, read_member, verify_manifest
+from .bitcoin_witness import verify_witness_block
 from .capture_audit import MEMBER_LIMITS as CAPTURE_LIMITS
 from .native_checkpoint import (
     GENESIS, MAX_RECORD, NODE_REVISION, NODES, SUCCESSORS,
@@ -94,6 +95,10 @@ def verify_receipt_target(receipt, profile):
                 "Expected the historical P2WPKH receipt")
     withdrawal = Withdrawal("zenon:69", "1", "single-contract-slot", bitcoin["vaultTxid"], vout, amount, script.hex())
     require(target == encode_bitcoin_target(withdrawal, REGTEST_GENESIS), "Receipt target differs from the canonical payout")
+    if "wtxid" in bitcoin or "witnessBlock" in bitcoin:
+        require(profile == "signed", "A payout witness requires the signed checkpoint profile")
+        proof = receipt["releaseProof"]
+        verify_witness_block(bitcoin, pre_proof_height=proof["preProofHeight"], pre_proof_block=proof["preProofBlock"])
     return target
 
 
@@ -189,14 +194,17 @@ def audit(directory, verifier, key, signature_verifier):
     selected = {field: eligible[field] for field in ("height", "hash", "root")}
     bitcoin = receipt["bitcoin"]
     payload = encode_accepted_input(eligible, contract_paths, target, bitcoin["signedBytesSha256"])
-    write_private(directory / "accepted-release-input.json", payload)
-    return {
+    result = {
         "schema": 1, "source": source, "inputSha256": sha256(payload).hexdigest(), "journal": journal,
         "proofASha256": proof_a, "acceptedHeight": accepted["height"], "checkpoint": selected,
         "cut": checkpoint["cut"], "headerSignaturesReplayed": replay["headerSignatures"],
         "cutStatePathsReplayed": replay["cutStatePaths"], "recordedRegtestTxid": bitcoin["txid"],
         "recordedPayoutSats": bitcoin["payoutSats"],
     }
+    if "wtxid" in bitcoin:
+        result["recordedRegtestWitness"] = {field: bitcoin[field] for field in ("block", "txid", "wtxid")}
+    write_private(directory / "accepted-release-input.json", payload)
+    return result
 
 
 def main():

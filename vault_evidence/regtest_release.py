@@ -28,6 +28,7 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
+from .bitcoin_witness import capture_witness_block
 from .proofs import b64, check_proof, digest32, read_json, read_leaf, word, write_private
 from .regtest_capture import prepare_registration
 
@@ -260,6 +261,9 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=
             result["nativeCheckpoint"] = checkpoint
         if proof is not None:
             result["releaseProof"] = proof
+            result["bitcoin"].update(capture_witness_block(
+                rpc, result["bitcoin"], pre_proof_height=proof["preProofHeight"],
+                pre_proof_block=proof["preProofBlock"]))
     write_private(work / "release.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"VALIDITY_REGTEST_RELEASE {txid} {block} {withdrawal.amount_sats}")
 

@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 from mock_release import Withdrawal
 from regtest import RegtestError, require, start_regtest
+from vault_evidence.bitcoin_witness import verify_witness_block
+from vault_evidence.native_release import ARCHIVES, verify_receipt_target
 from vault_evidence.proofs import read_json
 from vault_evidence import regtest_release
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
@@ -50,8 +52,13 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
             blocks = cutoff - rpc.call("getblockcount") if cutoff_stage == "before-checkpoint" else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
+        def select_proof(rpc, view):
+            require(view == eligible, "The synthetic proof must use the selected view")
+            return {"preProofHeight": rpc.call("getblockcount"), "preProofBlock": rpc.call("getbestblockhash")}
+
         def release():
-            regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard)
+            regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard,
+                                    proof_guard=select_proof if cutoff_stage is None else None)
 
         if cutoff_stage == "before-checkpoint":
             require_refusal(release, "The release window has closed")
@@ -100,7 +107,7 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
                     "The closed window changed the mempool or spent the vault")
         print(f"PASS: staged Taproot release stopped at the cutoff {cutoff_stage}")
     else:
-        receipt = read_json(work / "release.json")
+        receipt = read_json(work / "release.json", ARCHIVES["result"]["release.json"])
         bitcoin = receipt["bitcoin"]
         require(receipt["schema"] == 2 and bitcoin["profile"] == regtest_release.TAPROOT_PROFILE and
                 bitcoin["fundingHeight"] == funding_height and bitcoin["releaseTipHeight"] == funding_height + 2 and
@@ -109,7 +116,17 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
         require(bitcoin["payoutSats"] == withdrawal.amount_sats and bitcoin["sponsorFeeSats"] == 5_000 and
                 bitcoin["signedBytesSha256"] == sha256(bytes.fromhex(registration["signed"])).hexdigest(),
                 "The release receipt does not bind the registered payout and sponsor")
-        print("PASS: the staged Taproot release confirms the exact registered payout with a fresh sponsor")
+        proof = receipt["releaseProof"]
+        checkpoint = {"pre_proof_height": proof["preProofHeight"], "pre_proof_block": proof["preProofBlock"]}
+        require(verify_receipt_target(receipt, "signed") == target, "The receipt did not verify the registered target")
+        require_refusal(lambda: verify_witness_block({**bitcoin, "signedBytesSha256": "00" * 32}, **checkpoint),
+                        "The confirmed witness ID differs from the signed payout commitment")
+        changed_witness = {**bitcoin["witnessBlock"], "sponsorWtxid": "00" * 32}
+        require_refusal(lambda: verify_witness_block({**bitcoin, "witnessBlock": changed_witness}, **checkpoint),
+                        "The witness commitment differs from the block transaction root")
+        require_refusal(lambda: verify_witness_block({**bitcoin, "vaultTxid": "00" * 32}, **checkpoint),
+                        "The funding block does not commit to the registered vault transaction")
+        print("PASS: the staged Taproot receipt verifies the confirmed payout and funding inclusion offline")
 
 
 def main():

@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/vault-registered-release-replay.yml
       - .github/scripts/verify-registered-release-uploads.sh
+      - vault_evidence/native_release.py
+      - vault_evidence/bitcoin_witness.py
 
 permissions:
   actions: read
@@ -146,5 +148,7 @@ jobs:
                         "recordedRegtestTxid", "recordedPayoutSats"][]; $replay[.] == $current[.])) |
             {source: .source, inputSha256, journal, checkpoint, cut, headerSignaturesReplayed, cutStatePathsReplayed,
              registeredProofB, recordedRegtestTxid, recordedPayoutSats, uploadLineage: $producer.artifacts,
-             standaloneCheckpoint: $checked}
+             standaloneCheckpoint: $checked} +
+            (if $current.recordedRegtestWitness then {recordedRegtestWitness: $current.recordedRegtestWitness}
+             else {} end)
           ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
