@@ -51,7 +51,7 @@ def verify_archive(stream, byte_count, expected_digest):
 
     return {"archiveSha256": expected_digest, "targetFileSha256": manifest["target.hex"], "payoutSats": sats,
             "batch": pending["batch"], "pendingMomentum": pending["height"], "journal": journal,
-            "authorizationCommitment": authorization.hex()}
+            "authorizationCommitment": authorization.hex(), "contract": pending["contract"]}
 
 
 def main():

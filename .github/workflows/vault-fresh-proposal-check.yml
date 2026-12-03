@@ -1,10 +1,12 @@
-name: Fresh Vault proposal replay
+name: Fresh Vault proposal and registration replay
 
 on:
   push:
     branches: [codex/vault-fresh-proposal-check]
     paths:
       - .github/workflows/vault-fresh-proposal-check.yml
+      - vault_evidence/capture_audit.py
+      - vault_evidence/registration_audit.py
 
 permissions:
   actions: read
@@ -13,7 +15,7 @@ permissions:
 jobs:
   proposal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 8
     env:
       CAPTURE_RUN: '47181613501'
       CAPTURE_JOB: '144528480281'
@@ -21,58 +23,103 @@ jobs:
       CAPTURE_SOURCE: c6c83e25976a07bef2ac8370d6123970ff96db4c
       CAPTURE_BYTES: '7650'
       CAPTURE_SHA256: 9118d8e24cf969dbabae14e262be183a0572812e4b526604c813497edab2edda
+      REGISTRATION_ARTIFACT: '15769228465'
+      REGISTRATION_BYTES: '1889'
+      REGISTRATION_SHA256: 301a8e55cfb2cc2e0f74d013b4dc3705b2e2dcaa71c8b40891af0fb49a75c170
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
     steps:
       - name: Check the hosted runner storage floor
         shell: bash
         run: |
+          umask 077
           free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
           [[ "$free_bytes" =~ ^[0-9]+$ ]]
-          (( free_bytes >= 11 * 1024 * 1024 * 1024 ))
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-registration-replay.XXXXXX")"
+          printf 'REPLAY_WORK=%s\nGOMODCACHE=%s/modules\nGOCACHE=%s/cache\n' "$work" "$work" "$work" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CAPTURE_SOURCE }}
+          path: captured-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: captured-source/research/authorization-proof/go.mod
+          cache: false
 
-      - name: Verify the proposal from the first end-to-end attempt
+      - name: Build the selected registration verifier
+        working-directory: captured-source/research/authorization-proof
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$CAPTURE_SOURCE"
+          CGO_ENABLED=0 timeout --kill-after=5s 150s go build -mod=readonly -trimpath \
+            -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Verify the pending proposal and registered Proof B inputs
         timeout-minutes: 2
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           umask 077
-          test "$(git rev-parse HEAD^)" = "$CAPTURE_SOURCE"
           api="repos/$GITHUB_REPOSITORY/actions"
           timeout 20s gh api "$api/runs/$CAPTURE_RUN/attempts/1" | jq -e '
             .id == (env.CAPTURE_RUN | tonumber) and .head_sha == env.CAPTURE_SOURCE and
             .run_attempt == 1 and .event == "workflow_dispatch" and .path == ".github/workflows/zeno-release-e2e.yml" and
             .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
           ' >/dev/null
-          window="$(timeout 20s gh api "$api/jobs/$CAPTURE_JOB" | jq -ce '
+          job="$(timeout 20s gh api "$api/jobs/$CAPTURE_JOB" | jq -ce '
             select(.id == (env.CAPTURE_JOB | tonumber) and .run_id == (env.CAPTURE_RUN | tonumber) and
-                   .run_attempt == 1 and .head_sha == env.CAPTURE_SOURCE and .name == "Isolated devnet and regtest") |
-            .steps as $steps |
-            [$steps[] | select(.name == "Capture the three pending calls and verify the selected target" and
-                               .conclusion == "success")] | select(length == 1) | .[0].number as $capture |
-            $steps[] | select(.number == $capture + 1 and .conclusion == "success" and
-                             (.name | startswith("Run actions/upload-artifact@"))) |
-            {start: .started_at, end: .completed_at}
+                   .run_attempt == 1 and .head_sha == env.CAPTURE_SOURCE and .name == "Isolated devnet and regtest")
           ')"
-          artifact="$api/artifacts/$CAPTURE_ARTIFACT"
-          timeout 20s gh api "$artifact" | jq -e --argjson window "$window" '
-            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "zeno-validity-release-proposal" and
-            .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
-            .digest == ("sha256:" + env.CAPTURE_SHA256) and
-            .workflow_run.id == (env.CAPTURE_RUN | tonumber) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
-            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-            .workflow_run.head_repository_id == .workflow_run.repository_id and
-            (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
-          ' >/dev/null
-          replay="$(timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip" |
+          verified_archive() {
+            local role="$1" id="$2" bytes="$3" digest="$4" stage="$5" window artifact
+            window="$(jq -ce --arg stage "$stage" '
+              .steps as $steps |
+              [$steps[] | select(.name == $stage and .conclusion == "success")] |
+              select(length == 1) | .[0] as $producer |
+              $steps[] | select(.number == $producer.number + 1 and .conclusion == "success" and
+                               (.name | startswith("Run actions/upload-artifact@")) and
+                               ($producer.completed_at | type) == "string" and
+                               (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                               $producer.completed_at <= .started_at) |
+              {start: .started_at, end: .completed_at}
+            ' <<< "$job")" || return
+            artifact="$api/artifacts/$id"
+            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" --argjson bytes "$bytes" \
+              --arg digest "$digest" --argjson window "$window" '
+              .id == $id and .name == ("zeno-validity-release-" + $role) and
+              .expired == false and .size_in_bytes == $bytes and .digest == ("sha256:" + $digest) and
+              .workflow_run.id == (env.CAPTURE_RUN | tonumber) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
+              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+              .workflow_run.head_repository_id == .workflow_run.repository_id and
+              (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+            ' >/dev/null || return
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+          }
+
+          replay="$(verified_archive proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256" \
+            'Capture the three pending calls and verify the selected target' |
             python3 -B -m vault_evidence.capture_audit "$CAPTURE_BYTES" "$CAPTURE_SHA256")"
-          jq -ce '
+          jq -ce --argjson artifact "$CAPTURE_ARTIFACT" '
             select(.batch == 4 and .payoutSats == 1000000 and .pendingMomentum > 0) |
-            . + {phase: "pending-proposal", runId: (env.CAPTURE_RUN | tonumber), runAttempt: 1,
-                 jobId: (env.CAPTURE_JOB | tonumber), artifactId: (env.CAPTURE_ARTIFACT | tonumber),
+            del(.contract) + {phase: "pending-proposal", runId: (env.CAPTURE_RUN | tonumber), runAttempt: 1,
+                 jobId: (env.CAPTURE_JOB | tonumber), artifactId: $artifact,
                  source: env.CAPTURE_SOURCE}
           ' <<< "$replay" | tee -a "$GITHUB_STEP_SUMMARY"
+          read -r contract target_sha < <(jq -er '[.contract, .targetFileSha256] | @tsv' <<< "$replay")
+          verified_archive registered-instance "$REGISTRATION_ARTIFACT" "$REGISTRATION_BYTES" "$REGISTRATION_SHA256" \
+            'Register the proof instance and verifying key before Settlement submission' |
+            python3 -B -m vault_evidence.registration_audit "$REGISTRATION_BYTES" "$REGISTRATION_SHA256" \
+              "$contract" "$target_sha" "$REPLAY_WORK/release-proof" |
+            jq -ce '. + {phase: "registered-instance", runId: (env.CAPTURE_RUN | tonumber), runAttempt: 1,
+                         jobId: (env.CAPTURE_JOB | tonumber), artifactId: (env.REGISTRATION_ARTIFACT | tonumber),
+                         proposalArtifactId: (env.CAPTURE_ARTIFACT | tonumber), source: env.CAPTURE_SOURCE}' |
+            tee -a "$GITHUB_STEP_SUMMARY"
