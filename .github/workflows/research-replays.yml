@@ -22,6 +22,7 @@ on:
           - proof-a
           - settlement
           - registered-release
+          - registered-release-historical
           - paired-csv
           - babe-archive
           - babe-proof-profile
@@ -321,17 +322,27 @@ jobs:
             ' | tee -a "$GITHUB_STEP_SUMMARY"
 
   replay:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || inputs.profile == 'reproducible-build' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || inputs.profile == 'registered-release-historical' || inputs.profile == 'reproducible-build' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
       AUDITOR_SHA: c735e313f08854c14b393a3e3be4f584f6209bd6
-      SOURCE_RUN: '46820756817'
-      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      SOURCE_RUN: ${{ (inputs.profile == 'reproducible-build' || inputs.profile == 'registered-release-historical') && '46820756817' || '47181613501' }}
+      SOURCE_SHA: ${{ (inputs.profile == 'reproducible-build' || inputs.profile == 'registered-release-historical') && '6136c3e25c1f89faf7a38c0c91e09dc50dce0278' || 'c6c83e25976a07bef2ac8370d6123970ff96db4c' }}
       REBUILD_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
       REPLAY_PROFILE: ${{ inputs.profile }}
+      FRESH_ARCHIVES: '[15765632041,15769228465,15777669610,15781270556,15781355502,15783522026,15783761840]'
+      FRESH_JOURNAL: 5e2a7754ef1db30324ea312a9dcec53e71303656bcc351e8a0aba53f764cbaf7
+      FRESH_PROOF_A: 7403cb43fe11f6ef962f69ba7c89813b4de4bfeab5f832f088b44fcc62d50067
+      FRESH_PROOF_B: eaefa20142e98672e3490d520c21823b0879c0d0f6091bc02c8c191fb0e3c143
+      FRESH_INPUT: 8ab728ff3e18338b10713e5a854093f5f41f37071fb075c81f70a6023c08e4f8
+      FRESH_CHECKPOINT: e8dc4509d939e984a426f2714fdbb20713f8cf4015de3b61f8273e9301539927
+      FRESH_INSTANCE: c644cac9553c8b2b98308005d759a360eb10f9686f93d1715c1b3ffe31898917
+      FRESH_REGISTRATION: 667cd4023821506f49a8f8088cfcf959695ff15c3ef9885fc1b7a1227fb5e83d
+      FRESH_VERIFYING_KEY: af8296820f619d273c978518a9e3558eb96bacd4af40a89b2183346900ef5571
+      FRESH_REGTEST_TXID: 5515bad684080f5b9820f63d8313e71afeeaf56ddb5651388644a8ffe1c4b129
     steps:
       - name: Reserve the isolated replay workspace
         shell: bash
@@ -472,9 +483,19 @@ jobs:
           jq -e --slurpfile combined "$work/combined-audit.json" --slurpfile lineage "$work/archive-lineage.json" \
             --slurpfile checkpoint "$work/checked-checkpoint.json" '
             . as $replay | $combined[0] as $current | $lineage[0] as $producer | $checkpoint[0] as $checked |
+            def matches_fresh_release:
+              ($producer.artifacts | map(.id) | sort) == (env.FRESH_ARCHIVES | fromjson) and
+              .journal == env.FRESH_JOURNAL and .proofASha256 == env.FRESH_PROOF_A and
+              .inputSha256 == env.FRESH_INPUT and $checked.checkpointSha256 == env.FRESH_CHECKPOINT and
+              .registeredProofB.instance == env.FRESH_INSTANCE and
+              .registeredProofB.registrationSha256 == env.FRESH_REGISTRATION and
+              .registeredProofB.verifyingKeySha256 == env.FRESH_VERIFYING_KEY and
+              .registeredProofB.bundleSha256 == env.FRESH_PROOF_B and
+              .recordedRegtestTxid == env.FRESH_REGTEST_TXID;
             select(.source.runId == (env.SOURCE_RUN | tonumber) and .source.headSha == env.SOURCE_SHA and
                    .source.runAttempt == 1 and .source.runConclusion == "success" and
                    .source.jobs.registeredProofB == true and
+                   (env.SOURCE_RUN != "47181613501" or matches_fresh_release) and
                    .registeredProofB.inputSha256 == .inputSha256 and .registeredProofB.proofASha256 == .proofASha256 and
                    .registeredProofB.checkpointSha256 == $checked.checkpointSha256 and
                    .recordedPayoutSats == 1000000 and .headerSignaturesReplayed == 31 and .cutStatePathsReplayed > 0 and
