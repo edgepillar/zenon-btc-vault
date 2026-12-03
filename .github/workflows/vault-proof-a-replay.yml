@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/vault-proof-a-replay.yml
       - vault_evidence/proof_a_audit.py
+      - vault_evidence/capture_audit.py
 
 permissions:
   actions: read
@@ -20,11 +21,15 @@ jobs:
       GOWORK: 'off'
       SOURCE_RUN: '46820756817'
       SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
-      SOURCE_JOB: '143338087768'
+      PROPOSAL_JOB: '143257103401'
+      PROPOSAL_ID: '15577262526'
+      PROPOSAL_BYTES: '7650'
+      PROPOSAL_SHA256: 62e19a876a8b61e7102af8e7f93d9e814649df22c2136285d74660e8df8bb380
+      FIXTURE_JOB: '143338087768'
       FIXTURE_ID: '15587067703'
       FIXTURE_BYTES: '1421'
       FIXTURE_SHA256: ef20e74789fee71c694d97f39971be6dcd982d6faa89158955d0ddfcac01e8bc
-      JOURNAL: e2e316c97fde100291309d591b6f6c403ea1986aff3f9d5bb902c1054d0ee731
+      EXPECTED_JOURNAL: e2e316c97fde100291309d591b6f6c403ea1986aff3f9d5bb902c1054d0ee731
     steps:
       - name: Reserve an isolated verifier workspace
         shell: bash
@@ -49,7 +54,7 @@ jobs:
         shell: bash
         run: bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
 
-      - name: Bind the fixture upload and verify the expected journal
+      - name: Reconstruct the captured journal and verify its Proof A
         timeout-minutes: 2
         shell: bash
         env:
@@ -63,34 +68,50 @@ jobs:
                    .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id) |
             {sourceRunStatus: .status, sourceRunConclusion: .conclusion}
           ')"
-          window="$(timeout 20s gh api "$api/jobs/$SOURCE_JOB" | jq -ce '
-            select(.id == (env.SOURCE_JOB | tonumber) and .run_id == (env.SOURCE_RUN | tonumber) and
-                   .run_attempt == 1 and .head_sha == env.SOURCE_SHA and .name == "groth16" and
-                   .status == "completed" and .conclusion == "success") |
-            .steps as $steps |
-            [$steps[] | select(.name == "Generate and verify the Groth16 proof for the same journal" and
-                               .conclusion == "success")] | select(length == 1) | .[0] as $proof |
-            $steps[] | select(.number == $proof.number + 1 and .conclusion == "success" and
-                             (.name | startswith("Run actions/upload-artifact@")) and
-                             ($proof.completed_at | type) == "string" and
-                             (.started_at | type) == "string" and (.completed_at | type) == "string" and
-                             $proof.completed_at <= .started_at) |
-            {start: .started_at, end: .completed_at}
-          ')"
-          artifact="$api/artifacts/$FIXTURE_ID"
-          timeout 20s gh api "$artifact" | jq -e --argjson window "$window" '
-            .id == (env.FIXTURE_ID | tonumber) and .name == "zeno-validity-release-groth16" and
-            .expired == false and .size_in_bytes == (env.FIXTURE_BYTES | tonumber) and .size_in_bytes <= 12288 and
-            .digest == ("sha256:" + env.FIXTURE_SHA256) and
-            .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_SHA and
-            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-            .workflow_run.head_repository_id == .workflow_run.repository_id and
-            (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
-          ' >/dev/null
-          timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip" |
-            python3 -B -m vault_evidence.proof_a_audit "$FIXTURE_BYTES" "$FIXTURE_SHA256" "$JOURNAL" \
+
+          verified_archive() {
+            local role="$1" job="$2" job_name="$3" stage="$4" id="$5" bytes="$6" digest="$7"
+            local window artifact="$api/artifacts/$id"
+            window="$(timeout 20s gh api "$api/jobs/$job" | jq -ce --argjson job "$job" \
+                --arg job_name "$job_name" --arg stage "$stage" '
+              select(.id == $job and .run_id == (env.SOURCE_RUN | tonumber) and
+                     .run_attempt == 1 and .head_sha == env.SOURCE_SHA and .name == $job_name and
+                     ($job_name != "groth16" or (.status == "completed" and .conclusion == "success"))) |
+              .steps as $steps |
+              [$steps[] | select(.name == $stage and .conclusion == "success")] |
+              select(length == 1) | .[0] as $producer |
+              [$steps[] | select(.number == $producer.number + 1 and .conclusion == "success" and
+                                 (.name | startswith("Run actions/upload-artifact@")) and
+                                 ($producer.completed_at | type) == "string" and
+                                 (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                                 $producer.completed_at <= .started_at)] |
+              select(length == 1) | .[0] | {start: .started_at, end: .completed_at}
+            ')" || return
+            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" \
+                --argjson bytes "$bytes" --arg digest "$digest" --argjson window "$window" '
+              .id == $id and .name == ("zeno-validity-release-" + $role) and
+              .expired == false and .size_in_bytes == $bytes and .size_in_bytes <= 12288 and
+              .digest == ("sha256:" + $digest) and
+              .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_SHA and
+              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+              .workflow_run.head_repository_id == .workflow_run.repository_id and
+              (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+            ' >/dev/null || return
+            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+          }
+
+          journal="$(verified_archive proposal "$PROPOSAL_JOB" 'Isolated devnet and regtest' \
+              'Capture the three pending calls and verify the selected target' \
+              "$PROPOSAL_ID" "$PROPOSAL_BYTES" "$PROPOSAL_SHA256" |
+            python3 -B -m vault_evidence.capture_audit "$PROPOSAL_BYTES" "$PROPOSAL_SHA256" |
+            jq -er '.journal | select(. == env.EXPECTED_JOURNAL)')"
+          verified_archive groth16 "$FIXTURE_JOB" groth16 'Generate and verify the Groth16 proof for the same journal' \
+              "$FIXTURE_ID" "$FIXTURE_BYTES" "$FIXTURE_SHA256" |
+            python3 -B -m vault_evidence.proof_a_audit "$FIXTURE_BYTES" "$FIXTURE_SHA256" "$journal" \
               "$REPLAY_WORK/checker/verify-groth16" "$REPLAY_WORK/checker/groth16_vk.bin" |
             jq -ce --argjson source "$source" '
               . + $source + {source: env.SOURCE_SHA, runId: (env.SOURCE_RUN | tonumber), runAttempt: 1,
-                             jobId: (env.SOURCE_JOB | tonumber), artifactId: (env.FIXTURE_ID | tonumber)}
+                             jobId: (env.FIXTURE_JOB | tonumber), artifactId: (env.FIXTURE_ID | tonumber),
+                             proposalJobId: (env.PROPOSAL_JOB | tonumber), proposalArtifactId: (env.PROPOSAL_ID | tonumber),
+                             proposalArchiveSha256: env.PROPOSAL_SHA256}
             ' | tee -a "$GITHUB_STEP_SUMMARY"
