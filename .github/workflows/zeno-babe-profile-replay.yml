@@ -53,7 +53,7 @@ jobs:
           rustc --version
           timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example verify_projected_proof
           git diff --exit-code -- Cargo.lock
-      - name: Verify the archived profile against the registered release
+      - name: Verify the archived release and BABE pairing equation
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}

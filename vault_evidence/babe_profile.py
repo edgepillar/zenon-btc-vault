@@ -85,8 +85,11 @@ def main():
         )
         checker = args.arkworks_checker.resolve(strict=True)
         result = subprocess.run([str(checker)], input=profile, capture_output=True, timeout=20)
-        require(result.returncode == 0 and result.stdout == b"ARKWORKS_PROJECTED_PROOF_VERIFIED\n",
-                "Arkworks refused the registered projected proof")
+        equation = b"BABE_PUBLIC_PAIRING_EQUATION_VERIFIED changed_journal=rejected changed_proof_a=rejected\n"
+        expected = b"ARKWORKS_PROJECTED_PROOF_VERIFIED\n" + equation
+        require(result.returncode == 0 and result.stdout == expected,
+                "Projected Groth16 proof or BABE public pairing equation failed")
+        print(equation.decode("ascii"), end="")
         print(f"VAULT_ARCHIVED_PROFILE_VERIFIED instance={args.instance} archive_sha256={args.archive_sha256}")
     except (BadZipFile, KeyError, OSError, RegtestError, TypeError, ValueError, subprocess.SubprocessError) as exc:
         detail = str(exc) if isinstance(exc, RegtestError) else type(exc).__name__
