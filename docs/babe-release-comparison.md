@@ -1,0 +1,91 @@
+# BABE compatibility for the paired Vault release
+
+The comparison uses the SP1 Groth16 wrapper of the same 13-path Proof B
+that authorized two original Taproot payouts in Bitcoin regtest.
+It preserves the public journal binding to the registered instance and
+native Proof B key digest. The acceptance, proof, and payout evidence
+come from the isolated Zenon devnet and Bitcoin regtest experiments.
+[Native Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47014554731/job/143940649394)
+· [SP1 producer](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/job/143999721762)
+· [Payout evidence](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/job/144064237490)
+
+## Relation and encoding
+
+The native 196-byte gnark Proof B carries a Pedersen commitment and its
+proof of knowledge. The 356-byte SP1 outer proof has three Groth16 points
+and a header. Its pinned verifier has five public inputs in this order:
+program key, journal hash, exit code, recursion root and nonce.
+The Vault verifier checks the header and fixes the exit code and nonce
+to zero. It derives the journal hash from the release instance and
+native Proof B key digest. [SP1 verification and input construction](https://github.com/edgepillar/zenon-btc-vault/blob/a0c0399b57b5d77f2249d42089d243d50d596c93/research/authorization-proof/cmd/release-proof/release_sp1.go#L43-L104)
+· [SP1 header and points](https://github.com/edgepillar/zenon-btc-vault/blob/a0c0399b57b5d77f2249d42089d243d50d596c93/research/authorization-proof/cmd/release-proof/release_sp1.go#L261-L285)
+
+The profile test verified the exact archived proof and key with the
+pinned Vault verifier before re-encoding them for Arkworks. The Vault
+checks rejected changes to the instance, native Proof B key digest,
+exit code, and nonce. Arkworks accepted the original five-input
+statement and the three-input specialization with the same proof.
+The specialization removes the two coefficients multiplied by the
+pinned zero scalars. The remaining inputs keep their original order.
+Arkworks rejected the same proof with a different journal input.
+
+Run `47136477009`, attempt 1, tested source
+`1b42323dcc52134a10cb3f5956a2d1675bf3b06d` with g16 at
+`0834f30d37c143b322de4f37505ef968d23c6b7c` and Rust 1.90.0.
+The compressed Arkworks verification key for the projected profile has
+SHA-256 `266855bae4c07be24ca07dc0045eee86d9d28464f5104255d80415bacbac0300`.
+It retains the original setup assumptions and needs its own registered
+profile identity. [Exact proof-profile job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47136477009/job/144359841473)
+
+This slot order matches the arity of the public GOAT BABE derivative,
+which assigns its Ziren program key and recursion root to the two static
+slots and its journal digest to the dynamic slot. Its artifact generator
+embeds the dynamic base point from the bundled Ziren verification key.
+The Vault would need artifacts generated for its own projected key and
+qualification of the resulting setup and Bitcoin challenge paths. The upstream
+`babylonlabs-io/g16` example in this branch evaluates the Boolean
+Groth16 circuit used as a BitVM3 baseline. BABE uses a different
+construction with linear pairing witness encryption and garbling.
+[GOAT input layout](https://github.com/GOATNetwork/bitvm-gc/blob/8e9a7aceb9d3b016d31eccb64c1fcf51fc139704/verifiable-circuit-babe/src/utils.rs#L10-L34)
+· [GOAT artifact generator](https://github.com/GOATNetwork/bitvm-gc/blob/8e9a7aceb9d3b016d31eccb64c1fcf51fc139704/verifiable-circuit-babe/src/bin/generate_artifacts.rs#L22-L35)
+· [g16 baseline](https://github.com/babylonlabs-io/g16/blob/0834f30d37c143b322de4f37505ef968d23c6b7c/README.md)
+· [BABE paper](https://eprint.iacr.org/2026/065)
+
+## Decision table
+
+| Profile | Evidence and resources | Qualification |
+| --- | --- | --- |
+| Frozen Praxis, same paired Vault instance | Adaptive-47 sealed 10,735,269,348 bytes from the registered payload. Opening and Bitcoin regtest confirmation took 42 min 10 sec. | Exact original ciphertext and two Taproot packages verified on the hosted run. These timings include the confirmation step. |
+| g16 Boolean Groth16, projected SP1 inputs | Accepted the original proof. 10,866,754,522 total gates, including 2,918,467,330 nonfree gates. Evaluation took 161.19 s at 210,908 KiB peak RSS. | Streaming Boolean evaluation of the release relation. Garbled artifact generation, protocol setup and Bitcoin dispute execution require distinct evidence. [Hosted measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47136477009/job/144359841473) |
+| BABE paper, reference Groth16 | 22.16 MiB per retained setup artifact in the honest-setup benchmark. The paper also reports separate cut-and-choose costs. | The paper inputs, setup assumptions, fee rates and hardware apply to that benchmark. Vault proof setup and opening size and latency remain to be measured. |
+| GOAT deferred binding | About 6.4 GiB of retained prover data with 181 candidates and seven selected instances, plus 6.7 GB of shared circuit files. | Published variant at its own parameters. A Vault run would require its own artifact generation, workspace peak and participant storage measurements. [GOAT measurements](https://hackmd.io/@goatresearch/HkKp2g1Zfl) |
+| Babylon public testnet | Signet vault and Sepolia application. Published challenge and disputed response windows are 432 and 108 Bitcoin blocks. | These windows and payout paths belong to Babylon's vault profile. Vault's current six-block refund fixture needs a dedicated dispute and refund design to support this path. |
+
+[Frozen Praxis archive](https://github.com/edgepillar/zenon-btc-vault/tree/c735e313f08854c14b393a3e3be4f584f6209bd6)
+· [Actual Praxis seal and replay run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/job/144064237490)
+· [BABE benchmark §9](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf#page=44)
+· [Babylon testnet protocol parameters](https://docs.babylonlabs.io/trustless-bitcoin-vault/testnet-info/protocol-parameters/)
+· [Vault refund constant](https://github.com/edgepillar/zenon-btc-vault/blob/4282af798adec57c86766142143021d65ae3f49a/regtest_taproot.py#L25)
+
+The first g16 attempt verified and exported the original statement and
+then stopped at a Rust output-type inference error before evaluation.
+The successful attempt added the explicit Boolean result type.
+[First attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47135954009/job/144357985004)
+
+## Release gate
+
+The future release gate selects a registered verifier profile and
+verifies its output against the same funding outpoint, authorized
+destination, signed transaction commitment and source proof statement.
+A secret-opening profile also binds the 32-byte result to the
+registered adaptor point and exact Taproot signing session through
+the qualified signing backend. A Bitcoin dispute profile needs its
+own graph and confirmation evidence to authorize the same release.
+
+The decision to integrate BABE depends on an auditable implementation
+and reproducible setup for the projected statement, an exact-instance
+regtest with both challenge outcomes, and storage measurements covering
+retained participants, shared files and temporary workspace. Babylon's
+public audit statement describes its vault system. The exact g16 and
+candidate BABE revisions used on a Vault release need their audit scopes
+checked separately. [Babylon audit statement](https://docs.babylonlabs.io/trustless-bitcoin-vault/faq/)
