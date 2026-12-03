@@ -1,0 +1,95 @@
+name: Registered Vault release replay
+
+on:
+  push:
+    branches: [codex/vault-registered-release-replay]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      AUDITOR_SHA: c735e313f08854c14b393a3e3be4f584f6209bd6
+      SOURCE_RUN: '46820756817'
+      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+    steps:
+      - name: Reserve the isolated replay workspace
+        shell: bash
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/vault-release-replay.XXXXXX")"
+          {
+            printf 'REPLAY_WORK=%s\n' "$work"
+            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+          } >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AUDITOR_SHA }}
+          path: retained-audit
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
+      - name: Restore the original registered release evidence
+        shell: bash
+        working-directory: retained-audit
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$AUDITOR_SHA"
+          bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
+
+      - name: Build the combined release and checkpoint verifiers
+        shell: bash
+        timeout-minutes: 6
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
+          GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+          cd research/authorization-proof
+          go build -mod=readonly -trimpath -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Verify the original Proof B and compare the reconstructed Settlement input
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          umask 077
+          work="$REPLAY_WORK"
+          args=("$work" "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" "$work/verify-signatures")
+          (
+            cd retained-audit
+            python3 -B -m vault_evidence.native_release audit "${args[@]}"
+          ) > "$work/audit.json"
+          mv "$work/accepted-release-input.json" "$work/archived-replayed-input.json"
+          python3 -B -m vault_evidence.native_release audit "${args[@]}" > "$work/combined-audit.json"
+          cmp "$work/archived-replayed-input.json" "$work/accepted-release-input.json"
+          jq -e --slurpfile combined "$work/combined-audit.json" '
+            . as $replay | $combined[0] as $current |
+            select(.source.runId == (env.SOURCE_RUN | tonumber) and .source.headSha == env.SOURCE_SHA and
+                   .source.runAttempt == 1 and .source.runConclusion == "success" and
+                   .source.jobs.registeredProofB == true and
+                   .registeredProofB.inputSha256 == .inputSha256 and .registeredProofB.proofASha256 == .proofASha256 and
+                   .recordedPayoutSats == 1000000 and .headerSignaturesReplayed == 31 and .cutStatePathsReplayed > 0 and
+                   all(["source", "inputSha256", "proofASha256", "journal", "checkpoint", "cut",
+                        "recordedRegtestTxid", "recordedPayoutSats"][]; $replay[.] == $current[.])) |
+            {source: .source, inputSha256, journal, checkpoint, cut, headerSignaturesReplayed, cutStatePathsReplayed,
+             registeredProofB, recordedRegtestTxid, recordedPayoutSats}
+          ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
