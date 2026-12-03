@@ -226,7 +226,7 @@ func createPayableProofB(c payableProofBCase, roster authorityRoster, keys relea
 	for i, size := range payableGroupSizes {
 		groups[i], paths = paths[:size], paths[size:]
 	}
-	proofs, err := provePayablePathGroups(groups, keys)
+	proofs, err := provePayablePathGroups(groups, payableSegmentDepth, keys)
 	if err != nil {
 		return bundle, err
 	}

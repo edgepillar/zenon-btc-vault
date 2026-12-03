@@ -14,12 +14,29 @@ import (
 	stdgroth16 "github.com/consensys/gnark/std/recursion/groth16"
 )
 
-const payableGroupDomain = "zenon-btc-vault/payable-path-group\x00\x01"
+const (
+	payableGroupDomain  = "zenon-btc-vault/payable-path-group\x00\x01"
+	payableSegmentDepth = 64
+)
+
+type widePayableSegmentCircuit struct {
+	Start      [2]frontend.Variable `gnark:",public"`
+	End        [2]frontend.Variable `gnark:",public"`
+	Route      frontend.Variable    `gnark:",public"`
+	StartBytes [32]frontend.Variable
+	Siblings   [payableSegmentDepth][32]frontend.Variable
+}
+
+func (c *widePayableSegmentCircuit) Define(api frontend.API) error {
+	return constrainPathSegment(api, c.Start, c.End, c.Route, c.StartBytes[:], c.Siblings[:])
+}
 
 type payablePathGroupCircuit struct {
 	Digest [2]frontend.Variable `gnark:",public"`
 	Paths  []segmentPath
-	Key    segmentKey `gnark:"-"`
+
+	Key          segmentKey `gnark:"-"`
+	SegmentDepth int        `gnark:"-"`
 }
 
 func (c *payablePathGroupCircuit) Define(api frontend.API) error {
@@ -27,7 +44,7 @@ func (c *payablePathGroupCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	digests, err := authenticateSegments(s, c.Paths, c.Key, true)
+	digests, err := authenticateSegments(s, c.Paths, c.Key, c.SegmentDepth, true)
 	if err != nil {
 		return err
 	}
@@ -44,41 +61,53 @@ func (p payableSegmentStatement) empty() bool {
 	return p.start == (digest{}) && p.end == (digest{})
 }
 
-func segmentStatement(path membership, start int) payableSegmentStatement {
-	statement := payableSegmentStatement{start: path.nodes[start], end: path.nodes[start+segmentDepth]}
+func segmentStatement(path membership, start, depth int) payableSegmentStatement {
+	statement := payableSegmentStatement{start: path.nodes[start], end: path.nodes[start+depth]}
 	if !statement.empty() {
-		for i := range segmentDepth {
+		for i := range depth {
 			statement.route |= uint64(direction(path.path, start+i)) << i
 		}
 	}
 	return statement
 }
 
-func leadingEmptySegments(path membership) int {
-	for segment := 0; segment < segmentsPerPath-1; segment++ {
-		start := segment * segmentDepth
-		if !segmentStatement(path, start).empty() {
+func leadingEmptySegments(path membership, depth int) int {
+	segments := treeDepth / depth
+	for segment := 0; segment < segments-1; segment++ {
+		start := segment * depth
+		if !segmentStatement(path, start, depth).empty() {
 			return segment
 		}
-		for _, sibling := range path.siblings[start : start+segmentDepth] {
+		for _, sibling := range path.siblings[start : start+depth] {
 			if sibling != (digest{}) {
 				return segment
 			}
 		}
 	}
-	return segmentsPerPath - 1
+	return segments - 1
 }
 
-func payableSegmentAssignment(path membership, start int, statement payableSegmentStatement) *pathSegmentCircuit {
-	assignment := path.segment(start)
-	if statement.empty() {
-		assignment.Route = uint64(0)
-		zero := digest{}
-		for i := range assignment.Siblings {
-			assignBytes(assignment.Siblings[i][:], zero[:])
-		}
+func payableSegmentAssignment(path membership, start, depth int, statement payableSegmentStatement) frontend.Circuit {
+	startLimbs, endLimbs := digestLimbs(statement.start), digestLimbs(statement.end)
+	if depth == segmentDepth {
+		segment := &pathSegmentCircuit{Start: startLimbs, End: endLimbs, Route: statement.route}
+		assignPayableSegmentBytes(path, start, statement.empty(), segment.StartBytes[:], segment.Siblings[:])
+		return segment
 	}
-	return assignment
+	segment := &widePayableSegmentCircuit{Start: startLimbs, End: endLimbs, Route: statement.route}
+	assignPayableSegmentBytes(path, start, statement.empty(), segment.StartBytes[:], segment.Siblings[:])
+	return segment
+}
+
+func assignPayableSegmentBytes(path membership, start int, empty bool, startBytes []frontend.Variable, siblings [][32]frontend.Variable) {
+	assignBytes(startBytes, path.nodes[start][:])
+	for i := range siblings {
+		value := path.siblings[start+i]
+		if empty {
+			value = digest{}
+		}
+		assignBytes(siblings[i][:], value[:])
+	}
 }
 
 type payableSegmentCache struct {
@@ -86,15 +115,17 @@ type payableSegmentCache struct {
 	pk     groth16.ProvingKey
 	vk     groth16.VerifyingKey
 	proofs map[payableSegmentStatement]segmentProof
+	depth  int
+	label  string
 }
 
 func (c *payableSegmentCache) get(path membership, start int) (segmentProof, error) {
-	statement := segmentStatement(path, start)
+	statement := segmentStatement(path, start, c.depth)
 	if proof, found := c.proofs[statement]; found {
 		return proof, nil
 	}
-	assignment := payableSegmentAssignment(path, start, statement)
-	proof, err := proveAndVerify(ecc.BLS12_377, ecc.BW6_761, "payable-segment", c.cs, c.pk, c.vk, assignment)
+	assignment := payableSegmentAssignment(path, start, c.depth, statement)
+	proof, err := proveAndVerify(ecc.BLS12_377, ecc.BW6_761, c.label, c.cs, c.pk, c.vk, assignment)
 	if err != nil {
 		return segmentProof{}, err
 	}
@@ -110,7 +141,7 @@ type payablePathGroup struct {
 	shape, assignment *payablePathGroupCircuit
 }
 
-func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]payablePathGroup, error) {
+func assignPayablePathGroups(groups [][]membership, depth int, keys releaseKeySource) ([]payablePathGroup, error) {
 	if len(groups) == 0 {
 		return nil, errors.New("expected at least one payable path group")
 	}
@@ -119,11 +150,21 @@ func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pa
 			return nil, errors.New("invalid payable path group size")
 		}
 	}
-	cs, err := compilePath(ecc.BLS12_377, "payable-segment", &pathSegmentCircuit{})
+	var segmentCircuit frontend.Circuit
+	switch depth {
+	case segmentDepth:
+		segmentCircuit = &pathSegmentCircuit{}
+	case payableSegmentDepth:
+		segmentCircuit = &widePayableSegmentCircuit{}
+	default:
+		return nil, errors.New("unsupported payable path segment depth")
+	}
+	label := fmt.Sprintf("payable-segment-%d", depth)
+	cs, err := compilePath(ecc.BLS12_377, label, segmentCircuit)
 	if err != nil {
 		return nil, err
 	}
-	pk, vk, err := keys("payable-segment", cs)
+	pk, vk, err := keys(label, cs)
 	if err != nil {
 		return nil, err
 	}
@@ -132,16 +173,17 @@ func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pa
 		return nil, err
 	}
 	placeholder := stdgroth16.PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](cs)
-	cache := payableSegmentCache{cs: cs, pk: pk, vk: vk, proofs: make(map[payableSegmentStatement]segmentProof)}
+	cache := payableSegmentCache{cs: cs, pk: pk, vk: vk, proofs: make(map[payableSegmentStatement]segmentProof),
+		depth: depth, label: label}
 	result := make([]payablePathGroup, len(groups))
 	var segments, omitted int
 	for i, paths := range groups {
-		shape := &payablePathGroupCircuit{Key: fixedKey, Paths: make([]segmentPath, len(paths))}
+		shape := &payablePathGroupCircuit{Key: fixedKey, Paths: make([]segmentPath, len(paths)), SegmentDepth: depth}
 		assignment := &payablePathGroupCircuit{Digest: digestLimbs(pathSetInstance(payableGroupDomain, paths)),
 			Paths: make([]segmentPath, len(paths))}
 		for j, path := range paths {
-			skip := leadingEmptySegments(path)
-			proofCount := segmentsPerPath - skip
+			skip := leadingEmptySegments(path, depth)
+			proofCount := treeDepth/depth - skip
 			shape.Paths[j] = segmentPath{Proofs: make([]segmentProof, proofCount), Intermediate: make([][2]frontend.Variable, proofCount-1)}
 			group := &assignment.Paths[j]
 			group.Proofs = make([]segmentProof, proofCount)
@@ -152,13 +194,13 @@ func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pa
 			assignBytes(group.Root[:], path.nodes[treeDepth][:])
 			for k := range group.Proofs {
 				shape.Paths[j].Proofs[k] = placeholder
-				start := (skip + k) * segmentDepth
+				start := (skip + k) * depth
 				group.Proofs[k], err = cache.get(path, start)
 				if err != nil {
 					return nil, err
 				}
 				if k < len(group.Intermediate) {
-					group.Intermediate[k] = digestLimbs(path.nodes[start+segmentDepth])
+					group.Intermediate[k] = digestLimbs(path.nodes[start+depth])
 				}
 				segments++
 			}
@@ -170,8 +212,8 @@ func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pa
 	return result, nil
 }
 
-func provePayablePathGroups(groups [][]membership, keys releaseKeySource) ([]provenPaths, error) {
-	assignments, err := assignPayablePathGroups(groups, keys)
+func provePayablePathGroups(groups [][]membership, depth int, keys releaseKeySource) ([]provenPaths, error) {
+	assignments, err := assignPayablePathGroups(groups, depth, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +223,7 @@ func provePayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pro
 	var vk groth16.VerifyingKey
 	previousLabel := ""
 	for i, group := range assignments {
-		label := "payable-path-group"
+		label := fmt.Sprintf("payable-path-group-d%d", depth)
 		for _, path := range group.shape.Paths {
 			label += fmt.Sprintf("-%d", len(path.Proofs))
 		}

@@ -67,7 +67,7 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 		paths[i] = segmentPath{Path: path.Path, Leaf: path.Leaf, Root: path.Root,
 			Intermediate: path.Intermediate[:], Proofs: path.Proofs[:]}
 	}
-	digests, err := authenticateSegments(s, paths, c.Key, false)
+	digests, err := authenticateSegments(s, paths, c.Key, segmentDepth, false)
 	if err != nil {
 		return err
 	}
@@ -75,7 +75,10 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 	return nil
 }
 
-func authenticateSegments(s smtCircuit, paths []segmentPath, key segmentKey, compactEmpty bool) ([]pathDigests, error) {
+func authenticateSegments(s smtCircuit, paths []segmentPath, key segmentKey, depth int, compactEmpty bool) ([]pathDigests, error) {
+	if depth <= 0 || depth > 64 || treeDepth%depth != 0 {
+		return nil, errors.New("invalid recursive state path segment depth")
+	}
 	api := s.api
 	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
 	if err != nil {
@@ -90,7 +93,7 @@ func authenticateSegments(s smtCircuit, paths []segmentPath, key segmentKey, com
 	}
 	digests := make([]pathDigests, len(paths))
 	for i, p := range paths {
-		omitted := segmentsPerPath - len(p.Proofs)
+		omitted := treeDepth/depth - len(p.Proofs)
 		if len(p.Proofs) == 0 || omitted < 0 || len(p.Intermediate) != len(p.Proofs)-1 || (!compactEmpty && omitted != 0) {
 			return nil, errors.New("invalid recursive state path shape")
 		}
@@ -112,13 +115,13 @@ func authenticateSegments(s smtCircuit, paths []segmentPath, key segmentKey, com
 			if j < len(p.Intermediate) {
 				end = p.Intermediate[j]
 			}
-			startBit := (omitted + j) * segmentDepth
-			bits := route[startBit : startBit+segmentDepth]
+			startBit := (omitted + j) * depth
+			bits := route[startBit : startBit+depth]
 			if compactEmpty {
 				// All-zero siblings map a zero leaf to a zero end on any route.
 				// The shared proof uses route zero for that transition.
 				empty := api.Mul(api.IsZero(start[0]), api.IsZero(start[1]), api.IsZero(end[0]), api.IsZero(end[1]))
-				normalized := make([]frontend.Variable, segmentDepth)
+				normalized := make([]frontend.Variable, depth)
 				for i, bit := range bits {
 					normalized[i] = api.Mul(api.Sub(1, empty), bit)
 				}

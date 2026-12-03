@@ -37,7 +37,7 @@ func TestPayableProofBArchiveInputs(t *testing.T) {
 		group := paths[:size]
 		segments := 0
 		for _, path := range group {
-			segments += segmentsPerPath - leadingEmptySegments(path)
+			segments += treeDepth/payableSegmentDepth - leadingEmptySegments(path, payableSegmentDepth)
 		}
 		fmt.Printf("PAYABLE_PROOF_B_GROUP_SETUP group=%d paths=%d segments=%d digest=%x\n",
 			i, len(group), segments, pathSetInstance(payableGroupDomain, group))

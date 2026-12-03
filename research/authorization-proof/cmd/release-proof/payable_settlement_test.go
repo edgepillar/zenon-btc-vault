@@ -253,9 +253,9 @@ func TestPayableStateAcceptedSettlementArchive(t *testing.T) {
 	seen := make(map[payableSegmentStatement]struct{})
 	empty, omitted := 0, 0
 	for _, path := range paths {
-		omitted += leadingEmptySegments(path)
+		omitted += leadingEmptySegments(path, segmentDepth)
 		for start := 0; start < treeDepth; start += segmentDepth {
-			statement := segmentStatement(path, start)
+			statement := segmentStatement(path, start, segmentDepth)
 			if statement.empty() {
 				empty++
 			}
@@ -281,11 +281,11 @@ func TestPayableStateArchivedGroupProof(t *testing.T) {
 		if path.nodes[0] != (digest{}) || path.nodes[treeDepth] == (digest{}) {
 			t.Fatal("expected a real, nonempty pre-state root for each absence proof")
 		}
-		if leadingEmptySegments(path) != segmentsPerPath-1 {
+		if leadingEmptySegments(path, segmentDepth) != segmentsPerPath-1 {
 			t.Fatal("expected the archived absence path to have one remaining segment")
 		}
 	}
-	proofs, err := provePayablePathGroups([][]membership{group}, setupPath)
+	proofs, err := provePayablePathGroups([][]membership{group}, segmentDepth, setupPath)
 	if err != nil {
 		t.Fatal(err)
 	}

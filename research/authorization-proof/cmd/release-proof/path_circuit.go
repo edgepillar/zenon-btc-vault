@@ -86,14 +86,19 @@ type pathSegmentCircuit struct {
 }
 
 func (c *pathSegmentCircuit) Define(api frontend.API) error {
+	return constrainPathSegment(api, c.Start, c.End, c.Route, c.StartBytes[:], c.Siblings[:])
+}
+
+func constrainPathSegment(api frontend.API, startLimbs, endLimbs [2]frontend.Variable, route frontend.Variable,
+	startBytes []frontend.Variable, siblings [][32]frontend.Variable) error {
 	s, err := newSMT(api)
 	if err != nil {
 		return err
 	}
-	start := s.bytes(c.StartBytes[:])
-	s.bind(start, c.Start)
-	end := s.ascend(start, c.Siblings[:], api.ToBinary(c.Route, segmentDepth))
-	s.bind(end, c.End)
+	start := s.bytes(startBytes)
+	s.bind(start, startLimbs)
+	end := s.ascend(start, siblings, api.ToBinary(route, len(siblings)))
+	s.bind(end, endLimbs)
 	return nil
 }
 
@@ -151,12 +156,16 @@ func (m membership) segment(start int) *pathSegmentCircuit {
 		Start: digestLimbs(m.nodes[start]),
 		End:   digestLimbs(m.nodes[start+segmentDepth]),
 	}
-	assignBytes(c.StartBytes[:], m.nodes[start][:])
+	c.Route = m.assignSegmentRoute(start, c.StartBytes[:], c.Siblings[:])
+	return c
+}
+
+func (m membership) assignSegmentRoute(start int, startBytes []frontend.Variable, siblings [][32]frontend.Variable) uint64 {
+	assignBytes(startBytes, m.nodes[start][:])
 	var route uint64
-	for i := range c.Siblings {
-		assignBytes(c.Siblings[i][:], m.siblings[start+i][:])
+	for i := range siblings {
+		assignBytes(siblings[i][:], m.siblings[start+i][:])
 		route |= uint64(direction(m.path, start+i)) << i
 	}
-	c.Route = route
-	return c
+	return route
 }
