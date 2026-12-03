@@ -15,7 +15,7 @@ defaults:
 env:
   PAIRED_RUN: '46978917384'
   PAIRED_REVISION: affd18cac6a0dd4fe79f41de06ded531a9e243e7
-  PROVER_REVISION: 4c2f3c1def58d968ba40a7f3eaf24a224b97a89d
+  PROVER_REVISION: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
   REGISTRATION_RUN: '46934256923'
   REGISTRATION_ARTIFACT: '15635876598'
   BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
@@ -126,6 +126,8 @@ jobs:
         if: steps.source.outputs.ready == 'true'
         id: proof
         env:
+          GOMEMLIMIT: 10GiB
+          GOGC: '50'
           WITNESS_SHA: ${{ steps.witness.outputs.witness_sha }}
           SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
           GROTH16_JOB: ${{ steps.source.outputs.groth16_job }}
