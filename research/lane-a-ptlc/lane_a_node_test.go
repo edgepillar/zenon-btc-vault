@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,6 +22,59 @@ import (
 )
 
 func TestVaultLaneAIsolatedNode(t *testing.T) {
+	runLaneANode(t, t.TempDir(), nil, "")
+}
+
+const crashAfterUnlockExitCode = 87
+
+type laneARecovery struct {
+	Height         uint64
+	Tip            types.Hash
+	TipTimestamp   int64
+	NextSlot       uint64
+	FirstLock      types.Hash
+	TimeoutLock    types.Hash
+	TimeoutEntry   []byte
+	UnlockSend     types.Hash
+	UnlockReceive  types.Hash
+	Payout         types.Hash
+	LockerStart    common.Uint256
+	RecipientStart common.Uint256
+	ContractStart  common.Uint256
+}
+
+func TestVaultLaneAAbruptRecovery(t *testing.T) {
+	const crashDirEnv = "VAULT_LANE_A_CRASH_TEST_DIR"
+	const receiptName = "confirmed-unlock.json"
+	if dir := os.Getenv(crashDirEnv); dir != "" {
+		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName))
+		t.Fatal("child returned without exiting at the confirmed unlock")
+	}
+
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestVaultLaneAAbruptRecovery$", "-test.timeout=30s")
+	child.Env = append(os.Environ(), crashDirEnv+"="+dir)
+	output, err := child.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != crashAfterUnlockExitCode {
+		t.Fatalf("child did not exit at the confirmed unlock: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, receiptName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovery laneARecovery
+	if err := json.Unmarshal(data, &recovery); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("child exited without node shutdown after the confirmed unlock at momentum %d", recovery.Height)
+	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "")
+}
+
+func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string) {
+	t.Helper()
 	const (
 		chainID   uint64 = 1777
 		genesis   int64  = 1_700_000_000
@@ -47,9 +102,12 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := common.NewMockClock(time.Unix(genesis+10, 0).UTC())
+	if recovery != nil {
+		clock.SetUnix(recovery.TipTimestamp)
+	}
 	options := MockNodeOptions{
 		Name:          "vault-lane-a",
-		DataPath:      t.TempDir(),
+		DataPath:      dataPath,
 		GenesisConfig: gen,
 		Params:        params,
 		ProducerKey:   producer,
@@ -146,22 +204,6 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		defer release()
 		return store.IsSporkActive(types.PtlcSpork)
 	}
-	if active() {
-		t.Fatal("PTLC spork must be inactive at genesis")
-	}
-	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publish(activation)
-	for i := 0; i < 6 && !active(); i++ {
-		produce()
-	}
-	if !active() {
-		t.Fatal("PTLC spork did not become active on the confirmed chain")
-	}
-	t.Logf("PTLC spork active at momentum %d", n.MomentumPool().Height())
-
 	pack := func(method string, args ...any) []byte {
 		t.Helper()
 		data, err := ptlc.ABI().PackMethod(method, args...)
@@ -285,54 +327,104 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 		}
 	}
 
-	lockerStart := balance(locker.Address)
-	recipientStart := balance(recipient.Address)
-	contractStart := balance(types.PtlcContract)
-	var key, aux [32]byte
-	key[31], aux[0] = 0x49, 0x70
-	point, err := crypto.BIP340Pubkey(key[:])
-	if err != nil {
-		t.Fatal(err)
-	}
 	firstAmount, secondAmount := common.FromUint64(12_345), common.FromUint64(23_456)
-	createData := pack("Create", expiresAt, ptlc.PointTypeBIP340, point[:], recipient.Address)
-	lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma, createData)
-	timeoutLock, timeoutCreate := ptlcCall(locker, secondAmount, pow.EmbeddedSimplePlasma, createData)
-	lockBytes, timeoutBytes := entry(lock.Hash), entry(timeoutLock.Hash)
-	if len(create.DescendantBlocks) != 0 || len(timeoutCreate.DescendantBlocks) != 0 ||
-		len(lockBytes) == 0 || len(timeoutBytes) == 0 {
-		t.Fatal("both confirmed Create calls must store the locks without paying either recipient")
-	}
-	restart()
-	confirm(lock)
-	confirm(timeoutLock)
-	if !active() || !bytes.Equal(entry(lock.Hash), lockBytes) || !bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
-		t.Fatal("reopened node must retain activation and both exact PTLC entries")
-	}
-	t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
-	frontier, err := n.MomentumPool().Frontier()
-	if err != nil {
-		t.Fatal(err)
-	}
-	earlyTiming := observeTiming(frontier, timeoutLock.Hash)
+	var earlyTiming timingObservation
+	if recovery == nil {
+		if active() {
+			t.Fatal("PTLC spork must be inactive at genesis")
+		}
+		activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publish(activation)
+		for i := 0; i < 6 && !active(); i++ {
+			produce()
+		}
+		if !active() {
+			t.Fatal("PTLC spork did not become active on the confirmed chain")
+		}
+		t.Logf("PTLC spork active at momentum %d", n.MomentumPool().Height())
 
-	message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
-	witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
-	if err != nil {
-		t.Fatal(err)
+		recovery = &laneARecovery{
+			LockerStart:    balance(locker.Address),
+			RecipientStart: balance(recipient.Address),
+			ContractStart:  balance(types.PtlcContract),
+		}
+		var key, aux [32]byte
+		key[31], aux[0] = 0x49, 0x70
+		point, err := crypto.BIP340Pubkey(key[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		createData := pack("Create", expiresAt, ptlc.PointTypeBIP340, point[:], recipient.Address)
+		lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma, createData)
+		timeoutLock, timeoutCreate := ptlcCall(locker, secondAmount, pow.EmbeddedSimplePlasma, createData)
+		lockBytes, timeoutBytes := entry(lock.Hash), entry(timeoutLock.Hash)
+		if len(create.DescendantBlocks) != 0 || len(timeoutCreate.DescendantBlocks) != 0 ||
+			len(lockBytes) == 0 || len(timeoutBytes) == 0 {
+			t.Fatal("both confirmed Create calls must store the locks without paying either recipient")
+		}
+		restart()
+		confirm(lock)
+		confirm(timeoutLock)
+		if !active() || !bytes.Equal(entry(lock.Hash), lockBytes) || !bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
+			t.Fatal("reopened node must retain activation and both exact PTLC entries")
+		}
+		t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
+		frontier, err := n.MomentumPool().Frontier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlyTiming = observeTiming(frontier, timeoutLock.Hash)
+
+		message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
+		witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlockSend, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
+		if len(unlock.DescendantBlocks) != 1 {
+			t.Fatal("confirmed unlock must emit exactly one payout before restart")
+		}
+		payout := confirm(unlock.DescendantBlocks[0])
+		if hasReceived(recipient.Address, payout.Hash) {
+			t.Fatal("recipient must still have an unreceived payout before restart")
+		}
+		recovery.Height, recovery.Tip = n.MomentumPool().Height(), n.MomentumPool().Hash()
+		recovery.TipTimestamp, recovery.NextSlot = int64(slot-step), slot
+		recovery.FirstLock, recovery.TimeoutLock, recovery.TimeoutEntry = lock.Hash, timeoutLock.Hash, timeoutBytes
+		recovery.UnlockSend, recovery.UnlockReceive, recovery.Payout = unlockSend.Hash, unlock.Hash, payout.Hash
+		if crashReceipt != "" {
+			data, err := json.Marshal(recovery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(crashReceipt, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Exercise process loss. This deliberately skips the node's Stop defer.
+			os.Exit(crashAfterUnlockExitCode)
+		}
+		restart()
+	} else {
+		slot = recovery.NextSlot
 	}
-	unlockSend, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
-	restart()
-	execution := confirm(unlock)
-	if execution.FromBlockHash != unlockSend.Hash || entry(lock.Hash) != nil ||
-		!bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
+	if !active() || n.MomentumPool().Height() != recovery.Height || n.MomentumPool().Hash() != recovery.Tip {
+		t.Fatal("recovered node must retain activation and the exact confirmed unlock tip")
+	}
+	confirm(&nom.AccountBlock{Hash: recovery.UnlockSend, BlockType: nom.BlockTypeUserSend})
+	execution := confirm(&nom.AccountBlock{Hash: recovery.UnlockReceive, BlockType: nom.BlockTypeContractReceive})
+	if execution.FromBlockHash != recovery.UnlockSend || entry(recovery.FirstLock) != nil ||
+		len(recovery.TimeoutEntry) == 0 || !bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+		len(execution.DescendantBlocks) != 1 || execution.DescendantBlocks[0].Hash != recovery.Payout {
 		t.Fatal("reopened node must retain the unlock and consume only its original lock")
 	}
 	t.Logf("reopened the confirmed unlock before the user receive at momentum %d", n.MomentumPool().Height())
 	receivePayout(execution, recipient, firstAmount)
 	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
 
-	frontier, err = n.MomentumPool().Frontier()
+	frontier, err := n.MomentumPool().Frontier()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,26 +438,26 @@ func TestVaultLaneAIsolatedNode(t *testing.T) {
 	if frontier.TimestampUnix != budgetCutoff {
 		t.Fatal("fixture must reach the exact disclosure budget cutoff")
 	}
-	cutoffTiming := observeTiming(frontier, timeoutLock.Hash)
+	cutoffTiming := observeTiming(frontier, recovery.TimeoutLock)
 	for frontier.TimestampUnix < uint64(expiresAt) {
 		frontier = produce().Momentum
 	}
-	_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", timeoutLock.Hash))
+	_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", recovery.TimeoutLock))
 	receivePayout(reclaim, locker, secondAmount)
-	if entry(timeoutLock.Hash) != nil {
+	if entry(recovery.TimeoutLock) != nil {
 		t.Fatal("Reclaim must consume the expired lock")
 	}
-	wantLocker, underflow := lockerStart.Sub(firstAmount)
-	wantRecipient, overflow := recipientStart.Add(firstAmount)
+	wantLocker, underflow := recovery.LockerStart.Sub(firstAmount)
+	wantRecipient, overflow := recovery.RecipientStart.Add(firstAmount)
 	if underflow || overflow {
 		t.Fatal("fixture balances cannot represent the expected ZNN transfer")
 	}
 	if balance(locker.Address) != wantLocker || balance(recipient.Address) != wantRecipient ||
-		balance(types.PtlcContract) != contractStart {
+		balance(types.PtlcContract) != recovery.ContractStart {
 		t.Fatal("confirmed ZNN balances must reflect only the successful unlock")
 	}
 	t.Logf("expired lock reclaimed and final ZNN balances checked at momentum %d", n.MomentumPool().Height())
-	if path := os.Getenv("LANE_A_TIMING_OBSERVATIONS"); path != "" {
+	if path := os.Getenv("LANE_A_TIMING_OBSERVATIONS"); path != "" && earlyTiming.Height != 0 {
 		data, err := json.Marshal([2]timingObservation{earlyTiming, cutoffTiming})
 		if err != nil {
 			t.Fatal(err)
