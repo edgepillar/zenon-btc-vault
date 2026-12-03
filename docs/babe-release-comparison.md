@@ -72,6 +72,17 @@ then stopped at a Rust output-type inference error before evaluation.
 The successful attempt added the explicit Boolean result type.
 [First attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47135954009/job/144357985004)
 
+## Setup input archive
+
+The qualification workflow writes the compressed Arkworks verification
+key, original three proof points, and ordered array of three field
+scalars. It reloads and verifies those serialized files before g16
+evaluation. The manifest records the source archive and proving run,
+Vault instance and native Proof B key, qualified source revisions, and
+SHA-256 and byte counts of the three members. The projected key must
+match the previously verified key digest before upload. This provides
+a small, reproducible input for an authorized BABE setup.
+
 ## Release gate
 
 The future release gate selects a registered verifier profile and
@@ -89,3 +100,17 @@ retained participants, shared files and temporary workspace. Babylon's
 public audit statement describes its vault system. The exact g16 and
 candidate BABE revisions used on a Vault release need their audit scopes
 checked separately. [Babylon audit statement](https://docs.babylonlabs.io/trustless-bitcoin-vault/faq/)
+
+## GOAT qualification status
+
+GOAT's publication links to `feat/goat-bitvm3`, inspected at
+`c23130a65d0790405060edca56c5a5ea736d729b`. The node dependency
+examined above points to `8e9a7aceb9d3b016d31eccb64c1fcf51fc139704`.
+Neither tree supplies a repository license file or declares a license
+in the BABE crate manifest. The published bridge state-machine review
+concerns the node. Permission to reuse the BABE crate and audit coverage
+of its exact setup, garbling and opening path remain unverified.
+[GOAT publication](https://hackmd.io/@goatresearch/HkKp2g1Zfl)
+· [Published branch snapshot](https://github.com/GOATNetwork/bitvm-gc/tree/c23130a65d0790405060edca56c5a5ea736d729b)
+· [Pinned BABE manifest](https://github.com/GOATNetwork/bitvm-gc/blob/8e9a7aceb9d3b016d31eccb64c1fcf51fc139704/verifiable-circuit-babe/Cargo.toml#L1-L5)
+· [GOAT state-machine review](https://www.goat.network/news/model-checking-the-goat-bitvm3-bridge)

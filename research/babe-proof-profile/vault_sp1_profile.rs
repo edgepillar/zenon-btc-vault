@@ -1,7 +1,7 @@
 use ark_bn254::{Bn254, Fq, Fq2, Fr, G1Affine, G2Affine};
 use ark_ec::AffineRepr;
 use ark_groth16::{Groth16, Proof, VerifyingKey};
-use ark_serialize::CanonicalSerialize;
+use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use ark_snark::SNARK;
 use g16ckt::{
     Groth16VerifyInput,
@@ -9,7 +9,7 @@ use g16ckt::{
     groth16_verify,
 };
 use serde::Deserialize;
-use std::{env, fs, str::FromStr, time::Instant};
+use std::{env, fs, path::Path, str::FromStr, time::Instant};
 
 type G1 = [String; 2];
 type G2 = [[String; 2]; 2];
@@ -43,12 +43,23 @@ fn g2(words: G2) -> G2Affine {
     G2Affine::new(x, y)
 }
 
+fn write_and_read<T: CanonicalSerialize + CanonicalDeserialize>(path: &Path, item: &T) -> T {
+    let mut encoded = Vec::new();
+    item.serialize_compressed(&mut encoded).unwrap();
+    fs::write(path, encoded).unwrap();
+    let bytes = fs::read(path).unwrap();
+    let mut input = bytes.as_slice();
+    let decoded = T::deserialize_compressed(&mut input).unwrap();
+    assert!(input.is_empty(), "unexpected trailing bytes in {path:?}");
+    decoded
+}
+
 fn main() {
-    let [fixture_path, key_path]: [String; 2] = env::args()
+    let [fixture_path, profile_path]: [String; 2] = env::args()
         .skip(1)
         .collect::<Vec<_>>()
         .try_into()
-        .expect("expected the SP1 statement and projected key paths");
+        .expect("expected the SP1 statement path and projected profile directory");
     let data: Fixture = serde_json::from_slice(&fs::read(fixture_path).unwrap()).unwrap();
     let proof = Proof::<Bn254> {
         a: g1(data.a),
@@ -75,9 +86,15 @@ fn main() {
     let mut changed = projected;
     changed[1] += Fr::from(1u64);
     assert!(!Groth16::<Bn254>::verify(&vk, &changed, &proof).unwrap());
-    let mut key_bytes = Vec::new();
-    vk.serialize_compressed(&mut key_bytes).unwrap();
-    fs::write(key_path, key_bytes).unwrap();
+    let directory = Path::new(&profile_path);
+    fs::create_dir(directory).unwrap();
+    let exported_vk = write_and_read(&directory.join("verifying-key.bin"), &vk);
+    let exported_proof = write_and_read(&directory.join("proof.bin"), &proof);
+    let exported_inputs = write_and_read(&directory.join("public-inputs.bin"), &projected);
+    assert_eq!(&exported_vk, &vk);
+    assert_eq!(&exported_proof, &proof);
+    assert_eq!(&exported_inputs, &projected);
+    assert!(Groth16::<Bn254>::verify(&exported_vk, &exported_inputs, &exported_proof).unwrap());
     println!(
         "SP1_PROJECTION_VERIFIED original_inputs=5 projected_inputs=3 changed_journal=rejected"
     );
@@ -85,11 +102,11 @@ fn main() {
     let start = Instant::now();
     let result: StreamingResult<_, _, bool> = CircuitBuilder::streaming_execute(
         Groth16VerifyInput {
-            a: proof.a.into_group(),
-            b: proof.b.into_group(),
-            c: proof.c.into_group(),
-            vk,
-            public: projected.to_vec(),
+            a: exported_proof.a.into_group(),
+            b: exported_proof.b.into_group(),
+            c: exported_proof.c.into_group(),
+            vk: exported_vk,
+            public: exported_inputs.to_vec(),
         },
         160_000,
         groth16_verify,
