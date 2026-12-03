@@ -57,6 +57,13 @@ reorganization control disconnects the recorded funding block and then
 confirms the same transaction at the same height in a different block. The
 original registration is refused in both states.
 
+The staged Taproot fixture checks the funding block and CSV window
+before the checkpoint operation, before preparing the package, and
+again just before submission. Synthetic checkpoint tests cover closure
+before the checkpoint, during it, and during package validation. Each
+closed case leaves the vault output unspent. The same workflow replays
+the pinned multi-asset Bitcoin caller with two synthetic authorizations.
+
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
 review evidence for the exact Schnorr adaptor backend and its nonce handling.
@@ -67,3 +74,13 @@ checkpoint gate, it rechecks the original funding block and the current
 cutoff, then submits the registered parent with a new fee child. Bitcoin
 regtest exercises these stages with synthetic source inputs. The archived
 native Zeno release receipt covers the original P2WSH profile.
+
+## Bitcoin checkpoint fixture
+
+The proposed 48-byte checkpoint payload binds the source chain, genesis,
+epoch, height, Momentum hash, state root, and QC digest. Bitcoin Core
+regtest confirms its exact script and checks inclusion. A separate Rust
+verifier checks the commitment, headers, work, and inclusion proof across
+the original and replacement branches. The manual regtest input
+`verify_mainnet_retarget` also checks a pinned historical prefix through
+height 32,257, including the difficulty change at height 32,256.
