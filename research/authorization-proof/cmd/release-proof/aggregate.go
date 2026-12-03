@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"runtime/debug"
 
@@ -44,6 +45,12 @@ type aggregatedPath struct {
 	Proofs           [segmentsPerPath]segmentProof
 }
 
+type segmentPath struct {
+	Path, Leaf, Root [32]frontend.Variable
+	Intermediate     [][2]frontend.Variable
+	Proofs           []segmentProof
+}
+
 type aggregateCircuit struct {
 	Digest [2]frontend.Variable `gnark:",public"`
 	Paths  [pathCount]aggregatedPath
@@ -55,7 +62,12 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	digests, err := authenticateSegments(s, c.Paths[:], c.Key, false)
+	paths := make([]segmentPath, len(c.Paths))
+	for i, path := range c.Paths {
+		paths[i] = segmentPath{Path: path.Path, Leaf: path.Leaf, Root: path.Root,
+			Intermediate: path.Intermediate[:], Proofs: path.Proofs[:]}
+	}
+	digests, err := authenticateSegments(s, paths, c.Key, false)
 	if err != nil {
 		return err
 	}
@@ -63,7 +75,7 @@ func (c *aggregateCircuit) Define(api frontend.API) error {
 	return nil
 }
 
-func authenticateSegments(s smtCircuit, paths []aggregatedPath, key segmentKey, reuseEmpty bool) ([]pathDigests, error) {
+func authenticateSegments(s smtCircuit, paths []segmentPath, key segmentKey, compactEmpty bool) ([]pathDigests, error) {
 	api := s.api
 	field, err := emulated.NewField[sw_bls12377.ScalarField](api)
 	if err != nil {
@@ -78,6 +90,10 @@ func authenticateSegments(s smtCircuit, paths []aggregatedPath, key segmentKey, 
 	}
 	digests := make([]pathDigests, len(paths))
 	for i, p := range paths {
+		omitted := segmentsPerPath - len(p.Proofs)
+		if len(p.Proofs) == 0 || omitted < 0 || len(p.Intermediate) != len(p.Proofs)-1 || (!compactEmpty && omitted != 0) {
+			return nil, errors.New("invalid recursive state path shape")
+		}
 		path, leaf, root := s.bytes(p.Path[:]), s.bytes(p.Leaf[:]), s.bytes(p.Root[:])
 		digests[i] = pathDigests{path, leaf, root}
 		var route []frontend.Variable
@@ -85,13 +101,20 @@ func authenticateSegments(s smtCircuit, paths []aggregatedPath, key segmentKey, 
 			route = append(route, s.b.ToBits(path[j])...)
 		}
 		start, rootLimbs := s.limbs(leaf), s.limbs(root)
+		if omitted > 0 {
+			// An empty subtree starts from zero on any discarded route.
+			// Omission is available only for paths with a bound zero leaf.
+			api.AssertIsEqual(start[0], 0)
+			api.AssertIsEqual(start[1], 0)
+		}
 		for j, proof := range p.Proofs {
 			end := rootLimbs
 			if j < len(p.Intermediate) {
 				end = p.Intermediate[j]
 			}
-			bits := route[j*segmentDepth : (j+1)*segmentDepth]
-			if reuseEmpty {
+			startBit := (omitted + j) * segmentDepth
+			bits := route[startBit : startBit+segmentDepth]
+			if compactEmpty {
 				// All-zero siblings map a zero leaf to a zero end on any route.
 				// The shared proof uses route zero for that transition.
 				empty := api.Mul(api.IsZero(start[0]), api.IsZero(start[1]), api.IsZero(end[0]), api.IsZero(end[1]))

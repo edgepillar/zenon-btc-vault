@@ -18,7 +18,7 @@ const payableGroupDomain = "zenon-btc-vault/payable-path-group\x00\x01"
 
 type payablePathGroupCircuit struct {
 	Digest [2]frontend.Variable `gnark:",public"`
-	Paths  []aggregatedPath
+	Paths  []segmentPath
 	Key    segmentKey `gnark:"-"`
 }
 
@@ -52,6 +52,21 @@ func segmentStatement(path membership, start int) payableSegmentStatement {
 		}
 	}
 	return statement
+}
+
+func leadingEmptySegments(path membership) int {
+	for segment := 0; segment < segmentsPerPath-1; segment++ {
+		start := segment * segmentDepth
+		if !segmentStatement(path, start).empty() {
+			return segment
+		}
+		for _, sibling := range path.siblings[start : start+segmentDepth] {
+			if sibling != (digest{}) {
+				return segment
+			}
+		}
+	}
+	return segmentsPerPath - 1
 }
 
 func payableSegmentAssignment(path membership, start int, statement payableSegmentStatement) *pathSegmentCircuit {
@@ -119,31 +134,39 @@ func assignPayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pa
 	placeholder := stdgroth16.PlaceholderProof[sw_bls12377.G1Affine, sw_bls12377.G2Affine](cs)
 	cache := payableSegmentCache{cs: cs, pk: pk, vk: vk, proofs: make(map[payableSegmentStatement]segmentProof)}
 	result := make([]payablePathGroup, len(groups))
-	var segments int
+	var segments, omitted int
 	for i, paths := range groups {
-		shape := &payablePathGroupCircuit{Key: fixedKey, Paths: make([]aggregatedPath, len(paths))}
+		shape := &payablePathGroupCircuit{Key: fixedKey, Paths: make([]segmentPath, len(paths))}
 		assignment := &payablePathGroupCircuit{Digest: digestLimbs(pathSetInstance(payableGroupDomain, paths)),
-			Paths: make([]aggregatedPath, len(paths))}
+			Paths: make([]segmentPath, len(paths))}
 		for j, path := range paths {
+			skip := leadingEmptySegments(path)
+			proofCount := segmentsPerPath - skip
+			shape.Paths[j] = segmentPath{Proofs: make([]segmentProof, proofCount), Intermediate: make([][2]frontend.Variable, proofCount-1)}
 			group := &assignment.Paths[j]
+			group.Proofs = make([]segmentProof, proofCount)
+			group.Intermediate = make([][2]frontend.Variable, proofCount-1)
+			omitted += skip
 			assignBytes(group.Path[:], path.path[:])
 			assignBytes(group.Leaf[:], path.nodes[0][:])
 			assignBytes(group.Root[:], path.nodes[treeDepth][:])
 			for k := range group.Proofs {
 				shape.Paths[j].Proofs[k] = placeholder
-				group.Proofs[k], err = cache.get(path, k*segmentDepth)
+				start := (skip + k) * segmentDepth
+				group.Proofs[k], err = cache.get(path, start)
 				if err != nil {
 					return nil, err
 				}
 				if k < len(group.Intermediate) {
-					group.Intermediate[k] = digestLimbs(path.nodes[(k+1)*segmentDepth])
+					group.Intermediate[k] = digestLimbs(path.nodes[start+segmentDepth])
 				}
 				segments++
 			}
 		}
 		result[i] = payablePathGroup{shape: shape, assignment: assignment}
 	}
-	fmt.Printf("PAYABLE_SEGMENT_PROOFS segments=%d unique=%d reused=%d\n", segments, len(cache.proofs), segments-len(cache.proofs))
+	fmt.Printf("PAYABLE_SEGMENT_PROOFS segments=%d omitted_empty=%d slots=%d unique=%d reused=%d\n",
+		segments+omitted, omitted, segments, len(cache.proofs), segments-len(cache.proofs))
 	return result, nil
 }
 
@@ -156,11 +179,13 @@ func provePayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pro
 	var cs constraint.ConstraintSystem
 	var pk groth16.ProvingKey
 	var vk groth16.VerifyingKey
-	previousSize := 0
+	previousLabel := ""
 	for i, group := range assignments {
-		size := len(group.shape.Paths)
-		label := fmt.Sprintf("payable-path-group-%d", size)
-		if size != previousSize {
+		label := "payable-path-group"
+		for _, path := range group.shape.Paths {
+			label += fmt.Sprintf("-%d", len(path.Proofs))
+		}
+		if label != previousLabel {
 			cs, pk, vk = nil, nil, nil
 			debug.FreeOSMemory()
 			cs, err = compilePath(ecc.BW6_761, label, group.shape)
@@ -171,7 +196,7 @@ func provePayablePathGroups(groups [][]membership, keys releaseKeySource) ([]pro
 			if err != nil {
 				return nil, err
 			}
-			previousSize = size
+			previousLabel = label
 		}
 		proof, err := proveAndVerify(ecc.BW6_761, ecc.BN254, label, cs, pk, vk, group.assignment)
 		if err != nil {
