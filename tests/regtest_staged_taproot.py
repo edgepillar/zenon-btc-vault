@@ -1,6 +1,7 @@
 """Exercise the staged Taproot release against Bitcoin Core with synthetic Zeno inputs."""
 
 import argparse
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -55,6 +56,20 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
         if cutoff_stage == "before-checkpoint":
             require_refusal(release, "The release window has closed")
             guard.assert_not_called()
+        elif cutoff_stage == "during-checkpoint":
+            @contextmanager
+            def stage_checkpoint(*args, **kwargs):
+                with start_regtest(*args, **kwargs) as rpc:
+                    def advance_during_checkpoint(_):
+                        rpc.call("generatetoaddress", cutoff - rpc.call("getblockcount"), registration["miner"])
+                        return {"fixture": "synthetic-checkpoint"}
+
+                    guard.side_effect = advance_during_checkpoint
+                    yield rpc
+
+            with patch.object(regtest_release, "start_regtest", stage_checkpoint):
+                require_refusal(release, "The release window has closed")
+            guard.assert_called_once_with(eligible)
         elif cutoff_stage == "after-package-check":
             register = regtest_release.register_taproot_release
 
@@ -104,6 +119,7 @@ def main():
     args = parser.parse_args()
     run_release_control(args.work / "open", args.bitcoind)
     run_release_control(args.work / "closed-before-checkpoint", args.bitcoind, cutoff_stage="before-checkpoint")
+    run_release_control(args.work / "closed-during-checkpoint", args.bitcoind, cutoff_stage="during-checkpoint")
     run_release_control(args.work / "closed-after-package-check", args.bitcoind, cutoff_stage="after-package-check")
 
 

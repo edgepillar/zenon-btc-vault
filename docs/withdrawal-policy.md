@@ -58,11 +58,11 @@ confirms the same transaction at the same height in a different block. The
 original registration is refused in both states.
 
 The staged Taproot release checks the funding block and CSV window
-before and after the native checkpoint operation. It checks both
-again after package validation, just before submission. Regtest uses
-a synthetic checkpoint to exercise closure before the checkpoint
-operation starts and closure while the package is being checked.
-Both cases leave the funding output unspent.
+before the native checkpoint operation, before preparing the package
+and again just before submission. Regtest uses a synthetic checkpoint
+to exercise closure before the checkpoint operation starts, during
+that operation and while the package is being checked. Each case
+leaves the funding output unspent.
 
 The regtest workflow also checks the pinned multi-asset Bitcoin caller
 against the shared release helper. It uses synthetic authorizations for

@@ -20,7 +20,6 @@ from regtest_taproot import (
     create_vault_wallets,
     fund_depositor_vault,
     install_vault_descriptor,
-    open_in_release_window,
     register_taproot_release,
     require_confirmed_payout,
     require_open_window,
@@ -210,12 +209,11 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
         require(rpc.call("getblockhash", 0) == registration["genesis"] == REGTEST_GENESIS, "The Bitcoin genesis differs")
         funding = taproot_funding_block(registration) if profile == TAPROOT_PROFILE else None
         if funding is not None:
-            checkpoint = open_in_release_window(rpc, withdrawal, funding, lambda: checkpoint_guard(eligible))
-        else:
-            checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
+            require_open_window(rpc, withdrawal, funding)
+        checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
         signed = registration["signed"]
-        if funding is not None:
+        if profile == TAPROOT_PROFILE:
             require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
             txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, funding=funding)
         else:
