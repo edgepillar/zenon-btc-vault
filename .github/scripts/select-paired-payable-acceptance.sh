@@ -52,18 +52,19 @@ esac
 submit_job="$(select_job submit 'Replay the signed checkpoint and cut state without the nodes' 'Bind the acceptance evidence to the verified proof')"
 archives="$(timeout 20s gh api "$api/runs/$PAIRED_RUN/artifacts?per_page=100")"
 select_artifact() {
-  jq -er --arg name "$1" --argjson limit "$2" '
+  jq -er --arg name "$1" --argjson limit "$2" --arg pin "$3" '
     [.artifacts[] | select(.name == $name)] |
     if length != 1 then error("ambiguous paired Phase 2 artifact") else .[0] end |
     select(.expired == false and .size_in_bytes > 0 and .size_in_bytes <= $limit and
       (.digest | test("^sha256:[0-9a-f]{64}$")) and
+      ($pin == "" or .digest == ("sha256:" + $pin)) and
       .workflow_run.id == (env.PAIRED_RUN | tonumber) and .workflow_run.head_sha == env.PAIRED_REVISION and
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) |
     [.id, .size_in_bytes, (.digest | ltrimstr("sha256:"))] | @tsv
   ' <<< "$archives"
 }
-groth16="$(select_artifact payable-devnet-groth16-proof 16384)"
-acceptance="$(select_artifact payable-devnet-acceptance 262144)"
+groth16="$(select_artifact payable-devnet-groth16-proof 16384 "${PAIRED_GROTH16_ARCHIVE_SHA256:-}")"
+acceptance="$(select_artifact payable-devnet-acceptance 262144 "${PAIRED_ACCEPTANCE_ARCHIVE_SHA256:-}")"
 read -r groth16_id groth16_size groth16_sha <<< "$groth16"
 read -r acceptance_id acceptance_size acceptance_sha <<< "$acceptance"
 {
