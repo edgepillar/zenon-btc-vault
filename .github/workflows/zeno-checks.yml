@@ -404,6 +404,8 @@ jobs:
       HELD_SOURCE: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
       COMBINED_SOURCE: c6c83e25976a07bef2ac8370d6123970ff96db4c
       HELD_RUN: '46820756817'
+      # The selected producer logged this workspace suffix in job 143257103401, attempt 1.
+      HELD_WORKSPACE_SUFFIX: '9WfRA9'
     steps:
       - name: Reserve the build workspace
         shell: bash
@@ -413,10 +415,13 @@ jobs:
           [[ "$free_bytes" =~ ^[0-9]+$ ]]
           (( free_bytes >= 13 * 1024 * 1024 * 1024 ))
           work="$(mktemp -d "$RUNNER_TEMP/vault-build-audit.XXXXXX")"
+          [[ "$HELD_WORKSPACE_SUFFIX" =~ ^[A-Za-z0-9]{6}$ ]]
+          historical_work="$RUNNER_TEMP/zeno-validity-release.$HELD_WORKSPACE_SUFFIX"
+          mkdir -m 700 "$historical_work"
           mkdir "$work/evidence"
           {
             printf 'AUDIT_WORK=%s\n' "$work"
-            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+            printf 'GOMODCACHE=%s/proof-modules\nGOCACHE=%s/proof-go-cache\n' "$historical_work" "$historical_work"
           } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
