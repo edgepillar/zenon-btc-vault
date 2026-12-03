@@ -4,6 +4,8 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/0x3639/go-zenon-v1/internal/chain"
 	"github.com/0x3639/go-zenon-v1/internal/common"
 	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/0x3639/go-zenon-v1/internal/nom"
@@ -233,10 +236,8 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		t.Fatal("signed PTLC call did not yield a confirmed contract receive")
 		return nil, nil
 	}
-	entry := func(id types.Hash) []byte {
+	readEntry := func(store *chain.MomentumStore, id types.Hash) []byte {
 		t.Helper()
-		store, release := n.MomentumPool().GetFrontierMomentumStore()
-		defer release()
 		key := ptlc.PtlcInfoKey(id)
 		value, present, err := store.GetAccountStore(types.PtlcContract).GetStorage(key[:])
 		if err != nil {
@@ -247,28 +248,58 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		}
 		return bytes.Clone(value)
 	}
+	entry := func(id types.Hash) []byte {
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		return readEntry(store, id)
+	}
 	type timingObservation struct {
 		ChainID      uint64 `json:"chain_id"`
 		MomentumHash string `json:"momentum_hash"`
 		Height       uint64 `json:"height"`
 		Timestamp    uint64 `json:"timestamp"`
 		PtlcID       string `json:"ptlc_id"`
-		Expiry       int64  `json:"expiry"`
+		Expiry       int64  `json:"expiry,omitempty"`
+		LockSHA256   string `json:"lock_sha256,omitempty"`
 	}
-	observeTiming := func(frontier *nom.Momentum, id types.Hash) timingObservation {
+	observeTiming := func(id types.Hash) timingObservation {
 		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		frontier, err := store.Frontier()
+		if err != nil || frontier == nil || frontier.ChainIdentifier != chainID || !store.IsSporkActive(types.PtlcSpork) {
+			t.Fatalf("expected a pinned frontier with PTLC active: %v", err)
+		}
+		observation := timingObservation{
+			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(),
+			Height: frontier.Height, Timestamp: frontier.TimestampUnix, PtlcID: id.String(),
+		}
+		value := readEntry(store, id)
+		if value == nil {
+			return observation
+		}
 		var stored ptlc.PtlcInfo
-		if err := ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", entry(id)); err != nil {
+		if err := ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", value); err != nil {
 			t.Fatalf("decode the confirmed PTLC: %v", err)
 		}
-		if stored.ExpirationTime != expiresAt || stored.Destination != recipient.Address ||
-			frontier.ChainIdentifier != chainID || frontier.TimestampUnix >= uint64(stored.ExpirationTime) {
-			t.Fatal("timing observation must bind the active PTLC and its confirmed expiration")
+		if stored.ExpirationTime != expiresAt || stored.Destination != recipient.Address {
+			t.Fatal("timing observation must bind the fixed recipient and confirmed expiration")
 		}
-		return timingObservation{
-			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(),
-			Height: frontier.Height, Timestamp: frontier.TimestampUnix,
-			PtlcID: id.String(), Expiry: stored.ExpirationTime,
+		observation.Expiry = stored.ExpirationTime
+		digest := sha256.Sum256(value)
+		observation.LockSHA256 = hex.EncodeToString(digest[:])
+		return observation
+	}
+	writeTiming := func(name string, observations ...timingObservation) {
+		t.Helper()
+		if path := os.Getenv(name); path != "" {
+			data, err := json.Marshal(observations)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	hasReceived := func(payee types.Address, payout types.Hash) bool {
@@ -379,11 +410,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			t.Fatal("reopened node must retain activation and both exact PTLC entries")
 		}
 		t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
-		frontier, err := n.MomentumPool().Frontier()
-		if err != nil {
-			t.Fatal(err)
-		}
-		earlyTiming = observeTiming(frontier, timeoutLock.Hash)
+		earlyTiming = observeTiming(timeoutLock.Hash)
 
 		message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
 		witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
@@ -432,6 +459,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
 	if rollbackAfterReceive {
 		oldHeight, oldHash := n.MomentumPool().Height(), n.MomentumPool().Hash()
+		originalTiming := observeTiming(recovery.TimeoutLock)
 		if err := n.MomentumPool().RollbackTo(earlyTiming.Height); err != nil {
 			t.Fatalf("replace the confirmed unlock branch: %v", err)
 		}
@@ -470,6 +498,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			t.Fatal("the replacement chain must reach the same height with a different tip")
 		}
 		requireRestoredLocks()
+		replacementTiming := observeTiming(recovery.TimeoutLock)
 		t.Logf("replacement Momentum %d restored both locks and removed the original unlock and receive", oldHeight)
 
 		send, replacement := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, unlocked.Data)
@@ -483,6 +512,23 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			t.Fatal("the replacement branch must record exactly one recipient credit and keep the independent lock")
 		}
 		t.Logf("replacement-branch unlock and exactly one recipient credit confirmed at Momentum %d", n.MomentumPool().Height())
+
+		frontier, err := n.MomentumPool().Frontier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for frontier.TimestampUnix < uint64(expiresAt) {
+			frontier = produce().Momentum
+		}
+		_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", recovery.TimeoutLock))
+		receivePayout(reclaim, locker, secondAmount)
+		reclaimedTiming := observeTiming(recovery.TimeoutLock)
+		wantLocker, underflow := recovery.LockerStart.Sub(firstAmount)
+		if underflow || reclaimedTiming.LockSHA256 != "" || balance(locker.Address) != wantLocker ||
+			balance(recipient.Address) != wantRecipient || balance(types.PtlcContract) != recovery.ContractStart {
+			t.Fatal("the replacement branch must return the second lock to its original locker")
+		}
+		writeTiming("LANE_A_REORG_OBSERVATIONS", originalTiming, replacementTiming, reclaimedTiming)
 		return
 	}
 
@@ -500,7 +546,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 	if frontier.TimestampUnix != budgetCutoff {
 		t.Fatal("fixture must reach the exact disclosure budget cutoff")
 	}
-	cutoffTiming := observeTiming(frontier, recovery.TimeoutLock)
+	cutoffTiming := observeTiming(recovery.TimeoutLock)
 	for frontier.TimestampUnix < uint64(expiresAt) {
 		frontier = produce().Momentum
 	}
@@ -519,13 +565,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		t.Fatal("confirmed ZNN balances must reflect only the successful unlock")
 	}
 	t.Logf("expired lock reclaimed and final ZNN balances checked at momentum %d", n.MomentumPool().Height())
-	if path := os.Getenv("LANE_A_TIMING_OBSERVATIONS"); path != "" && earlyTiming.Height != 0 {
-		data, err := json.Marshal([2]timingObservation{earlyTiming, cutoffTiming})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if earlyTiming.Height != 0 {
+		writeTiming("LANE_A_TIMING_OBSERVATIONS", earlyTiming, cutoffTiming)
 	}
 }

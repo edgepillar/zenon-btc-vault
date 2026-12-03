@@ -63,9 +63,11 @@ jobs:
           ' "$work/tests.jsonl"
           export TMPDIR="$work/node-tmp"
           export LANE_A_TIMING_OBSERVATIONS="$work/zenon-timing.json"
+          export LANE_A_REORG_OBSERVATIONS="$work/zenon-reorg-timing.json"
           fixture=internal/node/lane_a_vault_node_test.go
           test ! -e "$fixture"
           test ! -e "$LANE_A_TIMING_OBSERVATIONS"
+          test ! -e "$LANE_A_REORG_OBSERVATIONS"
           cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_node_test.go" "$fixture"
           timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=90s \
             -run '^TestVaultLaneA(IsolatedNode|AbruptRecovery|UnlockReorg)$' ./internal/node | tee "$work/node-tests.jsonl"
@@ -75,11 +77,12 @@ jobs:
           ' "$work/node-tests.jsonl"
           git diff --exit-code
           test -s "$LANE_A_TIMING_OBSERVATIONS"
+          test -s "$LANE_A_REORG_OBSERVATIONS"
           cd "$GITHUB_WORKSPACE"
           mkdir "$work/bitcoin"
           bash .github/scripts/install-bitcoind.sh "$work"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_timing \
-            "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS"
+            "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS" "$LANE_A_REORG_OBSERVATIONS"
           mkdir "$work/bitcoin-nonce"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
             "$work/bitcoind" "$work/bitcoin-nonce"
