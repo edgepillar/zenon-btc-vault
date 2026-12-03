@@ -72,6 +72,41 @@ then stopped at a Rust output-type inference error before evaluation.
 The successful attempt added the explicit Boolean result type.
 [First attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47135954009/job/144357985004)
 
+## Cut-and-choose storage at the 100-bit target
+
+The paper bounds the two-party setup error by `1 / C(N, M)` for
+`N` candidates and `M` finalized instances. Its 2,268/4 benchmark and
+Babylon's published 307/6 testnet configuration each give about 40
+bits under that formula. The 100-bit rows below use the smallest
+integer `N` for which `C(N, M) >= 2^100`. [BABE §9.2](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf#page=46)
+· [Published testnet parameters](https://docs.babylonlabs.io/trustless-bitcoin-vault/testnet-info/protocol-parameters/#off-chain-coordination-parameters)
+
+The model multiplies the reported 22.16 MiB serialized artifact size
+by the instance counts for eight sessions. Retention covers all eight
+finalized sets. The sequential setup column includes one full batch
+of candidates alongside seven previously finalized sets. The estimates
+cover instance bytes. A real run must measure shared and temporary
+files, serialization changes and available disk separately.
+
+| Candidates | Finalized | Setup bits | Retained GiB | Sequential GiB |
+| ---: | ---: | ---: | ---: | ---: |
+| 307 | 6 | 40.010 | 1.039 | 7.553 |
+| 2,268 | 4 | 40.000 | 0.692 | 49.687 |
+| 311,453 | 6 | 100.000 | 1.039 | 6,740.946 |
+| 526 | 16 | 100.040 | 2.770 | 13.807 |
+| 276 | 20 | 100.076 | 3.462 | 9.002 |
+| 188 | 24 | 100.060 | 4.155 | 7.704 |
+| 128 | 32 | 100.221 | 5.540 | 7.618 |
+| 156 | 27 | 100.122 | 4.674 | 7.466 |
+
+The smallest modeled sequential footprint is 7.466 GiB. It leaves
+2.534 GiB of a 10 GiB target for other files in this model. A 5 GiB
+setup under these assumptions requires a different storage schedule.
+The setup bits describe one two-party selection. Finalized count also
+affects dispute payload size and must be qualified with the chosen
+Bitcoin graph. Run `python3 -B research/babe_setup_budget.py` to reproduce
+the table from the [calculation](../research/babe_setup_budget.py).
+
 ## Setup input archive
 
 The qualification workflow writes the compressed Arkworks verification
@@ -116,6 +151,13 @@ and exact Taproot signing session before it returns any signed payload.
 A Bitcoin dispute profile also needs evidence of its dispute graph
 and the confirmed outcome authorizing the same release.
 
+BABE's prover uses a decrypted message in the response to a challenge.
+The published unchallenged payout follows a Bitcoin timelock. Vault
+integration must qualify that transaction graph, including a valid
+contested claim, a stopped invalid claim and safe refund behavior.
+[BABE §6.1](https://docs.babylonlabs.io/papers/BABE_Research_Paper_Jan_2026.pdf#page=35)
+· [Babylon redemption flow](https://docs.babylonlabs.io/trustless-bitcoin-vault/use-for-lending/withdraw-and-redeem/#step-3-wait-for-the-challenge-period)
+
 The decision to integrate BABE depends on an auditable implementation
 and reproducible setup for the projected statement, an exact-instance
 regtest with both challenge outcomes, and storage measurements covering
@@ -123,6 +165,13 @@ retained participants, shared files and temporary workspace. Babylon's
 public audit statement describes its vault system. The exact g16 and
 candidate BABE revisions used on a Vault release need their audit scopes
 checked separately. [Babylon audit statement](https://docs.babylonlabs.io/trustless-bitcoin-vault/faq/)
+
+Babylon lists BaBe reviews by Sherlock, ABDK and ZK Security. Its
+toolkit identifies the backend protocol in the `btc-vault` repository
+and its WASM build pins a separate facade. The backend source and
+version-matched audit report could not be verified from those public
+references. [Babylon's audit scope](https://governance.aave.com/t/arfc-onboard-native-btc-as-collateral-to-aave-v4-via-babylon-trustless-bitcoin-vaults/25845)
+· [Pinned toolkit scope](https://github.com/babylonlabs-io/babylon-toolkit/blob/64cd6f4807a3c4ab87d1cd4184ed35a08487c7c9/SECURITY.md#L48-L55)
 
 ## GOAT qualification status
 
