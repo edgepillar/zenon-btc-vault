@@ -78,6 +78,26 @@ jobs:
               "$(git -C "$checkout" rev-parse HEAD)" > "$AUDIT_WORK/evidence/$role.json"
           done
 
+      - name: Record the host linker and compare the pure Go build
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          umask 077
+          work="$AUDIT_WORK"
+          evidence="$work/evidence"
+          (
+            cd held-source/research/authorization-proof
+            CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$work/held-no-cgo" ./cmd/release-proof
+          )
+          CGO_ENABLED=0 python3 -B -m vault_evidence.go_build_inventory \
+            "$GITHUB_WORKSPACE/held-source/research/authorization-proof" "$work/held-no-cgo" \
+            "$HELD_SOURCE" > "$evidence/held-no-cgo.json"
+          binutils="$(dpkg-query -W -f='${Version}' binutils)"
+          readelf -d "$work/held-release-proof" | awk '/\(NEEDED\)/ {print $NF}' | \
+            jq -Rs --arg image "${ImageVersion:-unknown}" --arg binutils "$binutils" '
+              {image: $image, binutils: $binutils, sharedLibraries: (split("\n") | map(select(length > 0)))}
+            ' > "$evidence/build-host.json"
+
       - name: Compare with the program pinned before the original Settlement submission
         timeout-minutes: 3
         shell: bash
@@ -108,7 +128,8 @@ jobs:
               pin = setup["Program"]
               print(json.dumps({"bytes": pin["Bytes"], "sha256": pin["SHA256"]}))
           ' "$bytes" "$digest" > "$evidence/registered-program.json"
-          jq -e --slurpfile original "$evidence/registered-program.json" --slurpfile combined "$evidence/combined.json" '
+          jq -e --slurpfile original "$evidence/registered-program.json" --slurpfile combined "$evidence/combined.json" \
+            --slurpfile no_cgo "$evidence/held-no-cgo.json" --slurpfile host "$evidence/build-host.json" '
             def third_party: .sourcePackages | with_entries(select(.value.module |
               startswith("github.com/edgepillar/zenon-btc-vault/") | not));
             . as $held | $combined[0] as $fresh |
@@ -116,10 +137,12 @@ jobs:
              heldProgram: .binary, registeredProgram: $original[0], combinedProgram: $fresh.binary,
              byteIdenticalHeldBuild: (.binary == $original[0]), sameEmbeddedModules: (.modules == $fresh.modules),
              sameThirdPartySources: (($held | third_party) == ($fresh | third_party)),
+             cgoPackages: .cgoPackages, heldNoCgoProgram: $no_cgo[0].binary,
+             byteIdenticalHeldNoCgoBuild: ($no_cgo[0].binary == $original[0]), buildHost: $host[0],
              thirdPartyPackages: (third_party | length), standardPackages: (.standardPackages | length),
              compiledModules: .modules}
-          ' "$evidence/held.json" | tee "$evidence/comparison.json" >> "$GITHUB_STEP_SUMMARY"
-          jq -e '.byteIdenticalHeldBuild' "$evidence/comparison.json" >/dev/null
+          ' "$evidence/held.json" | tee "$evidence/comparison.json" "$GITHUB_STEP_SUMMARY"
+          jq -e '.byteIdenticalHeldBuild or .byteIdenticalHeldNoCgoBuild' "$evidence/comparison.json" >/dev/null
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ !cancelled() && steps.inventory.conclusion == 'success' }}

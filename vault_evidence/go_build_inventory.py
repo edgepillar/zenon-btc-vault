@@ -70,8 +70,11 @@ def inventory(module_directory, binary, revision):
         cwd=module_directory, text=True, timeout=90)
     standard = []
     built = {}
+    cgo_packages = []
     for package in json_objects(declarations):
         name = package["ImportPath"]
+        if package.get("CgoFiles"):
+            cgo_packages.append(name)
         if package.get("Standard"):
             standard.append(name)
         else:
@@ -86,6 +89,7 @@ def inventory(module_directory, binary, revision):
         "settings": {key: settings[key] for key in BUILD_SETTINGS if key in settings},
         "binary": {"bytes": binary.stat().st_size, "sha256": file_sha256(binary)},
         "modules": modules,
+        "cgoPackages": sorted(cgo_packages),
         "standardPackages": sorted(standard),
         "sourcePackages": built,
     }
