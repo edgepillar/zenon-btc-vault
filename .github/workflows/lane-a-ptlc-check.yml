@@ -9,6 +9,7 @@ on:
       - research/lane-a-ptlc/lane_a_node_test.go
       - vault_evidence/lane_a_timing.py
       - tests/regtest_lane_a_timing.py
+      - tests/regtest_lane_a_nonce_restart.py
       - regtest_taproot.py
 
 permissions:
@@ -79,3 +80,6 @@ jobs:
           bash .github/scripts/install-bitcoind.sh "$work"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_timing \
             "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS"
+          mkdir "$work/bitcoin-nonce"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
+            "$work/bitcoind" "$work/bitcoin-nonce"
