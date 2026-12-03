@@ -68,7 +68,6 @@ def run_controls(rpc, evidence=None):
         write_headers(rpc, evidence / "original.headers", height, rpc.call("getblockcount"))
         write_private(evidence / "original.proof", bytes.fromhex(proof))
         write_private(evidence / "anchor.tx", bytes.fromhex(signed["hex"]))
-        write_private(evidence / "anchor.script", ANCHOR.op_return_script())
 
     for anchor in (
         replace(ANCHOR, chain_id=ANCHOR.chain_id + 1),

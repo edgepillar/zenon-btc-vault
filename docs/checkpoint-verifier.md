@@ -56,9 +56,13 @@ confirmations, and checks the transaction inclusion proof. Reconfirming
 the same transaction at the same height after a reorg requires the new
 block's inclusion proof. The old proof is rejected by the regtest node.
 
-An independent `rust-bitcoin` 0.32.11 fixture also checks the raw
-headers, fixed regtest difficulty, proof of work and partial Merkle
-tree. It pins the regtest genesis, verifies the shared prefix and both
+An independent `rust-bitcoin` 0.32.11 fixture computes the expected
+checkpoint script from its own pinned source fields and verifies it
+against the mined transaction. Changing the source chain ID, the last
+byte of the state root or the last byte of the QC digest refuses the
+same included transaction. The fixture also checks the raw headers,
+fixed regtest difficulty, proof of work and partial Merkle tree.
+It pins the regtest genesis, verifies the shared prefix and both
 branch suffixes, and selects the candidate with greater accumulated
 work. The sample moves the anchor transaction to a replacement block at
 height 102. With work 210 versus 208, the selected branch accepts the

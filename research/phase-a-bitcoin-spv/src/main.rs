@@ -9,11 +9,61 @@ use std::path::Path;
 use bitcoin::block::Header;
 use bitcoin::blockdata::constants::genesis_block;
 use bitcoin::consensus::deserialize;
+use bitcoin::hashes::{sha256, Hash};
 use bitcoin::merkle_tree::MerkleBlock;
 use bitcoin::pow::{CompactTarget, Work};
 use bitcoin::{Amount, Network, Transaction};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+#[derive(Clone, Copy)]
+struct Checkpoint {
+    chain_id: u64,
+    genesis: [u8; 32],
+    epoch: u32,
+    height: u64,
+    momentum_hash: [u8; 32],
+    state_root: [u8; 32],
+    qc_hash: [u8; 32],
+}
+
+impl Checkpoint {
+    fn script(&self) -> [u8; 50] {
+        let mut script = [0; 50];
+        script[..6].copy_from_slice(b"\x6a\x30ZNN1");
+        script[6..10].copy_from_slice(&self.epoch.to_be_bytes());
+        script[10..18].copy_from_slice(&self.height.to_be_bytes());
+        let preimage = [
+            b"zenon-btc-vault/phase-a-checkpoint\x00\x01".as_slice(),
+            &self.chain_id.to_be_bytes(),
+            &self.genesis,
+            &script[2..18],
+            &self.momentum_hash,
+            &self.state_root,
+            &self.qc_hash,
+        ]
+        .concat();
+        script[18..].copy_from_slice(sha256::Hash::hash(&preimage).as_byte_array());
+        script
+    }
+}
+
+fn verify_anchor_script(transaction: &Transaction, checkpoint: &Checkpoint) -> Result<()> {
+    let mut outputs = transaction
+        .output
+        .iter()
+        .filter(|output| output.script_pubkey.is_op_return());
+    let output = outputs
+        .next()
+        .ok_or("transaction must carry one checkpoint output")?;
+    if outputs.next().is_some() || output.value != Amount::ZERO {
+        return Err("transaction must carry one zero-value checkpoint output".into());
+    }
+    if output.script_pubkey.as_bytes() != checkpoint.script().as_slice() {
+        return Err("checkpoint script does not match the selected source fields".into());
+    }
+    Ok(())
+}
 
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
@@ -106,18 +156,18 @@ fn verify_regtest_anchor(directory: &Path) -> Result<()> {
     let old_proof = deserialize(&read_bounded(&directory.join("original.proof"), 4096)?)?;
     let new_proof = deserialize(&read_bounded(&directory.join("replacement.proof"), 4096)?)?;
     let transaction: Transaction = deserialize(&read_bounded(&directory.join("anchor.tx"), 4096)?)?;
-    let expected_script = read_bounded(&directory.join("anchor.script"), 50)?;
-    let outputs: Vec<_> = transaction
-        .output
-        .iter()
-        .filter(|output| output.script_pubkey.is_op_return())
-        .collect();
-    if outputs.len() != 1
-        || outputs[0].value != Amount::ZERO
-        || outputs[0].script_pubkey.as_bytes() != expected_script.as_slice()
-    {
-        return Err("transaction must carry the exact zero-value checkpoint script".into());
-    }
+    // The verifier selects the source fields. The Bitcoin fixture supplies the
+    // transaction and inclusion evidence.
+    let checkpoint = Checkpoint {
+        chain_id: 1777,
+        genesis: std::array::from_fn(|index| index as u8),
+        epoch: 9,
+        height: 144,
+        momentum_hash: std::array::from_fn(|index| 32 + index as u8),
+        state_root: std::array::from_fn(|index| 64 + index as u8),
+        qc_hash: std::array::from_fn(|index| 96 + index as u8),
+    };
+    verify_anchor_script(&transaction, &checkpoint)?;
 
     let mut prefix = HeaderChain::new(Network::Regtest);
     prefix.extend(&prefix_bytes)?;
@@ -148,6 +198,27 @@ fn verify_regtest_anchor(directory: &Path) -> Result<()> {
         .expect_err("the selected branch must refuse the original anchor proof");
     if reason.to_string() != "anchor is outside the selected branch" {
         return Err(reason);
+    }
+
+    let mut changed_root = checkpoint;
+    changed_root.state_root[31] ^= 1;
+    let mut changed_qc = checkpoint;
+    changed_qc.qc_hash[31] ^= 1;
+    let changed_chain = Checkpoint {
+        chain_id: checkpoint.chain_id + 1,
+        ..checkpoint
+    };
+    for (field, changed) in [
+        ("chain ID", changed_chain),
+        ("state root tail", changed_root),
+        ("QC digest tail", changed_qc),
+    ] {
+        let reason = verify_anchor_script(&transaction, &changed)
+            .expect_err("the confirmed transaction must refuse a different checkpoint");
+        if reason.to_string() != "checkpoint script does not match the selected source fields" {
+            return Err(reason);
+        }
+        println!("PASS: independent commitment refused a changed {field}");
     }
 
     println!(
