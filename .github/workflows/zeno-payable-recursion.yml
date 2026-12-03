@@ -2,7 +2,7 @@ name: Zeno payable recursive proving
 
 on:
   push:
-    branches: [payable-devnet-recursion-tools, payable-devnet-bitcoin-recursion]
+    branches: [payable-devnet-recursion-tools, payable-devnet-bitcoin-recursion, payable-devnet-groth16-recovery]
 
 permissions:
   contents: read
@@ -20,6 +20,13 @@ env:
   PINNED_COMPRESSOR_SHA256: c42c0d298d1b54d00b81ae51a3b9e239575f417c1fe3c35e25d5c8aa95846475
   PINNED_WRAPPER_SHA256: b9a3bcd8bc976455864feffaba4c9dfbb458192fe8df14f91d90120264f94f1c
   CIRCUIT_VK_SHA256: b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
+  RECOVERY_ORIGIN_RUN: '46978917384'
+  RECOVERY_ORIGIN_JOB: '143916315488'
+  RECOVERY_ORIGIN_REVISION: affd18cac6a0dd4fe79f41de06ded531a9e243e7
+  RECOVERY_FIXTURE_SHA256: b1bde6140a635dfbd81d14b937a2cb65f1063439399908f1168512b4632e75e9
+  RECOVERY_OUTER_ARTIFACT: '15671458487'
+  RECOVERY_OUTER_SHA256: cd28e248868691fbeb3925e142bd6e8eeb58caa7f2dcf37ab8239ee67c580ea0
+  RECOVERY_OUTER_ARCHIVE_SHA256: 082f23b35b6fb34cbea0bf1a205f03cbcf2da613bf648b2367386bfde907659b
   GOTOOLCHAIN: local
   GOWORK: 'off'
   GIT_TERMINAL_PROMPT: '0'
@@ -308,18 +315,115 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  recover-groth16:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && github.ref_name == 'payable-devnet-groth16-recovery'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      attempt: ${{ steps.record.outputs.attempt }}
+      sha256: ${{ steps.verify.outputs.sha256 }}
+      capture_sha256: ${{ steps.record.outputs.capture_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check whether the original publication still needs recovery
+        id: origin
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-paired-groth16-recovery.sh
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        if: steps.origin.outputs.ready == 'true'
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Bind the original outer artifact and Bitcoin capture
+        if: steps.origin.outputs.ready == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/jobs/143908399566" | jq -e '
+            .run_id == (env.RECOVERY_ORIGIN_RUN|tonumber) and .run_attempt == 1 and
+            .head_sha == env.RECOVERY_ORIGIN_REVISION and .name == "outer" and .conclusion == "success" and
+            any(.steps[]; .name == "Construct and verify the BN254 outer proof" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$api/artifacts/$RECOVERY_OUTER_ARTIFACT" | jq -e '
+            .name == "payable-devnet-outer-proof" and .expired == false and .size_in_bytes == 354582 and
+            .digest == ("sha256:" + env.RECOVERY_OUTER_ARCHIVE_SHA256) and
+            .workflow_run.id == (env.RECOVERY_ORIGIN_RUN|tonumber) and .workflow_run.head_sha == env.RECOVERY_ORIGIN_REVISION and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID|tonumber)
+          ' >/dev/null
+          bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+      - name: Independently verify the recovered Groth16 fixture
+        id: verify
+        if: steps.origin.outputs.ready == 'true'
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE/recovered-proof"
+          mkdir -m 700 "$work"
+          IFS= read -r fixture < research/zeno-payable-statement/ziren/recovered-groth16.json
+          printf '%s' "$fixture" > "$work/fixture.json"
+          test "$(stat --format=%s "$work/fixture.json")" -eq 1084
+          printf '%s  %s\n' "$RECOVERY_FIXTURE_SHA256" "$work/fixture.json" | sha256sum --check --status
+          timeout --kill-after=5s 8m bash research/zeno-release-audit/build-checker.sh "$work"
+          timeout 30s "$work/checker/verify-groth16" --payable "$work/checker/groth16_vk.bin" "$JOURNAL" < "$work/fixture.json"
+          printf 'sha256=%s\n' "$RECOVERY_FIXTURE_SHA256" >> "$GITHUB_OUTPUT"
+          printf 'PAYABLE_GROTH16_RECOVERED source_run=%s source_job=%s fixture_sha256=%s\n' \
+            "$RECOVERY_ORIGIN_RUN" "$RECOVERY_ORIGIN_JOB" "$RECOVERY_FIXTURE_SHA256"
+      - name: Bind the recovered proof to its original outer input
+        id: record
+        if: steps.origin.outputs.ready == 'true'
+        shell: bash
+        env:
+          INPUT_RUN: ${{ env.RECOVERY_ORIGIN_RUN }}
+          INPUT_ARTIFACT: ${{ env.RECOVERY_OUTER_ARTIFACT }}
+          INPUT_ATTEMPT: '1'
+          INPUT_SHA256: ${{ env.RECOVERY_OUTER_SHA256 }}
+          OUTPUT_SHA256: ${{ steps.verify.outputs.sha256 }}
+        run: |
+          work="$PAYABLE_RESTORE/recovered-proof"
+          export RELEASE_CAPTURE_SHA256="$(sha256sum < "$PAYABLE_RESTORE/bitcoin/release-capture.sha256" | cut -d ' ' -f 1)"
+          bash research/zeno-payable-statement/ziren/recursion-inputs.sh record-handoff groth16 "$work"
+          jq '. + {proofOrigin:{mode:"verified-log-recovery",run:(env.RECOVERY_ORIGIN_RUN|tonumber),
+            job:(env.RECOVERY_ORIGIN_JOB|tonumber),revision:env.RECOVERY_ORIGIN_REVISION,fixtureSha256:env.RECOVERY_FIXTURE_SHA256}}' \
+            "$work/groth16.json" > "$work/origin.json"
+          mv "$work/origin.json" "$work/groth16.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        if: steps.origin.outputs.ready == 'true'
+        with:
+          name: payable-devnet-groth16-proof
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/recovered-proof/fixture.json
+            ${{ env.PAYABLE_RESTORE }}/recovered-proof/fixture.sha256
+            ${{ env.PAYABLE_RESTORE }}/recovered-proof/groth16.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 90
+
   submit:
-    needs: [outer, groth16]
+    needs: [outer, groth16, recover-groth16]
+    if: >-
+      ${{ !cancelled() && ((needs.outer.result == 'success' && needs.groth16.result == 'success') ||
+      (needs.recover-groth16.result == 'success' && needs.recover-groth16.outputs.artifact != '')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
       actions: read
       contents: read
     env:
-      INPUT_ARTIFACT: ${{ needs.groth16.outputs.artifact }}
-      INPUT_ATTEMPT: ${{ needs.groth16.outputs.attempt }}
-      INPUT_SHA256: ${{ needs.groth16.outputs.sha256 }}
-      RELEASE_CAPTURE_SHA256: ${{ needs.groth16.outputs.capture_sha256 }}
+      INPUT_ARTIFACT: ${{ needs.groth16.outputs.artifact || needs.recover-groth16.outputs.artifact }}
+      INPUT_ATTEMPT: ${{ needs.groth16.outputs.attempt || needs.recover-groth16.outputs.attempt }}
+      INPUT_SHA256: ${{ needs.groth16.outputs.sha256 || needs.recover-groth16.outputs.sha256 }}
+      RELEASE_CAPTURE_SHA256: ${{ needs.groth16.outputs.capture_sha256 || needs.recover-groth16.outputs.capture_sha256 }}
       OUTER_ARTIFACT: ${{ needs.outer.outputs.artifact }}
       OUTER_ATTEMPT: ${{ needs.outer.outputs.attempt }}
       OUTER_SHA256: ${{ needs.outer.outputs.sha256 }}
@@ -344,6 +448,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]*$ && "$INPUT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$GITHUB_REF_NAME" = payable-devnet-groth16-recovery ]]; then
+            printf 'OUTER_RUN=%s\nOUTER_ARTIFACT=%s\nOUTER_ATTEMPT=1\nOUTER_SHA256=%s\n' \
+              "$RECOVERY_ORIGIN_RUN" "$RECOVERY_OUTER_ARTIFACT" "$RECOVERY_OUTER_SHA256" >> "$GITHUB_ENV"
+          fi
           bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
@@ -357,18 +465,28 @@ jobs:
           capture_sha="$(sha256sum <"$PAYABLE_RESTORE/bitcoin/release-capture.sha256")"
           test "$RELEASE_CAPTURE_SHA256" = "${capture_sha%% *}"
           bash research/zeno-payable-statement/ziren/recursion-inputs.sh verify-handoff groth16 "$PAYABLE_RESTORE/recorded"
+      - name: Recheck that the original run has not started submission
+        id: recovery_guard
+        if: github.ref_name == 'payable-devnet-groth16-recovery'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/check-paired-groth16-recovery.sh
       - name: Submit Batch 4 and retain its signed devnet checkpoint
+        if: github.ref_name != 'payable-devnet-groth16-recovery' || steps.recovery_guard.outputs.ready == 'true'
         shell: bash
         env:
           PAYABLE_NATIVE_PREFLIGHT: 'true'
           PAYABLE_SUBMIT_MODE: submit-payable
         run: timeout --kill-after=30s 43m bash research/zeno-payable-statement/devnet/restore.sh "$PAYABLE_RESTORE"
       - name: Replay the signed checkpoint and cut state without the nodes
+        if: github.ref_name != 'payable-devnet-groth16-recovery' || steps.recovery_guard.outputs.ready == 'true'
         shell: bash
         run: |
           timeout 2m python3 -B -m vault_evidence.native_checkpoint "$PAYABLE_RESTORE/recorded" \
             --replay-payable "$PAYABLE_RESTORE/verify-signatures"
       - name: Bind the acceptance evidence to the verified proof
+        if: github.ref_name != 'payable-devnet-groth16-recovery' || steps.recovery_guard.outputs.ready == 'true'
         shell: bash
         run: |
           umask 077
@@ -392,7 +510,8 @@ jobs:
           checkpoint_sha="$(awk '$2 == "native-checkpoint.json" {print $1}' acceptance.sha256)"
           authorizations_sha="$(awk '$2 == "payable-authorizations.json" {print $1}' acceptance.sha256)"
           jq --arg acceptanceSha256 "$acceptance_sha" --arg checkpointSha256 "$checkpoint_sha" \
-            --arg authorizationsSha256 "$authorizations_sha" --slurpfile replay native-replay.json '
+            --arg authorizationsSha256 "$authorizations_sha" --slurpfile replay native-replay.json \
+            --slurpfile groth16 groth16.json '
             {schema:1,repository:env.GITHUB_REPOSITORY,source:env.GITHUB_SHA,
              run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
              groth16Artifact:(env.INPUT_ARTIFACT|tonumber),groth16Attempt:(env.INPUT_ATTEMPT|tonumber),
@@ -404,9 +523,11 @@ jobs:
              fixtureSha256:env.INPUT_SHA256,proofSha256,acceptanceSha256:$acceptanceSha256,
              checkpointSha256:$checkpointSha256,authorizationsSha256:$authorizationsSha256,journal,guestKey,
              send:.accepted.send,receive:.accepted.receive,acceptedHeight:.accepted.height,eligibleHeight:.eligible.height,
-             cut:$replay[0].cut,headerSignatures:$replay[0].headerSignatures,cutStatePaths:$replay[0].cutStatePaths}
+             cut:$replay[0].cut,headerSignatures:$replay[0].headerSignatures,cutStatePaths:$replay[0].cutStatePaths} +
+             (if $groth16[0].proofOrigin then {proofOrigin:$groth16[0].proofOrigin} else {} end)
           ' acceptance.json > submission.json
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref_name != 'payable-devnet-groth16-recovery' || steps.recovery_guard.outputs.ready == 'true'
         with:
           name: payable-devnet-acceptance
           path: |

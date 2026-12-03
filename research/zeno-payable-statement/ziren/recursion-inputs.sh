@@ -162,7 +162,9 @@ case "$1" in
       .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
       .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.INPUT_ATTEMPT | tonumber) and
       .toolsRun == (env.TOOLS_RUN | tonumber) and .toolsArtifact == (env.TOOLS_ARTIFACT | tonumber) and
-      .inputRun == ((if $stage == "compressed" then env.CORE_RUN else env.GITHUB_RUN_ID end) | tonumber) and
+      .inputRun == ((if $stage == "compressed" then env.CORE_RUN
+                     elif $stage == "groth16" then (env.OUTER_RUN // env.GITHUB_RUN_ID)
+                     else env.GITHUB_RUN_ID end) | tonumber) and
       .guestElfSha256 == env.GUEST_ELF and .guestKey == env.GUEST_KEY and .journal == env.JOURNAL and
       .releaseCaptureSha256 == env.RELEASE_CAPTURE_SHA256 and
       .bytes == $bytes and .sha256 == env.INPUT_SHA256 and
