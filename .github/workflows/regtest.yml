@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_mainnet_retarget:
+        description: Verify the pinned historical Bitcoin mainnet retarget
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,17 +25,52 @@ jobs:
       - name: Run unit tests
         run: python3 -B -m unittest discover -s tests -v
 
-      - name: Run legacy and Taproot vault integrations against Bitcoin Core 32.1
+      - name: Run Vault and checkpoint regtests against Bitcoin Core 32.1
         shell: bash
+        env:
+          VERIFY_MAINNET_RETARGET: ${{ inputs.verify_mainnet_retarget }}
         run: |
           umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work_dir="$(mktemp -d "${RUNNER_TEMP}/zenon-btc-vault.XXXXXX")"
           bash .github/scripts/install-bitcoind.sh "$work_dir"
           datadir="$(mktemp -d "${work_dir}/regtest-data.XXXXXX")"
           python3 -B regtest.py --bitcoind "${work_dir}/bitcoind" --datadir "$datadir"
           fees_datadir="$(mktemp -d "${work_dir}/regtest-fees.XXXXXX")"
           python3 -B regtest_fee_paths.py --bitcoind "${work_dir}/bitcoind" --datadir "$fees_datadir"
+          multi_asset_source=063eb81102b4646d49fed1cde66925f6e7123e44
+          fixture="$work_dir/multi_asset_regtest.py"
+          curl --disable --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --max-filesize 6585 --output "$fixture" \
+            "https://raw.githubusercontent.com/edgepillar/zenon-btc-vault/$multi_asset_source/vault_evidence/multi_asset_regtest.py"
+          fixture_sha256=eef322fccf5df7c3714448fb1e1abf139ac856460341cc99005afce98aac39c9
+          printf '%s  %s\n' "$fixture_sha256" "$fixture" | sha256sum --check --strict
+          multi_asset_dir="$(mktemp -d "${work_dir}/regtest-multi-asset-compat.XXXXXX")"
+          python3 -B -m tests.regtest_multi_asset_compatibility "$multi_asset_dir" "$work_dir/bitcoind" "$fixture"
           taproot_datadir="$(mktemp -d "${work_dir}/regtest-taproot.XXXXXX")"
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
           staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
           python3 -B -m tests.regtest_staged_taproot "$staged_datadir" "${work_dir}/bitcoind"
+          anchor_datadir="$(mktemp -d "${work_dir}/regtest-phase-a-anchor.XXXXXX")"
+          anchor_evidence="$(mktemp -d "${work_dir}/phase-a-spv.XXXXXX")"
+          python3 -B -m tests.regtest_phase_a_anchor \
+            "$anchor_datadir" "${work_dir}/bitcoind" --spv-evidence "$anchor_evidence"
+          export CARGO_HOME="$work_dir/cargo" CARGO_TARGET_DIR="$work_dir/rust-target"
+          manifest=research/phase-a-bitcoin-spv/Cargo.toml
+          rustup toolchain install 1.96.0 --profile minimal
+          rustc +1.96.0 --version
+          cargo +1.96.0 run --locked --manifest-path "$manifest" -- "$anchor_evidence"
+          if [[ "$VERIFY_MAINNET_RETARGET" == true ]]; then
+            headers="$work_dir/mainnet-headers.bin"
+            status="$(curl --disable --fail --silent --show-error --proto '=https' \
+              --connect-timeout 10 --max-time 45 --max-filesize 2580640 \
+              --range 0-2580639 --output "$headers" --write-out '%{http_code}' \
+              https://download.electrum.org/blockchain_headers)"
+            test "$status" = 206
+            test "$(stat --format=%s "$headers")" = 2580640
+            headers_sha256=7392b8e1a8701a7db4745224e23823c772c5533988b34ad3e56f772781d1e9b3
+            printf '%s  %s\n' "$headers_sha256" "$headers" | sha256sum --check --strict
+            cargo +1.96.0 run --locked --manifest-path "$manifest" -- --mainnet-retarget "$headers"
+          fi
