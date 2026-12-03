@@ -44,7 +44,23 @@ else
     printf 'CGO_ENABLED=1 byte equality: false\n'
 fi
 
-python3 -B - "$work" <<'PY'
+relocated_modules="$work/relocated-modules"
+mkdir "$work/cache-relocated"
+(
+    cd "$GITHUB_WORKSPACE/rebuild-a/research/authorization-proof"
+    mv -- "$GOMODCACHE" "$relocated_modules"
+    trap 'mv -- "$relocated_modules" "$GOMODCACHE"' EXIT
+    CGO_ENABLED=0 GOCACHE="$work/cache-relocated" TMPDIR="$work/temp-a" GOMODCACHE="$relocated_modules" \
+        timeout --kill-after=5s 3m go build -mod=readonly -trimpath \
+        -o "$work/release-relocated-modules" ./cmd/release-proof
+)
+if cmp -s "$work/release-cgo-0-a" "$work/release-relocated-modules"; then
+    printf 'Pure Go module cache relocation byte equality: true\n'
+else
+    printf 'Pure Go module cache relocation byte equality: false\n'
+fi
+
+python3 -B - "$work" "$GOMODCACHE" "$relocated_modules" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -82,12 +98,31 @@ def file_backed_sections(path):
     return sections
 
 
+def compare(first, second):
+    return sorted(name for name in first.keys() | second.keys()
+                  if first.get(name, {}).get("sha256") != second.get(name, {}).get("sha256"))
+
+
+def line_table_contains(root, path, section):
+    with path.open("rb") as binary:
+        binary.seek(section["offset"])
+        return root.encode() + b"/" in binary.read(section["bytes"])
+
+
 work = Path(sys.argv[1])
 for profile in ("0", "1"):
     first, second = (file_backed_sections(work / f"release-cgo-{profile}-{replica}") for replica in ("a", "b"))
-    changed = sorted(name for name in first.keys() | second.keys() if first.get(name) != second.get(name))
     print("ELF section inventory: " + json.dumps({"cgo": int(profile), "sections": first,
-                                                 "differentSectionsInReplicaB": changed}, sort_keys=True))
+                                                 "differentSectionsInReplicaB": compare(first, second)}, sort_keys=True))
+
+baseline = work / "release-cgo-0-a"
+relocated = work / "release-relocated-modules"
+before, after = map(file_backed_sections, (baseline, relocated))
+print("Module cache relocation inventory: " + json.dumps({
+    "changedContents": compare(before, after),
+    "baselineLineTableIncludesCacheRoot": line_table_contains(sys.argv[2], baseline, before[".gopclntab"]),
+    "relocatedLineTableIncludesCacheRoot": line_table_contains(sys.argv[3], relocated, after[".gopclntab"]),
+}, sort_keys=True))
 PY
 
 if ! cmp -s "$work/release-cgo-0-a" "$work/release-cgo-0-b"; then
