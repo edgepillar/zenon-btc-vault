@@ -34,3 +34,31 @@ must authenticate the same height, hash and root supplied to the
 release relation. The test-only stub refuses circuit compilation. Phase A
 proof generation requires a real QC and anchor verifier with upstream
 vectors and applicable dependency audit coverage.
+
+## BLS12-381 pairing measurement
+
+Vault revision `ada8ba82e1060f82de6cfe2339c7fd59d69e8404` measured
+the two-pair aggregate-signature equation inside a BN254 R1CS using
+gnark v0.16.5 and Go 1.26.8 on Linux amd64. The fixture supplied the
+aggregate G1 key and the hash-to-G2 message point as inputs, and included
+the G1 and G2 subgroup constraints. The native BLS12-381 and BN254
+solvers accepted the synthetic two-signer aggregate and refused a
+different message point.
+[Measurement source](https://github.com/edgepillar/zenon-btc-vault/blob/ada8ba82e1060f82de6cfe2339c7fd59d69e8404/research/authorization-proof/cmd/phase-a-qc-cost/pairing_test.go)
+· [Hosted measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47159291972/job/144441955664)
+
+| Metric | Result |
+| --- | ---: |
+| R1CS constraints | 871,012 |
+| R1CS compilation | 1.98 s |
+| Accepted witness solve | 383 ms |
+| Rejected witness solve | 344 ms |
+| Test process elapsed | 2.79 s |
+| Test process peak RSS | 911,264 KiB |
+
+This measurement covers compilation and witness solving for the pairing
+equation. Canonical QC decoding and message hashing, authenticated
+validator selection and quorum, the Bitcoin anchor, and Settlement
+paths need separate measurements in the eventual verifier. The existing
+Zeno checks workflow exposes this measurement through its
+`measure_phase_a_qc` dispatch input.
