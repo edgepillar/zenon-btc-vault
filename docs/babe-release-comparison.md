@@ -83,6 +83,18 @@ SHA-256 and byte counts of the three members. The projected key must
 match the previously verified key digest before upload. This provides
 a small, reproducible input for an authorized BABE setup.
 
+Run `47139186220`, attempt 1, at
+`fbd85bbc33d0268aeba14d8f2b2cd056c36b4094` verified the serialized
+profile and evaluated the same g16 circuit in 158.28 s. It uploaded
+584 bytes of profile data and a 1,184-byte manifest in a 1,788-byte
+archive. The manifest SHA-256 is
+`95100f94959a018c77c37cae7ca95136df64e0e7e04387b711f678ff1e1499ed`.
+The hosted ZIP SHA-256 is
+`bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003`.
+The hosted archive expires on 3 March 2027.
+[Profile production and replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/job/144369668964)
+· [Profile archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/artifacts/15743151262)
+
 ## Release gate
 
 The future release gate selects a registered verifier profile and
