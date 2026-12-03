@@ -99,13 +99,13 @@ files, serialization changes and available disk separately.
 | 128 | 32 | 100.221 | 5.540 | 7.618 |
 | 156 | 27 | 100.122 | 4.674 | 7.466 |
 
-The smallest modeled sequential footprint is 7.466 GiB. It leaves
-2.534 GiB of a 10 GiB target for other files in this model. A 5 GiB
-setup under these assumptions requires a different storage schedule.
-The setup bits describe one two-party selection. Finalized count also
-affects dispute payload size and must be qualified with the chosen
-Bitcoin graph. Run `python3 -B research/babe_setup_budget.py` to reproduce
-the table from the [calculation](../research/babe_setup_budget.py).
+The per-selection minimum is 7.466 GiB. For at most eight selections,
+a union bound requires `C(N,M) >= 8 * 2^100` for a combined 100-bit target.
+The minimum is 159 candidates and 28 finalized instances per selection,
+with 4.848 GiB retained and a 7.682 GiB sequential peak. This leaves
+2.318 GiB of a 10 GiB target for other files. A 5 GiB target requires a
+different schedule under these assumptions. Finalized instances also
+affect the Bitcoin dispute payload. [Calculation](../research/babe_setup_budget.py)
 
 ## Setup input archive
 
@@ -130,12 +130,12 @@ The hosted archive expires on 3 March 2027.
 [Profile production and replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/job/144369668964)
 · [Profile archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/artifacts/15743151262)
 
-The archive replay workflow selects that producer run and digest. Its
-reader checks the archive members and reconstructs the three public
-inputs from the registered instance, native Proof B key digest and
-pinned SP1 values. It checks the projected key against its registered
-digest and passes the original compressed proof to the native
-Arkworks Groth16 verifier. [Archive replay workflow](../.github/workflows/zeno-babe-profile-replay.yml)
+The archive replay binds the three public inputs to the registered
+instance, native Proof B key digest and pinned SP1 values. Run
+`47205436236` rederived the profile from the original verified SP1 proof.
+The projected key, proof and input files matched all 584 archived bytes.
+[Archive replay workflow](../.github/workflows/zeno-babe-profile-replay.yml)
+· [Byte-for-byte reproduction](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47205436236/job/144608177580)
 
 ## Public pairing equation
 
