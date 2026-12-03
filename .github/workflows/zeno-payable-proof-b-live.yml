@@ -1,0 +1,188 @@
+name: Paired Settlement Proof B
+
+on:
+  push:
+    branches: [payable-proof-b-live]
+
+permissions:
+  actions: read
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  proof-b:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      PAIRED_RUN: '46978917384'
+      PAIRED_REVISION: affd18cac6a0dd4fe79f41de06ded531a9e243e7
+      PROVER_REVISION: 4c2f3c1def58d968ba40a7f3eaf24a224b97a89d
+      REGISTRATION_RUN: '46934256923'
+      REGISTRATION_JOB: '143651426212'
+      REGISTRATION_REVISION: 7c9cc4ee0f7a199fd2262bee7c031208d13210a8
+      REGISTRATION_ARTIFACT: '15635876598'
+      REGISTRATION_ARCHIVE_SHA256: 7bb38c0390af0ee556a06cf5517b565b2d9961d8a600009fdbbfe9d4104cae6e
+      BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the paired Phase 2 source attempt
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/select-paired-payable-acceptance.sh
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.PROVER_REVISION }}
+          path: proof-b-source
+      - name: Hydrate the original Bitcoin and Settlement proposal
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+      - name: Verify the selected original Bitcoin registration producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/jobs/$REGISTRATION_JOB" | jq -e '
+            .run_id == (env.REGISTRATION_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.REGISTRATION_REVISION and .conclusion == "success" and
+            any(.steps[]; .name == "Record the exact signed package identities from the verified capture" and .conclusion == "success")
+          ' >/dev/null
+          timeout 20s gh api "$api/artifacts/$REGISTRATION_ARTIFACT" | jq -e '
+            .name == "payable-devnet-bitcoin-inputs-verified" and .expired == false and .size_in_bytes == 4603 and
+            .digest == ("sha256:" + env.REGISTRATION_ARCHIVE_SHA256) and .workflow_run.id == (env.REGISTRATION_RUN | tonumber) and
+            .workflow_run.head_sha == env.REGISTRATION_REVISION and .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.REGISTRATION_RUN }}
+          artifact-ids: ${{ env.REGISTRATION_ARTIFACT }}
+          path: ${{ runner.temp }}/paired-preregistration
+          digest-mismatch: error
+      - name: Build verifiers and reselect the original payable instance
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          prereg="$RUNNER_TEMP/paired-preregistration"
+          test "$(git -C proof-b-source rev-parse HEAD)" = "$PROVER_REVISION"
+          (
+            cd proof-b-source/research/authorization-proof
+            timeout --kill-after=10s 8m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          GOPROXY=off GOSUMDB=off timeout 3m go build -trimpath -o "$work/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+          timeout --kill-after=5s 8m bash research/zeno-release-audit/build-checker.sh "$work"
+          cmp -s "$prereg/bitcoin/release-capture.sha256" "$work/bitcoin/release-capture.sha256"
+          auth="$prereg/recorded/payable-authorizations.json"
+          auth_sha="$(awk '$2 == "payable-authorizations.json" {print $1}' "$prereg/recorded/payable-authorizations.sha256")"
+          instance="$("$work/release-proof" select-payable-registration "$auth" "$auth_sha" \
+            "$prereg/recorded/bitcoin-registration.json" "$BITCOIN_REGISTRATION_SHA256")"
+          test "$instance" = "$REGISTERED_INSTANCE"
+          printf 'PAIRED_PREREGISTRATION_VERIFIED instance=%s\n' "$instance"
+      - name: Replay the original paired acceptance and verify Proof A
+        if: steps.source.outputs.ready == 'true'
+        id: witness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GROTH16_ID: ${{ steps.source.outputs.groth16_id }}
+          GROTH16_SIZE: ${{ steps.source.outputs.groth16_size }}
+          GROTH16_SHA: ${{ steps.source.outputs.groth16_sha }}
+          ACCEPTANCE_ID: ${{ steps.source.outputs.acceptance_id }}
+          ACCEPTANCE_SIZE: ${{ steps.source.outputs.acceptance_size }}
+          ACCEPTANCE_SHA: ${{ steps.source.outputs.acceptance_sha }}
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          recorded="$work/recorded"
+          extractor=research/zeno-payable-statement/devnet/read-capture.py
+          api="repos/$GITHUB_REPOSITORY/actions/artifacts"
+          timeout 60s gh api --allow-escape-sequences "$api/$GROTH16_ID/zip" |
+            python3 -B "$extractor" groth16 "$GROTH16_SIZE" "$GROTH16_SHA" "$recorded"
+          timeout 60s gh api --allow-escape-sequences "$api/$ACCEPTANCE_ID/zip" |
+            python3 -B "$extractor" acceptance "$ACCEPTANCE_SIZE" "$ACCEPTANCE_SHA" "$recorded"
+          (
+            cd "$recorded"
+            sha256sum acceptance.json native.json native-checkpoint.json native-replay.json \
+              payable-authorizations.json bitcoin-registration.json | cmp -s - acceptance.sha256
+          )
+          jq -e '
+            .repository == env.GITHUB_REPOSITORY and .run == (env.PAIRED_RUN | tonumber) and .attempt == 1 and
+            .source == env.PAIRED_REVISION and .groth16Artifact == (env.GROTH16_ID | tonumber) and .groth16Attempt == 1 and
+            .captureRun == (env.RELEASE_CAPTURE_RUN | tonumber) and .captureArtifact == (env.RELEASE_CAPTURE_ARTIFACT | tonumber) and
+            .bitcoinRegistrationRun == (env.REGISTRATION_RUN | tonumber) and
+            .bitcoinRegistrationArtifact == (env.REGISTRATION_ARTIFACT | tonumber) and
+            .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256
+          ' "$recorded/submission.json" >/dev/null
+          cmp -s "$recorded/bitcoin-registration.json" "$RUNNER_TEMP/paired-preregistration/recorded/bitcoin-registration.json"
+          submission_sha="$(sha256sum < "$recorded/submission.json" | cut -d ' ' -f 1)"
+          timeout --kill-after=5s 3m python3 -B -m vault_evidence.payable_release_witness "$work" "$submission_sha" \
+            "$work/verify-signatures" "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" > "$work/witness.json"
+          witness_sha="$(sha256sum < "$work/witness.json" | cut -d ' ' -f 1)"
+          printf 'submission_sha=%s\nwitness_sha=%s\n' "$submission_sha" "$witness_sha" >> "$GITHUB_OUTPUT"
+          printf 'PAIRED_WITNESS_REPLAYED submission_sha256=%s witness_sha256=%s\n' "$submission_sha" "$witness_sha"
+      - name: Prove all 13 authenticated paths for the original packages
+        if: steps.source.outputs.ready == 'true'
+        env:
+          WITNESS_SHA: ${{ steps.witness.outputs.witness_sha }}
+          SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
+          GROTH16_JOB: ${{ steps.source.outputs.groth16_job }}
+          GROTH16_ID: ${{ steps.source.outputs.groth16_id }}
+          GROTH16_SHA: ${{ steps.source.outputs.groth16_sha }}
+          SUBMIT_JOB: ${{ steps.source.outputs.submit_job }}
+          ACCEPTANCE_ID: ${{ steps.source.outputs.acceptance_id }}
+          ACCEPTANCE_SHA: ${{ steps.source.outputs.acceptance_sha }}
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          result="$RUNNER_TEMP/paired-proof-b-result"
+          mkdir -m 700 "$result"
+          recorded="$work/recorded"
+          auth_sha="$(jq -er .authorizationsSha256 "$recorded/submission.json")"
+          bundle="$result/payable-proof-b.json"
+          timeout --kill-after=30s 270m "$work/release-proof" prove-payable-devnet "$work/witness.json" "$WITNESS_SHA" \
+            "$recorded/payable-authorizations.json" "$auth_sha" "$recorded/bitcoin-registration.json" \
+            "$BITCOIN_REGISTRATION_SHA256" "$REGISTERED_INSTANCE" "$bundle"
+          bundle_sha="$(sha256sum < "$bundle" | cut -d ' ' -f 1)"
+          key_sha="$(jq -er .verifyingKey "$bundle" | base64 --decode | sha256sum | cut -d ' ' -f 1)"
+          timeout 30s "$work/release-proof" verify-payable-devnet "$bundle" "$bundle_sha" "$key_sha" "$REGISTERED_INSTANCE"
+          jq -n --arg auth "$auth_sha" --arg bundle "$bundle_sha" --arg key "$key_sha" '
+            {schema:"zenon-btc-vault/paired-proof-b-receipt-v1", instance:env.REGISTERED_INSTANCE,
+             proofB:{sha256:$bundle,keySha256:$key,proverRevision:env.PROVER_REVISION},
+             bitcoinRegistrationSha256:env.BITCOIN_REGISTRATION_SHA256, authorizationsSha256:$auth,
+             witnessSha256:env.WITNESS_SHA, submissionSha256:env.SUBMISSION_SHA,
+             source:{run:(env.PAIRED_RUN|tonumber),attempt:1,revision:env.PAIRED_REVISION,
+               groth16:{job:(env.GROTH16_JOB|tonumber),artifact:(env.GROTH16_ID|tonumber),sha256:env.GROTH16_SHA},
+               acceptance:{job:(env.SUBMIT_JOB|tonumber),artifact:(env.ACCEPTANCE_ID|tonumber),sha256:env.ACCEPTANCE_SHA}},
+             workflow:{run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),revision:env.GITHUB_SHA}}
+          ' > "$result/receipt.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.1
+        if: steps.source.outputs.ready == 'true'
+        with:
+          name: paired-devnet-proof-b
+          path: ${{ runner.temp }}/paired-proof-b-result/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Check the verified paired proof against the pinned SP1 input format
+        if: steps.source.outputs.ready == 'true'
+        run: |
+          result="$RUNNER_TEMP/paired-proof-b-result"
+          receipt="$result/receipt.json"
+          timeout 30s "$PAYABLE_RESTORE/release-proof" stage-payable-sp1 "$result/payable-proof-b.json" \
+            "$(jq -er .proofB.sha256 "$receipt")" "$(jq -er .proofB.keySha256 "$receipt")" \
+            "$REGISTERED_INSTANCE" "$PAYABLE_RESTORE/sp1-input.bin"

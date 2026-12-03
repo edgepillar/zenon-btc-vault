@@ -22,6 +22,12 @@ formats = {
         "bitcoin-blocks.json": 2 * 256 * 1024 + 4096, "registrations.json": 8192,
         "targets.json": 2048, "bitcoin-handoff.json": 1024, "release-capture.sha256": 256,
     }),
+    "groth16": (16_384, {"fixture.json": 8192, "fixture.sha256": 256, "groth16.json": 4096}),
+    "acceptance": (256 * 1024, {
+        "acceptance.json": 49_152, "acceptance.sha256": 2048, "submission.json": 8192,
+        "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 8192,
+        "payable-authorizations.json": 49_152, "bitcoin-registration.json": 8192,
+    }),
 }
 max_zip, limits = formats[kind]
 if not 0 < size <= max_zip:
