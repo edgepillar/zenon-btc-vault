@@ -21,9 +21,10 @@ jobs:
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
-      SOURCE_RUN: '46820756817'
-      SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
-      EXPECTED_JOURNAL: e2e316c97fde100291309d591b6f6c403ea1986aff3f9d5bb902c1054d0ee731
+      SOURCE_RUN: '47181613501'
+      SOURCE_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      EXPECTED_JOURNAL: 5e2a7754ef1db30324ea312a9dcec53e71303656bcc351e8a0aba53f764cbaf7
+      EXPECTED_ARTIFACTS: '[15765632041,15777669610,15781355502,15781270556]'
     steps:
       - name: Reserve an isolated replay workspace
         shell: bash
@@ -53,7 +54,8 @@ jobs:
           bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" checkpoint \
             > "$work/lineage.json"
           rows="$(jq -er '
-            select(.stage == "checkpoint" and (.artifacts | map(.name) | sort) ==
+            select(.stage == "checkpoint" and (.artifacts | map(.id) | sort) == (env.EXPECTED_ARTIFACTS | fromjson | sort)
+                   and (.artifacts | map(.name) | sort) ==
                    ["zeno-validity-release-acceptance", "zeno-validity-release-checkpoint",
                     "zeno-validity-release-groth16", "zeno-validity-release-proposal"]) |
             .artifacts[] | [(.name | ltrimstr("zeno-validity-release-")), .id, .bytes, .sha256] | @tsv
