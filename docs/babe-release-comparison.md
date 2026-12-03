@@ -97,13 +97,17 @@ The hosted archive expires on 3 March 2027.
 
 ## Release gate
 
-The future release gate selects a registered verifier profile and
-verifies its output against the same funding outpoint, authorized
-destination, signed transaction commitment and source proof statement.
-A secret-opening profile also binds the 32-byte result to the
-registered adaptor point and exact Taproot signing session through
-the qualified signing backend. A Bitcoin dispute profile needs its
-own graph and confirmation evidence to authorize the same release.
+The Taproot regtest gate runs an opening operation between two checks
+of the same funding outpoint, funding block and refund window. The
+current operation authenticates the registered withdrawal in the
+synthetic outbox and returns the registered signed transaction.
+
+A secret-opening profile must authenticate the release statement for
+the same funding outpoint and destination. The qualified signing
+backend must bind its 32-byte result to the registered adaptor point
+and exact Taproot signing session before it returns any signed payload.
+A Bitcoin dispute profile also needs evidence of its dispute graph
+and the confirmed outcome authorizing the same release.
 
 The decision to integrate BABE depends on an auditable implementation
 and reproducible setup for the projected statement, an exact-instance
