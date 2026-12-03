@@ -95,6 +95,13 @@ The hosted archive expires on 3 March 2027.
 [Profile production and replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/job/144369668964)
 · [Profile archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/artifacts/15743151262)
 
+The archive replay workflow selects that producer run and digest. Its
+reader checks the archive members and reconstructs the three public
+inputs from the registered instance, native Proof B key digest and
+pinned SP1 values. It checks the projected key against its registered
+digest and passes the original compressed proof to the native
+Arkworks Groth16 verifier. [Archive replay workflow](../.github/workflows/zeno-babe-profile-replay.yml)
+
 ## Release gate
 
 The Taproot regtest gate runs an opening operation between two checks

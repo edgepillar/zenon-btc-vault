@@ -1,0 +1,85 @@
+name: Archived Vault proof profile replay
+
+on:
+  push:
+    branches: [babe-proof-profile]
+    paths:
+      - .github/workflows/zeno-babe-profile-replay.yml
+      - research/babe-profile-replay/verify_projected_proof.rs
+      - vault_evidence/babe_profile.py
+      - vault_evidence/proofs.py
+      - regtest.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  archived-profile:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      G16_SOURCE: 0834f30d37c143b322de4f37505ef968d23c6b7c
+      PROFILE_RUN: '47139186220'
+      PROFILE_JOB: '144369668964'
+      PROFILE_SOURCE: fbd85bbc33d0268aeba14d8f2b2cd056c36b4094
+      PROFILE_ARTIFACT: '15743151262'
+      PROFILE_BYTES: '1788'
+      PROFILE_SHA256: bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003
+      REGISTERED_INSTANCE: a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+      PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+      PROJECTED_VK_SHA256: 266855bae4c07be24ca07dc0045eee86d9d28464f5104255d80415bacbac0300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: babylonlabs-io/g16
+          ref: ${{ env.G16_SOURCE }}
+          path: g16-source
+          persist-credentials: false
+      - name: Build the pinned Arkworks verifier
+        timeout-minutes: 14
+        working-directory: g16-source
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$G16_SOURCE"
+          work_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$work_bytes" =~ ^[0-9]+$ ]]
+          (( work_bytes >= 12 * 1024 * 1024 * 1024 ))
+          cp "$GITHUB_WORKSPACE/research/babe-profile-replay/verify_projected_proof.rs" g16ckt/examples/
+          rustc --version
+          timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example verify_projected_proof
+          git diff --exit-code -- Cargo.lock
+      - name: Verify the archived profile against the registered release
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1" | jq -e '
+            .id == (env.PROFILE_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.PROFILE_SOURCE and .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1/jobs" | jq -e '
+            any(.jobs[]; .id == (env.PROFILE_JOB | tonumber) and .head_sha == env.PROFILE_SOURCE and
+              .name == "proof-profile" and .conclusion == "success" and
+              any(.steps[]; .name == "Bind the serialized profile to its producing runs" and .conclusion == "success"))
+          ' >/dev/null
+          artifact="$api/artifacts/$PROFILE_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.PROFILE_ARTIFACT | tonumber) and .name == "vault-sp1-projected-profile" and
+            .expired == false and .digest == ("sha256:" + env.PROFILE_SHA256) and
+            .size_in_bytes == (env.PROFILE_BYTES | tonumber) and
+            .workflow_run.id == (env.PROFILE_RUN | tonumber) and .workflow_run.head_sha == env.PROFILE_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 45s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B -m vault_evidence.babe_profile \
+              --bytes "$PROFILE_BYTES" --archive-sha256 "$PROFILE_SHA256" \
+              --instance "$REGISTERED_INSTANCE" --proof-b-key-sha256 "$PROOF_B_KEY_SHA256" \
+              --projected-key-sha256 "$PROJECTED_VK_SHA256" \
+              --arkworks-checker "$GITHUB_WORKSPACE/g16-source/target/release/examples/verify_projected_proof"
