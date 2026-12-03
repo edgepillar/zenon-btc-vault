@@ -20,6 +20,10 @@ type pairingCircuit struct {
 }
 
 func (c *pairingCircuit) Define(api frontend.API) error {
+	return assertFixturePairing(api, &c.AggregateKey, &c.MessagePoint, &c.Signature)
+}
+
+func assertFixturePairing(api frontend.API, aggregate *sw.G1Affine, message, signature *sw.G2Affine) error {
 	pairing, err := sw.NewPairing(api)
 	if err != nil {
 		return err
@@ -27,12 +31,27 @@ func (c *pairingCircuit) Define(api frontend.API) error {
 	_, _, g1, _ := bls.Generators()
 	g1.Neg(&g1)
 	negativeGenerator := sw.NewG1Affine(g1)
-	pairing.AssertIsOnG1(&c.AggregateKey)
+	pairing.AssertIsOnG1(aggregate)
 	// Unprepared G2 points use the library's in-circuit subgroup checks.
 	return pairing.PairingCheck(
-		[]*sw.G1Affine{&c.AggregateKey, &negativeGenerator},
-		[]*sw.G2Affine{&c.MessagePoint, &c.Signature},
+		[]*sw.G1Affine{aggregate, &negativeGenerator},
+		[]*sw.G2Affine{message, signature},
 	)
+}
+
+func signFixtureMessage(message *bls.G2Affine) (bls.G1Affine, bls.G2Affine) {
+	_, _, generator, _ := bls.Generators()
+	var keys [2]bls.G1Affine
+	var signatures [2]bls.G2Affine
+	for i, scalar := range []int64{11, 17} {
+		keys[i].ScalarMultiplication(&generator, big.NewInt(scalar))
+		signatures[i].ScalarMultiplication(message, big.NewInt(scalar))
+	}
+	var aggregateKey bls.G1Affine
+	var aggregateSignature bls.G2Affine
+	aggregateKey.Add(&keys[0], &keys[1])
+	aggregateSignature.Add(&signatures[0], &signatures[1])
+	return aggregateKey, aggregateSignature
 }
 
 func TestPhaseAPairingCost(t *testing.T) {
@@ -48,16 +67,7 @@ func TestPhaseAPairingCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _, generator, _ := bls.Generators()
-	var keys [2]bls.G1Affine
-	var signatures [2]bls.G2Affine
-	for i, scalar := range []int64{11, 17} {
-		keys[i].ScalarMultiplication(&generator, big.NewInt(scalar))
-		signatures[i].ScalarMultiplication(&message, big.NewInt(scalar))
-	}
-	var aggregateKey bls.G1Affine
-	var aggregateSignature bls.G2Affine
-	aggregateKey.Add(&keys[0], &keys[1])
-	aggregateSignature.Add(&signatures[0], &signatures[1])
+	aggregateKey, aggregateSignature := signFixtureMessage(&message)
 	generator.Neg(&generator)
 
 	start := time.Now()
