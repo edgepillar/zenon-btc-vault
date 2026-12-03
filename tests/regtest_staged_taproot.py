@@ -21,7 +21,7 @@ def require_refusal(action, reason):
         raise RegtestError(f"Expected refusal with reason '{reason}'")
 
 
-def run_release_control(work, bitcoind, *, mature):
+def run_release_control(work, bitcoind, *, cutoff_stage=None):
     work.mkdir(mode=0o700)
     regtest_release.prepare(work, bitcoind, taproot=True)
     registration = read_json(work / "registration.json")
@@ -45,14 +45,27 @@ def run_release_control(work, bitcoind, *, mature):
         funding_height = registration["height"]
         with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
             require(rpc.call("getblockcount") == funding_height + 1, "The pending stage did not advance Bitcoin")
-            blocks = registration["refundHeight"] - funding_height - 2 if mature else 1
+            cutoff = registration["refundHeight"] - 1
+            blocks = cutoff - rpc.call("getblockcount") if cutoff_stage == "before-checkpoint" else 1
             rpc.call("generatetoaddress", blocks, registration["miner"])
 
         def release():
             regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard)
 
-        if mature:
+        if cutoff_stage == "before-checkpoint":
             require_refusal(release, "The release window has closed")
+            guard.assert_not_called()
+        elif cutoff_stage == "after-package-check":
+            register = regtest_release.register_taproot_release
+
+            def advance_after_package_check(rpc, withdrawal, raw, funding, child):
+                registered = register(rpc, withdrawal, raw, funding, child)
+                rpc.call("generatetoaddress", cutoff - rpc.call("getblockcount"), registration["miner"])
+                return registered
+
+            with patch.object(regtest_release, "register_taproot_release", side_effect=advance_after_package_check):
+                require_refusal(release, "The release window has closed")
+            guard.assert_called_once_with(eligible)
         else:
             guard.side_effect = RegtestError("The synthetic checkpoint was refused")
             require_refusal(release, "The synthetic checkpoint was refused")
@@ -63,15 +76,14 @@ def run_release_control(work, bitcoind, *, mature):
             print("PASS: the staged Taproot payout remains unspent after the checkpoint gate refuses release")
             guard.reset_mock(side_effect=True)
             release()
-        require(guard.call_count == 1 and guard.call_args.args == (eligible,),
-                "The staged release did not pass its selected checkpoint to the gate")
+            guard.assert_called_once_with(eligible)
 
-    if mature:
+    if cutoff_stage is not None:
         require(not (work / "release.json").exists(), "A release receipt was created past the cutoff")
         with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc:
             require(not rpc.call("getrawmempool") and rpc.call("gettxout", withdrawal.txid, withdrawal.vout, True),
                     "The closed window changed the mempool or spent the vault")
-        print("PASS: the staged Taproot release stops at CSV maturity even with an accepted synthetic checkpoint")
+        print(f"PASS: staged Taproot release stopped at the cutoff {cutoff_stage}")
     else:
         receipt = read_json(work / "release.json")
         bitcoin = receipt["bitcoin"]
@@ -90,8 +102,9 @@ def main():
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     args = parser.parse_args()
-    run_release_control(args.work / "open", args.bitcoind, mature=False)
-    run_release_control(args.work / "closed", args.bitcoind, mature=True)
+    run_release_control(args.work / "open", args.bitcoind)
+    run_release_control(args.work / "closed-before-checkpoint", args.bitcoind, cutoff_stage="before-checkpoint")
+    run_release_control(args.work / "closed-after-package-check", args.bitcoind, cutoff_stage="after-package-check")
 
 
 if __name__ == "__main__":

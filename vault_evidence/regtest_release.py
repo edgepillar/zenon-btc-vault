@@ -20,6 +20,7 @@ from regtest_taproot import (
     create_vault_wallets,
     fund_depositor_vault,
     install_vault_descriptor,
+    open_in_release_window,
     register_taproot_release,
     require_confirmed_payout,
     require_open_window,
@@ -170,8 +171,7 @@ def check_pending(work, bitcoind, registration):
     print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
 
 
-def confirm_taproot_release(rpc, withdrawal, registration):
-    funding = taproot_funding_block(registration)
+def confirm_taproot_release(rpc, withdrawal, registration, funding):
     opened_at = require_open_window(rpc, withdrawal, funding)
     require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
     wallets = rpc.call("listwallets")
@@ -185,6 +185,7 @@ def confirm_taproot_release(rpc, withdrawal, registration):
     child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
     checked = register_taproot_release(rpc, withdrawal, raw, funding, child)
     require(checked.release_signed_transaction(withdrawal) == raw, "The release bytes differ from registration")
+    require_open_window(rpc, withdrawal, funding)
     txids = submit_release_package(rpc, raw, child, child_fee)
     require(len(txids) == 2 and parent in txids, "Expected the registered parent and its sponsor")
     sponsor_txid, = txids - {parent}
@@ -205,12 +206,16 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
     resume = {"resume": True} if profile == TAPROOT_PROFILE else {"resume_tip": registration["tip"]}
     with start_regtest(bitcoind, work / "bitcoin", **resume) as rpc:
         require(rpc.call("getblockhash", 0) == registration["genesis"] == REGTEST_GENESIS, "The Bitcoin genesis differs")
-        checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
+        funding = taproot_funding_block(registration) if profile == TAPROOT_PROFILE else None
+        if funding is not None:
+            checkpoint = open_in_release_window(rpc, withdrawal, funding, lambda: checkpoint_guard(eligible))
+        else:
+            checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
         signed = registration["signed"]
-        if profile == TAPROOT_PROFILE:
+        if funding is not None:
             require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
-            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration)
+            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, funding)
         else:
             tip = rpc.call("getblockchaininfo")
             require(tip["bestblockhash"] == registration["tip"] and tip["blocks"] ==

@@ -57,6 +57,13 @@ reorganization control disconnects the recorded funding block and then
 confirms the same transaction at the same height in a different block. The
 original registration is refused in both states.
 
+The staged Taproot release checks the funding block and CSV window
+before and after the native checkpoint operation. It checks both
+again after package validation, just before submission. Regtest uses
+a synthetic checkpoint to exercise closure before the checkpoint
+operation starts and closure while the package is being checked.
+Both cases leave the funding output unspent.
+
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
 review evidence for the exact Schnorr adaptor backend and its nonce handling.
