@@ -2,7 +2,7 @@ name: Payable devnet Proof B qualification
 
 on:
   push:
-    branches: [payable-proof-b]
+    branches: [payable-proof-b, payable-proof-b-outer-profile]
 
 permissions:
   actions: read
@@ -65,6 +65,7 @@ jobs:
           timeout --kill-after=10s 8m go test -mod=readonly -count=1 -timeout 7m -v \
             -run '^TestPayableProofBArchiveInputs$' ./cmd/release-proof
       - name: Prove all 13 archived paths with fixture Bitcoin package digests
+        if: github.ref_name == 'payable-proof-b'
         shell: bash
         working-directory: research/authorization-proof
         env:
@@ -75,8 +76,20 @@ jobs:
           timeout --kill-after=30s 218m go test -mod=readonly -count=1 -timeout 215m -v \
             -run '^TestPayableProofBArchiveFull$' ./cmd/release-proof
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref_name == 'payable-proof-b'
         with:
           name: payable-proof-b-qualification
           path: ${{ runner.temp }}/payable-proof-b-qualification.json
           if-no-files-found: error
           retention-days: 30
+      - name: Compile the complete outer circuit and check the SP1 commitment format
+        if: github.ref_name == 'payable-proof-b-outer-profile'
+        shell: bash
+        working-directory: research/authorization-proof
+        env:
+          PAYABLE_ACCEPTANCE_DIR: ${{ runner.temp }}/payable-proof-b-state
+        run: |
+          format='PAYABLE_PROOF_B_OUTER_COMPILE elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=15s 26m /usr/bin/time -f "$format" \
+            go test -mod=readonly -count=1 -timeout 25m -v \
+              -run '^TestPayableProofBOuterCommitmentProfile$' ./cmd/release-proof
