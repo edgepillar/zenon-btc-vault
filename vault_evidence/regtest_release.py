@@ -186,14 +186,14 @@ def confirm_taproot_release(rpc, withdrawal, registration, *, funding=None):
     child = sign_sponsor(rpc, parent, registration["sponsor"], registration["relayer"], child_fee)
     checked = register_taproot_release(rpc, withdrawal, raw, funding, child)
     require(checked.release_signed_transaction(withdrawal) == raw, "The release bytes differ from registration")
-    require_open_window(rpc, withdrawal, funding)
+    submission_tip = require_open_window(rpc, withdrawal, funding)
     txids = submit_release_package(rpc, raw, child, child_fee)
     require(len(txids) == 2 and parent in txids, "Expected the registered parent and its sponsor")
     sponsor_txid, = txids - {parent}
     block, = rpc.call("generatetoaddress", 1, registration["miner"])
     require(set(rpc.call("getblock", block)["tx"][1:]) == txids, "The release package was not confirmed together")
     require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
-    return parent, block, {"profile": TAPROOT_PROFILE, "fundingHeight": funding.height, "releaseTipHeight": opened_at,
+    return parent, block, {"profile": TAPROOT_PROFILE, "fundingHeight": funding.height, "releaseTipHeight": submission_tip,
                            "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
 
 

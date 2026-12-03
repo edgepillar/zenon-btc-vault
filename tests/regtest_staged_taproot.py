@@ -53,6 +53,14 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
         def release():
             regtest_release.release(work, bitcoind, registration, checkpoint_guard=guard)
 
+        register = regtest_release.register_taproot_release
+
+        def advance_after_package_check(rpc, withdrawal, raw, funding, child):
+            registered = register(rpc, withdrawal, raw, funding, child)
+            blocks = cutoff - rpc.call("getblockcount") if cutoff_stage == "after-package-check" else 1
+            rpc.call("generatetoaddress", blocks, registration["miner"])
+            return registered
+
         if cutoff_stage == "before-checkpoint":
             require_refusal(release, "The release window has closed")
             guard.assert_not_called()
@@ -71,13 +79,6 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
                 require_refusal(release, "The release window has closed")
             guard.assert_called_once_with(eligible)
         elif cutoff_stage == "after-package-check":
-            register = regtest_release.register_taproot_release
-
-            def advance_after_package_check(rpc, withdrawal, raw, funding, child):
-                registered = register(rpc, withdrawal, raw, funding, child)
-                rpc.call("generatetoaddress", cutoff - rpc.call("getblockcount"), registration["miner"])
-                return registered
-
             with patch.object(regtest_release, "register_taproot_release", side_effect=advance_after_package_check):
                 require_refusal(release, "The release window has closed")
             guard.assert_called_once_with(eligible)
@@ -90,7 +91,8 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
                         "A rejected checkpoint changed the mempool or spent the vault")
             print("PASS: the staged Taproot payout remains unspent after the checkpoint gate refuses release")
             guard.reset_mock(side_effect=True)
-            release()
+            with patch.object(regtest_release, "register_taproot_release", side_effect=advance_after_package_check):
+                release()
             guard.assert_called_once_with(eligible)
 
     if cutoff_stage is not None:
@@ -103,13 +105,13 @@ def run_release_control(work, bitcoind, *, cutoff_stage=None):
         receipt = read_json(work / "release.json")
         bitcoin = receipt["bitcoin"]
         require(receipt["schema"] == 2 and bitcoin["profile"] == regtest_release.TAPROOT_PROFILE and
-                bitcoin["fundingHeight"] == funding_height and bitcoin["releaseTipHeight"] == funding_height + 2 and
-                bitcoin["height"] == funding_height + 3 and bitcoin["height"] < bitcoin["refundHeight"],
-                "The release receipt does not preserve the staged Bitcoin heights")
+                bitcoin["fundingHeight"] == funding_height and bitcoin["releaseTipHeight"] == funding_height + 3 and
+                bitcoin["height"] == bitcoin["releaseTipHeight"] + 1 and bitcoin["height"] < bitcoin["refundHeight"],
+                "The release receipt did not record the Bitcoin tip after package validation")
         require(bitcoin["payoutSats"] == withdrawal.amount_sats and bitcoin["sponsorFeeSats"] == 5_000 and
                 bitcoin["signedBytesSha256"] == sha256(bytes.fromhex(registration["signed"])).hexdigest(),
                 "The release receipt does not bind the registered payout and sponsor")
-        print("PASS: the staged Taproot release confirms the exact registered payout with a fresh sponsor")
+        print("PASS: the staged Taproot release records the advanced tip and confirms the exact registered payout")
 
 
 def main():
