@@ -66,9 +66,27 @@ replacement proof and refuses the original. The fixture also refuses
 an anchor with one confirmation.
 
 The independent check covers the two supplied regtest branches and
-the proposed wire format. A Phase A verifier needs the consensus-selected
-anchor profile, network-specific difficulty and chain selection rules,
-and a QC that certifies the recorded Momentum and state root.
+the proposed wire format.
+
+## Historical Bitcoin mainnet difficulty
+
+The `verify_mainnet_retarget` option in the Bitcoin regtest workflow
+replays the first 32,258 mainnet headers. It requests a 2,580,640-byte
+prefix from Electrum's historical header archive and verifies its
+SHA-256 digest. The verifier pins mainnet genesis and the historical tip
+at height 32,257, checks header links and proof of work, and computes
+the expected compact target at each 2,016-block boundary.
+[Electrum header archive](https://download.electrum.org/blockchain_headers)
+· [Historical tip](https://blockstream.info/block/0000000078bb40a0a5aae645f86e144cab79209726b98d74e2f311c6d31aa52e)
+
+At height 32,256, the target changed from `0x1d00ffff` to
+`0x1d00d86a`, matching Bitcoin Core's reference test. The tip at
+32,257 retained the new target. The verifier calculated cumulative
+work of 138,550,740,245,924 for the fixture. The Phase A integration
+still needs the consensus-selected anchor profile, a chain view for
+selecting live Bitcoin anchors, and a QC binding the recorded
+Momentum and state root.
+[Bitcoin Core retarget vector](https://github.com/bitcoin/bitcoin/blob/v32.1/src/test/pow_tests.cpp#L17-L34)
 
 ## BLS12-381 pairing measurement
 

@@ -61,7 +61,7 @@ jobs:
               https://download.electrum.org/blockchain_headers)"
             test "$status" = 206
             test "$(stat --format=%s "$headers")" = 2580640
-            printf 'MAINNET_HEADER_SHA256 '
-            sha256sum "$headers" | cut -d' ' -f1
+            headers_sha256=7392b8e1a8701a7db4745224e23823c772c5533988b34ad3e56f772781d1e9b3
+            printf '%s  %s\n' "$headers_sha256" "$headers" | sha256sum --check --strict
             cargo +1.96.0 run --locked --manifest-path "$manifest" -- --mainnet-retarget "$headers"
           fi
