@@ -6,6 +6,11 @@ on:
     paths:
       - .github/workflows/research-replays.yml
       - .github/scripts/verify-registered-release-uploads.sh
+  workflow_call:
+    inputs:
+      profile:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       profile:
@@ -316,15 +321,17 @@ jobs:
             ' | tee -a "$GITHUB_STEP_SUMMARY"
 
   replay:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || inputs.profile == 'reproducible-build' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
+    timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
       GOWORK: 'off'
       AUDITOR_SHA: c735e313f08854c14b393a3e3be4f584f6209bd6
       SOURCE_RUN: '46820756817'
       SOURCE_SHA: 6136c3e25c1f89faf7a38c0c91e09dc50dce0278
+      REBUILD_SHA: c6c83e25976a07bef2ac8370d6123970ff96db4c
+      REPLAY_PROFILE: ${{ inputs.profile }}
     steps:
       - name: Reserve the isolated replay workspace
         shell: bash
@@ -334,9 +341,15 @@ jobs:
           [[ "$free_bytes" =~ ^[0-9]+$ ]]
           (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work="$(mktemp -d "$RUNNER_TEMP/vault-release-replay.XXXXXX")"
+          modules="$work/modules"
+          if [[ "$REPLAY_PROFILE" == reproducible-build ]]; then
+            # This Go toolchain retains the module cache path in its line table.
+            modules="$RUNNER_TEMP/vault-release-replay-modules"
+            mkdir -m 700 "$modules"
+          fi
           {
             printf 'REPLAY_WORK=%s\n' "$work"
-            printf 'GOMODCACHE=%s/modules\nGOCACHE=%s/go-cache\n' "$work" "$work"
+            printf 'GOMODCACHE=%s\nGOCACHE=%s/go-cache\n' "$modules" "$work"
           } >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,6 +359,18 @@ jobs:
         with:
           ref: ${{ env.AUDITOR_SHA }}
           path: retained-audit
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.profile == 'reproducible-build'
+        with:
+          ref: ${{ env.REBUILD_SHA }}
+          path: rebuild-a
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.profile == 'reproducible-build'
+        with:
+          ref: ${{ env.REBUILD_SHA }}
+          path: rebuild-b
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
@@ -406,7 +431,7 @@ jobs:
                             "checkpointBytes": len(standalone), "checkpointSha256": sha256(standalone).hexdigest()}))
           ' "$artifact" "$bytes" "$digest" "$work" > "$work/checked-checkpoint.json"
 
-      - name: Build the combined release and checkpoint verifiers
+      - name: Build the checkpoint verifiers
         shell: bash
         timeout-minutes: 6
         run: |
@@ -415,8 +440,20 @@ jobs:
           bash research/zeno-release-audit/build-checker.sh "$REPLAY_WORK"
           GOPROXY=off GOSUMDB=off go build -trimpath -o "$REPLAY_WORK/verify-signatures" \
             research/zeno-native-checkpoint/verify-signatures.go
-          cd research/authorization-proof
+
+      - name: Build the combined release verifier
+        if: inputs.profile != 'reproducible-build'
+        shell: bash
+        timeout-minutes: 3
+        working-directory: research/authorization-proof
+        run: |
           go build -mod=readonly -trimpath -o "$REPLAY_WORK/release-proof" ./cmd/release-proof
+
+      - name: Compare independently built Linux release verifiers
+        if: inputs.profile == 'reproducible-build'
+        shell: bash
+        timeout-minutes: 10
+        run: bash .github/scripts/rebuild-release-verifier.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Verify the original Proof B and compare the reconstructed Settlement input
         shell: bash

@@ -19,9 +19,12 @@ on:
         description: Measure Phase A pairing, headers, committees and the ParentQC link in BN254
         type: boolean
         default: false
-
       audit_release_build:
         description: Rebuild and compare the pinned Linux Proof B verifiers
+        type: boolean
+        default: false
+      compare_registered_program:
+        description: Compare rebuilt bytes to the historical registered program
         type: boolean
         default: false
 
@@ -40,7 +43,7 @@ env:
 
 jobs:
   release-proof:
-    if: inputs.audit_release_build != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -79,7 +82,7 @@ jobs:
           done
 
   release-relation:
-    if: inputs.audit_release_build != true && inputs.replay_release_proof
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_release_proof
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -150,7 +153,7 @@ jobs:
             -run '^TestRetainedReleaseProofRelation$' ./cmd/release-proof
 
   taproot-capture:
-    if: inputs.audit_release_build != true && inputs.replay_taproot_capture
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -199,7 +202,7 @@ jobs:
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
 
   evidence:
-    if: inputs.audit_release_build != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -264,7 +267,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
-    if: inputs.audit_release_build != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -304,7 +307,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
-    if: inputs.audit_release_build != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -380,6 +383,15 @@ jobs:
 
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/research-replays.yml
+    with:
+      profile: reproducible-build
+
+  registered-program-audit:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.compare_registered_program
     permissions:
       actions: read
       contents: read
