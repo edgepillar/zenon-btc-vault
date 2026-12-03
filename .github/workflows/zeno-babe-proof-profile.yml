@@ -2,7 +2,7 @@ name: Vault Groth16 proof profile
 
 on:
   push:
-    branches: [babe-proof-profile]
+    branches: [babe-proof-profile, codex/vault-babe-profile-reproduction]
     paths:
       - .github/workflows/zeno-babe-proof-profile.yml
       - research/babe-proof-profile/**
@@ -31,6 +31,12 @@ jobs:
       SP1_RUN: '47032125371'
       SP1_ARTIFACT: '15691943767'
       SP1_JOB: '143999721762'
+      PROFILE_RUN: '47139186220'
+      PROFILE_JOB: '144369668964'
+      PROFILE_SOURCE: fbd85bbc33d0268aeba14d8f2b2cd056c36b4094
+      PROFILE_ARTIFACT: '15743151262'
+      PROFILE_BYTES: '1788'
+      PROFILE_SHA256: bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,19 +105,93 @@ jobs:
           timeout --kill-after=10s 8m go test -mod=readonly -count=1 -v ./cmd/release-proof \
             -run '^TestExportG16ReleaseStatement$'
           sha256sum < "$VAULT_BABE_INPUT/g16-statement.json"
-      - name: Verify the three-input projection and evaluate the g16 circuit
+      - name: Verify and serialize the three-input projection
         timeout-minutes: 30
         working-directory: g16-source
+        shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$G16_SOURCE"
           cp "$GITHUB_WORKSPACE/research/babe-proof-profile/vault_sp1_profile.rs" g16ckt/examples/vault_sp1_profile.rs
           rustc --version
           timeout --kill-after=10s 12m cargo build --locked --release -p g16ckt --example vault_sp1_profile
           git diff --exit-code -- Cargo.lock
+          args=("$VAULT_BABE_INPUT/g16-statement.json" "$VAULT_BABE_INPUT/projected-profile")
+          if [[ "$GITHUB_REF_NAME" == codex/vault-babe-profile-reproduction ]]; then
+            args+=(--serialize-only)
+          fi
           /usr/bin/time -f 'VAULT_G16_EXEC elapsed_s=%e peak_rss_kib=%M' \
             timeout --kill-after=10s 16m target/release/examples/vault_sp1_profile \
-              "$VAULT_BABE_INPUT/g16-statement.json" "$VAULT_BABE_INPUT/projected-profile"
+              "${args[@]}"
+      - name: Match the regenerated profile to its original archive
+        if: github.ref_name == 'codex/vault-babe-profile-reproduction'
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1" | jq -e '
+            .id == (env.PROFILE_RUN | tonumber) and .run_attempt == 1 and .event == "push" and
+            .path == ".github/workflows/zeno-babe-proof-profile.yml" and .head_sha == env.PROFILE_SOURCE and
+            .status == "completed" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
+          ' >/dev/null
+          window="$(timeout 20s gh api "$api/jobs/$PROFILE_JOB" | jq -ce '
+            select(.id == (env.PROFILE_JOB | tonumber) and .run_id == (env.PROFILE_RUN | tonumber) and
+                   .run_attempt == 1 and .head_sha == env.PROFILE_SOURCE and .name == "proof-profile" and
+                   .status == "completed" and .conclusion == "success") |
+            .steps as $steps |
+            [$steps[] | select(.name == "Bind the serialized profile to its producing runs" and
+                               .conclusion == "success")] | select(length == 1) | .[0] as $profile |
+            $steps[] | select(.number == $profile.number + 1 and .conclusion == "success" and
+                             (.name | startswith("Run actions/upload-artifact@")) and
+                             ($profile.completed_at | type) == "string" and
+                             (.started_at | type) == "string" and (.completed_at | type) == "string" and
+                             $profile.completed_at <= .started_at) |
+            {start: .started_at, end: .completed_at}
+          ')"
+          artifact="$api/artifacts/$PROFILE_ARTIFACT"
+          timeout 20s gh api "$artifact" | jq -e --argjson window "$window" '
+            .id == (env.PROFILE_ARTIFACT | tonumber) and .name == "vault-sp1-projected-profile" and
+            .expired == false and .digest == ("sha256:" + env.PROFILE_SHA256) and
+            .size_in_bytes == (env.PROFILE_BYTES | tonumber) and
+            .workflow_run.id == (env.PROFILE_RUN | tonumber) and .workflow_run.head_sha == env.PROFILE_SOURCE and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+            .workflow_run.head_repository_id == .workflow_run.repository_id and
+            (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
+          ' >/dev/null
+          timeout --kill-after=5s 40s gh api --allow-escape-sequences "$artifact/zip" |
+            python3 -B -c '
+          from hashlib import sha256
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          from vault_evidence.babe_profile import SIZES, read_verified_profile
+
+          env = os.environ
+          archived = read_verified_profile(
+              sys.stdin.buffer, int(env["PROFILE_BYTES"]), env["PROFILE_SHA256"],
+              env["REGISTERED_INSTANCE"], env["PROOF_B_KEY_SHA256"], env["PROJECTED_VK_SHA256"],
+          )
+          generated = Path(env["VAULT_BABE_INPUT"]) / "projected-profile"
+          offset = 0
+          members = {}
+          for name, size in SIZES.items():
+              with (generated / name).open("rb") as source:
+                  rebuilt = source.read(size + 1)
+              if rebuilt != archived[offset:offset + size]:
+                  raise SystemExit(f"Regenerated profile member differs: {name}")
+              members[name] = {"bytes": size, "sha256": sha256(rebuilt).hexdigest()}
+              offset += size
+          print(json.dumps({"byteExact": True, "sourceProfileRun": int(env["PROFILE_RUN"]),
+                            "sourceSP1Run": int(env["SP1_RUN"]), "sourceProfileArtifact": int(env["PROFILE_ARTIFACT"]),
+                            "sourceSP1ProofSha256": env["SP1_PROOF_SHA256"], "profileBytes": offset,
+                            "members": members}, sort_keys=True))
+          ' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bind the serialized profile to its producing runs
+        if: github.ref_name == 'babe-proof-profile'
         timeout-minutes: 1
         run: |
           cd "$VAULT_BABE_INPUT/projected-profile"
@@ -164,6 +244,7 @@ jobs:
                 f'profile_bytes={sum(sizes.values())} manifest_bytes={len(encoded)}')
           PY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.1
+        if: github.ref_name == 'babe-proof-profile'
         with:
           name: vault-sp1-projected-profile
           path: |

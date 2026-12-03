@@ -55,11 +55,14 @@ fn write_and_read<T: CanonicalSerialize + CanonicalDeserialize>(path: &Path, ite
 }
 
 fn main() {
-    let [fixture_path, profile_path]: [String; 2] = env::args()
-        .skip(1)
-        .collect::<Vec<_>>()
-        .try_into()
-        .expect("expected the SP1 statement path and projected profile directory");
+    let mut args = env::args().skip(1);
+    let fixture_path = args.next().expect("expected the SP1 statement path");
+    let profile_path = args.next().expect("expected the projected profile directory");
+    let mode = args.next();
+    assert!(
+        args.next().is_none() && matches!(mode.as_deref(), None | Some("--serialize-only")),
+        "unexpected projection option"
+    );
     let data: Fixture = serde_json::from_slice(&fs::read(fixture_path).unwrap()).unwrap();
     let proof = Proof::<Bn254> {
         a: g1(data.a),
@@ -98,6 +101,9 @@ fn main() {
     println!(
         "SP1_PROJECTION_VERIFIED original_inputs=5 projected_inputs=3 changed_journal=rejected"
     );
+    if mode.is_some() {
+        return;
+    }
 
     let start = Instant::now();
     let result: StreamingResult<_, _, bool> = CircuitBuilder::streaming_execute(
