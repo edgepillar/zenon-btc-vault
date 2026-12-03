@@ -24,6 +24,9 @@ jobs:
         shell: bash
         run: |
           umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work_dir="$(mktemp -d "${RUNNER_TEMP}/zenon-btc-vault.XXXXXX")"
           bash .github/scripts/install-bitcoind.sh "$work_dir"
           datadir="$(mktemp -d "${work_dir}/regtest-data.XXXXXX")"
@@ -34,3 +37,12 @@ jobs:
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
           staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
           python3 -B -m tests.regtest_staged_taproot "$staged_datadir" "${work_dir}/bitcoind"
+          multi_asset_source=063eb81102b4646d49fed1cde66925f6e7123e44
+          fixture="$work_dir/multi_asset_regtest.py"
+          curl --disable --fail --silent --show-error --proto '=https' \
+            --connect-timeout 10 --max-time 30 --max-filesize 6585 --output "$fixture" \
+            "https://raw.githubusercontent.com/edgepillar/zenon-btc-vault/$multi_asset_source/vault_evidence/multi_asset_regtest.py"
+          fixture_sha256=eef322fccf5df7c3714448fb1e1abf139ac856460341cc99005afce98aac39c9
+          printf '%s  %s\n' "$fixture_sha256" "$fixture" | sha256sum --check --strict
+          multi_asset_dir="$(mktemp -d "${work_dir}/regtest-multi-asset-compat.XXXXXX")"
+          python3 -B -m tests.regtest_multi_asset_compatibility "$multi_asset_dir" "$work_dir/bitcoind" "$fixture"

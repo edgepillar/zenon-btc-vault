@@ -64,6 +64,10 @@ a synthetic checkpoint to exercise closure before the checkpoint
 operation starts and closure while the package is being checked.
 Both cases leave the funding output unspent.
 
+The regtest workflow also checks the pinned multi-asset Bitcoin caller
+against the shared release helper. It uses synthetic authorizations for
+the two registered payouts in this compatibility replay.
+
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
 review evidence for the exact Schnorr adaptor backend and its nonce handling.

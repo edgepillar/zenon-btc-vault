@@ -171,7 +171,9 @@ def check_pending(work, bitcoind, registration):
     print("RELEASE_TARGET_CHECKED_AGAINST_PROPOSED_STATE")
 
 
-def confirm_taproot_release(rpc, withdrawal, registration, funding):
+def confirm_taproot_release(rpc, withdrawal, registration, *, funding=None):
+    if funding is None:
+        funding = taproot_funding_block(registration)
     opened_at = require_open_window(rpc, withdrawal, funding)
     require(opened_at > funding.height, "Bitcoin did not advance while awaiting authorization")
     wallets = rpc.call("listwallets")
@@ -215,7 +217,7 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
         signed = registration["signed"]
         if funding is not None:
             require(checkpoint is not None, "The native checkpoint gate did not return a checkpoint")
-            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, funding)
+            txid, block, bitcoin_details = confirm_taproot_release(rpc, withdrawal, registration, funding=funding)
         else:
             tip = rpc.call("getblockchaininfo")
             require(tip["bestblockhash"] == registration["tip"] and tip["blocks"] ==
