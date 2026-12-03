@@ -4,6 +4,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_mainnet_retarget:
+        description: Verify the pinned historical Bitcoin mainnet retarget
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +27,8 @@ jobs:
 
       - name: Run Vault and checkpoint regtests against Bitcoin Core 32.1
         shell: bash
+        env:
+          VERIFY_MAINNET_RETARGET: ${{ inputs.verify_mainnet_retarget }}
         run: |
           umask 077
           free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
@@ -46,3 +53,15 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           rustc +1.96.0 --version
           cargo +1.96.0 run --locked --manifest-path "$manifest" -- "$anchor_evidence"
+          if [[ "$VERIFY_MAINNET_RETARGET" == true ]]; then
+            headers="$work_dir/mainnet-headers.bin"
+            status="$(curl --disable --fail --silent --show-error --proto '=https' \
+              --connect-timeout 10 --max-time 45 --max-filesize 2580640 \
+              --range 0-2580639 --output "$headers" --write-out '%{http_code}' \
+              https://download.electrum.org/blockchain_headers)"
+            test "$status" = 206
+            test "$(stat --format=%s "$headers")" = 2580640
+            printf 'MAINNET_HEADER_SHA256 '
+            sha256sum "$headers" | cut -d' ' -f1
+            cargo +1.96.0 run --locked --manifest-path "$manifest" -- --mainnet-retarget "$headers"
+          fi
