@@ -1,0 +1,100 @@
+# Vault architecture decisions
+
+## Research branch status
+
+- `multi-asset-vault-contract` at `063eb81` remains the separate contract fixture in PR #19.
+- `payable-settlement-inputs` at `65e8fa9` remains the active payable-input research line in PR #20.
+- Earlier `payable-*` experiment refs and `archive/praxis-lab-2026-12-02` retain historical source and run evidence.
+
+## Fixed-recipient Bitcoin vault
+
+The Taproot fixture uses a cooperative 2-of-2 MuSig2 key path
+and a depositor-only relative CSV refund. The cooperative
+transaction pays the registered recipient and carries a zero-sat
+P2A anchor. A relayer uses a separate confirmed input to sponsor
+the TRUC package. The release check also verifies the funding
+outpoint and the block that confirmed it before enforcing the CSV
+cutoff. [Withdrawal policy](withdrawal-policy.md#taproot-regtest-profile)
+
+## Release proof boundary
+
+Proof A covers the Zeno batch replay and execution journal.
+Settlement verifies Proof A and records the accepted batch. The
+offline checkpoint check authenticates the selected devnet
+Momentum, its successor segment and the Settlement state paths.
+The release runner replays these checks before constructing the
+Proof B witness. [Native checkpoint evidence](../research/zeno-native-checkpoint/README.md)
+
+Proof B binds the accepted Settlement entry and the contract's
+stored authorization to the Bitcoin target. BLS12-377 proofs
+cover sparse Merkle path segments. A BW6-761 proof aggregates
+those segments, and a BN254 Groth16 proof binds the aggregated
+paths, batch eligibility, checkpoint and Bitcoin target.
+The circuit uses the fixture's public two-of-three authority
+roster. The offline runner separately verifies the native devnet
+records. [Release circuit](../research/authorization-proof/cmd/release-proof/release_circuit.go)
+
+The registered profile selects a public instance and pins its
+verifying key before submitting the batch to Settlement. The
+instance commits to the contract, authority roster, registered
+Bitcoin target and digest of the signed transaction. The verifier
+uses the expected instance, key digest and proof bundle digest.
+The proof bundle's own key cannot replace the registered key.
+[Prepared setup](../research/authorization-proof/cmd/release-proof/prepared_setup.go)
+
+| Boundary | Required check |
+| --- | --- |
+| Before Settlement submission | Fix the funded Taproot target, signed bytes digest, proof instance and verification key. |
+| After Settlement acceptance | Replay Proof A, the checkpoint and the contract authorization under the accepted root. |
+| Before Bitcoin broadcast | Verify Proof B against the registered instance and key, then check the funding block, unspent output, empty mempool and CSV window. |
+| After Bitcoin confirmation | Bind the receipt to the proof bundle, checkpoint, registration and exact signed transaction digest. |
+
+The dedicated proof-gated regtest mode checks refusal when the
+proof is missing before proving. It then verifies the selected
+proof and confirms the registered payout. The runner and the
+party that prepared the cooperative signatures still have access
+to the fully signed transaction. [Proof-gated runner](../vault_evidence/native_proof_regtest.py)
+
+## Verification and dependencies
+
+The existing module lock pins gnark and gnark-crypto. Groth16,
+curve arithmetic, EdDSA constraints and Keccak-f come from
+upstream. The circuit uses the existing fixed-length SHA3
+adapter to encode the protocol fields. The upstream audit
+catalog covers selected components and revisions. Review of the
+exact dependency revisions and this release composition remains
+open. [Upstream audit catalog](https://github.com/Consensys-Incorporated/gnark#audits)
+
+Proof B pins gnark `v0.16.5` (`6c651a1`) and gnark-crypto
+`1b28c4e97311`. Least Authority's September 2024 Linea Phase 1
+report covers selected constraint and curve packages at verification
+revisions `3a0fa0f3` and `703a260c`, respectively. Comparing Git
+blob IDs finds changes in all four retained top-level Go implementation
+files in `constraint/bn254`, with one older file removed. All ten
+top-level non-test Go files in each of `ecc/bn254`, `ecc/bls12-377`
+and `ecc/bw6-761` differ at the Vault pin. The comparison excludes
+tests and nested packages and establishes source differences only.
+[Linea report, scope and revisions](https://leastauthority.com/wp-content/uploads/2024/12/Least-Authority-Consensys-Linea-ProverCryptography-Phase-1-Initial-Audit-Report.pdf#page=4)
+· [gnark comparison](https://github.com/Consensys-Incorporated/gnark/compare/3a0fa0f316437854d56bf10a1e75811df9697f46...6c651a19662077489e8ac7a4b356d05a45a2ca46)
+· [gnark-crypto comparison](https://github.com/Consensys-Incorporated/gnark-crypto/compare/703a260c2f991d01e245adf53d20f76af4210c5f...1b28c4e97311e794ff62652e118e446ba6239de5)
+
+The August 2023 Worldcoin report covers the generated Solidity
+Groth16 verifier change in gnark PR 810. The Vault uses the native
+Groth16 verifier and BLS12-377 → BW6-761 → BN254 recursion. Review
+covering those verification paths and the Vault release composition
+at the selected revisions remains open.
+[Worldcoin report, scope and revisions](https://leastauthority.com/wp-content/uploads/2023/08/Worldcoin_Groth16_Verifier_in_EVM_Smart_Contract_Final_Audit_Report.pdf#page=4)
+
+The Zeno checks workflow tests key pinning and can replay the
+retained Taproot proof with changed-instance, commitment and
+transcript controls. The end-to-end workflow offers
+`registered-proof-gated` for a fresh isolated devnet and
+regtest run. The two workflows retain their existing baseline
+profiles. [Zeno checks](../.github/workflows/zeno-checks.yml) ·
+[End-to-end release](../.github/workflows/zeno-release-e2e.yml)
+
+The setup and authority roster are test fixtures. Independent
+Zenon consensus finality, production setup and confidential
+release remain open. The frozen Praxis history records the
+witness-encryption experiments and their qualification limits.
+[Praxis lab archive](https://github.com/edgepillar/zenon-btc-vault/tree/c735e313f08854c14b393a3e3be4f584f6209bd6)

@@ -57,6 +57,17 @@ reorganization control disconnects the recorded funding block and then
 confirms the same transaction at the same height in a different block. The
 original registration is refused in both states.
 
+The staged Taproot release checks the funding block and CSV window
+before the native checkpoint operation, before preparing the package
+and again just before submission. Regtest uses a synthetic checkpoint
+to exercise closure before the checkpoint operation starts, during
+that operation and while the package is being checked. Each case
+leaves the funding output unspent.
+
+The regtest workflow also checks the pinned multi-asset Bitcoin caller
+against the shared release helper. It uses synthetic authorizations for
+the two registered payouts in this compatibility replay.
+
 The fixture uses a synthetic outbox commitment and holds complete release
 signatures in process memory. Integrating a 32-byte adaptor secret requires
 review evidence for the exact Schnorr adaptor backend and its nonce handling.
@@ -65,5 +76,12 @@ The manual Zeno release workflow selects the Taproot profile. It advances
 Bitcoin after checking the pending source proposal. After the native
 checkpoint gate, it rechecks the original funding block and the current
 cutoff, then submits the registered parent with a new fee child. Bitcoin
-regtest exercises these stages with synthetic source inputs. The archived
-native Zeno release receipt covers the original P2WSH profile.
+regtest exercises these stages with synthetic source inputs.
+
+The separate registered Proof B workflow at `6136c3e` required a proof
+bundle before submission and confirmed the original Taproot payout of
+1,000,000 satoshis at height 107, before CSV refund height 111. Its receipt
+binds Settlement acceptance, the isolated devnet checkpoint, the verified
+Proof B bundle and the registered transaction bytes. The run predates the
+staged cutoff controls above.
+[Registered Proof B and Taproot receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/job/143257103401)
