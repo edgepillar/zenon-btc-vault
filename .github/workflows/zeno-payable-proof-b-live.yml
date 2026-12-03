@@ -2,7 +2,7 @@ name: Paired Settlement Proof B
 
 on:
   push:
-    branches: [payable-proof-b-live]
+    branches: [payable-proof-b-live, payable-proof-b-sp1-recovery]
 
 permissions:
   actions: read
@@ -23,6 +23,7 @@ env:
   PAIRED_GROTH16_ARCHIVE_SHA256: fab9c5ad4eeb722e577b72077341de5d517602cd4b39fbb9048ac24a0cf5ded7
   PAIRED_ACCEPTANCE_ARCHIVE_SHA256: f09f38bfe0fb4579912aaedbb31aee1c06ad1b989cbe92719c10f78189fb927c
   PROVER_REVISION: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+  SP1_PROVER_REVISION: a0c0399b57b5d77f2249d42089d243d50d596c93
   REGISTRATION_RUN: '46934256923'
   REGISTRATION_ARTIFACT: '15635876598'
   BITCOIN_REGISTRATION_SHA256: 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
@@ -38,11 +39,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     outputs:
-      artifact_id: ${{ steps.publish.outputs.artifact-id }}
-      artifact_sha: ${{ steps.publish.outputs.artifact-digest }}
-      bundle_sha: ${{ steps.proof.outputs.bundle_sha }}
-      key_sha: ${{ steps.proof.outputs.key_sha }}
-      receipt_sha: ${{ steps.proof.outputs.receipt_sha }}
+      artifact_id: ${{ steps.recover.outputs.artifact_id || steps.publish.outputs.artifact-id }}
+      artifact_sha: ${{ steps.recover.outputs.artifact_sha || steps.publish.outputs.artifact-digest }}
+      bundle_sha: ${{ steps.recover.outputs.bundle_sha || steps.proof.outputs.bundle_sha }}
+      key_sha: ${{ steps.recover.outputs.key_sha || steps.proof.outputs.key_sha }}
+      receipt_sha: ${{ steps.recover.outputs.receipt_sha || steps.proof.outputs.receipt_sha }}
+      producer_run: ${{ steps.recover.outputs.producer_run || github.run_id }}
+      producer_revision: ${{ steps.recover.outputs.producer_revision || github.sha }}
+      producer_attempt: ${{ steps.recover.outputs.producer_attempt || github.run_attempt }}
       groth16_id: ${{ steps.source.outputs.groth16_id }}
       groth16_size: ${{ steps.source.outputs.groth16_size }}
       groth16_sha: ${{ steps.source.outputs.groth16_sha }}
@@ -129,8 +133,25 @@ jobs:
           ACCEPTANCE_SIZE: ${{ steps.source.outputs.acceptance_size }}
           ACCEPTANCE_SHA: ${{ steps.source.outputs.acceptance_sha }}
         run: bash .github/scripts/replay-paired-payable-acceptance.sh
+      - name: Reuse the verified original-package Proof B
+        if: github.ref_name == 'payable-proof-b-sp1-recovery' && steps.source.outputs.ready == 'true'
+        id: recover
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_PROOF_B_RUN: '47014554731'
+          RECOVERY_PROOF_B_JOB: '143940649394'
+          RECOVERY_PROOF_B_REVISION: 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+          RECOVERY_PROOF_B_ARTIFACT: '15683853146'
+          RECOVERY_PROOF_B_ARCHIVE_SHA256: d3860b25422cacbad825129d2636ad733a2d624f2d7f56ba7ac7491c9a05a597
+          RECOVERY_PROOF_B_BUNDLE_SHA256: 4904d199da26a8a9855e125a39a4a00467a919a7658d7debe877aeb284e893b0
+          RECOVERY_PROOF_B_KEY_SHA256: abc3284fa08230584cfd8bbff707bb936ba3461ce8306c157bb014f4690ddf04
+          WITNESS_SHA: ${{ steps.witness.outputs.witness_sha }}
+          SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
+          GROTH16_ID: ${{ steps.source.outputs.groth16_id }}
+          ACCEPTANCE_ID: ${{ steps.source.outputs.acceptance_id }}
+        run: bash .github/scripts/recover-paired-proof-b.sh
       - name: Prove all 13 authenticated paths for the original packages
-        if: steps.source.outputs.ready == 'true'
+        if: github.ref_name == 'payable-proof-b-live' && steps.source.outputs.ready == 'true'
         id: proof
         env:
           GOMEMLIMIT: 10GiB
@@ -172,7 +193,7 @@ jobs:
           receipt_sha="$(sha256sum < "$result/receipt.json" | cut -d ' ' -f 1)"
           printf 'bundle_sha=%s\nkey_sha=%s\nreceipt_sha=%s\n' "$bundle_sha" "$key_sha" "$receipt_sha" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v7.0.1
-        if: steps.source.outputs.ready == 'true'
+        if: github.ref_name == 'payable-proof-b-live' && steps.source.outputs.ready == 'true'
         id: publish
         with:
           name: paired-devnet-proof-b
@@ -180,7 +201,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Check the verified paired proof against the pinned SP1 input format
-        if: steps.source.outputs.ready == 'true'
+        if: github.ref_name == 'payable-proof-b-live' && steps.source.outputs.ready == 'true'
         run: |
           result="$RUNNER_TEMP/paired-proof-b-result"
           receipt="$result/receipt.json"
@@ -204,16 +225,19 @@ jobs:
       PROOF_B_SHA256: ${{ needs.proof-b.outputs.bundle_sha }}
       PROOF_B_KEY_SHA256: ${{ needs.proof-b.outputs.key_sha }}
       PROOF_B_RECEIPT_SHA256: ${{ needs.proof-b.outputs.receipt_sha }}
+      PROOF_B_PRODUCER_RUN: ${{ needs.proof-b.outputs.producer_run }}
+      PROOF_B_PRODUCER_REVISION: ${{ needs.proof-b.outputs.producer_revision }}
+      PROOF_B_PRODUCER_ATTEMPT: ${{ needs.proof-b.outputs.producer_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ env.PROVER_REVISION }}
+          ref: ${{ env.SP1_PROVER_REVISION }}
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Select the verified Proof B artifact from this workflow
+      - name: Select the verified Proof B artifact from its producer attempt
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -227,7 +251,7 @@ jobs:
           bytes="$(timeout 20s gh api "$api" | jq -er '
             select(.name == "paired-devnet-proof-b" and .expired == false and
               .digest == ("sha256:" + env.PROOF_B_ARCHIVE_SHA256) and
-              .workflow_run.id == (env.GITHUB_RUN_ID | tonumber) and .workflow_run.head_sha == env.GITHUB_SHA and
+              .workflow_run.id == (env.PROOF_B_PRODUCER_RUN | tonumber) and .workflow_run.head_sha == env.PROOF_B_PRODUCER_REVISION and
               .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) | .size_in_bytes
           ')"
           timeout 60s gh api --allow-escape-sequences "$api/zip" |
@@ -254,8 +278,8 @@ jobs:
             .proofB.sha256 == env.PROOF_B_SHA256 and .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and
             .proofB.proverRevision == env.PROVER_REVISION and
             .source.run == (env.PAIRED_RUN | tonumber) and .source.attempt == 1 and .source.revision == env.PAIRED_REVISION and
-            .workflow.run == (env.GITHUB_RUN_ID | tonumber) and .workflow.attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
-            .workflow.revision == env.GITHUB_SHA
+            .workflow.run == (env.PROOF_B_PRODUCER_RUN | tonumber) and .workflow.attempt == (env.PROOF_B_PRODUCER_ATTEMPT | tonumber) and
+            .workflow.revision == env.PROOF_B_PRODUCER_REVISION
           ' "$work/receipt.json" >/dev/null
           printf 'PAIRED_SP1_WORK=%s\n' "$work" >> "$GITHUB_ENV"
       - name: Verify native Proof B and derive the pinned SP1 statement
@@ -263,7 +287,7 @@ jobs:
         run: |
           umask 077
           work="$PAIRED_SP1_WORK"
-          test "$(git rev-parse HEAD)" = "$PROVER_REVISION"
+          test "$(git rev-parse HEAD)" = "$SP1_PROVER_REVISION"
           timeout --kill-after=10s 8m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
           timeout 30s "$work/release-proof" verify-payable-devnet "$work/payable-proof-b.json" \
             "$PROOF_B_SHA256" "$PROOF_B_KEY_SHA256" "$REGISTERED_INSTANCE"
@@ -289,7 +313,7 @@ jobs:
             {schema:"zenon-btc-vault/paired-sp1-receipt-v1",instance:env.REGISTERED_INSTANCE,
              proofB:{artifact:(env.PROOF_B_ARTIFACT|tonumber),archiveSha256:env.PROOF_B_ARCHIVE_SHA256,
                sha256:env.PROOF_B_SHA256,keySha256:env.PROOF_B_KEY_SHA256,receiptSha256:env.PROOF_B_RECEIPT_SHA256},
-             sp1:{sha256:$proof,keySha256:env.SP1_KEY_SHA256,proverRevision:env.PROVER_REVISION},
+             sp1:{sha256:$proof,keySha256:env.SP1_KEY_SHA256,proverRevision:env.SP1_PROVER_REVISION},
              workflow:{run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),revision:env.GITHUB_SHA}}
           ' > "$work/sp1-receipt.json"
           receipt_sha="$(sha256sum < "$work/sp1-receipt.json" | cut -d ' ' -f 1)"
@@ -316,6 +340,9 @@ jobs:
       PROOF_B_SHA256: ${{ needs.proof-b.outputs.bundle_sha }}
       PROOF_B_KEY_SHA256: ${{ needs.proof-b.outputs.key_sha }}
       PROOF_B_RECEIPT_SHA256: ${{ needs.proof-b.outputs.receipt_sha }}
+      PROOF_B_PRODUCER_RUN: ${{ needs.proof-b.outputs.producer_run }}
+      PROOF_B_PRODUCER_REVISION: ${{ needs.proof-b.outputs.producer_revision }}
+      PROOF_B_PRODUCER_ATTEMPT: ${{ needs.proof-b.outputs.producer_attempt }}
       SP1_ARTIFACT: ${{ needs.wrap-sp1.outputs.artifact_id }}
       SP1_ARCHIVE_SHA256: ${{ needs.wrap-sp1.outputs.artifact_sha }}
       SP1_PROOF_SHA256: ${{ needs.wrap-sp1.outputs.proof_sha }}
@@ -380,19 +407,20 @@ jobs:
           umask 077
           work="$PAYABLE_RESTORE"
           retrieve() {
-            local kind="$1" name="$2" id="$3" pin="$4" api bytes
+            local kind="$1" name="$2" id="$3" pin="$4" run="$5" revision="$6" api bytes
             [[ "$id" =~ ^[1-9][0-9]*$ && "$pin" =~ ^[0-9a-f]{64}$ ]]
             api="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-            bytes="$(timeout 20s gh api "$api" | jq -er --arg name "$name" --arg digest "sha256:$pin" '
+            bytes="$(timeout 20s gh api "$api" | jq -er --arg name "$name" --arg digest "sha256:$pin" --arg run "$run" --arg revision "$revision" '
               select(.name == $name and .expired == false and .digest == $digest and
-                .workflow_run.id == (env.GITHUB_RUN_ID | tonumber) and .workflow_run.head_sha == env.GITHUB_SHA and
+                .workflow_run.id == ($run | tonumber) and .workflow_run.head_sha == $revision and
                 .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) | .size_in_bytes
             ')"
             timeout 60s gh api --allow-escape-sequences "$api/zip" |
               python3 -B research/zeno-payable-statement/devnet/read-capture.py "$kind" "$bytes" "$pin" "$work"
           }
-          retrieve proof-b paired-devnet-proof-b "$PROOF_B_ARTIFACT" "$PROOF_B_ARCHIVE_SHA256"
-          retrieve sp1-proof paired-devnet-sp1-proof-b "$SP1_ARTIFACT" "$SP1_ARCHIVE_SHA256"
+          retrieve proof-b paired-devnet-proof-b "$PROOF_B_ARTIFACT" "$PROOF_B_ARCHIVE_SHA256" \
+            "$PROOF_B_PRODUCER_RUN" "$PROOF_B_PRODUCER_REVISION"
+          retrieve sp1-proof paired-devnet-sp1-proof-b "$SP1_ARTIFACT" "$SP1_ARCHIVE_SHA256" "$GITHUB_RUN_ID" "$GITHUB_SHA"
           printf '%s  %s\n' \
             "$PROOF_B_RECEIPT_SHA256" "$work/receipt.json" "$SP1_RECEIPT_SHA256" "$work/sp1-receipt.json" \
             "$SP1_KEY_SHA256" "$work/sp1-groth16.vk" | sha256sum --check --status
@@ -400,7 +428,9 @@ jobs:
             .schema == "zenon-btc-vault/paired-proof-b-receipt-v1" and .instance == env.REGISTERED_INSTANCE and
             .submissionSha256 == env.SUBMISSION_SHA and .witnessSha256 == env.WITNESS_SHA and
             .proofB.sha256 == env.PROOF_B_SHA256 and .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and
-            .proofB.proverRevision == env.PROVER_REVISION and .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256
+            .proofB.proverRevision == env.PROVER_REVISION and .bitcoinRegistrationSha256 == env.BITCOIN_REGISTRATION_SHA256 and
+            .workflow.run == (env.PROOF_B_PRODUCER_RUN | tonumber) and .workflow.attempt == (env.PROOF_B_PRODUCER_ATTEMPT | tonumber) and
+            .workflow.revision == env.PROOF_B_PRODUCER_REVISION
           ' "$work/receipt.json" >/dev/null
           jq -e '
             .schema == "zenon-btc-vault/paired-sp1-receipt-v1" and .instance == env.REGISTERED_INSTANCE and
@@ -408,7 +438,7 @@ jobs:
             .proofB.sha256 == env.PROOF_B_SHA256 and .proofB.keySha256 == env.PROOF_B_KEY_SHA256 and
             .proofB.receiptSha256 == env.PROOF_B_RECEIPT_SHA256 and
             .sp1.sha256 == env.SP1_PROOF_SHA256 and .sp1.keySha256 == env.SP1_KEY_SHA256 and
-            .sp1.proverRevision == env.PROVER_REVISION and
+            .sp1.proverRevision == env.SP1_PROVER_REVISION and
             .workflow.run == (env.GITHUB_RUN_ID | tonumber) and .workflow.attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
             .workflow.revision == env.GITHUB_SHA
           ' "$work/sp1-receipt.json" >/dev/null
