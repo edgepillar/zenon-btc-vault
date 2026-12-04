@@ -43,6 +43,12 @@ proposal and checkpoint. `payable-guest` replays the source-pinned
 archived proposal. `payable-capture-guest` captures a fresh proposal and
 checks the pinned guest against it in the same workflow attempt.
 
+`payable-paired-capture` also saves the two signed synthetic regtest
+packages and their original funding blocks. A wallet-disabled regtest
+node restores the tip and checks both packages before the Zenon capture.
+The release manifest binds the Bitcoin handoff to the proposal and
+checkpoint from that attempt.
+
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
 journal. Both guest profiles check the compiled ELF and verification key

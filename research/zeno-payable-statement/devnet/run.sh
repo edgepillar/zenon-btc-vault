@@ -5,6 +5,12 @@ umask 077
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
 work="$1"
+mode="${2:-proposal}"
+case "$mode" in
+  proposal) ;;
+  paired) ;;
+  *) exit 2 ;;
+esac
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
 research="$GITHUB_WORKSPACE/research"
 source="$research/zeno-payable-statement"
@@ -16,7 +22,11 @@ devnet="$work/devnet"
 checkout_capture_sources "$work"
 checkout "$devnet" https://github.com/Zeno-L2/zeno-devnet.git cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
 
-build_vault "$work"
+if [[ "$mode" = paired ]]; then
+  build_vault "$work" b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+else
+  build_vault "$work"
+fi
 build_capture_witness "$work" "$research"
 
 cp "$research/zeno-validity-devnet/submit.ts" "$devnet/flows/validity-submit.ts"
@@ -30,7 +40,12 @@ chmod 0644 "$devnet/config/gateway.json"
 (
   cd "$work/vault-pr-19"
   bash .github/scripts/install-bitcoind.sh "$work"
-  timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind"
+  if [[ "$mode" = paired ]]; then
+    timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind" --handoff
+    timeout 2m python3 -B -m vault_evidence.multi_asset_regtest check-handoff "$work" "$work/bitcoind"
+  else
+    timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind"
+  fi
 )
 
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
@@ -80,4 +95,7 @@ chmod 0600 "$work/checkpoint.tar"
 (
   cd "$work"
   sha256sum pending.json assigned-inputs.json proposal.json statement.json targets.json checkpoint.tar > capture.sha256
+  if [[ "$mode" = paired ]]; then
+    sha256sum capture.sha256 bitcoin-handoff.json > release-capture.sha256
+  fi
 )

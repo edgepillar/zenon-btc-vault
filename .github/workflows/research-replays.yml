@@ -21,6 +21,7 @@ on:
           - paired-csv
           - babe-archive
           - payable-capture
+          - payable-paired-capture
           - payable-guest
           - payable-capture-guest
           - payable-core
@@ -736,7 +737,8 @@ jobs:
   payable-capture:
     if: >-
       github.repository == 'edgepillar/zenon-btc-vault' &&
-      (inputs.profile == 'payable-capture' || inputs.profile == 'payable-capture-guest')
+      (inputs.profile == 'payable-capture' || inputs.profile == 'payable-capture-guest' ||
+       inputs.profile == 'payable-paired-capture')
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -770,17 +772,19 @@ jobs:
       - name: Bind the pending proposal to admitted devnet inputs
         id: capture
         shell: bash
+        env:
+          CAPTURE_MODE: ${{ inputs.profile == 'payable-paired-capture' && 'paired' || 'proposal' }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/payable-devnet.XXXXXX")"
           printf 'PAYABLE_CAPTURE=%s\n' "$work" >> "$GITHUB_ENV"
-          timeout --kill-after=20s 53m bash research/zeno-payable-statement/devnet/run.sh "$work"
+          timeout --kill-after=20s 53m bash research/zeno-payable-statement/devnet/run.sh "$work" "$CAPTURE_MODE"
           journal="$(jq -er '.journal | select(test("^[0-9a-f]{64}$"))' "$work/statement.json")"
           printf 'journal=%s\n' "$journal" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: proposal
         with:
-          name: ${{ inputs.profile == 'payable-capture-guest' && format('payable-devnet-proposal-{0}', github.run_attempt) || 'payable-devnet-proposal' }}
+          name: ${{ inputs.profile != 'payable-capture' && format('payable-devnet-proposal-{0}', github.run_attempt) || 'payable-devnet-proposal' }}
           path: |
             ${{ env.PAYABLE_CAPTURE }}/pending.json
             ${{ env.PAYABLE_CAPTURE }}/assigned-inputs.json
@@ -792,8 +796,20 @@ jobs:
           retention-days: 30
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: ${{ inputs.profile == 'payable-capture-guest' && format('payable-devnet-checkpoint-{0}', github.run_attempt) || 'payable-devnet-checkpoint' }}
+          name: ${{ inputs.profile != 'payable-capture' && format('payable-devnet-checkpoint-{0}', github.run_attempt) || 'payable-devnet-checkpoint' }}
           path: ${{ env.PAYABLE_CAPTURE }}/checkpoint.tar
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.profile == 'payable-paired-capture'
+        with:
+          name: payable-devnet-bitcoin-handoff-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_CAPTURE }}/bitcoin-blocks.json
+            ${{ env.PAYABLE_CAPTURE }}/registrations.json
+            ${{ env.PAYABLE_CAPTURE }}/targets.json
+            ${{ env.PAYABLE_CAPTURE }}/bitcoin-handoff.json
+            ${{ env.PAYABLE_CAPTURE }}/release-capture.sha256
           if-no-files-found: error
           retention-days: 30
 
