@@ -15,8 +15,8 @@ MAX_ARCHIVE_BYTES = 100 * 1024
 
 
 @contextmanager
-def checked_archive(stream, byte_count, expected_digest, limits):
-    require(0 < byte_count <= MAX_ARCHIVE_BYTES, "Evidence archive exceeds its transport limit")
+def checked_archive(stream, byte_count, expected_digest, limits, *, maximum_bytes=MAX_ARCHIVE_BYTES):
+    require(0 < byte_count <= maximum_bytes, "Evidence archive exceeds its transport limit")
     data = stream.read(byte_count + 1)
     require(len(data) == byte_count and sha256(data).digest() == digest32(expected_digest),
             "Evidence archive does not match its original digest and size")

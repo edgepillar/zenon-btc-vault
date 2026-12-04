@@ -69,6 +69,11 @@ checkpoint and Bitcoin archive identities and the paired manifest digest
 alongside the registration evidence archive and instance for later
 Settlement and release checks.
 
+`payable-paired-core-input-audit` checks the guest's retained Core input
+archive against the original proposal and registration before recursion.
+It compares the witness bytes, hashes the host, checks the guest pins, and
+retains the input manifest digest in a small receipt.
+
 `payable-paired-native-check` restores that same checkpoint, verifies the
 Proof B registration archive, and rederives the payable proposal and
 journal before checking the Settlement cursor. It can run while the paired

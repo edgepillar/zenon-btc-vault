@@ -26,6 +26,7 @@ on:
           - payable-paired-replay
           - payable-paired-replay-historical
           - payable-paired-core
+          - payable-paired-core-input-audit
           - payable-guest
           - payable-capture-guest
           - payable-core
@@ -1108,6 +1109,33 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  payable-paired-core-input-audit:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-paired-core-input-audit'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    env:
+      PAYABLE_CAPTURE_VARIANT: paired
+      CORE_INPUTS_JOB: '145424201847'
+      CORE_INPUTS_ARTIFACT: '15899166696'
+      CORE_INPUTS_ARCHIVE_BYTES: '85401027'
+      CORE_INPUTS_ARCHIVE_SHA256: 886d9181660c3183f70c59714c932ddc13dfb4b16388da4d01f744f1a096ddf3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify the retained paired Core inputs against their original capture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=10s 5m bash research/zeno-payable-statement/ziren/check-paired-core-inputs.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-paired-core-input-audit-${{ github.run_attempt }}
+          path: ${{ env.PAYABLE_CORE_INPUTS_AUDIT }}
+          if-no-files-found: error
+          retention-days: 90
 
   payable-recursion-tools:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-recursion-tools'
