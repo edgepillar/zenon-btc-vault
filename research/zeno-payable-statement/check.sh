@@ -41,21 +41,23 @@ export VAULT_PAYABLE_VECTORS="$work/vectors.json"
   cd "$executor"
   timeout 5m go test -mod=readonly -count=1 -v -run '^TestPayableExecutor$' ./cmd/vault-payable-conformance
 )
+if [[ "$mode" = all ]]; then
+  build_vault "$work"
+  export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
+  export VAULT_PAYABLE_WITNESS="$work/payable-wasm-witness.json"
+  (
+    cd "$executor"
+    timeout 5m go test -mod=readonly -count=1 -v -run '^TestTwoVaultWasmReplay$' ./cmd/vault-payable-conformance
+  )
+fi
+# The executor uses this local node module. Finish its read-only builds before
+# the node tests resolve the devnet verifier dependencies with -mod=mod.
 (
   cd "$node"
   timeout 10m go test -mod=mod -tags devnet -count=1 -v \
     -run '^(TestPayableSettlement|TestVaultValidity.*|TestAcceptBatch_.*|TestSubmitBatchValidateSendBlock)$' \
     ./vm/embedded ./vm/embedded/implementation
 )
-if [[ "$mode" = settlement ]]; then
-  exit 0
+if [[ "$mode" = all ]]; then
+  printf 'PAYABLE_WASM_WITNESS=%s\n' "$VAULT_PAYABLE_WITNESS" >> "$GITHUB_ENV"
 fi
-
-build_vault "$work"
-export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-export VAULT_PAYABLE_WITNESS="$work/payable-wasm-witness.json"
-(
-  cd "$executor"
-  timeout 5m go test -mod=readonly -count=1 -v -run '^TestTwoVaultWasmReplay$' ./cmd/vault-payable-conformance
-)
-printf 'PAYABLE_WASM_WITNESS=%s\n' "$VAULT_PAYABLE_WITNESS" >> "$GITHUB_ENV"
