@@ -5,7 +5,7 @@ umask 077
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
 case "$1" in
-  payable-paired-replay)
+  payable-paired-replay|payable-paired-core)
     run=47438495555 job=145409753458 source=f85ea151daadd6e44c00b6d5c1a1c4a28c46ce3d
     workflow=research-replays event=workflow_dispatch producer=payable-capture suffix=-1
     ;;
@@ -61,6 +61,8 @@ hydrate() {
   IFS=$'\t' read -r id size digest <<<"$row"
   timeout 60s gh api --allow-escape-sequences "$api/artifacts/$id/zip" |
     python3 -B "$reader" "$role" "$size" "$digest" "$destination"
+  jq -cn --argjson id "$id" --argjson bytes "$size" --arg sha256 "$digest" \
+    '{$id,$bytes,$sha256}' > "$work/$role.json"
   printf 'PAIRED_CAPTURE_ARTIFACT %s %s %s\n' "$role" "$id" "$digest"
 }
 
@@ -87,4 +89,13 @@ cmp "$recorded/targets.json" "$bitcoin/targets.json"
   bash .github/scripts/install-bitcoind.sh "$work"
   timeout 2m python3 -B -m vault_evidence.multi_asset_regtest check-handoff "$bitcoin" "$work/bitcoind"
 )
-printf 'PAYABLE_PAIRED_CAPTURE_VERIFIED %s %s 1 %s\n' "$source" "$run" "$(sha256sum <"$bitcoin/release-capture.sha256" | cut -d ' ' -f 1)"
+journal="$(jq -er '.journal | select(test("^[0-9a-f]{64}$"))' "$recorded/statement.json")"
+release_digest="$(sha256sum <"$bitcoin/release-capture.sha256" | cut -d ' ' -f 1)"
+capture="$(jq -cn --arg repository "$GITHUB_REPOSITORY" --argjson run "$run" --argjson job "$job" \
+  --arg source "$source" --arg journal "$journal" --arg releaseCaptureSha256 "$release_digest" \
+  --slurpfile proposal "$work/proposal.json" --slurpfile checkpoint "$work/checkpoint.json" \
+  --slurpfile bitcoin "$work/bitcoin-handoff.json" \
+  '{schema:1,$repository,$run,$job,attempt:1,$source,$journal,$releaseCaptureSha256,
+    proposal:$proposal[0],checkpoint:$checkpoint[0],bitcoinHandoff:$bitcoin[0]}')"
+printf 'capture=%s\n' "$capture" >> "$GITHUB_OUTPUT"
+printf 'PAYABLE_PAIRED_CAPTURE_VERIFIED %s %s 1 %s\n' "$source" "$run" "$release_digest"

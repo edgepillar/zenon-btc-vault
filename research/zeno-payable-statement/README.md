@@ -58,6 +58,12 @@ packages without broadcasting them. `payable-paired-replay-historical`
 uses the same procedure for the
 [archived capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46930351236).
 
+`payable-paired-core` uses the replay's verified proposal as input to the
+pinned guest. The guest must reproduce the recorded journal before the
+dedicated Core runner starts. Its proof manifest carries the proposal,
+checkpoint and Bitcoin archive identities and the paired manifest digest
+for use in later settlement and release checks.
+
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
 journal. Both guest profiles check the compiled ELF and verification key

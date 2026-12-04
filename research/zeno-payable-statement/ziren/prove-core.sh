@@ -13,11 +13,27 @@ host=target/release/simple-go-host
 test "$(stat -c%s core-inputs.json)" -le 4096
 printf '%s  core-inputs.json\n' "$CORE_INPUTS_SHA256" | sha256sum --check --strict
 jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+  --arg profile "${PAYABLE_CORE_PROFILE:-payable-core}" \
   --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+    def sha256: type == "string" and test("^[0-9a-f]{64}$");
+    def positive_integer: type == "number" and . > 0 and floor == .;
+    def archive($limit):
+      (.id | positive_integer) and (.bytes | positive_integer and . <= $limit) and (.sha256 | sha256);
     .schema == 1 and .platform == "linux-x86_64" and
     .repository == $repo and .source == $source and .run == $run and .attempt == $attempt and
     (.guestKey | test("^0x[0-9a-f]{64}$")) and
-    ([.journal, .witnessSha256, .coreToolSha256] | all(test("^[0-9a-f]{64}$")))
+    ([.journal, .witnessSha256, .coreToolSha256] | all(sha256)) and
+    (if $profile == "payable-paired-core" then
+       . as $input | .pairedCapture |
+       .schema == 1 and .repository == $repo and .run == $input.captureRun and
+       (.run | positive_integer) and (.job | positive_integer) and
+       .source == $input.captureSource and (.source | test("^[0-9a-f]{40}$")) and
+       .attempt == 1 and .attempt == $input.captureAttempt and .journal == $input.journal and
+       (.releaseCaptureSha256 | sha256) and
+       (.proposal | archive(32768)) and (.checkpoint | archive(10485760)) and (.bitcoinHandoff | archive(32768)) and
+       .proposal.id == $input.captureArtifact and .proposal.sha256 == $input.captureArchiveSha256 and
+       ([.proposal.id, .checkpoint.id, .bitcoinHandoff.id] | unique | length == 3)
+     else $profile == "payable-core" and .pairedCapture == null end)
   ' core-inputs.json >/dev/null
 journal="$(jq -r .journal core-inputs.json)"
 guest_key="$(jq -r .guestKey core-inputs.json)"

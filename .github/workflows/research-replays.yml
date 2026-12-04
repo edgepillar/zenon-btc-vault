@@ -24,6 +24,7 @@ on:
           - payable-paired-capture
           - payable-paired-replay
           - payable-paired-replay-historical
+          - payable-paired-core
           - payable-guest
           - payable-capture-guest
           - payable-core
@@ -816,12 +817,13 @@ jobs:
           retention-days: 30
 
   payable-guest:
-    needs: payable-capture
+    needs: [payable-capture, payable-paired-replay]
     if: >-
       ${{ !cancelled() && github.repository == 'edgepillar/zenon-btc-vault' &&
       (((inputs.profile == 'payable-guest' || inputs.profile == 'payable-core') &&
         needs.payable-capture.result == 'skipped') ||
-       (inputs.profile == 'payable-capture-guest' && needs.payable-capture.result == 'success')) }}
+       (inputs.profile == 'payable-capture-guest' && needs.payable-capture.result == 'success') ||
+       (inputs.profile == 'payable-paired-core' && needs.payable-paired-replay.result == 'success')) }}
     permissions:
       actions: read
       contents: read
@@ -840,6 +842,7 @@ jobs:
       JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
       GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
       GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
+      PAIRED_CAPTURE: ${{ needs.payable-paired-replay.outputs.capture }}
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GIT_TERMINAL_PROMPT: '0'
@@ -893,6 +896,14 @@ jobs:
           elif [[ "$PAYABLE_PROFILE" = payable-core ]]; then
             source research/zeno-payable-statement/devnet/qualified-capture.sh
             verify_capture_producer
+          elif [[ "$PAYABLE_PROFILE" = payable-paired-core ]]; then
+            row="$(jq -er '
+              select(.schema == 1 and .repository == env.GITHUB_REPOSITORY and .attempt == 1) |
+              [.run, .attempt, .source, .proposal.id, .proposal.bytes, .proposal.sha256, .journal] | @tsv
+            ' <<< "$PAIRED_CAPTURE")"
+            IFS=$'\t' read -r CAPTURE_RUN CAPTURE_ATTEMPT CAPTURE_SOURCE CAPTURE_ARTIFACT CAPTURE_BYTES CAPTURE_SHA256 JOURNAL <<< "$row"
+            export CAPTURE_RUN CAPTURE_SOURCE CAPTURE_ARTIFACT CAPTURE_SHA256
+            export CAPTURE_NAME="payable-devnet-proposal-$CAPTURE_ATTEMPT"
           else
             run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
             timeout 20s gh api "$run" | jq -e '
@@ -928,6 +939,8 @@ jobs:
             research/zeno-payable-statement/ziren/read-witness.py "$archive_bytes" "$CAPTURE_SHA256" "$work/witness.json" "${journal_args[@]}"
           if [[ "$PAYABLE_PROFILE" = payable-core ]]; then
             read -r JOURNAL < "$work/journal.txt"
+          fi
+          if [[ "$PAYABLE_PROFILE" = payable-core || "$PAYABLE_PROFILE" = payable-paired-core ]]; then
             {
               printf 'CAPTURE_RUN=%s\nCAPTURE_ATTEMPT=%s\nCAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_ATTEMPT" "$CAPTURE_SOURCE"
               printf 'CAPTURE_ARTIFACT=%s\nCAPTURE_SHA256=%s\n' "$CAPTURE_ARTIFACT" "$CAPTURE_SHA256"
@@ -961,7 +974,7 @@ jobs:
           timeout --kill-after=10s 7m target/release/simple-go-host execute witness.json "$JOURNAL"
 
       - name: Record the qualified Core inputs
-        if: inputs.profile == 'payable-core'
+        if: inputs.profile == 'payable-core' || inputs.profile == 'payable-paired-core'
         id: core_inputs
         shell: bash
         run: |
@@ -976,14 +989,16 @@ jobs:
             --argjson captureArtifact "$CAPTURE_ARTIFACT" --arg captureSource "$CAPTURE_SOURCE" \
             --arg captureArchiveSha256 "$CAPTURE_SHA256" --arg journal "$JOURNAL" \
             --arg guestElfSha256 "$GUEST_ELF" --arg guestKey "$GUEST_KEY" \
+            --argjson pairedCapture "${PAIRED_CAPTURE:-null}" \
             --arg witnessSha256 "$(sha256sum < witness.json | cut -d ' ' -f 1)" \
             --arg coreToolSha256 "$(sha256sum < "$host" | cut -d ' ' -f 1)" \
             '{schema:1,platform:"linux-x86_64",$repository,$source,$run,$attempt,
               $captureRun,$captureAttempt,$captureArtifact,$captureSource,$captureArchiveSha256,
-              $journal,$guestElfSha256,$guestKey,$witnessSha256,$coreToolSha256}' > core-inputs.json
+              $journal,$guestElfSha256,$guestKey,$witnessSha256,$coreToolSha256} +
+              (if $pairedCapture == null then {} else {$pairedCapture} end)' > core-inputs.json
           printf 'sha256=%s\n' "$(sha256sum < core-inputs.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.profile == 'payable-core'
+        if: inputs.profile == 'payable-core' || inputs.profile == 'payable-paired-core'
         id: upload_core_inputs
         with:
           name: payable-core-inputs-${{ github.run_attempt }}
@@ -999,13 +1014,15 @@ jobs:
     needs: payable-guest
     if: >-
       ${{ !cancelled() && github.repository == 'edgepillar/zenon-btc-vault' &&
-      inputs.profile == 'payable-core' && needs.payable-guest.result == 'success' }}
+      (inputs.profile == 'payable-core' || inputs.profile == 'payable-paired-core') &&
+      needs.payable-guest.result == 'success' }}
     permissions:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     env:
       CORE_INPUTS_SHA256: ${{ needs.payable-guest.outputs.core_inputs_sha256 }}
+      PAYABLE_CORE_PROFILE: ${{ inputs.profile }}
       ELEMENT_THRESHOLD: '55000000'
       TRACE_GEN_WORKERS: '1'
       CHECKPOINTS_CHANNEL_CAPACITY: '2'
@@ -1418,9 +1435,12 @@ jobs:
   payable-paired-replay:
     if: >-
       github.repository == 'edgepillar/zenon-btc-vault' &&
-      (inputs.profile == 'payable-paired-replay' || inputs.profile == 'payable-paired-replay-historical')
+      (inputs.profile == 'payable-paired-replay' || inputs.profile == 'payable-paired-replay-historical' ||
+       inputs.profile == 'payable-paired-core')
     runs-on: ubuntu-24.04
     timeout-minutes: 9
+    outputs:
+      capture: ${{ steps.replay.outputs.capture }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1432,6 +1452,7 @@ jobs:
           ref: b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
           path: regtest-source
       - name: Replay the retained payable proposal and Bitcoin packages
+        id: replay
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
