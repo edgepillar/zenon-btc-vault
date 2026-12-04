@@ -68,14 +68,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
           export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt
-          if [[ ! -f Cargo.lock ]]; then
-            cargo +1.96.0 generate-lockfile
-            printf 'LANE_A_CARGO_LOCK_SHA256 %s\n' "$(sha256sum < Cargo.lock | cut -d ' ' -f 1)"
-            printf 'LANE_A_CARGO_LOCK_BASE64 %s\n' "$(base64 -w0 Cargo.lock)"
-          fi
-          cargo +1.96.0 fmt
-          printf 'LANE_A_RUST_SOURCE_SHA256 %s\n' "$(sha256sum < src/main.rs | cut -d ' ' -f 1)"
-          printf 'LANE_A_RUST_SOURCE_BASE64 %s\n' "$(base64 -w0 src/main.rs)"
+          cargo +1.96.0 fmt --check
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
       - name: Check the PTLC contract, recovery and disclosure window
@@ -126,3 +119,11 @@ jobs:
           mkdir "$work/bitcoin-nonce"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
             "$work/bitcoind" "$work/bitcoin-nonce"
+          export LANE_A_REPO="$GITHUB_WORKSPACE" LANE_A_BITCOIND="$work/bitcoind"
+          cd "$GITHUB_WORKSPACE/zenon-source"
+          timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
+            -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd", "TestVaultLaneAAdaptor/refund"]
+          ' "$work/adaptor-tests.jsonl"
