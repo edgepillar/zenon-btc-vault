@@ -148,7 +148,7 @@ The archive replay binds the three public inputs to the registered
 instance, native Proof B key digest and pinned SP1 values. Run
 `47205436236` rederived the profile from the original verified SP1 proof.
 The projected key, proof and input files matched all 584 archived bytes.
-[Archive replay workflow](../.github/workflows/zeno-babe-profile-replay.yml)
+[Archive replay workflow](../.github/workflows/research-replays.yml)
 · [Byte-for-byte reproduction](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47205436236/job/144608177580)
 
 ## Public pairing equation

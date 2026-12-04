@@ -1,38 +1,6 @@
 name: Vault research replays
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - .github/workflows/research-replays.yml
-      - .github/scripts/install-bitcoind.sh
-      - .github/scripts/verify-registered-release-uploads.sh
-      - mock_release.py
-      - 'regtest*.py'
-      - withdrawal_authorization.py
-      - 'research/authorization-proof/cmd/release-proof/**'
-      - research/authorization-proof/go.mod
-      - research/authorization-proof/go.sum
-      - 'research/authorization-proof/internal/bitsha3/**'
-      - research/babe-profile-replay/verify_projected_proof.rs
-      - research/zeno-native-checkpoint/verify-signatures.go
-      - research/zeno-release-audit/build-checker.sh
-      - research/zeno-release-audit/verify.go
-      - tests/__init__.py
-      - tests/regtest_retained_proof_b_cutoff.py
-      - tests/regtest_staged_taproot.py
-      - vault_evidence/__init__.py
-      - 'vault_evidence/*_audit.py'
-      - vault_evidence/archives.py
-      - vault_evidence/babe_profile.py
-      - vault_evidence/bitcoin_witness.py
-      - vault_evidence/check_statement.py
-      - vault_evidence/native_checkpoint.py
-      - vault_evidence/native_release.py
-      - vault_evidence/proofs.py
-      - vault_evidence/regtest_capture.py
-      - vault_evidence/regtest_release.py
-      - vault_evidence/release_proof_regtest.py
   workflow_call:
     inputs:
       profile:
@@ -59,7 +27,7 @@ permissions:
 
 jobs:
   proposal:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'proposal-registration' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'proposal-registration'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -171,7 +139,7 @@ jobs:
             tee -a "$GITHUB_STEP_SUMMARY"
 
   proof-a:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'proof-a' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'proof-a'
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     env:
@@ -275,7 +243,7 @@ jobs:
             ' | tee -a "$GITHUB_STEP_SUMMARY"
 
   settlement:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'settlement' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'settlement'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -348,7 +316,7 @@ jobs:
             ' | tee -a "$GITHUB_STEP_SUMMARY"
 
   replay:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || inputs.profile == 'registered-release-historical' || inputs.profile == 'reproducible-build' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'registered-release' || inputs.profile == 'registered-release-historical' || inputs.profile == 'reproducible-build')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -540,7 +508,7 @@ jobs:
           ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   cutoff:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'paired-csv' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'paired-csv'
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -688,7 +656,7 @@ jobs:
           python3 -B -m tests.regtest_retained_proof_b_cutoff "$work" "$work/bitcoind" "$work/csv-replay"
 
   archived-profile:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (inputs.profile == 'babe-archive' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'babe-archive'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
