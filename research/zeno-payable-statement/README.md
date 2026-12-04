@@ -81,7 +81,9 @@ Core proof is being produced.
 
 `payable-paired-recursion` requires the completed paired Core attempt.
 Each recursion stage checks the exact paired capture and registration
-identity. The Settlement job restores the checkpoint from that capture
+identity. Compression matches the returned Core proof manifest to the
+[audited Core input manifest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47447216775/job/145439659016).
+The Settlement job restores the checkpoint from that capture
 and retains the signed acceptance checks with the paired proof lineage.
 After the offline checks pass, the acceptance archive includes a submission
 receipt binding the exact Proof A fixture and signed cut to the original

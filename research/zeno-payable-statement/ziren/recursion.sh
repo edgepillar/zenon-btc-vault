@@ -12,11 +12,15 @@ source "$payable/devnet/qualified-capture.sh"
 
 export CORE_RUN=47431756688 CORE_JOB=145391897557 CORE_ATTEMPT=1
 export CORE_SOURCE=6cb30f3e059e9fa912e44dc0c0c9450df1e8319f
+export AUDITED_CORE_INPUTS_SHA256=
 if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
   CORE_RUN="$PAIRED_CORE_RUN"
   CORE_ATTEMPT="$PAIRED_CORE_ATTEMPT"
   CORE_SOURCE="$PAIRED_CORE_SOURCE"
   CORE_JOB=
+  AUDITED_CORE_INPUTS_SHA256="$(jq -er '
+    .proving.inputsAudit.inputManifestSha256 | select(test("^[0-9a-f]{64}$"))
+  ' "$payable/devnet/paired-capture.json")"
 fi
 export CIRCUIT_VK_SHA256=b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
 api="repos/$GITHUB_REPOSITORY/actions"
@@ -93,6 +97,7 @@ case "$stage" in
       .capture.artifact == (env.CAPTURE_ARTIFACT | tonumber) and .capture.archiveSha256 == env.CAPTURE_SHA256 and
       (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
       (.pairedCapture == null or .journal == .pairedCapture.journal) and
+      (.pairedCapture == null or .core.inputManifestSha256 == env.AUDITED_CORE_INPUTS_SHA256) and
       .guestKey == env.CAPTURE_GUEST_KEY and .guestElfSha256 == env.CAPTURE_GUEST_ELF and
       (.journal | test("^[0-9a-f]{64}$")) and (.sha256 | test("^[0-9a-f]{64}$"))
     ' groth16.json >/dev/null
@@ -120,6 +125,8 @@ case "$stage" in
     check_file "$input_manifest" 4096
     check_file "$input_file" 2147483648
     if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
+      input_lineage_sha="$(jq -S -c 'del(.bytes, .sha256)' "$input_manifest" | sha256sum | cut -d ' ' -f 1)"
+      test "$input_lineage_sha" = "$AUDITED_CORE_INPUTS_SHA256"
       verify_capture_producer
       verify_paired_registration "$work/registration"
     fi
@@ -154,7 +161,8 @@ case "$stage" in
           artifact:.captureArtifact,archiveSha256:.captureArchiveSha256},
         core:{source:.source,run:.run,attempt:.attempt,artifact:$artifact,archiveSha256:$archive,
           sha256:.sha256,toolSha256:.coreToolSha256,bytes}} +
-      (if .pairedCapture == null then {} else {pairedCapture} end)
+      (if .pairedCapture == null then {} else {pairedCapture} end) |
+      if .pairedCapture == null then . else .core.inputManifestSha256 = env.AUDITED_CORE_INPUTS_SHA256 end
     ' "$input_manifest" > provenance.json
     tool_sha="$COMPRESSOR_SHA256"
     ;;
@@ -196,6 +204,7 @@ case "$stage" in
       .guestKey == env.GUEST_KEY and .guestElfSha256 == env.GUEST_ELF and
       (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
       (.pairedCapture == null or .journal == .pairedCapture.journal) and
+      (.pairedCapture == null or .core.inputManifestSha256 == env.AUDITED_CORE_INPUTS_SHA256) and
       (.sha256 | test("^[0-9a-f]{64}$")) and (.journal | test("^[0-9a-f]{64}$"))
     ' "$input_manifest" >/dev/null
     jq '{journal,guestKey,guestElfSha256,witnessSha256,capture,core} +

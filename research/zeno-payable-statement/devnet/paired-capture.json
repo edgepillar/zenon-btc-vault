@@ -38,6 +38,14 @@
     "attempt": 1,
     "source": "26c7d4762e8dc519c08ec5a6041dea662ddc1a01",
     "registrationJob": 145423548702,
-    "registrationBytes": 4338
+    "registrationBytes": 4338,
+    "inputsAudit": {
+      "source": "e076932bb177f93589b2525f470a69e1381ac1cf",
+      "run": 47447216775,
+      "attempt": 1,
+      "artifact": 15901186733,
+      "archiveSha256": "066ca7504a16032c17497488b6930dda423cac9af6bca3b63c4df231e88d80d2",
+      "inputManifestSha256": "26cc11608dd81817bb01cc2b3c6528b6e2dbff87d0cae613c08209b08d3084f1"
+    }
   }
 }
