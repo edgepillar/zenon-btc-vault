@@ -18,6 +18,11 @@ reviewable backend, confirming its reuse license, and verifying a report
 for the exact revision that covers setup, garbling, opening, and the
 release binding used by Vault.
 
+The `babe-archive` workflow profile replays the retained projected proof.
+The historical generator and the byte-for-byte rebuild are available at
+their original Git revisions. [Profile producer workflow](https://github.com/edgepillar/zenon-btc-vault/blob/fbd85bbc33d0268aeba14d8f2b2cd056c36b4094/.github/workflows/zeno-babe-proof-profile.yml)
+· [Reproduction workflow](https://github.com/edgepillar/zenon-btc-vault/blob/fe1c5cc8deee8051feaadd483af05f8cb9a02461/.github/workflows/zeno-babe-proof-profile.yml)
+
 ## Relation and encoding
 
 The native 196-byte gnark Proof B carries a Pedersen commitment and its
