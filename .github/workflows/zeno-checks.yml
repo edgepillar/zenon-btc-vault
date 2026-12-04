@@ -88,6 +88,44 @@ jobs:
                 -test.v -test.count=1 -test.run "^$test_name$" -test.timeout=170s
           done
 
+  phase-a-committee:
+    if: inputs.measure_phase_a_qc == true
+    name: Phase A committee (${{ matrix.members }} Pillars)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        members: [8, 32, 64, 100]
+    env:
+      PHASE_A_COMMITTEE_SIZE: ${{ matrix.members }}
+      GOMEMLIMIT: 12GiB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+      - name: Measure a full-width committed committee in its own process
+        working-directory: research/authorization-proof
+        shell: bash
+        timeout-minutes: 24
+        run: |
+          umask 077
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/phase-a-committee.XXXXXX")"
+          mkdir "$work/go-tmp"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
+          go version
+          timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/committee.test" ./cmd/phase-a-qc-cost
+          /usr/bin/time -f "PHASE_A_SCALE_PROCESS size=$PHASE_A_COMMITTEE_SIZE elapsed_s=%e peak_rss_kib=%M exit=%x" \
+            timeout --kill-after=5s 19m "$work/committee.test" \
+              -test.v -test.count=1 -test.run '^TestPhaseACommittedCommitteeScale$' -test.timeout=18m
+
   release-relation:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_release_proof
     runs-on: ubuntu-24.04
