@@ -73,6 +73,11 @@ all jobs to produce a new recursion attempt. The Settlement job verifies
 that fixture's source and manifest, restores the original checkpoint,
 and submits the proof to the isolated devnet. Its receipt binds the
 accepted and eligible batch entries, cursor and payable input anchor.
+The Settlement job retains the eligible header and 30 signed
+successors with the batch, cursor and payable anchor proofs. After
+shutdown it independently verifies the Momentum signatures, state
+proofs and Groth16 fixture. The `payable-signed-replay` profile exercises
+that offline verifier against the pinned archived acceptance.
 
 The `payable-restore-check` profile verifies the proposal and cold
 checkpoint from the qualified capture, restores the disposable devnet,

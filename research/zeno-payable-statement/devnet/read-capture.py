@@ -14,6 +14,12 @@ FORMATS = {
         "statement.json": 2_048, "targets.json": 2_048, "capture.sha256": 1_024,
     }),
     "checkpoint": (10 * 1024**2, {"checkpoint.tar": 64 * 1024**2}),
+    "archived-acceptance": (32_768, {
+        "acceptance.json": 96 * 1024, "acceptance.sha256": 1024, "submission.json": 4096,
+        "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 4096,
+        "payable-authorizations.json": 32_768, "bitcoin-registration.json": 16_384,
+    }),
+    "groth16": (8192, {"fixture.json": 8192, "fixture.sha256": 128, "groth16.json": 4096}),
 }
 
 

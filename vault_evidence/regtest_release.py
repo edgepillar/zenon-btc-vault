@@ -35,6 +35,7 @@ from .regtest_capture import prepare_registration
 
 MODULE = bytes.fromhex("b372ca2a5ba902364c07af2e2a2719acf4a524fcaed11b130588a77fa9ac73bd")
 GUEST_KEY = "0x00e4e8f52c5c085d833abcfacbbf0270e9832cd2af090ae12f7659c08270ffa4"
+PAYABLE_GUEST_KEY = "0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da"
 TAPROOT_PROFILE = "taproot-musig2"
 
 
@@ -127,13 +128,16 @@ def verify_proposed_authorization(work, target):
     return target_digest, proposal, pending, evidence
 
 
-def verify_settlement_paths(acceptance, commitment, end):
+def verify_settlement_paths(acceptance, commitment, end, *, payable=False):
     batch_key = b"\x02" + pack(">IQ", 1, 4)
     cursor_key = b"\x03" + pack(">I", 1)
     anchor_key = b"\xf1" + pack(">I", 1)
-    next_anchor = pack(">QQ", 5, 7) + end
+    if payable:
+        anchor_key += b"\x02"
+    consumed_count = 11 if payable else 7
+    next_anchor = pack(">QQ", 5, consumed_count) + end
     stages = (("before", 4, 4, None), ("resumed", 4, 4, None),
-              ("accepted", 7, 5, next_anchor), ("eligible", 7, 5, next_anchor))
+              ("accepted", consumed_count, 5, next_anchor), ("eligible", consumed_count, 5, next_anchor))
     entries = {}
     for name, consumed, next_batch, anchor in stages:
         view = acceptance[name]
@@ -155,6 +159,13 @@ def verify_settlement_paths(acceptance, commitment, end):
             word(entry, 1) == int.from_bytes(commitment[30:38], "big") and
             word(entry, 2) == int.from_bytes(commitment[38:46], "big"),
             "Settlement entry does not commit to the proposed execution")
+    if payable:
+        offset = word(entry, 14)
+        require(offset % 32 == 0 and 17 * 32 <= offset <= len(entry) - 32,
+                "Unexpected payable asset summary offset")
+        size = word(entry, offset // 32)
+        require(size == 196 and entry[offset + 32:offset + 32 + size] == commitment[299:-4],
+                "The accepted dual-asset summary differs from the proposal")
     submitted, deadline = word(entry, 12), word(entry, 13)
     require(0 < submitted <= accepted["height"] < deadline == eligible["finalizeAtHeight"] and
             eligible["height"] >= deadline and deadline - submitted == 30 and word(entry, 16) == 0,
@@ -162,21 +173,37 @@ def verify_settlement_paths(acceptance, commitment, end):
     return deadline
 
 
-def verify_eligible_batch(work, proposal, pending):
+def verify_eligible_batch(work, proposal, pending, *, payable=False):
     acceptance = read_json(work / "acceptance.json")
     statement = read_json(work / "statement.json", 2048)
     fixture = read_json(work / "fixture.json", 8192)
-    require(acceptance["schema"] == 1 and (acceptance["chainId"], acceptance["domain"], acceptance["batch"]) == (69, 1, 4),
+    schema, guest_key = (2, PAYABLE_GUEST_KEY) if payable else (1, GUEST_KEY)
+    require(acceptance["schema"] == schema and (acceptance["chainId"], acceptance["domain"], acceptance["batch"]) == (69, 1, 4),
             "Acceptance uses an unexpected profile")
     require(acceptance["genesis"] == pending["genesis"] and acceptance["inputSends"] == pending["sends"] and
-            b64(acceptance["commitment"]) == proposal and fixture["guestKey"] == acceptance["guestKey"] == GUEST_KEY and
+            b64(acceptance["commitment"]) == proposal and fixture["guestKey"] == acceptance["guestKey"] == guest_key and
             fixture["journal"] == acceptance["journal"] == statement["journal"], "Acceptance differs from the verified pending proposal")
     proof = bytes.fromhex(fixture["proof"])
     require(len(proof) == 256 and sha256(proof).hexdigest() == acceptance["proofSha256"], "The accepted proof digest differs")
     before, accepted, eligible = (acceptance[name] for name in ("before", "accepted", "eligible"))
     require((before["height"], before["hash"], before["root"]) == (pending["height"], pending["hash"], pending["root"]),
             "The independently selected devnet checkpoint differs")
-    deadline = verify_settlement_paths(acceptance, proposal, digest32(statement["chainEnd"]))
+    if payable:
+        require((pending["schema"], pending["chainId"], pending["domain"], pending["batch"], len(pending["sends"])) ==
+                (2, 69, 1, 4, 7) and len(proposal) == 499 and proposal[18:30] == pack(">IQ", 1, 4) and
+                int.from_bytes(proposal[299:303], "big") == 2 and proposal[-4:] == bytes(4),
+                "Unexpected payable proposal or admitted range")
+        native = read_json(work / "native.json", 2048)
+        require((native["height"], native["hash"], native["root"], native["journal"]) ==
+                (pending["height"], pending["hash"], pending["root"], statement["journal"]),
+                "Native payable journal differs from the selected checkpoint")
+        require(digest32(statement["preStateRoot"]) == proposal[46:78] and
+                digest32(statement["postStateRoot"]) == proposal[78:110] and
+                acceptance["chainEnd"] == native["chainEnd"], "Payable state roots or input link differ")
+        chain_end = native["chainEnd"]
+    else:
+        chain_end = statement["chainEnd"]
+    deadline = verify_settlement_paths(acceptance, proposal, digest32(chain_end), payable=payable)
     require(eligible["height"] == deadline, "Expected the earliest eligible devnet checkpoint")
     return accepted, eligible
 

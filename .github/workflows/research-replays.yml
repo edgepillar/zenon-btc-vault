@@ -28,6 +28,7 @@ on:
           - payable-restore-check
           - payable-recursion
           - payable-native-check
+          - payable-signed-replay
 
 permissions:
   actions: read
@@ -1325,7 +1326,7 @@ jobs:
     needs: payable-groth16
     if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-groth16.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 70
     permissions:
       actions: read
       contents: read
@@ -1370,14 +1371,53 @@ jobs:
           FIXTURE: ${{ steps.fixture.outputs.directory }}
           INPUT_MANIFEST_SHA256: ${{ needs.payable-groth16.outputs.manifest_sha256 }}
         run: timeout --kill-after=30s 52m bash research/zeno-payable-statement/devnet/restore-capture.sh submit "$FIXTURE"
+      - name: Replay the signed payable checkpoint without the nodes
+        shell: bash
+        run: |
+          bash research/zeno-payable-statement/devnet/replay-signed.sh \
+            "$PAYABLE_ACCEPTANCE_DIRECTORY" "$PAYABLE_SIGNATURE_VERIFIER"
+          cd "$PAYABLE_ACCEPTANCE_DIRECTORY"
+          sha256sum acceptance.json pending.json proposal.json statement.json native.json native-preflight.json \
+            native-checkpoint.json native-replay.json groth16.json fixture.json > acceptance.sha256
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: payable-devnet-acceptance-${{ github.run_attempt }}
           path: |
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/acceptance.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/acceptance.sha256
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/pending.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/proposal.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/statement.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/native.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/native-preflight.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/native-checkpoint.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/native-replay.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/fixture.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/groth16.json
           if-no-files-found: error
           retention-days: 90
+
+  payable-signed-replay:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-signed-replay'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Replay the retained payable acceptance and signed checkpoint
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=20s 10m bash research/zeno-payable-statement/devnet/replay-archived-checkpoint.sh

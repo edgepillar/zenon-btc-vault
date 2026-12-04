@@ -61,6 +61,12 @@ if [[ "$mode" != checkpoint ]]; then
   cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
   cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
 fi
+if [[ "$mode" = submit ]]; then
+  native_checkpoint="$research/zeno-native-checkpoint"
+  cp "$native_checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/"
+  GOPROXY=off GOSUMDB=off timeout 3m go build -trimpath -o "$work/verify-signatures" \
+    "$native_checkpoint/verify-signatures.go"
+fi
 build_capture_witness "$work" "$research"
 if [[ "$mode" != checkpoint ]]; then
   (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
@@ -136,7 +142,10 @@ elif [[ "$mode" = submit ]]; then
       .eligible.nextBatch == 5 and .eligible.consumed == 11 and
       .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value
     ' acceptance.json >/dev/null
-    sha256sum acceptance.json native-preflight.json groth16.json fixture.json > acceptance.sha256
   )
-  printf 'PAYABLE_ACCEPTANCE_DIRECTORY=%s\n' "$recorded" >> "$GITHUB_ENV"
+  timeout 9m python3 -B -m vault_evidence.native_checkpoint "$recorded" --payable "$work/verify-signatures"
+  {
+    printf 'PAYABLE_ACCEPTANCE_DIRECTORY=%s\n' "$recorded"
+    printf 'PAYABLE_SIGNATURE_VERIFIER=%s\n' "$work/verify-signatures"
+  } >> "$GITHUB_ENV"
 fi
