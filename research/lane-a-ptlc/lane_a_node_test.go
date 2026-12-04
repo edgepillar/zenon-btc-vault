@@ -1,0 +1,571 @@
+// Lane A exercises the Zenon settlement leg on a single isolated node.
+package node
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/0x3639/go-zenon-v1/internal/chain"
+	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/0x3639/go-zenon-v1/internal/nom"
+	"github.com/0x3639/go-zenon-v1/internal/pow"
+	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/0x3639/go-zenon-v1/internal/wallet"
+)
+
+func TestVaultLaneAIsolatedNode(t *testing.T) {
+	runLaneANode(t, t.TempDir(), nil, "", false)
+}
+
+func TestVaultLaneAUnlockReorg(t *testing.T) {
+	runLaneANode(t, t.TempDir(), nil, "", true)
+}
+
+const crashAfterUnlockExitCode = 87
+
+type laneARecovery struct {
+	Height         uint64
+	Tip            types.Hash
+	TipTimestamp   int64
+	NextSlot       uint64
+	FirstLock      types.Hash
+	TimeoutLock    types.Hash
+	TimeoutEntry   []byte
+	UnlockSend     types.Hash
+	UnlockReceive  types.Hash
+	Payout         types.Hash
+	LockerStart    common.Uint256
+	RecipientStart common.Uint256
+	ContractStart  common.Uint256
+}
+
+func TestVaultLaneAAbruptRecovery(t *testing.T) {
+	const crashDirEnv = "VAULT_LANE_A_CRASH_TEST_DIR"
+	const receiptName = "confirmed-unlock.json"
+	if dir := os.Getenv(crashDirEnv); dir != "" {
+		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName), false)
+		t.Fatal("child returned without exiting at the confirmed unlock")
+	}
+
+	dir := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	defer cancel()
+	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestVaultLaneAAbruptRecovery$", "-test.timeout=30s")
+	child.Env = append(os.Environ(), crashDirEnv+"="+dir)
+	output, err := child.CombinedOutput()
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != crashAfterUnlockExitCode {
+		t.Fatalf("child did not exit at the confirmed unlock: %v\n%s", err, output)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, receiptName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var recovery laneARecovery
+	if err := json.Unmarshal(data, &recovery); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("child exited without node shutdown after the confirmed unlock at momentum %d", recovery.Height)
+	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "", false)
+}
+
+func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string, rollbackAfterReceive bool) {
+	t.Helper()
+	const (
+		chainID   uint64 = 1777
+		genesis   int64  = 1_700_000_000
+		expiresAt int64  = genesis + 180
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+
+	// These accounts and the BIP-340 key below are deterministic fixtures.
+	producer := NewDeterministicKeyPair(0x71)
+	sporkKey := NewDeterministicKeyPair(0x72)
+	locker := NewDeterministicKeyPair(0x73)
+	recipient := NewDeterministicKeyPair(0x74)
+	cfg := common.AlphanetParams().Config()
+	cfg.ChainIdentifier = chainID
+	cfg.GenesisTimestampSec = genesis
+	cfg.SporkEnforcementDelay = 2
+	cfg.SporkAddress = sporkKey.Address
+	params, err := common.NewProtocolParams(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen, err := BuildTestGenesis(chainID, genesis, []*wallet.KeyPair{producer}, sporkKey, []*wallet.KeyPair{locker, recipient}, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock := common.NewMockClock(time.Unix(genesis+10, 0).UTC())
+	if recovery != nil {
+		clock.SetUnix(recovery.TipTimestamp)
+	}
+	options := MockNodeOptions{
+		Name:          "vault-lane-a",
+		DataPath:      dataPath,
+		GenesisConfig: gen,
+		Params:        params,
+		ProducerKey:   producer,
+		Clock:         clock,
+		DisableP2P:    true,
+		EnableRPC:     true,
+	}
+	var n *MockNode
+	open := func() {
+		t.Helper()
+		started, err := NewMockNode(ctx, options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n = started
+		host, _, err := net.SplitHostPort(n.HTTPAddr())
+		if err != nil || !net.ParseIP(host).IsLoopback() || n.P2P() != nil {
+			t.Fatal("node must have loopback HTTP and no P2P transport")
+		}
+	}
+	defer func() {
+		if n != nil {
+			if err := n.Stop(); err != nil {
+				t.Errorf("stop isolated node: %v", err)
+			}
+		}
+	}()
+	open()
+	restart := func() {
+		t.Helper()
+		height, hash := n.MomentumPool().Height(), n.MomentumPool().Hash()
+		if err := n.Stop(); err != nil {
+			t.Fatalf("stop for restart: %v", err)
+		}
+		n = nil
+		open()
+		if n.MomentumPool().Height() != height || n.MomentumPool().Hash() != hash {
+			t.Fatal("reopened node must retain the exact confirmed momentum tip")
+		}
+	}
+
+	balance := func(addr types.Address) common.Uint256 {
+		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		value, err := store.GetAccountStore(addr).GetBalance(types.ZnnTokenStandard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	confirm := func(block *nom.AccountBlock) *nom.AccountBlock {
+		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		height, ok, err := store.GetBlockConfirmationHeight(block.Hash)
+		if err != nil || !ok || height == 0 {
+			t.Fatalf("block type %d confirmation: height %d, present %t, error %v", block.BlockType, height, ok, err)
+		}
+		stored, err := store.GetAccountBlockByHash(block.Hash)
+		if err != nil || stored == nil || stored.Hash != block.Hash || stored.BlockType != block.BlockType {
+			t.Fatalf("confirmed account block lookup for type %d: %v", block.BlockType, err)
+		}
+		return stored
+	}
+
+	step := uint64(n.Consensus().EpochTicker().BlockTime)
+	slot := uint64(genesis) + step
+	produce := func() *nom.DetailedMomentum {
+		t.Helper()
+		clock.SetUnix(int64(slot))
+		before := n.MomentumPool().Height()
+		result, err := n.ProduceSlotAt(ctx, slot)
+		if err != nil {
+			t.Fatalf("produce slot %d: %v", slot, err)
+		}
+		if result.Detailed == nil || result.Detailed.Momentum.Height != before+1 ||
+			n.MomentumPool().Height() != before+1 {
+			t.Fatalf("slot %d did not commit one momentum: %s", slot, result.SkippedReason)
+		}
+		slot += step
+		return result.Detailed
+	}
+	publish := func(block *nom.AccountBlock) {
+		t.Helper()
+		if _, err := n.HTTPCall("ledger.publishRawTransaction", []any{block}); err != nil {
+			t.Fatalf("publish block type %d: %v", block.BlockType, err)
+		}
+		produce()
+		confirm(block)
+	}
+	active := func() bool {
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		return store.IsSporkActive(types.PtlcSpork)
+	}
+	pack := func(method string, args ...any) []byte {
+		t.Helper()
+		data, err := ptlc.ABI().PackMethod(method, args...)
+		if err != nil {
+			t.Fatalf("pack %s: %v", method, err)
+		}
+		return data
+	}
+	ptlcCall := func(signer *wallet.KeyPair, amount common.Uint256, plasma uint64, data []byte) (*nom.AccountBlock, *nom.AccountBlock) {
+		t.Helper()
+		send, err := n.BuildSignedUserSend(signer, types.PtlcContract, types.ZnnTokenStandard, amount, data, plasma)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publish(send)
+		for _, block := range produce().AccountBlocks {
+			if block.Address == types.PtlcContract && block.BlockType == nom.BlockTypeContractReceive &&
+				block.FromBlockHash == send.Hash {
+				confirm(block)
+				return send, block
+			}
+		}
+		t.Fatal("signed PTLC call did not yield a confirmed contract receive")
+		return nil, nil
+	}
+	readEntry := func(store *chain.MomentumStore, id types.Hash) []byte {
+		t.Helper()
+		key := ptlc.PtlcInfoKey(id)
+		value, present, err := store.GetAccountStore(types.PtlcContract).GetStorage(key[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !present {
+			return nil
+		}
+		return bytes.Clone(value)
+	}
+	entry := func(id types.Hash) []byte {
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		return readEntry(store, id)
+	}
+	type timingObservation struct {
+		ChainID      uint64 `json:"chain_id"`
+		MomentumHash string `json:"momentum_hash"`
+		Height       uint64 `json:"height"`
+		Timestamp    uint64 `json:"timestamp"`
+		PtlcID       string `json:"ptlc_id"`
+		Expiry       int64  `json:"expiry,omitempty"`
+		LockSHA256   string `json:"lock_sha256,omitempty"`
+	}
+	observeTiming := func(id types.Hash) timingObservation {
+		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		frontier, err := store.Frontier()
+		if err != nil || frontier == nil || frontier.ChainIdentifier != chainID || !store.IsSporkActive(types.PtlcSpork) {
+			t.Fatalf("expected a pinned frontier with PTLC active: %v", err)
+		}
+		observation := timingObservation{
+			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(),
+			Height: frontier.Height, Timestamp: frontier.TimestampUnix, PtlcID: id.String(),
+		}
+		value := readEntry(store, id)
+		if value == nil {
+			return observation
+		}
+		var stored ptlc.PtlcInfo
+		if err := ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", value); err != nil {
+			t.Fatalf("decode the confirmed PTLC: %v", err)
+		}
+		if stored.ExpirationTime != expiresAt || stored.Destination != recipient.Address {
+			t.Fatal("timing observation must bind the fixed recipient and confirmed expiration")
+		}
+		observation.Expiry = stored.ExpirationTime
+		digest := sha256.Sum256(value)
+		observation.LockSHA256 = hex.EncodeToString(digest[:])
+		return observation
+	}
+	writeTiming := func(name string, observations ...timingObservation) {
+		t.Helper()
+		if path := os.Getenv(name); path != "" {
+			data, err := json.Marshal(observations)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	hasReceived := func(payee types.Address, payout types.Hash) bool {
+		t.Helper()
+		store, release := n.MomentumPool().GetFrontierMomentumStore()
+		defer release()
+		received, err := store.GetAccountStore(payee).IsReceived(payout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return received
+	}
+	receivePayout := func(execution *nom.AccountBlock, payee *wallet.KeyPair, amount common.Uint256) types.Hash {
+		t.Helper()
+		if len(execution.DescendantBlocks) != 1 {
+			t.Fatalf("contract receive has %d descendants, want 1", len(execution.DescendantBlocks))
+		}
+		payout := execution.DescendantBlocks[0]
+		if payout.BlockType != nom.BlockTypeContractSend || payout.Address != types.PtlcContract ||
+			payout.ToAddress != payee.Address || payout.Amount != amount || payout.TokenStandard != types.ZnnTokenStandard {
+			t.Fatal("confirmed PTLC payout must match the exact ZNN amount and destination")
+		}
+		confirm(payout)
+		if hasReceived(payee.Address, payout.Hash) {
+			t.Fatal("contract payout is already recorded as received")
+		}
+
+		account, release := n.AccountPool().GetFrontierAccountStore(payee.Address)
+		previous, err := account.Identifier()
+		release()
+		if err != nil {
+			t.Fatal(err)
+		}
+		frontier, err := n.MomentumPool().Frontier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		receive := &nom.AccountBlock{
+			Version:              cfg.AccountBlockVersion,
+			ChainIdentifier:      chainID,
+			BlockType:            nom.BlockTypeUserReceive,
+			PreviousHash:         previous.Hash,
+			Height:               previous.Height + 1,
+			MomentumAcknowledged: frontier.Identifier(),
+			Address:              payee.Address,
+			FromBlockHash:        payout.Hash,
+			FusedPlasma:          pow.AccountBlockBasePlasma,
+			PublicKey:            payee.Public,
+		}
+		receive.Hash = receive.ComputeHash()
+		signature, err := payee.Sign(receive.Hash[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		receive.Signature = signature[:]
+		publish(receive)
+
+		if !hasReceived(payee.Address, payout.Hash) {
+			t.Fatal("confirmed payout was not recorded as received")
+		}
+		return receive.Hash
+	}
+
+	firstAmount, secondAmount := common.FromUint64(12_345), common.FromUint64(23_456)
+	var earlyTiming timingObservation
+	var firstEntry []byte
+	if recovery == nil {
+		if active() {
+			t.Fatal("PTLC spork must be inactive at genesis")
+		}
+		activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
+		if err != nil {
+			t.Fatal(err)
+		}
+		publish(activation)
+		for i := 0; i < 6 && !active(); i++ {
+			produce()
+		}
+		if !active() {
+			t.Fatal("PTLC spork did not become active on the confirmed chain")
+		}
+		t.Logf("PTLC spork active at momentum %d", n.MomentumPool().Height())
+
+		recovery = &laneARecovery{
+			LockerStart:    balance(locker.Address),
+			RecipientStart: balance(recipient.Address),
+			ContractStart:  balance(types.PtlcContract),
+		}
+		var key, aux [32]byte
+		key[31], aux[0] = 0x49, 0x70
+		point, err := crypto.BIP340Pubkey(key[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		createData := pack("Create", expiresAt, ptlc.PointTypeBIP340, point[:], recipient.Address)
+		lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma, createData)
+		timeoutLock, timeoutCreate := ptlcCall(locker, secondAmount, pow.EmbeddedSimplePlasma, createData)
+		lockBytes, timeoutBytes := entry(lock.Hash), entry(timeoutLock.Hash)
+		firstEntry = lockBytes
+		if len(create.DescendantBlocks) != 0 || len(timeoutCreate.DescendantBlocks) != 0 ||
+			len(lockBytes) == 0 || len(timeoutBytes) == 0 {
+			t.Fatal("both confirmed Create calls must store the locks without paying either recipient")
+		}
+		restart()
+		confirm(lock)
+		confirm(timeoutLock)
+		if !active() || !bytes.Equal(entry(lock.Hash), lockBytes) || !bytes.Equal(entry(timeoutLock.Hash), timeoutBytes) {
+			t.Fatal("reopened node must retain activation and both exact PTLC entries")
+		}
+		t.Logf("reopened both confirmed PTLC entries at momentum %d", n.MomentumPool().Height())
+		earlyTiming = observeTiming(timeoutLock.Hash)
+
+		message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
+		witness, err := crypto.SignBIP340(key[:], message[:], aux[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlockSend, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
+		if len(unlock.DescendantBlocks) != 1 {
+			t.Fatal("confirmed unlock must emit exactly one payout before restart")
+		}
+		payout := confirm(unlock.DescendantBlocks[0])
+		if hasReceived(recipient.Address, payout.Hash) {
+			t.Fatal("recipient must still have an unreceived payout before restart")
+		}
+		recovery.Height, recovery.Tip = n.MomentumPool().Height(), n.MomentumPool().Hash()
+		recovery.TipTimestamp, recovery.NextSlot = int64(slot-step), slot
+		recovery.FirstLock, recovery.TimeoutLock, recovery.TimeoutEntry = lock.Hash, timeoutLock.Hash, timeoutBytes
+		recovery.UnlockSend, recovery.UnlockReceive, recovery.Payout = unlockSend.Hash, unlock.Hash, payout.Hash
+		if crashReceipt != "" {
+			data, err := json.Marshal(recovery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(crashReceipt, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Exercise process loss. This deliberately skips the node's Stop defer.
+			os.Exit(crashAfterUnlockExitCode)
+		}
+		restart()
+	} else {
+		slot = recovery.NextSlot
+	}
+	if !active() || n.MomentumPool().Height() != recovery.Height || n.MomentumPool().Hash() != recovery.Tip {
+		t.Fatal("recovered node must retain activation and the exact confirmed unlock tip")
+	}
+	unlocked := confirm(&nom.AccountBlock{Hash: recovery.UnlockSend, BlockType: nom.BlockTypeUserSend})
+	execution := confirm(&nom.AccountBlock{Hash: recovery.UnlockReceive, BlockType: nom.BlockTypeContractReceive})
+	if execution.FromBlockHash != recovery.UnlockSend || entry(recovery.FirstLock) != nil ||
+		len(recovery.TimeoutEntry) == 0 || !bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+		len(execution.DescendantBlocks) != 1 || execution.DescendantBlocks[0].Hash != recovery.Payout {
+		t.Fatal("reopened node must retain the unlock and consume only its original lock")
+	}
+	t.Logf("reopened the confirmed unlock before the user receive at momentum %d", n.MomentumPool().Height())
+	firstReceive := receivePayout(execution, recipient, firstAmount)
+	t.Logf("fixed-recipient unlock and user receive confirmed at momentum %d", n.MomentumPool().Height())
+	if rollbackAfterReceive {
+		oldHeight, oldHash := n.MomentumPool().Height(), n.MomentumPool().Hash()
+		originalTiming := observeTiming(recovery.TimeoutLock)
+		if err := n.MomentumPool().RollbackTo(earlyTiming.Height); err != nil {
+			t.Fatalf("replace the confirmed unlock branch: %v", err)
+		}
+		if n.MomentumPool().Height() != earlyTiming.Height ||
+			n.MomentumPool().Hash().String() != earlyTiming.MomentumHash {
+			t.Fatal("rollback must return to the exact confirmed lock checkpoint")
+		}
+		lockedAmount, overflow := firstAmount.Add(secondAmount)
+		lockedLocker, underflow := recovery.LockerStart.Sub(lockedAmount)
+		lockedContract, contractOverflow := recovery.ContractStart.Add(lockedAmount)
+		if overflow || underflow || contractOverflow {
+			t.Fatal("fixture balances cannot represent both locks")
+		}
+		requireRestoredLocks := func() {
+			t.Helper()
+			if !active() || !bytes.Equal(entry(recovery.FirstLock), firstEntry) ||
+				!bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+				balance(locker.Address) != lockedLocker || balance(recipient.Address) != recovery.RecipientStart ||
+				balance(types.PtlcContract) != lockedContract {
+				t.Fatal("the canonical state must restore both exact locks and remove the recipient credit")
+			}
+			store, release := n.MomentumPool().GetFrontierMomentumStore()
+			defer release()
+			for _, hash := range []types.Hash{recovery.UnlockSend, recovery.UnlockReceive, recovery.Payout, firstReceive} {
+				if _, confirmed, err := store.GetBlockConfirmationHeight(hash); err != nil || confirmed {
+					t.Fatalf("replaced account block still has canonical confirmation: confirmed=%t err=%v", confirmed, err)
+				}
+			}
+		}
+		requireRestoredLocks()
+		restart()
+		for n.MomentumPool().Height() < oldHeight {
+			produce()
+		}
+		if n.MomentumPool().Hash() == oldHash {
+			t.Fatal("the replacement chain must reach the same height with a different tip")
+		}
+		requireRestoredLocks()
+		replacementTiming := observeTiming(recovery.TimeoutLock)
+		t.Logf("replacement Momentum %d restored both locks and removed the original unlock and receive", oldHeight)
+
+		send, replacement := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, unlocked.Data)
+		replacementReceive := receivePayout(replacement, recipient, firstAmount)
+		wantRecipient, overflow := recovery.RecipientStart.Add(firstAmount)
+		wantContract, contractOverflow := recovery.ContractStart.Add(secondAmount)
+		if overflow || contractOverflow || send.Hash == recovery.UnlockSend || replacementReceive == firstReceive ||
+			entry(recovery.FirstLock) != nil || !bytes.Equal(entry(recovery.TimeoutLock), recovery.TimeoutEntry) ||
+			balance(locker.Address) != lockedLocker || balance(recipient.Address) != wantRecipient ||
+			balance(types.PtlcContract) != wantContract {
+			t.Fatal("the replacement branch must record exactly one recipient credit and keep the independent lock")
+		}
+		t.Logf("replacement-branch unlock and exactly one recipient credit confirmed at Momentum %d", n.MomentumPool().Height())
+
+		frontier, err := n.MomentumPool().Frontier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for frontier.TimestampUnix < uint64(expiresAt) {
+			frontier = produce().Momentum
+		}
+		_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", recovery.TimeoutLock))
+		receivePayout(reclaim, locker, secondAmount)
+		reclaimedTiming := observeTiming(recovery.TimeoutLock)
+		wantLocker, underflow := recovery.LockerStart.Sub(firstAmount)
+		if underflow || reclaimedTiming.LockSHA256 != "" || balance(locker.Address) != wantLocker ||
+			balance(recipient.Address) != wantRecipient || balance(types.PtlcContract) != recovery.ContractStart {
+			t.Fatal("the replacement branch must return the second lock to its original locker")
+		}
+		writeTiming("LANE_A_REORG_OBSERVATIONS", originalTiming, replacementTiming, reclaimedTiming)
+		return
+	}
+
+	frontier, err := n.MomentumPool().Frontier()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const budgetCutoff = uint64(expiresAt - 60)
+	if frontier.TimestampUnix >= budgetCutoff {
+		t.Fatal("fixture must finish the unlock before the disclosure budget cutoff")
+	}
+	for frontier.TimestampUnix < budgetCutoff {
+		frontier = produce().Momentum
+	}
+	if frontier.TimestampUnix != budgetCutoff {
+		t.Fatal("fixture must reach the exact disclosure budget cutoff")
+	}
+	cutoffTiming := observeTiming(recovery.TimeoutLock)
+	for frontier.TimestampUnix < uint64(expiresAt) {
+		frontier = produce().Momentum
+	}
+	_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", recovery.TimeoutLock))
+	receivePayout(reclaim, locker, secondAmount)
+	if entry(recovery.TimeoutLock) != nil {
+		t.Fatal("Reclaim must consume the expired lock")
+	}
+	wantLocker, underflow := recovery.LockerStart.Sub(firstAmount)
+	wantRecipient, overflow := recovery.RecipientStart.Add(firstAmount)
+	if underflow || overflow {
+		t.Fatal("fixture balances cannot represent the expected ZNN transfer")
+	}
+	if balance(locker.Address) != wantLocker || balance(recipient.Address) != wantRecipient ||
+		balance(types.PtlcContract) != recovery.ContractStart {
+		t.Fatal("confirmed ZNN balances must reflect only the successful unlock")
+	}
+	t.Logf("expired lock reclaimed and final ZNN balances checked at momentum %d", n.MomentumPool().Height())
+	if earlyTiming.Height != 0 {
+		writeTiming("LANE_A_TIMING_OBSERVATIONS", earlyTiming, cutoffTiming)
+	}
+}
