@@ -125,7 +125,8 @@ func TestPhaseAParentQCLinkCost(t *testing.T) {
 
 	start := time.Now()
 	field := ecc.BN254.ScalarField()
-	circuit, err := frontend.Compile(field, r1cs.NewBuilder, &parentQCLinkCircuit{})
+	profile := parentQCLinkCircuit{Certified: newCommittedCommittee(len(fixtureCommittee))}
+	circuit, err := frontend.Compile(field, r1cs.NewBuilder, &profile)
 	if err != nil {
 		t.Fatal(err)
 	}
