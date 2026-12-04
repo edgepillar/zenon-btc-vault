@@ -2,22 +2,41 @@ name: Lane A Zenon PTLC qualification
 
 on:
   push:
-    branches: [codex/lane-a-ptlc-check]
+    branches: [main]
     paths:
-      - .github/workflows/lane-a-ptlc-check.yml
-      - research/lane-a-ptlc/lane_a_ptlc_test.go
-      - research/lane-a-ptlc/lane_a_node_test.go
+      - .github/workflows/lane-a-ptlc.yml
+      - .github/scripts/install-bitcoind.sh
+      - research/lane-a-ptlc/**
+      - tests/regtest_lane_a_*.py
       - vault_evidence/lane_a_timing.py
-      - tests/regtest_lane_a_timing.py
-      - tests/regtest_lane_a_nonce_restart.py
-      - regtest_taproot.py
+      - vault_evidence/proofs.py
+      - vault_evidence/regtest_capture.py
+      - vault_evidence/regtest_release.py
+      - regtest*.py
+      - mock_release.py
+      - withdrawal_authorization.py
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/lane-a-ptlc.yml
+      - .github/scripts/install-bitcoind.sh
+      - research/lane-a-ptlc/**
+      - tests/regtest_lane_a_*.py
+      - vault_evidence/lane_a_timing.py
+      - vault_evidence/proofs.py
+      - vault_evidence/regtest_capture.py
+      - vault_evidence/regtest_release.py
+      - regtest*.py
+      - mock_release.py
+      - withdrawal_authorization.py
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   lane-a:
-    if: github.repository == 'edgepillar/zenon-btc-vault'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
