@@ -25,6 +25,7 @@ on:
           - payable-capture-guest
           - payable-core
           - payable-recursion-tools
+          - payable-restore-check
 
 permissions:
   actions: read
@@ -869,23 +870,8 @@ jobs:
                 any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
             ' >/dev/null
           elif [[ "$PAYABLE_PROFILE" = payable-core ]]; then
-            export CAPTURE_RUN=47421673840 CAPTURE_SOURCE=4809e6ab884304940debee9951054d33b65b2c3d
-            export CAPTURE_ARTIFACT=15890746524 CAPTURE_NAME=payable-devnet-proposal-1 CAPTURE_BYTES=14935
-            export CAPTURE_SHA256=1b73cf13ab4d358406076050eb1ec50ee0184d9e80e1e44cb45de105dc9c3cfc
-            run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
-            timeout 20s gh api "$run" | jq -e '
-              .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
-              .head_sha == env.CAPTURE_SOURCE and .event == "workflow_dispatch" and
-              .path == ".github/workflows/research-replays.yml" and .status == "completed" and .conclusion == "success"
-            ' >/dev/null
-            timeout 20s gh api "$run/jobs?per_page=25" | jq -e '
-              [.jobs[] | select(.head_sha == env.CAPTURE_SOURCE and .run_id == (env.CAPTURE_RUN | tonumber) and
-                .run_attempt == 1 and .conclusion == "success")] as $jobs |
-              any($jobs[]; .id == 145351540466 and .name == "payable-capture" and
-                any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success")) and
-              any($jobs[]; .id == 145373658988 and .name == "payable-guest" and
-                any(.steps[]; .name == "Check the journal, guest key and refusal controls" and .conclusion == "success"))
-            ' >/dev/null
+            source research/zeno-payable-statement/devnet/qualified-capture.sh
+            verify_capture_producer
           else
             run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
             timeout 20s gh api "$run" | jq -e '
@@ -922,7 +908,7 @@ jobs:
           if [[ "$PAYABLE_PROFILE" = payable-core ]]; then
             read -r JOURNAL < "$work/journal.txt"
             {
-              printf 'CAPTURE_RUN=%s\nCAPTURE_ATTEMPT=1\nCAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_SOURCE"
+              printf 'CAPTURE_RUN=%s\nCAPTURE_ATTEMPT=%s\nCAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_ATTEMPT" "$CAPTURE_SOURCE"
               printf 'CAPTURE_ARTIFACT=%s\nCAPTURE_SHA256=%s\n' "$CAPTURE_ARTIFACT" "$CAPTURE_SHA256"
             } >> "$GITHUB_ENV"
           fi
@@ -1064,3 +1050,29 @@ jobs:
         env:
           TOOLS_DIRECTORY: ${{ steps.tools.outputs.directory }}
         run: bash research/zeno-payable-statement/ziren/recursion-tools.sh check "$TOOLS_DIRECTORY"
+
+  payable-restore-check:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-restore-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 34
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - name: Restore the qualified payable checkpoint and rederive the proposal
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=30s 29m bash research/zeno-payable-statement/devnet/restore-capture.sh

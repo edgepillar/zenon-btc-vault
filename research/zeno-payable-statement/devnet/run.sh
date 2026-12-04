@@ -12,24 +12,12 @@ source "$source/sources.sh"
 
 export ZENO_DEVNET_SRC="$work" DEVNET_BIND_ADDRESS=127.0.0.1
 node="$work/zenon-network/go-zenon"
-executor="$work/zeno/zeno-executor"
 devnet="$work/devnet"
-checkout "$node" https://github.com/digitalSloth/go-zenon.git 2835c436b197fece5c76adf4ba8dc1decca2e3ea
-checkout "$executor" https://github.com/Zeno-L2/zeno-executor.git a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+checkout_capture_sources "$work"
 checkout "$devnet" https://github.com/Zeno-L2/zeno-devnet.git cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
 
 build_vault "$work"
-shared="$node/common/vaultvalidity"
-command="$executor/cmd/payable-capture"
-mkdir -p "$shared" "$command"
-cp "$research/zeno-validity-statement/statement/statement.go" "$source/statement/payable.go" "$shared/"
-cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
-  "$research/zeno-validity-devnet/witness.go" "$source/executor/payable.go" "$source/executor/replay.go" \
-  "$source/devnet/capture-main.go" "$command/"
-(
-  cd "$executor"
-  timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/payable-capture
-)
+build_capture_witness "$work" "$research"
 
 cp "$research/zeno-validity-devnet/submit.ts" "$devnet/flows/validity-submit.ts"
 cp "$source/devnet/capture.ts" "$devnet/flows/payable-capture.ts"
