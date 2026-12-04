@@ -69,7 +69,10 @@ It checks the Core manifest against the original proposal archive before
 compressing the proof. The outer and Groth16 jobs verify the previous
 manifest, proof digest and pinned tools. The final fixture binds the
 original journal, guest key and pinned Groth16 verification key. Rerun
-all jobs to produce a new recursion attempt.
+all jobs to produce a new recursion attempt. The Settlement job verifies
+that fixture's source and manifest, restores the original checkpoint,
+and submits the proof to the isolated devnet. Its receipt binds the
+accepted and eligible batch entries, cursor and payable input anchor.
 
 The `payable-restore-check` profile verifies the proposal and cold
 checkpoint from the qualified capture, restores the disposable devnet,
@@ -79,7 +82,9 @@ proofs byte for byte with the recorded inputs.
 The `payable-native-check` profile installs the payable validity method on
 the pinned disposable node. It compares the journal at the retained
 height, Momentum hash and state root across two restored nodes, and
-requires their input-chain ends to agree. The node conformance tests
+requires their input-chain ends to agree. The submission preflight checks
+the admitted range, pending batch and unchanged cursor across the
+restart. The node conformance tests
 exercise the proofless and historical-proof refusal paths before state
 advances.
 

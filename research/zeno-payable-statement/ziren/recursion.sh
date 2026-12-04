@@ -57,6 +57,34 @@ check_file() {
 }
 
 case "$stage" in
+  verify-fixture)
+    [[ "$INPUT_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    check_file groth16.json 4096
+    check_file fixture.json 8192
+    check_file fixture.sha256 128
+    printf '%s  groth16.json\n' "$INPUT_MANIFEST_SHA256" | sha256sum --check --strict
+    jq -e --argjson bytes "$(stat -c%s fixture.json)" '
+      .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
+      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
+      .stage == "groth16" and .proof == "fixture.json" and .bytes == $bytes and
+      .core.source == env.CORE_SOURCE and .core.run == (env.CORE_RUN | tonumber) and
+      .core.attempt == (env.CORE_ATTEMPT | tonumber) and
+      .capture.source == env.CAPTURE_SOURCE and .capture.run == (env.CAPTURE_RUN | tonumber) and
+      .capture.attempt == (env.CAPTURE_ATTEMPT | tonumber) and
+      .capture.artifact == (env.CAPTURE_ARTIFACT | tonumber) and .capture.archiveSha256 == env.CAPTURE_SHA256 and
+      .guestKey == env.CAPTURE_GUEST_KEY and .guestElfSha256 == env.CAPTURE_GUEST_ELF and
+      (.journal | test("^[0-9a-f]{64}$")) and (.sha256 | test("^[0-9a-f]{64}$"))
+    ' groth16.json >/dev/null
+    digest="$(jq -er .sha256 groth16.json)"
+    cmp fixture.sha256 <(printf '%s  fixture.json\n' "$digest")
+    sha256sum --check --strict fixture.sha256
+    jq -e --arg journal "$(jq -er .journal groth16.json)" '
+      .schema == "zeno-settlement-r4-groth16-v1" and .version == "v2.0.0" and
+      .verificationKeySha256 == env.CIRCUIT_VK_SHA256 and .guestKey == env.CAPTURE_GUEST_KEY and
+      .journal == $journal and (.proof | test("^[a-f0-9]{512}$"))
+    ' fixture.json >/dev/null
+    exit 0
+    ;;
   compress)
     output=compressed.bin
     manifest=compressed.json

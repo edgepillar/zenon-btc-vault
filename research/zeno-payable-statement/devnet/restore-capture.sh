@@ -7,6 +7,7 @@ test "$(uname -s)" = Linux
 mode="${1:-checkpoint}"
 case "$mode" in
   checkpoint|native) ;;
+  submit) test "$#" -eq 2 && test -d "$2" ;;
   *) exit 2 ;;
 esac
 work="$(mktemp -d "$RUNNER_TEMP/payable-restore.XXXXXX")"
@@ -19,6 +20,10 @@ source_dir="$research/zeno-payable-statement"
 source "$source_dir/devnet/qualified-capture.sh"
 source "$source_dir/sources.sh"
 verify_capture_producer
+if [[ "$mode" = submit ]]; then
+  bash "$source_dir/ziren/recursion.sh" verify-fixture "$2"
+  cp "$2/fixture.json" "$2/fixture.sha256" "$2/groth16.json" "$recorded/"
+fi
 
 hydrate() {
   local kind="$1" id="$2" size="$3" digest="$4"
@@ -44,22 +49,29 @@ hydrate checkpoint "$CAPTURE_CHECKPOINT_ARTIFACT" "$CAPTURE_CHECKPOINT_BYTES" "$
   sha256sum --check --strict capture.sha256
 )
 
-export DEVNET_BIND_ADDRESS=127.0.0.1
+export DEVNET_BIND_ADDRESS=127.0.0.1 ZENO_DEVNET_SRC="$work"
 export GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
 node="$work/zenon-network/go-zenon"
 checkout_capture_sources "$work"
-if [[ "$mode" = native ]]; then
+if [[ "$mode" != checkpoint ]]; then
   fixture="$research/zeno-settlement-proof/groth16-fixture.json"
   printf '%s  %s\n' "$(cat "${fixture%.json}.sha256")" "$fixture" | sha256sum --check --strict
   python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" \
-    "$(jq -er '.guestKey' "$fixture")" \
-    0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
+    "$(jq -er '.guestKey' "$fixture")" "$CAPTURE_GUEST_KEY" --payable
   cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
   cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
 fi
 build_capture_witness "$work" "$research"
-if [[ "$mode" = native ]]; then
+if [[ "$mode" != checkpoint ]]; then
   (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
+  devnet="$work/devnet"
+  checkout "$devnet" https://github.com/Zeno-L2/zeno-devnet.git cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
+  cp "$research/zeno-validity-devnet/submit.ts" "$devnet/flows/validity-submit.ts"
+  (
+    cd "$devnet"
+    timeout 8m npm ci --no-audit --no-fund
+    timeout 2m npm run typecheck
+  )
 fi
 
 compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
@@ -87,8 +99,8 @@ done
 printf 'PAYABLE_RESTORED %s %s %s proposal, statement and assigned proofs match\n' \
   "$CAPTURE_SOURCE" "$CAPTURE_RUN" "$CAPTURE_ATTEMPT"
 (cd "$replay" && sha256sum proposal.json statement.json assigned-inputs.json)
-if [[ "$mode" = native ]]; then
-  timeout 40s python3 -B "$source_dir/devnet/check-native.py" "$recorded" "$work/native.json"
+if [[ "$mode" != checkpoint ]]; then
+  timeout 40s python3 -B "$source_dir/devnet/check-native.py" "$recorded" "$recorded/native.json"
   jq --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
     --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
     --arg captureSource "$CAPTURE_SOURCE" --argjson captureRun "$CAPTURE_RUN" \
@@ -97,6 +109,34 @@ if [[ "$mode" = native ]]; then
       {schema:1,$repository,$source,$run,$attempt,
         capture:{source:$captureSource,run:$captureRun,attempt:$captureAttempt,$proposalArtifact,$checkpointArtifact},
         native:.}
-    ' "$work/native.json" > "$work/native-preflight.json"
-  printf 'PAYABLE_NATIVE_PREFLIGHT=%s\n' "$work/native-preflight.json" >> "$GITHUB_ENV"
+    ' "$recorded/native.json" > "$recorded/native-preflight.json"
+fi
+if [[ "$mode" = native ]]; then
+  (
+    cd "$devnet"
+    timeout 5m npm exec --offline -- tsx flows/validity-submit.ts preflight-payable "$recorded"
+  )
+  printf 'PAYABLE_NATIVE_PREFLIGHT=%s\n' "$recorded/native-preflight.json" >> "$GITHUB_ENV"
+elif [[ "$mode" = submit ]]; then
+  (
+    cd "$devnet"
+    timeout 18m npm exec --offline -- tsx flows/validity-submit.ts submit-payable "$recorded"
+  )
+  (
+    cd "$recorded"
+    test "$(stat -c%s acceptance.json)" -le 131072
+    proof_sha="$(jq -er '.proof' fixture.json | xxd -r -p | sha256sum | cut -d ' ' -f 1)"
+    jq -e --arg proof "$proof_sha" --slurpfile fixture fixture.json '
+      .schema == 2 and .chainId == 69 and .domain == 1 and .batch == 4 and
+      .journal == $fixture[0].journal and .guestKey == $fixture[0].guestKey and .proofSha256 == $proof and
+      (.inputSends | length) == 7 and (.admitted.ordinals | length) == 7 and
+      .before.nextBatch == 4 and .before.consumed == 4 and .resumed.nextBatch == 4 and .resumed.consumed == 4 and
+      .accepted.receiveCode == 1 and .accepted.nextBatch == 5 and .accepted.consumed == 11 and
+      .eligible.height == .eligible.finalizeAtHeight and .eligible.height > .accepted.height and
+      .eligible.nextBatch == 5 and .eligible.consumed == 11 and
+      .eligible.batch.value == .accepted.batch.value and .eligible.anchor.value == .accepted.anchor.value
+    ' acceptance.json >/dev/null
+    sha256sum acceptance.json native-preflight.json groth16.json fixture.json > acceptance.sha256
+  )
+  printf 'PAYABLE_ACCEPTANCE_DIRECTORY=%s\n' "$recorded" >> "$GITHUB_ENV"
 fi
