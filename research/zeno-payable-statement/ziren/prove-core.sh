@@ -6,6 +6,7 @@ test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s):$(uname -m)" = Linux:x86_64
 work="$1"
 source "$GITHUB_WORKSPACE/research/zeno-settlement-proof/prover-resources.sh"
+source "$GITHUB_WORKSPACE/research/zeno-payable-statement/ziren/core-runner.sh"
 cd "$work"
 host=target/release/simple-go-host
 
@@ -54,9 +55,9 @@ test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((14 * 1024 * 1024 
 test "$ZENO_CORE_MAX_BYTES" -eq 2147483648
 ulimit -f 2097152
 printf 'PAYABLE_CORE_ATTEMPT %s %s %s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$journal"
-/usr/bin/time -f 'PAYABLE_CORE_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
+run_isolated_core 321min /usr/bin/time -f 'PAYABLE_CORE_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
   timeout --kill-after=20s 320m nice -n 8 "$host" prove witness.json "$journal" proof.bin
-timeout --kill-after=10s 10m "$host" verify "$journal" proof.bin
+run_isolated_core 11min timeout --kill-after=10s 10m "$host" verify "$journal" proof.bin
 
 size="$(stat -c%s proof.bin)"
 test "$size" -gt 0 && test "$size" -le "$ZENO_CORE_MAX_BYTES"

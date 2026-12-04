@@ -112,6 +112,10 @@ witness and input manifest to a dedicated Core runner. The prover checks
 the manifest and input digests, verifies the proof and its journal after
 reading the proof file back, and uploads the proof with its source and
 capture identifiers.
+The hosted prover and verifier run in separate systemd units with memory
+and CPU limits that reserve resources for the Actions runner. The
+`payable-core-runner-check` profile verifies those limits and process exit
+propagation on the hosted runner.
 
 The `payable-recursion-tools` profile verifies the retained Linux x86-64
 compressor and wrapper. It checks their producer run, archive SHA-256,

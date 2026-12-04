@@ -27,6 +27,7 @@ on:
           - payable-paired-replay-historical
           - payable-paired-core
           - payable-paired-core-input-audit
+          - payable-core-runner-check
           - payable-guest
           - payable-capture-guest
           - payable-core
@@ -1109,6 +1110,41 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  payable-core-runner-check:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-core-runner-check'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Verify the Core runner resource limits and exit status
+        shell: bash
+        env:
+          RAYON_NUM_THREADS: '4'
+          ZENO_CORE_MAX_BYTES: '2147483648'
+        run: |
+          source research/zeno-payable-statement/ziren/core-runner.sh
+          run_isolated_core 2min bash -euc '
+            cgroup="$(awk -F: "\$1 == 0 { print \$3 }" /proc/self/cgroup)"
+            path="/sys/fs/cgroup$cgroup"
+            test "$(cat "$path/memory.high")" = "$CORE_EXPECTED_MEMORY_HIGH"
+            test "$(cat "$path/memory.max")" = "$CORE_EXPECTED_MEMORY_MAX"
+            read -r quota period < "$path/cpu.max"
+            test "$((quota * 100 / period))" = "$CORE_EXPECTED_CPU_PERCENT"
+            test "$(ulimit -f)" = 2097152
+            test "$RAYON_NUM_THREADS:$ZENO_CORE_MAX_BYTES" = 4:2147483648
+            printf "PAYABLE_CORE_RUNNER_LIMITS_VERIFIED %s %s %s\n" \
+              "$CORE_EXPECTED_MEMORY_HIGH" "$CORE_EXPECTED_MEMORY_MAX" "$CORE_EXPECTED_CPU_PERCENT"
+          '
+          status=0
+          run_isolated_core 2min bash -c 'exit 23' || status=$?
+          test "$status" = 23
+          printf 'PAYABLE_CORE_RUNNER_EXIT_VERIFIED %s\n' "$status"
 
   payable-paired-core-input-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-paired-core-input-audit'
