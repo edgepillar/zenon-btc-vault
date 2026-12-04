@@ -7,6 +7,9 @@ A Bitcoin Core regtest fixture for a vault with a fixed withdrawal destination. 
 The [active workflows and evidence history](docs/evidence-history.md) record
 the source of the retained devnet and regtest results.
 
+The [architecture decisions](docs/architecture-decisions.md) describe
+the Proof B and Taproot release boundary and its test assumptions.
+
 ## Run locally
 
 The unit tests require Python 3.9 or later. The integration runner uses Bitcoin Core 32.1 with wallet support and an existing empty data directory. It starts a regtest node with loopback RPC and peer networking disabled. Hosted CI runs the integration on Linux with the same pinned [Bitcoin Core release](https://bitcoincore.org/en/releases/32.1/).

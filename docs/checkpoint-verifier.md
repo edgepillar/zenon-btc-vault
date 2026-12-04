@@ -1,0 +1,229 @@
+# Proof B checkpoint profiles
+
+`CheckpointVerifier` constrains both checkpoint authentication and
+Settlement eligibility during circuit definition. The release circuit
+continues to bind the eligible state to the same Settlement and contract
+paths, Bitcoin target and signed transaction digest. A profile is selected
+by the circuit source and its registered key. The witness supplies the
+data required by that profile.
+
+The existing circuit uses two distinct signers from its fixed three-key
+BN254 Edwards roster. Its Settlement entry requires a nonzero submission
+height, the accepted status, a zero value in entry word 16, and the original
+30-Momentum maturity rule. Its witness layout, registered instance
+digests, and key selection are preserved by this extraction.
+
+## Proposed Phase A evidence schema
+
+The Phase A profile would carry the following fields. The upstream
+canonical encodings and activation context determine its final wire
+format. [Momentum v3 and ParentQC](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/virtual-momentum-projection.md#L102-L140)
+
+| Component | Required data |
+| --- | --- |
+| Profile and network | Version, Zenon chain identifier and genesis, active FastFinality rules and the selected Bitcoin network. |
+| Finalized Momentum | Canonical v3 header at the selected height, its hash and its 32-byte state root. |
+| Certificate | Canonical certifying header and its `ParentQC` for the selected Momentum, including epoch, signer bitmap and BLS12-381 aggregate signature. |
+| Epoch set | Authenticated validator set root, bitmap ordering, weight totals and proof of the eligible set or its transition from the prior trusted set. |
+| Bitcoin anchor | Network genesis, anchored checkpoint preimage and digest, inclusion proof and header evidence for the configured accumulated-work, depth and competing-branch policy. |
+| Settlement eligibility | Accepted batch entry under the selected root and the maturity and activation conditions for the selected Settlement profile. |
+
+Allocate a distinct public instance domain and register the Phase A
+verification key against it before enabling the profile. The verifier
+must authenticate the same height, hash and root supplied to the
+release relation. The test-only stub refuses circuit compilation. Phase A
+proof generation requires a real QC and anchor verifier with upstream
+vectors and applicable dependency audit coverage.
+
+## Proposed Bitcoin checkpoint vector
+
+The reference format uses a 48-byte payload and a 50-byte Bitcoin
+`OP_RETURN` script. The payload starts with `ZNN1`, a big-endian
+32-bit epoch and a big-endian 64-bit height. The remaining 32 bytes
+hold the full SHA-256 digest of this preimage.
+
+```text
+"zenon-btc-vault/phase-a-checkpoint" || 00 || 01
+|| be_u64(chain_id) || genesis[32]
+|| "ZNN1" || be_u32(epoch) || be_u64(height)
+|| momentum_hash[32] || state_root[32] || qc_hash[32]
+```
+
+The fixture compares a fixed payload vector and changes each bound
+field independently. Its Bitcoin Core regtest mines the vector in a
+funded transaction, recovers the exact zero-value script after two
+confirmations, and checks the transaction inclusion proof. Reconfirming
+the same transaction at the same height after a reorg requires the new
+block's inclusion proof. The old proof is rejected by the regtest node.
+
+An independent `rust-bitcoin` 0.32.11 fixture computes the expected
+checkpoint script from its own pinned source fields and verifies it
+against the mined transaction. Changing the source chain ID, the last
+byte of the state root or the last byte of the QC digest refuses the
+same included transaction. The fixture also checks the raw headers,
+fixed regtest difficulty, proof of work and partial Merkle tree.
+It pins the regtest genesis, verifies the shared prefix and both
+branch suffixes, and selects the candidate with greater accumulated
+work. The sample moves the anchor transaction to a replacement block at
+height 102. With work 210 versus 208, the selected branch accepts the
+replacement proof and refuses the original. The fixture also refuses
+an anchor with one confirmation.
+
+The independent check covers the two supplied regtest branches and
+the proposed wire format.
+
+## Historical Bitcoin mainnet difficulty
+
+The `verify_mainnet_retarget` option in the Bitcoin regtest workflow
+replays the first 32,258 mainnet headers. It requests a 2,580,640-byte
+prefix from Electrum's historical header archive and verifies its
+SHA-256 digest. The verifier pins mainnet genesis and the historical tip
+at height 32,257, checks header links and proof of work, and computes
+the expected compact target at each 2,016-block boundary.
+[Electrum header archive](https://download.electrum.org/blockchain_headers)
+· [Historical tip](https://blockstream.info/block/0000000078bb40a0a5aae645f86e144cab79209726b98d74e2f311c6d31aa52e)
+
+At height 32,256, the target changed from `0x1d00ffff` to
+`0x1d00d86a`, matching Bitcoin Core's reference test. The tip at
+32,257 retained the new target. The verifier calculated cumulative
+work of 138,550,740,245,924 for the fixture. The Phase A integration
+still needs the consensus-selected anchor profile, a chain view for
+selecting live Bitcoin anchors, and a QC binding the recorded
+Momentum and state root.
+[Bitcoin Core retarget vector](https://github.com/bitcoin/bitcoin/blob/v32.1/src/test/pow_tests.cpp#L17-L34)
+
+## BLS12-381 pairing measurement
+
+Vault revision `ada8ba82e1060f82de6cfe2339c7fd59d69e8404` measured
+the two-pair aggregate-signature equation inside a BN254 R1CS using
+gnark v0.16.5 and Go 1.26.8 on Linux amd64. The fixture supplied the
+aggregate G1 key and the hash-to-G2 message point as inputs, and included
+the G1 and G2 subgroup constraints. The native BLS12-381 and BN254
+solvers accepted the synthetic two-signer aggregate and refused a
+different message point.
+[Measurement source](https://github.com/edgepillar/zenon-btc-vault/blob/ada8ba82e1060f82de6cfe2339c7fd59d69e8404/research/authorization-proof/cmd/phase-a-qc-cost/pairing_test.go)
+· [Hosted measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47159291972/job/144441955664)
+
+| Metric | Result |
+| --- | ---: |
+| R1CS constraints | 871,012 |
+| R1CS compilation | 1.98 s |
+| Accepted witness solve | 383 ms |
+| Rejected witness solve | 344 ms |
+| Test process elapsed | 2.79 s |
+| Test process peak RSS | 911,264 KiB |
+
+## Binding the signed header
+
+Vault revision `722afe25fdfa92ae2b7aeca3d2f571f9c497c6e7`
+added a synthetic 208-byte Momentum v3-shaped preimage. It computes
+SHA3-256 and BLS hash-to-G2 inside BN254, binds the public height,
+state root and Momentum hash, and checks the two-signer aggregate with
+the G2-signature PoP ciphersuite domain. The fixture signs the bare
+Momentum hash. The Phase A signing transcript still needs a canonical
+upstream definition and vectors.
+[V3 preimage and parent certificate](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/virtual-momentum-projection.md#L102-L140)
+· [BLS signature ciphersuites](https://datatracker.ietf.org/doc/html/draft-irtf-cfrg-bls-signature-06#section-4.2.3)
+
+| Same CI run | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Pairing with a supplied message point | 871,012 | 2.31 s | 470 ms | 1,110,188 KiB |
+| Header hash, hash-to-G2 and pairing | 2,168,744 | 6.17 s | 1.04 s | 2,299,168 KiB |
+
+The solver accepted the signed header and refused changes to the
+public height, public root, and a rehashed header with the original
+signature. Peak RSS is measured per test process, including its
+witness controls. The Zeno checks workflow exposes both measurements
+through the `measure_phase_a_qc` dispatch input.
+[Hosted comparison](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47164541245/job/144460885265)
+
+The release verifier still requires authenticated validator selection
+and quorum, certified-parent and activation rules, canonical QC
+decoding, the Bitcoin anchor, and the Settlement paths.
+
+## Fixed committee and weighted quorum
+
+Vault revision `210c681889bfd37d9709aa58736ceb89d7b1067d` measured
+signer selection for eight fixed synthetic BLS keys and weights. The
+circuit constrains each public signer bit, sums the selected weights and
+derives the aggregate key from the same bits before verifying the signed
+header. Total weight is 18 and the strict two-thirds rule requires 13.
+[Fixed committee profile](https://github.com/edgepillar/zenon-btc-vault/blob/210c681889bfd37d9709aa58736ceb89d7b1067d/research/authorization-proof/cmd/phase-a-qc-cost/fixed_committee_test.go)
+· [Weighted quorum rule](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/system-model-and-crypto.md#L15-L33)
+
+| Same CI run | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Signed header with a supplied aggregate key | 2,168,744 | 5.75 s | 1.02 s | 2,204,180 KiB |
+| Signed header and fixed weighted committee | 2,179,971 | 5.78 s | 1.04 s | 2,352,356 KiB |
+
+The extra 11,227 constraints cover fixed-key aggregation, boolean signer
+selection and the threshold check in this fixture. The circuit accepted
+weight 13 and refused a valid signature at weight 12. It also refused
+the original signature after exchanging two equal-weight signers, and a
+signer bit of 2. The measurement uses embedded keys and weights. Dynamic
+committee authentication, canonical bitmap decoding, proof of possession,
+and full-width stake arithmetic require separate qualification.
+[Hosted comparison, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47172087621/job/144487897159)
+
+## Committed committee and full-width weights
+
+Vault revision `584c77188ada2de5a04d13bbda950261069edc96` moved all
+eight keys and weights into the witness. The circuit checks the SHA3-256
+commitment to the chain identifier, epoch, and ordered key/weight list
+against a public digest selected by the verifier. It validates each G1
+key and compares `3 * signed_weight > 2 * total_weight` using two
+128-bit limbs with carry and a 261-bit comparison. Each weight is a
+positive unsigned 256-bit integer.
+[Committed committee fixture](https://github.com/edgepillar/zenon-btc-vault/blob/584c77188ada2de5a04d13bbda950261069edc96/research/authorization-proof/cmd/phase-a-qc-cost/committed_committee_test.go)
+
+| Same CI run | R1CS constraints | Compile | First accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Signed header and fixed weighted committee | 2,179,971 | 7.64 s | 1.49 s | 2,772,028 KiB |
+| Signed header and committed weighted committee | 3,331,160 | 14.94 s | 1.63 s | 3,439,596 KiB |
+
+Two different commitments and weight assignments passed. The test
+weights sum to more than 256 bits. A valid signature at exactly
+two-thirds failed. Under the original commitment, a changed weight, a
+changed epoch, and exchanged unsigned keys also failed.
+[Hosted comparison, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47173196147/job/144491890701)
+
+The added 1,151,189 constraints cover the costs of this specific
+eight-member profile, including commitment hashing, per-key checks and
+wide arithmetic. The digest uses a fixture encoding. The verifier still
+needs the consensus-authenticated commitment, epoch transitions, key
+registration with proof of possession, canonical QC bytes and the
+selected Bitcoin anchor and Settlement rules.
+
+## Full-width committee scaling and ParentQC
+
+Vault revision `2bdb2096c4317f7698df173fe42d79acd25e6161` measured
+the committed committee on hosted Linux amd64 with Go 1.26.8 and gnark
+v0.16.5. Each size ran in its own process with `GOMEMLIMIT=12GiB`.
+Every synthetic member carried a 256-bit weight. At each size the R1CS
+accepted a valid weighted quorum and rejected a valid signature below
+quorum under the same ordered commitment.
+
+| Pillars | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 3,331,160 | 11.19 s | 1.27 s | 3,497,112 KiB |
+| 32 | 6,725,220 | 25.87 s | 1.83 s | 6,608,144 KiB |
+| 64 | 11,187,669 | 58.20 s | 4.59 s | 11,895,192 KiB |
+| 100 | 16,231,609 | 114.00 s | 8.27 s | 13,003,204 KiB |
+
+The same dispatch measured the eight-member committed profile and its
+ParentQC successor link in separate test processes with
+`GOMEMLIMIT=4GiB`. Peak RSS covers each whole test process.
+
+| Profile | R1CS constraints | Compile | First accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Committed committee | 3,331,160 | 11.10 s | 1.22 s | 3,503,084 KiB |
+| Committed committee plus ParentQC link | 3,520,340 | 11.93 s | 1.21 s | 3,648,300 KiB |
+
+The successor link adds 189,180 constraints. Its controls reject a
+successor's distinct state root in place of the certified parent's root
+and reject a wrapping successor height. The 100-member profile
+compiled and solved within the hosted runner's memory budget, reaching
+12.40 GiB RSS. Setup, proving-key size and throughput require separate
+measurements before choosing between a single circuit and reusable
+epoch authentication.
+[Scaling and ParentQC measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
