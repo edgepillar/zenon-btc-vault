@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
       - vault_evidence/lane_a_timing.py
@@ -20,6 +21,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
       - vault_evidence/lane_a_timing.py
@@ -57,6 +59,18 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
+      - name: Build the adaptor test CLI
+        timeout-minutes: 8
+        shell: bash
+        working-directory: research/lane-a-adaptor
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt
+          cargo +1.96.0 fmt --check
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
       - name: Check the PTLC contract, recovery and disclosure window
         timeout-minutes: 12
         working-directory: zenon-source
@@ -105,3 +119,11 @@ jobs:
           mkdir "$work/bitcoin-nonce"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
             "$work/bitcoind" "$work/bitcoin-nonce"
+          export LANE_A_REPO="$GITHUB_WORKSPACE" LANE_A_BITCOIND="$work/bitcoind"
+          cd "$GITHUB_WORKSPACE/zenon-source"
+          timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
+            -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd", "TestVaultLaneAAdaptor/refund"]
+          ' "$work/adaptor-tests.jsonl"

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -21,15 +22,24 @@ import (
 	"github.com/0x3639/go-zenon-v1/internal/pow"
 	"github.com/0x3639/go-zenon-v1/internal/types"
 	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
 	"github.com/0x3639/go-zenon-v1/internal/wallet"
 )
 
 func TestVaultLaneAIsolatedNode(t *testing.T) {
-	runLaneANode(t, t.TempDir(), nil, "", false)
+	runLaneANode(t, t.TempDir(), nil, "", false, "")
 }
 
 func TestVaultLaneAUnlockReorg(t *testing.T) {
-	runLaneANode(t, t.TempDir(), nil, "", true)
+	runLaneANode(t, t.TempDir(), nil, "", true, "")
+}
+
+func TestVaultLaneAAdaptor(t *testing.T) {
+	for _, scenario := range []string{"even", "odd", "refund"} {
+		t.Run(scenario, func(t *testing.T) {
+			runLaneANode(t, t.TempDir(), nil, "", false, scenario)
+		})
+	}
 }
 
 const crashAfterUnlockExitCode = 87
@@ -54,7 +64,7 @@ func TestVaultLaneAAbruptRecovery(t *testing.T) {
 	const crashDirEnv = "VAULT_LANE_A_CRASH_TEST_DIR"
 	const receiptName = "confirmed-unlock.json"
 	if dir := os.Getenv(crashDirEnv); dir != "" {
-		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName), false)
+		runLaneANode(t, filepath.Join(dir, "ledger"), nil, filepath.Join(dir, receiptName), false, "")
 		t.Fatal("child returned without exiting at the confirmed unlock")
 	}
 
@@ -77,10 +87,10 @@ func TestVaultLaneAAbruptRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("child exited without node shutdown after the confirmed unlock at momentum %d", recovery.Height)
-	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "", false)
+	runLaneANode(t, filepath.Join(dir, "ledger"), &recovery, "", false, "")
 }
 
-func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string, rollbackAfterReceive bool) {
+func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string, rollbackAfterReceive bool, adaptorScenario string) {
 	t.Helper()
 	const (
 		chainID   uint64 = 1777
@@ -382,6 +392,133 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			t.Fatal("PTLC spork did not become active on the confirmed chain")
 		}
 		t.Logf("PTLC spork active at momentum %d", n.MomentumPool().Height())
+
+		if adaptorScenario != "" {
+			fixtureRoot, cli, bitcoind := os.Getenv("LANE_A_REPO"), os.Getenv("LANE_A_ADAPTOR_CLI"), os.Getenv("LANE_A_BITCOIND")
+			if fixtureRoot == "" || cli == "" || bitcoind == "" {
+				t.Fatal("expected source-pinned Lane A fixture and test binaries")
+			}
+			worker := exec.CommandContext(ctx, "python3", "-B", "-m", "tests.regtest_lane_a_adaptor",
+				cli, bitcoind, t.TempDir(), adaptorScenario)
+			worker.Dir, worker.Stderr = fixtureRoot, os.Stderr
+			request, err := worker.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := worker.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := worker.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = request.Close()
+				if worker.ProcessState == nil {
+					_ = worker.Process.Kill()
+					_ = worker.Wait()
+				}
+			}()
+			decoder := json.NewDecoder(response)
+			decoder.DisallowUnknownFields()
+			var offer struct {
+				Point string `json:"point"`
+			}
+			if err := decoder.Decode(&offer); err != nil {
+				t.Fatalf("read the adaptor point: %v", err)
+			}
+			point, err := hex.DecodeString(offer.Point)
+			if err != nil || len(point) != 32 {
+				t.Fatal("expected a 32-byte BIP-340 point lock")
+			}
+			lockerStart, recipientStart, contractStart := balance(locker.Address), balance(recipient.Address), balance(types.PtlcContract)
+			lock, create := ptlcCall(locker, firstAmount, pow.EmbeddedSimplePlasma,
+				pack("Create", expiresAt, ptlc.PointTypeBIP340, point, recipient.Address))
+			storedBytes := entry(lock.Hash)
+			var stored ptlc.PtlcInfo
+			if len(create.DescendantBlocks) != 0 || len(storedBytes) == 0 ||
+				ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", storedBytes) != nil ||
+				stored.Destination != recipient.Address || stored.TimeLocked != locker.Address ||
+				stored.Amount != firstAmount || stored.PointType != ptlc.PointTypeBIP340 ||
+				!bytes.Equal(stored.PointLock, point) {
+				t.Fatal("the selected adaptor lock differs from the confirmed Zenon terms")
+			}
+			if err := json.NewEncoder(request).Encode(struct {
+				timingObservation
+				Point string `json:"point"`
+			}{observeTiming(lock.Hash), offer.Point}); err != nil {
+				t.Fatal(err)
+			}
+			var result struct {
+				Status   string `json:"status"`
+				Height   uint64 `json:"height"`
+				Block    string `json:"block"`
+				Txid     string `json:"txid"`
+				Wtxid    string `json:"wtxid"`
+				Secret   string `json:"secret"`
+				OddNonce bool   `json:"odd_nonce"`
+			}
+			if err := decoder.Decode(&result); err != nil {
+				t.Fatalf("read Bitcoin confirmation: %v", err)
+			}
+			if err := worker.Wait(); err != nil {
+				t.Fatalf("Bitcoin adaptor leg: %v", err)
+			}
+			if adaptorScenario == "refund" {
+				if result.Status != "refunded" || result.Height == 0 || result.Secret != "" || result.Txid != "" {
+					t.Fatal("the expired Bitcoin leg did not produce only a refund")
+				}
+				frontier, err := n.MomentumPool().Frontier()
+				if err != nil {
+					t.Fatal(err)
+				}
+				for frontier.TimestampUnix < uint64(expiresAt) {
+					frontier = produce().Momentum
+				}
+				_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", lock.Hash))
+				receivePayout(reclaim, locker, firstAmount)
+				if entry(lock.Hash) != nil || balance(locker.Address) != lockerStart ||
+					balance(recipient.Address) != recipientStart || balance(types.PtlcContract) != contractStart {
+					t.Fatal("timeout must return the original lock and preserve the recipient balance")
+				}
+				t.Logf("Bitcoin CSV refund confirmed at %d and the Zenon locker reclaimed its exact amount", result.Height)
+				return
+			}
+			secret, err := hex.DecodeString(result.Secret)
+			if err != nil || len(secret) != 32 || result.Status != "confirmed" || result.Height == 0 ||
+				len(result.Txid) != 64 || len(result.Wtxid) != 64 || len(result.Block) != 64 ||
+				result.OddNonce != (adaptorScenario == "odd") {
+				t.Fatal("expected the selected parity and a 32-byte scalar from the confirmed Bitcoin witness")
+			}
+			extractedPoint, err := crypto.BIP340Pubkey(secret)
+			if err != nil || !bytes.Equal(extractedPoint[:], stored.PointLock) {
+				t.Fatal("the confirmed Bitcoin witness did not open the selected Zenon point")
+			}
+			message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
+			var wrongKey, aux [32]byte
+			wrongKey[31], aux[0] = 0x29, 0x70
+			wrong, err := crypto.SignBIP340(wrongKey[:], message[:], aux[:])
+			if err != nil || !errors.Is(ptlc.VerifyWitness(stored.PointType, stored.PointLock, message, wrong[:]), vmerr.ErrInvalidPointSignature) {
+				t.Fatal("the wrong scalar must fail Zenon BIP-340 witness verification")
+			}
+			_, refused := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, wrong[:]))
+			if len(refused.DescendantBlocks) != 0 || !bytes.Equal(entry(lock.Hash), storedBytes) {
+				t.Fatal("a wrong-point Unlock changed the confirmed Zenon lock")
+			}
+			witness, err := crypto.SignBIP340(secret, message[:], aux[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, unlock := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, witness[:]))
+			receivePayout(unlock, recipient, firstAmount)
+			want, overflow := recipientStart.Add(firstAmount)
+			if overflow || balance(recipient.Address) != want || entry(lock.Hash) != nil || balance(types.PtlcContract) != contractStart {
+				t.Fatal("the confirmed Unlock must credit the original recipient and consume the lock")
+			}
+			t.Logf("Bitcoin tx %s wtxid %s confirmed in block %s at height %d before Zenon Unlock",
+				result.Txid, result.Wtxid, result.Block, result.Height)
+			return
+		}
 
 		recovery = &laneARecovery{
 			LockerStart:    balance(locker.Address),

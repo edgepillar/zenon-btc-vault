@@ -43,8 +43,8 @@ def create_vault_wallets(rpc):
     rpc.call("createwallet", "depositor-refund", False, True)
 
 
-def install_vault_descriptor(rpc):
-    depositor, recipient, refund = (synthetic_wif() for _ in range(3))
+def install_vault_descriptor(rpc, keys=None):
+    depositor, recipient, refund = keys if keys is not None else (synthetic_wif() for _ in range(3))
     depositor_pub, recipient_pub, refund_pub = (public_key(rpc, key) for key in (depositor, recipient, refund))
 
     def descriptor(first, second, recovery):
