@@ -74,6 +74,13 @@ archive against the original proposal and registration before recursion.
 It compares the witness bytes, hashes the host, checks the guest pins, and
 retains the input manifest digest in a small receipt.
 
+`payable-paired-core-recovery` can use that audited archive after the
+original Core attempt fails without a proof upload. The new proof records
+its own run and the original input lineage. To select a recovered proof for
+recursion, record its verified producer run, job, revision and attempt in
+`paired-capture.json`. Compression reconstructs the original input
+manifest from the recovered proof receipt before verifying the proof.
+
 `payable-paired-native-check` restores that same checkpoint, verifies the
 Proof B registration archive, and rederives the payable proposal and
 journal before checking the Settlement cursor. It can run while the paired

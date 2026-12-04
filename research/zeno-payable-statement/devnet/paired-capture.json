@@ -37,6 +37,13 @@
     "run": 47442494526,
     "attempt": 1,
     "source": "26c7d4762e8dc519c08ec5a6041dea662ddc1a01",
+    "coreJob": 145428937429,
+    "guestJob": 145424201847,
+    "inputArchive": {
+      "id": 15899166696,
+      "bytes": 85401027,
+      "sha256": "886d9181660c3183f70c59714c932ddc13dfb4b16388da4d01f744f1a096ddf3"
+    },
     "registrationJob": 145423548702,
     "registrationBytes": 4338,
     "inputsAudit": {

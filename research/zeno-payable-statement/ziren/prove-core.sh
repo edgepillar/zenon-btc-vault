@@ -10,12 +10,28 @@ source "$GITHUB_WORKSPACE/research/zeno-payable-statement/ziren/core-runner.sh"
 cd "$work"
 host=target/release/simple-go-host
 
-[[ "$CORE_INPUTS_SHA256" =~ ^[0-9a-f]{64}$ ]]
 test "$(stat -c%s core-inputs.json)" -le 4096
-printf '%s  core-inputs.json\n' "$CORE_INPUTS_SHA256" | sha256sum --check --strict
-jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
-  --arg profile "${PAYABLE_CORE_PROFILE:-payable-core}" \
-  --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" '
+profile="${PAYABLE_CORE_PROFILE:-payable-core}"
+input_source="$GITHUB_SHA"
+input_run="$GITHUB_RUN_ID"
+input_attempt="$GITHUB_RUN_ATTEMPT"
+recovery_origin=null
+if [[ "$profile" = payable-paired-core-recovery ]]; then
+  export PAYABLE_CAPTURE_VARIANT=paired
+  source "$GITHUB_WORKSPACE/research/zeno-payable-statement/devnet/qualified-capture.sh"
+  recovery_origin="$(paired_core_recovery_origin)"
+  original_sha="$(jq -er '.inputManifestSha256 | select(test("^[0-9a-f]{64}$"))' <<< "$recovery_origin")"
+  test "$(jq -S -c . core-inputs.json | sha256sum | cut -d ' ' -f 1)" = "$original_sha"
+  profile=payable-paired-core
+  input_source="$PAIRED_CORE_SOURCE"
+  input_run="$PAIRED_CORE_RUN"
+  input_attempt="$PAIRED_CORE_ATTEMPT"
+else
+  [[ "$CORE_INPUTS_SHA256" =~ ^[0-9a-f]{64}$ ]]
+  printf '%s  core-inputs.json\n' "$CORE_INPUTS_SHA256" | sha256sum --check --strict
+fi
+jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$input_source" \
+  --arg profile "$profile" --argjson run "$input_run" --argjson attempt "$input_attempt" '
     def sha256: type == "string" and test("^[0-9a-f]{64}$");
     def positive_integer: type == "number" and . > 0 and floor == .;
     def archive($limit):
@@ -62,6 +78,10 @@ run_isolated_core 11min timeout --kill-after=10s 10m "$host" verify "$journal" p
 size="$(stat -c%s proof.bin)"
 test "$size" -gt 0 && test "$size" -le "$ZENO_CORE_MAX_BYTES"
 digest="$(sha256sum < proof.bin | cut -d ' ' -f 1)"
-jq --argjson bytes "$size" --arg sha256 "$digest" \
-  '. + {$bytes, $sha256}' core-inputs.json > proof.json
+jq --argjson bytes "$size" --arg sha256 "$digest" --argjson recoveryOrigin "$recovery_origin" '
+  . + {$bytes,$sha256} |
+  if $recoveryOrigin == null then . else
+    . + {source:env.GITHUB_SHA,run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),$recoveryOrigin}
+  end
+' core-inputs.json > proof.json
 printf 'PAYABLE_CORE_SHA256 %s %s\n' "$size" "$digest"

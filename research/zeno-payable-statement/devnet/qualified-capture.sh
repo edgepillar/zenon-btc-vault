@@ -57,6 +57,13 @@ verify_capture_producer() {
   ' >/dev/null
 }
 
+paired_core_recovery_origin() {
+  jq -ce '.proving |
+    {source,run,attempt,coreJob,conclusion:"failure",inputArchive,
+     inputManifestSha256:.inputsAudit.inputManifestSha256}
+  ' "$capture_directory/paired-capture.json"
+}
+
 hydrate_capture_archive() {
   local kind="$1" id="$2" size="$3" digest="$4" destination="$5"
   local artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"

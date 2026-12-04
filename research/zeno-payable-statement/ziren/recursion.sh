@@ -13,14 +13,25 @@ source "$payable/devnet/qualified-capture.sh"
 export CORE_RUN=47431756688 CORE_JOB=145391897557 CORE_ATTEMPT=1
 export CORE_SOURCE=6cb30f3e059e9fa912e44dc0c0c9450df1e8319f
 export AUDITED_CORE_INPUTS_SHA256=
+export CORE_RECOVERY_ORIGIN=null
 if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
   CORE_RUN="$PAIRED_CORE_RUN"
   CORE_ATTEMPT="$PAIRED_CORE_ATTEMPT"
   CORE_SOURCE="$PAIRED_CORE_SOURCE"
-  CORE_JOB=
+  CORE_JOB="$(jq -er .coreJob <<< "$paired_proving")"
   AUDITED_CORE_INPUTS_SHA256="$(jq -er '
     .proving.inputsAudit.inputManifestSha256 | select(test("^[0-9a-f]{64}$"))
   ' "$payable/devnet/paired-capture.json")"
+  if jq -e '.recoveryProof != null' <<< "$paired_proving" >/dev/null; then
+    recovered="$(jq -er '
+      .recoveryProof |
+      select((.run | type) == "number" and (.job | type) == "number" and
+             (.attempt | type) == "number" and (.source | test("^[0-9a-f]{40}$"))) |
+      [.run,.job,.attempt,.source] | @tsv
+    ' <<< "$paired_proving")"
+    IFS=$'\t' read -r CORE_RUN CORE_JOB CORE_ATTEMPT CORE_SOURCE <<< "$recovered"
+    CORE_RECOVERY_ORIGIN="$(paired_core_recovery_origin)"
+  fi
 fi
 export CIRCUIT_VK_SHA256=b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
 api="repos/$GITHUB_REPOSITORY/actions"
@@ -92,6 +103,7 @@ case "$stage" in
       .stage == "groth16" and .proof == "fixture.json" and .bytes == $bytes and
       .core.source == env.CORE_SOURCE and .core.run == (env.CORE_RUN | tonumber) and
       .core.attempt == (env.CORE_ATTEMPT | tonumber) and
+      (.core.recoveryOrigin // null) == (env.CORE_RECOVERY_ORIGIN | fromjson) and
       .capture.source == env.CAPTURE_SOURCE and .capture.run == (env.CAPTURE_RUN | tonumber) and
       .capture.attempt == (env.CAPTURE_ATTEMPT | tonumber) and
       .capture.artifact == (env.CAPTURE_ARTIFACT | tonumber) and .capture.archiveSha256 == env.CAPTURE_SHA256 and
@@ -125,7 +137,12 @@ case "$stage" in
     check_file "$input_manifest" 4096
     check_file "$input_file" 2147483648
     if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
-      input_lineage_sha="$(jq -S -c 'del(.bytes, .sha256)' "$input_manifest" | sha256sum | cut -d ' ' -f 1)"
+      input_lineage_sha="$(jq -S -c '
+        del(.bytes,.sha256) |
+        if .recoveryOrigin == null then . else
+          . + (.recoveryOrigin | {source,run,attempt}) | del(.recoveryOrigin)
+        end
+      ' "$input_manifest" | sha256sum | cut -d ' ' -f 1)"
       test "$input_lineage_sha" = "$AUDITED_CORE_INPUTS_SHA256"
       verify_capture_producer
       verify_paired_registration "$work/registration"
@@ -146,6 +163,7 @@ case "$stage" in
     jq -e --arg journal "$journal" --arg witness "$witness_sha" --argjson bytes "$(stat -c%s "$input_file")" '
       .schema == 1 and .platform == "linux-x86_64" and .repository == env.GITHUB_REPOSITORY and
       .source == env.CORE_SOURCE and .run == (env.CORE_RUN | tonumber) and .attempt == (env.CORE_ATTEMPT | tonumber) and
+      (.recoveryOrigin // null) == (env.CORE_RECOVERY_ORIGIN | fromjson) and
       .captureRun == (env.CAPTURE_RUN | tonumber) and .captureAttempt == (env.CAPTURE_ATTEMPT | tonumber) and
       .captureArtifact == (env.CAPTURE_ARTIFACT | tonumber) and .captureSource == env.CAPTURE_SOURCE and
       .captureArchiveSha256 == env.CAPTURE_SHA256 and
@@ -162,7 +180,8 @@ case "$stage" in
         core:{source:.source,run:.run,attempt:.attempt,artifact:$artifact,archiveSha256:$archive,
           sha256:.sha256,toolSha256:.coreToolSha256,bytes}} +
       (if .pairedCapture == null then {} else {pairedCapture} end) |
-      if .pairedCapture == null then . else .core.inputManifestSha256 = env.AUDITED_CORE_INPUTS_SHA256 end
+      (if .pairedCapture == null then . else .core.inputManifestSha256 = env.AUDITED_CORE_INPUTS_SHA256 end) |
+      if env.CORE_RECOVERY_ORIGIN == "null" then . else .core.recoveryOrigin = (env.CORE_RECOVERY_ORIGIN | fromjson) end
     ' "$input_manifest" > provenance.json
     tool_sha="$COMPRESSOR_SHA256"
     ;;
@@ -202,6 +221,7 @@ case "$stage" in
       .tools.archiveSha256 == env.TOOLS_ARCHIVE_SHA256 and
       .tools.sha256 == (if $stage == "compress" then env.COMPRESSOR_SHA256 else env.WRAPPER_SHA256 end) and
       .guestKey == env.GUEST_KEY and .guestElfSha256 == env.GUEST_ELF and
+      (.core.recoveryOrigin // null) == (env.CORE_RECOVERY_ORIGIN | fromjson) and
       (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
       (.pairedCapture == null or .journal == .pairedCapture.journal) and
       (.pairedCapture == null or .core.inputManifestSha256 == env.AUDITED_CORE_INPUTS_SHA256) and

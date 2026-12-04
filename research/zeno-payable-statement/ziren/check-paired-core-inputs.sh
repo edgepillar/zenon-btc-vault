@@ -5,6 +5,9 @@ umask 077
 test "${GITHUB_ACTIONS:-}" = true
 source "$GITHUB_WORKSPACE/research/zeno-payable-statement/devnet/qualified-capture.sh"
 test "$PAIRED_CAPTURE_JSON" != null
+input_fields="$(jq -er '[.guestJob,.inputArchive.id,.inputArchive.bytes,.inputArchive.sha256] | @tsv' <<< "$paired_proving")"
+IFS=$'\t' read -r CORE_INPUTS_JOB CORE_INPUTS_ARTIFACT CORE_INPUTS_ARCHIVE_BYTES CORE_INPUTS_ARCHIVE_SHA256 <<< "$input_fields"
+export CORE_INPUTS_JOB CORE_INPUTS_ARTIFACT CORE_INPUTS_ARCHIVE_BYTES CORE_INPUTS_ARCHIVE_SHA256
 [[ "$CORE_INPUTS_ARTIFACT" =~ ^[1-9][0-9]*$ && "$CORE_INPUTS_ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
 api="repos/$GITHUB_REPOSITORY/actions"
 test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')" -ge "$((11 * 1024**3))"
