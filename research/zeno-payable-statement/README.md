@@ -78,6 +78,9 @@ Core proof is being produced.
 Each recursion stage checks the exact paired capture and registration
 identity. The Settlement job restores the checkpoint from that capture
 and retains the signed acceptance checks with the paired proof lineage.
+After the offline checks pass, the acceptance archive includes a submission
+receipt binding the exact Proof A fixture and signed cut to the original
+Proof B registration for downstream witness construction.
 
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host

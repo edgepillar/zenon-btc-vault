@@ -1437,12 +1437,20 @@ jobs:
         run: timeout --kill-after=30s 52m bash research/zeno-payable-statement/devnet/restore-capture.sh submit "$FIXTURE"
       - name: Replay the signed payable checkpoint without the nodes
         shell: bash
+        env:
+          GROTH16_ARTIFACT: ${{ needs.payable-groth16.outputs.artifact }}
+          INPUT_MANIFEST_SHA256: ${{ needs.payable-groth16.outputs.manifest_sha256 }}
         run: |
           bash research/zeno-payable-statement/devnet/replay-signed.sh \
             "$PAYABLE_ACCEPTANCE_DIRECTORY" "$PAYABLE_SIGNATURE_VERIFIER"
+          files=(acceptance.json pending.json proposal.json statement.json native.json native-preflight.json
+                 native-checkpoint.json native-replay.json groth16.json fixture.json)
+          if [[ "$PAYABLE_CAPTURE_VARIANT" = paired ]]; then
+            bash research/zeno-payable-statement/devnet/record-paired-submission.sh "$PAYABLE_ACCEPTANCE_DIRECTORY"
+            files+=(submission.json)
+          fi
           cd "$PAYABLE_ACCEPTANCE_DIRECTORY"
-          sha256sum acceptance.json pending.json proposal.json statement.json native.json native-preflight.json \
-            native-checkpoint.json native-replay.json groth16.json fixture.json > acceptance.sha256
+          sha256sum "${files[@]}" > acceptance.sha256
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: payable-devnet-acceptance-${{ github.run_attempt }}
@@ -1458,6 +1466,7 @@ jobs:
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/native-replay.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/fixture.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/groth16.json
+            ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/submission.json
           if-no-files-found: error
           retention-days: 90
 
