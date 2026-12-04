@@ -38,12 +38,17 @@ checkpoint includes only the disposable Zenon chain databases.
 [Devnet capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/job/143553856186)
 
 The [research workflow](../../.github/workflows/research-replays.yml)
-provides separate `payable-capture` and `payable-guest` dispatch profiles.
-The guest profile pins the archived proposal to its source revision and
-producer run. It checks the guest ELF and key against the qualified
-synthetic run and compares the resulting journal with the devnet host
-replay. A new capture has its own proposal, journal and producer identity.
-The statement conformance check runs on ordinary pull requests and pushes.
+provides three dispatch profiles. `payable-capture` publishes a fresh
+proposal and checkpoint. `payable-guest` replays the source-pinned
+archived proposal. `payable-capture-guest` captures a fresh proposal and
+checks the pinned guest against it in the same workflow attempt.
+
+In the combined profile, the guest job verifies the successful capture
+job, the archive ID and SHA-256 returned by its upload, and the host
+journal. Both guest profiles check the compiled ELF and verification key
+and require the guest's journal to match the host's. Rerun all jobs for
+the combined profile to produce evidence for a new attempt. The
+statement conformance check runs on ordinary pull requests and pushes.
 
 The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
 links the archived proof-bearing payable submission. A fresh proof-bearing
