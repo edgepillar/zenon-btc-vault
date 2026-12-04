@@ -114,9 +114,11 @@ The `payable-recursion` profile requires the successful
 It checks the Core manifest against the original proposal archive before
 compressing the proof. The outer and Groth16 jobs verify the previous
 manifest, proof digest and pinned tools. The final fixture binds the
-original journal, guest key and pinned Groth16 verification key. Rerun
-all jobs to produce a new recursion attempt. The Settlement job verifies
-that fixture's source and manifest, restores the original checkpoint,
+original journal, guest key and pinned Groth16 verification key. A failed
+job can resume with successful producer outputs from an earlier attempt of
+the same workflow run. Each consumer verifies the producer attempt,
+successful upload step, artifact digest and proof manifest. The Settlement
+job verifies that fixture's source and manifest, restores the original checkpoint,
 and submits the proof to the isolated devnet. Its receipt binds the
 accepted and eligible batch entries, cursor and payable input anchor.
 The Settlement job retains the eligible header and 30 signed

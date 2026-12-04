@@ -1178,6 +1178,8 @@ jobs:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.compress.outputs.manifest_sha256 }}
+      archive_sha256: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ github.run_attempt }}
     env:
       PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       ZENO_CORE_MAX_BYTES: '2147483648'
@@ -1257,6 +1259,8 @@ jobs:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.outer.outputs.manifest_sha256 }}
+      archive_sha256: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ github.run_attempt }}
     env:
       PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       RAYON_NUM_THREADS: '4'
@@ -1272,6 +1276,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select outer
+      - name: Verify the compressed proof upload and producer attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT: ${{ needs.payable-compress.outputs.artifact }}
+          INPUT_ARCHIVE_SHA256: ${{ needs.payable-compress.outputs.archive_sha256 }}
+          INPUT_ATTEMPT: ${{ needs.payable-compress.outputs.attempt }}
+        run: bash research/zeno-payable-statement/ziren/verify-stage-upload.sh compress
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           artifact-ids: ${{ needs.payable-compress.outputs.artifact }}
@@ -1295,6 +1307,8 @@ jobs:
         env:
           WORK: ${{ steps.tools.outputs.directory }}
           INPUT_ARTIFACT: ${{ needs.payable-compress.outputs.artifact }}
+          INPUT_ARCHIVE_SHA256: ${{ needs.payable-compress.outputs.archive_sha256 }}
+          INPUT_ATTEMPT: ${{ needs.payable-compress.outputs.attempt }}
           INPUT_MANIFEST_SHA256: ${{ needs.payable-compress.outputs.manifest_sha256 }}
         run: bash research/zeno-payable-statement/ziren/recursion.sh outer "$WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -1321,6 +1335,8 @@ jobs:
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.groth16.outputs.manifest_sha256 }}
+      archive_sha256: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ github.run_attempt }}
     env:
       PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       GOGC: '60'
@@ -1337,6 +1353,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select groth16
+      - name: Verify the outer proof upload and producer attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT: ${{ needs.payable-outer.outputs.artifact }}
+          INPUT_ARCHIVE_SHA256: ${{ needs.payable-outer.outputs.archive_sha256 }}
+          INPUT_ATTEMPT: ${{ needs.payable-outer.outputs.attempt }}
+        run: bash research/zeno-payable-statement/ziren/verify-stage-upload.sh outer
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           artifact-ids: ${{ needs.payable-outer.outputs.artifact }}
@@ -1360,6 +1384,8 @@ jobs:
         env:
           WORK: ${{ steps.tools.outputs.directory }}
           INPUT_ARTIFACT: ${{ needs.payable-outer.outputs.artifact }}
+          INPUT_ARCHIVE_SHA256: ${{ needs.payable-outer.outputs.archive_sha256 }}
+          INPUT_ATTEMPT: ${{ needs.payable-outer.outputs.attempt }}
           INPUT_MANIFEST_SHA256: ${{ needs.payable-outer.outputs.manifest_sha256 }}
         run: bash research/zeno-payable-statement/ziren/recursion.sh groth16 "$WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -1431,6 +1457,7 @@ jobs:
     outputs:
       acceptance_id: ${{ steps.acceptance.outputs.artifact-id }}
       acceptance_digest: ${{ steps.acceptance.outputs.artifact-digest }}
+      acceptance_attempt: ${{ github.run_attempt }}
     env:
       PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       GOTOOLCHAIN: local
@@ -1461,6 +1488,14 @@ jobs:
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/payable-settlement-fixture.XXXXXX")"
           printf 'directory=%s\n' "$work" >> "$GITHUB_OUTPUT"
+      - name: Verify the Groth16 upload and producer attempt
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT: ${{ needs.payable-groth16.outputs.artifact }}
+          INPUT_ARCHIVE_SHA256: ${{ needs.payable-groth16.outputs.archive_sha256 }}
+          INPUT_ATTEMPT: ${{ needs.payable-groth16.outputs.attempt }}
+        run: bash research/zeno-payable-statement/ziren/verify-stage-upload.sh groth16
       - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           artifact-ids: ${{ needs.payable-groth16.outputs.artifact }}
@@ -1471,12 +1506,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FIXTURE: ${{ steps.fixture.outputs.directory }}
+          INPUT_ATTEMPT: ${{ needs.payable-groth16.outputs.attempt }}
           INPUT_MANIFEST_SHA256: ${{ needs.payable-groth16.outputs.manifest_sha256 }}
         run: timeout --kill-after=30s 52m bash research/zeno-payable-statement/devnet/restore-capture.sh submit "$FIXTURE"
       - name: Replay the signed payable checkpoint without the nodes
         shell: bash
         env:
           GROTH16_ARTIFACT: ${{ needs.payable-groth16.outputs.artifact }}
+          GROTH16_ATTEMPT: ${{ needs.payable-groth16.outputs.attempt }}
           INPUT_MANIFEST_SHA256: ${{ needs.payable-groth16.outputs.manifest_sha256 }}
         run: |
           bash research/zeno-payable-statement/devnet/replay-signed.sh \
@@ -1524,7 +1561,10 @@ jobs:
       GOTOOLCHAIN: local
       GOWORK: 'off'
       ACCEPTANCE_ARTIFACT: ${{ needs.payable-settlement.outputs.acceptance_id }}
+      ACCEPTANCE_ATTEMPT: ${{ needs.payable-settlement.outputs.acceptance_attempt }}
+      ACCEPTANCE_ARCHIVE_SHA256: ${{ needs.payable-settlement.outputs.acceptance_digest }}
       GROTH16_ARTIFACT: ${{ needs.payable-groth16.outputs.artifact }}
+      GROTH16_ATTEMPT: ${{ needs.payable-groth16.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1534,7 +1574,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          ACCEPTANCE_ARCHIVE_SHA256: ${{ needs.payable-settlement.outputs.acceptance_digest }}
         run: timeout --kill-after=10s 5m bash research/zeno-payable-statement/devnet/prepare-paired-release.sh
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1605,6 +1644,7 @@ jobs:
             --arg witnessSha256 "$witness_sha" '
             {schema:1,$instance,$bundleSha256,$verifyingKeySha256,$witnessSha256,
               submissionSha256:env.PAYABLE_SUBMISSION_SHA256,acceptanceArtifact:(env.ACCEPTANCE_ARTIFACT|tonumber),
+              acceptanceAttempt:(env.ACCEPTANCE_ATTEMPT|tonumber),acceptanceArchiveSha256:(env.ACCEPTANCE_ARCHIVE_SHA256|ltrimstr("sha256:")),
               source:env.GITHUB_SHA,run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
               proverRevision:"d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab"}
           ' > "$work/proof-b-receipt.json"

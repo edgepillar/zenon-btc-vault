@@ -7,6 +7,7 @@ test "$(uname -s):$(uname -m)" = Linux:x86_64
 source "${BASH_SOURCE[0]%/*}/qualified-capture.sh"
 test "$PAIRED_CAPTURE_JSON" != null
 [[ "$ACCEPTANCE_ARTIFACT" =~ ^[1-9][0-9]*$ && "$GROTH16_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+[[ "$GROTH16_ATTEMPT" =~ ^[1-9][0-9]{0,1}$ ]]
 digest="${ACCEPTANCE_ARCHIVE_SHA256#sha256:}"
 [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
 test "$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')" -ge "$((18 * 1024**3))"
@@ -14,15 +15,8 @@ work="$(mktemp -d "$RUNNER_TEMP/payable-proof-b.XXXXXX")"
 mkdir "$work/recorded" "$work/original" "$work/bitcoin"
 
 artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$ACCEPTANCE_ARTIFACT"
-bytes="$(timeout 20s gh api "$artifact" | jq -er --arg digest "$digest" '
-  select(.id == (env.ACCEPTANCE_ARTIFACT | tonumber) and
-    .name == ("payable-devnet-acceptance-" + env.GITHUB_RUN_ATTEMPT) and
-    .expired == false and .digest == ("sha256:" + $digest) and
-    .workflow_run.id == (env.GITHUB_RUN_ID | tonumber) and .workflow_run.head_sha == env.GITHUB_SHA and
-    .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-    .workflow_run.head_repository_id == .workflow_run.repository_id) |
-  .size_in_bytes | select(. > 0 and . <= 65536)
-')"
+bytes="$(INPUT_ARTIFACT="$ACCEPTANCE_ARTIFACT" INPUT_ATTEMPT="$ACCEPTANCE_ATTEMPT" INPUT_ARCHIVE_SHA256="$digest" \
+  bash "$capture_directory/../ziren/verify-stage-upload.sh" acceptance)"
 timeout 60s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
   "$capture_directory/read-capture.py" paired-acceptance "$bytes" "$digest" "$work/recorded"
 verify_capture_producer
@@ -43,8 +37,9 @@ cp "$work/registration/payable-authorizations.json" "$work/registration/bitcoin-
 jq -e --arg manifest "$(sha256sum < groth16.json | cut -d ' ' -f 1)" '
   (env.PAIRED_CAPTURE_JSON | fromjson) as $paired |
   .schema == 1 and .source == env.GITHUB_SHA and .repository == env.GITHUB_REPOSITORY and
-  .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
-  .groth16Artifact == (env.GROTH16_ARTIFACT | tonumber) and .groth16Attempt == .attempt and .groth16ManifestSha256 == $manifest and
+  .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.ACCEPTANCE_ATTEMPT | tonumber) and
+  .groth16Artifact == (env.GROTH16_ARTIFACT | tonumber) and .groth16Attempt == (env.GROTH16_ATTEMPT | tonumber) and
+  .groth16Attempt <= .attempt and .groth16ManifestSha256 == $manifest and
   .captureRun == $paired.run and .captureArtifact == $paired.proposal.id and .releaseCaptureSha256 == $paired.releaseCaptureSha256 and
   .journal == $paired.journal and .guestKey == env.CAPTURE_GUEST_KEY and
   .bitcoinRegistrationRun == (env.PAIRED_CORE_RUN | tonumber) and

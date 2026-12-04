@@ -6,6 +6,8 @@ recorded="$1"
 source "${BASH_SOURCE[0]%/*}/qualified-capture.sh"
 test "$PAIRED_CAPTURE_JSON" != null
 [[ "$GROTH16_ARTIFACT" =~ ^[1-9][0-9]*$ ]]
+[[ "$GROTH16_ATTEMPT" =~ ^[1-9][0-9]{0,1}$ ]]
+(( GROTH16_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
 [[ "$INPUT_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
 cd "$recorded"
 printf '%s  groth16.json\n' "$INPUT_MANIFEST_SHA256" | sha256sum --check --strict
@@ -22,7 +24,7 @@ submission="$(jq -ce --arg fixtureSha256 "$fixture_sha" --arg acceptanceSha256 "
   $groth16[0] as $proof | $preflight[0] as $native | $replay[0] as $signed | $checkpoint[0] as $record |
   select($proof.stage == "groth16" and $proof.proof == "fixture.json" and
          $proof.source == env.GITHUB_SHA and $proof.repository == env.GITHUB_REPOSITORY and
-         $proof.run == (env.GITHUB_RUN_ID | tonumber) and $proof.attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
+         $proof.run == (env.GITHUB_RUN_ID | tonumber) and $proof.attempt == (env.GROTH16_ATTEMPT | tonumber) and
          $proof.pairedCapture == $paired and $native.pairedCapture == $paired and
          $proof.sha256 == $fixtureSha256 and .proofSha256 == $proofSha256 and
          .journal == $proof.journal and .journal == $native.native.journal and .journal == $paired.journal and

@@ -76,13 +76,15 @@ check_file() {
 case "$stage" in
   verify-fixture)
     [[ "$INPUT_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$INPUT_ATTEMPT" =~ ^[1-9][0-9]{0,1}$ ]]
+    (( INPUT_ATTEMPT <= GITHUB_RUN_ATTEMPT ))
     check_file groth16.json 4096
     check_file fixture.json 8192
     check_file fixture.sha256 128
     printf '%s  groth16.json\n' "$INPUT_MANIFEST_SHA256" | sha256sum --check --strict
     jq -e --argjson bytes "$(stat -c%s fixture.json)" '
       .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
-      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
+      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.INPUT_ATTEMPT | tonumber) and
       .stage == "groth16" and .proof == "fixture.json" and .bytes == $bytes and
       .core.source == env.CORE_SOURCE and .core.run == (env.CORE_RUN | tonumber) and
       .core.attempt == (env.CORE_ATTEMPT | tonumber) and
@@ -111,7 +113,9 @@ case "$stage" in
     input_manifest=proof.json
     input_file=proof.bin
     input_run="$CORE_RUN"
+    input_attempt="$CORE_ATTEMPT"
     input_artifact="$CORE_ARTIFACT"
+    input_archive_sha="$CORE_ARCHIVE_SHA256"
     [[ "$input_artifact" =~ ^[1-9][0-9]*$ && "$CORE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
     check_file "$input_manifest" 4096
     check_file "$input_file" 2147483648
@@ -173,14 +177,18 @@ case "$stage" in
       maximum=8192
     fi
     input_run="$GITHUB_RUN_ID"
+    input_attempt="$INPUT_ATTEMPT"
     input_artifact="$INPUT_ARTIFACT"
+    input_archive_sha="${INPUT_ARCHIVE_SHA256#sha256:}"
     [[ "$input_artifact" =~ ^[1-9][0-9]*$ && "$INPUT_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    [[ "$input_attempt" =~ ^[1-9][0-9]{0,1}$ && "$input_archive_sha" =~ ^[0-9a-f]{64}$ ]]
+    (( input_attempt <= GITHUB_RUN_ATTEMPT ))
     check_file "$input_manifest" 4096
     printf '%s  %s\n' "$INPUT_MANIFEST_SHA256" "$input_manifest" | sha256sum --check --strict
     check_file "$input_file" "$input_maximum"
     jq -e --arg stage "$input_stage" --arg file "$input_file" --argjson bytes "$(stat -c%s "$input_file")" '
       .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
-      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
+      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.INPUT_ATTEMPT | tonumber) and
       .stage == $stage and .proof == $file and .bytes == $bytes and
       .tools.run == (env.TOOLS_RUN | tonumber) and .tools.artifact == (env.TOOLS_ARTIFACT | tonumber) and
       .tools.archiveSha256 == env.TOOLS_ARCHIVE_SHA256 and
@@ -216,11 +224,12 @@ if [[ "$stage" = groth16 ]]; then
 fi
 jq --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
   --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg stage "$stage" \
-  --argjson inputRun "$input_run" --argjson inputArtifact "$input_artifact" --arg inputSha256 "$INPUT_SHA256" \
+  --argjson inputRun "$input_run" --argjson inputAttempt "$input_attempt" \
+  --argjson inputArtifact "$input_artifact" --arg inputArchiveSha256 "$input_archive_sha" --arg inputSha256 "$INPUT_SHA256" \
   --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolsArchive "$TOOLS_ARCHIVE_SHA256" \
   --arg toolSha256 "$tool_sha" --arg proof "$output" --argjson bytes "$bytes" --arg sha256 "$digest" '
     . + {schema:1,$repository,$source,$run,$attempt,$stage,$proof,$bytes,$sha256,
-      input:{run:$inputRun,artifact:$inputArtifact,sha256:$inputSha256},
+      input:{run:$inputRun,attempt:$inputAttempt,artifact:$inputArtifact,archiveSha256:$inputArchiveSha256,sha256:$inputSha256},
       tools:{run:$toolsRun,artifact:$toolsArtifact,archiveSha256:$toolsArchive,sha256:$toolSha256}}
   ' provenance.json > "$manifest"
 printf 'manifest_sha256=%s\n' "$(sha256sum < "$manifest" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
