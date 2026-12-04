@@ -8,7 +8,10 @@ import subprocess
 import sys
 
 from mock_release import Withdrawal
-from regtest import COIN, VAULT_SATS, RegtestError, bitcoin_amount, fund_vault, mempool_result, require, start_regtest, synthetic_wif
+from regtest import (
+    COIN, VAULT_SATS, RegtestError, bitcoin_amount, fund_vault, mempool_result, public_key, require,
+    start_regtest, synthetic_wif,
+)
 from regtest_fee_paths import submit_release_package
 from regtest_taproot import (
     P2A_SCRIPT,
@@ -130,7 +133,8 @@ def run_bitcoin(rpc, owner, executable, point, lock, scenario):
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
-    request = {"signers": keys[:2], "merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
+    reversed_signers = sorted(keys[:2], key=lambda wif: public_key(rpc, wif), reverse=True)
+    request = {"signers": reversed_signers, "merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
     if scenario == "even":
         verify_restart(executable, request)
     ticket, signed = begin_with_parity(owner, request, scenario == "odd")

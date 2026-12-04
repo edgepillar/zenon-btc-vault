@@ -217,7 +217,9 @@ impl Session {
                 }
                 let spend = spend.check()?;
                 let point = even_point(bytes(&point)?)?;
-                let keys = [signer_key(&signers[0])?, signer_key(&signers[1])?];
+                let mut keys = [signer_key(&signers[0])?, signer_key(&signers[1])?];
+                // Bitcoin Core's musig() descriptor sorts the compressed participant keys.
+                keys.sort_unstable_by_key(|key| key.base_point_mul().serialize());
                 let public_keys = keys.map(|key| key.base_point_mul());
                 if public_keys[0] == public_keys[1] {
                     return Err("duplicate_signer");
