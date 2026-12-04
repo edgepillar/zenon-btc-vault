@@ -63,6 +63,14 @@ compressor and wrapper. It checks their producer run, archive SHA-256,
 manifest and individual binary hashes, then runs the wrapper against the
 payable guest key. [Tool producer](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46922071821/job/143606191633)
 
+The `payable-recursion` profile requires the successful
+[Core proving attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47431756688/job/145391897557).
+It checks the Core manifest against the original proposal archive before
+compressing the proof. The outer and Groth16 jobs verify the previous
+manifest, proof digest and pinned tools. The final fixture binds the
+original journal, guest key and pinned Groth16 verification key. Rerun
+all jobs to produce a new recursion attempt.
+
 The `payable-restore-check` profile verifies the proposal and cold
 checkpoint from the qualified capture, restores the disposable devnet,
 and compares the rederived proposal, journal statement and assignment

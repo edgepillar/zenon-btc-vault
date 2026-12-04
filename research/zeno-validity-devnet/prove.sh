@@ -62,8 +62,11 @@ case "$stage" in
     use_prover "$COMPRESSOR_SHA256" validity-compressor
     reserve_spill 32
     ulimit -f 16384
+    recursion_minutes="${ZENO_RECURSION_TIMEOUT_MINUTES:-170}"
+    [[ "$recursion_minutes" =~ ^[1-9][0-9]{0,2}$ ]]
+    test "$recursion_minutes" -le 320
     /usr/bin/time -f 'VALIDITY_RECURSION_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
-      timeout --kill-after=20s 170m nice -n 8 ./validity-compressor compress-live "$JOURNAL" proof.bin compressed.bin
+      timeout --kill-after=20s "${recursion_minutes}m" nice -n 8 ./validity-compressor compress-live "$JOURNAL" proof.bin compressed.bin
     timeout --kill-after=10s 7m ./validity-compressor verify-compressed "$JOURNAL" compressed.bin
     save_digest compressed.bin
     ;;

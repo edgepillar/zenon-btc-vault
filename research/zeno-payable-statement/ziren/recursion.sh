@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+test "${GITHUB_ACTIONS:-}" = true
+test "$(uname -s):$(uname -m)" = Linux:x86_64
+stage="$1"
+work="$2"
+research="$GITHUB_WORKSPACE/research"
+payable="$research/zeno-payable-statement"
+source "$payable/devnet/qualified-capture.sh"
+
+export CORE_RUN=47431756688 CORE_JOB=145391897557 CORE_ATTEMPT=1
+export CORE_SOURCE=6cb30f3e059e9fa912e44dc0c0c9450df1e8319f
+export CIRCUIT_VK_SHA256=b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
+api="repos/$GITHUB_REPOSITORY/actions"
+cd "$work"
+
+if [[ "$stage" = select-core ]]; then
+  timeout 20s gh api "$api/runs/$CORE_RUN/attempts/$CORE_ATTEMPT" | jq -e '
+    .id == (env.CORE_RUN | tonumber) and .run_attempt == (env.CORE_ATTEMPT | tonumber) and
+    .head_sha == env.CORE_SOURCE and .event == "workflow_dispatch" and
+    .path == ".github/workflows/research-replays.yml" and .status == "completed" and .conclusion == "success"
+  ' >/dev/null
+  timeout 20s gh api "$api/jobs/$CORE_JOB" | jq -e '
+    .id == (env.CORE_JOB | tonumber) and .run_id == (env.CORE_RUN | tonumber) and
+    .run_attempt == (env.CORE_ATTEMPT | tonumber) and .head_sha == env.CORE_SOURCE and
+    .name == "payable-core" and .status == "completed" and .conclusion == "success" and
+    any(.steps[]; .name == "Generate and verify the payable Core proof" and .conclusion == "success")
+  ' >/dev/null
+  selected="$(timeout 20s gh api "$api/runs/$CORE_RUN/artifacts?name=payable-devnet-core-proof-$CORE_ATTEMPT" | jq -er '
+    select(.total_count == 1) | .artifacts[0] |
+    select(.name == ("payable-devnet-core-proof-" + env.CORE_ATTEMPT) and
+      .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 2148532224 and
+      (.digest | test("^sha256:[0-9a-f]{64}$")) and
+      .workflow_run.id == (env.CORE_RUN | tonumber) and .workflow_run.head_sha == env.CORE_SOURCE and
+      .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) |
+    [.id, .size_in_bytes, .digest] | @tsv
+  ')"
+  IFS=$'\t' read -r artifact archive_bytes archive_digest <<< "$selected"
+  [[ "$RECURSION_TOOLS_ARCHIVE_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+  test "$RECURSION_TOOLS_ARCHIVE_BYTES" -le 537919488
+  memory_kib="$(awk '/^(MemTotal|SwapTotal):/ {sum += $2} END {print sum}' /proc/meminfo)"
+  swap_gib="$((32 - memory_kib / 1024**2))"
+  if [[ "$swap_gib" -lt 0 ]]; then swap_gib=0; fi
+  free_bytes="$(df -PB1 . | awk 'NR == 2 { print $4 }')"
+  test "$free_bytes" -ge "$(((13 + swap_gib) * 1024**3 + 2 * (archive_bytes + RECURSION_TOOLS_ARCHIVE_BYTES)))"
+  printf 'run=%s\nartifact=%s\narchive_sha256=%s\n' "$CORE_RUN" "$artifact" "${archive_digest#sha256:}" >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
+check_file() {
+  local file="$1" maximum="$2" size
+  [[ -f "$file" && ! -L "$file" ]]
+  size="$(stat -c%s "$file")"
+  test "$size" -gt 0 && test "$size" -le "$maximum"
+}
+
+case "$stage" in
+  compress)
+    output=compressed.bin
+    manifest=compressed.json
+    maximum=16777216
+    input_manifest=proof.json
+    input_file=proof.bin
+    input_run="$CORE_RUN"
+    input_artifact="$CORE_ARTIFACT"
+    [[ "$input_artifact" =~ ^[1-9][0-9]*$ && "$CORE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    check_file "$input_manifest" 4096
+    check_file "$input_file" 2147483648
+
+    # Recheck the journal and witness in the admitted proposal, independently of the proof manifest.
+    timeout 20s gh api "$api/artifacts/$CAPTURE_ARTIFACT" | jq -e '
+      .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == env.CAPTURE_NAME and
+      .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
+      .digest == ("sha256:" + env.CAPTURE_SHA256) and
+      .workflow_run.id == (env.CAPTURE_RUN | tonumber) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
+      .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+    ' >/dev/null
+    timeout 30s gh api --allow-escape-sequences "$api/artifacts/$CAPTURE_ARTIFACT/zip" | python3 -B \
+      "$payable/ziren/read-witness.py" "$CAPTURE_BYTES" "$CAPTURE_SHA256" witness.json --journal-file journal.txt
+    read -r journal < journal.txt
+    witness_sha="$(sha256sum < witness.json | cut -d ' ' -f 1)"
+    jq -e --arg journal "$journal" --arg witness "$witness_sha" --argjson bytes "$(stat -c%s "$input_file")" '
+      .schema == 1 and .platform == "linux-x86_64" and .repository == env.GITHUB_REPOSITORY and
+      .source == env.CORE_SOURCE and .run == (env.CORE_RUN | tonumber) and .attempt == (env.CORE_ATTEMPT | tonumber) and
+      .captureRun == (env.CAPTURE_RUN | tonumber) and .captureAttempt == (env.CAPTURE_ATTEMPT | tonumber) and
+      .captureArtifact == (env.CAPTURE_ARTIFACT | tonumber) and .captureSource == env.CAPTURE_SOURCE and
+      .captureArchiveSha256 == env.CAPTURE_SHA256 and
+      .guestElfSha256 == env.GUEST_ELF and .guestKey == env.GUEST_KEY and .witnessSha256 == $witness and
+      .journal == $journal and .bytes == $bytes and (.sha256 | test("^[0-9a-f]{64}$")) and
+      (.coreToolSha256 | test("^[0-9a-f]{64}$"))
+    ' "$input_manifest" >/dev/null
+    jq --argjson artifact "$input_artifact" --arg archive "$CORE_ARCHIVE_SHA256" '
+      {journal,guestKey,guestElfSha256,witnessSha256,
+        capture:{source:.captureSource,run:.captureRun,attempt:.captureAttempt,
+          artifact:.captureArtifact,archiveSha256:.captureArchiveSha256},
+        core:{source:.source,run:.run,attempt:.attempt,artifact:$artifact,archiveSha256:$archive,
+          sha256:.sha256,toolSha256:.coreToolSha256,bytes}}
+    ' "$input_manifest" > provenance.json
+    tool_sha="$COMPRESSOR_SHA256"
+    ;;
+  outer|groth16)
+    if [[ "$stage" = outer ]]; then
+      input_stage=compress
+      input_manifest=compressed.json
+      input_file=compressed.bin
+      input_maximum=16777216
+      output=outer.bin
+      manifest=outer.json
+      maximum=268435456
+    else
+      input_stage=outer
+      input_manifest=outer.json
+      input_file=outer.bin
+      input_maximum=268435456
+      output=fixture.json
+      manifest=groth16.json
+      maximum=8192
+    fi
+    input_run="$GITHUB_RUN_ID"
+    input_artifact="$INPUT_ARTIFACT"
+    [[ "$input_artifact" =~ ^[1-9][0-9]*$ && "$INPUT_MANIFEST_SHA256" =~ ^[0-9a-f]{64}$ ]]
+    check_file "$input_manifest" 4096
+    printf '%s  %s\n' "$INPUT_MANIFEST_SHA256" "$input_manifest" | sha256sum --check --strict
+    check_file "$input_file" "$input_maximum"
+    jq -e --arg stage "$input_stage" --arg file "$input_file" --argjson bytes "$(stat -c%s "$input_file")" '
+      .schema == 1 and .repository == env.GITHUB_REPOSITORY and .source == env.GITHUB_SHA and
+      .run == (env.GITHUB_RUN_ID | tonumber) and .attempt == (env.GITHUB_RUN_ATTEMPT | tonumber) and
+      .stage == $stage and .proof == $file and .bytes == $bytes and
+      .tools.run == (env.TOOLS_RUN | tonumber) and .tools.artifact == (env.TOOLS_ARTIFACT | tonumber) and
+      .tools.archiveSha256 == env.TOOLS_ARCHIVE_SHA256 and
+      .tools.sha256 == (if $stage == "compress" then env.COMPRESSOR_SHA256 else env.WRAPPER_SHA256 end) and
+      .guestKey == env.GUEST_KEY and .guestElfSha256 == env.GUEST_ELF and
+      (.sha256 | test("^[0-9a-f]{64}$")) and (.journal | test("^[0-9a-f]{64}$"))
+    ' "$input_manifest" >/dev/null
+    jq '{journal,guestKey,guestElfSha256,witnessSha256,capture,core}' "$input_manifest" > provenance.json
+    journal="$(jq -er .journal provenance.json)"
+    tool_sha="$WRAPPER_SHA256"
+    ;;
+  *) exit 2 ;;
+esac
+
+export JOURNAL="$journal"
+export INPUT_SHA256="$(jq -er .sha256 "$input_manifest")"
+bash "$research/zeno-validity-devnet/prove.sh" "$stage" "$work"
+check_file "$output" "$maximum"
+if [[ "$stage" = groth16 ]]; then
+  jq -e '
+    .schema == "zeno-settlement-r4-groth16-v1" and .version == "v2.0.0" and
+    .verificationKeySha256 == env.CIRCUIT_VK_SHA256
+  ' "$output" >/dev/null
+fi
+
+bytes="$(stat -c%s "$output")"
+digest="$(sha256sum < "$output" | cut -d ' ' -f 1)"
+if [[ "$stage" = groth16 ]]; then
+  printf '%s  %s\n' "$digest" "$output" > fixture.sha256
+fi
+jq --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+  --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg stage "$stage" \
+  --argjson inputRun "$input_run" --argjson inputArtifact "$input_artifact" --arg inputSha256 "$INPUT_SHA256" \
+  --argjson toolsRun "$TOOLS_RUN" --argjson toolsArtifact "$TOOLS_ARTIFACT" --arg toolsArchive "$TOOLS_ARCHIVE_SHA256" \
+  --arg toolSha256 "$tool_sha" --arg proof "$output" --argjson bytes "$bytes" --arg sha256 "$digest" '
+    . + {schema:1,$repository,$source,$run,$attempt,$stage,$proof,$bytes,$sha256,
+      input:{run:$inputRun,artifact:$inputArtifact,sha256:$inputSha256},
+      tools:{run:$toolsRun,artifact:$toolsArtifact,archiveSha256:$toolsArchive,sha256:$toolSha256}}
+  ' provenance.json > "$manifest"
+printf 'manifest_sha256=%s\n' "$(sha256sum < "$manifest" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+printf 'PAYABLE_RECURSION_VERIFIED %s %s %s\n' "$stage" "$bytes" "$digest"

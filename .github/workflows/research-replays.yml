@@ -26,6 +26,7 @@ on:
           - payable-core
           - payable-recursion-tools
           - payable-restore-check
+          - payable-recursion
 
 permissions:
   actions: read
@@ -1078,3 +1079,197 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: timeout --kill-after=30s 29m bash research/zeno-payable-statement/devnet/restore-capture.sh
+
+  payable-compress:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-recursion'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.compress.outputs.manifest_sha256 }}
+    env:
+      ZENO_CORE_MAX_BYTES: '2147483648'
+      ZENO_RECURSION_TIMEOUT_MINUTES: '320'
+      PROVER_CORE_CACHE_SIZE: '4'
+      FIX_RECURSION_SHAPES: 'true'
+      RAYON_NUM_THREADS: '4'
+      RUST_LOG: info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Select the recursion tools
+        id: tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select compress
+      - name: Select the completed payable Core proof
+        id: core
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORK: ${{ steps.tools.outputs.directory }}
+          RECURSION_TOOLS_ARCHIVE_BYTES: ${{ steps.tools.outputs.archive_bytes }}
+        run: bash research/zeno-payable-statement/ziren/recursion.sh select-core "$WORK"
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.core.outputs.run }}
+          artifact-ids: ${{ steps.core.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tools.outputs.run }}
+          artifact-ids: ${{ steps.tools.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - name: Verify the recursion tools and payable guest key
+        shell: bash
+        env:
+          WORK: ${{ steps.tools.outputs.directory }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh check "$WORK" "$GITHUB_ENV"
+      - name: Compress and verify the qualified payable Core proof
+        id: compress
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORK: ${{ steps.tools.outputs.directory }}
+          CORE_ARTIFACT: ${{ steps.core.outputs.artifact }}
+          CORE_ARCHIVE_SHA256: ${{ steps.core.outputs.archive_sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion.sh compress "$WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: payable-devnet-compressed-proof-${{ github.run_attempt }}
+          path: |
+            ${{ steps.tools.outputs.directory }}/compressed.bin
+            ${{ steps.tools.outputs.directory }}/compressed.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  payable-outer:
+    needs: payable-compress
+    if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-compress.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      manifest_sha256: ${{ steps.outer.outputs.manifest_sha256 }}
+    env:
+      RAYON_NUM_THREADS: '4'
+      RUST_LOG: info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Select the recursion tools and outer proof workspace
+        id: tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select outer
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.payable-compress.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tools.outputs.run }}
+          artifact-ids: ${{ steps.tools.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - name: Verify the recursion tools and payable guest key
+        shell: bash
+        env:
+          WORK: ${{ steps.tools.outputs.directory }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh check "$WORK" "$GITHUB_ENV"
+      - name: Construct and verify the payable BN254 outer proof
+        id: outer
+        shell: bash
+        env:
+          WORK: ${{ steps.tools.outputs.directory }}
+          INPUT_ARTIFACT: ${{ needs.payable-compress.outputs.artifact }}
+          INPUT_MANIFEST_SHA256: ${{ needs.payable-compress.outputs.manifest_sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion.sh outer "$WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: payable-devnet-outer-proof-${{ github.run_attempt }}
+          path: |
+            ${{ steps.tools.outputs.directory }}/outer.bin
+            ${{ steps.tools.outputs.directory }}/outer.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  payable-groth16:
+    needs: payable-outer
+    if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-outer.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 215
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GOGC: '60'
+      RUST_LOG: info
+      ZKM_IMM_WRAP_VK: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Select the recursion tools and reserve the circuit workspace
+        id: tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select groth16
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          artifact-ids: ${{ needs.payable-outer.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tools.outputs.run }}
+          artifact-ids: ${{ steps.tools.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - name: Verify the recursion tools and payable guest key
+        shell: bash
+        env:
+          WORK: ${{ steps.tools.outputs.directory }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh check "$WORK" "$GITHUB_ENV"
+      - name: Generate and verify the payable Groth16 proof
+        shell: bash
+        env:
+          WORK: ${{ steps.tools.outputs.directory }}
+          INPUT_ARTIFACT: ${{ needs.payable-outer.outputs.artifact }}
+          INPUT_MANIFEST_SHA256: ${{ needs.payable-outer.outputs.manifest_sha256 }}
+        run: bash research/zeno-payable-statement/ziren/recursion.sh groth16 "$WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-groth16-proof-${{ github.run_attempt }}
+          path: |
+            ${{ steps.tools.outputs.directory }}/fixture.json
+            ${{ steps.tools.outputs.directory }}/fixture.sha256
+            ${{ steps.tools.outputs.directory }}/groth16.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90

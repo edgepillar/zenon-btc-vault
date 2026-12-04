@@ -34,10 +34,38 @@ case "$1" in
       .workflow_run.id == (env.TOOLS_RUN | tonumber) and .workflow_run.head_sha == env.TOOLS_SOURCE and
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
     ' >/dev/null
-    free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')"
-    test "$free_bytes" -ge "$((10 * 1024**3 + 2 * TOOLS_ARCHIVE_BYTES))"
-    work="$(mktemp -d "$RUNNER_TEMP/payable-recursion-tools.XXXXXX")"
-    printf 'run=%s\nartifact=%s\ndirectory=%s\n' "$TOOLS_RUN" "$TOOLS_ARTIFACT" "$work" >> "$GITHUB_OUTPUT"
+    stage="${2:-tools}"
+    base="$RUNNER_TEMP"
+    free_bytes="$(df -PB1 "$base" | awk 'NR == 2 { print $4 }')"
+    case "$stage" in
+      tools) minimum="$((10 * 1024**3 + 2 * TOOLS_ARCHIVE_BYTES))" ;;
+      compress|outer|groth16)
+        target_gib=32
+        circuit_bytes=0
+        if [[ "$stage" = groth16 ]]; then
+          target_gib=42
+          # The four files in the pinned v2.0.0 circuit archive.
+          circuit_bytes=15535514416
+          if [[ -d /mnt && -w /mnt ]]; then
+            mounted="$(df -PB1 /mnt | awk 'NR == 2 { print $4 }')"
+            if [[ "$mounted" -gt "$free_bytes" ]]; then
+              base=/mnt
+              free_bytes="$mounted"
+            fi
+          fi
+        fi
+        memory_kib="$(awk '/^(MemTotal|SwapTotal):/ {sum += $2} END {print sum}' /proc/meminfo)"
+        swap_gib="$((target_gib - memory_kib / 1024**2))"
+        if [[ "$swap_gib" -lt 0 ]]; then swap_gib=0; fi
+        minimum="$(((13 + swap_gib) * 1024**3 + 2 * TOOLS_ARCHIVE_BYTES + circuit_bytes))"
+        ;;
+      *) exit 2 ;;
+    esac
+    printf 'PAYABLE_RECURSION_SPACE %s free=%s minimum=%s\n' "$stage" "$free_bytes" "$minimum"
+    test "$free_bytes" -ge "$minimum"
+    work="$(mktemp -d "$base/payable-recursion-$stage.XXXXXX")"
+    printf 'run=%s\nartifact=%s\ndirectory=%s\narchive_bytes=%s\n' \
+      "$TOOLS_RUN" "$TOOLS_ARTIFACT" "$work" "$TOOLS_ARCHIVE_BYTES" >> "$GITHUB_OUTPUT"
     ;;
   check)
     cd "$2"
@@ -59,6 +87,14 @@ case "$1" in
       sha256sum --check --strict
     chmod 0500 validity-wrapper
     timeout 90s ./validity-wrapper guest-key | grep -Fx "SETTLEMENT_GUEST_KEY $GUEST_KEY"
+    if [[ "$#" -eq 3 ]]; then
+      {
+        printf 'GUEST_ELF=%s\nGUEST_KEY=%s\n' "$GUEST_ELF" "$GUEST_KEY"
+        printf 'COMPRESSOR_SHA256=%s\nWRAPPER_SHA256=%s\n' "$COMPRESSOR_SHA256" "$WRAPPER_SHA256"
+        printf 'TOOLS_RUN=%s\nTOOLS_ARTIFACT=%s\n' "$TOOLS_RUN" "$TOOLS_ARTIFACT"
+        printf 'TOOLS_ARCHIVE_SHA256=%s\n' "$TOOLS_ARCHIVE_SHA256"
+      } >> "$3"
+    fi
     printf 'PAYABLE_RECURSION_TOOLS_VERIFIED %s %s %s\n' "$TOOLS_SOURCE" "$TOOLS_RUN" "$TOOLS_ARTIFACT"
     ;;
   *) exit 2 ;;
