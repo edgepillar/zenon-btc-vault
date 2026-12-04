@@ -193,3 +193,37 @@ wide arithmetic. The digest uses a fixture encoding. The verifier still
 needs the consensus-authenticated commitment, epoch transitions, key
 registration with proof of possession, canonical QC bytes and the
 selected Bitcoin anchor and Settlement rules.
+
+## Full-width committee scaling and ParentQC
+
+Vault revision `2bdb2096c4317f7698df173fe42d79acd25e6161` measured
+the committed committee on hosted Linux amd64 with Go 1.26.8 and gnark
+v0.16.5. Each size ran in its own process with `GOMEMLIMIT=12GiB`.
+Every synthetic member carried a 256-bit weight. At each size the R1CS
+accepted a valid weighted quorum and rejected a valid signature below
+quorum under the same ordered commitment.
+
+| Pillars | R1CS constraints | Compile | Accepted solve | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 3,331,160 | 11.19 s | 1.27 s | 3,497,112 KiB |
+| 32 | 6,725,220 | 25.87 s | 1.83 s | 6,608,144 KiB |
+| 64 | 11,187,669 | 58.20 s | 4.59 s | 11,895,192 KiB |
+| 100 | 16,231,609 | 114.00 s | 8.27 s | 13,003,204 KiB |
+
+The same dispatch measured the eight-member committed profile and its
+ParentQC successor link in separate test processes with
+`GOMEMLIMIT=4GiB`. Peak RSS covers each whole test process.
+
+| Profile | R1CS constraints | Compile | First accepted solve | Peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Committed committee | 3,331,160 | 11.10 s | 1.22 s | 3,503,084 KiB |
+| Committed committee plus ParentQC link | 3,520,340 | 11.93 s | 1.21 s | 3,648,300 KiB |
+
+The successor link adds 189,180 constraints. Its controls reject a
+successor's distinct state root in place of the certified parent's root
+and reject a wrapping successor height. The 100-member profile
+compiled and solved within the hosted runner's memory budget, reaching
+12.40 GiB RSS. Setup, proving-key size and throughput require separate
+measurements before choosing between a single circuit and reusable
+epoch authentication.
+[Scaling and ParentQC measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)

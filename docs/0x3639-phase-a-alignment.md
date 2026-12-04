@@ -1,0 +1,112 @@
+# Phase A alignment with Momentum-Mahi
+
+This note compares Vault's Phase A checkpoint fixtures with the Momentum-Mahi
+specification at `242c63c567ad69dcd7388043a6b904a30e62a3e4`. The shared
+deliverable is a canonical checkpoint acceptance vector covering the Zenon
+certificate, the authenticated epoch roster and the Bitcoin commitment.
+[Reviewed upstream revision](https://github.com/0x3639/zenon-consensus-upgrade/tree/242c63c567ad69dcd7388043a6b904a30e62a3e4)
+
+## 1. Bitcoin checkpoint commitment
+
+| Profile | Bitcoin commitment | Relevant boundary |
+| --- | --- | --- |
+| Historical 44-byte v4 proposal | `ZNN1` + epoch (4B) + height (8B) + 16B state root prefix + 12B QC hash prefix | The two truncated fields have separate generic collision bounds of roughly 64 and 48 bits. |
+| Vault 48-byte fixture | `ZNN1` + epoch (4B) + height (8B) + one full 32B SHA-256 digest | The digest commits to the full chain context, Momentum hash, state root and QC hash. The generic collision work factor is roughly 2^128. |
+| Current v5 proposal | A BIP341 output key that commits to an upstream checkpoint preimage | The source specifies full-width Momentum and state-root hashes, Bitcoin burial and a matching authenticated QC. |
+
+[Historical v4 wire fields](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/bitcoin-l2/trust-minimized-btc-bridge.md#L144-L151)
+· [Current v5 Taproot proposal](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/bitcoin-l2/trust-minimized-btc-bridge.md#L134-L147)
+
+The 48-byte fixture is a reproducible direct-commitment profile with a four-byte
+payload increase over v4. Its source vector uses chain 1777, epoch 9, height 144
+and consecutive byte ranges for genesis, Momentum hash, state root and QC hash.
+The corresponding 50-byte script is `6a30` followed by this payload.
+
+```text
+5a4e4e310000000900000000000000908ad330b54b3b3f320d14a06f986fa0b71a8a425e71db77f608539f00a4ce778b
+```
+
+The Bitcoin Core regtest and rust-bitcoin 0.32.11 checks cover this script,
+its containing transaction, the proof of work and the winning of two supplied
+branches after a reorg. The historical mainnet run checked 32,258 headers,
+including the first changed target at height 32,256 (`0x1d00d86a`). These
+checks support the direct-commitment vector and historical header arithmetic.
+[Wire vector](../tests/test_phase_a_anchor.py)
+· [Bitcoin regtest and historical retarget](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47231337836/job/144698932525)
+
+For the v5 profile, publish the exact checkpoint preimage and one accepted
+Taproot output-key vector. The current prose calls the preimage 88 bytes and
+the listed fields total 95 bytes. Pin the field lengths, chain ID width,
+TapTweak domain, internal key and script bytes alongside the QC. Keep
+Bitcoin chain selection, burial, and the conflicting-QC rule in the same
+conformance suite.
+
+## 2. Momentum and authenticated epoch context
+
+The upstream Stage 1 v3 format specifies the 208-byte hash preimage and its
+32-byte `StateRoot`. The v5 draft specifies a v4 `seal_qc` field, outside
+`ComputeHash()`, with epoch, signer bitmap, compressed G2 signature and an
+optional FROST signature. The Vault ParentQC cost fixture authenticates a
+synthetic certificate over a v3 parent and checks that a consecutive
+successor references that exact parent. The selected state root belongs
+to the certified header.
+[Upstream Momentum wire types](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/virtual-momentum-projection.md#L87-L125)
+· [ParentQC fixture](../research/authorization-proof/cmd/phase-a-qc-cost/parent_qc_link_test.go)
+
+The integration needs interoperable bytes for the chosen certificate profile,
+including the exact signing transcript and hash-to-curve domain, bitmap bit
+order and unused bits, compressed point decoding, and which certified
+Momentum supplies the exposed root. Include a vector that pairs a valid
+certificate with a successor's distinct state root and requires refusal.
+
+The upstream draft orders eligible Pillars by producer identity and defines
+strict `3 * signed > 2 * total` with checked 128-bit arithmetic. It specifies
+a BLS proof-of-possession message bound to chain ID, address and public key.
+The verifier needs a canonical manifest commitment and an authenticated
+epoch-transition proof from a trusted cutoff, with registration and proof of
+possession checked before admitting keys. Cover stale epochs, reordered
+members, duplicate keys and boundary quorum.
+[Upstream ordering, weights and PoP](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/system-model-and-crypto.md#L15-L33)
+· [PoP and certified terminal cutoff](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/system-model-and-crypto.md#L79-L90)
+
+## 3. BN254 cost of BLS12-381 certification
+
+| Pillars | R1CS constraints | Compile | Accepted solve | Peak RSS (KiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 3,331,160 | 11.19 s | 1.27 s | 3,497,112 |
+| 32 | 6,725,220 | 25.87 s | 1.83 s | 6,608,144 |
+| 64 | 11,187,669 | 58.20 s | 4.59 s | 11,895,192 |
+| 100 | 16,231,609 | 114.00 s | 8.27 s | 13,003,204 |
+
+The individual measurements use full-width 256-bit synthetic stakes.
+The eight-member ParentQC successor link adds 189,180 constraints.
+The resulting 3,520,340-constraint profile compiled in 11.93 s, solved
+the first accepted witness in 1.21 s and reached 3,648,300 KiB peak RSS.
+The 100-member process measured 12.40 GiB peak RSS for compilation and
+solving. For a proving service, measure key size, setup and proving
+latency and compare against an epoch authentication proof that can be
+reused across checkpoints.
+[Measurement method and results](checkpoint-verifier.md#full-width-committee-scaling-and-parentqc)
+· [Exact hosted attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
+
+## 4. Lane A PTLC and Taproot adaptor
+
+On the isolated `go-zenon-v1@124b4ced` node, a confirmed `PointTypeBIP340`
+lock preceded each Bitcoin spend. Both nonce parities used Taproot MuSig2,
+a TRUC v3 parent and a zero-value P2A anchor. The recipient's separate
+extraction process consumed the active regtest block's raw transaction
+witness and validated the 32-byte scalar against the locked point. The
+node confirmed the recipient's exact ZNN credit. The controls checked
+the unfinished witness, changed sighash, wrong point, and abandoned nonce
+session. A withheld completion left the depositor's CSV refund and the
+Zenon locker’s reclaim available.
+[Lane A CI on main](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47377699137)
+· [Locked adaptor dependencies](../research/lane-a-adaptor/Cargo.lock)
+
+The harness budgets Bitcoin inclusion and confirmation against CSV and
+time for the Zenon claim against `ExpirationTime`. A completed signature
+can expose the scalar to anyone with the presignature before confirmation.
+The recipient fixture uses a confirmed block lookup and the timing tests
+cover Bitcoin and Zenon branch changes. A deployment needs explicit
+mempool and reorg assumptions, durable signer state policy and independent
+cryptographic review.
