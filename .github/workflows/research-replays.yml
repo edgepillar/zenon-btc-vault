@@ -19,6 +19,7 @@ on:
           - registered-release
           - registered-release-historical
           - paired-csv
+          - paired-confirmation-historical
           - babe-archive
           - payable-capture
           - payable-paired-capture
@@ -523,7 +524,9 @@ jobs:
           ' "$work/audit.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
   cutoff:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'paired-csv'
+    if: >-
+      github.repository == 'edgepillar/zenon-btc-vault' &&
+      (inputs.profile == 'paired-csv' || inputs.profile == 'paired-confirmation-historical')
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -642,6 +645,7 @@ jobs:
           bash .github/scripts/recover-paired-proof-b.sh
 
       - name: Replay the original funding chain without keys
+        if: inputs.profile == 'paired-csv'
         timeout-minutes: 2
         shell: bash
         working-directory: retained-handoff
@@ -663,12 +667,43 @@ jobs:
           PY
 
       - name: Refuse both original Taproot payouts at the CSV cutoff and after a funding reorg
+        if: inputs.profile == 'paired-csv'
         timeout-minutes: 2
         shell: bash
         run: |
           work="$PAYABLE_RESTORE"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -B -m tests.regtest_retained_proof_b_cutoff "$work" "$work/bitcoind" "$work/csv-replay"
+
+      - name: Confirm both archived original packages using the paired release entry point
+        if: inputs.profile == 'paired-confirmation-historical'
+        timeout-minutes: 7
+        shell: bash
+        env:
+          SUBMISSION_SHA: ${{ steps.witness.outputs.submission_sha }}
+        run: |
+          umask 077
+          work="$PAYABLE_RESTORE"
+          bundle="$work/recovered-proof-b/payable-proof-b.json"
+          receipt="$work/recovered-proof-b/receipt.json"
+          jq -e '{schema:1,submissionSha256,instance,bundleSha256:.proofB.sha256,
+            verifyingKeySha256:.proofB.keySha256}' "$receipt" > "$work/proof-b-receipt.json"
+          bash research/zeno-payable-statement/devnet/confirm-paired-release.sh \
+            "$work" "$GITHUB_WORKSPACE/retained-audit" "$GITHUB_WORKSPACE/retained-handoff" \
+            "$bundle" "$work/proof-b-receipt.json" "$SUBMISSION_SHA"
+          jq -e --arg instance "$REGISTERED_INSTANCE" '
+            .proofB.instance == $instance and .bitcoinHandoff.walletSupport == "disabled" and (.payouts | length) == 2
+          ' "$work/bitcoin/multi-asset-release.json" >/dev/null
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.profile == 'paired-confirmation-historical'
+        with:
+          name: archived-paired-confirmation-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_RESTORE }}/bitcoin/verified-authorizations.json
+            ${{ env.PAYABLE_RESTORE }}/bitcoin/multi-asset-release.json
+            ${{ env.PAYABLE_RESTORE }}/bitcoin/proof-b-regtest-command.json
+          if-no-files-found: error
+          retention-days: 90
 
   archived-profile:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'babe-archive'
@@ -1588,17 +1623,9 @@ jobs:
         run: |
           work="$PAYABLE_RELEASE_WORK"
           bash .github/scripts/install-bitcoind.sh "$work"
-          receipt="$work/proof-b-receipt.json"
-          cd release-auditor
-          timeout --kill-after=10s 6m python3 -B -m vault_evidence.payable_regtest_release \
-            "$work" "$PAYABLE_SUBMISSION_SHA256" \
-            --signature-verifier "$work/verify-signatures" \
-            --proof-a-verifier "$work/checker/verify-groth16" --proof-a-key "$work/checker/groth16_vk.bin" \
-            --proof-b-verifier "$work/release-proof" --proof-b "$work/payable-proof-b.json" \
-            --proof-b-sha256 "$(jq -er .bundleSha256 "$receipt")" \
-            --proof-b-key-sha256 "$(jq -er .verifyingKeySha256 "$receipt")" \
-            --registered-instance "$(jq -er .instance "$receipt")" \
-            --regtest-source "$GITHUB_WORKSPACE/regtest-source" --bitcoind "$work/bitcoind"
+          bash research/zeno-payable-statement/devnet/confirm-paired-release.sh \
+            "$work" "$GITHUB_WORKSPACE/release-auditor" "$GITHUB_WORKSPACE/regtest-source" \
+            "$work/payable-proof-b.json" "$work/proof-b-receipt.json" "$PAYABLE_SUBMISSION_SHA256"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ !cancelled() && (steps.confirm.outcome == 'success' || steps.confirm.outcome == 'failure') }}
         with:

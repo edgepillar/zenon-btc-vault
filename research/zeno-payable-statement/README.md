@@ -85,6 +85,9 @@ The release job verifies the signed acceptance and Proof A again, proves
 the registered two-payout instance, and verifies Proof B before Bitcoin
 Core confirms the original packages on wallet-disabled regtest. The proof
 and the Bitcoin confirmation are retained as distinct workflow artifacts.
+`paired-confirmation-historical` exercises the same confirmation entry
+point using the pinned archived Settlement and Proof B. It verifies both
+original signed transactions on a restored, wallet-disabled regtest node.
 
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
