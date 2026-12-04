@@ -37,10 +37,17 @@ proofs before it writes the candidate commitment and journal. The cold
 checkpoint includes only the disposable Zenon chain databases.
 [Devnet capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/job/143553856186)
 
-The payable guest workflow now pins the admitted proposal archive to
-its source revision and producer run. It checks the guest ELF and key
-against the qualified synthetic run and compares the resulting journal
-with the devnet host replay. Proof generation and a proof-bearing
-`SubmitBatch` remain open.
+The [research workflow](../../.github/workflows/research-replays.yml)
+provides separate `payable-capture` and `payable-guest` dispatch profiles.
+The guest profile pins the archived proposal to its source revision and
+producer run. It checks the guest ELF and key against the qualified
+synthetic run and compares the resulting journal with the devnet host
+replay. A new capture has its own proposal, journal and producer identity.
+The statement conformance check runs on ordinary pull requests and pushes.
+
+The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
+links the archived proof-bearing payable submission. A fresh proof-bearing
+`SubmitBatch` for an integrated payable revision requires separate
+qualification of its guest, verifying key and accepted state receipt.
 
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)

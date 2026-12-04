@@ -20,6 +20,8 @@ on:
           - registered-release-historical
           - paired-csv
           - babe-archive
+          - payable-capture
+          - payable-guest
 
 permissions:
   actions: read
@@ -723,3 +725,150 @@ jobs:
               --instance "$REGISTERED_INSTANCE" --proof-b-key-sha256 "$PROOF_B_KEY_SHA256" \
               --projected-key-sha256 "$PROJECTED_VK_SHA256" \
               --arkworks-checker "$GITHUB_WORKSPACE/g16-source/target/release/examples/verify_projected_proof"
+
+  payable-capture:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-capture'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+      GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_1: 'git@github.com:'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Bind the pending proposal to admitted devnet inputs
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-devnet.XXXXXX")"
+          printf 'PAYABLE_CAPTURE=%s\n' "$work" >> "$GITHUB_ENV"
+          timeout --kill-after=20s 53m bash research/zeno-payable-statement/devnet/run.sh "$work"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-proposal
+          path: |
+            ${{ env.PAYABLE_CAPTURE }}/pending.json
+            ${{ env.PAYABLE_CAPTURE }}/assigned-inputs.json
+            ${{ env.PAYABLE_CAPTURE }}/proposal.json
+            ${{ env.PAYABLE_CAPTURE }}/statement.json
+            ${{ env.PAYABLE_CAPTURE }}/targets.json
+            ${{ env.PAYABLE_CAPTURE }}/capture.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-checkpoint
+          path: ${{ env.PAYABLE_CAPTURE }}/checkpoint.tar
+          if-no-files-found: error
+          retention-days: 30
+
+  payable-guest:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-guest'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 57
+    env:
+      CAPTURE_RUN: '46907572606'
+      CAPTURE_JOB: '143553856186'
+      CAPTURE_SOURCE: df417f016e275443c8680155f8166ddfeda2fa00
+      CAPTURE_ARTIFACT: '15622162656'
+      CAPTURE_BYTES: '14932'
+      CAPTURE_SHA256: ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e
+      JOURNAL: 39140a0f3d6772de72888cc854d44204d192dbbe1d9800cdd1c710fd430fc246
+      GUEST_ELF: bede918cd3d285cd5cca9b6806f2767797a66df0a924e5a822b5eb47bc0616dd
+      GUEST_KEY: '0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da'
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_COUNT: '2'
+      GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+      GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+      GIT_CONFIG_VALUE_1: 'git@github.com:'
+      RAYON_NUM_THREADS: '4'
+      CARGO_BUILD_JOBS: '3'
+      RUSTFLAGS: '-C target-cpu=x86-64-v3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.25.4'
+          cache: false
+      - name: Verify the source and archive for the admitted devnet proposal
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-guest.XXXXXX")"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((23 * 1024 * 1024 * 1024))"
+          printf 'PAYABLE_GUEST_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
+          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ARTIFACT"
+          timeout 20s gh api "$run" | jq -e '
+            .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
+            .head_sha == env.CAPTURE_SOURCE and .event == "pull_request" and
+            .status == "completed" and .conclusion == "success"
+          ' >/dev/null
+          timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
+            any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == (env.CAPTURE_JOB | tonumber)
+              and .name == "capture" and .conclusion == "success"
+              and any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
+          ' >/dev/null
+          timeout 20s gh api "$artifact" | jq -e '
+            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "payable-devnet-proposal" and
+            .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
+            .digest == ("sha256:" + env.CAPTURE_SHA256) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
+            .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
+            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          ' >/dev/null
+          timeout 30s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
+            research/zeno-payable-statement/ziren/read-witness.py "$CAPTURE_BYTES" "$CAPTURE_SHA256" "$work/witness.json"
+      - name: Build the pinned payable guest and Ziren host
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          umask 077
+          work="$PAYABLE_GUEST_WORK"
+          export CARGO_HOME="$work/cargo" GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+          if ! command -v protoc >/dev/null; then
+            timeout 180s sudo apt-get -q update
+            timeout 180s sudo apt-get -q install -y protobuf-compiler
+          fi
+          timeout --kill-after=10s 37m bash research/zeno-batch-proof/ziren/build.sh "$work" '' '' \
+            "$GITHUB_WORKSPACE/research/zeno-payable-statement"
+      - name: Check the journal, guest key and refusal controls
+        timeout-minutes: 10
+        shell: bash
+        env:
+          ZENO_GUEST_MAX_CYCLES: '1200000000'
+        run: |
+          cd "$PAYABLE_GUEST_WORK"
+          elf="$(find target/release/build -type f -name vault-guest)"
+          test -f "$elf"
+          printf '%s  %s\n' "$GUEST_ELF" "$elf" | sha256sum --check --strict
+          timeout 90s target/release/simple-go-host guest-key | grep -Fx "BATCH_GUEST_KEY $GUEST_KEY"
+          timeout --kill-after=10s 7m target/release/simple-go-host execute witness.json "$JOURNAL"
