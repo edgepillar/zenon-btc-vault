@@ -5,7 +5,34 @@ on:
     branches: [main]
     paths:
       - .github/workflows/research-replays.yml
+      - .github/scripts/install-bitcoind.sh
       - .github/scripts/verify-registered-release-uploads.sh
+      - mock_release.py
+      - 'regtest*.py'
+      - withdrawal_authorization.py
+      - 'research/authorization-proof/cmd/release-proof/**'
+      - research/authorization-proof/go.mod
+      - research/authorization-proof/go.sum
+      - 'research/authorization-proof/internal/bitsha3/**'
+      - research/babe-profile-replay/verify_projected_proof.rs
+      - research/zeno-native-checkpoint/verify-signatures.go
+      - research/zeno-release-audit/build-checker.sh
+      - research/zeno-release-audit/verify.go
+      - tests/__init__.py
+      - tests/regtest_retained_proof_b_cutoff.py
+      - tests/regtest_staged_taproot.py
+      - vault_evidence/__init__.py
+      - 'vault_evidence/*_audit.py'
+      - vault_evidence/archives.py
+      - vault_evidence/babe_profile.py
+      - vault_evidence/bitcoin_witness.py
+      - vault_evidence/check_statement.py
+      - vault_evidence/native_checkpoint.py
+      - vault_evidence/native_release.py
+      - vault_evidence/proofs.py
+      - vault_evidence/regtest_capture.py
+      - vault_evidence/regtest_release.py
+      - vault_evidence/release_proof_regtest.py
   workflow_call:
     inputs:
       profile:
