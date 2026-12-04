@@ -1,8 +1,11 @@
 # Workflow consolidation and evidence history
 
-The three active workflows cover [Bitcoin regtest](../.github/workflows/regtest.yml),
+PR #16 consolidated the baseline into [Bitcoin regtest](../.github/workflows/regtest.yml),
 [Zeno evidence and Settlement checks](../.github/workflows/zeno-checks.yml), and the
-[end-to-end release](../.github/workflows/zeno-release-e2e.yml). The end-to-end run
+[end-to-end release](../.github/workflows/zeno-release-e2e.yml). The current
+research workflows also include [replays](../.github/workflows/research-replays.yml)
+and the [Lane A adaptor prototype](../.github/workflows/lane-a-ptlc.yml).
+The end-to-end run
 builds its proving tools from pinned source into empty caches. Each proof stage
 uses output from the current workflow run and checks its digest before use.
 The merge checks for PR #16 are Bitcoin regtest and Zeno evidence and
@@ -23,6 +26,39 @@ The recorded outcomes and source identities below also apply after expiration.
 | Fresh proof-bearing SubmitBatch and registered release | [Live validity](../research/zeno-validity-devnet/README.md), [Release evidence audit](../research/zeno-release-audit/README.md) |
 | Native checkpoint and offline signature replay | [Native checkpoint](../research/zeno-native-checkpoint/README.md) |
 | Mainnet header sample | [Observation and scope](../research/mainnet-readiness/README.md), [Original workflow](https://github.com/edgepillar/zenon-btc-vault/blob/066b29b30adbec3aaf62b9497869545752bfa39f/.github/workflows/mainnet-readiness.yml) |
+
+## Multi-asset and payable evidence
+
+| Scope | Revision | Verified result |
+| --- | --- | --- |
+| Bitcoin caller on `main` | `8c35603d40a9c233e1c0903e058d3cad26a27669` | The pinned caller matches the PR #19 fixture byte for byte. Bitcoin Core regtest checks two payouts from synthetic authorizations. [Main regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47379925143) |
+| PR #19 contract and Phase 1 handoff | `063eb81102b4646d49fed1cde66925f6e7123e44` | The pinned SDK executes both caller-scoped vaults. The hosted isolated devnet checks Phase 1 Settlement paths against its selected checkpoints. Bitcoin Core regtest confirms both original Taproot payouts. [Technical review](https://github.com/edgepillar/zenon-btc-vault/pull/19#issuecomment-7370888078) · [Hosted handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46892305108/job/143499333897) |
+| PR #20 statement and native replay | `65e8fa987716d0ae3d03ddf31229c51b11b3366d` | The node and executor derive matching journals and input-chain links for 1, 2, 7 and 64 calls. The native executor replays the PR #19 WASM in a seven-call batch. The technical review ran at `d5e769e`. The later revision expands CI path filters. [Technical review](https://github.com/edgepillar/zenon-btc-vault/pull/20#issuecomment-7370948717) · [Hosted statement check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142875723/job/144382871998) |
+| PR #20 devnet capture | `65e8fa987716d0ae3d03ddf31229c51b11b3366d` | The isolated chain verifies admission of seven unconsumed calls after four accepted setup batches. The host derives the candidate commitment and journal. [Hosted capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142876032/job/144382873689) |
+| PR #20 guest execution | `65e8fa987716d0ae3d03ddf31229c51b11b3366d` | The pinned Ziren guest reproduces the host journal from the archived proposal below. [Hosted guest check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142876045/job/144382886567) |
+| Archived paired payable acceptance | `eb6b4bd2d15517119ab80fb33145adcb13b1b38c` | Groth16 recovery and the isolated payable Settlement submission succeeded in the recovery run. The original attempt failed at its Groth16 job. [Recovery submission](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47012441839/job/143933776915) · [Original attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46978917384/job/143916315488) |
+| Archived paired payout cutoff replay | `19789abac08d2c24a56d1afda0b7038d289983d7` | Replays the pinned payable acceptance and Proof B, then checks the original paired payouts at the CSV cutoff and after a funding reorg on Bitcoin regtest. [Cutoff replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47324672599/job/145012649833) |
+
+The guest check consumes the
+[14,932-byte proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/artifacts/15622162656)
+from producer revision `df417f016e275443c8680155f8166ddfeda2fa00`,
+run `46907572606`, attempt 1. Its SHA-256 is
+`ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e`.
+GitHub's retention window ends on 1 January 2027 at 15:18:45 UTC.
+A newer devnet capture has its own source and artifact identity.
+
+Both draft PRs have conflict-free Git merge trees against the observed
+`main` revision above. Their hosted results apply to the listed revisions.
+The combined trees still require their own qualification. Consolidate the
+research jobs into the existing workflows before integration. Keep the
+long devnet and guest runs scoped to their own inputs.
+
+For the multi-asset release, the remaining checks include authenticated
+checkpoint selection, funding ownership, one payout per Bitcoin outpoint and
+refund reconciliation. A fresh proof-bearing run against the reconciled
+payable integration needs its own guest, key, input range, and acceptance
+receipt bindings. The archived paired acceptance uses its frozen revisions.
+The archived three-call proof uses a separate journal domain.
 
 ## Historical proving tool archives
 

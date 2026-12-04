@@ -2,9 +2,18 @@
 
 ## Research branch status
 
-- `multi-asset-vault-contract` at `063eb81` remains the separate contract fixture in PR #19.
-- `payable-settlement-inputs` at `65e8fa9` remains the active payable-input research line in PR #20.
-- Earlier `payable-*` experiment refs and `archive/praxis-lab-2026-12-02` retain historical source and run evidence.
+- [PR #19](https://github.com/edgepillar/zenon-btc-vault/pull/19) contains the
+  multi-asset contract and Phase 1 handoff. The Bitcoin caller also has a
+  separate compatibility check on `main`.
+- [PR #20](https://github.com/edgepillar/zenon-btc-vault/pull/20) contains the
+  payable-input statement, native replay, and guest execution. It builds the
+  contract at the pinned PR #19 revision.
+- The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
+  preserves the retired branch tips, including earlier payable experiments
+  and the frozen Praxis lab.
+
+[Multi-asset and payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
+records the exact revisions and the remaining release checks.
 
 ## Fixed-recipient Bitcoin vault
 
