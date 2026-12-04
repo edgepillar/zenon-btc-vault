@@ -28,6 +28,7 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS, encode_bitcoin_target
 
+from .bitcoin_witness import capture_witness_block
 from .proofs import b64, check_proof, digest32, read_json, read_leaf, word, write_private
 from .regtest_capture import prepare_registration
 
@@ -90,11 +91,21 @@ def prepare(work, bitcoind, *, taproot=False):
     print(f"RELEASE_REGTEST_REGISTERED {bitcoin['tip']} {sha256(bytes.fromhex(registered.signed_transaction)).hexdigest()}")
 
 
-def verify_contract(work, registration):
+def registered_target(work, registration):
     withdrawal = Withdrawal(**registration["withdrawal"])
     target = encode_bitcoin_target(withdrawal, REGTEST_GENESIS)
     with (work / "target.hex").open("rb") as source:
         require(source.read(402) == target.hex().encode("ascii") + b"\n", "Selected Bitcoin target differs")
+    return withdrawal, target
+
+
+def verify_contract(work, registration):
+    withdrawal, target = registered_target(work, registration)
+    target_digest, proposal, pending, _ = verify_proposed_authorization(work, target)
+    return withdrawal, target, target_digest, proposal, pending
+
+
+def verify_proposed_authorization(work, target):
     pending = read_json(work / "pending.json", 8192)
     require((pending["schema"], pending["chainId"], pending["domain"], pending["batch"]) == (1, 69, 1, 4),
             "Pending proposal uses an unexpected profile")
@@ -113,7 +124,42 @@ def verify_contract(work, registration):
     for leaf, (key, value) in zip(evidence["proofs"], ((b"\x00\x02", MODULE), (b"\x00\x03", b"\x00"), (b"\x01", target_digest))):
         require(b64(leaf["value"]) == value, "Authorization state leaf differs")
         check_proof(sha3_256(contract + key).digest(), post_state, b64(leaf["proof"]), value)
-    return withdrawal, target, target_digest, proposal, pending
+    return target_digest, proposal, pending, evidence
+
+
+def verify_settlement_paths(acceptance, commitment, end):
+    batch_key = b"\x02" + pack(">IQ", 1, 4)
+    cursor_key = b"\x03" + pack(">I", 1)
+    anchor_key = b"\xf1" + pack(">I", 1)
+    next_anchor = pack(">QQ", 5, 7) + end
+    stages = (("before", 4, 4, None), ("resumed", 4, 4, None),
+              ("accepted", 7, 5, next_anchor), ("eligible", 7, 5, next_anchor))
+    entries = {}
+    for name, consumed, next_batch, anchor in stages:
+        view = acceptance[name]
+        cursor = read_leaf(view, "cursor", cursor_key)
+        require(cursor is not None and (word(cursor, 0), word(cursor, 1)) == (consumed, next_batch) and
+                (view["consumed"], view["nextBatch"]) == (consumed, next_batch),
+                f"The {name} Settlement cursor differs")
+        require(read_leaf(view, "anchor", anchor_key) == anchor, f"The {name} Settlement input link differs")
+        entries[name] = read_leaf(view, "batch", batch_key)
+
+    before, resumed, accepted, eligible = (acceptance[name] for name, *_ in stages)
+    require(entries["before"] is None and entries["resumed"] is None,
+            "Expected the proposal to be absent at both pre-submission checkpoints")
+    require(accepted["receiveCode"] == 1 and 0 < before["height"] < resumed["height"] <
+            accepted["height"] < eligible["height"], "Expected a successful receive followed by eligibility")
+    entry = entries["eligible"]
+    require(entry is not None and entry == entries["accepted"], "Accepted batch changed before eligibility")
+    require(entry[96:320] == commitment[46:270] and word(entry, 0) == int.from_bytes(commitment[:2], "big") and
+            word(entry, 1) == int.from_bytes(commitment[30:38], "big") and
+            word(entry, 2) == int.from_bytes(commitment[38:46], "big"),
+            "Settlement entry does not commit to the proposed execution")
+    submitted, deadline = word(entry, 12), word(entry, 13)
+    require(0 < submitted <= accepted["height"] < deadline == eligible["finalizeAtHeight"] and
+            eligible["height"] >= deadline and deadline - submitted == 30 and word(entry, 16) == 0,
+            "The selected devnet entry is ineligible")
+    return deadline
 
 
 def verify_eligible_batch(work, proposal, pending):
@@ -127,27 +173,11 @@ def verify_eligible_batch(work, proposal, pending):
             fixture["journal"] == acceptance["journal"] == statement["journal"], "Acceptance differs from the verified pending proposal")
     proof = bytes.fromhex(fixture["proof"])
     require(len(proof) == 256 and sha256(proof).hexdigest() == acceptance["proofSha256"], "The accepted proof digest differs")
-    batch_key = bytes([2]) + pack(">IQ", 1, 4)
-    cursor_key = bytes([3]) + pack(">I", 1)
-    anchor_key = bytes([241]) + pack(">I", 1)
     before, accepted, eligible = (acceptance[name] for name in ("before", "accepted", "eligible"))
     require((before["height"], before["hash"], before["root"]) == (pending["height"], pending["hash"], pending["root"]),
             "The independently selected devnet checkpoint differs")
-    require(read_leaf(before, "batch", batch_key) is None, "Proposal was already accepted when proving started")
-    require(accepted["receiveCode"] == 1 and before["height"] < accepted["height"] < eligible["height"],
-            "Expected a successful receive followed by eligibility")
-    entry = read_leaf(eligible, "batch", batch_key)
-    require(entry is not None and entry == read_leaf(accepted, "batch", batch_key), "Accepted batch changed before eligibility")
-    require(entry[96:320] == proposal[46:270] and word(entry, 0) == int.from_bytes(proposal[:2], "big") and
-            word(entry, 1) == int.from_bytes(proposal[30:38], "big") and word(entry, 2) == int.from_bytes(proposal[38:46], "big"),
-            "Settlement entry does not commit to the proposed execution")
-    submitted, finalizes = word(entry, 12), word(entry, 13)
-    require(0 < submitted <= accepted["height"] < finalizes == eligible["finalizeAtHeight"] == eligible["height"] and
-            finalizes - submitted == 30 and word(entry, 16) == 0, "The selected devnet entry is ineligible")
-    cursor = read_leaf(eligible, "cursor", cursor_key)
-    require(cursor is not None and word(cursor, 0) == 7 and word(cursor, 1) == 5, "The validity cursor did not advance")
-    anchor = read_leaf(eligible, "anchor", anchor_key)
-    require(anchor == pack(">QQ", 5, 7) + digest32(statement["chainEnd"]), "The successor input link differs")
+    deadline = verify_settlement_paths(acceptance, proposal, digest32(statement["chainEnd"]))
+    require(eligible["height"] == deadline, "Expected the earliest eligible devnet checkpoint")
     return accepted, eligible
 
 
@@ -197,10 +227,11 @@ def confirm_taproot_release(rpc, withdrawal, registration, *, funding=None):
                            "sponsorTxid": sponsor_txid, "sponsorFeeSats": child_fee}
 
 
-def release(work, bitcoind, registration, *, checkpoint_guard=None):
+def release(work, bitcoind, registration, *, checkpoint_guard=None, proof_guard=None):
     profile = registration.get("profile")
     require(profile is None or profile == TAPROOT_PROFILE, "Unknown Bitcoin release profile")
     require(profile is None or checkpoint_guard is not None, "The Taproot release requires a native checkpoint gate")
+    require(proof_guard is None or profile == TAPROOT_PROFILE, "The release proof requires the Taproot profile")
     withdrawal, target, commitment, proposal, pending = verify_contract(work, registration)
     accepted, eligible = verify_eligible_batch(work, proposal, pending)
     source = {"txid": withdrawal.txid, "vout": withdrawal.vout}
@@ -211,6 +242,8 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
         if funding is not None:
             require_open_window(rpc, withdrawal, funding)
         checkpoint = None if checkpoint_guard is None else checkpoint_guard(eligible)
+        proof = None if proof_guard is None else proof_guard(rpc, eligible)
+        require(proof_guard is None or proof is not None, "The release proof gate did not return its selection")
         require(not rpc.call("getrawmempool"), "The Bitcoin mempool changed before release")
         signed = registration["signed"]
         if profile == TAPROOT_PROFILE:
@@ -245,6 +278,11 @@ def release(work, bitcoind, registration, *, checkpoint_guard=None):
         }
         if checkpoint is not None:
             result["nativeCheckpoint"] = checkpoint
+        if proof is not None:
+            result["releaseProof"] = proof
+            result["bitcoin"].update(capture_witness_block(
+                rpc, result["bitcoin"], pre_proof_height=proof["preProofHeight"],
+                pre_proof_block=proof["preProofBlock"]))
     write_private(work / "release.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
     print(f"VALIDITY_REGTEST_RELEASE {txid} {block} {withdrawal.amount_sats}")
 

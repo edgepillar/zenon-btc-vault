@@ -2,7 +2,7 @@ from dataclasses import replace
 from decimal import Decimal
 import hashlib
 import unittest
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 from mock_release import Withdrawal
 from regtest import (
@@ -12,6 +12,7 @@ from regtest import (
     VAULT_SATS,
     register_release,
 )
+from regtest_taproot import FundingBlock, REFUND_DELAY, open_in_release_window
 
 
 class RegisterReleaseTests(unittest.TestCase):
@@ -169,3 +170,45 @@ class RegisterReleaseTests(unittest.TestCase):
     def test_rejects_package_for_parent_with_a_fee(self):
         with self.assertRaisesRegex(RegtestError, "zero-fee parent"):
             self.register(fee_child=self.fee_child)
+
+
+class TaprootOpeningWindowTests(unittest.TestCase):
+    def setUp(self):
+        self.rpc = Mock(spec=BitcoinRPC)
+        self.withdrawal = Withdrawal(
+            source_network="zenon:69", domain_id="1", outbox_id="unit-control",
+            txid="12" * 32, vout=0, amount_sats=100_000,
+            recipient_script_pubkey="5120" + "56" * 32,
+        )
+        self.funding = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
+        self.payload = bytes(range(32))
+        self.opener = Mock(return_value=self.payload)
+        self.cutoff = self.funding.height + REFUND_DELAY - 1
+
+    def open(self):
+        return open_in_release_window(self.rpc, self.withdrawal, self.funding, self.opener)
+
+    def test_returns_the_exact_payload_while_funding_is_eligible(self):
+        with patch("regtest_taproot.current_funding_tip", side_effect=[100, 101]) as check_funding:
+            self.assertIs(self.open(), self.payload)
+        self.opener.assert_called_once_with()
+        self.assertEqual(check_funding.call_args_list, [call(self.rpc, self.withdrawal, self.funding)] * 2)
+
+    def test_skips_the_opener_at_the_refund_cutoff(self):
+        with patch("regtest_taproot.current_funding_tip", return_value=self.cutoff):
+            with self.assertRaisesRegex(RegtestError, "release window has closed"):
+                self.open()
+        self.opener.assert_not_called()
+
+    def test_rechecks_the_refund_cutoff_after_opening(self):
+        with patch("regtest_taproot.current_funding_tip", side_effect=[100, self.cutoff]):
+            with self.assertRaisesRegex(RegtestError, "release window has closed"):
+                self.open()
+        self.opener.assert_called_once_with()
+
+    def test_rechecks_the_registered_funding_block_after_opening(self):
+        changed = RegtestError("The confirmed vault block changed")
+        with patch("regtest_taproot.current_funding_tip", side_effect=[100, changed]):
+            with self.assertRaisesRegex(RegtestError, "confirmed vault block changed"):
+                self.open()
+        self.opener.assert_called_once_with()

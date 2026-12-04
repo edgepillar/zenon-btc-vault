@@ -45,7 +45,7 @@ stop_owned_nodes() {
 trap stop_owned_nodes EXIT
 timeout 12m "${compose[@]}" build pillar
 timeout 3m "${compose[@]}" up -d --no-build --pull never pillar pillar2 pillar3 observer rpc
-timeout 10m python3 -B "$root/research/zeno-withdrawal/bootstrap.py"
+timeout 15m python3 -B "$root/research/zeno-withdrawal/bootstrap.py"
 (
   cd "$devnet"
   timeout 14m npm exec --offline -- tsx flows/verify-on-devnet.ts \
