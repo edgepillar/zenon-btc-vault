@@ -22,6 +22,8 @@ on:
           - babe-archive
           - payable-capture
           - payable-paired-capture
+          - payable-paired-replay
+          - payable-paired-replay-historical
           - payable-guest
           - payable-capture-guest
           - payable-core
@@ -1412,6 +1414,29 @@ jobs:
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/groth16.json
           if-no-files-found: error
           retention-days: 90
+
+  payable-paired-replay:
+    if: >-
+      github.repository == 'edgepillar/zenon-btc-vault' &&
+      (inputs.profile == 'payable-paired-replay' || inputs.profile == 'payable-paired-replay-historical')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+          path: regtest-source
+      - name: Replay the retained payable proposal and Bitcoin packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPLAY_PROFILE: ${{ inputs.profile }}
+        run: timeout --kill-after=15s 8m bash research/zeno-payable-statement/devnet/replay-paired-capture.sh "$REPLAY_PROFILE"
 
   payable-signed-replay:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-signed-replay'

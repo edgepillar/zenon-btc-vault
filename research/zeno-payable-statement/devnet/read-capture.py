@@ -1,4 +1,4 @@
-"""Restore exact members from a bounded payable proposal or checkpoint archive."""
+"""Restore exact members from a bounded payable evidence archive."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -14,6 +14,10 @@ FORMATS = {
         "statement.json": 2_048, "targets.json": 2_048, "capture.sha256": 1_024,
     }),
     "checkpoint": (10 * 1024**2, {"checkpoint.tar": 64 * 1024**2}),
+    "bitcoin-handoff": (32_768, {
+        "bitcoin-blocks.json": 2 * 256 * 1024 + 4096, "registrations.json": 8192,
+        "targets.json": 2048, "bitcoin-handoff.json": 1024, "release-capture.sha256": 512,
+    }),
     "archived-acceptance": (32_768, {
         "acceptance.json": 96 * 1024, "acceptance.sha256": 1024, "submission.json": 4096,
         "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 4096,

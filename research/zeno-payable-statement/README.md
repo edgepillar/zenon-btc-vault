@@ -49,6 +49,15 @@ node restores the tip and checks both packages before the Zenon capture.
 The release manifest binds the Bitcoin handoff to the proposal and
 checkpoint from that attempt.
 
+`payable-paired-replay` verifies the three original archives from the
+[paired capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47438495555).
+The replay binds each archive to its successful upload step, checks both
+manifests and compares the target bytes. It restores the funding blocks in
+wallet-disabled Bitcoin Core and checks the two signed parent and sponsor
+packages without broadcasting them. `payable-paired-replay-historical`
+uses the same procedure for the
+[archived capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46930351236).
+
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
 journal. Both guest profiles check the compiled ELF and verification key
