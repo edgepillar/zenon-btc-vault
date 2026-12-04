@@ -98,4 +98,5 @@ capture="$(jq -cn --arg repository "$GITHUB_REPOSITORY" --argjson run "$run" --a
   '{schema:1,$repository,$run,$job,attempt:1,$source,$journal,$releaseCaptureSha256,
     proposal:$proposal[0],checkpoint:$checkpoint[0],bitcoinHandoff:$bitcoin[0]}')"
 printf 'capture=%s\n' "$capture" >> "$GITHUB_OUTPUT"
+printf 'directory=%s\n' "$work" >> "$GITHUB_OUTPUT"
 printf 'PAYABLE_PAIRED_CAPTURE_VERIFIED %s %s 1 %s\n' "$source" "$run" "$release_digest"

@@ -32,7 +32,11 @@ jq -e --arg repo "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
        (.releaseCaptureSha256 | sha256) and
        (.proposal | archive(32768)) and (.checkpoint | archive(10485760)) and (.bitcoinHandoff | archive(32768)) and
        .proposal.id == $input.captureArtifact and .proposal.sha256 == $input.captureArchiveSha256 and
-       ([.proposal.id, .checkpoint.id, .bitcoinHandoff.id] | unique | length == 3)
+       ([.proposal.id, .checkpoint.id, .bitcoinHandoff.id, .registration.artifact] | unique | length == 4) and
+       (. as $capture | .registration |
+        (.artifact | positive_integer) and .journal == $capture.journal and
+        .releaseCaptureSha256 == $capture.releaseCaptureSha256 and
+        ([.instance, .authorizationsSha256, .bitcoinRegistrationSha256, .archiveSha256] | all(sha256)))
      else $profile == "payable-core" and .pairedCapture == null end)
   ' core-inputs.json >/dev/null
 journal="$(jq -r .journal core-inputs.json)"

@@ -977,19 +977,31 @@ jobs:
         if: inputs.profile == 'payable-core' || inputs.profile == 'payable-paired-core'
         id: core_inputs
         shell: bash
+        env:
+          PAIRED_REGISTRATION: ${{ needs.payable-paired-replay.outputs.registration }}
+          PAIRED_REGISTRATION_ARTIFACT: ${{ needs.payable-paired-replay.outputs.registration_id }}
+          PAIRED_REGISTRATION_DIGEST: ${{ needs.payable-paired-replay.outputs.registration_digest }}
         run: |
           umask 077
           cd "$PAYABLE_GUEST_WORK"
           host=target/release/simple-go-host
           test "$(uname -m)" = x86_64
           test "$(stat -c%s "$host")" -le 134217728
+          paired=null
+          if [[ -n "$PAIRED_CAPTURE" ]]; then
+            paired="$(jq -ce --argjson registration "$PAIRED_REGISTRATION" \
+              --argjson artifact "$PAIRED_REGISTRATION_ARTIFACT" --arg archiveSha256 "${PAIRED_REGISTRATION_DIGEST#sha256:}" '
+              select(.journal == $registration.journal and .releaseCaptureSha256 == $registration.releaseCaptureSha256) |
+              . + {registration: ($registration + {$artifact,$archiveSha256})}
+            ' <<< "$PAIRED_CAPTURE")"
+          fi
           jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
             --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
             --argjson captureRun "$CAPTURE_RUN" --argjson captureAttempt "$CAPTURE_ATTEMPT" \
             --argjson captureArtifact "$CAPTURE_ARTIFACT" --arg captureSource "$CAPTURE_SOURCE" \
             --arg captureArchiveSha256 "$CAPTURE_SHA256" --arg journal "$JOURNAL" \
             --arg guestElfSha256 "$GUEST_ELF" --arg guestKey "$GUEST_KEY" \
-            --argjson pairedCapture "${PAIRED_CAPTURE:-null}" \
+            --argjson pairedCapture "$paired" \
             --arg witnessSha256 "$(sha256sum < witness.json | cut -d ' ' -f 1)" \
             --arg coreToolSha256 "$(sha256sum < "$host" | cut -d ' ' -f 1)" \
             '{schema:1,platform:"linux-x86_64",$repository,$source,$run,$attempt,
@@ -1438,9 +1450,12 @@ jobs:
       (inputs.profile == 'payable-paired-replay' || inputs.profile == 'payable-paired-replay-historical' ||
        inputs.profile == 'payable-paired-core')
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 23
     outputs:
       capture: ${{ steps.replay.outputs.capture }}
+      registration: ${{ steps.registration.outputs.receipt }}
+      registration_id: ${{ steps.upload_registration.outputs.artifact-id }}
+      registration_digest: ${{ steps.upload_registration.outputs.artifact-digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1458,6 +1473,78 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPLAY_PROFILE: ${{ inputs.profile }}
         run: timeout --kill-after=15s 8m bash research/zeno-payable-statement/devnet/replay-paired-capture.sh "$REPLAY_PROFILE"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 7c9cc4ee0f7a199fd2262bee7c031208d13210a8
+          path: retained-registration
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+          path: retained-prover
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: retained-prover/research/authorization-proof/go.mod
+          cache: false
+      - name: Bind the two payable authorizations to the Proof B registration
+        id: registration
+        shell: bash
+        timeout-minutes: 12
+        env:
+          WORK: ${{ steps.replay.outputs.directory }}
+          CAPTURE_RECORD: ${{ steps.replay.outputs.capture }}
+          REPLAY_PROFILE: ${{ inputs.profile }}
+        run: |
+          umask 077
+          test "$(df -PB1 "$WORK" | awk 'NR == 2 {print $4}')" -ge "$((13 * 1024**3))"
+          export GOTOOLCHAIN=local GOWORK=off GOCACHE="$WORK/go-cache" GOMODCACHE="$WORK/go-modules"
+          recorded="$WORK/recorded"
+          (
+            cd retained-registration
+            test "$(git rev-parse HEAD)" = 7c9cc4ee0f7a199fd2262bee7c031208d13210a8
+            source research/zeno-payable-statement/sources.sh
+            checkout_capture_sources "$WORK"
+            build_capture_witness "$WORK" "$PWD/research"
+            timeout 90s "$WORK/capture-witness" --authorizations "$recorded"
+            timeout 30s python3 -B -m vault_evidence.payable_authorizations "$recorded"
+            timeout 20s python3 -B -m vault_evidence.payable_registration "$WORK"
+          )
+          (
+            cd retained-prover/research/authorization-proof
+            test "$(git rev-parse HEAD)" = d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+            timeout 5m go build -mod=readonly -trimpath -o "$WORK/release-proof" ./cmd/release-proof
+          )
+          cd "$recorded"
+          jq -e --argjson capture "$CAPTURE_RECORD" '
+            .schema == "paired-regtest-capture-v1" and .journal == $capture.journal and
+            .releaseCaptureSha256 == $capture.releaseCaptureSha256
+          ' bitcoin-registration.json >/dev/null
+          auth_sha="$(sha256sum < payable-authorizations.json | cut -d ' ' -f 1)"
+          bitcoin_sha="$(sha256sum < bitcoin-registration.json | cut -d ' ' -f 1)"
+          instance="$(timeout 30s "$WORK/release-proof" select-payable-registration payable-authorizations.json \
+            "$auth_sha" bitcoin-registration.json "$bitcoin_sha")"
+          [[ "$instance" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "$REPLAY_PROFILE" = payable-paired-replay-historical ]]; then
+            test "$bitcoin_sha" = 36b6bdb3635b94076404be87d2f322c6b34b4ed66e1398bc96a45140df7ccbad
+            test "$instance" = a767f3e0c8596f907d02c0246895cdbe3db9d59fb373b9b44b3a5f25066434c6
+          fi
+          receipt="$(jq -c --arg instance "$instance" --arg authorizationsSha256 "$auth_sha" \
+            --arg bitcoinRegistrationSha256 "$bitcoin_sha" \
+            '{journal,releaseCaptureSha256,$instance,$authorizationsSha256,$bitcoinRegistrationSha256}' bitcoin-registration.json)"
+          printf '%s\n' "$receipt" > proof-b-registration.json
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
+          printf 'PAYABLE_PROOF_B_REGISTRATION %s %s %s\n' "$instance" "$auth_sha" "$bitcoin_sha"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload_registration
+        with:
+          name: payable-proof-b-registration-${{ github.run_attempt }}
+          path: |
+            ${{ steps.replay.outputs.directory }}/recorded/payable-authorizations.json
+            ${{ steps.replay.outputs.directory }}/recorded/bitcoin-registration.json
+            ${{ steps.replay.outputs.directory }}/recorded/proof-b-registration.json
+          if-no-files-found: error
+          retention-days: 90
 
   payable-signed-replay:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-signed-replay'
