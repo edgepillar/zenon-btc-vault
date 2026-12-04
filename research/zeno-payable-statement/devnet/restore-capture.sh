@@ -4,6 +4,11 @@ umask 077
 
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
+mode="${1:-checkpoint}"
+case "$mode" in
+  checkpoint|native) ;;
+  *) exit 2 ;;
+esac
 work="$(mktemp -d "$RUNNER_TEMP/payable-restore.XXXXXX")"
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024**3))"
 recorded="$work/recorded"
@@ -41,10 +46,23 @@ hydrate checkpoint "$CAPTURE_CHECKPOINT_ARTIFACT" "$CAPTURE_CHECKPOINT_BYTES" "$
 
 export DEVNET_BIND_ADDRESS=127.0.0.1
 export GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+node="$work/zenon-network/go-zenon"
 checkout_capture_sources "$work"
+if [[ "$mode" = native ]]; then
+  fixture="$research/zeno-settlement-proof/groth16-fixture.json"
+  printf '%s  %s\n' "$(cat "${fixture%.json}.sha256")" "$fixture" | sha256sum --check --strict
+  python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" \
+    "$(jq -er '.guestKey' "$fixture")" \
+    0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
+  cp "$source_dir/devnet/native-implementation.go" "$node/vm/embedded/implementation/vault_payable_checkpoint_devnet.go"
+  cp "$source_dir/devnet/native-rpc.go" "$node/rpc/api/vault_payable_checkpoint_devnet.go"
+fi
 build_capture_witness "$work" "$research"
+if [[ "$mode" = native ]]; then
+  (cd "$node" && timeout 8m go mod tidy -go=1.23.0)
+fi
 
-compose=(docker compose -p zeno-devnet -f "$work/zenon-network/go-zenon/docker-compose.yml")
+compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml")
 nodes=(pillar pillar2 pillar3 observer rpc)
 stop_owned_devnet() {
   local result=$?
@@ -69,3 +87,16 @@ done
 printf 'PAYABLE_RESTORED %s %s %s proposal, statement and assigned proofs match\n' \
   "$CAPTURE_SOURCE" "$CAPTURE_RUN" "$CAPTURE_ATTEMPT"
 (cd "$replay" && sha256sum proposal.json statement.json assigned-inputs.json)
+if [[ "$mode" = native ]]; then
+  timeout 40s python3 -B "$source_dir/devnet/check-native.py" "$recorded" "$work/native.json"
+  jq --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+    --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+    --arg captureSource "$CAPTURE_SOURCE" --argjson captureRun "$CAPTURE_RUN" \
+    --argjson captureAttempt "$CAPTURE_ATTEMPT" --argjson proposalArtifact "$CAPTURE_ARTIFACT" \
+    --argjson checkpointArtifact "$CAPTURE_CHECKPOINT_ARTIFACT" '
+      {schema:1,$repository,$source,$run,$attempt,
+        capture:{source:$captureSource,run:$captureRun,attempt:$captureAttempt,$proposalArtifact,$checkpointArtifact},
+        native:.}
+    ' "$work/native.json" > "$work/native-preflight.json"
+  printf 'PAYABLE_NATIVE_PREFLIGHT=%s\n' "$work/native-preflight.json" >> "$GITHUB_ENV"
+fi

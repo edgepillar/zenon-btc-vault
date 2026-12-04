@@ -31,7 +31,15 @@ var proposedBatchGuestKey string
 
 var validityGuestKey = decodeRecordedValue(proposedBatchGuestKey)
 
-type SettlementValiditySubmitBatchMethod struct{ MethodName string }
+type SettlementValiditySubmitBatchMethod struct {
+	MethodName string
+	profile    *validityProfile
+}
+
+type validityProfile struct {
+	deriveJournal func(db.DB, admittedCallSource, validityBatch) (types.Hash, []byte, error)
+	anchorKey     func(uint32) []byte
+}
 
 type validityBatch struct {
 	entry      *definition.BatchEntry
@@ -121,9 +129,9 @@ func validityAnchorKey(domain uint32) []byte {
 	return binary.BigEndian.AppendUint32([]byte{0xf1}, domain)
 }
 
-func readValidityStart(storage db.DB, cursor *definition.InputSequenceCursor, root types.Hash) (statement.Digest, error) {
+func readValidityStart(storage db.DB, cursor *definition.InputSequenceCursor, root types.Hash, key []byte) (statement.Digest, error) {
 	var start statement.Digest
-	data, err := storage.Get(validityAnchorKey(cursor.DomainId))
+	data, err := storage.Get(key)
 	if err != nil {
 		return start, err
 	}
@@ -136,6 +144,12 @@ func readValidityStart(storage db.DB, cursor *definition.InputSequenceCursor, ro
 	}
 	copy(start[:], data[16:])
 	return start, nil
+}
+
+func encodeValidityAnchor(batch, ordinal uint64, end statement.Digest) []byte {
+	anchor := binary.BigEndian.AppendUint64(nil, batch)
+	anchor = binary.BigEndian.AppendUint64(anchor, ordinal)
+	return append(anchor, end[:]...)
 }
 
 func deriveValidityJournal(storage db.DB, source admittedCallSource, proposed validityBatch) (types.Hash, []byte, error) {
@@ -153,7 +167,7 @@ func deriveValidityJournal(storage db.DB, source admittedCallSource, proposed va
 	if err != nil || parent.PostStateRoot != entry.PreStateRoot {
 		return zero, nil, errors.New("proposal pre-state differs from the accepted parent")
 	}
-	start, err := readValidityStart(storage, cursor, parent.PostStateRoot)
+	start, err := readValidityStart(storage, cursor, parent.PostStateRoot, validityAnchorKey(entry.DomainId))
 	if err != nil {
 		return zero, nil, err
 	}
@@ -181,9 +195,7 @@ func deriveValidityJournal(storage db.DB, source admittedCallSource, proposed va
 		previous = index.GlobalInputIndex
 	}
 	journal := statement.Journal(validityChainID, cursor.ConsumedInputCount, validityCallCount, start, end, proposed.commitment)
-	anchor := binary.BigEndian.AppendUint64(nil, cursor.NextBatchId+1)
-	anchor = binary.BigEndian.AppendUint64(anchor, cursor.ConsumedInputCount+validityCallCount)
-	return journal, append(anchor, end[:]...), nil
+	return journal, encodeValidityAnchor(cursor.NextBatchId+1, cursor.ConsumedInputCount+validityCallCount, end), nil
 }
 
 func (p *SettlementValiditySubmitBatchMethod) GetPlasma(table *constants.PlasmaTable) (uint64, error) {
@@ -207,7 +219,11 @@ func (p *SettlementValiditySubmitBatchMethod) ReceiveBlock(context vm_context.Ac
 		return nil, errors.New("batch validity proof required")
 	}
 	storage, source := context.Storage(), context.MomentumStore()
-	journal, anchor, err := deriveValidityJournal(storage, source, proposed)
+	derive, anchorKey := deriveValidityJournal, validityAnchorKey
+	if p.profile != nil {
+		derive, anchorKey = p.profile.deriveJournal, p.profile.anchorKey
+	}
+	journal, anchor, err := derive(storage, source, proposed)
 	if err != nil {
 		return nil, err
 	}
@@ -229,5 +245,5 @@ func (p *SettlementValiditySubmitBatchMethod) ReceiveBlock(context vm_context.Ac
 	if err := acceptBatch(storage, frontier.Height, active, block.Address, proposed.entry); err != nil {
 		return nil, err
 	}
-	return nil, storage.Put(validityAnchorKey(proposed.entry.DomainId), anchor)
+	return nil, storage.Put(anchorKey(proposed.entry.DomainId), anchor)
 }

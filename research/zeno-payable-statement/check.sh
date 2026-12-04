@@ -4,6 +4,11 @@ umask 077
 
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
+mode="${1:-all}"
+case "$mode" in
+  all|settlement) ;;
+  *) exit 2 ;;
+esac
 work="$(mktemp -d "$RUNNER_TEMP/payable-statement.XXXXXX")"
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((13 * 1024 * 1024 * 1024))"
 
@@ -12,19 +17,24 @@ source="$research/zeno-payable-statement"
 source "$source/sources.sh"
 node="$work/zenon-network/go-zenon"
 executor="$work/zeno/zeno-executor"
-checkout "$node" https://github.com/digitalSloth/go-zenon.git 2835c436b197fece5c76adf4ba8dc1decca2e3ea
-checkout "$executor" https://github.com/Zeno-L2/zeno-executor.git a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+export GOMODCACHE="$work/go-modules" GOCACHE="$work/go-build"
+checkout_capture_sources "$work"
 
-shared="$node/common/vaultvalidity"
-mkdir -p "$shared/fixture" "$executor/cmd/vault-payable-conformance"
-cp "$research/zeno-validity-statement/statement/statement.go" "$shared/"
-cp "$source/statement/payable.go" "$shared/"
-cp "$source/fixture/fixture.go" "$shared/fixture/"
+export VAULT_RECORDED_GROTH16="$research/zeno-settlement-proof/groth16-fixture.json"
+printf '%s  %s\n' "$(cat "${VAULT_RECORDED_GROTH16%.json}.sha256")" "$VAULT_RECORDED_GROTH16" | sha256sum --check --strict
+legacy="$research/zeno-native-checkpoint/fixture"
+(cd "$legacy" && sha256sum --check --strict checksums.sha256)
+export VAULT_PROPOSAL_WITNESS="$legacy/proposal.json"
+VAULT_PROPOSAL_JOURNAL="$(jq -er '.journal' "$legacy/statement.json")"
+VAULT_PROPOSAL_CHAIN_END="$(jq -er '.chainEnd' "$legacy/statement.json")"
+export VAULT_PROPOSAL_JOURNAL VAULT_PROPOSAL_CHAIN_END
+python3 -B "$research/zeno-settlement-proof/prepare-node.py" "$node" \
+  "$(jq -er '.guestKey' "$VAULT_RECORDED_GROTH16")" \
+  0x00c06ba6d395193064d37dc4532633650cea85727adc972bf767575b88ee87da --payable
+mkdir "$executor/cmd/vault-payable-conformance"
 cp "$source/executor/"*.go "$executor/cmd/vault-payable-conformance/"
 cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
   "$executor/cmd/vault-payable-conformance/"
-cp "$source/node/payable.go" "$node/vm/embedded/implementation/vault_payable.go"
-cp "$source/node/payable_test.go" "$node/vm/embedded/implementation/vault_payable_test.go"
 
 export VAULT_PAYABLE_VECTORS="$work/vectors.json"
 (
@@ -33,8 +43,13 @@ export VAULT_PAYABLE_VECTORS="$work/vectors.json"
 )
 (
   cd "$node"
-  timeout 5m go test -mod=readonly -count=1 -v -run '^TestPayableSettlement$' ./vm/embedded/implementation
+  timeout 10m go test -mod=mod -tags devnet -count=1 -v \
+    -run '^(TestPayableSettlement|TestVaultValidity.*|TestAcceptBatch_.*|TestSubmitBatchValidateSendBlock)$' \
+    ./vm/embedded ./vm/embedded/implementation
 )
+if [[ "$mode" = settlement ]]; then
+  exit 0
+fi
 
 build_vault "$work"
 export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"

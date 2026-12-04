@@ -76,6 +76,13 @@ checkpoint from the qualified capture, restores the disposable devnet,
 and compares the rederived proposal, journal statement and assignment
 proofs byte for byte with the recorded inputs.
 
+The `payable-native-check` profile installs the payable validity method on
+the pinned disposable node. It compares the journal at the retained
+height, Momentum hash and state root across two restored nodes, and
+requires their input-chain ends to agree. The node conformance tests
+exercise the proofless and historical-proof refusal paths before state
+advances.
+
 The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
 links the archived proof-bearing payable submission. A fresh proof-bearing
 `SubmitBatch` for an integrated payable revision requires separate
