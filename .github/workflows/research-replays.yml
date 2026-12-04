@@ -24,6 +24,7 @@ on:
           - payable-guest
           - payable-capture-guest
           - payable-core
+          - payable-recursion-tools
 
 permissions:
   actions: read
@@ -1032,3 +1033,34 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  payable-recursion-tools:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-recursion-tools'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Select the source-pinned recursion tools
+        id: tools
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh select
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.tools.outputs.run }}
+          artifact-ids: ${{ steps.tools.outputs.artifact }}
+          path: ${{ steps.tools.outputs.directory }}
+          digest-mismatch: error
+      - name: Verify the recursion tools and payable guest key
+        shell: bash
+        env:
+          TOOLS_DIRECTORY: ${{ steps.tools.outputs.directory }}
+        run: bash research/zeno-payable-statement/ziren/recursion-tools.sh check "$TOOLS_DIRECTORY"

@@ -58,6 +58,11 @@ the manifest and input digests, verifies the proof and its journal after
 reading the proof file back, and uploads the proof with its source and
 capture identifiers.
 
+The `payable-recursion-tools` profile verifies the retained Linux x86-64
+compressor and wrapper. It checks their producer run, archive SHA-256,
+manifest and individual binary hashes, then runs the wrapper against the
+payable guest key. [Tool producer](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46922071821/job/143606191633)
+
 The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
 links the archived proof-bearing payable submission. A fresh proof-bearing
 `SubmitBatch` for an integrated payable revision requires separate
