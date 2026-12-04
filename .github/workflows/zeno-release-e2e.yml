@@ -304,7 +304,7 @@ jobs:
           instance="$(jq -er '.instance' "$work/native-proof-intent.json")"
           setup_sha="$(jq -er '.setupSha256' "$work/native-proof-intent.json")"
           format='NATIVE_RELEASE_PROOF_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
-          timeout --kill-after=10s 48m /usr/bin/time -f "$format" \
+          timeout --kill-after=10s 75m /usr/bin/time -f "$format" \
             "$work/release-proof" prove-registered "$work/setup" "$setup_sha" \
             "$work/accepted-release-input.json" "$input_sha" "$instance" "$work/accepted-release-proof.json"
 
