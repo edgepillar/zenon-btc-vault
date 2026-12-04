@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
       - vault_evidence/lane_a_timing.py
@@ -20,6 +21,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
       - vault_evidence/lane_a_timing.py
@@ -57,6 +59,25 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
+      - name: Build the adaptor test CLI
+        timeout-minutes: 8
+        shell: bash
+        working-directory: research/lane-a-adaptor
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt
+          if [[ ! -f Cargo.lock ]]; then
+            cargo +1.96.0 generate-lockfile
+            printf 'LANE_A_CARGO_LOCK_SHA256 %s\n' "$(sha256sum < Cargo.lock | cut -d ' ' -f 1)"
+            printf 'LANE_A_CARGO_LOCK_BASE64 %s\n' "$(base64 -w0 Cargo.lock)"
+          fi
+          cargo +1.96.0 fmt
+          printf 'LANE_A_RUST_SOURCE_SHA256 %s\n' "$(sha256sum < src/main.rs | cut -d ' ' -f 1)"
+          printf 'LANE_A_RUST_SOURCE_BASE64 %s\n' "$(base64 -w0 src/main.rs)"
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
       - name: Check the PTLC contract, recovery and disclosure window
         timeout-minutes: 12
         working-directory: zenon-source
