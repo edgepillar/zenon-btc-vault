@@ -26,6 +26,12 @@ case "$1" in
     artifact_name=payable-devnet-acceptance
     limit=65536
     ;;
+  proof-b)
+    job=payable-paired-proof-b
+    step='Generate and verify Proof B for the two registered payouts'
+    artifact_name=payable-paired-proof-b
+    limit=16384
+    ;;
   *) exit 2 ;;
 esac
 [[ "$INPUT_ARTIFACT" =~ ^[1-9][0-9]*$ && "$INPUT_ATTEMPT" =~ ^[1-9][0-9]{0,1}$ ]]

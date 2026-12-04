@@ -22,6 +22,7 @@ FORMATS = {
         "payable-authorizations.json": 49_152, "bitcoin-registration.json": 8192,
         "proof-b-registration.json": 2048,
     }),
+    "paired-proof-b": (16_384, {"payable-proof-b.json": 8192, "proof-b-receipt.json": 4096}),
     "paired-acceptance": (65_536, {
         "acceptance.json": 96 * 1024, "acceptance.sha256": 2048, "pending.json": 8192,
         "proposal.json": 49_152, "statement.json": 2048, "native.json": 2048,
