@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select pending proposal capture or the full release
+        description: Select the release path or capture the pending proposal
         type: choice
-        options: [full, capture]
+        options: [full, registered-proof-gated, capture]
         default: full
 
 permissions:
@@ -28,7 +28,7 @@ env:
 
 jobs:
   tools:
-    if: inputs.mode == 'full'
+    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated'
     runs-on: ubuntu-24.04
     timeout-minutes: 62
     env:
@@ -147,13 +147,58 @@ jobs:
           retention-days: 90
 
       - name: Verify the persisted devnet before proving
-        timeout-minutes: 19
+        timeout-minutes: 27
         shell: bash
         run: |
-          timeout --kill-after=30s 17m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
+          timeout --kill-after=30s 25m bash research/zeno-validity-devnet/run-devnet.sh preflight-release "$VALIDITY_WORK"
+
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        if: inputs.mode == 'registered-proof-gated'
+        with:
+          go-version: '1.26.8'
+          cache: false
+
+      - name: Build the native release prover and the offline validity verifier
+        if: inputs.mode == 'registered-proof-gated'
+        timeout-minutes: 13
+        shell: bash
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          export GOMODCACHE="$work/proof-modules" GOCACHE="$work/proof-go-cache"
+          timeout --kill-after=5s 6m bash research/zeno-release-audit/build-checker.sh "$work"
+          cd research/authorization-proof
+          timeout --kill-after=5s 6m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+
+      - name: Register the proof instance and verifying key before Settlement submission
+        if: inputs.mode == 'registered-proof-gated'
+        timeout-minutes: 115
+        shell: bash
+        env:
+          GOMAXPROCS: '4'
+          GOMEMLIMIT: 10GiB
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((24 * 1024 * 1024 * 1024))"
+          format='NATIVE_REGISTERED_SETUP_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 110m /usr/bin/time -f "$format" "$work/release-proof" prepare-registered "$work/setup"
+          python3 -B -m vault_evidence.native_proof_regtest register "$work" "$work/bitcoind"
+          printf 'NATIVE_REGISTRATION_SHA=%s\n' "$(sha256sum < "$work/native-proof-registration.json" | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'registered-proof-gated'
+        with:
+          name: zeno-validity-release-registered-instance
+          path: |
+            ${{ env.VALIDITY_WORK }}/native-proof-registration.json
+            ${{ env.VALIDITY_WORK }}/setup/setup.json
+            ${{ env.VALIDITY_WORK }}/setup/release-bn254.vk
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Wait for the same-run Groth16 artifact
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'capture'
         id: wrapped
         timeout-minutes: 292
         shell: bash
@@ -161,7 +206,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-validity-devnet/wait-release-artifact.sh groth16
       - name: Download the selected Groth16 evidence
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'capture'
         uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
         with:
           digest-mismatch: error
@@ -172,9 +217,11 @@ jobs:
           run-id: ${{ github.run_id }}
 
       - name: Apply the native checkpoint gate before the registered regtest release
-        if: inputs.mode == 'full'
-        timeout-minutes: 46
+        if: inputs.mode != 'capture'
+        timeout-minutes: 54
         shell: bash
+        env:
+          RESUME_MODE: ${{ inputs.mode == 'full' && 'resume-native-release' || 'resume-native-checkpoint' }}
         run: |
           umask 077
           (
@@ -184,24 +231,125 @@ jobs:
           )
           GOPROXY=off GOSUMDB=off go build -trimpath -o "$VALIDITY_WORK/verify-signatures" \
             research/zeno-native-checkpoint/verify-signatures.go
-          timeout --kill-after=30s 44m bash research/zeno-validity-devnet/run-devnet.sh resume-native-release "$VALIDITY_WORK"
+          timeout --kill-after=30s 52m bash research/zeno-validity-devnet/run-devnet.sh "$RESUME_MODE" "$VALIDITY_WORK"
+
+      - name: Find the retained Settlement and checkpoint records
+        if: ${{ !cancelled() && inputs.mode != 'capture' }}
+        id: retained
+        shell: bash
+        run: |
+          work="$VALIDITY_WORK"
+          if [[ -s "$work/acceptance.json" ]] &&
+             test "$(stat -c%s "$work/acceptance.json")" -le 32768 &&
+             jq -e '.schema == 1 and (.eligible.batch.proof | type == "string")' "$work/acceptance.json" >/dev/null; then
+            printf 'acceptance=true\n' >> "$GITHUB_OUTPUT"
+            printf 'VALIDITY_ACCEPTANCE_SHA256 %s\n' "$(sha256sum < "$work/acceptance.json" | cut -d ' ' -f 1)"
+          fi
+          if [[ -s "$work/native-checkpoint.json" ]] &&
+             test "$(stat -c%s "$work/native-checkpoint.json")" -le 262144 &&
+             jq -e '.schema == 2 and (.headers | length == 31)' "$work/native-checkpoint.json" >/dev/null; then
+            printf 'checkpoint=true\n' >> "$GITHUB_OUTPUT"
+            printf 'VALIDITY_CHECKPOINT_SHA256 %s\n' "$(sha256sum < "$work/native-checkpoint.json" | cut -d ' ' -f 1)"
+          fi
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'full'
+        if: ${{ !cancelled() && steps.retained.outputs.acceptance == 'true' }}
         with:
           name: zeno-validity-release-acceptance
           path: ${{ env.VALIDITY_WORK }}/acceptance.json
           if-no-files-found: error
           retention-days: 90
 
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ !cancelled() && steps.retained.outputs.checkpoint == 'true' }}
+        with:
+          name: zeno-validity-release-checkpoint
+          path: ${{ env.VALIDITY_WORK }}/native-checkpoint.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Replay the signed checkpoint after stopping the devnet
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'capture'
         timeout-minutes: 3
         shell: bash
         run: python3 -B -m vault_evidence.native_checkpoint "$VALIDITY_WORK" --replay "$VALIDITY_WORK/verify-signatures"
 
+      - name: Select the native release instance and check refusal without Proof B
+        if: inputs.mode == 'registered-proof-gated'
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          module=(python3 -B -m vault_evidence.native_proof_regtest)
+          args=("$work" "$work/bitcoind" --registration-sha256 "$NATIVE_REGISTRATION_SHA")
+          "${module[@]}" prepare "${args[@]}"
+          status=0
+          refusal="$(timeout 30s "${module[@]}" confirm "${args[@]}" 2>&1)" || status=$?
+          test "$status" -eq 1
+          test "$refusal" = 'Native proof release refused: The registered Taproot release requires a proof bundle'
+          printf 'NATIVE_PROOF_RELEASE_REFUSED missing_proof\n'
+
+      - name: Prove the native release statement before the Bitcoin spend
+        if: inputs.mode == 'registered-proof-gated'
+        timeout-minutes: 122
+        shell: bash
+        env:
+          GOMAXPROCS: '4'
+          GOMEMLIMIT: 10GiB
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          input_sha="$(jq -er '.inputSha256 | select(test("^[0-9a-f]{64}$"))' "$work/native-proof-intent.json")"
+          instance="$(jq -er '.instance' "$work/native-proof-intent.json")"
+          setup_sha="$(jq -er '.setupSha256' "$work/native-proof-intent.json")"
+          format='NATIVE_RELEASE_PROOF_PROCESS elapsed_seconds=%e peak_rss_kib=%M exit=%x'
+          timeout --kill-after=10s 75m /usr/bin/time -f "$format" \
+            "$work/release-proof" prove-registered "$work/setup" "$setup_sha" \
+            "$work/accepted-release-input.json" "$input_sha" "$instance" "$work/accepted-release-proof.json"
+
+      - name: Verify Proof B and confirm the registered Taproot payout
+        if: inputs.mode == 'registered-proof-gated'
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          umask 077
+          work="$VALIDITY_WORK"
+          key="$work/setup/release-bn254.vk"
+          python3 -B -m vault_evidence.native_proof_regtest confirm "$work" "$work/bitcoind" \
+            --registration-sha256 "$NATIVE_REGISTRATION_SHA"
+          jq -e --slurpfile intent "$work/native-proof-intent.json" \
+            --arg proof "$(sha256sum < "$work/accepted-release-proof.json" | cut -d ' ' -f 1)" \
+            --arg key "$(sha256sum < "$key" | cut -d ' ' -f 1)" \
+            --arg input "$(sha256sum < "$work/accepted-release-input.json" | cut -d ' ' -f 1)" \
+            --arg checkpoint "$(sha256sum < "$work/native-checkpoint.json" | cut -d ' ' -f 1)" '
+              $intent[0] as $selected |
+              .releaseProof.instance == $selected.instance and
+              .releaseProof.inputSha256 == $input and $input == $selected.inputSha256 and
+              .releaseProof.bundleSha256 == $proof and .releaseProof.verifyingKeySha256 == $key and
+              .releaseProof.checkpointSha256 == $checkpoint and $checkpoint == $selected.checkpointSha256 and
+              .releaseProof.proofASha256 == $selected.proofASha256 and .nativeCheckpoint.cut == $selected.cut and
+              .zeno.eligibleMomentum == $selected.eligibleMomentum and
+              .releaseProof.preProofBlock == $selected.preProofBlock and
+              .releaseProof.preProofHeight == $selected.preProofHeight and
+              .releaseProof.registrationSha256 == $selected.registrationSha256 and
+              .bitcoin.signedBytesSha256 == $selected.signedBytesSha256 and .bitcoin.payoutSats == 1000000 and
+              (.bitcoin.wtxid | test("^[0-9a-f]{64}$")) and (.bitcoin.witnessBlock | type) == "object"
+            ' "$work/release.json" >/dev/null
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'registered-proof-gated'
+        with:
+          name: zeno-validity-release-proof-b
+          path: |
+            ${{ env.VALIDITY_WORK }}/accepted-release-input.json
+            ${{ env.VALIDITY_WORK }}/accepted-release-proof.json
+            ${{ env.VALIDITY_WORK }}/native-proof-intent.json
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Bind the published release receipt to the native checkpoint
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'capture'
         timeout-minutes: 3
         shell: bash
         run: |
@@ -231,7 +379,7 @@ jobs:
           )
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mode == 'full'
+        if: inputs.mode != 'capture'
         with:
           name: zeno-validity-release-result
           path: |

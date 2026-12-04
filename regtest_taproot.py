@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable, TypeVar
 
 from mock_release import RegisteredRelease, ReleaseRefused, Withdrawal
 from regtest import (
@@ -26,6 +27,7 @@ REFUND_DELAY = 6
 RELEASE_SEQUENCE = 0xFFFFFFFD
 P2A_SCRIPT = "51024e73"
 SPONSOR_SATS = 100_000
+ReleasePayload = TypeVar("ReleasePayload")
 
 
 @dataclass(frozen=True)
@@ -41,8 +43,8 @@ def create_vault_wallets(rpc):
     rpc.call("createwallet", "depositor-refund", False, True)
 
 
-def install_vault_descriptor(rpc):
-    depositor, recipient, refund = (synthetic_wif() for _ in range(3))
+def install_vault_descriptor(rpc, keys=None):
+    depositor, recipient, refund = keys if keys is not None else (synthetic_wif() for _ in range(3))
     depositor_pub, recipient_pub, refund_pub = (public_key(rpc, key) for key in (depositor, recipient, refund))
 
     def descriptor(first, second, recovery):
@@ -170,9 +172,24 @@ def require_open_window(rpc, withdrawal, funding_block):
     return tip_height
 
 
+def open_in_release_window(
+    rpc,
+    withdrawal: Withdrawal,
+    funding_block: FundingBlock,
+    open_payload: Callable[[], ReleasePayload],
+) -> ReleasePayload:
+    """Run the registered opener and recheck funding before returning its payload."""
+    require_open_window(rpc, withdrawal, funding_block)
+    payload = open_payload()
+    require_open_window(rpc, withdrawal, funding_block)
+    return payload
+
+
 def open_before_refund(rpc, authorized, message, proof, funding_block):
-    require_open_window(rpc, authorized.registration.withdrawal, funding_block)
-    return authorized.release_signed_transaction(message, proof, observed_bitcoin_genesis=REGTEST_GENESIS)
+    return open_in_release_window(
+        rpc, authorized.registration.withdrawal, funding_block,
+        lambda: authorized.release_signed_transaction(message, proof, observed_bitcoin_genesis=REGTEST_GENESIS),
+    )
 
 
 def require_release_refused(rpc, gate, message, proof, funding, reason):

@@ -19,7 +19,7 @@ umask 077
 
 case "$mode" in
   capture|capture-release|capture-native-release) capture=true ;;
-  preflight|submit|submit-native|preflight-release|resume-release|resume-native-release) capture=false ;;
+  preflight|submit|submit-native|preflight-release|resume-release|resume-native-release|resume-native-checkpoint) capture=false ;;
   *) exit 2 ;;
 esac
 test -n "${GITHUB_ACTIONS:-}" && test "$(uname -s)" = Linux
@@ -49,17 +49,17 @@ stop_owned_devnet() {
   exit "$result"
 }
 
-if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resume-native-release ]]; then
+if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resume-native-* ]]; then
   test "$(git -C "$devnet" rev-parse HEAD)" = "$devnet_revision"
   test "$(git -C "$node" rev-parse HEAD)" = "$node_revision"
   test -s "$work/pending.json"
-  if [[ "$mode" = resume-native-release ]]; then
+  if [[ "$mode" = resume-native-* ]]; then
     test -x "$work/verify-signatures"
     cmp "$research/zeno-native-checkpoint/native_checkpoint_devnet.go" "$node/rpc/api/native_checkpoint_devnet.go"
   fi
   trap stop_owned_devnet EXIT
   timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
-  timeout 10m python3 -B "$research/zeno-withdrawal/bootstrap.py"
+  timeout 15m python3 -B "$research/zeno-withdrawal/bootstrap.py"
   if [[ "$mode" = preflight-release ]]; then
     devnet_command 5m preflight "$work"
   else
@@ -67,6 +67,8 @@ if [[ "$mode" = preflight-release || "$mode" = resume-release || "$mode" = resum
   fi
   if [[ "$mode" = resume-native-release ]]; then
     checkpoint_command --bitcoind "$work/bitcoind" --verifier "$work/verify-signatures"
+  elif [[ "$mode" = resume-native-checkpoint ]]; then
+    checkpoint_command
   fi
   exit
 fi
@@ -128,7 +130,7 @@ else
   sudo python3 -B "$source_dir/checkpoint.py" restore "$work/checkpoint.tar"
 fi
 timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
-timeout 10m python3 -B "$research/zeno-withdrawal/bootstrap.py"
+timeout 15m python3 -B "$research/zeno-withdrawal/bootstrap.py"
 
 if [[ "$capture" = true ]]; then
   (

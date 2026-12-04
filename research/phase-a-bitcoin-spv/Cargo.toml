@@ -1,0 +1,9 @@
+[package]
+name = "phase-a-bitcoin-spv"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+
+[dependencies]
+bitcoin = "=0.32.11"

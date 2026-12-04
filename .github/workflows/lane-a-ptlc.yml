@@ -1,0 +1,129 @@
+name: Lane A Zenon PTLC qualification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/lane-a-ptlc.yml
+      - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
+      - research/lane-a-ptlc/**
+      - tests/regtest_lane_a_*.py
+      - vault_evidence/lane_a_timing.py
+      - vault_evidence/proofs.py
+      - vault_evidence/regtest_capture.py
+      - vault_evidence/regtest_release.py
+      - regtest*.py
+      - mock_release.py
+      - withdrawal_authorization.py
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/lane-a-ptlc.yml
+      - .github/scripts/install-bitcoind.sh
+      - research/lane-a-adaptor/**
+      - research/lane-a-ptlc/**
+      - tests/regtest_lane_a_*.py
+      - vault_evidence/lane_a_timing.py
+      - vault_evidence/proofs.py
+      - vault_evidence/regtest_capture.py
+      - vault_evidence/regtest_release.py
+      - regtest*.py
+      - mock_release.py
+      - withdrawal_authorization.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lane-a:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0x3639/go-zenon-v1
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Build the adaptor test CLI
+        timeout-minutes: 8
+        shell: bash
+        working-directory: research/lane-a-adaptor
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
+          rustup toolchain install 1.96.0 --profile minimal --component rustfmt
+          cargo +1.96.0 fmt --check
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - name: Check the PTLC contract, recovery and disclosure window
+        timeout-minutes: 12
+        working-directory: zenon-source
+        shell: bash
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$ZENON_SOURCE"
+          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-ptlc.XXXXXX")"
+          mkdir "$work/go-tmp" "$work/node-tmp"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
+          fixture=internal/vm/contracts/ptlc/lane_a_vault_test.go
+          test ! -e "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_ptlc_test.go" "$fixture"
+          go version
+          timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json \
+            -run '^TestVaultLaneABIP340$' ./internal/vm/contracts/ptlc | tee "$work/tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneABIP340", "TestVaultLaneABIP340/fixed_recipient_unlock", "TestVaultLaneABIP340/locker_reclaims_at_exact_expiry"]
+          ' "$work/tests.jsonl"
+          export TMPDIR="$work/node-tmp"
+          export LANE_A_TIMING_OBSERVATIONS="$work/zenon-timing.json"
+          export LANE_A_REORG_OBSERVATIONS="$work/zenon-reorg-timing.json"
+          fixture=internal/node/lane_a_vault_node_test.go
+          test ! -e "$fixture"
+          test ! -e "$LANE_A_TIMING_OBSERVATIONS"
+          test ! -e "$LANE_A_REORG_OBSERVATIONS"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_node_test.go" "$fixture"
+          timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=90s \
+            -run '^TestVaultLaneA(IsolatedNode|AbruptRecovery|UnlockReorg)$' ./internal/node | tee "$work/node-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAAbruptRecovery", "TestVaultLaneAIsolatedNode", "TestVaultLaneAUnlockReorg"]
+          ' "$work/node-tests.jsonl"
+          git diff --exit-code
+          test -s "$LANE_A_TIMING_OBSERVATIONS"
+          test -s "$LANE_A_REORG_OBSERVATIONS"
+          cd "$GITHUB_WORKSPACE"
+          mkdir "$work/bitcoin"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_timing \
+            "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS" "$LANE_A_REORG_OBSERVATIONS"
+          mkdir "$work/bitcoin-nonce"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
+            "$work/bitcoind" "$work/bitcoin-nonce"
+          export LANE_A_REPO="$GITHUB_WORKSPACE" LANE_A_BITCOIND="$work/bitcoind"
+          cd "$GITHUB_WORKSPACE/zenon-source"
+          timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
+            -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd", "TestVaultLaneAAdaptor/refund"]
+          ' "$work/adaptor-tests.jsonl"
