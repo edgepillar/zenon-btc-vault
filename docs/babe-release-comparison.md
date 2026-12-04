@@ -9,6 +9,15 @@ come from the isolated Zenon devnet and Bitcoin regtest experiments.
 · [SP1 producer](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/job/143999721762)
 · [Payout evidence](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/job/144064237490)
 
+## Integration decision
+
+**PARKED (Blocked on Licensed & Audited Open BABE Backend).**
+
+Resume BABE experiments and integration after identifying a publicly
+reviewable backend, confirming its reuse license, and verifying a report
+for the exact revision that covers setup, garbling, opening, and the
+release binding used by Vault.
+
 ## Relation and encoding
 
 The native 196-byte gnark Proof B carries a Pedersen commitment and its
