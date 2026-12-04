@@ -31,7 +31,9 @@ on:
           - payable-recursion-tools
           - payable-restore-check
           - payable-recursion
+          - payable-paired-recursion
           - payable-native-check
+          - payable-paired-native-check
           - payable-signed-replay
 
 permissions:
@@ -1130,7 +1132,9 @@ jobs:
         run: timeout --kill-after=30s 29m bash research/zeno-payable-statement/devnet/restore-capture.sh
 
   payable-compress:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-recursion'
+    if: >-
+      github.repository == 'edgepillar/zenon-btc-vault' &&
+      (inputs.profile == 'payable-recursion' || inputs.profile == 'payable-paired-recursion')
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -1140,6 +1144,7 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.compress.outputs.manifest_sha256 }}
     env:
+      PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       ZENO_CORE_MAX_BYTES: '2147483648'
       ZENO_RECURSION_TIMEOUT_MINUTES: '320'
       PROVER_CORE_CACHE_SIZE: '4'
@@ -1206,7 +1211,9 @@ jobs:
 
   payable-outer:
     needs: payable-compress
-    if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-compress.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && (inputs.profile == 'payable-recursion' || inputs.profile == 'payable-paired-recursion') &&
+      needs.payable-compress.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 135
     permissions:
@@ -1216,6 +1223,7 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.outer.outputs.manifest_sha256 }}
     env:
+      PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       RAYON_NUM_THREADS: '4'
       RUST_LOG: info
     steps:
@@ -1267,7 +1275,9 @@ jobs:
 
   payable-groth16:
     needs: payable-outer
-    if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-outer.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && (inputs.profile == 'payable-recursion' || inputs.profile == 'payable-paired-recursion') &&
+      needs.payable-outer.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 215
     permissions:
@@ -1277,6 +1287,7 @@ jobs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       manifest_sha256: ${{ steps.groth16.outputs.manifest_sha256 }}
     env:
+      PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       GOGC: '60'
       RUST_LOG: info
       ZKM_IMM_WRAP_VK: 'false'
@@ -1329,13 +1340,16 @@ jobs:
           retention-days: 90
 
   payable-native-check:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-native-check'
+    if: >-
+      github.repository == 'edgepillar/zenon-btc-vault' &&
+      (inputs.profile == 'payable-native-check' || inputs.profile == 'payable-paired-native-check')
     runs-on: ubuntu-24.04
     timeout-minutes: 42
     permissions:
       actions: read
       contents: read
     env:
+      PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-native-check' && 'paired' || 'qualified' }}
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GIT_TERMINAL_PROMPT: '0'
@@ -1371,13 +1385,16 @@ jobs:
 
   payable-settlement:
     needs: payable-groth16
-    if: ${{ !cancelled() && inputs.profile == 'payable-recursion' && needs.payable-groth16.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && (inputs.profile == 'payable-recursion' || inputs.profile == 'payable-paired-recursion') &&
+      needs.payable-groth16.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 70
     permissions:
       actions: read
       contents: read
     env:
+      PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       GOTOOLCHAIN: local
       GOWORK: 'off'
       GIT_TERMINAL_PROMPT: '0'

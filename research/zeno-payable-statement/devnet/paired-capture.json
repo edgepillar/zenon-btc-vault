@@ -1,0 +1,43 @@
+{
+  "pairedCapture": {
+    "schema": 1,
+    "repository": "edgepillar/zenon-btc-vault",
+    "run": 47438495555,
+    "job": 145409753458,
+    "attempt": 1,
+    "source": "f85ea151daadd6e44c00b6d5c1a1c4a28c46ce3d",
+    "journal": "2d4d1e59574be3b6cc44c117ae507d5d68d9fafd35d3b51ac67819fde118bfa6",
+    "releaseCaptureSha256": "84646dfb7a659796e63857a5f0a3cc682181e373afd830c6924f8a445e3d805a",
+    "proposal": {
+      "id": 15898429265,
+      "bytes": 14915,
+      "sha256": "e95705e725022bbce8a78798a3cfcfc27d4b2e7d193c427bff76835180542b6a"
+    },
+    "checkpoint": {
+      "id": 15896908589,
+      "bytes": 9580416,
+      "sha256": "b8bdc3486a21ff3fc19b5b58fe084b6079170c867e64295233f0932a4ad26688"
+    },
+    "bitcoinHandoff": {
+      "id": 15896858636,
+      "bytes": 12791,
+      "sha256": "018fbdc9ca3fa0dd080e2a0ed62e350418119252303ecbfc80a050d53956aad3"
+    },
+    "registration": {
+      "journal": "2d4d1e59574be3b6cc44c117ae507d5d68d9fafd35d3b51ac67819fde118bfa6",
+      "releaseCaptureSha256": "84646dfb7a659796e63857a5f0a3cc682181e373afd830c6924f8a445e3d805a",
+      "instance": "9f21553897a1b6dc7479e56939026ecaf3bbbee3efededb908710e778339c212",
+      "authorizationsSha256": "ac3c16edde715115d4f0211c94cb1ed8ba503b58c0d24f6976290ab5a875b7fa",
+      "bitcoinRegistrationSha256": "2cf265c70cc26aff4102f60b2947a0417411d59e137771dfd3b8dbc266fd1feb",
+      "artifact": 15898926505,
+      "archiveSha256": "23c86453fff29eeb9a02d64a00bd844df3ccec11b273ad4582eb9b8014865681"
+    }
+  },
+  "proving": {
+    "run": 47442494526,
+    "attempt": 1,
+    "source": "26c7d4762e8dc519c08ec5a6041dea662ddc1a01",
+    "registrationJob": 145423548702,
+    "registrationBytes": 4338
+  }
+}

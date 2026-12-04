@@ -18,6 +18,10 @@ FORMATS = {
         "bitcoin-blocks.json": 2 * 256 * 1024 + 4096, "registrations.json": 8192,
         "targets.json": 2048, "bitcoin-handoff.json": 1024, "release-capture.sha256": 512,
     }),
+    "proof-b-registration": (8192, {
+        "payable-authorizations.json": 49_152, "bitcoin-registration.json": 8192,
+        "proof-b-registration.json": 2048,
+    }),
     "archived-acceptance": (32_768, {
         "acceptance.json": 96 * 1024, "acceptance.sha256": 1024, "submission.json": 4096,
         "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 4096,

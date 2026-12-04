@@ -20,6 +20,9 @@ source_dir="$research/zeno-payable-statement"
 source "$source_dir/devnet/qualified-capture.sh"
 source "$source_dir/sources.sh"
 verify_capture_producer
+if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
+  verify_paired_registration "$work/registration"
+fi
 if [[ "$mode" = submit ]]; then
   bash "$source_dir/ziren/recursion.sh" verify-fixture "$2"
   cp "$2/fixture.json" "$2/fixture.sha256" "$2/groth16.json" "$recorded/"
@@ -39,6 +42,9 @@ hydrate() {
 }
 hydrate proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256"
 hydrate checkpoint "$CAPTURE_CHECKPOINT_ARTIFACT" "$CAPTURE_CHECKPOINT_BYTES" "$CAPTURE_CHECKPOINT_SHA256"
+if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
+  jq -e '.journal == (env.PAIRED_CAPTURE_JSON | fromjson | .journal)' "$recorded/statement.json" >/dev/null
+fi
 (
   cd "$recorded"
   awk '
@@ -114,7 +120,8 @@ if [[ "$mode" != checkpoint ]]; then
     --argjson checkpointArtifact "$CAPTURE_CHECKPOINT_ARTIFACT" '
       {schema:1,$repository,$source,$run,$attempt,
         capture:{source:$captureSource,run:$captureRun,attempt:$captureAttempt,$proposalArtifact,$checkpointArtifact},
-        native:.}
+        native:.} +
+      (env.PAIRED_CAPTURE_JSON | fromjson | if . == null then {} else {pairedCapture:.} end)
     ' "$recorded/native.json" > "$recorded/native-preflight.json"
 fi
 if [[ "$mode" = native ]]; then

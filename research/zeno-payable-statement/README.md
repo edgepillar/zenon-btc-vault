@@ -69,6 +69,16 @@ checkpoint and Bitcoin archive identities and the paired manifest digest
 alongside the registration evidence archive and instance for later
 Settlement and release checks.
 
+`payable-paired-native-check` restores that same checkpoint, verifies the
+Proof B registration archive, and rederives the payable proposal and
+journal before checking the Settlement cursor. It can run while the paired
+Core proof is being produced.
+
+`payable-paired-recursion` requires the completed paired Core attempt.
+Each recursion stage checks the exact paired capture and registration
+identity. The Settlement job restores the checkpoint from that capture
+and retains the signed acceptance checks with the paired proof lineage.
+
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
 journal. Both guest profiles check the compiled ELF and verification key

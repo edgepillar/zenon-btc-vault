@@ -12,6 +12,12 @@ source "$payable/devnet/qualified-capture.sh"
 
 export CORE_RUN=47431756688 CORE_JOB=145391897557 CORE_ATTEMPT=1
 export CORE_SOURCE=6cb30f3e059e9fa912e44dc0c0c9450df1e8319f
+if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
+  CORE_RUN="$PAIRED_CORE_RUN"
+  CORE_ATTEMPT="$PAIRED_CORE_ATTEMPT"
+  CORE_SOURCE="$PAIRED_CORE_SOURCE"
+  CORE_JOB=
+fi
 export CIRCUIT_VK_SHA256=b3e14fe98042c3ff6f219172965bddd8dda586c556adac9b4acbd285e13d3cdb
 api="repos/$GITHUB_REPOSITORY/actions"
 cd "$work"
@@ -20,21 +26,32 @@ if [[ "$stage" = select-core ]]; then
   timeout 20s gh api "$api/runs/$CORE_RUN/attempts/$CORE_ATTEMPT" | jq -e '
     .id == (env.CORE_RUN | tonumber) and .run_attempt == (env.CORE_ATTEMPT | tonumber) and
     .head_sha == env.CORE_SOURCE and .event == "workflow_dispatch" and
-    .path == ".github/workflows/research-replays.yml" and .status == "completed" and .conclusion == "success"
+    .path == ".github/workflows/research-replays.yml" and .status == "completed" and .conclusion == "success" and
+    .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
   ' >/dev/null
-  timeout 20s gh api "$api/jobs/$CORE_JOB" | jq -e '
-    .id == (env.CORE_JOB | tonumber) and .run_id == (env.CORE_RUN | tonumber) and
-    .run_attempt == (env.CORE_ATTEMPT | tonumber) and .head_sha == env.CORE_SOURCE and
-    .name == "payable-core" and .status == "completed" and .conclusion == "success" and
-    any(.steps[]; .name == "Generate and verify the payable Core proof" and .conclusion == "success")
-  ' >/dev/null
-  selected="$(timeout 20s gh api "$api/runs/$CORE_RUN/artifacts?name=payable-devnet-core-proof-$CORE_ATTEMPT" | jq -er '
+  upload="$(timeout 20s gh api "$api/runs/$CORE_RUN/attempts/$CORE_ATTEMPT/jobs?per_page=30" | jq -ce '
+    select(.total_count == (.jobs | length)) |
+    [.jobs[] | select((env.CORE_JOB == "" or (.id | tostring) == env.CORE_JOB) and
+      .run_id == (env.CORE_RUN | tonumber) and .run_attempt == (env.CORE_ATTEMPT | tonumber) and
+      .head_sha == env.CORE_SOURCE and .name == "payable-core" and .status == "completed" and .conclusion == "success")] |
+    select(length == 1) | .[0].steps as $steps |
+    [$steps[] | select(.name == "Generate and verify the payable Core proof" and .conclusion == "success")] |
+    select(length == 1) | .[0] as $prove |
+    [$steps[] | select(.number == $prove.number + 1 and .conclusion == "success" and
+      .name == "Run actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f" and
+      (.started_at | type) == "string" and (.completed_at | type) == "string" and .started_at >= $prove.completed_at)] |
+    select(length == 1) | .[0] | {started_at,completed_at}
+  ')"
+  selected="$(timeout 20s gh api "$api/runs/$CORE_RUN/artifacts?name=payable-devnet-core-proof-$CORE_ATTEMPT" | jq -er \
+    --argjson upload "$upload" '
     select(.total_count == 1) | .artifacts[0] |
     select(.name == ("payable-devnet-core-proof-" + env.CORE_ATTEMPT) and
       .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 2148532224 and
       (.digest | test("^sha256:[0-9a-f]{64}$")) and
       .workflow_run.id == (env.CORE_RUN | tonumber) and .workflow_run.head_sha == env.CORE_SOURCE and
-      .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)) |
+      .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+      .workflow_run.head_repository_id == .workflow_run.repository_id and
+      (.created_at | type) == "string" and $upload.started_at <= .created_at and .created_at <= $upload.completed_at) |
     [.id, .size_in_bytes, .digest] | @tsv
   ')"
   IFS=$'\t' read -r artifact archive_bytes archive_digest <<< "$selected"
@@ -72,6 +89,8 @@ case "$stage" in
       .capture.source == env.CAPTURE_SOURCE and .capture.run == (env.CAPTURE_RUN | tonumber) and
       .capture.attempt == (env.CAPTURE_ATTEMPT | tonumber) and
       .capture.artifact == (env.CAPTURE_ARTIFACT | tonumber) and .capture.archiveSha256 == env.CAPTURE_SHA256 and
+      (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
+      (.pairedCapture == null or .journal == .pairedCapture.journal) and
       .guestKey == env.CAPTURE_GUEST_KEY and .guestElfSha256 == env.CAPTURE_GUEST_ELF and
       (.journal | test("^[0-9a-f]{64}$")) and (.sha256 | test("^[0-9a-f]{64}$"))
     ' groth16.json >/dev/null
@@ -96,6 +115,10 @@ case "$stage" in
     [[ "$input_artifact" =~ ^[1-9][0-9]*$ && "$CORE_ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
     check_file "$input_manifest" 4096
     check_file "$input_file" 2147483648
+    if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
+      verify_capture_producer
+      verify_paired_registration "$work/registration"
+    fi
 
     # Recheck the journal and witness in the admitted proposal, independently of the proof manifest.
     timeout 20s gh api "$api/artifacts/$CAPTURE_ARTIFACT" | jq -e '
@@ -115,6 +138,8 @@ case "$stage" in
       .captureRun == (env.CAPTURE_RUN | tonumber) and .captureAttempt == (env.CAPTURE_ATTEMPT | tonumber) and
       .captureArtifact == (env.CAPTURE_ARTIFACT | tonumber) and .captureSource == env.CAPTURE_SOURCE and
       .captureArchiveSha256 == env.CAPTURE_SHA256 and
+      (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
+      (.pairedCapture == null or .journal == .pairedCapture.journal) and
       .guestElfSha256 == env.GUEST_ELF and .guestKey == env.GUEST_KEY and .witnessSha256 == $witness and
       .journal == $journal and .bytes == $bytes and (.sha256 | test("^[0-9a-f]{64}$")) and
       (.coreToolSha256 | test("^[0-9a-f]{64}$"))
@@ -124,7 +149,8 @@ case "$stage" in
         capture:{source:.captureSource,run:.captureRun,attempt:.captureAttempt,
           artifact:.captureArtifact,archiveSha256:.captureArchiveSha256},
         core:{source:.source,run:.run,attempt:.attempt,artifact:$artifact,archiveSha256:$archive,
-          sha256:.sha256,toolSha256:.coreToolSha256,bytes}}
+          sha256:.sha256,toolSha256:.coreToolSha256,bytes}} +
+      (if .pairedCapture == null then {} else {pairedCapture} end)
     ' "$input_manifest" > provenance.json
     tool_sha="$COMPRESSOR_SHA256"
     ;;
@@ -160,9 +186,12 @@ case "$stage" in
       .tools.archiveSha256 == env.TOOLS_ARCHIVE_SHA256 and
       .tools.sha256 == (if $stage == "compress" then env.COMPRESSOR_SHA256 else env.WRAPPER_SHA256 end) and
       .guestKey == env.GUEST_KEY and .guestElfSha256 == env.GUEST_ELF and
+      (.pairedCapture // null) == (env.PAIRED_CAPTURE_JSON | fromjson) and
+      (.pairedCapture == null or .journal == .pairedCapture.journal) and
       (.sha256 | test("^[0-9a-f]{64}$")) and (.journal | test("^[0-9a-f]{64}$"))
     ' "$input_manifest" >/dev/null
-    jq '{journal,guestKey,guestElfSha256,witnessSha256,capture,core}' "$input_manifest" > provenance.json
+    jq '{journal,guestKey,guestElfSha256,witnessSha256,capture,core} +
+      (if .pairedCapture == null then {} else {pairedCapture} end)' "$input_manifest" > provenance.json
     journal="$(jq -er .journal provenance.json)"
     tool_sha="$WRAPPER_SHA256"
     ;;
