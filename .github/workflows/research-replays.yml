@@ -23,6 +23,7 @@ on:
           - payable-capture
           - payable-guest
           - payable-capture-guest
+          - payable-core
 
 permissions:
   actions: read
@@ -795,13 +796,17 @@ jobs:
     needs: payable-capture
     if: >-
       ${{ !cancelled() && github.repository == 'edgepillar/zenon-btc-vault' &&
-      ((inputs.profile == 'payable-guest' && needs.payable-capture.result == 'skipped') ||
+      (((inputs.profile == 'payable-guest' || inputs.profile == 'payable-core') &&
+        needs.payable-capture.result == 'skipped') ||
        (inputs.profile == 'payable-capture-guest' && needs.payable-capture.result == 'success')) }}
     permissions:
       actions: read
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 57
+    outputs:
+      core_inputs_id: ${{ steps.upload_core_inputs.outputs.artifact-id }}
+      core_inputs_sha256: ${{ steps.core_inputs.outputs.sha256 }}
     env:
       CAPTURE_RUN: '46907572606'
       CAPTURE_JOB: '143553856186'
@@ -862,6 +867,24 @@ jobs:
                 .status == "completed" and .conclusion == "success" and
                 any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
             ' >/dev/null
+          elif [[ "$PAYABLE_PROFILE" = payable-core ]]; then
+            export CAPTURE_RUN=47421673840 CAPTURE_SOURCE=4809e6ab884304940debee9951054d33b65b2c3d
+            export CAPTURE_ARTIFACT=15890746524 CAPTURE_NAME=payable-devnet-proposal-1 CAPTURE_BYTES=14935
+            export CAPTURE_SHA256=1b73cf13ab4d358406076050eb1ec50ee0184d9e80e1e44cb45de105dc9c3cfc
+            run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
+            timeout 20s gh api "$run" | jq -e '
+              .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
+              .head_sha == env.CAPTURE_SOURCE and .event == "workflow_dispatch" and
+              .path == ".github/workflows/research-replays.yml" and .status == "completed" and .conclusion == "success"
+            ' >/dev/null
+            timeout 20s gh api "$run/jobs?per_page=25" | jq -e '
+              [.jobs[] | select(.head_sha == env.CAPTURE_SOURCE and .run_id == (env.CAPTURE_RUN | tonumber) and
+                .run_attempt == 1 and .conclusion == "success")] as $jobs |
+              any($jobs[]; .id == 145351540466 and .name == "payable-capture" and
+                any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success")) and
+              any($jobs[]; .id == 145373658988 and .name == "payable-guest" and
+                any(.steps[]; .name == "Check the journal, guest key and refusal controls" and .conclusion == "success"))
+            ' >/dev/null
           else
             run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
             timeout 20s gh api "$run" | jq -e '
@@ -875,7 +898,7 @@ jobs:
                 and any(.steps[]; .name == "Bind the pending proposal to admitted devnet inputs" and .conclusion == "success"))
             ' >/dev/null
           fi
-          [[ "$CAPTURE_ARTIFACT" =~ ^[0-9]+$ && "$CAPTURE_SHA256" =~ ^[a-f0-9]{64}$ && "$JOURNAL" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$CAPTURE_ARTIFACT" =~ ^[0-9]+$ && "$CAPTURE_SHA256" =~ ^[a-f0-9]{64}$ ]]
           artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ARTIFACT"
           archive_bytes="$(timeout 20s gh api "$artifact" | jq -er '
             select(.id == (env.CAPTURE_ARTIFACT | tonumber) and .name == env.CAPTURE_NAME and
@@ -884,11 +907,24 @@ jobs:
               .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber))
             | .size_in_bytes | select(. > 0 and . <= 32768)
           ')"
-          if [[ "$PAYABLE_PROFILE" = payable-guest ]]; then
+          if [[ "$PAYABLE_PROFILE" != payable-capture-guest ]]; then
             test "$archive_bytes" = "$CAPTURE_BYTES"
           fi
+          if [[ "$PAYABLE_PROFILE" = payable-core ]]; then
+            journal_args=(--journal-file "$work/journal.txt")
+          else
+            [[ "$JOURNAL" =~ ^[a-f0-9]{64}$ ]]
+            journal_args=("$JOURNAL")
+          fi
           timeout 30s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
-            research/zeno-payable-statement/ziren/read-witness.py "$archive_bytes" "$CAPTURE_SHA256" "$work/witness.json" "$JOURNAL"
+            research/zeno-payable-statement/ziren/read-witness.py "$archive_bytes" "$CAPTURE_SHA256" "$work/witness.json" "${journal_args[@]}"
+          if [[ "$PAYABLE_PROFILE" = payable-core ]]; then
+            read -r JOURNAL < "$work/journal.txt"
+            {
+              printf 'CAPTURE_RUN=%s\nCAPTURE_ATTEMPT=1\nCAPTURE_SOURCE=%s\n' "$CAPTURE_RUN" "$CAPTURE_SOURCE"
+              printf 'CAPTURE_ARTIFACT=%s\nCAPTURE_SHA256=%s\n' "$CAPTURE_ARTIFACT" "$CAPTURE_SHA256"
+            } >> "$GITHUB_ENV"
+          fi
           printf 'PAYABLE_GUEST_WORK=%s\nJOURNAL=%s\n' "$work" "$JOURNAL" >> "$GITHUB_ENV"
       - name: Build the pinned payable guest and Ziren host
         timeout-minutes: 45
@@ -915,3 +951,84 @@ jobs:
           printf '%s  %s\n' "$GUEST_ELF" "$elf" | sha256sum --check --strict
           timeout 90s target/release/simple-go-host guest-key | grep -Fx "BATCH_GUEST_KEY $GUEST_KEY"
           timeout --kill-after=10s 7m target/release/simple-go-host execute witness.json "$JOURNAL"
+
+      - name: Record the qualified Core inputs
+        if: inputs.profile == 'payable-core'
+        id: core_inputs
+        shell: bash
+        run: |
+          umask 077
+          cd "$PAYABLE_GUEST_WORK"
+          host=target/release/simple-go-host
+          test "$(uname -m)" = x86_64
+          test "$(stat -c%s "$host")" -le 134217728
+          jq -n --arg repository "$GITHUB_REPOSITORY" --arg source "$GITHUB_SHA" \
+            --argjson run "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --argjson captureRun "$CAPTURE_RUN" --argjson captureAttempt "$CAPTURE_ATTEMPT" \
+            --argjson captureArtifact "$CAPTURE_ARTIFACT" --arg captureSource "$CAPTURE_SOURCE" \
+            --arg captureArchiveSha256 "$CAPTURE_SHA256" --arg journal "$JOURNAL" \
+            --arg guestElfSha256 "$GUEST_ELF" --arg guestKey "$GUEST_KEY" \
+            --arg witnessSha256 "$(sha256sum < witness.json | cut -d ' ' -f 1)" \
+            --arg coreToolSha256 "$(sha256sum < "$host" | cut -d ' ' -f 1)" \
+            '{schema:1,platform:"linux-x86_64",$repository,$source,$run,$attempt,
+              $captureRun,$captureAttempt,$captureArtifact,$captureSource,$captureArchiveSha256,
+              $journal,$guestElfSha256,$guestKey,$witnessSha256,$coreToolSha256}' > core-inputs.json
+          printf 'sha256=%s\n' "$(sha256sum < core-inputs.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.profile == 'payable-core'
+        id: upload_core_inputs
+        with:
+          name: payable-core-inputs-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_GUEST_WORK }}/target/release/simple-go-host
+            ${{ env.PAYABLE_GUEST_WORK }}/witness.json
+            ${{ env.PAYABLE_GUEST_WORK }}/core-inputs.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+
+  payable-core:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.profile == 'payable-core'
+    needs: payable-guest
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      CORE_INPUTS_SHA256: ${{ needs.payable-guest.outputs.core_inputs_sha256 }}
+      ELEMENT_THRESHOLD: '55000000'
+      TRACE_GEN_WORKERS: '1'
+      CHECKPOINTS_CHANNEL_CAPACITY: '2'
+      RECORDS_AND_TRACES_CHANNEL_CAPACITY: '1'
+      RAYON_NUM_THREADS: '4'
+      ZENO_GUEST_MAX_CYCLES: '1200000000'
+      ZENO_CORE_MAX_BYTES: '2147483648'
+      RUST_LOG: zkm_core_machine::utils::prove=info,zkm_prover=info
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Allocate the dedicated Core workspace
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-core.XXXXXX")"
+          printf 'PAYABLE_CORE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          artifact-ids: ${{ needs.payable-guest.outputs.core_inputs_id }}
+          path: ${{ env.PAYABLE_CORE_WORK }}
+      - name: Generate and verify the payable Core proof
+        shell: bash
+        run: bash research/zeno-payable-statement/ziren/prove-core.sh "$PAYABLE_CORE_WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-devnet-core-proof-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_CORE_WORK }}/proof.bin
+            ${{ env.PAYABLE_CORE_WORK }}/proof.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

@@ -18,6 +18,14 @@ fn cycle_limit() -> u64 {
     limit
 }
 
+fn proof_limit() -> u64 {
+    let limit = env::var("ZENO_CORE_MAX_BYTES")
+        .map(|value| value.parse::<u64>().expect("invalid Core proof size limit"))
+        .unwrap_or(PROOF_LIMIT);
+    assert!((1..=2_147_483_648).contains(&limit), "Core proof size limit out of bounds");
+    limit
+}
+
 fn read_witness(path: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
     fs::File::open(path)
@@ -90,7 +98,7 @@ fn controls(client: &ProverClient, raw: &[u8]) {
 
 fn verify(client: &ProverClient, file: &str, digest: &[u8]) {
     let size = fs::metadata(file).expect("stat proof").len();
-    assert!((1..=PROOF_LIMIT).contains(&size), "proof size is out of bounds");
+    assert!((1..=proof_limit()).contains(&size), "proof size is out of bounds");
     let mut proof = ZKMProofWithPublicValues::load(file).expect("read back proof");
     assert!(matches!(&proof.proof, ZKMProof::Core(_)), "unexpected proof kind");
     assert_eq!(proof.public_values.as_slice(), digest, "proof journal differs");
