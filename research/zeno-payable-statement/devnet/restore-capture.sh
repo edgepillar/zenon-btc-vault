@@ -28,20 +28,8 @@ if [[ "$mode" = submit ]]; then
   cp "$2/fixture.json" "$2/fixture.sha256" "$2/groth16.json" "$recorded/"
 fi
 
-hydrate() {
-  local kind="$1" id="$2" size="$3" digest="$4"
-  local artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
-  timeout 20s gh api "$artifact" | jq -e --arg kind "$kind" --argjson id "$id" --argjson size "$size" --arg digest "$digest" '
-    .id == $id and .name == ("payable-devnet-" + $kind + "-" + env.CAPTURE_ATTEMPT) and
-    .expired == false and .size_in_bytes == $size and .digest == ("sha256:" + $digest) and
-    .workflow_run.head_sha == env.CAPTURE_SOURCE and .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
-    .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
-  ' >/dev/null
-  timeout 60s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
-    "$source_dir/devnet/read-capture.py" "$kind" "$size" "$digest" "$recorded"
-}
-hydrate proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256"
-hydrate checkpoint "$CAPTURE_CHECKPOINT_ARTIFACT" "$CAPTURE_CHECKPOINT_BYTES" "$CAPTURE_CHECKPOINT_SHA256"
+hydrate_capture_archive proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256" "$recorded"
+hydrate_capture_archive checkpoint "$CAPTURE_CHECKPOINT_ARTIFACT" "$CAPTURE_CHECKPOINT_BYTES" "$CAPTURE_CHECKPOINT_SHA256" "$recorded"
 if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
   jq -e '.journal == (env.PAIRED_CAPTURE_JSON | fromjson | .journal)' "$recorded/statement.json" >/dev/null
 fi

@@ -22,6 +22,12 @@ FORMATS = {
         "payable-authorizations.json": 49_152, "bitcoin-registration.json": 8192,
         "proof-b-registration.json": 2048,
     }),
+    "paired-acceptance": (65_536, {
+        "acceptance.json": 96 * 1024, "acceptance.sha256": 2048, "pending.json": 8192,
+        "proposal.json": 49_152, "statement.json": 2048, "native.json": 2048,
+        "native-preflight.json": 4096, "native-checkpoint.json": 256 * 1024, "native-replay.json": 4096,
+        "fixture.json": 8192, "groth16.json": 4096, "submission.json": 4096,
+    }),
     "archived-acceptance": (32_768, {
         "acceptance.json": 96 * 1024, "acceptance.sha256": 1024, "submission.json": 4096,
         "native.json": 2048, "native-checkpoint.json": 256 * 1024, "native-replay.json": 4096,

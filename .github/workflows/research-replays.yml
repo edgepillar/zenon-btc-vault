@@ -1393,6 +1393,9 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      acceptance_id: ${{ steps.acceptance.outputs.artifact-id }}
+      acceptance_digest: ${{ steps.acceptance.outputs.artifact-digest }}
     env:
       PAYABLE_CAPTURE_VARIANT: ${{ inputs.profile == 'payable-paired-recursion' && 'paired' || 'qualified' }}
       GOTOOLCHAIN: local
@@ -1452,6 +1455,7 @@ jobs:
           cd "$PAYABLE_ACCEPTANCE_DIRECTORY"
           sha256sum "${files[@]}" > acceptance.sha256
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: acceptance
         with:
           name: payable-devnet-acceptance-${{ github.run_attempt }}
           path: |
@@ -1468,6 +1472,142 @@ jobs:
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/groth16.json
             ${{ env.PAYABLE_ACCEPTANCE_DIRECTORY }}/submission.json
           if-no-files-found: error
+          retention-days: 90
+
+  payable-paired-release:
+    needs: [payable-groth16, payable-settlement]
+    if: >-
+      ${{ !cancelled() && inputs.profile == 'payable-paired-recursion' &&
+      needs.payable-groth16.result == 'success' && needs.payable-settlement.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 310
+    permissions:
+      actions: read
+      contents: read
+    env:
+      PAYABLE_CAPTURE_VARIANT: paired
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      ACCEPTANCE_ARTIFACT: ${{ needs.payable-settlement.outputs.acceptance_id }}
+      GROTH16_ARTIFACT: ${{ needs.payable-groth16.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Restore the signed acceptance and original payable handoff
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACCEPTANCE_ARCHIVE_SHA256: ${{ needs.payable-settlement.outputs.acceptance_digest }}
+        run: timeout --kill-after=10s 5m bash research/zeno-payable-statement/devnet/prepare-paired-release.sh
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+          path: release-auditor
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+          path: retained-prover
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c
+          path: regtest-source
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: retained-prover/research/authorization-proof/go.mod
+          cache: false
+      - name: Reverify signed Settlement and construct its two-payout witness
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          umask 077
+          work="$PAYABLE_RELEASE_WORK"
+          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules"
+          test "$(git -C release-auditor rev-parse HEAD)" = 1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26
+          (
+            cd retained-prover/research/authorization-proof
+            test "$(git rev-parse HEAD)" = d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab
+            timeout 5m go build -mod=readonly -trimpath -o "$work/release-proof" ./cmd/release-proof
+          )
+          GOPROXY=off GOSUMDB=off timeout 3m go build -trimpath -o "$work/verify-signatures" \
+            research/zeno-native-checkpoint/verify-signatures.go
+          timeout --kill-after=10s 6m bash research/zeno-release-audit/build-checker.sh "$work"
+          (
+            cd release-auditor
+            set -o noclobber
+            timeout --kill-after=5s 3m python3 -B -m vault_evidence.payable_release_witness \
+              "$work" "$PAYABLE_SUBMISSION_SHA256" "$work/verify-signatures" \
+              "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" > "$work/witness.json"
+          )
+      - name: Generate and verify Proof B for the two registered payouts
+        shell: bash
+        timeout-minutes: 273
+        env:
+          GOMAXPROCS: '2'
+          GOMEMLIMIT: 10GiB
+          GOGC: '50'
+        run: |
+          umask 077
+          work="$PAYABLE_RELEASE_WORK"
+          recorded="$work/recorded"
+          submission="$recorded/submission.json"
+          instance="$(jq -er .authorizationInstance "$submission")"
+          auth_sha="$(jq -er .authorizationsSha256 "$submission")"
+          bitcoin_sha="$(jq -er .bitcoinRegistrationSha256 "$submission")"
+          witness_sha="$(sha256sum < "$work/witness.json" | cut -d ' ' -f 1)"
+          bundle="$work/payable-proof-b.json"
+          timeout --kill-after=30s 270m "$work/release-proof" prove-payable-devnet "$work/witness.json" "$witness_sha" \
+            "$recorded/payable-authorizations.json" "$auth_sha" "$recorded/bitcoin-registration.json" \
+            "$bitcoin_sha" "$instance" "$bundle"
+          bundle_sha="$(sha256sum < "$bundle" | cut -d ' ' -f 1)"
+          key_sha="$(jq -er .verifyingKey "$bundle" | base64 --decode | sha256sum | cut -d ' ' -f 1)"
+          timeout 30s "$work/release-proof" verify-payable-devnet "$bundle" "$bundle_sha" "$key_sha" "$instance"
+          jq -n --arg instance "$instance" --arg bundleSha256 "$bundle_sha" --arg verifyingKeySha256 "$key_sha" \
+            --arg witnessSha256 "$witness_sha" '
+            {schema:1,$instance,$bundleSha256,$verifyingKeySha256,$witnessSha256,
+              submissionSha256:env.PAYABLE_SUBMISSION_SHA256,acceptanceArtifact:(env.ACCEPTANCE_ARTIFACT|tonumber),
+              source:env.GITHUB_SHA,run:(env.GITHUB_RUN_ID|tonumber),attempt:(env.GITHUB_RUN_ATTEMPT|tonumber),
+              proverRevision:"d3a64fdbdf9a8acd9195a31c417dd2bd1761e8ab"}
+          ' > "$work/proof-b-receipt.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: payable-paired-proof-b-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_RELEASE_WORK }}/payable-proof-b.json
+            ${{ env.PAYABLE_RELEASE_WORK }}/proof-b-receipt.json
+          if-no-files-found: error
+          retention-days: 90
+      - name: Confirm both original Taproot spends on walletless regtest
+        id: confirm
+        shell: bash
+        timeout-minutes: 8
+        run: |
+          work="$PAYABLE_RELEASE_WORK"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          receipt="$work/proof-b-receipt.json"
+          cd release-auditor
+          timeout --kill-after=10s 6m python3 -B -m vault_evidence.payable_regtest_release \
+            "$work" "$PAYABLE_SUBMISSION_SHA256" \
+            --signature-verifier "$work/verify-signatures" \
+            --proof-a-verifier "$work/checker/verify-groth16" --proof-a-key "$work/checker/groth16_vk.bin" \
+            --proof-b-verifier "$work/release-proof" --proof-b "$work/payable-proof-b.json" \
+            --proof-b-sha256 "$(jq -er .bundleSha256 "$receipt")" \
+            --proof-b-key-sha256 "$(jq -er .verifyingKeySha256 "$receipt")" \
+            --registered-instance "$(jq -er .instance "$receipt")" \
+            --regtest-source "$GITHUB_WORKSPACE/regtest-source" --bitcoind "$work/bitcoind"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: ${{ !cancelled() && (steps.confirm.outcome == 'success' || steps.confirm.outcome == 'failure') }}
+        with:
+          name: payable-paired-regtest-${{ github.run_attempt }}
+          path: |
+            ${{ env.PAYABLE_RELEASE_WORK }}/bitcoin/verified-authorizations.json
+            ${{ env.PAYABLE_RELEASE_WORK }}/bitcoin/multi-asset-release.json
+            ${{ env.PAYABLE_RELEASE_WORK }}/bitcoin/proof-b-regtest-command.json
+          if-no-files-found: warn
           retention-days: 90
 
   payable-paired-replay:

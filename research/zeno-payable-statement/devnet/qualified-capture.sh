@@ -57,6 +57,20 @@ verify_capture_producer() {
   ' >/dev/null
 }
 
+hydrate_capture_archive() {
+  local kind="$1" id="$2" size="$3" digest="$4" destination="$5"
+  local artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+  timeout 20s gh api "$artifact" | jq -e --arg kind "$kind" --argjson id "$id" --argjson size "$size" --arg digest "$digest" '
+    .id == $id and .name == ("payable-devnet-" + $kind + "-" + env.CAPTURE_ATTEMPT) and
+    .expired == false and .size_in_bytes == $size and .digest == ("sha256:" + $digest) and
+    .workflow_run.head_sha == env.CAPTURE_SOURCE and .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
+    .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
+    .workflow_run.head_repository_id == .workflow_run.repository_id
+  ' >/dev/null
+  timeout 60s gh api --allow-escape-sequences "$artifact/zip" | python3 -B \
+    "$capture_directory/read-capture.py" "$kind" "$size" "$digest" "$destination"
+}
+
 verify_paired_registration() (
   local directory="$1" api="repos/$GITHUB_REPOSITORY/actions" window fields artifact archive_sha
   timeout 20s gh api "$api/runs/$PAIRED_CORE_RUN/attempts/$PAIRED_CORE_ATTEMPT" | jq -e '

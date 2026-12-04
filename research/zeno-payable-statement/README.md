@@ -81,6 +81,10 @@ and retains the signed acceptance checks with the paired proof lineage.
 After the offline checks pass, the acceptance archive includes a submission
 receipt binding the exact Proof A fixture and signed cut to the original
 Proof B registration for downstream witness construction.
+The release job verifies the signed acceptance and Proof A again, proves
+the registered two-payout instance, and verifies Proof B before Bitcoin
+Core confirms the original packages on wallet-disabled regtest. The proof
+and the Bitcoin confirmation are retained as distinct workflow artifacts.
 
 In the combined profile, the guest job verifies the successful capture
 job, the archive ID and SHA-256 returned by its upload, and the host
