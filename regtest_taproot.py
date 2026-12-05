@@ -43,23 +43,27 @@ def create_vault_wallets(rpc):
     rpc.call("createwallet", "depositor-refund", False, True)
 
 
+def vault_descriptor(first, second, recovery):
+    return f"tr(musig({first},{second}),and_v(v:pk({recovery}),older({REFUND_DELAY})))"
+
+
+def import_vault_descriptor(rpc, wallet, descriptor, address):
+    require(vault_address(rpc, descriptor) == address, "Signer descriptor changed the vault address")
+    checksum = rpc.call("getdescriptorinfo", descriptor)["checksum"]
+    result, = rpc.call("importdescriptors", [{"desc": f"{descriptor}#{checksum}", "timestamp": "now"}], wallet=wallet)
+    require(result["success"], "Bitcoin Core refused a vault descriptor")
+
+
 def install_vault_descriptor(rpc, keys=None):
     depositor, recipient, refund = keys if keys is not None else (synthetic_wif() for _ in range(3))
     depositor_pub, recipient_pub, refund_pub = (public_key(rpc, key) for key in (depositor, recipient, refund))
-
-    def descriptor(first, second, recovery):
-        return f"tr(musig({first},{second}),and_v(v:pk({recovery}),older({REFUND_DELAY})))"
-
-    address = vault_address(rpc, descriptor(depositor_pub, recipient_pub, refund_pub))
+    address = vault_address(rpc, vault_descriptor(depositor_pub, recipient_pub, refund_pub))
     for wallet, desc in (
-        ("depositor", descriptor(depositor, recipient_pub, refund_pub)),
-        ("recipient", descriptor(depositor_pub, recipient, refund_pub)),
-        ("depositor-refund", descriptor(depositor_pub, recipient_pub, refund)),
+        ("depositor", vault_descriptor(depositor, recipient_pub, refund_pub)),
+        ("recipient", vault_descriptor(depositor_pub, recipient, refund_pub)),
+        ("depositor-refund", vault_descriptor(depositor_pub, recipient_pub, refund)),
     ):
-        require(vault_address(rpc, desc) == address, "Signer descriptor changed the vault address")
-        checksum = rpc.call("getdescriptorinfo", desc)["checksum"]
-        result, = rpc.call("importdescriptors", [{"desc": f"{desc}#{checksum}", "timestamp": "now"}], wallet=wallet)
-        require(result["success"], "Bitcoin Core refused a vault descriptor")
+        import_vault_descriptor(rpc, wallet, desc, address)
     return address
 
 
