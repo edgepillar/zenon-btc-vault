@@ -270,15 +270,25 @@ def refund_proof_command(verifier, directory, headers, tip, registration):
 def verify_bitcoin_refund(rpc, observer, work, verifier, registration, refund):
     directory = work / "bitcoin-refund-proof"
     directory.mkdir(mode=0o700)
-    headers = directory / "chain.headers"
-    tip, selection = observe_views(rpc, observer, directory, verifier)
     encoded = capture_funding_inputs(rpc, directory, registration)
     encoded["refund.block"] = write_proof_input(
         directory, "refund.block", rpc.call("getblock", refund["block"], 0), 32 * 1024,
     )
+    tip, selection = verify_refund_views(rpc, observer, directory, verifier, registration, refund, directory)
+    print("PASS: selected the higher-work Bitcoin tip before the Zenon refund relay")
+    print(f'PASS: verified buried CSV refund at height {refund["height"]} on selected regtest tip {tip}')
+    return {
+        "profile": "regtest-csv-refund-v1", "tip": tip, "fundingBlock": registration["tip"],
+        "refundPublicKey": registration["fundingAuthorization"]["publicKeys"][2], "chainWork": selection["work"],
+        "selection": selection,
+        "filesBase64": {**encoded, "chain.headers": b64encode((directory / "chain.headers").read_bytes()).decode("ascii")},
+    }
 
+
+def verify_refund_views(rpc, observer, snapshots, verifier, registration, refund, evidence):
+    tip, selection = observe_views(rpc, observer, snapshots, verifier)
     checked = subprocess.run(
-        refund_proof_command(verifier, directory, headers, tip, registration),
+        refund_proof_command(verifier, evidence, snapshots / "chain.headers", tip, registration),
         capture_output=True, text=True, timeout=30, check=False,
     )
     require(checked.returncode == 0, f"Independent Bitcoin refund verification failed: {checked.stderr.strip()}")
@@ -286,13 +296,42 @@ def verify_bitcoin_refund(rpc, observer, work, verifier, registration, refund):
     require(result == [str(refund["height"]), refund["block"], refund["txid"], selection["work"]],
             "The verified Bitcoin block and transaction must match the relay receipt")
     require_current_tips(rpc, observer, tip, selection["observerTip"])
-    print("PASS: selected the higher-work Bitcoin tip before the Zenon refund relay")
-    print(f'PASS: verified buried CSV refund at height {refund["height"]} on selected regtest tip {tip}')
+    return tip, selection
+
+
+def recheck_refund(work, bitcoind, verifier, stage, snapshots):
+    registrations = read_json(work / "registrations.json", 16_384)
+    require(len(registrations) == 3 and verifier is not None, "Refund recheck requires the registered Bitcoin verifier")
+    registration = registrations[2]
+    refund = read_json(work / "multi-asset-bitcoin.json", 128 * 1024)["bitcoinRefund"]
+    require(refund["target"] == target(Withdrawal(**registration["withdrawal"]))
+            and refund["signedBytesSha256"] == sha256(bytes.fromhex(registration["refund"])).hexdigest(),
+            "The refund recheck must use the registered target and signed transaction")
+    proof = refund["proof"]
+    require(proof["profile"] == "regtest-csv-refund-v1", "Unexpected Bitcoin refund proof profile")
+    snapshots.mkdir(mode=0o700)
+    with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc, \
+            start_regtest(bitcoind, work / "bitcoin-observer", resume=True) as observer:
+        tip, selection = verify_refund_views(
+            rpc, observer, snapshots, verifier, registration, refund, work / "bitcoin-refund-proof",
+        )
+
+    digests = {}
+    new_headers = {}
+    for name, path, original in (
+        ("primary", snapshots / "chain.headers", proof["filesBase64"]["chain.headers"]),
+        ("observer", snapshots / "observer.headers", proof["selection"]["observerHeadersBase64"]),
+    ):
+        raw = path.read_bytes()
+        digest = sha256(raw).hexdigest()
+        digests[name] = digest
+        encoded = b64encode(raw).decode("ascii")
+        if encoded != original:
+            new_headers[digest] = encoded
     return {
-        "profile": "regtest-csv-refund-v1", "tip": tip, "fundingBlock": registration["tip"],
-        "refundPublicKey": registration["fundingAuthorization"]["publicKeys"][2], "chainWork": result[3],
-        "selection": selection,
-        "filesBase64": {**encoded, "chain.headers": b64encode(headers.read_bytes()).decode("ascii")},
+        "stage": stage, "target": refund["target"], "txid": refund["txid"], "block": refund["block"],
+        "tip": tip, "observerTip": selection["observerTip"], "work": selection["work"],
+        "headersSha256": digests, "newHeaders": new_headers,
     }
 
 
@@ -364,12 +403,18 @@ def confirm(work, bitcoind, verifier=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "confirm"))
+    parser.add_argument("mode", choices=("prepare", "confirm", "recheck-record", "recheck-claim"))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--bitcoin-proof-verifier", "--bitcoin-refund-verifier", type=Path)
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.work, args.bitcoind, args.bitcoin_proof_verifier)
-    else:
+    elif args.mode == "confirm":
         confirm(args.work, args.bitcoind, args.bitcoin_proof_verifier)
+    else:
+        stage = args.mode.removeprefix("recheck-")
+        receipt = recheck_refund(
+            args.work, args.bitcoind, args.bitcoin_proof_verifier, stage, args.work / f"refund-{stage}-views",
+        )
+        print(json.dumps(receipt, separators=(",", ":")))
