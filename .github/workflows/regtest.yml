@@ -25,6 +25,11 @@ jobs:
       - name: Run unit tests
         run: python3 -B -m unittest discover -s tests -v
 
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: research/authorization-proof/go.mod
+          cache: false
+
       - name: Run Vault and checkpoint regtests against Bitcoin Core 32.1
         shell: bash
         env:
@@ -49,14 +54,26 @@ jobs:
           python3 -B -m tests.regtest_staged_taproot "$staged_datadir" "${work_dir}/bitcoind"
           anchor_datadir="$(mktemp -d "${work_dir}/regtest-phase-a-anchor.XXXXXX")"
           anchor_evidence="$(mktemp -d "${work_dir}/phase-a-spv.XXXXXX")"
-          python3 -B -m tests.regtest_phase_a_anchor \
-            "$anchor_datadir" "${work_dir}/bitcoind" --spv-evidence "$anchor_evidence"
+          checkpoint_digest="$work_dir/stage-2-checkpoint.sha3"
+          mkdir "$work_dir/go-cache" "$work_dir/go-modules" "$work_dir/go-tmp"
+          (
+            export GOWORK=off GOTOOLCHAIN=local GOCACHE="$work_dir/go-cache"
+            export GOMODCACHE="$work_dir/go-modules" GOTMPDIR="$work_dir/go-tmp"
+            export STAGE2_CHECKPOINT_DIGEST_PATH="$checkpoint_digest"
+            cd research/authorization-proof/cmd/phase-a-qc-cost
+            go test -mod=readonly -count=1 -v -run '^TestStage2CertifiedCheckpoint$' \
+              stage_2_qc_fixture_test.go stage_2_checkpoint_test.go
+          )
           export CARGO_HOME="$work_dir/cargo" CARGO_TARGET_DIR="$work_dir/rust-target"
           manifest=research/phase-a-bitcoin-spv/Cargo.toml
           rustup toolchain install 1.96.0 --profile minimal
           rustc +1.96.0 --version
           cargo +1.96.0 test --locked --manifest-path "$manifest" --test stage_2_taproot_candidate
+          script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
+          python3 -B -m tests.regtest_phase_a_anchor \
+            "$anchor_datadir" "$work_dir/bitcoind" --spv-evidence "$anchor_evidence" --stage-2-script "$script"
           cargo +1.96.0 run --locked --manifest-path "$manifest" -- "$anchor_evidence"
+          cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2 "$checkpoint_digest" "$anchor_evidence"
           if [[ "$VERIFY_MAINNET_RETARGET" == true ]]; then
             headers="$work_dir/mainnet-headers.bin"
             status="$(curl --disable --fail --silent --show-error --proto '=https' \

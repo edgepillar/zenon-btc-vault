@@ -4,7 +4,7 @@ import argparse
 from dataclasses import replace
 from pathlib import Path
 
-from regtest import RegtestError, require, start_regtest
+from regtest import RegtestError, bitcoin_amount, require, start_regtest
 from tests.test_phase_a_anchor import ANCHOR, EXPECTED_PAYLOAD
 from vault_evidence.proofs import write_private
 from withdrawal_authorization import REGTEST_GENESIS
@@ -45,11 +45,18 @@ def write_headers(rpc, path, first, last):
     write_private(path, b"".join(headers))
 
 
-def run_controls(rpc, evidence=None):
+def run_controls(rpc, evidence=None, stage2_script=None):
     rpc.call("createwallet", "miner")
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     rpc.call("generatetoaddress", 101, miner)
-    raw = rpc.call("createrawtransaction", [], [{"data": EXPECTED_PAYLOAD.hex()}])
+    outputs = [{"data": EXPECTED_PAYLOAD.hex()}]
+    burial = 1
+    if stage2_script is not None:
+        decoded = rpc.call("decodescript", stage2_script)
+        require(decoded["type"] == "witness_v1_taproot", "Expected a Stage 2 Taproot script")
+        outputs.append({decoded["address"]: bitcoin_amount(100_000)})
+        burial = 6
+    raw = rpc.call("createrawtransaction", [], outputs)
     funded = rpc.call("fundrawtransaction", raw, {"fee_rate": 2}, wallet="miner")
     signed = rpc.call("signrawtransactionwithwallet", funded["hex"], wallet="miner")
     require(signed["complete"], "Bitcoin Core must sign the checkpoint fixture")
@@ -63,6 +70,8 @@ def run_controls(rpc, evidence=None):
     rpc.call("generatetoaddress", 1, miner)
     require_checkpoint(rpc, ANCHOR, txid, block_hash, proof)
     print(f"PASS: 48-byte checkpoint and exact transaction proof at block {height} with two confirmations", flush=True)
+    if burial > 1:
+        rpc.call("generatetoaddress", burial - 1, miner)
     if evidence is not None:
         write_headers(rpc, evidence / "prefix.headers", 0, height - 1)
         write_headers(rpc, evidence / "original.headers", height, rpc.call("getblockcount"))
@@ -84,7 +93,7 @@ def run_controls(rpc, evidence=None):
     replacement = rpc.call("generateblock", replacement_miner, [signed["hex"]])["hash"]
     require(replacement != block_hash and rpc.call("getblockcount") == height,
             "The checkpoint must be remined at the same height in a new block")
-    rpc.call("generatetoaddress", 2, miner)
+    rpc.call("generatetoaddress", burial + 1, miner)
     replacement_proof = rpc.call("gettxoutproof", [txid], replacement)
     require_checkpoint(rpc, ANCHOR, txid, replacement, replacement_proof)
     require_refusal(lambda: rpc.call("verifytxoutproof", proof), "verifytxoutproof: RPC error -5")
@@ -99,9 +108,10 @@ def main():
     parser.add_argument("datadir", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--spv-evidence", type=Path)
+    parser.add_argument("--stage-2-script")
     args = parser.parse_args()
     with start_regtest(args.bitcoind, args.datadir) as rpc:
-        run_controls(rpc, args.spv_evidence)
+        run_controls(rpc, args.spv_evidence, args.stage_2_script)
 
 
 if __name__ == "__main__":

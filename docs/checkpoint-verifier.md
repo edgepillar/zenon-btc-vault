@@ -38,6 +38,20 @@ rejection at exactly two thirds. The manifest encoding, bitmap order and
 BLS domains are explicit fixture inputs. Canonical header bytes and the
 consensus-authenticated epoch cutoff remain Stage 2 integration inputs.
 
+The [certified checkpoint fixture](../research/authorization-proof/cmd/phase-a-qc-cost/stage_2_checkpoint_test.go)
+verifies a real BLS seal over a synthetic header before hashing the
+95-byte candidate preimage. The original seal refuses changes to the
+chain, epoch, height or final byte of the state root. In the Bitcoin
+regtest workflow, the derived digest selects the P2TR output mined by
+Bitcoin Core. The independent verifier checks that exact script, the
+Bitcoin headers and Merkle proof, and six descendant blocks. It requires
+a fresh proof after the same transaction is mined on a heavier replacement
+branch and refuses the original proof on that branch. The synthetic
+header, selected fixture roster and fixed Taproot internal key scope the
+result to the test. Canonical v4 serialization and authenticated epoch
+transitions still need upstream conformance vectors. FROST custody
+requires separate qualification.
+
 ## Historical Phase A evidence schema
 
 The v4 proposal specified a linear profile with a v3 `ParentQC`. The
