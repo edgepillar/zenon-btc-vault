@@ -53,6 +53,17 @@
       "artifact": 15901186733,
       "archiveSha256": "066ca7504a16032c17497488b6930dda423cac9af6bca3b63c4df231e88d80d2",
       "inputManifestSha256": "26cc11608dd81817bb01cc2b3c6528b6e2dbff87d0cae613c08209b08d3084f1"
+    },
+    "recoveryProof": {
+      "run": 47457887459,
+      "job": 145475857221,
+      "attempt": 1,
+      "source": "4129b673b1b6502989240297374ec0c5fa60f54b",
+      "artifact": {
+        "id": 15913691160,
+        "bytes": 400442406,
+        "sha256": "11d4af530393b5824ba4c7932c3c441da8d745a8b85e30f1936baedbf7114ff9"
+      }
     }
   }
 }
