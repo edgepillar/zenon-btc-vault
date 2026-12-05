@@ -78,6 +78,21 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
             "The refund receipt omitted the observer headers")
     require(select_tip(verifier, primary, proof["tip"], observed_path, selection["observerTip"])
             == [proof["tip"], selection["work"]], "The refund branch must have the most observed work")
+    record = fixture.recheck_refund(work, bitcoind, verifier, "record", work / "record-views")
+    require(record["tip"] == proof["tip"] and record["txid"] == refund["txid"]
+            and not record["newHeaders"], "The unchanged refund view must replay without duplicate headers")
+    with start_regtest(bitcoind, work / "bitcoin", resume_tip=record["tip"]) as node:
+        extended_tip = node.call("generateblock", "raw(51)", [])["hash"]
+    claim_views = work / "claim-views"
+    claim = fixture.recheck_refund(work, bitcoind, verifier, "claim", claim_views)
+    primary = claim_views / "chain.headers"
+    digest = sha256(primary.read_bytes()).hexdigest()
+    require(claim["tip"] == extended_tip and claim["block"] == refund["block"]
+            and claim["headersSha256"]["primary"] == digest
+            and b64decode(claim["newHeaders"][digest], validate=True) == primary.read_bytes(),
+            "The live recheck must accept an extension and retain its new headers")
+    print("PASS: live Bitcoin refund rechecks accepted the original branch and its extension")
+
     original_height = len(primary.read_bytes()) // 80 - 1
     with start_regtest(bitcoind, work / "bitcoin-observer", resume_tip=selection["observerTip"]) as observer:
         require(observer.call("getblockhash", refund["height"]) != refund["block"],
@@ -94,9 +109,9 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
             replacement = branch / "observer.headers"
             tip = capture_headers(observer, replacement)
             require(observer.call("getblockcount") == original_height + extra, "Unexpected branch height")
-            expect_selection_refusal(verifier, branch, proof["tip"], tip, reason)
+            expect_selection_refusal(verifier, branch, extended_tip, tip, reason)
 
-    selected, _ = select_tip(verifier, primary, proof["tip"], replacement, tip)
+    selected, _ = select_tip(verifier, primary, extended_tip, replacement, tip)
     require(selected == tip, "The independent selector must prefer the higher-work observer")
     print("PASS: equal-work disagreement and a higher-work observer both stopped the primary operation")
 
@@ -106,6 +121,12 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
     )
     require(rejected.returncode != 0 and "refund block is outside the selected Bitcoin branch" in rejected.stderr,
             "The verifier must reject the old refund on a replacement branch")
+    try:
+        fixture.recheck_refund(work, bitcoind, verifier, "claim", work / "claim-after-branch-change")
+    except RegtestError as error:
+        require("observer has a higher-work branch" in str(error), "The live refund recheck refused for the wrong reason")
+    else:
+        raise RegtestError("The live refund recheck accepted a stale receipt")
     print("PASS: the verifier refused the original CSV refund on the higher-work replacement branch")
 
 

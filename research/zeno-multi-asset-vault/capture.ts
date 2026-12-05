@@ -25,6 +25,28 @@ interface Target {
   recipient: string
 }
 
+interface BitcoinRefund {
+  txid: string
+  block: string
+}
+
+async function recheckBitcoinRefund(stage: "record" | "claim", target: Target, refund: BitcoinRefund) {
+  const { stdout } = await promisify(execFile)(
+    "python3", [
+      "-B", "-m", "vault_evidence.multi_asset_regtest", `recheck-${stage}`, work, join(work, "bitcoind"),
+      "--bitcoin-proof-verifier", bitcoinVerifier,
+    ],
+    { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
+  )
+  const { newHeaders, ...receipt } = JSON.parse(stdout)
+  assert.equal(receipt.stage, stage)
+  assert.equal(receipt.txid, refund.txid)
+  assert.equal(receipt.block, refund.block)
+  assert.deepEqual(receipt.target, target)
+  console.log("MULTI_ASSET_BITCOIN_REFUND_RECHECKED", JSON.stringify(receipt))
+  return { receipt, newHeaders }
+}
+
 function proveView(read: ReadResult, batch: number, root: string, view: string, params: Record<string, string>) {
   assert.equal(read.domainId, DOMAIN_ID)
   assert.equal(read.batchId, batch)
@@ -56,13 +78,14 @@ async function deploy(ctx: Ctx) {
 
 async function reconcileRefund(
   ctx: Ctx, vault: Awaited<ReturnType<typeof deploy>>, registrar: KeyPair, owner: KeyPair,
-  target: Target, refundTxid: string,
+  target: Target, refund: BitcoinRefund,
 ) {
   const api = ctx.zenon.embedded.settlement
   const contractId = vault.contractId.toString()
   const outpoint = [Buffer.from(target.txid, "hex"), BigInt(target.vout)]
   const amount = BigInt(target.sats)
   const address = owner.address.toString()
+  const refundTxid = refund.txid
   const invoke = async (caller: KeyPair, method: string, args: (Buffer | Uint8Array | bigint)[], code = 0) => {
     const data = prepareCall(vault.iface, method, args)
     const { hash } = await send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
@@ -85,10 +108,12 @@ async function reconcileRefund(
   }
 
   await invoke(owner, "claim_refund", outpoint, 15)
+  const recording = await recheckBitcoinRefund("record", target, refund)
   await (await invoke(registrar, "record_bitcoin_refund", [...outpoint, Buffer.from(refundTxid, "hex")])).at("latest")
   await invoke(owner, "authorize", [
     ...outpoint, ZNN_ASSET.getBytes(), amount, Buffer.from(target.recipient, "hex"),
   ], 14)
+  const claiming = await recheckBitcoinRefund("claim", target, refund)
   const claim = await invoke(owner, "claim_refund", outpoint)
   const latest = await claim.at("latest")
   assert.ok(Number.isSafeInteger(latest.globalInputIndex) && latest.globalInputIndex >= 0)
@@ -141,6 +166,8 @@ async function reconcileRefund(
   })
   const evidence = {
     outboxId, batch: latest.batchId, amount: amount.toString(), recipient: address,
+    bitcoinRechecks: [recording.receipt, claiming.receipt],
+    bitcoinRecheckHeaders: { ...recording.newHeaders, ...claiming.newHeaders },
     sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), checkpoint: snapshot.checkpoint,
     batchProof: snapshot.stateProof, storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
   }
@@ -332,7 +359,7 @@ async function capture(ctx: Ctx) {
   assert.match(bitcoin.bitcoinRefund.proof.selection.observerTip, /^[0-9a-f]{64}$/)
   assert.notEqual(bitcoin.bitcoinRefund.proof.tip, bitcoin.bitcoinRefund.proof.selection.observerTip)
   assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
-  const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund.txid)
+  const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund)
   const final = JSON.stringify({ ...bitcoin, zenonRefund }) + "\n"
   assert.ok(Buffer.byteLength(final) <= 192 * 1024, "Combined refund evidence exceeded the byte limit")
   await writeFile(join(work, "multi-asset-release.json"), final, { flag: "wx", mode: 0o600 })
