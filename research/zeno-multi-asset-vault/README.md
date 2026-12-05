@@ -83,13 +83,16 @@ record, after the payout path has closed and after the deposit refund has
 been claimed.
 
 The receipt retains both bounded header views, the funding and refund
-proof inputs, and the refund public key. Before the refund relay the
-selector checks the two views again. The Bitcoin-only control advances
-the observer branch to equal and then higher work. It checks that each
-disagreement stops the relay and that the original refund proof fails on
-the higher-work branch. The selected tip is bounded by the two supplied
-views. Production needs authenticated peer discovery and chain observation,
-as well as a policy for reorgs after an L1 deposit refund.
+proof inputs, and the refund public key. The handoff reopens both Bitcoin
+nodes immediately before recording the refund on Zenon and before claiming
+the source deposit refund. Each check validates the original refund against
+fresh views and accepts extensions that preserve its inclusion and burial.
+The receipt identifies the headers by digest and retains any new views.
+The Bitcoin-only control advances the observer branch to equal and then
+higher work and checks that the live recheck refuses the stale receipt.
+The selected tip is bounded by the two supplied views. Production needs
+authenticated chain observation and a recovery policy for changes after a
+Zenon record or claim becomes final.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to
