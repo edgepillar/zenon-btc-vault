@@ -1,5 +1,5 @@
 use zeno_contract::Hash32;
-use zeno_testing::{AssetId, TestDomain, U256, sha3_256};
+use zeno_testing::{AssetId, Outbox, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
 use crate::{QSR, ZNN};
@@ -39,7 +39,15 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     );
     refused.assert_error(&VaultError::UnsupportedAsset);
     assert_eq!(refused.claimed_deposit, U256::ZERO);
-    assert!(refused.outbox.is_empty());
+    assert_eq!(
+        refused.outbox,
+        [Outbox {
+            source_contract: [0; 32],
+            recipient: alice.address(),
+            asset: unsupported,
+            amount: U256::from(sats_a),
+        }]
+    );
     domain
         .call(&contract, &alice, "authorize", (txid, 0u32, asset_a, sats_a, recipient_a))
         .assert_error(&VaultError::UnknownVault);

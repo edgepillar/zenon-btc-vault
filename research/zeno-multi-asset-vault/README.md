@@ -24,10 +24,11 @@ The hosted contract check uses the Zeno SDK and executor pinned by the
 It builds the WASM and invokes it through the SDK's `zeno-exec` harness. The
 test uses two callers, distinct assets and two outpoints in one transaction.
 It checks both successful authorizations and refusal of altered terms,
-foreign callers, repeat registration and repeat authorization. It also
-checks that an unsupported asset leaves the outpoint available for a
-subsequent valid registration. The `multi-asset-contract` workflow mode
-runs these WASM checks without starting a devnet.
+foreign callers, repeat registration and repeat authorization. The
+unsupported-asset test checks that the executor emits the exact refund to
+the depositor and that a subsequent valid registration can use the same
+outpoint. The `multi-asset-contract` workflow mode runs these WASM checks
+without starting a devnet.
 
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
