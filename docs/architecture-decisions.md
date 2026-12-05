@@ -16,8 +16,9 @@
 records the exact revisions and the remaining release checks.
 
 The [multi-asset fixture](../research/zeno-multi-asset-vault/contract/src/lib.rs)
-keys registration by `(owner, funding_txid, funding_vout)`. Production needs
-outpoint uniqueness across callers, funding ownership and an authorized asset policy.
+admits L1 ZNN and QSR deposits and keys registration by
+`(owner, funding_txid, funding_vout)`. Production needs authenticated funding
+ownership, outpoint uniqueness across callers and a governed asset policy.
 
 ## Fixed-recipient Bitcoin vault
 

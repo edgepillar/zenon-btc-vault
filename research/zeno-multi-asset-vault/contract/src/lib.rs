@@ -3,6 +3,10 @@
 
 use zeno_contract::prelude::*;
 
+// The L1 ZNN and QSR token standard bytes, wrapped using the SDK's AssetId layout.
+const ZNN: AssetId = AssetId::from_zts([0x14, 0xe6, 0x63, 0x18, 0xc6, 0x31, 0x8c, 0x63, 0x18, 0xc6]);
+const QSR: AssetId = AssetId::from_zts([0x04, 0x06, 0x63, 0x18, 0xc6, 0x31, 0x8c, 0x63, 0x18, 0xc6]);
+
 #[contract]
 mod vault {
     use super::*;
@@ -38,6 +42,8 @@ mod vault {
         TargetMismatch = 6,
         /// The registered vault has already issued its authorization.
         AlreadyAuthorized = 7,
+        /// The fixture admits deposits of L1 ZNN and QSR only.
+        UnsupportedAsset = 8,
     }
 
     /// Claim the attached asset under this caller's immutable vault record.
@@ -61,6 +67,9 @@ mod vault {
             return Err(VaultError::AlreadyRegistered);
         }
         let deposit = ctx.deposit().ok_or(VaultError::MissingDeposit)?;
+        if deposit.asset != ZNN && deposit.asset != QSR {
+            return Err(VaultError::UnsupportedAsset);
+        }
         if deposit.amount != U256::from(payout_sats) {
             return Err(VaultError::DepositAmountMismatch);
         }

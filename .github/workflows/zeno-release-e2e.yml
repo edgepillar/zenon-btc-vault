@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Select the release path or capture the pending proposal
+        description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-handoff]
         default: full
 
 permissions:
@@ -619,7 +619,7 @@ jobs:
           retention-days: 90
 
   multi-asset-handoff:
-    if: inputs.mode == 'multi-asset-handoff'
+    if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-contract'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -639,11 +639,14 @@ jobs:
           go-version: '1.26.0'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: inputs.mode == 'multi-asset-handoff'
         with:
           node-version: '24.17.0'
           package-manager-cache: false
       - name: Execute the pinned multi-asset contract tests
         shell: bash
+        env:
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/multi-asset-vault.XXXXXX")"
@@ -658,7 +661,9 @@ jobs:
           fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
           fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
           fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
-          fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
+          if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff ]]; then
+            fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
+          fi
           (
             cd "$work/zeno/zeno-executor"
             GOTOOLCHAIN=local GOWORK=off timeout 5m go build \
@@ -687,6 +692,7 @@ jobs:
           ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
           ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
       - name: Check the pinned capture
+        if: inputs.mode == 'multi-asset-handoff'
         shell: bash
         env:
           GIT_CONFIG_COUNT: '2'
@@ -703,10 +709,12 @@ jobs:
           timeout 8m npm ci --no-audit --no-fund
           timeout 2m npm run typecheck
       - name: Verify the isolated Settlement to Bitcoin handoff
+        if: inputs.mode == 'multi-asset-handoff'
         shell: bash
         timeout-minutes: 50
         run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'multi-asset-handoff'
         with:
           name: multi-asset-regtest-receipt
           path: ${{ env.MULTI_ASSET_WORK }}/multi-asset-release.json

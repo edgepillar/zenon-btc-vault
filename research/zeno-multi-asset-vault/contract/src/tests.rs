@@ -2,6 +2,7 @@ use zeno_contract::Hash32;
 use zeno_testing::{AssetId, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
+use crate::{QSR, ZNN};
 
 #[test]
 fn two_vaults_authorize_only_their_recorded_terms_once() {
@@ -11,8 +12,8 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     let contract = domain.deploy_immutable("multi_asset_vault", &alice);
     domain.buy_storage(&contract, &alice, 16_384).assert_success();
 
-    let asset_a = AssetId::from_zts([1; 10]);
-    let asset_b = AssetId::from_zts([2; 10]);
+    let asset_a = ZNN;
+    let asset_b = QSR;
     let txid = Hash32::new([3; 32]);
     let recipient_a = Hash32::new([4; 32]);
     let recipient_b = Hash32::new([5; 32]);
@@ -27,6 +28,21 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     domain
         .call_with_deposit(&contract, &alice, "register", first, asset_a, U256::from(sats_b))
         .assert_error(&VaultError::DepositAmountMismatch);
+    let unsupported = AssetId::from_zts([7; 10]);
+    let refused = domain.call_with_deposit(
+        &contract,
+        &alice,
+        "register",
+        first,
+        unsupported,
+        U256::from(sats_a),
+    );
+    refused.assert_error(&VaultError::UnsupportedAsset);
+    assert_eq!(refused.claimed_deposit, U256::ZERO);
+    assert!(refused.outbox.is_empty());
+    domain
+        .call(&contract, &alice, "authorize", (txid, 0u32, asset_a, sats_a, recipient_a))
+        .assert_error(&VaultError::UnknownVault);
     for (owner, terms, asset, sats) in [
         (&alice, first, asset_a, sats_a),
         (&bob, second, asset_b, sats_b),
