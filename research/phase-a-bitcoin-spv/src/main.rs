@@ -1,4 +1,4 @@
-//! Independent Bitcoin header and anchor checks for the Phase A fixtures.
+//! Independent Bitcoin header and anchor checks for the checkpoint fixtures.
 
 use std::env;
 use std::error::Error;
@@ -12,7 +12,9 @@ use bitcoin::consensus::deserialize;
 use bitcoin::hashes::{sha256, Hash};
 use bitcoin::merkle_tree::MerkleBlock;
 use bitcoin::pow::{CompactTarget, Work};
-use bitcoin::{Amount, Network, Transaction};
+use bitcoin::secp256k1::{Secp256k1, XOnlyPublicKey};
+use bitcoin::taproot::TapNodeHash;
+use bitcoin::{Amount, Network, ScriptBuf, Transaction};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -129,14 +131,19 @@ impl HeaderChain {
         Ok(())
     }
 
-    fn verify_inclusion(&self, proof: &MerkleBlock, transaction: &Transaction) -> Result<usize> {
+    fn verify_inclusion(
+        &self,
+        proof: &MerkleBlock,
+        transaction: &Transaction,
+        burial: usize,
+    ) -> Result<usize> {
         let height = self
             .headers
             .iter()
             .position(|header| *header == proof.header)
             .ok_or("anchor is outside the selected branch")?;
-        if self.headers.len() - height < 2 {
-            return Err("anchor requires two confirmations".into());
+        if self.headers.len() - height <= burial {
+            return Err("anchor has insufficient Bitcoin burial".into());
         }
         let mut matches = Vec::new();
         let mut indexes = Vec::new();
@@ -148,13 +155,55 @@ impl HeaderChain {
     }
 }
 
-fn verify_regtest_anchor(directory: &Path) -> Result<()> {
+fn verify_regtest_inclusion(directory: &Path, transaction: &Transaction, burial: usize) -> Result<()> {
     let header_limit = 256 * Header::SIZE;
     let prefix_bytes = read_bounded(&directory.join("prefix.headers"), header_limit)?;
     let original_bytes = read_bounded(&directory.join("original.headers"), header_limit)?;
     let replacement_bytes = read_bounded(&directory.join("replacement.headers"), header_limit)?;
     let old_proof = deserialize(&read_bounded(&directory.join("original.proof"), 4096)?)?;
     let new_proof = deserialize(&read_bounded(&directory.join("replacement.proof"), 4096)?)?;
+    let mut prefix = HeaderChain::new(Network::Regtest);
+    prefix.extend(&prefix_bytes)?;
+    let mut original = prefix.clone();
+    original.extend(&original_bytes)?;
+    let initial_height = original.verify_inclusion(&old_proof, transaction, burial)?;
+    if initial_height != prefix.headers.len() {
+        return Err("the fixture anchor must be in the first block after the branch split".into());
+    }
+
+    let mut underconfirmed = prefix.clone();
+    underconfirmed.extend(&original_bytes[..burial * Header::SIZE])?;
+    let reason = underconfirmed
+        .verify_inclusion(&old_proof, transaction, burial)
+        .expect_err("an underconfirmed anchor must be refused");
+    if reason.to_string() != "anchor has insufficient Bitcoin burial" {
+        return Err(reason);
+    }
+
+    let mut replacement = prefix;
+    replacement.extend(&replacement_bytes)?;
+    if replacement.work <= original.work {
+        return Err("expected the replacement branch to carry strictly more work".into());
+    }
+    let replacement_height = replacement.verify_inclusion(&new_proof, transaction, burial)?;
+    if initial_height != replacement_height {
+        return Err("the fixture must reconfirm the transaction at the same height".into());
+    }
+    let reason = replacement
+        .verify_inclusion(&old_proof, transaction, burial)
+        .expect_err("the selected branch must refuse the original anchor proof");
+    if reason.to_string() != "anchor is outside the selected branch" {
+        return Err(reason);
+    }
+    println!(
+        "PASS: independently verified anchor at height {replacement_height} with at least {burial} descendant blocks on the heavier branch (work {} > {})",
+        replacement.work, original.work
+    );
+    println!("PASS: refused an underconfirmed anchor and the proof from the other branch");
+    Ok(())
+}
+
+fn verify_regtest_anchor(directory: &Path) -> Result<()> {
     let transaction: Transaction = deserialize(&read_bounded(&directory.join("anchor.tx"), 4096)?)?;
     // The verifier selects the source fields. The Bitcoin fixture supplies the
     // transaction and inclusion evidence.
@@ -168,37 +217,6 @@ fn verify_regtest_anchor(directory: &Path) -> Result<()> {
         qc_hash: std::array::from_fn(|index| 96 + index as u8),
     };
     verify_anchor_script(&transaction, &checkpoint)?;
-
-    let mut prefix = HeaderChain::new(Network::Regtest);
-    prefix.extend(&prefix_bytes)?;
-    let mut original = prefix.clone();
-    original.extend(&original_bytes)?;
-    let initial_height = original.verify_inclusion(&old_proof, &transaction)?;
-
-    let mut one_confirmation = prefix.clone();
-    one_confirmation.extend(&original_bytes[..Header::SIZE])?;
-    let reason = one_confirmation
-        .verify_inclusion(&old_proof, &transaction)
-        .expect_err("the one-confirmation anchor must be refused");
-    if reason.to_string() != "anchor requires two confirmations" {
-        return Err(reason);
-    }
-
-    let mut replacement = prefix;
-    replacement.extend(&replacement_bytes)?;
-    if replacement.work <= original.work {
-        return Err("expected the replacement branch to carry strictly more work".into());
-    }
-    let replacement_height = replacement.verify_inclusion(&new_proof, &transaction)?;
-    if initial_height != replacement_height {
-        return Err("the fixture must reconfirm the transaction at the same height".into());
-    }
-    let reason = replacement
-        .verify_inclusion(&old_proof, &transaction)
-        .expect_err("the selected branch must refuse the original anchor proof");
-    if reason.to_string() != "anchor is outside the selected branch" {
-        return Err(reason);
-    }
 
     let mut changed_root = checkpoint;
     changed_root.state_root[31] ^= 1;
@@ -221,12 +239,49 @@ fn verify_regtest_anchor(directory: &Path) -> Result<()> {
         println!("PASS: independent commitment refused a changed {field}");
     }
 
-    println!(
-        "PASS: independently verified anchor at height {replacement_height} on the heavier branch (work {} > {})",
-        replacement.work, original.work
-    );
-    println!("PASS: refused an underconfirmed anchor and the proof from the other branch");
+    verify_regtest_inclusion(directory, &transaction, 1)
+}
+
+fn stage2_script(digest: [u8; 32]) -> Result<ScriptBuf> {
+    // The fixed fixture internal key is selected independently of the Bitcoin transaction.
+    const INTERNAL_KEY: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let key: XOnlyPublicKey = INTERNAL_KEY.parse()?;
+    Ok(ScriptBuf::new_p2tr(
+        &Secp256k1::verification_only(),
+        key,
+        Some(TapNodeHash::from_byte_array(digest)),
+    ))
+}
+
+fn verify_stage2_output(transaction: &Transaction, digest: [u8; 32]) -> Result<()> {
+    let script = stage2_script(digest)?;
+    let mut matching = transaction
+        .output
+        .iter()
+        .filter(|output| output.script_pubkey == script);
+    let output = matching
+        .next()
+        .ok_or("missing certified Taproot checkpoint")?;
+    if matching.next().is_some() || output.value != Amount::from_sat(100_000) {
+        return Err("expected one Taproot checkpoint output with the fixture amount".into());
+    }
     Ok(())
+}
+
+fn verify_stage2_anchor(directory: &Path, digest: [u8; 32]) -> Result<()> {
+    let transaction: Transaction = deserialize(&read_bounded(&directory.join("anchor.tx"), 4096)?)?;
+    verify_stage2_output(&transaction, digest)?;
+    let mut other = digest;
+    other[31] ^= 1;
+    let reason = verify_stage2_output(&transaction, other)
+        .expect_err("the transaction must refuse a different checkpoint digest");
+    if reason.to_string() != "missing certified Taproot checkpoint" {
+        return Err(reason);
+    }
+    println!(
+        "PASS: mined Taproot output matched the certified fixture digest and refused a changed digest"
+    );
+    verify_regtest_inclusion(directory, &transaction, 6)
 }
 
 fn verify_mainnet_retarget(path: &Path) -> Result<()> {
@@ -259,6 +314,18 @@ fn main() -> Result<()> {
     if first == "--mainnet-retarget" {
         let path = args.next().ok_or("expected the mainnet header file")?;
         return verify_mainnet_retarget(Path::new(&path));
+    }
+    if first == "--stage-2-script" || first == "--stage-2" {
+        let digest_path = args.next().ok_or("expected the fixture QC digest file")?;
+        let digest = read_bounded(Path::new(&digest_path), 32)?
+            .try_into()
+            .map_err(|_| "expected a 32-byte checkpoint digest")?;
+        if first == "--stage-2-script" {
+            println!("{}", stage2_script(digest)?.to_hex_string());
+            return Ok(());
+        }
+        let directory = args.next().ok_or("expected Bitcoin inclusion evidence")?;
+        return verify_stage2_anchor(Path::new(&directory), digest);
     }
     verify_regtest_anchor(Path::new(&first))
 }
