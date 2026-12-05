@@ -28,16 +28,23 @@ interface Target {
 interface BitcoinRefund {
   txid: string
   block: string
+  signedBytesSha256: string
 }
 
-async function recheckBitcoinRefund(stage: "record" | "claim", target: Target, refund: BitcoinRefund) {
-  const { stdout } = await promisify(execFile)(
+function runBitcoinFixture(mode: string, reconfirmed = false) {
+  return promisify(execFile)(
     "python3", [
-      "-B", "-m", "vault_evidence.multi_asset_regtest", `recheck-${stage}`, work, join(work, "bitcoind"),
-      "--bitcoin-proof-verifier", bitcoinVerifier,
+      "-B", "-m", "vault_evidence.multi_asset_regtest", mode, work, join(work, "bitcoind"),
+      "--bitcoin-proof-verifier", bitcoinVerifier, ...(reconfirmed ? ["--reconfirmed"] : []),
     ],
     { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
   )
+}
+
+async function recheckBitcoinRefund(
+  stage: "record" | "hold" | "reanchor" | "claim", target: Target, refund: BitcoinRefund, reconfirmed = false,
+) {
+  const { stdout } = await runBitcoinFixture(`recheck-${stage}`, reconfirmed)
   const { newHeaders, ...receipt } = JSON.parse(stdout)
   assert.equal(receipt.stage, stage)
   assert.equal(receipt.txid, refund.txid)
@@ -45,6 +52,12 @@ async function recheckBitcoinRefund(stage: "record" | "claim", target: Target, r
   assert.deepEqual(receipt.target, target)
   console.log("MULTI_ASSET_BITCOIN_REFUND_RECHECKED", JSON.stringify(receipt))
   return { receipt, newHeaders }
+}
+
+function refundRevision(receipt: ReceiptResult) {
+  const revision = receipt.globalInputIndex
+  assert.ok(Number.isSafeInteger(revision) && revision >= 0)
+  return revision
 }
 
 function proveView(read: ReadResult, batch: number, root: string, view: string, params: Record<string, string>) {
@@ -107,19 +120,57 @@ async function reconcileRefund(
     })
   }
 
-  await invoke(owner, "claim_refund", outpoint, 15)
+  const firstBlock = Buffer.from(refund.block, "hex")
+  await invoke(owner, "claim_refund", [...outpoint, firstBlock, 0n], 15)
   const recording = await recheckBitcoinRefund("record", target, refund)
-  await (await invoke(registrar, "record_bitcoin_refund", [...outpoint, Buffer.from(refundTxid, "hex")])).at("latest")
+  const recorded = await (await invoke(
+    registrar, "record_bitcoin_refund", [...outpoint, Buffer.from(refundTxid, "hex"), firstBlock],
+  )).at("latest")
+  const originalRevision = refundRevision(recorded)
+  const oldClaim = [...outpoint, firstBlock, BigInt(originalRevision)]
   await invoke(owner, "authorize", [
     ...outpoint, ZNN_ASSET.getBytes(), amount, Buffer.from(target.recipient, "hex"),
   ], 14)
-  const claiming = await recheckBitcoinRefund("claim", target, refund)
-  const claim = await invoke(owner, "claim_refund", outpoint)
+  await runBitcoinFixture("extend-refund-observer")
+  await assert.rejects(() => recheckBitcoinRefund("hold", target, refund), /observer has a higher-work branch/)
+  const held = await (await invoke(
+    registrar, "update_bitcoin_refund_anchor", [...outpoint, BigInt(originalRevision), Buffer.alloc(32)],
+  )).at("latest")
+  const heldRevision = refundRevision(held)
+  assert.ok(heldRevision > originalRevision)
+  await (await invoke(owner, "claim_refund", oldClaim, 17)).at("latest")
+  console.log("MULTI_ASSET_ZENON_REFUND_HELD", JSON.stringify({ originalRevision, heldRevision }))
+
+  await runBitcoinFixture("reconfirm-refund")
+  const replacementFile = join(work, "bitcoin-refund-reconfirmed.json")
+  assert.ok((await stat(replacementFile)).size <= 96 * 1024)
+  const replacement = JSON.parse(await readFile(replacementFile, "utf8"))
+  assert.deepEqual(replacement.target, target)
+  assert.equal(replacement.txid, refundTxid)
+  assert.equal(replacement.signedBytesSha256, refund.signedBytesSha256)
+  assert.match(replacement.block, /^[0-9a-f]{64}$/)
+  assert.notEqual(replacement.block, refund.block)
+  const newBlock = Buffer.from(replacement.block, "hex")
+  const reanchoring = await recheckBitcoinRefund("reanchor", target, replacement, true)
+  const reanchored = await (await invoke(
+    registrar, "update_bitcoin_refund_anchor", [...outpoint, BigInt(heldRevision), newBlock],
+  )).at("latest")
+  const activeRevision = refundRevision(reanchored)
+  assert.ok(activeRevision > heldRevision)
+  await (await invoke(owner, "claim_refund", oldClaim, 18)).at("latest")
+  console.log("MULTI_ASSET_ZENON_REFUND_REANCHORED", JSON.stringify({
+    txid: refundTxid, originalBlock: refund.block, block: replacement.block, heldRevision, activeRevision,
+  }))
+  const claiming = await recheckBitcoinRefund("claim", target, replacement, true)
+  const activeClaim = [...outpoint, newBlock, BigInt(activeRevision)]
+  const claim = await invoke(owner, "claim_refund", activeClaim)
   const latest = await claim.at("latest")
   assert.ok(Number.isSafeInteger(latest.globalInputIndex) && latest.globalInputIndex >= 0)
   const ownerOutpoint = [l1Caller(owner.address).getBytes(), ...outpoint]
   const reads = await Promise.all(([
     ["bitcoin_refunds", refundTxid, outpoint],
+    ["refund_anchors", replacement.block, outpoint],
+    ["refund_anchor_revisions", BigInt(activeRevision).toString(16).padStart(16, "0"), outpoint],
     ["refund_claims", BigInt(latest.globalInputIndex).toString(16).padStart(16, "0"), outpoint],
     ["authorizations", null, ownerOutpoint],
   ] as const).map(async ([name, expected, keys]) => {
@@ -127,7 +178,7 @@ async function reconcileRefund(
     const storage = await ctx.contracts.storage(contractId, key, latest.batchId)
     return { name, expected, key, storage }
   }))
-  await invoke(owner, "claim_refund", outpoint, 16)
+  await invoke(owner, "claim_refund", activeClaim, 16)
   await claim.at("finalized")
   const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
   const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, latest.batchId, height)
@@ -166,8 +217,9 @@ async function reconcileRefund(
   })
   const evidence = {
     outboxId, batch: latest.batchId, amount: amount.toString(), recipient: address,
-    bitcoinRechecks: [recording.receipt, claiming.receipt],
-    bitcoinRecheckHeaders: { ...recording.newHeaders, ...claiming.newHeaders },
+    bitcoinRechecks: [recording.receipt, reanchoring.receipt, claiming.receipt],
+    bitcoinRecheckHeaders: { ...recording.newHeaders, ...reanchoring.newHeaders, ...claiming.newHeaders },
+    bitcoinRecovery: { originalRevision, heldRevision, activeRevision, replacement },
     sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), checkpoint: snapshot.checkpoint,
     batchProof: snapshot.stateProof, storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
   }
@@ -204,13 +256,7 @@ async function capture(ctx: Ctx) {
   await writeFile(join(work, "registration-policy.json"), JSON.stringify({ ...scope, authorizers }), {
     flag: "wx", mode: 0o600,
   })
-  const preparedBitcoin = await promisify(execFile)(
-    "python3", [
-      "-B", "-m", "vault_evidence.multi_asset_regtest", "prepare", work, join(work, "bitcoind"),
-      "--bitcoin-proof-verifier", bitcoinVerifier,
-    ],
-    { cwd: repo, timeout: 4 * 60 * 1000 },
-  )
+  const preparedBitcoin = await runBitcoinFixture("prepare")
   const fundingFile = join(work, "verified-funding.json")
   assert.ok((await stat(fundingFile)).size <= 64 * 1024)
   const bitcoinFunding = JSON.parse(await readFile(fundingFile, "utf8"))
@@ -339,13 +385,7 @@ async function capture(ctx: Ctx) {
   assert.ok(Buffer.byteLength(evidence) <= 96 * 1024, "Evidence exceeded the byte limit")
   await writeFile(join(work, "verified-authorizations.json"), evidence, { flag: "wx", mode: 0o600 })
   console.log("MULTI_ASSET_SETTLEMENT_VERIFIED", JSON.stringify(summary))
-  const { stdout } = await promisify(execFile)(
-    "python3", [
-      "-B", "-m", "vault_evidence.multi_asset_regtest", "confirm", work, join(work, "bitcoind"),
-      "--bitcoin-proof-verifier", bitcoinVerifier,
-    ],
-    { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
-  )
+  const { stdout } = await runBitcoinFixture("confirm")
   console.log(stdout.trim())
   const bitcoinFile = join(work, "multi-asset-bitcoin.json")
   assert.ok((await stat(bitcoinFile)).size <= 128 * 1024)

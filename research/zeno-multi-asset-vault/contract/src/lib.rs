@@ -53,6 +53,12 @@ mod vault {
     #[storage(0x09, key(funding_txid, funding_vout))]
     const REFUND_CLAIMS: Map<(Hash32, u32), u64> = Map::new();
 
+    #[storage(0x0a, key(funding_txid, funding_vout))]
+    const REFUND_ANCHORS: Map<(Hash32, u32), Hash32> = Map::new();
+
+    #[storage(0x0b, key(funding_txid, funding_vout))]
+    const REFUND_ANCHOR_REVISIONS: Map<(Hash32, u32), u64> = Map::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The outpoint, recipient program or payout amount is invalid.
@@ -79,7 +85,7 @@ mod vault {
         FundingNotAdmitted = 11,
         /// The caller or terms differ from the admitted funding record.
         FundingTermsMismatch = 12,
-        /// A Bitcoin refund transaction id is required.
+        /// A Bitcoin refund transaction and block id are required.
         InvalidBitcoinRefund = 13,
         /// The admitted outpoint already has a Bitcoin refund record.
         RefundAlreadyRecorded = 14,
@@ -87,6 +93,14 @@ mod vault {
         RefundNotRecorded = 15,
         /// The registered deposit has already issued its L1 refund.
         RefundAlreadyClaimed = 16,
+        /// The registrar is waiting for the same Bitcoin refund to reconfirm.
+        RefundOnHold = 17,
+        /// The expected Bitcoin refund anchor differs from the active revision.
+        RefundAnchorMismatch = 18,
+        /// The registrar must hold an active anchor before replacing it.
+        RefundAnchorMustBeHeld = 19,
+        /// The anchor update does not change the recorded block.
+        RefundAnchorUnchanged = 20,
     }
 
     fn require_registrar(ctx: &Ctx) -> Result<(), VaultError> {
@@ -240,9 +254,10 @@ mod vault {
         funding_txid: Hash32,
         funding_vout: u32,
         bitcoin_refund_txid: Hash32,
+        bitcoin_refund_block: Hash32,
     ) -> Result<(), VaultError> {
         require_registrar(ctx)?;
-        if bitcoin_refund_txid == Hash32::default() {
+        if bitcoin_refund_txid == Hash32::default() || bitcoin_refund_block == Hash32::default() {
             return Err(VaultError::InvalidBitcoinRefund);
         }
         let outpoint = (funding_txid, funding_vout);
@@ -254,7 +269,40 @@ mod vault {
             return Err(VaultError::RefundAlreadyRecorded);
         }
         BITCOIN_REFUNDS.save(ctx, &outpoint, &bitcoin_refund_txid);
+        let revision = ctx.input_index();
+        REFUND_ANCHORS.save(ctx, &outpoint, &bitcoin_refund_block);
+        REFUND_ANCHOR_REVISIONS.save(ctx, &outpoint, &revision);
         AUTHORIZATIONS.remove(ctx, &(owner, funding_txid, funding_vout));
+        Ok(())
+    }
+
+    /// Hold a recorded refund with a zero block, or anchor the same transaction after reconfirmation.
+    #[method]
+    pub fn update_bitcoin_refund_anchor(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        expected_revision: u64,
+        bitcoin_refund_block: Hash32,
+    ) -> Result<(), VaultError> {
+        require_registrar(ctx)?;
+        let outpoint = (funding_txid, funding_vout);
+        if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyClaimed);
+        }
+        let previous = REFUND_ANCHORS.may_load(ctx, &outpoint).ok_or(VaultError::RefundNotRecorded)?;
+        if REFUND_ANCHOR_REVISIONS.may_load(ctx, &outpoint) != Some(expected_revision) {
+            return Err(VaultError::RefundAnchorMismatch);
+        }
+        if previous == bitcoin_refund_block {
+            return Err(VaultError::RefundAnchorUnchanged);
+        }
+        if previous != Hash32::default() && bitcoin_refund_block != Hash32::default() {
+            return Err(VaultError::RefundAnchorMustBeHeld);
+        }
+        let revision = ctx.input_index();
+        REFUND_ANCHORS.save(ctx, &outpoint, &bitcoin_refund_block);
+        REFUND_ANCHOR_REVISIONS.save(ctx, &outpoint, &revision);
         Ok(())
     }
 
@@ -264,6 +312,8 @@ mod vault {
         ctx: &mut Ctx,
         funding_txid: Hash32,
         funding_vout: u32,
+        bitcoin_refund_block: Hash32,
+        expected_revision: u64,
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let owner = ctx.caller();
@@ -277,6 +327,15 @@ mod vault {
         }
         if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
             return Err(VaultError::RefundAlreadyClaimed);
+        }
+        let active = REFUND_ANCHORS.may_load(ctx, &outpoint).ok_or(VaultError::RefundNotRecorded)?;
+        if active == Hash32::default() {
+            return Err(VaultError::RefundOnHold);
+        }
+        if active != bitcoin_refund_block
+            || REFUND_ANCHOR_REVISIONS.may_load(ctx, &outpoint) != Some(expected_revision)
+        {
+            return Err(VaultError::RefundAnchorMismatch);
         }
         let depositor = DEPOSITORS.may_load(ctx, &outpoint).ok_or(VaultError::UnknownVault)?;
         let key = (owner, funding_txid, funding_vout);
