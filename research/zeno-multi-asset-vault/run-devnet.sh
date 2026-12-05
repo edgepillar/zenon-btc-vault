@@ -54,5 +54,5 @@ done
 test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-# The refund delivery approval adds an outbox batch with its own finalization delay.
-devnet_command 66m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
+# The approval batch finalizes separately, then the L1 receive and receipt trackers settle.
+devnet_command 70m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"

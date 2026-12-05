@@ -623,7 +623,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 80
     env:
       SDK_SHA: bc1548d75473797f24bb3eb79f5594969c596e39
       EXECUTOR_SHA: a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
@@ -711,7 +711,7 @@ jobs:
       - name: Verify the isolated Settlement to Bitcoin handoff
         if: inputs.mode == 'multi-asset-handoff'
         shell: bash
-        timeout-minutes: 70
+        timeout-minutes: 75
         run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-handoff'
