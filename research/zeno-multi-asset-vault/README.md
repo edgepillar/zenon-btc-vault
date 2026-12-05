@@ -8,6 +8,10 @@ The accepted input index is stored as the authorization marker. The deposit
 remains in the contract's custody after authorization and cannot be assigned
 to a second authorization by this contract.
 
+The current fixture admits only L1 ZNN and QSR. Registration rejects any
+other asset before claiming its deposit or writing the vault record.
+[Canonical L1 token IDs](https://github.com/digitalSloth/go-zenon/blob/2835c436b197fece5c76adf4ba8dc1decca2e3ea/common/types/tokenstandard.go#L12-L21)
+
 The contract's scope is the Zeno execution transition. A release verifier
 must independently confirm Bitcoin funding, bind the expected owner and
 network to that output, check the Taproot script and exact signed transaction,
@@ -20,7 +24,11 @@ The hosted contract check uses the Zeno SDK and executor pinned by the
 It builds the WASM and invokes it through the SDK's `zeno-exec` harness. The
 test uses two callers, distinct assets and two outpoints in one transaction.
 It checks both successful authorizations and refusal of altered terms,
-foreign callers, repeat registration and repeat authorization.
+foreign callers, repeat registration and repeat authorization. The
+unsupported-asset test checks that the executor emits the exact refund to
+the depositor and that a subsequent valid registration can use the same
+outpoint. The `multi-asset-contract` workflow mode runs these WASM checks
+without starting a devnet.
 
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
