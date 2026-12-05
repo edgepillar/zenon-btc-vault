@@ -181,6 +181,9 @@ fn a_refunded_vault_returns_its_registered_deposit_once() {
     let outpoint = (Hash32::new([3; 32]), 1u32);
     let recipient = Hash32::new([4; 32]);
     let refund_txid = Hash32::new([6; 32]);
+    let original_block = Hash32::new([9; 32]);
+    let replacement_block = Hash32::new([10; 32]);
+    let original_claim = (outpoint.0, outpoint.1, original_block, 42u64);
     let sats = 1_500u64;
     let amount = U256::from(sats);
     let terms = (outpoint.0, outpoint.1, sats, recipient);
@@ -193,10 +196,13 @@ fn a_refunded_vault_returns_its_registered_deposit_once() {
         .call(&contract, &owner, "authorize", authorization)
         .assert_success();
     domain
-        .call(&contract, &owner, "claim_refund", outpoint)
+        .call(&contract, &owner, "claim_refund", original_claim)
         .assert_error(&VaultError::RefundNotRecorded);
     domain
-        .call(&contract, &owner, "record_bitcoin_refund", (outpoint.0, outpoint.1, refund_txid))
+        .call(&contract, &owner, "record_bitcoin_refund", (outpoint.0, outpoint.1, refund_txid, original_block))
+        .assert_error(&VaultError::UnauthorizedRegistrar);
+    domain
+        .call(&contract, &owner, "update_bitcoin_refund_anchor", (outpoint.0, outpoint.1, 42u64, replacement_block))
         .assert_error(&VaultError::UnauthorizedRegistrar);
 
     // Simulate the registrar's storage transition in the native harness.
@@ -204,17 +210,32 @@ fn a_refunded_vault_returns_its_registered_deposit_once() {
     let txid = outpoint.0.to_bytes();
     let vout = outpoint.1.to_be_bytes();
     let refund_key = sha3_256(&[&[0x08], &txid, &vout]);
+    let anchor_key = sha3_256(&[&[0x0a], &txid, &vout]);
+    let revision_key = sha3_256(&[&[0x0b], &txid, &vout]);
     let authorization_key = sha3_256(&[&[0x04], &owner.caller().to_bytes(), &txid, &vout]);
     domain.set_storage(&contract, &refund_key, Some(&refund_txid.to_bytes()));
     domain.set_storage(&contract, &authorization_key, None);
+    domain.set_storage(&contract, &anchor_key, Some(&Hash32::default().to_bytes()));
+    domain.set_storage(&contract, &revision_key, Some(&43u64.to_be_bytes()));
 
     domain
         .call(&contract, &owner, "authorize", authorization)
         .assert_error(&VaultError::RefundAlreadyRecorded);
     domain
-        .call(&contract, &foreign, "claim_refund", outpoint)
+        .call(&contract, &foreign, "claim_refund", original_claim)
         .assert_error(&VaultError::UnknownVault);
-    let refund = domain.call(&contract, &owner, "claim_refund", outpoint);
+    domain
+        .call(&contract, &owner, "claim_refund", original_claim)
+        .assert_error(&VaultError::RefundOnHold);
+    domain.set_storage(&contract, &anchor_key, Some(&replacement_block.to_bytes()));
+    domain.set_storage(&contract, &revision_key, Some(&44u64.to_be_bytes()));
+    for stale in [original_claim, (outpoint.0, outpoint.1, replacement_block, 43u64)] {
+        domain
+            .call(&contract, &owner, "claim_refund", stale)
+            .assert_error(&VaultError::RefundAnchorMismatch);
+    }
+    let current_claim = (outpoint.0, outpoint.1, replacement_block, 44u64);
+    let refund = domain.call(&contract, &owner, "claim_refund", current_claim);
     refund.assert_success();
     assert_eq!(
         refund.outbox,
@@ -226,6 +247,6 @@ fn a_refunded_vault_returns_its_registered_deposit_once() {
         }]
     );
     domain
-        .call(&contract, &owner, "claim_refund", outpoint)
+        .call(&contract, &owner, "claim_refund", current_claim)
         .assert_error(&VaultError::RefundAlreadyClaimed);
 }

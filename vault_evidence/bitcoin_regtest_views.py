@@ -8,20 +8,25 @@ from regtest import require
 from .proofs import write_private
 
 
-def mine_observer_view(source, observer, fork_parent):
-    """Bring the second fixture node to a common parent, then mine its own block."""
-    shared = observer.call("getblockcount")
-    require(0 <= shared <= fork_parent < 255, "Unexpected regtest observer height")
-    while shared > 0 and source.call("getblockhash", shared) != observer.call("getblockhash", shared):
+def share_regtest_prefix(source, destination, end):
+    """Import a bounded branch into the other isolated fixture node."""
+    shared = destination.call("getblockcount")
+    require(0 <= shared <= end < 255, "Unexpected regtest branch height")
+    while shared > 0 and source.call("getblockhash", shared) != destination.call("getblockhash", shared):
         shared -= 1
-    for height in range(shared + 1, fork_parent + 1):
+    for height in range(shared + 1, end + 1):
         raw = source.call("getblock", source.call("getblockhash", height), 0)
         require(0 < len(raw) <= 2 * 32 * 1024, "Unexpected regtest block size")
-        status = observer.call("submitblock", raw)
+        status = destination.call("submitblock", raw)
         # A competing block may remain inconclusive until its branch becomes active.
         require(status in (None, "inconclusive"), f"The second node refused a common block at height {height}")
-    require(observer.call("getbestblockhash") == source.call("getblockhash", fork_parent),
-            "The observer must validate the shared regtest prefix")
+    require(destination.call("getbestblockhash") == source.call("getblockhash", end),
+            "The destination must validate the shared regtest prefix")
+
+
+def mine_observer_view(source, observer, fork_parent):
+    """Bring the second fixture node to a common parent, then mine its own block."""
+    share_regtest_prefix(source, observer, fork_parent)
     observer_block = observer.call("generateblock", "raw(51)", [])["hash"]
     require(observer_block != source.call("getblockhash", fork_parent + 1),
             "The observer must report a different regtest branch")

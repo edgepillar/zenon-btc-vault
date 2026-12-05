@@ -87,12 +87,17 @@ proof inputs, and the refund public key. The handoff reopens both Bitcoin
 nodes immediately before recording the refund on Zenon and before claiming
 the source deposit refund. Each check validates the original refund against
 fresh views and accepts extensions that preserve its inclusion and burial.
-The receipt identifies the headers by digest and retains any new views.
-The Bitcoin-only control advances the observer branch to equal and then
-higher work and checks that the live recheck refuses the stale receipt.
-The selected tip is bounded by the two supplied views. Production needs
-authenticated chain observation and a recovery policy for changes after a
-Zenon record or claim becomes final.
+The refund record binds the transaction to a Bitcoin block and a Zenon
+input index. After recording, the fixture advances the observer's branch
+until it overtakes the original refund branch. The live check refuses the
+old evidence, and the registrar puts the claim on hold. After the same
+signed Bitcoin transaction reconfirms on the replacement branch, the
+registrar updates the block and revision. Claims require the active anchor
+and revision. The contract keeps the payout authorization closed throughout.
+The receipt retains both refund proofs, the checked headers and the
+confirmed L1 receive. This fixture relies on the registrar for its hold and
+reanchor calls. A Bitcoin reorg after the source claim requires a separate
+recovery policy.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to

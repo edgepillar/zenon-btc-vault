@@ -128,6 +128,16 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
     else:
         raise RegtestError("The live refund recheck accepted a stale receipt")
     print("PASS: the verifier refused the original CSV refund on the higher-work replacement branch")
+    recovered = fixture.reconfirm_refund(work, bitcoind, verifier)
+    require(recovered["txid"] == refund["txid"] and recovered["signedBytesSha256"] == refund["signedBytesSha256"]
+            and recovered["block"] != refund["block"] and recovered["height"] > original_height
+            and recovered["descendants"] == refund["descendants"],
+            "The replacement block must reconfirm the original signed refund")
+    recheck = fixture.recheck_refund(
+        work, bitcoind, verifier, "reanchor", work / "reanchor-views", reconfirmed=True,
+    )
+    require(recheck["block"] == recovered["block"], "The replacement refund must pass the live recheck")
+    print("PASS: the original signed Bitcoin refund reconfirmed on the higher-work replacement branch")
 
 
 def run(work, bitcoind, fixture_path, verifier):

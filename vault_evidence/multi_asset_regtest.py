@@ -22,7 +22,9 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
-from .bitcoin_regtest_views import mine_observer_view, observe_views, require_current_tips, require_primary_tip
+from .bitcoin_regtest_views import (
+    mine_observer_view, observe_views, require_current_tips, require_primary_tip, share_regtest_prefix,
+)
 from .native_checkpoint import GENESIS as ZENON_DEVNET_GENESIS
 from .proofs import read_json, write_private
 from .regtest_release import confirm_taproot_release, taproot_funding_block
@@ -180,17 +182,21 @@ def confirm_bitcoin_refund(rpc, withdrawal, item):
     block, = rpc.call("generatetoaddress", 1, item["miner"])
     require(rpc.call("getblockcount") == first_height, "The refund did not confirm at CSV maturity")
     rpc.call("generatetoaddress", REFUND_DESCENDANTS, item["miner"])
-    require(rpc.call("getblockhash", first_height) == block and
+    return confirmed_refund(rpc, withdrawal, item, transaction["txid"], block, first_height)
+
+
+def confirmed_refund(rpc, withdrawal, item, txid, block, height):
+    require(rpc.call("getblockhash", height) == block and
             rpc.call("getblockhash", item["height"]) == item["tip"] and
             rpc.call("getblockheader", block)["confirmations"] == REFUND_DESCENDANTS + 1,
             "The funded branch must still contain the buried refund")
-    actual = rpc.call("getrawtransaction", transaction["txid"], False, block)
-    require(bytes.fromhex(actual) == bytes.fromhex(raw) and
-            rpc.call("gettxout", withdrawal.txid, withdrawal.vout, True) is None,
+    actual = rpc.call("getrawtransaction", txid, False, block)
+    require(bytes.fromhex(actual) == bytes.fromhex(item["refund"]) and
+            rpc.call("gettxout", withdrawal.txid, withdrawal.vout, False) is None,
             "The confirmed refund must spend the original vault with its exact signed bytes")
     return {
-        "target": target(withdrawal), "txid": transaction["txid"], "block": block,
-        "height": first_height, "descendants": REFUND_DESCENDANTS, "sats": sats,
+        "target": target(withdrawal), "txid": txid, "block": block, "height": height,
+        "descendants": REFUND_DESCENDANTS, "sats": withdrawal.amount_sats - REFUND_FEE_SATS,
         "signedBytesSha256": sha256(bytes.fromhex(actual)).hexdigest(),
     }
 
@@ -267,8 +273,7 @@ def refund_proof_command(verifier, directory, headers, tip, registration):
     ]
 
 
-def verify_bitcoin_refund(rpc, observer, work, verifier, registration, refund):
-    directory = work / "bitcoin-refund-proof"
+def verify_bitcoin_refund(rpc, observer, directory, verifier, registration, refund):
     directory.mkdir(mode=0o700)
     encoded = capture_funding_inputs(rpc, directory, registration)
     encoded["refund.block"] = write_proof_input(
@@ -299,21 +304,68 @@ def verify_refund_views(rpc, observer, snapshots, verifier, registration, refund
     return tip, selection
 
 
-def recheck_refund(work, bitcoind, verifier, stage, snapshots):
+def registered_refund(work, reconfirmed=False):
     registrations = read_json(work / "registrations.json", 16_384)
-    require(len(registrations) == 3 and verifier is not None, "Refund recheck requires the registered Bitcoin verifier")
+    require(len(registrations) == 3, "Expected a registered Bitcoin refund")
     registration = registrations[2]
-    refund = read_json(work / "multi-asset-bitcoin.json", 128 * 1024)["bitcoinRefund"]
+    original = read_json(work / "multi-asset-bitcoin.json", 128 * 1024)["bitcoinRefund"]
+    refund = read_json(work / "bitcoin-refund-reconfirmed.json", 96 * 1024) if reconfirmed else original
     require(refund["target"] == target(Withdrawal(**registration["withdrawal"]))
-            and refund["signedBytesSha256"] == sha256(bytes.fromhex(registration["refund"])).hexdigest(),
+            and refund["signedBytesSha256"] == sha256(bytes.fromhex(registration["refund"])).hexdigest()
+            and refund["txid"] == original["txid"],
             "The refund recheck must use the registered target and signed transaction")
+    return registration, refund
+
+
+def extend_refund_observer(work, bitcoind):
+    """Let the isolated observer's existing branch overtake the original refund branch."""
+    _, refund = registered_refund(work)
+    proof = refund["proof"]
+    with start_regtest(bitcoind, work / "bitcoin", resume_tip=proof["tip"]) as rpc, \
+            start_regtest(bitcoind, work / "bitcoin-observer", resume_tip=proof["selection"]["observerTip"]) as observer:
+        blocks = rpc.call("getblockcount") - observer.call("getblockcount") + 1
+        require(1 <= blocks <= REFUND_DESCENDANTS + 1, "Unexpected refund fork depth")
+        for _ in range(blocks):
+            observer.call("generateblock", "raw(51)", [])
+        require(observer.call("getblockhash", refund["height"]) != refund["block"],
+                "Expected a competing refund view")
+
+
+def reconfirm_refund(work, bitcoind, verifier):
+    require(verifier is not None, "Refund reconfirmation requires the Bitcoin verifier")
+    registration, original = registered_refund(work)
+    withdrawal = Withdrawal(**registration["withdrawal"])
+    with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc, \
+            start_regtest(bitcoind, work / "bitcoin-observer", resume=True) as observer:
+        height = observer.call("getblockcount")
+        require(rpc.call("getblockcount") < height < 255 - REFUND_DESCENDANTS
+                and rpc.call("getblockhash", original["height"]) == original["block"]
+                and observer.call("getblockhash", original["height"]) != original["block"]
+                and observer.call("getblockhash", registration["height"]) == registration["tip"],
+                "Expected a higher-work fixture branch with the original funding and without the refund")
+        share_regtest_prefix(observer, rpc, height)
+        require(rpc.call("gettxout", withdrawal.txid, withdrawal.vout, False) is not None,
+                "The refund outpoint must be available on the replacement branch")
+        block = rpc.call("generateblock", registration["miner"], [registration["refund"]])["hash"]
+        rpc.call("generatetoaddress", REFUND_DESCENDANTS, registration["miner"])
+        refund = confirmed_refund(rpc, withdrawal, registration, original["txid"], block, height + 1)
+        proof = verify_bitcoin_refund(rpc, observer, work / "bitcoin-refund-reconfirmed-proof", verifier, registration, refund)
+    receipt = {**refund, "proof": proof}
+    emit(work / "bitcoin-refund-reconfirmed.json", receipt)
+    return receipt
+
+
+def recheck_refund(work, bitcoind, verifier, stage, snapshots, *, reconfirmed=False):
+    require(verifier is not None, "Refund recheck requires the Bitcoin verifier")
+    registration, refund = registered_refund(work, reconfirmed)
+    evidence = work / ("bitcoin-refund-reconfirmed-proof" if reconfirmed else "bitcoin-refund-proof")
     proof = refund["proof"]
     require(proof["profile"] == "regtest-csv-refund-v1", "Unexpected Bitcoin refund proof profile")
     snapshots.mkdir(mode=0o700)
     with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc, \
             start_regtest(bitcoind, work / "bitcoin-observer", resume=True) as observer:
         tip, selection = verify_refund_views(
-            rpc, observer, snapshots, verifier, registration, refund, work / "bitcoin-refund-proof",
+            rpc, observer, snapshots, verifier, registration, refund, evidence,
         )
 
     digests = {}
@@ -389,7 +441,7 @@ def confirm(work, bitcoind, verifier=None):
         refund = confirm_bitcoin_refund(rpc, withdrawals[2], registrations[2]) if len(withdrawals) == 3 else None
         if refund is not None:
             mine_observer_view(rpc, observer, refund["height"] - 1)
-            proof = verify_bitcoin_refund(rpc, observer, work, verifier, registrations[2], refund)
+            proof = verify_bitcoin_refund(rpc, observer, work / "bitcoin-refund-proof", verifier, registrations[2], refund)
     receipt = {**approval, "payouts": results}
     if refund is None:
         emit(work / "multi-asset-release.json", receipt)
@@ -403,18 +455,27 @@ def confirm(work, bitcoind, verifier=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("prepare", "confirm", "recheck-record", "recheck-claim"))
+    parser.add_argument("mode", choices=(
+        "prepare", "confirm", "extend-refund-observer", "reconfirm-refund",
+        "recheck-record", "recheck-hold", "recheck-reanchor", "recheck-claim",
+    ))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--bitcoin-proof-verifier", "--bitcoin-refund-verifier", type=Path)
+    parser.add_argument("--reconfirmed", action="store_true")
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.work, args.bitcoind, args.bitcoin_proof_verifier)
     elif args.mode == "confirm":
         confirm(args.work, args.bitcoind, args.bitcoin_proof_verifier)
+    elif args.mode == "extend-refund-observer":
+        extend_refund_observer(args.work, args.bitcoind)
+    elif args.mode == "reconfirm-refund":
+        reconfirm_refund(args.work, args.bitcoind, args.bitcoin_proof_verifier)
     else:
         stage = args.mode.removeprefix("recheck-")
         receipt = recheck_refund(
             args.work, args.bitcoind, args.bitcoin_proof_verifier, stage, args.work / f"refund-{stage}-views",
+            reconfirmed=args.reconfirmed,
         )
         print(json.dumps(receipt, separators=(",", ":")))
