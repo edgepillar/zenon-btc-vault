@@ -74,9 +74,9 @@ checks regtest header linkage and work, funding inclusion, the registered
 outpoint, six descendant blocks, and the refund block's transaction and
 witness commitments. It checks the exact signed refund, the CSV leaf in the
 funded Taproot commitment, and the refund key's Schnorr signature. The
-contract clears the
-payout authorization and allows one source-deposit refund to the recorded
-L1 depositor. The hosted handoff checks the refund state paths, relays the
+contract clears the payout authorization. The depositor can record one
+claim, and the registrar's separate delivery approval emits the L1
+withdrawal to that depositor. The hosted handoff checks the refund state paths, relays the
 outbox message through Settlement, and verifies the matching L1 send and
 the depositor's confirmed receive. It also checks refusal before the refund
 record, after the payout path has closed and after the deposit refund has
@@ -94,17 +94,19 @@ old evidence, and the registrar puts the claim on hold. After the same
 signed Bitcoin transaction reconfirms on the replacement branch, the
 registrar updates the block and revision. Claims require the active anchor
 and revision. The contract keeps the payout authorization closed throughout.
-The fixture also changes the Bitcoin branch after the claim finalizes and
-the outbox is eligible for relay. It checks that the stale Bitcoin proof
-blocks this flow's delivery and that the original outbox remains unpaid.
-After the same signed Bitcoin refund reconfirms again, the flow rechecks
-the proof before relay and before releasing the original outbox. It
-verifies the exact single L1 release and the depositor's confirmed receive.
-The receipt retains the three refund proofs and all checked headers.
-The registrar controls the hold and reanchor calls. The delivery check
-applies to this operator flow. Settlement relay and release calls are
-available to other senders, and recovery after an L1 release needs a
-separate policy.
+The fixture also changes the Bitcoin branch after the claim finalizes.
+The finalized claim has an empty outbox, and the Settlement release queue
+and release counter stay unchanged while the Bitcoin proof is stale.
+After the same signed refund reconfirms, the registrar approves delivery
+against the recorded claim input and original transaction ID. The vault
+stores the delivery input, the confirmed Bitcoin block and a SHA3-256
+commitment to the claim and both checked header views. A duplicate approval
+reverts. The handoff proves these leaves against the approval batch's
+state root, rechecks Bitcoin before relay and release, and verifies the
+depositor's confirmed L1 receive.
+The fixture trusts the registrar's Bitcoin verification. After approval
+emits the outbox message, Settlement relay and release remain available
+to other senders. Recovery after approval or L1 payment remains separate.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to

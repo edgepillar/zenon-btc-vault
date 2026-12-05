@@ -467,7 +467,7 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=(
         "prepare", "confirm", "extend-refund-observer", "reconfirm-refund",
         "recheck-record", "recheck-hold", "recheck-reanchor", "recheck-claim",
-        "recheck-defer-release", "recheck-relay", "recheck-release",
+        "recheck-defer-release", "recheck-approve", "recheck-relay", "recheck-release",
     ))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)

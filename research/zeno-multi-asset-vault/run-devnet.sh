@@ -54,5 +54,5 @@ done
 test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-# Admission, authorization and the refund hold and reanchor wait on the devnet block cadence.
-devnet_command 60m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
+# The refund delivery approval adds an outbox batch with its own finalization delay.
+devnet_command 66m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
