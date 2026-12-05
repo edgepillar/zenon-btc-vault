@@ -311,6 +311,8 @@ async function capture(ctx: Ctx) {
   const bitcoinFile = join(work, "multi-asset-bitcoin.json")
   assert.ok((await stat(bitcoinFile)).size <= 128 * 1024)
   const bitcoin = JSON.parse(await readFile(bitcoinFile, "utf8"))
+  assert.equal(bitcoin.contract, contractId)
+  assert.equal(bitcoin.module, vault.codeHash)
   assert.deepEqual(bitcoin.bitcoinRefund.target, targets[2])
   assert.equal(bitcoin.bitcoinRefund.descendants, 6)
   assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
