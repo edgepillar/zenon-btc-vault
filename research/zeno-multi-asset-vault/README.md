@@ -39,6 +39,21 @@ test covers Phase 1 execution and Bitcoin release under those checkpoints.
 Phase 2 validity proofs, independent Zenon consensus finality and production
 release remain separate research milestones.
 
+## Recorded handoff
+
+Attempt 1 at `69bab0e` built and tested the pinned contract, verified the
+isolated Phase 1 Settlement paths and confirmed both original signed payouts
+on Bitcoin Core regtest before their respective CSV refund heights.
+[Hosted handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/job/145325636795)
+· [Receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/artifacts/15884578989)
+
+The [technical review](https://github.com/edgepillar/zenon-btc-vault/pull/19#issuecomment-7370888078)
+covered the contract source at `063eb81`. The contract directory has the
+same Git tree in the recorded handoff, and the payable experiment rebuilds
+that earlier, immutable revision. The [release review request](https://github.com/edgepillar/zenon-btc-vault/pull/23#issuecomment-7422600536)
+covers funding ownership, uniqueness of the Bitcoin payout per outpoint and
+deposit/refund reconciliation.
+
 Run the mode on the source revision under review. The Bitcoin regtest
 workflow also exercises the shared Bitcoin caller with synthetic
 authorizations on ordinary changes.
