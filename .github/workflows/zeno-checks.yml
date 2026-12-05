@@ -69,6 +69,10 @@ jobs:
         if: inputs.measure_phase_a_qc != true
         working-directory: research/authorization-proof
         run: go test -mod=readonly -count=1 -v ./cmd/release-proof
+      - name: Check the Stage 2 epoch and MomentumQC fixture
+        if: inputs.measure_phase_a_qc != true
+        working-directory: research/authorization-proof
+        run: go test -mod=readonly -count=1 -v ./cmd/phase-a-qc-cost -run '^TestStage2(EpochManifest|MomentumQC)$'
       - name: Measure Phase A pairing, headers, committees and the ParentQC link
         if: inputs.measure_phase_a_qc
         working-directory: research/authorization-proof

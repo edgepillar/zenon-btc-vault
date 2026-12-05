@@ -30,6 +30,14 @@ The Bitcoin checkpoint track depends on Stage 2 and Momentum v4.
 [v4 wire types](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/virtual-momentum-projection.md#L87-L125)
 · [Conformance vector draft](0x3639-phase-a-alignment.md#upstream-issue-draft)
 
+The [Stage 2 native fixture](../research/authorization-proof/cmd/phase-a-qc-cost/stage_2_qc_fixture_test.go)
+prepares one selected roster and reuses it for two distinct signed hashes.
+The controls cover roster ordering, duplicate keys, chain- and
+producer-bound proofs of possession, checked 128-bit total stake, and
+rejection at exactly two thirds. The manifest encoding, bitmap order and
+BLS domains are explicit fixture inputs. Canonical header bytes and the
+consensus-authenticated epoch cutoff remain Stage 2 integration inputs.
+
 ## Historical Phase A evidence schema
 
 The v4 proposal specified a linear profile with a v3 `ParentQC`. The
