@@ -6,7 +6,7 @@ on:
       mode:
         description: Select the release path or capture the pending proposal
         type: choice
-        options: [full, registered-proof-gated, capture]
+        options: [full, registered-proof-gated, capture, multi-asset-handoff]
         default: full
 
 permissions:
@@ -616,4 +616,99 @@ jobs:
             ${{ env.VALIDITY_WORK }}/fixture.sha256
           if-no-files-found: error
           compression-level: 0
+          retention-days: 90
+
+  multi-asset-handoff:
+    if: inputs.mode == 'multi-asset-handoff'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SDK_SHA: bc1548d75473797f24bb3eb79f5594969c596e39
+      EXECUTOR_SHA: a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
+      NODE_SHA: 2835c436b197fece5c76adf4ba8dc1decca2e3ea
+      DEVNET_SHA: cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Execute the pinned multi-asset contract tests
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/multi-asset-vault.XXXXXX")"
+          printf 'MULTI_ASSET_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          fetch_source() {
+            mkdir -p "$(dirname "$1")"
+            git init --quiet "$1"
+            timeout 120s git -C "$1" fetch --quiet --depth 1 "$2" "$3"
+            git -C "$1" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$1" rev-parse HEAD)" = "$3"
+          }
+          fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
+          fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
+          fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
+          fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
+          (
+            cd "$work/zeno/zeno-executor"
+            GOTOOLCHAIN=local GOWORK=off timeout 5m go build \
+              -mod=readonly -trimpath -o "$work/zeno-exec" ./cmd/zeno-exec
+          )
+          cd "$work/sdk"
+          rustc --version
+          cargo fetch --locked
+          cp -R "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/contract" examples/multi_asset_vault
+          cargo update --workspace --offline
+          python3 -B - <<'PY'
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          old = tomllib.loads(subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], text=True))
+          new = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          new["package"].remove({
+              "name": "multi_asset_vault", "version": "0.1.0",
+              "dependencies": ["zeno-contract", "zeno-testing"],
+          })
+          if new != old:
+              raise SystemExit("Only the local vault package may change the SDK lock")
+          PY
+          cargo build --locked --package cargo-zeno
+          ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
+          ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
+      - name: Check the pinned capture
+        shell: bash
+        env:
+          GIT_CONFIG_COUNT: '2'
+          GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
+          GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
+          GIT_CONFIG_VALUE_1: 'git@github.com:'
+        run: |
+          cd "$MULTI_ASSET_WORK/devnet"
+          cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/capture.ts" flows/multi-asset-capture.ts
+          cp "$GITHUB_WORKSPACE/research/zeno-withdrawal/batch-proof.ts" flows/
+          cp "$GITHUB_WORKSPACE/research/zeno-validity-devnet/submit.ts" flows/validity-submit.ts
+          chmod 0644 config/gateway.json
+          timeout 8m npm ci --no-audit --no-fund
+          timeout 2m npm run typecheck
+      - name: Verify the isolated Settlement to Bitcoin handoff
+        shell: bash
+        timeout-minutes: 50
+        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: multi-asset-regtest-receipt
+          path: ${{ env.MULTI_ASSET_WORK }}/multi-asset-release.json
+          if-no-files-found: error
           retention-days: 90

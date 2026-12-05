@@ -42,7 +42,7 @@ jobs:
           python3 -B regtest_fee_paths.py --bitcoind "${work_dir}/bitcoind" --datadir "$fees_datadir"
           multi_asset_dir="$(mktemp -d "${work_dir}/regtest-multi-asset-compat.XXXXXX")"
           python3 -B -m tests.regtest_multi_asset_compatibility \
-            "$multi_asset_dir" "$work_dir/bitcoind" tests/fixtures/multi_asset_regtest.py
+            "$multi_asset_dir" "$work_dir/bitcoind" vault_evidence/multi_asset_regtest.py
           taproot_datadir="$(mktemp -d "${work_dir}/regtest-taproot.XXXXXX")"
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
           staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
