@@ -229,11 +229,14 @@ def verify_bitcoin_refund(rpc, work, verifier, registration, refund):
         capture_output=True, text=True, timeout=30, check=False,
     )
     require(checked.returncode == 0, f"Independent Bitcoin refund verification failed: {checked.stderr.strip()}")
+    result = checked.stdout.split()
+    require(len(result) == 4 and result[:3] == [str(refund["height"]), refund["block"], refund["txid"]],
+            "The verified Bitcoin block and transaction must match the relay receipt")
     require(rpc.call("getbestblockhash") == tip, "Bitcoin tip changed during refund verification")
-    print(checked.stdout.strip())
+    print(f'PASS: verified buried CSV refund at height {refund["height"]} on selected regtest tip {tip}')
     return {
         "profile": "regtest-csv-refund-v1", "tip": tip, "fundingBlock": funding_block,
-        "refundPublicKey": registration["fundingAuthorization"]["publicKeys"][2],
+        "refundPublicKey": registration["fundingAuthorization"]["publicKeys"][2], "chainWork": result[3],
         "filesBase64": {**encoded, "chain.headers": b64encode(headers.read_bytes()).decode("ascii")},
     }
 

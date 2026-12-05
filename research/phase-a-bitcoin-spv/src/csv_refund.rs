@@ -18,7 +18,9 @@ const CSV_DELAY: u16 = 6;
 const BURIAL: usize = 6;
 
 fn utf8(value: &OsString) -> Result<&str> {
-    value.to_str().ok_or_else(|| "expected UTF-8 registration fields".into())
+    value
+        .to_str()
+        .ok_or_else(|| "expected UTF-8 registration fields".into())
 }
 
 pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
@@ -74,7 +76,9 @@ pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
         .ok_or("refund block must contain the exact registered signed bytes")?;
     verify_spend(refund, outpoint, funded_output, key.x_only_public_key().0)?;
     println!(
-        "PASS: verified buried CSV refund at height {height} on selected regtest tip {tip}, work {}",
+        "{height} {} {} {}",
+        block.block_hash(),
+        refund.compute_txid(),
         chain.work
     );
     Ok(())
