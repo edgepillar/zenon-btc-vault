@@ -55,6 +55,7 @@ jobs:
           manifest=research/phase-a-bitcoin-spv/Cargo.toml
           rustup toolchain install 1.96.0 --profile minimal
           rustc +1.96.0 --version
+          cargo +1.96.0 test --locked --manifest-path "$manifest" --test stage_2_taproot_candidate
           cargo +1.96.0 run --locked --manifest-path "$manifest" -- "$anchor_evidence"
           if [[ "$VERIFY_MAINNET_RETARGET" == true ]]; then
             headers="$work_dir/mainnet-headers.bin"
