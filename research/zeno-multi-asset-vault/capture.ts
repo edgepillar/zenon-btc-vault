@@ -7,10 +7,10 @@ import {
   l1Caller, parseInterface, prepareCall, prepareDeploy, sha3, verifyProofs, wasmPathDerivation,
   zenoSelectorV1, type ReadResult, type ReceiptResult,
 } from "zeno-client"
-import { Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
-import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, keyPair, waitHeight } from "../src/devnet.js"
+import { AccountBlockTemplate, Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
+import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, keyPair, waitFor, waitHeight } from "../src/devnet.js"
 import { observeBatch, proveBatch } from "./batch-proof.js"
-import { PLASMA_LIMIT, buyStorage, expectStatus, flow, send, track, user, type Ctx, type Tracked } from "./lib.js"
+import { PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user, type Ctx, type Tracked } from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -49,8 +49,104 @@ async function deploy(ctx: Ctx) {
   const { hash } = await send(user, api.deployContractFinalize(DOMAIN_ID, plan.codeHash, plan.fee))
   const deployed = await track(ctx, "immutable multi-asset vault", hash, (r) => expectStatus(r, "SUCCESS")).at("pending")
   const vault = { contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash, deployFee: plan.fee }
-  await (await buyStorage(ctx, vault, 2048n)).at("pending")
+  await (await buyStorage(ctx, vault, 4096n)).at("pending")
   return vault
+}
+
+async function reconcileRefund(
+  ctx: Ctx, vault: Awaited<ReturnType<typeof deploy>>, registrar: KeyPair, owner: KeyPair,
+  target: Target, refundTxid: string,
+) {
+  const api = ctx.zenon.embedded.settlement
+  const contractId = vault.contractId.toString()
+  const outpoint = [Buffer.from(target.txid, "hex"), BigInt(target.vout)]
+  const amount = BigInt(target.sats)
+  const address = owner.address.toString()
+  const invoke = async (caller: KeyPair, method: string, args: (Buffer | Uint8Array | bigint)[], code = 0) => {
+    const data = prepareCall(vault.iface, method, args)
+    const { hash } = await send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
+    return track(ctx, `${method}, expected code ${code}`, hash, (r) => {
+      expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
+      assert.equal(r.receipt.contractId, contractId)
+      assert.equal(r.receipt.abortCode, code)
+      if (method === "claim_refund" && code === 0) {
+        assert.equal(r.outbox.length, 1)
+        const item = r.outbox[0]
+        assert.equal(item.kind, "L1_WITHDRAWAL")
+        assert.equal(item.sourceContract, contractId)
+        assert.equal(item.recipient, address)
+        assert.equal(item.assetId, ZNN_ASSET.toString())
+        assert.equal(item.amount, amount.toString())
+      } else {
+        assert.equal(r.outbox.length, 0)
+      }
+    })
+  }
+
+  await invoke(owner, "claim_refund", outpoint, 15)
+  await (await invoke(registrar, "record_bitcoin_refund", [...outpoint, Buffer.from(refundTxid, "hex")])).at("latest")
+  await invoke(owner, "authorize", [
+    ...outpoint, ZNN_ASSET.getBytes(), amount, Buffer.from(target.recipient, "hex"),
+  ], 14)
+  const claim = await invoke(owner, "claim_refund", outpoint)
+  const latest = await claim.at("latest")
+  assert.ok(Number.isSafeInteger(latest.globalInputIndex) && latest.globalInputIndex >= 0)
+  const ownerOutpoint = [l1Caller(owner.address).getBytes(), ...outpoint]
+  const reads = await Promise.all(([
+    ["bitcoin_refunds", refundTxid, outpoint],
+    ["refund_claims", BigInt(latest.globalInputIndex).toString(16).padStart(16, "0"), outpoint],
+    ["authorizations", null, ownerOutpoint],
+  ] as const).map(async ([name, expected, keys]) => {
+    const key = hex(zenoSelectorV1.storageKey(vault.iface, name, keys))
+    const storage = await ctx.contracts.storage(contractId, key, latest.batchId)
+    return { name, expected, key, storage }
+  }))
+  await invoke(owner, "claim_refund", outpoint, 16)
+  await claim.at("finalized")
+  const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
+  const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, latest.batchId, height)
+  const entry = await proveBatch(snapshot, snapshot.checkpoint, DOMAIN_ID, latest.batchId)
+  const root = String(entry.postStateRoot).toLowerCase().replace(/^0x/, "")
+  for (const { expected, key, storage } of reads) {
+    proveView(storage, latest.batchId, root, "storage", { contractId, key })
+    assert.equal(storage.result.value, expected)
+    assert.equal(storage.result.present, expected !== null)
+  }
+
+  const before = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(owner.address)
+  const existing = new Set(before.list.map((block) => block.hash.toString()))
+  const outboxId = latest.outbox[0].outboxId
+  const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
+  const releasedBefore = await relay(ctx, "registered deposit refund", outboxId)
+  await release(ctx, "registered deposit refund", outboxId, amount, releasedBefore)
+  const after = await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET)
+  assert.equal(after?.totalReleased, releasedBefore + amount, "Wrong L1 refund release amount")
+  const returned = await waitFor("the exact L1 refund send", 180_000, async () => {
+    const blocks = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(owner.address)
+    const matches = blocks.list.filter((block) => !existing.has(block.hash.toString()) &&
+      block.address.toString() === from && block.toAddress.toString() === address &&
+      block.tokenStandard.toString() === ZNN_ZTS.toString() && BigInt(block.amount.toString()) === amount)
+    assert.ok(matches.length <= 1, "Multiple L1 sends matched the refund")
+    return matches[0]
+  })
+  const received = await ctx.zenon.prepareBlock(AccountBlockTemplate.receive(returned.hash), owner)
+  await ctx.zenon.ledger.publishRawTransaction(received)
+  await waitFor("the confirmed L1 refund receive", 180_000, async () => {
+    const block = await ctx.zenon.ledger.getAccountBlockByHash(received.hash)
+    if (!block?.confirmationDetail) return undefined
+    assert.equal(block.address.toString(), address)
+    assert.equal(block.fromBlockHash.toString(), returned.hash.toString())
+    return block
+  })
+  const evidence = {
+    outboxId, batch: latest.batchId, amount: amount.toString(), recipient: address,
+    sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), checkpoint: snapshot.checkpoint,
+    batchProof: snapshot.stateProof, storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
+  }
+  console.log("MULTI_ASSET_ZENON_REFUND_CONFIRMED", JSON.stringify({
+    outboxId, batch: evidence.batch, amount: evidence.amount, sendHash: evidence.sendHash, receiveHash: evidence.receiveHash,
+  }))
+  return evidence
 }
 
 async function capture(ctx: Ctx) {
@@ -69,8 +165,8 @@ async function capture(ctx: Ctx) {
 
   const vault = await deploy(ctx)
   const contractId = vault.contractId.toString()
-  const owners = [user, admin]
-  const tokens = [ZNN_ZTS, QSR_ZTS]
+  const owners = [user, admin, user]
+  const tokens = [ZNN_ZTS, QSR_ZTS, ZNN_ZTS]
   const assets = tokens.map((token) => settlement.assetIdFromZts(token))
   const scope = { schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, contract: contractId, module: vault.codeHash }
   const authorizers = owners.map((owner, index) => ({
@@ -87,18 +183,18 @@ async function capture(ctx: Ctx) {
   const targetFile = join(work, "targets.json")
   assert.ok((await stat(targetFile)).size <= 2048)
   const targets = JSON.parse(await readFile(targetFile, "utf8")) as Target[]
-  assert.equal(targets.length, 2)
+  assert.equal(targets.length, 3)
   for (const target of targets) {
     assert.match(target.txid, /^[0-9a-f]{64}$/)
     assert.match(target.recipient, /^[0-9a-f]{64}$/)
     assert.ok(Number.isInteger(target.vout) && target.vout >= 0 && target.vout <= 0xffffffff)
     assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
   }
-  assert.notEqual(`${targets[0].txid}:${targets[0].vout}`, `${targets[1].txid}:${targets[1].vout}`)
+  assert.equal(new Set(targets.map((target) => `${target.txid}:${target.vout}`)).size, 3)
   const admit = async (caller: KeyPair, index: number, ownerIndex: number, abortCode = 0) => {
     const { txid, vout, sats, recipient } = targets[index]
     const data = prepareCall(vault.iface, "admit_funding", [
-      Buffer.from(txid, "hex"), BigInt(vout), Buffer.from(authorizers[ownerIndex].owner, "hex"),
+      Buffer.from(txid, "hex"), BigInt(vout), owners[ownerIndex].address.toString(),
       assets[index].getBytes(), BigInt(sats), Buffer.from(recipient, "hex"),
     ])
     const { hash } = await send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
@@ -206,6 +302,23 @@ async function capture(ctx: Ctx) {
   assert.ok(Buffer.byteLength(evidence) <= 96 * 1024, "Evidence exceeded the byte limit")
   await writeFile(join(work, "verified-authorizations.json"), evidence, { flag: "wx", mode: 0o600 })
   console.log("MULTI_ASSET_SETTLEMENT_VERIFIED", JSON.stringify(summary))
+  const { stdout } = await promisify(execFile)(
+    "python3", ["-B", "-m", "vault_evidence.multi_asset_regtest", "confirm", work, join(work, "bitcoind")],
+    { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
+  )
+  console.log(stdout.trim())
+  const bitcoinFile = join(work, "multi-asset-bitcoin.json")
+  assert.ok((await stat(bitcoinFile)).size <= 128 * 1024)
+  const bitcoin = JSON.parse(await readFile(bitcoinFile, "utf8"))
+  assert.equal(bitcoin.contract, contractId)
+  assert.equal(bitcoin.module, vault.codeHash)
+  assert.deepEqual(bitcoin.bitcoinRefund.target, targets[2])
+  assert.equal(bitcoin.bitcoinRefund.descendants, 6)
+  assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
+  const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund.txid)
+  const final = JSON.stringify({ ...bitcoin, zenonRefund }) + "\n"
+  assert.ok(Buffer.byteLength(final) <= 192 * 1024, "Combined refund evidence exceeded the byte limit")
+  await writeFile(join(work, "multi-asset-release.json"), final, { flag: "wx", mode: 0o600 })
 }
 
 flow("multi-asset-regtest-authorizations", capture)

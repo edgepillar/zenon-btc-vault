@@ -19,6 +19,7 @@ def run(work, bitcoind, fixture_path):
     authorizers = [
         {"owner": "33" * 32, "asset": "00" * 22 + "14e66318c6318c6318c6"},
         {"owner": "44" * 32, "asset": "00" * 22 + "04066318c6318c6318c6"},
+        {"owner": "33" * 32, "asset": "00" * 22 + "14e66318c6318c6318c6"},
     ]
     write_private(work / "registration-policy.json",
                   json.dumps({**scope, "authorizers": authorizers}).encode("ascii"))
@@ -35,8 +36,8 @@ def run(work, bitcoind, fixture_path):
     approval_path = work / "verified-authorizations.json"
     write_private(approval_path, json.dumps(approvals).encode("ascii"))
     for changed in (
-        {**approvals, "claims": [claims[0], {**claims[1], "owner": "55" * 32}]},
-        {**approvals, "claims": [claims[0], {**claims[1], "asset": "00" * 22 + "77" * 10}]},
+        {**approvals, "claims": [claims[0], {**claims[1], "owner": "55" * 32}, claims[2]]},
+        {**approvals, "claims": [claims[0], {**claims[1], "asset": "00" * 22 + "77" * 10}, claims[2]]},
         {**approvals, "contract": "66" * 32},
     ):
         approval_path.write_bytes(json.dumps(changed).encode("ascii"))
@@ -51,16 +52,22 @@ def run(work, bitcoind, fixture_path):
     approval_path.write_bytes(json.dumps(approvals).encode("ascii"))
     fixture.confirm(work, bitcoind)
 
-    registrations = read_json(work / "registrations.json", 8_192)
-    payouts = read_json(work / "multi-asset-release.json", 8_192)["payouts"]
-    require(len(registrations) == 2 and [payout["target"]["sats"] for payout in payouts] == [1_000_000, 1_250_000],
+    registrations = read_json(work / "registrations.json", 16_384)
+    receipt = read_json(work / "multi-asset-bitcoin.json", 16_384)
+    payouts = receipt["payouts"]
+    require(len(registrations) == 3 and [payout["target"]["sats"] for payout in payouts] == [1_000_000, 1_250_000],
             "Expected the two fixed multi-asset payout amounts")
     for payout, registration in zip(payouts, registrations):
         require(payout["signedBytesSha256"] == sha256(bytes.fromhex(registration["signed"])).hexdigest()
                 and payout["fundingAuthorization"] == registration["fundingAuthorization"]
                 and payout["height"] < payout["refundHeight"],
                 "The payout must confirm the registered bytes before the CSV refund")
-    print("PASS: the pinned multi-asset caller confirmed both registered payouts with the shared helper")
+    refund = receipt["bitcoinRefund"]
+    require(refund["target"] == targets[2] and refund["descendants"] == 6 and
+            refund["height"] == registrations[2]["refundHeight"] and
+            refund["sats"] == targets[2]["sats"] - 1_500,
+            "The third vault must return its signed CSV refund at maturity")
+    print("PASS: both registered payouts confirmed and the third vault confirmed its CSV refund")
 
 
 def main():
