@@ -15,6 +15,7 @@ import { PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
 const [artifact, work, repo] = process.argv.slice(2)
+const bitcoinVerifier = join(work, "spv-target", "debug", "phase-a-bitcoin-spv")
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 interface Target {
@@ -176,13 +177,19 @@ async function capture(ctx: Ctx) {
   await writeFile(join(work, "registration-policy.json"), JSON.stringify({ ...scope, authorizers }), {
     flag: "wx", mode: 0o600,
   })
-  await promisify(execFile)(
-    "python3", ["-B", "-m", "vault_evidence.multi_asset_regtest", "prepare", work, join(work, "bitcoind")],
+  const preparedBitcoin = await promisify(execFile)(
+    "python3", [
+      "-B", "-m", "vault_evidence.multi_asset_regtest", "prepare", work, join(work, "bitcoind"),
+      "--bitcoin-proof-verifier", bitcoinVerifier,
+    ],
     { cwd: repo, timeout: 4 * 60 * 1000 },
   )
-  const targetFile = join(work, "targets.json")
-  assert.ok((await stat(targetFile)).size <= 2048)
-  const targets = JSON.parse(await readFile(targetFile, "utf8")) as Target[]
+  const fundingFile = join(work, "verified-funding.json")
+  assert.ok((await stat(fundingFile)).size <= 64 * 1024)
+  const bitcoinFunding = JSON.parse(await readFile(fundingFile, "utf8"))
+  assert.equal(bitcoinFunding.profile, "regtest-vault-funding-v1")
+  assert.match(bitcoinFunding.tip, /^[0-9a-f]{64}$/)
+  const targets = bitcoinFunding.targets as Target[]
   assert.equal(targets.length, 3)
   for (const target of targets) {
     assert.match(target.txid, /^[0-9a-f]{64}$/)
@@ -191,6 +198,7 @@ async function capture(ctx: Ctx) {
     assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
   }
   assert.equal(new Set(targets.map((target) => `${target.txid}:${target.vout}`)).size, 3)
+  console.log(preparedBitcoin.stdout.trim())
   const admit = async (caller: KeyPair, index: number, ownerIndex: number, abortCode = 0) => {
     const { txid, vout, sats, recipient } = targets[index]
     const data = prepareCall(vault.iface, "admit_funding", [
@@ -305,7 +313,7 @@ async function capture(ctx: Ctx) {
   const { stdout } = await promisify(execFile)(
     "python3", [
       "-B", "-m", "vault_evidence.multi_asset_regtest", "confirm", work, join(work, "bitcoind"),
-      "--bitcoin-refund-verifier", join(work, "spv-target", "debug", "phase-a-bitcoin-spv"),
+      "--bitcoin-proof-verifier", bitcoinVerifier,
     ],
     { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
   )
@@ -315,6 +323,7 @@ async function capture(ctx: Ctx) {
   const bitcoin = JSON.parse(await readFile(bitcoinFile, "utf8"))
   assert.equal(bitcoin.contract, contractId)
   assert.equal(bitcoin.module, vault.codeHash)
+  assert.deepEqual(bitcoin.bitcoinFunding, bitcoinFunding)
   assert.deepEqual(bitcoin.bitcoinRefund.target, targets[2])
   assert.equal(bitcoin.bitcoinRefund.descendants, 6)
   assert.equal(bitcoin.bitcoinRefund.proof.profile, "regtest-csv-refund-v1")

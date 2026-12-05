@@ -17,6 +17,7 @@ use bitcoin::taproot::TapNodeHash;
 use bitcoin::{Amount, Network, ScriptBuf, Transaction};
 
 mod csv_refund;
+mod vault_funding;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -315,6 +316,9 @@ fn main() -> Result<()> {
     let first = args.next().ok_or("expected a Bitcoin proof fixture")?;
     if first == "--csv-refund" {
         return csv_refund::verify(args);
+    }
+    if first == "--vault-funding" {
+        return vault_funding::verify(args);
     }
     if first == "--mainnet-retarget" {
         let path = args.next().ok_or("expected the mainnet header file")?;

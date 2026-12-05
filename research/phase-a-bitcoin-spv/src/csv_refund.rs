@@ -1,27 +1,20 @@
 use std::ffi::OsString;
 use std::path::Path;
 
-use bitcoin::block::Header;
 use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::hashes::{sha256, Hash};
-use bitcoin::merkle_tree::MerkleBlock;
 use bitcoin::opcodes::all::{OP_CHECKSIGVERIFY, OP_CSV};
 use bitcoin::script::Builder;
 use bitcoin::secp256k1::{schnorr, Message, PublicKey, Secp256k1, XOnlyPublicKey};
 use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::taproot::{ControlBlock, LeafVersion, TapLeafHash};
-use bitcoin::{Block, BlockHash, Network, OutPoint, Sequence, Transaction, TxOut};
+use bitcoin::{Block, OutPoint, Sequence, Transaction, TxOut};
 
-use super::{read_bounded, HeaderChain, Result};
+use super::vault_funding::{regtest_chain, utf8, verify_output};
+use super::{read_bounded, Result};
 
 const CSV_DELAY: u16 = 6;
 const BURIAL: usize = 6;
-
-fn utf8(value: &OsString) -> Result<&str> {
-    value
-        .to_str()
-        .ok_or_else(|| "expected UTF-8 registration fields".into())
-}
 
 pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
     let args: Vec<_> = args.take(9).collect();
@@ -31,31 +24,19 @@ pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
         return Err("expected the CSV refund evidence files and registration fields".into());
     };
     let directory = Path::new(directory);
-    let tip: BlockHash = utf8(tip)?.parse()?;
-    let outpoint: OutPoint = utf8(outpoint)?.parse()?;
-    let funding_block: BlockHash = utf8(funding_block)?.parse()?;
-    let sats: u64 = utf8(sats)?.parse()?;
+    let outpoint = utf8(outpoint)?.parse()?;
     let key: PublicKey = utf8(key)?.parse()?;
     let refund_digest: sha256::Hash = utf8(refund_digest)?.parse()?;
 
-    let mut chain = HeaderChain::new(Network::Regtest);
-    chain.extend(&read_bounded(Path::new(headers), 256 * Header::SIZE)?)?;
-    if chain.headers.last().map(Header::block_hash) != Some(tip) {
-        return Err("headers do not end at the selected Bitcoin tip".into());
-    }
-    let funding: Transaction = deserialize(&read_bounded(&directory.join("funding.tx"), 4096)?)?;
-    let proof: MerkleBlock = deserialize(&read_bounded(&directory.join("funding.proof"), 4096)?)?;
-    if funding.compute_txid() != outpoint.txid || proof.header.block_hash() != funding_block {
-        return Err("funding proof does not match the registered outpoint and block".into());
-    }
-    let funded_output = funding
-        .output
-        .get(outpoint.vout as usize)
-        .ok_or("missing registered funding output")?;
-    if funded_output.value.to_sat() != sats || !funded_output.script_pubkey.is_p2tr() {
-        return Err("funding output must match the registered amount and use Taproot".into());
-    }
-    let funded_height = chain.verify_inclusion(&proof, &funding, 0)?;
+    let chain = regtest_chain(Path::new(headers), utf8(tip)?.parse()?)?;
+    let (funded_height, funded_output) = verify_output(
+        &chain,
+        directory,
+        outpoint,
+        utf8(funding_block)?.parse()?,
+        utf8(sats)?.parse()?,
+        0,
+    )?;
 
     let block: Block = deserialize(&read_bounded(&directory.join("refund.block"), 32 * 1024)?)?;
     let height = chain
@@ -74,7 +55,7 @@ pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
         .iter()
         .find(|transaction| sha256::Hash::hash(&serialize(*transaction)) == refund_digest)
         .ok_or("refund block must contain the exact registered signed bytes")?;
-    verify_spend(refund, outpoint, funded_output, key.x_only_public_key().0)?;
+    verify_spend(refund, outpoint, &funded_output, key.x_only_public_key().0)?;
     println!(
         "{height} {} {} {}",
         block.block_hash(),
