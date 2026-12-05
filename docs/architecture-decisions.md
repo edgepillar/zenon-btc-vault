@@ -2,18 +2,22 @@
 
 ## Research branch status
 
-- [PR #19](https://github.com/edgepillar/zenon-btc-vault/pull/19) contains the
-  multi-asset contract and Phase 1 handoff. The Bitcoin caller also has a
-  separate compatibility check on `main`.
-- [PR #20](https://github.com/edgepillar/zenon-btc-vault/pull/20) contains the
-  payable-input statement, native replay, and guest execution. It builds the
-  contract at the pinned PR #19 revision.
+- [PR #19](https://github.com/edgepillar/zenon-btc-vault/pull/19) merged the
+  isolated multi-asset contract and Phase 1 handoff at `7dca093`.
+- [PR #20](https://github.com/edgepillar/zenon-btc-vault/pull/20) is frozen at
+  [`vault-payable-ziren-2026-12-05`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-ziren-2026-12-05).
+  The isolated devnet accepted the seven-call batch at Momentum 140.
+  [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957)
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
 
 [Multi-asset and payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
 records the exact revisions and the remaining release checks.
+
+The [multi-asset fixture](../research/zeno-multi-asset-vault/contract/src/lib.rs)
+keys registration by `(owner, funding_txid, funding_vout)`. Production needs
+outpoint uniqueness across callers, funding ownership and an authorized asset policy.
 
 ## Fixed-recipient Bitcoin vault
 
@@ -65,6 +69,14 @@ party that prepared the cooperative signatures still have access
 to the fully signed transaction. [Proof-gated runner](../vault_evidence/native_proof_regtest.py)
 
 ## Verification and dependencies
+
+The [Lane A lockfile](../research/lane-a-adaptor/Cargo.lock) pins `musig2 0.4.1`
+and `secp 0.7.0` with the `secp256k1` backend for the regtest prototype.
+Production signers need a constant-time backend and a version-matched audit of
+adaptor operations and nonce handling. An exact `libsecp256k1-zkp` release or
+an equivalent backend is a candidate when that coverage is established.
+[Pinned MuSig2 features](https://github.com/conduition/musig2/blob/5a09b1197b1b5c621a5a9abc60fa95fa84a1da30/Cargo.toml#L33-L38)
+· [Review request](https://github.com/edgepillar/zenon-btc-vault/pull/23#issuecomment-7396003212)
 
 The existing module lock pins gnark and gnark-crypto. Groth16,
 curve arithmetic, EdDSA constraints and Keccak-f come from
