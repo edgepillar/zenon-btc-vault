@@ -110,3 +110,36 @@ The recipient fixture uses a confirmed block lookup and the timing tests
 cover Bitcoin and Zenon branch changes. A deployment needs explicit
 mempool and reorg assumptions, durable signer state policy and independent
 cryptographic review.
+
+## Upstream issue draft
+
+**Publish canonical v5 checkpoint and QC conformance vectors**
+
+The v5 checkpoint prose says 88 bytes. The pseudocode's field widths sum
+to 95 bytes. Please publish canonical encoding, one accepted Taproot output
+key and script, and the exact Momentum QC and epoch-context inputs.
+[Reviewed checkpoint definition](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/bitcoin-l2/trust-minimized-btc-bridge.md#L134-L147)
+
+- **Candidate preimage input.** Use the ASCII bytes of `ZNN_CKPT_V5`,
+  big-endian chain ID 1777 (4 bytes), epoch 9 (8 bytes), height 144
+  (8 bytes), Momentum hash `00..1f`, and state root `20..3f`.
+  That sequence is 95 bytes and has SHA3-256 digest
+  `6f0f6a3e517acd302266b9718d88312c8ce5d4addded35c83e8c01a6c6adf1c0`.
+  Please confirm the bytes and provide the internal key, tweak, output key
+  and `scriptPubKey` for the selected encoding.
+- **QC and epoch vector.** Include the certifying Momentum bytes, the
+  canonical `seal_qc` encoding and bitmap, BLS signing transcript and
+  hash-to-curve domain, and the authenticated epoch manifest. Identify the
+  field supplying the certified root and the bitmap and point checks.
+- **ParentQC negative vector.** Use two consecutive headers with distinct
+  state roots and a valid QC over the parent. Accept the parent's exposed
+  root and reject the successor's root under that same certificate.
+  [Vault control](https://github.com/edgepillar/zenon-btc-vault/blob/dc24f9e118f5e9612ce354c3147e28fee1328004/research/authorization-proof/cmd/phase-a-qc-cost/parent_qc_link_test.go)
+- **BN254 cost data.** At 8, 32, 64 and 100 members the synthetic circuits
+  have 3.33M, 6.73M, 11.19M and 16.23M constraints. Groth16 was measured
+  at 8 and 32 members, with peak RSS of 6.15 and 10.75 GiB and proving keys
+  of 708.23 and 1,387.09 MiB. The 64- and 100-member figures are
+  compile-and-solve measurements. A production conformance vector can
+  inform which roster checks belong in a reusable epoch proof.
+  [Compile-and-solve run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
+  · [Groth16 run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919)
