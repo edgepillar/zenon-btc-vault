@@ -303,7 +303,10 @@ async function capture(ctx: Ctx) {
   await writeFile(join(work, "verified-authorizations.json"), evidence, { flag: "wx", mode: 0o600 })
   console.log("MULTI_ASSET_SETTLEMENT_VERIFIED", JSON.stringify(summary))
   const { stdout } = await promisify(execFile)(
-    "python3", ["-B", "-m", "vault_evidence.multi_asset_regtest", "confirm", work, join(work, "bitcoind")],
+    "python3", [
+      "-B", "-m", "vault_evidence.multi_asset_regtest", "confirm", work, join(work, "bitcoind"),
+      "--bitcoin-refund-verifier", join(work, "spv-target", "debug", "phase-a-bitcoin-spv"),
+    ],
     { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
   )
   console.log(stdout.trim())
@@ -314,6 +317,7 @@ async function capture(ctx: Ctx) {
   assert.equal(bitcoin.module, vault.codeHash)
   assert.deepEqual(bitcoin.bitcoinRefund.target, targets[2])
   assert.equal(bitcoin.bitcoinRefund.descendants, 6)
+  assert.equal(bitcoin.bitcoinRefund.proof.profile, "regtest-csv-refund-v1")
   assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
   const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund.txid)
   const final = JSON.stringify({ ...bitcoin, zenonRefund }) + "\n"

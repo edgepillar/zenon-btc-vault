@@ -27,6 +27,11 @@ stop_owned_devnet() {
 }
 
 bash .github/scripts/install-bitcoind.sh "$work"
+(
+  export CARGO_HOME="$work/spv-cargo" CARGO_TARGET_DIR="$work/spv-target"
+  rustup toolchain install 1.96.0 --profile minimal
+  timeout 4m cargo +1.96.0 build --locked --manifest-path research/phase-a-bitcoin-spv/Cargo.toml
+)
 
 trap stop_owned_devnet EXIT
 timeout 12m "${compose[@]}" build pillar

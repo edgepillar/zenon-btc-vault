@@ -16,6 +16,8 @@ use bitcoin::secp256k1::{Secp256k1, XOnlyPublicKey};
 use bitcoin::taproot::TapNodeHash;
 use bitcoin::{Amount, Network, ScriptBuf, Transaction};
 
+mod csv_refund;
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy)]
@@ -311,6 +313,9 @@ fn verify_mainnet_retarget(path: &Path) -> Result<()> {
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let first = args.next().ok_or("expected a Bitcoin proof fixture")?;
+    if first == "--csv-refund" {
+        return csv_refund::verify(args);
+    }
     if first == "--mainnet-retarget" {
         let path = args.next().ok_or("expected the mainnet header file")?;
         return verify_mainnet_retarget(Path::new(&path));
