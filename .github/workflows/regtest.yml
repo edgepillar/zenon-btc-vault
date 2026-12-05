@@ -41,13 +41,19 @@ jobs:
           (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work_dir="$(mktemp -d "${RUNNER_TEMP}/zenon-btc-vault.XXXXXX")"
           bash .github/scripts/install-bitcoind.sh "$work_dir"
+          export CARGO_HOME="$work_dir/cargo" CARGO_TARGET_DIR="$work_dir/rust-target"
+          manifest=research/phase-a-bitcoin-spv/Cargo.toml
+          rustup toolchain install 1.96.0 --profile minimal
+          rustc +1.96.0 --version
+          cargo +1.96.0 build --locked --manifest-path "$manifest"
           datadir="$(mktemp -d "${work_dir}/regtest-data.XXXXXX")"
           python3 -B regtest.py --bitcoind "${work_dir}/bitcoind" --datadir "$datadir"
           fees_datadir="$(mktemp -d "${work_dir}/regtest-fees.XXXXXX")"
           python3 -B regtest_fee_paths.py --bitcoind "${work_dir}/bitcoind" --datadir "$fees_datadir"
           multi_asset_dir="$(mktemp -d "${work_dir}/regtest-multi-asset-compat.XXXXXX")"
           python3 -B -m tests.regtest_multi_asset_compatibility \
-            "$multi_asset_dir" "$work_dir/bitcoind" vault_evidence/multi_asset_regtest.py
+            "$multi_asset_dir" "$work_dir/bitcoind" vault_evidence/multi_asset_regtest.py \
+            "$CARGO_TARGET_DIR/debug/phase-a-bitcoin-spv"
           taproot_datadir="$(mktemp -d "${work_dir}/regtest-taproot.XXXXXX")"
           python3 -B regtest_taproot.py --bitcoind "${work_dir}/bitcoind" --datadir "$taproot_datadir" --vault-sats 1250000
           staged_datadir="$(mktemp -d "${work_dir}/regtest-staged-taproot.XXXXXX")"
@@ -64,10 +70,6 @@ jobs:
             go test -mod=readonly -count=1 -v -run '^TestStage2CertifiedCheckpoint$' \
               stage_2_qc_fixture_test.go stage_2_checkpoint_test.go
           )
-          export CARGO_HOME="$work_dir/cargo" CARGO_TARGET_DIR="$work_dir/rust-target"
-          manifest=research/phase-a-bitcoin-spv/Cargo.toml
-          rustup toolchain install 1.96.0 --profile minimal
-          rustc +1.96.0 --version
           cargo +1.96.0 test --locked --manifest-path "$manifest" --test stage_2_taproot_candidate
           script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
           python3 -B -m tests.regtest_phase_a_anchor \

@@ -60,8 +60,12 @@ within their CSV windows. The third exercises the refund path.
 The third vault issues a payout authorization, then its depositor spends
 the Bitcoin outpoint through its CSV branch. Bitcoin Core must reject the
 refund before maturity and confirm its exact signed bytes at maturity.
-The registrar checks the funded chain, original outpoint and six descendant
-blocks before recording the refund transaction ID. The contract clears the
+Before the registrar records the refund transaction ID, the Rust verifier
+checks regtest header linkage and work, funding inclusion, the registered
+outpoint, six descendant blocks, and the refund block's transaction and
+witness commitments. It checks the exact signed refund, the CSV leaf in the
+funded Taproot commitment, and the refund key's Schnorr signature. The
+contract clears the
 payout authorization and allows one source-deposit refund to the recorded
 L1 depositor. The hosted handoff checks the refund state paths, relays the
 outbox message through Settlement, and verifies the matching L1 send and
@@ -69,9 +73,12 @@ the depositor's confirmed receive. It also checks refusal before the refund
 record, after the payout path has closed and after the deposit refund has
 been claimed.
 
-The recorder uses the pinned devnet registrar and Bitcoin Core's selected
-regtest chain. Production needs a policy for independent Bitcoin evidence
-and for reorganizations that remove an already recorded refund.
+The receipt retains the bounded proof inputs, selected tip, funding block,
+and refund public key. Bitcoin Core supplies the selected regtest tip, and
+the Rust verifier authenticates the evidence relative to that tip. The
+Bitcoin-only control selects a higher-work replacement branch and checks
+that the original refund is refused. Production needs a consensus-backed
+chain selection policy and a policy for reorgs after an L1 deposit refund.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to
