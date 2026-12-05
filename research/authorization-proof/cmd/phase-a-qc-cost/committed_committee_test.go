@@ -36,8 +36,8 @@ type committedMember struct {
 
 type committedCommitteeCircuit struct {
 	Header  headerBinding
-	Epoch   [8]uints.U8 `gnark:",public"`
-	Root    [32]uints.U8 `gnark:",public"`
+	Epoch   [8]uints.U8         `gnark:",public"`
+	Root    [32]uints.U8        `gnark:",public"`
 	Signers []frontend.Variable `gnark:",public"`
 	Members []committedMember
 }
@@ -240,6 +240,19 @@ func TestPhaseACommittedCommitteeCost(t *testing.T) {
 	}
 }
 
+func fullWidthCommittee(size int) []nativeCommitteeMember {
+	members := make([]nativeCommitteeMember, size)
+	signed := size * 2 / 3
+	for i := range members {
+		// All stakes occupy the full 256-bit range. An extra signer crosses
+		// the threshold for these weights, whose low bits vary by member.
+		weight := new(big.Int).Lsh(big.NewInt(1), 255)
+		weight.Add(weight, big.NewInt(int64(i+1)))
+		members[i] = nativeCommitteeMember{secret: int64(11 + i), weight: weight, signed: i <= signed}
+	}
+	return members
+}
+
 func TestPhaseACommittedCommitteeScale(t *testing.T) {
 	value, selected := os.LookupEnv("PHASE_A_COMMITTEE_SIZE")
 	if !selected {
@@ -250,17 +263,9 @@ func TestPhaseACommittedCommitteeScale(t *testing.T) {
 		t.Fatal("select one measured committee size: 8, 32, 64 or 100")
 	}
 	preimage := fixtureMomentumPreimage()
-	members := make([]nativeCommitteeMember, size)
-	signed := size * 2 / 3
-	for i := range members {
-		// All stakes occupy the full 256-bit range. An extra signer crosses
-		// the threshold for these weights, whose low bits vary by member.
-		weight := new(big.Int).Lsh(big.NewInt(1), 255)
-		weight.Add(weight, big.NewInt(int64(i+1)))
-		members[i] = nativeCommitteeMember{secret: int64(11 + i), weight: weight, signed: i <= signed}
-	}
+	members := fullWidthCommittee(size)
 	valid := committedWitness(t, members, preimage)
-	members[signed].signed = false
+	members[size*2/3].signed = false
 	insufficient := committedWitness(t, members, preimage)
 	if valid.Root != insufficient.Root {
 		t.Fatal("changing the signer set must preserve the ordered committee commitment")

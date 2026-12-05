@@ -223,7 +223,66 @@ The successor link adds 189,180 constraints. Its controls reject a
 successor's distinct state root in place of the certified parent's root
 and reject a wrapping successor height. The 100-member profile
 compiled and solved within the hosted runner's memory budget, reaching
-12.40 GiB RSS. Setup, proving-key size and throughput require separate
-measurements before choosing between a single circuit and reusable
-epoch authentication.
+12.40 GiB RSS. The Groth16 measurements below cover setup, proving-key
+size and verification at the two smaller committee sizes.
 [Scaling and ParentQC measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
+
+## Groth16 feasibility
+
+The [Groth16 measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919)
+uses the full-width committed committee at 8 and 32 members. Each Linux
+process compiles the same BN254 R1CS, performs real Groth16 setup, proves
+one accepted witness, verifies its public inputs and checks refusal after
+changing the public signer set. Serialized key sizes are counted through
+`io.Discard`. The measurement process runs inside a 14 GiB cgroup on
+the 16 GiB hosted runner. The existing workflow selects it with
+`measure_phase_a_qc=true` and `phase_a_groth16=true`.
+
+Attempt 1 at `9ef28f5a1b3b17d43caa6ee7cffe3cd6e811e89e` returned zero
+from both proof and component processes at both sizes. Peak RSS covers
+the full compile, setup and proving process, including serialization.
+
+| Pillars | R1CS constraints | Compile | Setup | Prove | Verify | Proving key | Verifying key | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 3,331,160 | 12.67 s | 446.27 s | 21.16 s | 1.490 ms | 708.23 MiB | 4.30 KiB | 6.15 GiB |
+| 32 | 6,725,220 | 30.93 s | 860.77 s | 37.30 s | 1.265 ms | 1,387.09 MiB | 5.05 KiB | 10.75 GiB |
+
+[8-member log archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15928287963)
+· [32-member log archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15929067799)
+
+The following estimates extend the measured slopes of serialized proving
+key bytes and peak RSS against R1CS constraint count. The constraint
+counts come from the earlier compile-and-solve measurements. Setup and
+proving at the larger sizes remain unmeasured. Domain padding and working
+set changes can shift the actual costs.
+
+| Pillars | Measured R1CS constraints | Estimated proving key | Estimated peak RSS |
+| ---: | ---: | ---: | ---: |
+| 64 | 11,187,669 | 2,279.65 MiB | 16.79 GiB |
+| 100 | 16,231,609 | 3,288.50 MiB | 23.61 GiB |
+
+### Monolithic circuit and reusable epoch committee proof
+
+Keep the monolithic fixture as the reference for the measured committee
+sizes. It recomputes the ordered SHA3-256 roster commitment and checks each
+G1 member while proving the weighted quorum, aggregate signature and
+certified header. The component runs compile the commitment over canonical
+key bytes and the G1 membership checks independently. Each component has
+its own byte and field constraints. Use the slopes as estimates of
+component cost with shared checks accounted for separately.
+
+| Circuit or component | 8 members | 32 members | Added constraints per member |
+| --- | ---: | ---: | ---: |
+| Full R1CS | 3,331,160 | 6,725,220 | 141,419 |
+| SHA3-256 roster commitment and byte checks | 821,894 | 2,998,520 | 90,693 |
+| G1 membership, including curve and subgroup checks | 431,629 | 1,529,465 | 45,743 |
+
+The 64- and 100-member memory estimates exceed the hosted runner
+budget. Design that path around a reusable epoch proof. The epoch proof
+should authenticate roster order, registered keys and proofs of possession,
+subgroup membership, and full-width stake weights against a trusted
+transition. A per-checkpoint proof should select the same chain, epoch and
+manifest and prove that the signed bitmap, aggregate key and weighted quorum
+derive from that roster. It must still bind the QC to the certified
+Momentum and state root. Measure the additional witness data and recursion
+before adopting that circuit split.
