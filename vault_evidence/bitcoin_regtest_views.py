@@ -17,7 +17,9 @@ def mine_observer_view(source, observer, fork_parent):
     for height in range(shared + 1, fork_parent + 1):
         raw = source.call("getblock", source.call("getblockhash", height), 0)
         require(0 < len(raw) <= 2 * 32 * 1024, "Unexpected regtest block size")
-        require(observer.call("submitblock", raw) is None, "The second node refused a common block")
+        status = observer.call("submitblock", raw)
+        # A competing block may remain inconclusive until its branch becomes active.
+        require(status in (None, "inconclusive"), f"The second node refused a common block at height {height}")
     require(observer.call("getbestblockhash") == source.call("getblockhash", fork_parent),
             "The observer must validate the shared regtest prefix")
     observer_block = observer.call("generateblock", "raw(51)", [])["hash"]
