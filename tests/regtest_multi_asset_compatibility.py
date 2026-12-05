@@ -134,10 +134,28 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
             and recovered["descendants"] == refund["descendants"],
             "The replacement block must reconfirm the original signed refund")
     recheck = fixture.recheck_refund(
-        work, bitcoind, verifier, "reanchor", work / "reanchor-views", reconfirmed=True,
+        work, bitcoind, verifier, "reanchor", work / "reanchor-views", view="reconfirmed",
     )
     require(recheck["block"] == recovered["block"], "The replacement refund must pass the live recheck")
     print("PASS: the original signed Bitcoin refund reconfirmed on the higher-work replacement branch")
+
+    fixture.extend_refund_observer(work, bitcoind, "reconfirmed")
+    try:
+        fixture.recheck_refund(
+            work, bitcoind, verifier, "defer-release", work / "defer-release-views", view="reconfirmed",
+        )
+    except RegtestError as error:
+        require("observer has a higher-work branch" in str(error), "Delivery was deferred for the wrong reason")
+    else:
+        raise RegtestError("The delivery check accepted displaced refund evidence")
+    delivery = fixture.reconfirm_refund(work, bitcoind, verifier, "reconfirmed")
+    require(delivery["txid"] == recovered["txid"] and delivery["signedBytesSha256"] == recovered["signedBytesSha256"]
+            and delivery["block"] != recovered["block"] and delivery["height"] > recovered["height"],
+            "The delivery proof must bind the original signed refund in a fresh block")
+    for stage in ("relay", "release"):
+        checked = fixture.recheck_refund(work, bitcoind, verifier, stage, work / f"{stage}-views", view="delivery")
+        require(checked["block"] == delivery["block"], "The delivery recheck must use the latest refund block")
+    print("PASS: relay and release checks required fresh evidence after the second branch change")
 
 
 def run(work, bitcoind, fixture_path, verifier):
