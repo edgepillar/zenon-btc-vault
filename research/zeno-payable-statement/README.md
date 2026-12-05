@@ -14,7 +14,7 @@ The controls check amount and asset binding, omitted ordinals and
 out-of-order inputs.
 
 The hosted check also rebuilds the immutable multi-asset module from
-[PR #19](https://github.com/edgepillar/zenon-btc-vault/pull/19) and uses
+[PR #19 revision `063eb81`](https://github.com/edgepillar/zenon-btc-vault/tree/063eb81102b4646d49fed1cde66925f6e7123e44/research/zeno-multi-asset-vault/contract) and uses
 the native executor to deploy it and buy storage. The fixture starts from
 the resulting state and executes seven calls in one batch using synthetic
 accounts and outpoints. Two registrations credit ZNN and QSR separately.
@@ -129,8 +129,9 @@ compressor and wrapper. It checks their producer run, archive SHA-256,
 manifest and individual binary hashes, then runs the wrapper against the
 payable guest key. [Tool producer](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46922071821/job/143606191633)
 
-The `payable-recursion` profile requires the successful
-[Core proving attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47431756688/job/145391897557).
+The `payable-recursion` profile requires a successful Core proof for the
+qualified capture. The [original Core attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47431756688/job/145391897557)
+lost communication with the hosted runner before it could upload a proof.
 It checks the Core manifest against the original proposal archive before
 compressing the proof. The outer and Groth16 jobs verify the previous
 manifest, proof digest and pinned tools. The final fixture binds the
@@ -161,9 +162,20 @@ restart. The node conformance tests
 exercise the proofless and historical-proof refusal paths before state
 advances.
 
-The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
-links the archived proof-bearing payable submission. A fresh proof-bearing
-`SubmitBatch` for an integrated payable revision requires separate
-qualification of its guest, verifying key and accepted state receipt.
+## Qualification of the paired path
+
+| Stage | Revision | Recorded result |
+| --- | --- | --- |
+| Statement conformance | `4129b67` | The pinned node and executor checks passed in the [PR workflow](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47450498929/job/145450729249). |
+| Capture and registration | `f85ea15` and `26c7d47` | The [capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47438495555/job/145409753458) retained the proposal, checkpoint and Bitcoin handoff. The [paired replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47440946098/job/145418213064) checked the original signed packages and recorded the Proof B instance. |
+| Native preflight | `a6dfa42` | The [paired native check](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47443522910/job/145427061790) rederived the proposal and checked the unconsumed Settlement range on the restored devnet. |
+| Archived release | `2ebeed6` | The [historical confirmation](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47445281701/job/145433049169) verified archived Proof A and Proof B and confirmed both original signed payouts on wallet-disabled regtest. |
+| Fresh paired Core proof | `4129b67` | The [original paired attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47442494526/job/145428937429) lost communication with the runner. The [recovery attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47457887459/job/145475857221) starts from the same audited inputs. |
+
+Fresh paired acceptance requires a verified Core proof, a Groth16 fixture
+bound to the guest and verifier keys, and an accepted Settlement receipt
+bound to the registered Proof B instance. The same lineage must reach both
+original signed payouts on regtest. The [evidence history](../../docs/evidence-history.md#multi-asset-and-payable-evidence)
+records the archived proof-bearing payable submission.
 
 [Zeno Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)
