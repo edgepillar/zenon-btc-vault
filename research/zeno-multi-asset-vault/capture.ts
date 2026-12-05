@@ -83,12 +83,11 @@ async function reconcileRefund(
     })
   }
 
-  const premature = await invoke(owner, "claim_refund", outpoint, 15)
-  await premature.at("latest")
+  await invoke(owner, "claim_refund", outpoint, 15)
   await (await invoke(registrar, "record_bitcoin_refund", [...outpoint, Buffer.from(refundTxid, "hex")])).at("latest")
-  await (await invoke(owner, "authorize", [
+  await invoke(owner, "authorize", [
     ...outpoint, ZNN_ASSET.getBytes(), amount, Buffer.from(target.recipient, "hex"),
-  ], 14)).at("latest")
+  ], 14)
   const claim = await invoke(owner, "claim_refund", outpoint)
   const latest = await claim.at("latest")
   assert.ok(Number.isSafeInteger(latest.globalInputIndex) && latest.globalInputIndex >= 0)
@@ -102,7 +101,7 @@ async function reconcileRefund(
     const storage = await ctx.contracts.storage(contractId, key, latest.batchId)
     return { name, expected, key, storage }
   }))
-  await (await invoke(owner, "claim_refund", outpoint, 16)).at("latest")
+  await invoke(owner, "claim_refund", outpoint, 16)
   await claim.at("finalized")
   const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
   const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, latest.batchId, height)
