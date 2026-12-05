@@ -131,13 +131,16 @@ exact Bitcoin preimage and one accepted Taproot output key and script.
 The checkpoint prose says 88 bytes and the field widths sum to 95.
 [Reviewed checkpoint definition](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/bitcoin-l2/trust-minimized-btc-bridge.md#L134-L147)
 
-- **Candidate preimage input.** Use the ASCII bytes of `ZNN_CKPT_V5`,
+- **Candidate Bitcoin vector.** Use the ASCII bytes of `ZNN_CKPT_V5`,
   big-endian chain ID 1777 (4 bytes), epoch 9 (8 bytes), height 144
   (8 bytes), Momentum hash `00..1f`, and state root `20..3f`.
   That sequence is 95 bytes and has SHA3-256 digest
   `6f0f6a3e517acd302266b9718d88312c8ce5d4addded35c83e8c01a6c6adf1c0`.
-  Please confirm the bytes and provide the internal key, tweak, output key
-  and `scriptPubKey` for the selected encoding.
+  With the test internal key in the linked vector, the even output key is
+  `af4150993e8530456fee7c993a3aa6edd8ccfb15bfe2daff11822b4907babc80`.
+  The script is `5120` followed by that key. Please confirm the canonical
+  encoding and publish an upstream output-key vector with its matched QC.
+  [Candidate bytes and TapTweak](https://github.com/edgepillar/zenon-btc-vault/blob/main/research/phase-a-bitcoin-spv/tests/stage_2_taproot_candidate.txt)
 - **QC and epoch vector.** Include the v4 hash preimage, canonical
   `seal_qc` and bitmap, BLS transcript and hash-to-curve domain, and
   manifest anchored at the certified epoch cutoff. Identify the signed
