@@ -95,6 +95,28 @@ async function capture(ctx: Ctx) {
     assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
   }
   assert.notEqual(`${targets[0].txid}:${targets[0].vout}`, `${targets[1].txid}:${targets[1].vout}`)
+  const admit = async (caller: KeyPair, index: number, ownerIndex: number, abortCode = 0) => {
+    const { txid, vout, sats, recipient } = targets[index]
+    const data = prepareCall(vault.iface, "admit_funding", [
+      Buffer.from(txid, "hex"), BigInt(vout), Buffer.from(authorizers[ownerIndex].owner, "hex"),
+      assets[index].getBytes(), BigInt(sats), Buffer.from(recipient, "hex"),
+    ])
+    const { hash } = await send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
+    return track(ctx, `admit funding ${index}, expected code ${abortCode}`, hash, (r) => {
+      expectStatus(r, abortCode === 0 ? "SUCCESS" : "REVERT")
+      assert.equal(r.receipt.contractId, contractId)
+      assert.equal(r.receipt.abortCode, abortCode)
+      assert.equal(r.outbox.length, 0)
+    })
+  }
+  const foreignAdmission = await admit(user, 0, 1, 9)
+  await foreignAdmission.at("latest")
+  for (const index of targets.keys()) {
+    await (await admit(admin, index, index)).at("latest")
+  }
+  const duplicateAdmission = await admit(admin, 0, 1, 10)
+  await duplicateAdmission.at("latest")
+
   const call = async (caller: KeyPair, method: string, index: number, abortCode = 0, asset = assets[index]) => {
     const { txid, vout, sats, recipient } = targets[index]
     const args = [Buffer.from(txid, "hex"), BigInt(vout)]
@@ -124,7 +146,7 @@ async function capture(ctx: Ctx) {
     approvals.push(await call(owner, "authorize", index))
   }
   const replay = await call(owners[0], "authorize", 0, 7)
-  const controls = Promise.all([foreign, wrongAsset, replay].map(async (receipt) => {
+  const controls = Promise.all([foreignAdmission, duplicateAdmission, foreign, wrongAsset, replay].map(async (receipt) => {
     // The finalization wait begins after the batch is visible in Settlement.
     await receipt.at("latest")
     await receipt.at("finalized")
@@ -139,14 +161,20 @@ async function capture(ctx: Ctx) {
     const caller = l1Caller(owner.address).getBytes()
     const input = latest.globalInputIndex
     assert.ok(Number.isSafeInteger(input) && input >= 0)
+    const registrationInput = (await registrations[index].at("latest")).globalInputIndex
+    assert.ok(Number.isSafeInteger(registrationInput) && registrationInput >= 0 && registrationInput < input)
     const asset = hex(assets[index].getBytes())
+    const outpoint = [Buffer.from(target.txid, "hex"), BigInt(target.vout)]
+    const ownerOutpoint = [caller, ...outpoint]
     const storageReads = await Promise.all(([
-      ["assets", asset],
-      ["payouts", BigInt(target.sats).toString(16).padStart(16, "0")],
-      ["recipients", target.recipient],
-      ["authorizations", BigInt(input).toString(16).padStart(16, "0")],
-    ] as const).map(async ([name, expected]) => {
-      const key = hex(zenoSelectorV1.storageKey(vault.iface, name, [caller, Buffer.from(target.txid, "hex"), BigInt(target.vout)]))
+      ["assets", asset, ownerOutpoint],
+      ["payouts", BigInt(target.sats).toString(16).padStart(16, "0"), ownerOutpoint],
+      ["recipients", target.recipient, ownerOutpoint],
+      ["authorizations", BigInt(input).toString(16).padStart(16, "0"), ownerOutpoint],
+      ["funding_owners", hex(caller), outpoint],
+      ["registrations", BigInt(registrationInput).toString(16).padStart(16, "0"), outpoint],
+    ] as const).map(async ([name, expected, keys]) => {
+      const key = hex(zenoSelectorV1.storageKey(vault.iface, name, keys))
       const storage = await ctx.contracts.storage(contractId, key, batch)
       return { name, key, expected, storage }
     }))
@@ -166,7 +194,7 @@ async function capture(ctx: Ctx) {
       assert.equal(storage.result.value, expected, `Wrong ${name} leaf`)
     }
     return {
-      claim: { asset, owner: hex(caller), input, batch, target, checkpoint: snapshot.checkpoint },
+      claim: { asset, owner: hex(caller), registrationInput, input, batch, target, checkpoint: snapshot.checkpoint },
       proof: { batchProof: snapshot.stateProof, contract, storage: storageReads.map(({ name, key, storage }) => ({ name, key, storage })) },
     }
   }))

@@ -12,6 +12,15 @@ The current fixture admits only L1 ZNN and QSR. Registration rejects any
 other asset before claiming its deposit or writing the vault record.
 [Canonical L1 token IDs](https://github.com/digitalSloth/go-zenon/blob/2835c436b197fece5c76adf4ba8dc1decca2e3ea/common/types/tokenstandard.go#L12-L21)
 
+On the isolated WASM devnet, the pinned registrar assigns each Bitcoin
+outpoint to one caller with fixed asset and payout terms. The registrar's
+host checks the refund-key authorization against the funded Bitcoin
+descriptor before submitting the assignment. The contract refuses a
+second assignment of that outpoint and claims a deposit only from the
+assigned caller under those terms. It requires the resulting registration
+marker before recording a payout authorization. Uniqueness applies
+within the immutable contract instance.
+
 The contract's scope is the Zeno execution transition. A release verifier
 must independently confirm Bitcoin funding, bind the expected owner and
 network to that output, check the Taproot script and exact signed transaction,
@@ -28,14 +37,18 @@ foreign callers, repeat registration and repeat authorization. The
 unsupported-asset test checks that the executor emits the exact refund to
 the depositor and that a subsequent valid registration can use the same
 outpoint. The `multi-asset-contract` workflow mode runs these WASM checks
-without starting a devnet.
+with seeded admissions. It checks refusal of an unassigned outpoint,
+a foreign depositor and authorization before a deposit is registered.
 
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises the handoff with two funded Bitcoin Core regtest
 outpoints and two deposits in the isolated Zeno devnet. It verifies accepted
 Phase 1 batch entries against v3 Momentum state roots, then checks the
-immutable contract and the authorization storage paths for each outpoint.
+immutable contract and the funding-owner, registration and authorization
+storage paths for each outpoint. It also checks refusal of an admission
+by another account and refusal of the registrar's attempt to assign an
+existing outpoint to a second caller.
 The workflow captures the views as soon as Settlement includes their batch
 and verifies them after finalization, within the gateway's state retention.
 After both claims pass, Bitcoin Core checks and confirms the original
@@ -48,8 +61,9 @@ and asset, the funding outpoint and block, and the exact Bitcoin payout.
 Before either payout, the verifier derives the funded descriptor from
 the public keys and verifies the signed message against the key in the
 CSV branch. The result demonstrates control of that refund key in the
-isolated release flow. Production still needs a cross-caller outpoint
-reservation rule and a policy for establishing the funder's authority.
+isolated release flow. Production needs admission backed by an
+authenticated Bitcoin chain view and a rule covering outpoints across
+contract deployments.
 [Bitcoin Core signed-message verification](https://bitcoincore.org/en/doc/30.0.0/rpc/util/verifymessage/)
 
 The resulting receipt records state proofs and regtest confirmations. The
