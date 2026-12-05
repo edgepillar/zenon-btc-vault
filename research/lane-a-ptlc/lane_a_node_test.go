@@ -4,6 +4,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,7 +36,7 @@ func TestVaultLaneAUnlockReorg(t *testing.T) {
 }
 
 func TestVaultLaneAAdaptor(t *testing.T) {
-	for _, scenario := range []string{"even", "odd", "refund"} {
+	for _, scenario := range []string{"even", "odd", "refund", "reorg_after_disclosure"} {
 		t.Run(scenario, func(t *testing.T) {
 			runLaneANode(t, t.TempDir(), nil, "", false, scenario)
 		})
@@ -461,8 +462,10 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			if err := decoder.Decode(&result); err != nil {
 				t.Fatalf("read Bitcoin confirmation: %v", err)
 			}
-			if err := worker.Wait(); err != nil {
-				t.Fatalf("Bitcoin adaptor leg: %v", err)
+			if adaptorScenario != "reorg_after_disclosure" {
+				if err := worker.Wait(); err != nil {
+					t.Fatalf("Bitcoin adaptor leg: %v", err)
+				}
 			}
 			if adaptorScenario == "refund" {
 				if result.Status != "refunded" || result.Height == 0 || result.Secret != "" || result.Txid != "" {
@@ -490,13 +493,17 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 				result.OddNonce != (adaptorScenario == "odd") {
 				t.Fatal("expected the selected parity and a 32-byte scalar from the confirmed Bitcoin witness")
 			}
+			defer clear(secret)
 			extractedPoint, err := crypto.BIP340Pubkey(secret)
 			if err != nil || !bytes.Equal(extractedPoint[:], stored.PointLock) {
 				t.Fatal("the confirmed Bitcoin witness did not open the selected Zenon point")
 			}
 			message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
 			var wrongKey, aux [32]byte
-			wrongKey[31], aux[0] = 0x29, 0x70
+			wrongKey[31] = 0x29
+			if _, err := rand.Read(aux[:]); err != nil {
+				t.Fatal(err)
+			}
 			wrong, err := crypto.SignBIP340(wrongKey[:], message[:], aux[:])
 			if err != nil || !errors.Is(ptlc.VerifyWitness(stored.PointType, stored.PointLock, message, wrong[:]), vmerr.ErrInvalidPointSignature) {
 				t.Fatal("the wrong scalar must fail Zenon BIP-340 witness verification")
@@ -504,6 +511,9 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			_, refused := ptlcCall(recipient, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Unlock", lock.Hash, wrong[:]))
 			if len(refused.DescendantBlocks) != 0 || !bytes.Equal(entry(lock.Hash), storedBytes) {
 				t.Fatal("a wrong-point Unlock changed the confirmed Zenon lock")
+			}
+			if _, err := rand.Read(aux[:]); err != nil {
+				t.Fatal(err)
 			}
 			witness, err := crypto.SignBIP340(secret, message[:], aux[:])
 			if err != nil {
@@ -517,6 +527,35 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			}
 			t.Logf("Bitcoin tx %s wtxid %s confirmed in block %s at height %d before Zenon Unlock",
 				result.Txid, result.Wtxid, result.Block, result.Height)
+			if adaptorScenario == "reorg_after_disclosure" {
+				ack := map[string]string{
+					"block": result.Block, "txid": result.Txid, "zenon_unlock": unlock.Hash.String(),
+				}
+				if err := json.NewEncoder(request).Encode(ack); err != nil {
+					t.Fatalf("acknowledge the confirmed Zenon Unlock: %v", err)
+				}
+				var recovered struct {
+					Status       string `json:"status"`
+					Height       uint64 `json:"height"`
+					RefundHeight uint64 `json:"refund_height"`
+					Block        string `json:"block"`
+					Txid         string `json:"txid"`
+					Wtxid        string `json:"wtxid"`
+				}
+				if err := decoder.Decode(&recovered); err != nil {
+					t.Fatalf("read the replacement Bitcoin confirmation: %v", err)
+				}
+				if err := worker.Wait(); err != nil {
+					t.Fatalf("reconfirm the disclosed Bitcoin spend: %v", err)
+				}
+				if recovered.Status != "reconfirmed" || recovered.Height != result.Height ||
+					recovered.Height >= recovered.RefundHeight || recovered.Block == result.Block ||
+					len(recovered.Block) != 64 || recovered.Txid != result.Txid || recovered.Wtxid != result.Wtxid ||
+					balance(recipient.Address) != want || entry(lock.Hash) != nil {
+					t.Fatal("the disclosed payment must reconfirm before CSV while the Zenon payout remains credited")
+				}
+				t.Logf("Disclosed Bitcoin tx %s reconfirmed on the replacement branch at height %d", recovered.Txid, recovered.Height)
+			}
 			return
 		}
 

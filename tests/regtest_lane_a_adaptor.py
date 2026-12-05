@@ -2,8 +2,10 @@
 
 import argparse
 from contextlib import contextmanager
+from hashlib import sha256
 import json
 from pathlib import Path
+import signal
 import subprocess
 import sys
 
@@ -21,19 +23,21 @@ from regtest_taproot import (
     FundingBlock,
     create_vault_wallets,
     fund_depositor_vault,
-    install_vault_descriptor,
+    import_vault_descriptor,
     require_confirmed_payout,
     require_open_window,
     sign_refund,
     sign_sponsor,
+    vault_address,
+    vault_descriptor,
 )
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 
 @contextmanager
-def adaptor_cli(executable):
-    with subprocess.Popen([str(executable)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def adaptor_cli(executable, *arguments, crash_on_exit=False):
+    with subprocess.Popen([str(executable), *map(str, arguments)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as process:
         def invoke(op, *, error=None, **fields):
             request = json.dumps({"op": op, **fields}, separators=(",", ":"))
@@ -52,6 +56,8 @@ def adaptor_cli(executable):
         try:
             yield invoke
         finally:
+            if crash_on_exit:
+                process.kill()
             process.stdin.close()
             try:
                 status = process.wait(timeout=5)
@@ -59,16 +65,20 @@ def adaptor_cli(executable):
                 process.kill()
                 process.wait()
                 raise RegtestError("Adaptor CLI did not stop")
-            require(status == 0, "Adaptor CLI exited unsuccessfully")
+            require(status == (-signal.SIGKILL if crash_on_exit else 0), "Adaptor CLI exited unexpectedly")
 
 
-def fund_fixture(rpc, keys):
+def fund_fixture(rpc, depositor_key, counterparty_key):
     create_vault_wallets(rpc)
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     relayer = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
-    vault = install_vault_descriptor(rpc, keys)
+    refund_key = synthetic_wif()
+    refund_pubkey = public_key(rpc, refund_key)
+    vault = vault_address(rpc, vault_descriptor(depositor_key, counterparty_key, refund_pubkey))
+    refund_descriptor = vault_descriptor(depositor_key, counterparty_key, refund_key)
+    import_vault_descriptor(rpc, "depositor-refund", refund_descriptor, vault)
     rpc.call("generatetoaddress", 103, miner)
     coin = fund_vault(rpc, depositor, amount_sats=VAULT_SATS + 25_000, wallet="miner")
     sponsor = fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner")
@@ -79,12 +89,13 @@ def fund_fixture(rpc, keys):
     return outpoint, sponsor, funding, miner, depositor, recipient, relayer
 
 
-def unsigned_spend(rpc, outpoint, recipient, funding):
-    anchor = rpc.call("decodescript", P2A_SCRIPT)["address"]
+def unsigned_spend(rpc, outpoint, recipient, funding, *, sats=VAULT_SATS, anchor=None):
+    if anchor is None:
+        anchor = rpc.call("decodescript", P2A_SCRIPT)["address"]
     inputs = [{**outpoint, "sequence": RELEASE_SEQUENCE}]
-    outputs = [{recipient: bitcoin_amount(VAULT_SATS)}, {anchor: 0}]
+    outputs = [{recipient: bitcoin_amount(sats)}, {anchor: 0}]
     raw = rpc.call("createrawtransaction", inputs, outputs, 0, True, 3)
-    return {"unsigned_tx": raw, "vault_script": funding.vault_script, "vault_sats": VAULT_SATS}
+    return {"unsigned_tx": raw, "vault_script": funding.vault_script, "vault_sats": sats}
 
 
 def merkle_root_for(rpc, spend):
@@ -96,26 +107,58 @@ def merkle_root_for(rpc, spend):
     return root
 
 
-def begin_with_parity(owner, request, odd):
+def exchange_partials(depositor, counterparty, depositor_request, counterparty_request):
+    local = depositor("begin", **depositor_request)["pubnonce"]
+    peer = counterparty("begin", **counterparty_request)["pubnonce"]
+    require(local != peer, "The two parties must contribute different public nonces")
+    deposit_partial = depositor("sign", pubnonce=local, peer_pubnonce=peer)["partial_adaptor_sig"]
+    counter_partial = counterparty("sign", pubnonce=peer, peer_pubnonce=local)["partial_adaptor_sig"]
+    return (depositor, local, counter_partial), (counterparty, peer, deposit_partial)
+
+
+def refuse_crossed_partials(depositor, counterparty, depositor_request, counterparty_request, *, forged=False):
+    for signer, nonce, partial in exchange_partials(depositor, counterparty, depositor_request, counterparty_request):
+        if forged:
+            partial = "00" * 32 if partial != "00" * 32 else "00" * 31 + "01"
+        signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=partial, error="invalid_partial_signature")
+        signer("discard", pubnonce=nonce)
+
+
+def begin_with_parity(depositor, counterparty, depositor_request, counterparty_request, odd):
     for _ in range(64):
-        ticket = owner("begin", **request)["ticket"]
-        presigned = owner("presign", ticket=ticket)
+        local, peer = exchange_partials(depositor, counterparty, depositor_request, counterparty_request)
+        contributions = (local, peer)
+        presigned, other = [
+            signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=partial)
+            for signer, nonce, partial in contributions
+        ]
+        require(presigned == other, "The parties derived different adaptor signatures")
         if presigned["odd_nonce"] == odd:
-            owner("presign", ticket=ticket, error="stale_nonce_session")
-            return ticket, presigned
-        owner("discard", ticket=ticket)
+            depositor("sign", pubnonce=local[1], peer_pubnonce=peer[1], error="stale_nonce_session")
+            counterparty("sign", pubnonce=peer[1], peer_pubnonce=local[1], error="stale_nonce_session")
+            depositor("adapt", pubnonce=local[1], error="wrong_party")
+            return peer[1], presigned
+        for signer, nonce, _ in contributions:
+            signer("discard", pubnonce=nonce)
     raise RegtestError("No fresh nonce matched the requested parity")
 
 
-def verify_restart(executable, request):
-    with adaptor_cli(executable) as previous:
-        abandoned = previous("begin", **request)
-    with adaptor_cli(executable) as restarted:
-        restarted("presign", ticket=abandoned["ticket"], error="stale_nonce_session")
-        fresh = restarted("begin", **request)
-        restarted("presign", ticket=abandoned["ticket"], error="stale_nonce_session")
-        require(set(abandoned["pubnonces"]).isdisjoint(fresh["pubnonces"]),
-                "The restarted signer reused a public nonce")
+def verify_restart(executable, state, key, request, counterparty, counterparty_request):
+    peer_nonce = counterparty("begin", **counterparty_request)["pubnonce"]
+    with adaptor_cli(executable, "depositor", state, crash_on_exit=True) as previous:
+        old_nonce = previous("begin", **request)["pubnonce"]
+        previous("sign", pubnonce=old_nonce, peer_pubnonce=peer_nonce)
+    for prefix, nonce in (("nonce", old_nonce), ("peer-nonce", peer_nonce)):
+        journal_entry = state / f"{prefix}-{sha256(bytes.fromhex(nonce)).hexdigest()}"
+        require(journal_entry.read_bytes() == b"reserved\n", "The abandoned round has no durable reservation")
+    counterparty("discard", pubnonce=peer_nonce)
+    with adaptor_cli(executable, "depositor", state) as restarted:
+        require(restarted("public_key")["pubkey"] == key, "Restart changed the depositor's signing key")
+        restarted("sign", pubnonce=old_nonce, peer_pubnonce=peer_nonce, error="stale_nonce_session")
+        fresh_nonce = restarted("begin", **request)["pubnonce"]
+        restarted("sign", pubnonce=old_nonce, peer_pubnonce=peer_nonce, error="stale_nonce_session")
+        require(fresh_nonce != old_nonce, "The restarted party reused a public nonce")
+        restarted("sign", pubnonce=fresh_nonce, peer_pubnonce=peer_nonce, error="nonce_already_used")
 
 
 def confirmed_witness(rpc, *, block, txid, funding, child):
@@ -126,18 +169,84 @@ def confirmed_witness(rpc, *, block, txid, funding, child):
     return rpc.call("getrawtransaction", txid, False, block), record["height"]
 
 
-def run_bitcoin(rpc, owner, executable, point, lock, scenario):
-    keys = tuple(synthetic_wif() for _ in range(3))
-    outpoint, sponsor, funding, miner, depositor, recipient, relayer = fund_fixture(rpc, keys)
+def reconfirm_after_disclosure(rpc, *, outcome, raw, child, child_id, child_fee, funding, recipient):
+    print(json.dumps(outcome), flush=True)
+    line = sys.stdin.readline(8_193)
+    require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon unlock")
+    acknowledgement = json.loads(line)
+    require(set(acknowledgement) == {"block", "txid", "zenon_unlock"} and
+            acknowledgement["block"] == outcome["block"] and acknowledgement["txid"] == outcome["txid"] and
+            len(bytes.fromhex(acknowledgement["zenon_unlock"])) == 32,
+            "Zenon unlock did not acknowledge the selected Bitcoin confirmation")
+
+    txid = outcome["txid"]
+    rpc.call("invalidateblock", outcome["block"])
+    current = rpc.call("getblockcount")
+    refund_height = funding.height + REFUND_DELAY
+    require(rpc.call("getblock", outcome["block"])["confirmations"] == -1 and
+            current == outcome["height"] - 1 and current + 1 < refund_height and
+            rpc.call("getblockhash", funding.height) == funding.block_hash,
+            "Expected a one-block reorg with the original funding block and an open CSV window")
+
+    expected_package = {txid, child_id}
+    if set(rpc.call("getrawmempool")) == expected_package:
+        require(rpc.call("getrawtransaction", txid, False) == raw and
+                rpc.call("getrawtransaction", child_id, False) == child and
+                rpc.call("sendrawtransaction", raw) == txid and
+                rpc.call("sendrawtransaction", child) == child_id,
+                "The reinserted package differs from the disclosed spend")
+    else:
+        require(submit_release_package(rpc, raw, child, child_fee) == expected_package,
+                "Rebroadcast returned a different release package")
+    require(set(rpc.call("getrawmempool")) == expected_package,
+            "Expected only the two original transactions after rebroadcast")
+    replacement_miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
+    replacement, = rpc.call("generatetoaddress", 1, replacement_miner)
+    confirmed, height = confirmed_witness(rpc, block=replacement, txid=txid, funding=funding, child=child_id)
+    require(replacement != outcome["block"] and confirmed == raw and
+            rpc.call("getrawtransaction", child_id, False, replacement) == child,
+            "The replacement branch confirmed different signed bytes")
+    require_confirmed_payout(rpc, txid, recipient, VAULT_SATS)
+    return {"status": "reconfirmed", "height": height, "refund_height": refund_height,
+            "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
+
+
+def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario):
+    with adaptor_cli(executable, "depositor", depositor_state) as initializer:
+        depositor_key = initializer("public_key")["pubkey"]
+        initializer("new_secret", error="wrong_party")
+    counterparty_key = counterparty("public_key")["pubkey"]
+    outpoint, sponsor, funding, miner, depositor, recipient, relayer = fund_fixture(
+        rpc, depositor_key, counterparty_key,
+    )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
-    reversed_signers = sorted(keys[:2], key=lambda wif: public_key(rpc, wif), reverse=True)
-    request = {"signers": reversed_signers, "merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
+    terms = {"merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
+    depositor_request = {**terms, "peer_pubkey": counterparty_key}
+    counterparty_request = {**terms, "peer_pubkey": depositor_key}
     if scenario == "even":
-        verify_restart(executable, request)
-    ticket, signed = begin_with_parity(owner, request, scenario == "odd")
+        verify_restart(executable, depositor_state, depositor_key, depositor_request,
+                       counterparty, counterparty_request)
+    with adaptor_cli(executable, "depositor", depositor_state) as depositor_proc:
+        if scenario == "even":
+            different_amount = unsigned_spend(rpc, outpoint, recipient, funding, sats=VAULT_SATS - 1)
+            different_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
+            different_output = unsigned_spend(rpc, outpoint, different_address, funding)
+            different_anchor = unsigned_spend(rpc, outpoint, recipient, funding, anchor=different_address)
+            for changed in (different_amount, different_output):
+                refuse_crossed_partials(depositor_proc, counterparty, depositor_request,
+                                        {**counterparty_request, "spend": changed})
+            depositor_proc("begin", **{**depositor_request, "spend": different_anchor},
+                           error="unexpected_release_profile")
+            counterparty("begin", **{**counterparty_request, "spend": different_anchor},
+                         error="unexpected_release_profile")
+            refuse_crossed_partials(depositor_proc, counterparty, depositor_request, counterparty_request,
+                                    forged=True)
+        selected_nonce, signed = begin_with_parity(
+            depositor_proc, counterparty, depositor_request, counterparty_request, scenario == "odd",
+        )
     presig = signed["presig"]
     parent = rpc.call("decoderawtransaction", spend["unsigned_tx"])["txid"]
     child_fee = 5_000
@@ -166,8 +275,8 @@ def run_bitcoin(rpc, owner, executable, point, lock, scenario):
             require(not mempool_result(rpc, refund)["allowed"], "Expected CSV refund refusal before maturity")
             rpc.call("generatetoaddress", 1, miner)
             require_refusal(lambda: require_open_window(rpc, withdrawal, funding), "The release window has closed")
-            owner("abort")
-            owner("adapt", ticket=ticket, error="unavailable_presignature")
+            counterparty("abort")
+            counterparty("adapt", pubnonce=selected_nonce, error="unavailable_presignature")
             require(mempool_result(rpc, refund)["allowed"], "Expected the original depositor's CSV refund")
             refund_id = rpc.call("sendrawtransaction", refund)
             refund_hash, = rpc.call("generatetoaddress", 1, miner)
@@ -187,7 +296,7 @@ def run_bitcoin(rpc, owner, executable, point, lock, scenario):
                                   bitcoin_wait_seconds=20, zenon_claim_seconds=10)
         require_disclosure_window(rpc, withdrawal, funding, approved_lock=lock,
                                   observe_lock=lambda _: lock, budget=budget)
-        raw = owner("adapt", ticket=ticket)["tx"]
+        raw = counterparty("adapt", pubnonce=selected_nonce)["tx"]
         require_open_window(rpc, withdrawal, funding)
         package = submit_release_package(rpc, raw, child, child_fee)
         require(package == {parent, child_id}, "The private mempool package differs from the expected payout")
@@ -201,19 +310,29 @@ def run_bitcoin(rpc, owner, executable, point, lock, scenario):
         block, = rpc.call("generatetoaddress", 1, miner)
         confirmed, height = confirmed_witness(rpc, block=block, txid=parent, funding=funding, child=child_id)
         require_confirmed_payout(rpc, parent, recipient_script, VAULT_SATS)
-        with adaptor_cli(executable) as other:
-            wrong_point = other("new_secret")["point"]
+        wrong_point = depositor_key[2:] if depositor_key[2:] != point else counterparty_key[2:]
         observer("extract", **{**check, "point": wrong_point}, confirmed_tx=confirmed, error="invalid_presignature")
         extracted = observer("extract", **check, confirmed_tx=confirmed)["secret"]
         require(len(bytes.fromhex(extracted)) == 32, "Expected a 32-byte scalar from the confirmed witness")
         wtxid = rpc.call("decoderawtransaction", confirmed)["hash"]
-        return {"status":"confirmed", "height":height, "block":block, "txid":parent,
-                "wtxid":wtxid, "secret":extracted, "odd_nonce":signed["odd_nonce"]}
+        outcome = {"status": "confirmed", "height": height, "block": block, "txid": parent,
+                   "wtxid": wtxid, "secret": extracted, "odd_nonce": signed["odd_nonce"]}
+        if scenario == "reorg_after_disclosure":
+            return reconfirm_after_disclosure(
+                rpc, outcome=outcome, raw=confirmed, child=child, child_id=child_id, child_fee=child_fee,
+                funding=funding, recipient=recipient_script,
+            )
+        return outcome
 
 
 def serve(executable, bitcoind, datadir, scenario):
-    with adaptor_cli(executable) as owner:
-        point = owner("new_secret")["point"]
+    depositor_state = datadir / "depositor-state"
+    counterparty_state = datadir / "counterparty-state"
+    bitcoin_data = datadir / "bitcoin"
+    for directory in (depositor_state, counterparty_state, bitcoin_data):
+        directory.mkdir(mode=0o700)
+    with adaptor_cli(executable, "counterparty", counterparty_state) as counterparty:
+        point = counterparty("new_secret")["point"]
         print(json.dumps({"point": point}), flush=True)
         line = sys.stdin.readline(8_193)
         require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon lock observation")
@@ -221,8 +340,8 @@ def serve(executable, bitcoind, datadir, scenario):
         require(request.pop("point") == point, "The confirmed Zenon PTLC uses a different point")
         lock = ZenonLockObservation(**request)
         require(lock.chain_id == 1777 and lock.expiry is not None, "Expected an open isolated Zenon lock")
-        with start_regtest(bitcoind, datadir) as rpc:
-            outcome = run_bitcoin(rpc, owner, executable, point, lock, scenario)
+        with start_regtest(bitcoind, bitcoin_data) as rpc:
+            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario)
         print(json.dumps(outcome), flush=True)
 
 
@@ -231,7 +350,7 @@ def main():
     parser.add_argument("cli", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("datadir", type=Path)
-    parser.add_argument("scenario", choices=("even", "odd", "refund"))
+    parser.add_argument("scenario", choices=("even", "odd", "refund", "reorg_after_disclosure"))
     args = parser.parse_args()
     try:
         serve(args.cli, args.bitcoind, args.datadir, args.scenario)

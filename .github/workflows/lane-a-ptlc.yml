@@ -125,5 +125,6 @@ jobs:
             -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
-              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd", "TestVaultLaneAAdaptor/refund"]
+              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd",
+               "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
