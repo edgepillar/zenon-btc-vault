@@ -47,11 +47,11 @@ run `46907572606`, attempt 1. Its SHA-256 is
 GitHub's retention window ends on 1 January 2027 at 15:18:45 UTC.
 A newer devnet capture has its own source and artifact identity.
 
-Both draft PRs have conflict-free Git merge trees against the observed
-`main` revision above. Their hosted results apply to the listed revisions.
-The combined trees still require their own qualification. Consolidate the
-research jobs into the existing workflows before integration. Keep the
-long devnet and guest runs scoped to their own inputs.
+PR #19 merged at [`7dca093`](https://github.com/edgepillar/zenon-btc-vault/commit/7dca093842a71a21d2a8f679c01a7f429249558d).
+PR #20 is frozen at [`vault-payable-ziren-2026-12-05`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-ziren-2026-12-05) (`f22973f`).
+The [fresh Settlement receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15924035145) records a 256-byte Groth16 proof and seven consumed calls at Momentum 140.
+The [earlier paired regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47469603898/job/145514717389) confirmed the original payouts from the archived acceptance.
+The [fresh run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957) tracks Proof B and Bitcoin confirmation for its own acceptance.
 
 For the multi-asset release, the remaining checks include authenticated
 checkpoint selection, funding ownership, one payout per Bitcoin outpoint and
