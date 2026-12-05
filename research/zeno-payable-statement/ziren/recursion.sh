@@ -14,6 +14,7 @@ export CORE_RUN=47431756688 CORE_JOB=145391897557 CORE_ATTEMPT=1
 export CORE_SOURCE=6cb30f3e059e9fa912e44dc0c0c9450df1e8319f
 export AUDITED_CORE_INPUTS_SHA256=
 export CORE_RECOVERY_ORIGIN=null
+export CORE_ARCHIVE_PIN=null
 if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
   CORE_RUN="$PAIRED_CORE_RUN"
   CORE_ATTEMPT="$PAIRED_CORE_ATTEMPT"
@@ -24,12 +25,17 @@ if [[ "$PAIRED_CAPTURE_JSON" != null ]]; then
   ' "$payable/devnet/paired-capture.json")"
   if jq -e '.recoveryProof != null' <<< "$paired_proving" >/dev/null; then
     recovered="$(jq -er '
+      def positive_integer: type == "number" and . > 0 and floor == .;
+      def hex($length): type == "string" and length == $length and test("^[a-f0-9]+$");
       .recoveryProof |
-      select((.run | type) == "number" and (.job | type) == "number" and
-             (.attempt | type) == "number" and (.source | test("^[0-9a-f]{40}$"))) |
-      [.run,.job,.attempt,.source] | @tsv
+      select((.run | positive_integer) and (.job | positive_integer) and
+             (.attempt | positive_integer) and (.source | hex(40)) and
+             (.artifact.id | positive_integer) and
+             (.artifact.bytes | positive_integer and . <= 2148532224) and
+             (.artifact.sha256 | hex(64))) |
+      [.run,.job,.attempt,.source,(.artifact | {id,bytes,sha256} | tojson)] | @tsv
     ' <<< "$paired_proving")"
-    IFS=$'\t' read -r CORE_RUN CORE_JOB CORE_ATTEMPT CORE_SOURCE <<< "$recovered"
+    IFS=$'\t' read -r CORE_RUN CORE_JOB CORE_ATTEMPT CORE_SOURCE CORE_ARCHIVE_PIN <<< "$recovered"
     CORE_RECOVERY_ORIGIN="$(paired_core_recovery_origin)"
   fi
 fi
@@ -59,14 +65,16 @@ if [[ "$stage" = select-core ]]; then
   ')"
   selected="$(timeout 20s gh api "$api/runs/$CORE_RUN/artifacts?name=payable-devnet-core-proof-$CORE_ATTEMPT" | jq -er \
     --argjson upload "$upload" '
-    select(.total_count == 1) | .artifacts[0] |
+    (env.CORE_ARCHIVE_PIN | fromjson) as $pin |
+    select(.total_count == 1 and (.artifacts | length) == 1) | .artifacts[0] |
     select(.name == ("payable-devnet-core-proof-" + env.CORE_ATTEMPT) and
       .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 2148532224 and
       (.digest | test("^sha256:[0-9a-f]{64}$")) and
       .workflow_run.id == (env.CORE_RUN | tonumber) and .workflow_run.head_sha == env.CORE_SOURCE and
       .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
       .workflow_run.head_repository_id == .workflow_run.repository_id and
-      (.created_at | type) == "string" and $upload.started_at <= .created_at and .created_at <= $upload.completed_at) |
+      (.created_at | type) == "string" and $upload.started_at <= .created_at and .created_at <= $upload.completed_at and
+      ($pin == null or {id, bytes:.size_in_bytes, sha256:(.digest | ltrimstr("sha256:"))} == $pin)) |
     [.id, .size_in_bytes, .digest] | @tsv
   ')"
   IFS=$'\t' read -r artifact archive_bytes archive_digest <<< "$selected"
