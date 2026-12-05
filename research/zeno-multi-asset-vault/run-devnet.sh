@@ -3,6 +3,7 @@ set -euo pipefail
 umask 077
 
 work="$1"
+repo="$(pwd -P)"
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
 test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 * 1024))"
@@ -26,7 +27,6 @@ stop_owned_devnet() {
 }
 
 bash .github/scripts/install-bitcoind.sh "$work"
-timeout 4m python3 -B -m vault_evidence.multi_asset_regtest prepare "$work" "$work/bitcoind"
 
 trap stop_owned_devnet EXIT
 timeout 12m "${compose[@]}" build pillar
@@ -50,5 +50,5 @@ test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
 # The two asset configurations and the Phase 1 finalization delay run at devnet block cadence.
-devnet_command 25m flows/multi-asset-capture.ts "$artifact" "$work/targets.json" "$work/verified-authorizations.json"
+devnet_command 29m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
 timeout 4m python3 -B -m vault_evidence.multi_asset_regtest confirm "$work" "$work/bitcoind"
