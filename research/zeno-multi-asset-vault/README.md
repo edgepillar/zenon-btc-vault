@@ -18,8 +18,9 @@ host checks the refund-key authorization against the funded Bitcoin
 descriptor before submitting the assignment. The contract refuses a
 second assignment of that outpoint and claims a deposit only from the
 assigned caller under those terms. It requires the resulting registration
-marker before recording a payout authorization. Uniqueness applies
-within the immutable contract instance.
+marker before recording a payout authorization. The contract derives the
+caller from the recorded depositor's L1 address. Uniqueness applies within
+the immutable contract instance.
 
 The contract's scope is the Zeno execution transition. A release verifier
 must independently confirm Bitcoin funding, bind the expected owner and
@@ -42,8 +43,8 @@ a foreign depositor and authorization before a deposit is registered.
 
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
-runs the contract checks and exercises the handoff with two funded Bitcoin Core regtest
-outpoints and two deposits in the isolated Zeno devnet. It verifies accepted
+runs the contract checks and exercises three funded Bitcoin Core regtest
+vaults with deposits in the isolated Zeno devnet. It verifies accepted
 Phase 1 batch entries against v3 Momentum state roots, then checks the
 immutable contract and the funding-owner, registration and authorization
 storage paths for each outpoint. It also checks refusal of an admission
@@ -51,8 +52,26 @@ by another account and refusal of the registrar's attempt to assign an
 existing outpoint to a second caller.
 The workflow captures the views as soon as Settlement includes their batch
 and verifies them after finalization, within the gateway's state retention.
-After both claims pass, Bitcoin Core checks and confirms the original
-sponsored Taproot spends within their CSV windows.
+Bitcoin Core confirms the original sponsored Taproot spends for two vaults
+within their CSV windows. The third exercises the refund path.
+
+## Reconcile a confirmed Bitcoin refund
+
+The third vault issues a payout authorization, then its depositor spends
+the Bitcoin outpoint through its CSV branch. Bitcoin Core must reject the
+refund before maturity and confirm its exact signed bytes at maturity.
+The registrar checks the funded chain, original outpoint and six descendant
+blocks before recording the refund transaction ID. The contract clears the
+payout authorization and allows one source-deposit refund to the recorded
+L1 depositor. The hosted handoff checks the refund state paths, relays the
+outbox message through Settlement, and verifies the matching L1 send and
+the depositor's confirmed receive. It also checks refusal before the refund
+record, after the payout path has closed and after the deposit refund has
+been claimed.
+
+The recorder uses the pinned devnet registrar and Bitcoin Core's selected
+regtest chain. Production needs a policy for independent Bitcoin evidence
+and for reorganizations that remove an already recorded refund.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to

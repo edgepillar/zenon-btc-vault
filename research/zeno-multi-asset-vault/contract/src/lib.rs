@@ -1,6 +1,7 @@
 //! Asset-aware authorization fixture for two or more independent regtest vaults.
 #![no_std]
 
+use sha3::{Digest, Sha3_256};
 use zeno_contract::prelude::*;
 
 // The L1 ZNN and QSR token standard bytes, wrapped using the SDK's AssetId layout.
@@ -43,6 +44,15 @@ mod vault {
     #[storage(0x06, key(funding_txid, funding_vout))]
     const REGISTRATIONS: Map<(Hash32, u32), u64> = Map::new();
 
+    #[storage(0x07, key(funding_txid, funding_vout))]
+    const DEPOSITORS: Map<(Hash32, u32), L1Address> = Map::new();
+
+    #[storage(0x08, key(funding_txid, funding_vout))]
+    const BITCOIN_REFUNDS: Map<(Hash32, u32), Hash32> = Map::new();
+
+    #[storage(0x09, key(funding_txid, funding_vout))]
+    const REFUND_CLAIMS: Map<(Hash32, u32), u64> = Map::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The outpoint, recipient program or payout amount is invalid.
@@ -69,6 +79,27 @@ mod vault {
         FundingNotAdmitted = 11,
         /// The caller or terms differ from the admitted funding record.
         FundingTermsMismatch = 12,
+        /// A Bitcoin refund transaction id is required.
+        InvalidBitcoinRefund = 13,
+        /// The admitted outpoint already has a Bitcoin refund record.
+        RefundAlreadyRecorded = 14,
+        /// The registrar has not recorded a confirmed Bitcoin refund.
+        RefundNotRecorded = 15,
+        /// The registered deposit has already issued its L1 refund.
+        RefundAlreadyClaimed = 16,
+    }
+
+    fn require_registrar(ctx: &Ctx) -> Result<(), VaultError> {
+        if ctx.caller() != REGISTRAR || ctx.chain_id() != DEVNET {
+            return Err(VaultError::UnauthorizedRegistrar);
+        }
+        Ok(())
+    }
+
+    fn l1_caller(address: L1Address) -> Caller {
+        let mut hash = Sha3_256::new_with_prefix(b"L1_CALLER:");
+        hash.update(address.to_bytes());
+        Caller::new(hash.finalize().into())
     }
 
     fn check_target(
@@ -110,25 +141,25 @@ mod vault {
         ctx: &mut Ctx,
         funding_txid: Hash32,
         funding_vout: u32,
-        owner: Caller,
+        depositor: L1Address,
         asset: AssetId,
         payout_sats: u64,
         recipient_program: Hash32,
     ) -> Result<(), VaultError> {
-        if ctx.caller() != REGISTRAR || ctx.chain_id() != DEVNET {
-            return Err(VaultError::UnauthorizedRegistrar);
-        }
+        require_registrar(ctx)?;
         check_target(funding_txid, payout_sats, recipient_program)?;
         check_asset(asset)?;
-        if owner == Caller::default() {
+        if !depositor.is_user() {
             return Err(VaultError::InvalidTarget);
         }
         let outpoint = (funding_txid, funding_vout);
         if FUNDING_OWNERS.may_load(ctx, &outpoint).is_some() {
             return Err(VaultError::FundingAlreadyAdmitted);
         }
+        let owner = l1_caller(depositor);
         let key = (owner, funding_txid, funding_vout);
         FUNDING_OWNERS.save(ctx, &outpoint, &owner);
+        DEPOSITORS.save(ctx, &outpoint, &depositor);
         ASSETS.save(ctx, &key, &asset);
         PAYOUTS.save(ctx, &key, &payout_sats);
         RECIPIENTS.save(ctx, &key, &recipient_program);
@@ -187,6 +218,9 @@ mod vault {
         {
             return Err(VaultError::UnknownVault);
         }
+        if BITCOIN_REFUNDS.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyRecorded);
+        }
         let key = (owner, funding_txid, funding_vout);
         if !matches_terms(ctx, &key, asset, payout_sats, recipient_program) {
             return Err(VaultError::TargetMismatch);
@@ -196,6 +230,61 @@ mod vault {
         }
         let input = ctx.input_index();
         AUTHORIZATIONS.save(ctx, &key, &input);
+        Ok(())
+    }
+
+    /// Close the payout path after the registrar confirms a CSV refund.
+    #[method]
+    pub fn record_bitcoin_refund(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        bitcoin_refund_txid: Hash32,
+    ) -> Result<(), VaultError> {
+        require_registrar(ctx)?;
+        if bitcoin_refund_txid == Hash32::default() {
+            return Err(VaultError::InvalidBitcoinRefund);
+        }
+        let outpoint = (funding_txid, funding_vout);
+        let owner = FUNDING_OWNERS.may_load(ctx, &outpoint).ok_or(VaultError::UnknownVault)?;
+        if REGISTRATIONS.may_load(ctx, &outpoint).is_none() {
+            return Err(VaultError::UnknownVault);
+        }
+        if BITCOIN_REFUNDS.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyRecorded);
+        }
+        BITCOIN_REFUNDS.save(ctx, &outpoint, &bitcoin_refund_txid);
+        AUTHORIZATIONS.remove(ctx, &(owner, funding_txid, funding_vout));
+        Ok(())
+    }
+
+    /// Refund the recorded source deposit to the original L1 account once.
+    #[method]
+    pub fn claim_refund(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+    ) -> Result<(), VaultError> {
+        let outpoint = (funding_txid, funding_vout);
+        let owner = ctx.caller();
+        if FUNDING_OWNERS.may_load(ctx, &outpoint) != Some(owner)
+            || REGISTRATIONS.may_load(ctx, &outpoint).is_none()
+        {
+            return Err(VaultError::UnknownVault);
+        }
+        if BITCOIN_REFUNDS.may_load(ctx, &outpoint).is_none() {
+            return Err(VaultError::RefundNotRecorded);
+        }
+        if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyClaimed);
+        }
+        let depositor = DEPOSITORS.may_load(ctx, &outpoint).ok_or(VaultError::UnknownVault)?;
+        let key = (owner, funding_txid, funding_vout);
+        let asset = ASSETS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
+        let amount = PAYOUTS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
+        let input = ctx.input_index();
+        REFUND_CLAIMS.save(ctx, &outpoint, &input);
+        ctx.withdraw(depositor, asset, U256::from(amount));
         Ok(())
     }
 }

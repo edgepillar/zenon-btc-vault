@@ -1,5 +1,5 @@
-use zeno_contract::{Caller, Hash32};
-use zeno_testing::{AssetId, Contract, Outbox, TestDomain, U256, sha3_256};
+use zeno_contract::Hash32;
+use zeno_testing::{Account, AssetId, Contract, Outbox, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
 use crate::{QSR, ZNN};
@@ -7,7 +7,7 @@ use crate::{QSR, ZNN};
 fn seed_admission(
     domain: &mut TestDomain,
     contract: &Contract,
-    owner: Caller,
+    depositor: &Account,
     asset: AssetId,
     (txid, vout, sats, recipient): (Hash32, u32, u64, Hash32),
 ) {
@@ -15,9 +15,11 @@ fn seed_admission(
     // the actual admission method with the pinned devnet registrar.
     let txid = txid.to_bytes();
     let vout = vout.to_be_bytes();
-    let owner = owner.to_bytes();
+    let owner = depositor.caller().to_bytes();
     let outpoint_key = sha3_256(&[&[0x05], &txid, &vout]);
     domain.set_storage(contract, &outpoint_key, Some(&owner));
+    let address_key = sha3_256(&[&[0x07], &txid, &vout]);
+    domain.set_storage(contract, &address_key, Some(&depositor.address().to_bytes()));
     let values: [(u8, &[u8]); 3] = [
         (0x01, &asset.to_bytes()),
         (0x02, &sats.to_be_bytes()),
@@ -79,15 +81,15 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     domain
         .call(
             &contract, &bob, "admit_funding",
-            (txid, 0u32, bob.caller(), asset_a, sats_a, recipient_a),
+            (txid, 0u32, bob.address(), asset_a, sats_a, recipient_a),
         )
         .assert_error(&VaultError::UnauthorizedRegistrar);
     domain
         .call_with_deposit(&contract, &alice, "register", first, asset_a, U256::from(sats_a))
         .assert_error(&VaultError::FundingNotAdmitted);
 
-    seed_admission(&mut domain, &contract, alice.caller(), asset_a, first);
-    seed_admission(&mut domain, &contract, bob.caller(), asset_b, second);
+    seed_admission(&mut domain, &contract, &alice, asset_a, first);
+    seed_admission(&mut domain, &contract, &bob, asset_b, second);
     domain
         .call(&contract, &alice, "authorize", (txid, 0u32, asset_a, sats_a, recipient_a))
         .assert_error(&VaultError::UnknownVault);
@@ -166,4 +168,64 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
             .call(&contract, owner, "authorize", terms)
             .assert_error(&VaultError::AlreadyAuthorized);
     }
+}
+
+#[test]
+fn a_refunded_vault_returns_its_registered_deposit_once() {
+    let mut domain = TestDomain::new();
+    let owner = domain.account(0xA1);
+    let foreign = domain.account(0xB2);
+    let contract = domain.deploy_immutable("multi_asset_vault", &owner);
+    domain.buy_storage(&contract, &owner, 16_384).assert_success();
+
+    let outpoint = (Hash32::new([3; 32]), 1u32);
+    let recipient = Hash32::new([4; 32]);
+    let refund_txid = Hash32::new([6; 32]);
+    let sats = 1_500u64;
+    let amount = U256::from(sats);
+    let terms = (outpoint.0, outpoint.1, sats, recipient);
+    let authorization = (outpoint.0, outpoint.1, ZNN, sats, recipient);
+    seed_admission(&mut domain, &contract, &owner, ZNN, terms);
+    domain
+        .call_with_deposit(&contract, &owner, "register", terms, ZNN, amount)
+        .assert_success();
+    domain
+        .call(&contract, &owner, "authorize", authorization)
+        .assert_success();
+    domain
+        .call(&contract, &owner, "claim_refund", outpoint)
+        .assert_error(&VaultError::RefundNotRecorded);
+    domain
+        .call(&contract, &owner, "record_bitcoin_refund", (outpoint.0, outpoint.1, refund_txid))
+        .assert_error(&VaultError::UnauthorizedRegistrar);
+
+    // Simulate the registrar's storage transition in the native harness.
+    // The full handoff checks the actual registrar method and CSV spend.
+    let txid = outpoint.0.to_bytes();
+    let vout = outpoint.1.to_be_bytes();
+    let refund_key = sha3_256(&[&[0x08], &txid, &vout]);
+    let authorization_key = sha3_256(&[&[0x04], &owner.caller().to_bytes(), &txid, &vout]);
+    domain.set_storage(&contract, &refund_key, Some(&refund_txid.to_bytes()));
+    domain.set_storage(&contract, &authorization_key, None);
+
+    domain
+        .call(&contract, &owner, "authorize", authorization)
+        .assert_error(&VaultError::RefundAlreadyRecorded);
+    domain
+        .call(&contract, &foreign, "claim_refund", outpoint)
+        .assert_error(&VaultError::UnknownVault);
+    let refund = domain.call(&contract, &owner, "claim_refund", outpoint);
+    refund.assert_success();
+    assert_eq!(
+        refund.outbox,
+        [Outbox {
+            source_contract: contract.id().to_bytes(),
+            recipient: owner.address(),
+            asset: ZNN,
+            amount,
+        }]
+    );
+    domain
+        .call(&contract, &owner, "claim_refund", outpoint)
+        .assert_error(&VaultError::RefundAlreadyClaimed);
 }

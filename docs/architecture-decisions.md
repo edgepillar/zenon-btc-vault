@@ -24,6 +24,12 @@ assignment and registered deposit before each authorization. Production
 needs independent Bitcoin funding authentication, an outpoint policy across
 contract deployments and governed asset admission.
 
+For the isolated refund path, the registrar records the Bitcoin script-path
+refund after six descendant blocks. The contract clears the payout
+authorization and issues one Settlement outbox refund to the admitted L1
+depositor. The handoff follows that message to the depositor's L1 receive.
+Production needs a policy for Bitcoin reorganizations after that receive.
+
 ## Fixed-recipient Bitcoin vault
 
 The Taproot fixture uses a cooperative 2-of-2 MuSig2 key path

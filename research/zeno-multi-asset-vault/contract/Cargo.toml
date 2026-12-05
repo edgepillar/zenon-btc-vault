@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 doctest = false
 
 [dependencies]
+sha3.workspace = true
 zeno-contract = { path = "../../crates/zeno-contract" }
 
 [dev-dependencies]
