@@ -13,11 +13,28 @@ height, the accepted status, a zero value in entry word 16, and the original
 30-Momentum maturity rule. Its witness layout, registered instance
 digests, and key selection are preserved by this extraction.
 
-## Proposed Phase A evidence schema
+## Stage 2 checkpoint integration
 
-The Phase A profile would carry the following fields. The upstream
-canonical encodings and activation context determine its final wire
-format. [Momentum v3 and ParentQC](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/virtual-momentum-projection.md#L102-L140)
+Momentum-Mahi v5 retires the linear Phase A BFT-DPoS profile. Stage 1
+keeps the legacy 10-second consensus and adds the v3 state root.
+The Bitcoin checkpoint track depends on Stage 2 and Momentum v4.
+[C11 disposition](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/roadmap/hostile-review-v4-disposition.md#L29)
+· [Staged rollout](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/roadmap/staged-spork-roadmap.md#L42-L55)
+
+| Stage 2 input | Required reference |
+| --- | --- |
+| Certified Momentum | The canonical v4 hash preimage and state root, including the new DAG fields. The v4 `seal_qc` sits outside `ComputeHash()` and verifies over the certified Momentum hash. |
+| Epoch context | A canonical manifest authenticated at the certified cutoff. Validate producer ordering, registered keys and proofs of possession, checked stake totals, and the QC signer bitmap. |
+| Bitcoin checkpoint | The canonical preimage and Taproot output-key vector, the same valid MomentumQC, and accumulated work and burial evidence for the selected policy. |
+
+[v4 wire types](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/virtual-momentum-projection.md#L87-L125)
+· [Conformance vector draft](0x3639-phase-a-alignment.md#upstream-issue-draft)
+
+## Historical Phase A evidence schema
+
+The v4 proposal specified a linear profile with a v3 `ParentQC`. The
+fields below describe the historical design and the research fixtures.
+[Historical Momentum v3 and ParentQC proposal](https://github.com/0x3639/zenon-consensus-upgrade/blob/e59730ae0a59ae3c62cc815de264ca5cb67e3ddd/website/docs/specification/virtual-momentum-projection.md#L102-L140)
 
 | Component | Required data |
 | --- | --- |
@@ -278,7 +295,8 @@ component cost with shared checks accounted for separately.
 | G1 membership, including curve and subgroup checks | 431,629 | 1,529,465 | 45,743 |
 
 The 64- and 100-member memory estimates exceed the hosted runner
-budget. Design that path around a reusable epoch proof. The epoch proof
+budget for this fixture. Evaluate a reusable epoch proof against the
+canonical Stage 2 vector and its checked 128-bit stake bounds. The epoch proof
 should authenticate roster order, registered keys and proofs of possession,
 subgroup membership, and full-width stake weights against a trusted
 transition. A per-checkpoint proof should select the same chain, epoch and

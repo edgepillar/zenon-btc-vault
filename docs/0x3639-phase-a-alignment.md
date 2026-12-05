@@ -1,10 +1,16 @@
-# Phase A alignment with Momentum-Mahi
+# Vault checkpoint alignment with Momentum-Mahi v5
 
 This note compares Vault's Phase A checkpoint fixtures with the Momentum-Mahi
 specification at `242c63c567ad69dcd7388043a6b904a30e62a3e4`. The shared
 deliverable is a canonical checkpoint acceptance vector covering the Zenon
 certificate, the authenticated epoch roster and the Bitcoin commitment.
+The v5 disposition retires the linear Phase A BFT-DPoS profile. Stage 1
+adds the v3 state root on the unchanged 10-second DPoS schedule. The
+Bitcoin checkpoint track follows Stage 2 and its v4 certificate. Vault's
+synthetic v3 ParentQC fixtures provide historical cost and binding evidence.
 [Reviewed upstream revision](https://github.com/0x3639/zenon-consensus-upgrade/tree/242c63c567ad69dcd7388043a6b904a30e62a3e4)
+· [C11 disposition](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/roadmap/hostile-review-v4-disposition.md#L29)
+· [Staged rollout](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/roadmap/staged-spork-roadmap.md#L42-L55)
 
 ## 1. Bitcoin checkpoint commitment
 
@@ -53,11 +59,12 @@ to the certified header.
 [Upstream Momentum wire types](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/virtual-momentum-projection.md#L87-L125)
 · [ParentQC fixture](../research/authorization-proof/cmd/phase-a-qc-cost/parent_qc_link_test.go)
 
-The integration needs interoperable bytes for the chosen certificate profile,
-including the exact signing transcript and hash-to-curve domain, bitmap bit
-order and unused bits, compressed point decoding, and which certified
-Momentum supplies the exposed root. Include a vector that pairs a valid
-certificate with a successor's distinct state root and requires refusal.
+The Stage 2 integration needs interoperable bytes for v4, including the
+exact hash preimage, BLS signing transcript and hash-to-curve domain,
+bitmap bit order and unused bits, and compressed point decoding. The
+v4 `author_bitmap` and QC `signer_bitmap` encode separate sets. A
+negative vector should hold the v4 certificate and its certified hash
+fixed and substitute a distinct state root from another header.
 
 The upstream draft orders eligible Pillars by producer identity and defines
 strict `3 * signed > 2 * total` with checked 128-bit arithmetic. It specifies
@@ -79,6 +86,9 @@ members, duplicate keys and boundary quorum.
 | 100 | 16,231,609 | 114.00 s | 8.27 s | 13,003,204 |
 
 The individual measurements use full-width 256-bit synthetic stakes.
+The v5 draft specifies checked 128-bit weight arithmetic. Treat these
+measurements as fixture costs and size a v4 circuit against the canonical
+v4 header, manifest, stake bounds and signature transcript.
 The eight-member ParentQC successor link adds 189,180 constraints.
 The resulting 3,520,340-constraint profile compiled in 11.93 s, solved
 the first accepted witness in 1.21 s and reached 3,648,300 KiB peak RSS.
@@ -113,11 +123,12 @@ cryptographic review.
 
 ## Upstream issue draft
 
-**Publish canonical v5 checkpoint and QC conformance vectors**
+**Publish Stage 2 Momentum v4 and v5 Bitcoin checkpoint conformance vectors**
 
-The v5 checkpoint prose says 88 bytes. The pseudocode's field widths sum
-to 95 bytes. Please publish canonical encoding, one accepted Taproot output
-key and script, and the exact Momentum QC and epoch-context inputs.
+The v5 rollout places Bitcoin checkpoints after Stage 2. Please publish
+a v4 `seal_qc` fixture and its authenticated epoch context, along with the
+exact Bitcoin preimage and one accepted Taproot output key and script.
+The checkpoint prose says 88 bytes and the field widths sum to 95.
 [Reviewed checkpoint definition](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/bitcoin-l2/trust-minimized-btc-bridge.md#L134-L147)
 
 - **Candidate preimage input.** Use the ASCII bytes of `ZNN_CKPT_V5`,
@@ -127,13 +138,13 @@ key and script, and the exact Momentum QC and epoch-context inputs.
   `6f0f6a3e517acd302266b9718d88312c8ce5d4addded35c83e8c01a6c6adf1c0`.
   Please confirm the bytes and provide the internal key, tweak, output key
   and `scriptPubKey` for the selected encoding.
-- **QC and epoch vector.** Include the certifying Momentum bytes, the
-  canonical `seal_qc` encoding and bitmap, BLS signing transcript and
-  hash-to-curve domain, and the authenticated epoch manifest. Identify the
-  field supplying the certified root and the bitmap and point checks.
-- **ParentQC negative vector.** Use two consecutive headers with distinct
-  state roots and a valid QC over the parent. Accept the parent's exposed
-  root and reject the successor's root under that same certificate.
+- **QC and epoch vector.** Include the v4 hash preimage, canonical
+  `seal_qc` and bitmap, BLS transcript and hash-to-curve domain, and
+  manifest anchored at the certified epoch cutoff. Identify the signed
+  state root and include bitmap and point decoding checks.
+- **State-root substitution vector.** Keep a valid v4 QC fixed and
+  substitute the root of another header. Require refusal. Vault's
+  historical v3 ParentQC fixture exercises the analogous binding.
   [Vault control](https://github.com/edgepillar/zenon-btc-vault/blob/dc24f9e118f5e9612ce354c3147e28fee1328004/research/authorization-proof/cmd/phase-a-qc-cost/parent_qc_link_test.go)
 - **BN254 cost data.** At 8, 32, 64 and 100 members the synthetic circuits
   have 3.33M, 6.73M, 11.19M and 16.23M constraints. Groth16 was measured
