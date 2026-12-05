@@ -17,8 +17,11 @@ records the exact revisions and the remaining release checks.
 
 The [multi-asset fixture](../research/zeno-multi-asset-vault/contract/src/lib.rs)
 admits L1 ZNN and QSR deposits and keys registration by
-`(owner, funding_txid, funding_vout)`. Production needs authenticated funding
-ownership, outpoint uniqueness across callers and a governed asset policy.
+`(owner, funding_txid, funding_vout)`. The [isolated handoff](../research/zeno-multi-asset-vault/README.md)
+checks a signed authorization from the Bitcoin CSV refund key for both
+outpoints before either payout. Production needs a rule for establishing
+funding authority and enforcing outpoint uniqueness across callers,
+along with a governed asset policy.
 
 ## Fixed-recipient Bitcoin vault
 

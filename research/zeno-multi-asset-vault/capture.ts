@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
+import { execFile } from "node:child_process"
 import { readFile, stat, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { promisify } from "node:util"
 import {
   l1Caller, parseInterface, prepareCall, prepareDeploy, sha3, verifyProofs, wasmPathDerivation,
   zenoSelectorV1, type ReadResult, type ReceiptResult,
@@ -11,7 +14,7 @@ import { PLASMA_LIMIT, buyStorage, expectStatus, flow, send, track, user, type C
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
-const [artifact, targetFile, output] = process.argv.slice(2)
+const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
 interface Target {
@@ -55,16 +58,6 @@ async function capture(ctx: Ctx) {
   assert.equal(DOMAIN_ID, 1)
   const genesis = (await ctx.zenon.ledger.getMomentumsByHeight(1, 1)).list[0]
   assert.equal(genesis?.hash.toString(), GENESIS, "Unexpected source genesis")
-  assert.ok((await stat(targetFile)).size <= 2048)
-  const targets = JSON.parse(await readFile(targetFile, "utf8")) as Target[]
-  assert.equal(targets.length, 2)
-  for (const target of targets) {
-    assert.match(target.txid, /^[0-9a-f]{64}$/)
-    assert.match(target.recipient, /^[0-9a-f]{64}$/)
-    assert.ok(Number.isInteger(target.vout) && target.vout >= 0 && target.vout <= 0xffffffff)
-    assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
-  }
-  assert.notEqual(`${targets[0].txid}:${targets[0].vout}`, `${targets[1].txid}:${targets[1].vout}`)
   const admin = keyPair("admin")
   const api = ctx.zenon.embedded.settlement
   const qsr = settlement.assetIdFromZts(QSR_ZTS)
@@ -79,6 +72,29 @@ async function capture(ctx: Ctx) {
   const owners = [user, admin]
   const tokens = [ZNN_ZTS, QSR_ZTS]
   const assets = tokens.map((token) => settlement.assetIdFromZts(token))
+  const scope = { schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, contract: contractId, module: vault.codeHash }
+  const authorizers = owners.map((owner, index) => ({
+    owner: hex(l1Caller(owner.address).getBytes()),
+    asset: hex(assets[index].getBytes()),
+  }))
+  await writeFile(join(work, "registration-policy.json"), JSON.stringify({ ...scope, authorizers }), {
+    flag: "wx", mode: 0o600,
+  })
+  await promisify(execFile)(
+    "python3", ["-B", "-m", "vault_evidence.multi_asset_regtest", "prepare", work, join(work, "bitcoind")],
+    { cwd: repo, timeout: 4 * 60 * 1000 },
+  )
+  const targetFile = join(work, "targets.json")
+  assert.ok((await stat(targetFile)).size <= 2048)
+  const targets = JSON.parse(await readFile(targetFile, "utf8")) as Target[]
+  assert.equal(targets.length, 2)
+  for (const target of targets) {
+    assert.match(target.txid, /^[0-9a-f]{64}$/)
+    assert.match(target.recipient, /^[0-9a-f]{64}$/)
+    assert.ok(Number.isInteger(target.vout) && target.vout >= 0 && target.vout <= 0xffffffff)
+    assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
+  }
+  assert.notEqual(`${targets[0].txid}:${targets[0].vout}`, `${targets[1].txid}:${targets[1].vout}`)
   const call = async (caller: KeyPair, method: string, index: number, abortCode = 0, asset = assets[index]) => {
     const { txid, vout, sats, recipient } = targets[index]
     const args = [Buffer.from(txid, "hex"), BigInt(vout)]
@@ -157,10 +173,10 @@ async function capture(ctx: Ctx) {
   const [verified] = await Promise.all([captures, controls])
   const claims = verified.map(({ claim }) => claim)
   const proofs = verified.map(({ proof }) => proof)
-  const summary = { schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, contract: contractId, module: vault.codeHash, claims }
+  const summary = { ...scope, claims }
   const evidence = JSON.stringify({ ...summary, proofs }) + "\n"
   assert.ok(Buffer.byteLength(evidence) <= 96 * 1024, "Evidence exceeded the byte limit")
-  await writeFile(output, evidence, { flag: "wx", mode: 0o600 })
+  await writeFile(join(work, "verified-authorizations.json"), evidence, { flag: "wx", mode: 0o600 })
   console.log("MULTI_ASSET_SETTLEMENT_VERIFIED", JSON.stringify(summary))
 }
 

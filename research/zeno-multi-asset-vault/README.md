@@ -41,6 +41,17 @@ and verifies them after finalization, within the gateway's state retention.
 After both claims pass, Bitcoin Core checks and confirms the original
 sponsored Taproot spends within their CSV windows.
 
+After deploying the immutable WASM, the regtest fixture uses the funding
+output's CSV refund key to sign each registration. The message commits to
+both chain profiles, the deployed contract and module, the Zenon caller
+and asset, the funding outpoint and block, and the exact Bitcoin payout.
+Before either payout, the verifier derives the funded descriptor from
+the public keys and verifies the signed message against the key in the
+CSV branch. The result demonstrates control of that refund key in the
+isolated release flow. Production still needs a cross-caller outpoint
+reservation rule and a policy for establishing the funder's authority.
+[Bitcoin Core signed-message verification](https://bitcoincore.org/en/doc/30.0.0/rpc/util/verifymessage/)
+
 The resulting receipt records state proofs and regtest confirmations. The
 isolated devnet supplies the Momentum checkpoints through its local RPC. This
 test covers Phase 1 execution and Bitcoin release under those checkpoints.
