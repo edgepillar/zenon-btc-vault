@@ -1,0 +1,59 @@
+# Multi-asset Zeno vault authorization
+
+The isolated WASM fixture binds a caller's deposit to their Bitcoin funding
+outpoint and a predetermined Taproot output. The deposit asset, amount and
+recipient must match when that caller consumes the one-time authorization.
+The fixture's amount policy assigns one satoshi per deposited source unit.
+The accepted input index is stored as the authorization marker. The deposit
+remains in the contract's custody after authorization and cannot be assigned
+to a second authorization by this contract.
+
+The contract's scope is the Zeno execution transition. A release verifier
+must independently confirm Bitcoin funding, bind the expected owner and
+network to that output, check the Taproot script and exact signed transaction,
+and enforce one payout for each outpoint. A full release still needs a
+qualified Settlement proof, authenticated source-chain finality and a refund
+reconciliation policy for the claimed deposit.
+
+The hosted contract check uses the Zeno SDK and executor pinned by the
+[existing devnet profile](https://github.com/Zeno-L2/zeno-devnet/blob/cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f/sources.txt).
+It builds the WASM and invokes it through the SDK's `zeno-exec` harness. The
+test uses two callers, distinct assets and two outpoints in one transaction.
+It checks both successful authorizations and refusal of altered terms,
+foreign callers, repeat registration and repeat authorization.
+
+The `multi-asset-handoff` mode of the
+[Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
+runs the contract checks and exercises the handoff with two funded Bitcoin Core regtest
+outpoints and two deposits in the isolated Zeno devnet. It verifies accepted
+Phase 1 batch entries against v3 Momentum state roots, then checks the
+immutable contract and the authorization storage paths for each outpoint.
+The workflow captures the views as soon as Settlement includes their batch
+and verifies them after finalization, within the gateway's state retention.
+After both claims pass, Bitcoin Core checks and confirms the original
+sponsored Taproot spends within their CSV windows.
+
+The resulting receipt records state proofs and regtest confirmations. The
+isolated devnet supplies the Momentum checkpoints through its local RPC. This
+test covers Phase 1 execution and Bitcoin release under those checkpoints.
+Phase 2 validity proofs, independent Zenon consensus finality and production
+release remain separate research milestones.
+
+## Recorded handoff
+
+Attempt 1 at `69bab0e` built and tested the pinned contract, verified the
+isolated Phase 1 Settlement paths and confirmed both original signed payouts
+on Bitcoin Core regtest before their respective CSV refund heights.
+[Hosted handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/job/145325636795)
+· [Receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/artifacts/15884578989)
+
+The [technical review](https://github.com/edgepillar/zenon-btc-vault/pull/19#issuecomment-7370888078)
+covered the contract source at `063eb81`. The contract directory has the
+same Git tree in the recorded handoff, and the payable experiment rebuilds
+that earlier, immutable revision. The [release review request](https://github.com/edgepillar/zenon-btc-vault/pull/23#issuecomment-7422600536)
+covers funding ownership, uniqueness of the Bitcoin payout per outpoint and
+deposit/refund reconciliation.
+
+Run the mode on the source revision under review. The Bitcoin regtest
+workflow also exercises the shared Bitcoin caller with synthetic
+authorizations on ordinary changes.
