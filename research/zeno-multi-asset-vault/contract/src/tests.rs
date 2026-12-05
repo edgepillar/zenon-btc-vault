@@ -1,8 +1,33 @@
-use zeno_contract::Hash32;
-use zeno_testing::{AssetId, Outbox, TestDomain, U256, sha3_256};
+use zeno_contract::{Caller, Hash32};
+use zeno_testing::{AssetId, Contract, Outbox, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
 use crate::{QSR, ZNN};
+
+fn seed_admission(
+    domain: &mut TestDomain,
+    contract: &Contract,
+    owner: Caller,
+    asset: AssetId,
+    (txid, vout, sats, recipient): (Hash32, u32, u64, Hash32),
+) {
+    // The SDK harness uses synthetic accounts. The isolated handoff runs
+    // the actual admission method with the pinned devnet registrar.
+    let txid = txid.to_bytes();
+    let vout = vout.to_be_bytes();
+    let owner = owner.to_bytes();
+    let outpoint_key = sha3_256(&[&[0x05], &txid, &vout]);
+    domain.set_storage(contract, &outpoint_key, Some(&owner));
+    let values: [(u8, &[u8]); 3] = [
+        (0x01, &asset.to_bytes()),
+        (0x02, &sats.to_be_bytes()),
+        (0x03, &recipient.to_bytes()),
+    ];
+    for (selector, value) in values {
+        let key = sha3_256(&[&[selector], &owner, &txid, &vout]);
+        domain.set_storage(contract, &key, Some(value));
+    }
+}
 
 #[test]
 fn two_vaults_authorize_only_their_recorded_terms_once() {
@@ -51,6 +76,38 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     domain
         .call(&contract, &alice, "authorize", (txid, 0u32, asset_a, sats_a, recipient_a))
         .assert_error(&VaultError::UnknownVault);
+    domain
+        .call(
+            &contract, &bob, "admit_funding",
+            (txid, 0u32, bob.caller(), asset_a, sats_a, recipient_a),
+        )
+        .assert_error(&VaultError::UnauthorizedRegistrar);
+    domain
+        .call_with_deposit(&contract, &alice, "register", first, asset_a, U256::from(sats_a))
+        .assert_error(&VaultError::FundingNotAdmitted);
+
+    seed_admission(&mut domain, &contract, alice.caller(), asset_a, first);
+    seed_admission(&mut domain, &contract, bob.caller(), asset_b, second);
+    domain
+        .call(&contract, &alice, "authorize", (txid, 0u32, asset_a, sats_a, recipient_a))
+        .assert_error(&VaultError::UnknownVault);
+    let foreign = domain.call_with_deposit(
+        &contract, &bob, "register", first, asset_a, U256::from(sats_a),
+    );
+    foreign.assert_error(&VaultError::FundingTermsMismatch);
+    assert_eq!(foreign.claimed_deposit, U256::ZERO);
+    assert_eq!(
+        foreign.outbox,
+        [Outbox {
+            source_contract: [0; 32],
+            recipient: bob.address(),
+            asset: asset_a,
+            amount: U256::from(sats_a),
+        }]
+    );
+    domain
+        .call_with_deposit(&contract, &alice, "register", first, asset_b, U256::from(sats_a))
+        .assert_error(&VaultError::FundingTermsMismatch);
     for (owner, terms, asset, sats) in [
         (&alice, first, asset_a, sats_a),
         (&bob, second, asset_b, sats_b),

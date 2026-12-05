@@ -16,12 +16,13 @@
 records the exact revisions and the remaining release checks.
 
 The [multi-asset fixture](../research/zeno-multi-asset-vault/contract/src/lib.rs)
-admits L1 ZNN and QSR deposits and keys registration by
-`(owner, funding_txid, funding_vout)`. The [isolated handoff](../research/zeno-multi-asset-vault/README.md)
-checks a signed authorization from the Bitcoin CSV refund key for both
-outpoints before either payout. Production needs a rule for establishing
-funding authority and enforcing outpoint uniqueness across callers,
-along with a governed asset policy.
+admits L1 ZNN and QSR deposits. After checking the Bitcoin refund-key
+authorization, the isolated devnet registrar assigns each
+`(funding_txid, funding_vout)` to one caller within the immutable contract.
+The [handoff](../research/zeno-multi-asset-vault/README.md) checks the
+assignment and registered deposit before each authorization. Production
+needs independent Bitcoin funding authentication, an outpoint policy across
+contract deployments and governed asset admission.
 
 ## Fixed-recipient Bitcoin vault
 

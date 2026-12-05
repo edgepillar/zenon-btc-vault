@@ -120,11 +120,13 @@ def prepare(work, bitcoind):
                 "publicKeys": [public_key(rpc, key) for key in keys],
                 "signature": rpc.call("signmessagewithprivkey", keys[2], message),
             }
-            registrations.append({
+            registration = {
                 "withdrawal": asdict(withdrawal), "signed": raw, "vaultScript": vault_script,
                 "height": height, "tip": funding_hash, "refundHeight": height + REFUND_DELAY,
                 "miner": miner, "relayer": relayer, "sponsor": sponsor, "fundingAuthorization": proof,
-            })
+            }
+            verify_refund_key_authorization(rpc, policy, terms[index], withdrawal, registration, funding)
+            registrations.append(registration)
         rpc.call("unloadwallet", "recipient", False)
         require(not rpc.call("getrawmempool"), "Preparing the vaults changed the mempool")
     emit(work / "registrations.json", registrations)
