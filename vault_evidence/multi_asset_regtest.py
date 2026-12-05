@@ -32,6 +32,7 @@ from .regtest_release import confirm_taproot_release, taproot_funding_block
 
 REFUND_FEE_SATS = 1_500
 REFUND_DESCENDANTS = 6
+REFUND_VIEWS = ("recorded", "reconfirmed", "delivery")
 FUNDING_PROFILE = "regtest-vault-funding-v1"
 
 
@@ -304,12 +305,12 @@ def verify_refund_views(rpc, observer, snapshots, verifier, registration, refund
     return tip, selection
 
 
-def registered_refund(work, reconfirmed=False):
+def registered_refund(work, view):
     registrations = read_json(work / "registrations.json", 16_384)
     require(len(registrations) == 3, "Expected a registered Bitcoin refund")
     registration = registrations[2]
     original = read_json(work / "multi-asset-bitcoin.json", 128 * 1024)["bitcoinRefund"]
-    refund = read_json(work / "bitcoin-refund-reconfirmed.json", 96 * 1024) if reconfirmed else original
+    refund = original if view == "recorded" else read_json(work / f"bitcoin-refund-{view}.json", 96 * 1024)
     require(refund["target"] == target(Withdrawal(**registration["withdrawal"]))
             and refund["signedBytesSha256"] == sha256(bytes.fromhex(registration["refund"])).hexdigest()
             and refund["txid"] == original["txid"],
@@ -317,23 +318,30 @@ def registered_refund(work, reconfirmed=False):
     return registration, refund
 
 
-def extend_refund_observer(work, bitcoind):
+def refund_proof_directory(work, view):
+    suffix = "" if view == "recorded" else f"-{view}"
+    return work / f"bitcoin-refund{suffix}-proof"
+
+
+def extend_refund_observer(work, bitcoind, view="recorded"):
     """Let the isolated observer's existing branch overtake the original refund branch."""
-    _, refund = registered_refund(work)
+    _, refund = registered_refund(work, view)
     proof = refund["proof"]
     with start_regtest(bitcoind, work / "bitcoin", resume_tip=proof["tip"]) as rpc, \
             start_regtest(bitcoind, work / "bitcoin-observer", resume_tip=proof["selection"]["observerTip"]) as observer:
         blocks = rpc.call("getblockcount") - observer.call("getblockcount") + 1
-        require(1 <= blocks <= REFUND_DESCENDANTS + 1, "Unexpected refund fork depth")
+        require(1 <= blocks <= REFUND_DESCENDANTS + 2, "Unexpected refund fork depth")
         for _ in range(blocks):
             observer.call("generateblock", "raw(51)", [])
         require(observer.call("getblockhash", refund["height"]) != refund["block"],
                 "Expected a competing refund view")
 
 
-def reconfirm_refund(work, bitcoind, verifier):
+def reconfirm_refund(work, bitcoind, verifier, view="recorded"):
     require(verifier is not None, "Refund reconfirmation requires the Bitcoin verifier")
-    registration, original = registered_refund(work)
+    require(view in ("recorded", "reconfirmed"), "The fixture has no further refund views")
+    destination = "reconfirmed" if view == "recorded" else "delivery"
+    registration, original = registered_refund(work, view)
     withdrawal = Withdrawal(**registration["withdrawal"])
     with start_regtest(bitcoind, work / "bitcoin", resume=True) as rpc, \
             start_regtest(bitcoind, work / "bitcoin-observer", resume=True) as observer:
@@ -349,16 +357,17 @@ def reconfirm_refund(work, bitcoind, verifier):
         block = rpc.call("generateblock", registration["miner"], [registration["refund"]])["hash"]
         rpc.call("generatetoaddress", REFUND_DESCENDANTS, registration["miner"])
         refund = confirmed_refund(rpc, withdrawal, registration, original["txid"], block, height + 1)
-        proof = verify_bitcoin_refund(rpc, observer, work / "bitcoin-refund-reconfirmed-proof", verifier, registration, refund)
+        evidence = refund_proof_directory(work, destination)
+        proof = verify_bitcoin_refund(rpc, observer, evidence, verifier, registration, refund)
     receipt = {**refund, "proof": proof}
-    emit(work / "bitcoin-refund-reconfirmed.json", receipt)
+    emit(work / f"bitcoin-refund-{destination}.json", receipt)
     return receipt
 
 
-def recheck_refund(work, bitcoind, verifier, stage, snapshots, *, reconfirmed=False):
+def recheck_refund(work, bitcoind, verifier, stage, snapshots, *, view="recorded"):
     require(verifier is not None, "Refund recheck requires the Bitcoin verifier")
-    registration, refund = registered_refund(work, reconfirmed)
-    evidence = work / ("bitcoin-refund-reconfirmed-proof" if reconfirmed else "bitcoin-refund-proof")
+    registration, refund = registered_refund(work, view)
+    evidence = refund_proof_directory(work, view)
     proof = refund["proof"]
     require(proof["profile"] == "regtest-csv-refund-v1", "Unexpected Bitcoin refund proof profile")
     snapshots.mkdir(mode=0o700)
@@ -458,24 +467,26 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=(
         "prepare", "confirm", "extend-refund-observer", "reconfirm-refund",
         "recheck-record", "recheck-hold", "recheck-reanchor", "recheck-claim",
+        "recheck-defer-release", "recheck-relay", "recheck-release",
     ))
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--bitcoin-proof-verifier", "--bitcoin-refund-verifier", type=Path)
-    parser.add_argument("--reconfirmed", action="store_true")
+    parser.add_argument("--refund-view", choices=REFUND_VIEWS, default="recorded")
+    parser.add_argument("--reconfirmed", dest="refund_view", action="store_const", const="reconfirmed")
     args = parser.parse_args()
     if args.mode == "prepare":
         prepare(args.work, args.bitcoind, args.bitcoin_proof_verifier)
     elif args.mode == "confirm":
         confirm(args.work, args.bitcoind, args.bitcoin_proof_verifier)
     elif args.mode == "extend-refund-observer":
-        extend_refund_observer(args.work, args.bitcoind)
+        extend_refund_observer(args.work, args.bitcoind, args.refund_view)
     elif args.mode == "reconfirm-refund":
-        reconfirm_refund(args.work, args.bitcoind, args.bitcoin_proof_verifier)
+        reconfirm_refund(args.work, args.bitcoind, args.bitcoin_proof_verifier, args.refund_view)
     else:
         stage = args.mode.removeprefix("recheck-")
         receipt = recheck_refund(
             args.work, args.bitcoind, args.bitcoin_proof_verifier, stage, args.work / f"refund-{stage}-views",
-            reconfirmed=args.reconfirmed,
+            view=args.refund_view,
         )
         print(json.dumps(receipt, separators=(",", ":")))

@@ -94,10 +94,17 @@ old evidence, and the registrar puts the claim on hold. After the same
 signed Bitcoin transaction reconfirms on the replacement branch, the
 registrar updates the block and revision. Claims require the active anchor
 and revision. The contract keeps the payout authorization closed throughout.
-The receipt retains both refund proofs, the checked headers and the
-confirmed L1 receive. This fixture relies on the registrar for its hold and
-reanchor calls. A Bitcoin reorg after the source claim requires a separate
-recovery policy.
+The fixture also changes the Bitcoin branch after the claim finalizes and
+the outbox is eligible for relay. It checks that the stale Bitcoin proof
+blocks this flow's delivery and that the original outbox remains unpaid.
+After the same signed Bitcoin refund reconfirms again, the flow rechecks
+the proof before relay and before releasing the original outbox. It
+verifies the exact single L1 release and the depositor's confirmed receive.
+The receipt retains the three refund proofs and all checked headers.
+The registrar controls the hold and reanchor calls. The delivery check
+applies to this operator flow. Settlement relay and release calls are
+available to other senders, and recovery after an L1 release needs a
+separate policy.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to

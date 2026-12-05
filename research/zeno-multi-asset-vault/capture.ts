@@ -8,9 +8,12 @@ import {
   zenoSelectorV1, type ReadResult, type ReceiptResult,
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
-import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, keyPair, waitFor, waitHeight } from "../src/devnet.js"
+import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, WITHDRAWAL_DELAY, keyPair, waitFor, waitHeight } from "../src/devnet.js"
 import { observeBatch, proveBatch } from "./batch-proof.js"
-import { PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user, type Ctx, type Tracked } from "./lib.js"
+import {
+  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user, withdrawalState,
+  type Ctx, type Tracked,
+} from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -31,20 +34,23 @@ interface BitcoinRefund {
   signedBytesSha256: string
 }
 
-function runBitcoinFixture(mode: string, reconfirmed = false) {
+type RefundView = "recorded" | "reconfirmed" | "delivery"
+
+function runBitcoinFixture(mode: string, view: RefundView = "recorded") {
   return promisify(execFile)(
     "python3", [
       "-B", "-m", "vault_evidence.multi_asset_regtest", mode, work, join(work, "bitcoind"),
-      "--bitcoin-proof-verifier", bitcoinVerifier, ...(reconfirmed ? ["--reconfirmed"] : []),
+      "--bitcoin-proof-verifier", bitcoinVerifier, "--refund-view", view,
     ],
     { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
   )
 }
 
 async function recheckBitcoinRefund(
-  stage: "record" | "hold" | "reanchor" | "claim", target: Target, refund: BitcoinRefund, reconfirmed = false,
+  stage: "record" | "hold" | "reanchor" | "claim" | "defer-release" | "relay" | "release",
+  target: Target, refund: BitcoinRefund, view: RefundView = "recorded",
 ) {
-  const { stdout } = await runBitcoinFixture(`recheck-${stage}`, reconfirmed)
+  const { stdout } = await runBitcoinFixture(`recheck-${stage}`, view)
   const { newHeaders, ...receipt } = JSON.parse(stdout)
   assert.equal(receipt.stage, stage)
   assert.equal(receipt.txid, refund.txid)
@@ -52,6 +58,20 @@ async function recheckBitcoinRefund(
   assert.deepEqual(receipt.target, target)
   console.log("MULTI_ASSET_BITCOIN_REFUND_RECHECKED", JSON.stringify(receipt))
   return { receipt, newHeaders }
+}
+
+async function reconfirmBitcoinRefund(source: "recorded" | "reconfirmed", target: Target, refund: BitcoinRefund) {
+  await runBitcoinFixture("reconfirm-refund", source)
+  const view = source === "recorded" ? "reconfirmed" : "delivery"
+  const file = join(work, `bitcoin-refund-${view}.json`)
+  assert.ok((await stat(file)).size <= 96 * 1024)
+  const replacement = JSON.parse(await readFile(file, "utf8"))
+  assert.deepEqual(replacement.target, target)
+  assert.equal(replacement.txid, refund.txid)
+  assert.equal(replacement.signedBytesSha256, refund.signedBytesSha256)
+  assert.match(replacement.block, /^[0-9a-f]{64}$/)
+  assert.notEqual(replacement.block, refund.block)
+  return replacement as BitcoinRefund
 }
 
 function refundRevision(receipt: ReceiptResult) {
@@ -141,17 +161,9 @@ async function reconcileRefund(
   await (await invoke(owner, "claim_refund", oldClaim, 17)).at("latest")
   console.log("MULTI_ASSET_ZENON_REFUND_HELD", JSON.stringify({ originalRevision, heldRevision }))
 
-  await runBitcoinFixture("reconfirm-refund")
-  const replacementFile = join(work, "bitcoin-refund-reconfirmed.json")
-  assert.ok((await stat(replacementFile)).size <= 96 * 1024)
-  const replacement = JSON.parse(await readFile(replacementFile, "utf8"))
-  assert.deepEqual(replacement.target, target)
-  assert.equal(replacement.txid, refundTxid)
-  assert.equal(replacement.signedBytesSha256, refund.signedBytesSha256)
-  assert.match(replacement.block, /^[0-9a-f]{64}$/)
-  assert.notEqual(replacement.block, refund.block)
+  const replacement = await reconfirmBitcoinRefund("recorded", target, refund)
   const newBlock = Buffer.from(replacement.block, "hex")
-  const reanchoring = await recheckBitcoinRefund("reanchor", target, replacement, true)
+  const reanchoring = await recheckBitcoinRefund("reanchor", target, replacement, "reconfirmed")
   const reanchored = await (await invoke(
     registrar, "update_bitcoin_refund_anchor", [...outpoint, BigInt(heldRevision), newBlock],
   )).at("latest")
@@ -161,7 +173,7 @@ async function reconcileRefund(
   console.log("MULTI_ASSET_ZENON_REFUND_REANCHORED", JSON.stringify({
     txid: refundTxid, originalBlock: refund.block, block: replacement.block, heldRevision, activeRevision,
   }))
-  const claiming = await recheckBitcoinRefund("claim", target, replacement, true)
+  const claiming = await recheckBitcoinRefund("claim", target, replacement, "reconfirmed")
   const activeClaim = [...outpoint, newBlock, BigInt(activeRevision)]
   const claim = await invoke(owner, "claim_refund", activeClaim)
   const latest = await claim.at("latest")
@@ -194,7 +206,31 @@ async function reconcileRefund(
   const existing = new Set(before.list.map((block) => block.hash.toString()))
   const outboxId = latest.outbox[0].outboxId
   const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
+  await waitFor("the refund outbox batch to finalize on Settlement", Number(WITHDRAWAL_DELAY) * 10_000 + 300_000, async () =>
+    (await api.getBatch(DOMAIN_ID, latest.batchId))?.isFinalized ? true : undefined,
+  )
+  const beforeDelivery = await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET)
+  assert.ok(beforeDelivery)
+  assert.notEqual(await withdrawalState(ctx, outboxId), "released")
+  await runBitcoinFixture("extend-refund-observer", "reconfirmed")
+  await assert.rejects(
+    () => recheckBitcoinRefund("defer-release", target, replacement, "reconfirmed"),
+    /observer has a higher-work branch/,
+  )
+  const deferredState = await withdrawalState(ctx, outboxId)
+  assert.notEqual(deferredState, "released")
+  assert.equal((await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET))?.totalReleased, beforeDelivery.totalReleased)
+  console.log("MULTI_ASSET_ZENON_REFUND_DELIVERY_DEFERRED", JSON.stringify({
+    outboxId, claimInput: latest.globalInputIndex, state: deferredState, bitcoinBlock: replacement.block,
+  }))
+
+  const delivery = await reconfirmBitcoinRefund("reconfirmed", target, replacement)
+  const relaying = await recheckBitcoinRefund("relay", target, delivery, "delivery")
   const releasedBefore = await relay(ctx, "registered deposit refund", outboxId)
+  assert.equal(releasedBefore, beforeDelivery.totalReleased)
+  const queue = await api.getReleaseQueue(DOMAIN_ID, 0, 2)
+  assert.deepEqual(queue.list.map((item) => item.outboxId.toString()), [outboxId])
+  const releasing = await recheckBitcoinRefund("release", target, delivery, "delivery")
   await release(ctx, "registered deposit refund", outboxId, amount, releasedBefore)
   const after = await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET)
   assert.equal(after?.totalReleased, releasedBefore + amount, "Wrong L1 refund release amount")
@@ -217,9 +253,12 @@ async function reconcileRefund(
   })
   const evidence = {
     outboxId, batch: latest.batchId, amount: amount.toString(), recipient: address,
-    bitcoinRechecks: [recording.receipt, reanchoring.receipt, claiming.receipt],
-    bitcoinRecheckHeaders: { ...recording.newHeaders, ...reanchoring.newHeaders, ...claiming.newHeaders },
+    bitcoinRechecks: [recording.receipt, reanchoring.receipt, claiming.receipt, relaying.receipt, releasing.receipt],
+    bitcoinRecheckHeaders: {
+      ...recording.newHeaders, ...reanchoring.newHeaders, ...claiming.newHeaders, ...relaying.newHeaders, ...releasing.newHeaders,
+    },
     bitcoinRecovery: { originalRevision, heldRevision, activeRevision, replacement },
+    bitcoinDelivery: { deferredState, reconfirmed: delivery },
     sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), checkpoint: snapshot.checkpoint,
     batchProof: snapshot.stateProof, storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
   }
@@ -401,7 +440,7 @@ async function capture(ctx: Ctx) {
   assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
   const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund)
   const final = JSON.stringify({ ...bitcoin, zenonRefund }) + "\n"
-  assert.ok(Buffer.byteLength(final) <= 192 * 1024, "Combined refund evidence exceeded the byte limit")
+  assert.ok(Buffer.byteLength(final) <= 224 * 1024, "Combined refund evidence exceeded the byte limit")
   await writeFile(join(work, "multi-asset-release.json"), final, { flag: "wx", mode: 0o600 })
 }
 
