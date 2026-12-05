@@ -8,7 +8,7 @@ use bitcoin::script::Builder;
 use bitcoin::secp256k1::{schnorr, Message, PublicKey, Secp256k1, XOnlyPublicKey};
 use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::taproot::{ControlBlock, LeafVersion, TapLeafHash};
-use bitcoin::{Block, Sequence, Transaction, TxOut};
+use bitcoin::{Block, OutPoint, Sequence, Transaction, TxOut};
 
 use super::vault_funding::{regtest_chain, utf8, verify_output};
 use super::{read_bounded, Result};
