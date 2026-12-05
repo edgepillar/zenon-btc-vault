@@ -12,6 +12,40 @@ from regtest import RegtestError, require, start_regtest
 from vault_evidence.proofs import read_json, write_private
 
 
+def check_funding_gate(work, verifier, fixture, registrations, targets):
+    funding = read_json(work / "verified-funding.json", 64 * 1024)
+    require(funding["profile"] == fixture.FUNDING_PROFILE and funding["targets"] == targets
+            and len(funding["proofs"]) == len(registrations),
+            "The gate must account for every registered outpoint")
+    root = work / "bitcoin-funding-proof"
+    headers = root / "chain.headers"
+    require(b64decode(funding["headersBase64"], validate=True) == headers.read_bytes(),
+            "The funding receipt must retain the selected headers")
+    for index, proof in enumerate(funding["proofs"]):
+        for name in ("funding.tx", "funding.proof"):
+            require(b64decode(proof["filesBase64"][name], validate=True) == (root / str(index) / name).read_bytes(),
+                    f"The funding receipt omitted the verified {name}")
+
+    first, second, _ = registrations
+    unburied = work / "unburied.headers"
+    write_private(unburied, headers.read_bytes()[:-80])
+    for registration, chain, tip, reason in (
+        (second, headers, funding["tip"], "funding proof does not match the registered outpoint"),
+        ({**first, "withdrawal": {**first["withdrawal"], "amount_sats": 1}}, headers, funding["tip"],
+         "funding output must match the registered amount"),
+        ({**first, "vaultScript": "5120" + "00" * 32}, headers, funding["tip"],
+         "funding output differs from the registered Taproot script"),
+        (first, unburied, first["tip"], "insufficient Bitcoin burial"),
+    ):
+        checked = subprocess.run(
+            fixture.funding_proof_command(verifier, root / "0", chain, tip, registration),
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        require(checked.returncode != 0 and reason in checked.stderr, "Unexpected funding gate result")
+    print("PASS: funding proof refused a different outpoint, amount, Taproot script, and unburied block")
+    return funding
+
+
 def check_replacement_branch(work, bitcoind, verifier, fixture, registration, refund):
     directory = work / "bitcoin-refund-proof"
     proof = refund["proof"]
@@ -52,11 +86,13 @@ def run(work, bitcoind, fixture_path, verifier):
     ]
     write_private(work / "registration-policy.json",
                   json.dumps({**scope, "authorizers": authorizers}).encode("ascii"))
-    fixture.prepare(work, bitcoind)
+    fixture.prepare(work, bitcoind, verifier)
 
     # Only the Bitcoin handoff is exercised here. The multi-asset
     # workflow qualifies the source-chain proofs separately.
     targets = read_json(work / "targets.json", 2_048)
+    registrations = read_json(work / "registrations.json", 16_384)
+    funding = check_funding_gate(work, verifier, fixture, registrations, targets)
     claims = [
         {**pair, "target": target, "input": index}
         for index, (target, pair) in enumerate(zip(targets, authorizers), 1)
@@ -81,8 +117,8 @@ def run(work, bitcoind, fixture_path, verifier):
     approval_path.write_bytes(json.dumps(approvals).encode("ascii"))
     fixture.confirm(work, bitcoind, verifier)
 
-    registrations = read_json(work / "registrations.json", 16_384)
     receipt = read_json(work / "multi-asset-bitcoin.json", 128 * 1024)
+    require(receipt["bitcoinFunding"] == funding, "The handoff must retain the evidence used for admission")
     payouts = receipt["payouts"]
     require(len(registrations) == 3 and [payout["target"]["sats"] for payout in payouts] == [1_000_000, 1_250_000],
             "Expected the two fixed multi-asset payout amounts")

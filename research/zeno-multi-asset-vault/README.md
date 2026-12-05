@@ -15,7 +15,13 @@ other asset before claiming its deposit or writing the vault record.
 On the isolated WASM devnet, the pinned registrar assigns each Bitcoin
 outpoint to one caller with fixed asset and payout terms. The registrar's
 host checks the refund-key authorization against the funded Bitcoin
-descriptor before submitting the assignment. The contract refuses a
+descriptor. Before the assignment, it also verifies a raw funding
+transaction and its Merkle proof for each outpoint. The Rust verifier
+checks the linked regtest headers and proof of work, the funding block and
+one descendant, and the exact Taproot script and amount in the funding
+output. The handoff retains those proof inputs and reopens the same selected
+Bitcoin tip before release. Bitcoin Core supplies the selected tip and
+the UTXO view. The contract refuses a
 second assignment of that outpoint and claims a deposit only from the
 assigned caller under those terms. It requires the resulting registration
 marker before recording a payout authorization. The contract derives the
