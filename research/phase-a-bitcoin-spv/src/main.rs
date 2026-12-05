@@ -17,9 +17,16 @@ use bitcoin::taproot::TapNodeHash;
 use bitcoin::{Amount, Network, ScriptBuf, Transaction};
 
 mod csv_refund;
+mod regtest_chain;
 mod vault_funding;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn utf8(value: &std::ffi::OsStr) -> Result<&str> {
+    value
+        .to_str()
+        .ok_or_else(|| "expected UTF-8 registration fields".into())
+}
 
 #[derive(Clone, Copy)]
 struct Checkpoint {
@@ -319,6 +326,9 @@ fn main() -> Result<()> {
     }
     if first == "--vault-funding" {
         return vault_funding::verify(args);
+    }
+    if first == "--select-regtest-tip" {
+        return regtest_chain::select(args);
     }
     if first == "--mainnet-retarget" {
         let path = args.next().ok_or("expected the mainnet header file")?;

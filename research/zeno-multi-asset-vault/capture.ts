@@ -189,6 +189,8 @@ async function capture(ctx: Ctx) {
   const bitcoinFunding = JSON.parse(await readFile(fundingFile, "utf8"))
   assert.equal(bitcoinFunding.profile, "regtest-vault-funding-v1")
   assert.match(bitcoinFunding.tip, /^[0-9a-f]{64}$/)
+  assert.match(bitcoinFunding.selection.observerTip, /^[0-9a-f]{64}$/)
+  assert.notEqual(bitcoinFunding.tip, bitcoinFunding.selection.observerTip)
   const targets = bitcoinFunding.targets as Target[]
   assert.equal(targets.length, 3)
   for (const target of targets) {
@@ -327,6 +329,8 @@ async function capture(ctx: Ctx) {
   assert.deepEqual(bitcoin.bitcoinRefund.target, targets[2])
   assert.equal(bitcoin.bitcoinRefund.descendants, 6)
   assert.equal(bitcoin.bitcoinRefund.proof.profile, "regtest-csv-refund-v1")
+  assert.match(bitcoin.bitcoinRefund.proof.selection.observerTip, /^[0-9a-f]{64}$/)
+  assert.notEqual(bitcoin.bitcoinRefund.proof.tip, bitcoin.bitcoinRefund.proof.selection.observerTip)
   assert.match(bitcoin.bitcoinRefund.txid, /^[0-9a-f]{64}$/)
   const zenonRefund = await reconcileRefund(ctx, vault, admin, owners[2], targets[2], bitcoin.bitcoinRefund.txid)
   const final = JSON.stringify({ ...bitcoin, zenonRefund }) + "\n"

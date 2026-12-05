@@ -1,27 +1,12 @@
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::Path;
 
-use bitcoin::block::Header;
 use bitcoin::consensus::deserialize;
 use bitcoin::merkle_tree::MerkleBlock;
-use bitcoin::{BlockHash, Network, OutPoint, Transaction, TxOut};
+use bitcoin::{BlockHash, OutPoint, Transaction, TxOut};
 
-use super::{read_bounded, HeaderChain, Result};
-
-pub(super) fn utf8(value: &OsStr) -> Result<&str> {
-    value
-        .to_str()
-        .ok_or_else(|| "expected UTF-8 registration fields".into())
-}
-
-pub(super) fn regtest_chain(headers: &Path, tip: BlockHash) -> Result<HeaderChain> {
-    let mut chain = HeaderChain::new(Network::Regtest);
-    chain.extend(&read_bounded(headers, 256 * Header::SIZE)?)?;
-    if chain.headers.last().map(Header::block_hash) != Some(tip) {
-        return Err("headers do not end at the selected Bitcoin tip".into());
-    }
-    Ok(chain)
-}
+use super::regtest_chain;
+use super::{read_bounded, utf8, HeaderChain, Result};
 
 pub(super) fn verify_output(
     chain: &HeaderChain,
@@ -52,7 +37,7 @@ pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
     let [directory, headers, tip, outpoint, block, sats, vault_script] = args.as_slice() else {
         return Err("expected the funding evidence files and registered vault fields".into());
     };
-    let chain = regtest_chain(Path::new(headers), utf8(tip)?.parse()?)?;
+    let chain = regtest_chain::anchored(Path::new(headers), utf8(tip)?.parse()?)?;
     let (height, output) = verify_output(
         &chain,
         Path::new(directory),

@@ -10,8 +10,9 @@ use bitcoin::sighash::{Prevouts, SighashCache, TapSighashType};
 use bitcoin::taproot::{ControlBlock, LeafVersion, TapLeafHash};
 use bitcoin::{Block, OutPoint, Sequence, Transaction, TxOut};
 
-use super::vault_funding::{regtest_chain, utf8, verify_output};
-use super::{read_bounded, Result};
+use super::regtest_chain;
+use super::vault_funding::verify_output;
+use super::{read_bounded, utf8, Result};
 
 const CSV_DELAY: u16 = 6;
 const BURIAL: usize = 6;
@@ -28,7 +29,7 @@ pub fn verify(args: impl Iterator<Item = OsString>) -> Result<()> {
     let key: PublicKey = utf8(key)?.parse()?;
     let refund_digest: sha256::Hash = utf8(refund_digest)?.parse()?;
 
-    let chain = regtest_chain(Path::new(headers), utf8(tip)?.parse()?)?;
+    let chain = regtest_chain::anchored(Path::new(headers), utf8(tip)?.parse()?)?;
     let (funded_height, funded_output) = verify_output(
         &chain,
         directory,
