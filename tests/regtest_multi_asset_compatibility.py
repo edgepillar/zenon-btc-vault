@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 
 from regtest import RegtestError, require, start_regtest
+from vault_evidence.bitcoin_regtest_views import capture_headers, require_primary_tip, select_tip
 from vault_evidence.proofs import read_json, write_private
 
 
@@ -21,6 +22,14 @@ def check_funding_gate(work, verifier, fixture, registrations, targets):
     headers = root / "chain.headers"
     require(b64decode(funding["headersBase64"], validate=True) == headers.read_bytes(),
             "The funding receipt must retain the selected headers")
+    observer_headers = (root / "observer.headers").read_bytes()
+    selection = funding["selection"]
+    require(b64decode(selection["observerHeadersBase64"], validate=True) == observer_headers
+            and selection["observerTip"] != funding["tip"], "Expected the distinct observed funding branch")
+    require(select_tip(verifier, headers, funding["tip"], root / "observer.headers", selection["observerTip"])
+            == [funding["tip"], selection["work"]], "The funded branch must have the most observed work")
+    expect_selection_refusal(verifier, root, funding["tip"], funding["tip"],
+                             "headers do not end at the selected Bitcoin tip")
     for index, proof in enumerate(funding["proofs"]):
         for name in ("funding.tx", "funding.proof"):
             require(b64decode(proof["filesBase64"][name], validate=True) == (root / str(index) / name).read_bytes(),
@@ -46,6 +55,15 @@ def check_funding_gate(work, verifier, fixture, registrations, targets):
     return funding
 
 
+def expect_selection_refusal(verifier, directory, primary_tip, observer_tip, reason):
+    try:
+        require_primary_tip(verifier, directory, primary_tip, observer_tip)
+    except RegtestError as error:
+        require(reason in str(error), "Unexpected refusal during Bitcoin chain selection")
+    else:
+        raise RegtestError("Bitcoin chain selection accepted a conflicting view")
+
+
 def check_replacement_branch(work, bitcoind, verifier, fixture, registration, refund):
     directory = work / "bitcoin-refund-proof"
     proof = refund["proof"]
@@ -53,16 +71,34 @@ def check_replacement_branch(work, bitcoind, verifier, fixture, registration, re
     for name in ("funding.tx", "funding.proof", "refund.block", "chain.headers"):
         require(b64decode(proof["filesBase64"][name], validate=True) == (directory / name).read_bytes(),
                 f"Receipt omitted the verified {name}")
-    replacement = work / "replacement.headers"
-    with start_regtest(bitcoind, work / "bitcoin", resume_tip=proof["tip"]) as rpc:
-        original_height = rpc.call("getblockcount")
-        rpc.call("invalidateblock", refund["block"])
-        for _ in range(original_height - refund["height"] + 2):
-            rpc.call("generateblock", registration["miner"], [])
-        require(rpc.call("getblockcount") > original_height
-                and rpc.call("getblockhash", refund["height"]) != refund["block"],
-                "Expected a higher-work replacement without the original refund")
-        tip = fixture.selected_headers(rpc, replacement)
+    selection = proof["selection"]
+    primary = directory / "chain.headers"
+    observed_path = directory / "observer.headers"
+    require(b64decode(selection["observerHeadersBase64"], validate=True) == observed_path.read_bytes(),
+            "The refund receipt omitted the observer headers")
+    require(select_tip(verifier, primary, proof["tip"], observed_path, selection["observerTip"])
+            == [proof["tip"], selection["work"]], "The refund branch must have the most observed work")
+    original_height = len(primary.read_bytes()) // 80 - 1
+    with start_regtest(bitcoind, work / "bitcoin-observer", resume_tip=selection["observerTip"]) as observer:
+        require(observer.call("getblockhash", refund["height"]) != refund["block"],
+                "Expected the observer branch to exclude the refund")
+        for extra, reason in (
+            (0, "different Bitcoin tips have equal accumulated work"),
+            (1, "the observer has a higher-work branch"),
+        ):
+            for _ in range(original_height + extra - observer.call("getblockcount")):
+                observer.call("generateblock", "raw(51)", [])
+            branch = work / f"competing-view-{extra}"
+            branch.mkdir(mode=0o700)
+            write_private(branch / "chain.headers", primary.read_bytes())
+            replacement = branch / "observer.headers"
+            tip = capture_headers(observer, replacement)
+            require(observer.call("getblockcount") == original_height + extra, "Unexpected branch height")
+            expect_selection_refusal(verifier, branch, proof["tip"], tip, reason)
+
+    selected, _ = select_tip(verifier, primary, proof["tip"], replacement, tip)
+    require(selected == tip, "The independent selector must prefer the higher-work observer")
+    print("PASS: equal-work disagreement and a higher-work observer both stopped the primary operation")
 
     rejected = subprocess.run(
         fixture.refund_proof_command(verifier, directory, replacement, tip, registration),

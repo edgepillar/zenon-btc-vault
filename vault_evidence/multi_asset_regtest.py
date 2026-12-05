@@ -2,6 +2,7 @@
 
 import argparse
 from base64 import b64encode
+from contextlib import ExitStack
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -21,6 +22,7 @@ from regtest_taproot import (
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
+from .bitcoin_regtest_views import mine_observer_view, observe_views, require_current_tips, require_primary_tip
 from .native_checkpoint import GENESIS as ZENON_DEVNET_GENESIS
 from .proofs import read_json, write_private
 from .regtest_release import confirm_taproot_release, taproot_funding_block
@@ -143,7 +145,11 @@ def prepare(work, bitcoind, verifier=None):
         require(not rpc.call("getrawmempool"), "Preparing the vaults changed the mempool")
         if len(terms) == 3:
             rpc.call("generatetoaddress", 1, miner)
-            funding = prove_funding(rpc, work, verifier, registrations)
+            observer_dir = work / "bitcoin-observer"
+            observer_dir.mkdir(mode=0o700)
+            with start_regtest(bitcoind, observer_dir) as observer:
+                mine_observer_view(rpc, observer, height - 1)
+                funding = prove_funding(rpc, observer, work, verifier, registrations)
             emit(work / "verified-funding.json", funding)
             print(f'PASS: verified {len(registrations)} Bitcoin funding outputs before vault admission at tip {funding["tip"]}')
     emit(work / "registrations.json", registrations)
@@ -189,18 +195,6 @@ def confirm_bitcoin_refund(rpc, withdrawal, item):
     }
 
 
-def selected_headers(rpc, headers):
-    height = rpc.call("getblockcount")
-    require(0 <= height < 256, "Unexpected regtest proof height")
-    tip = rpc.call("getbestblockhash")
-    blocks = [rpc.call("getblockhash", index) for index in range(height + 1)]
-    require(blocks[-1] == tip, "Bitcoin tip changed during header capture")
-    raw_headers = [bytes.fromhex(rpc.call("getblockheader", block, False)) for block in blocks]
-    require(all(len(raw) == 80 for raw in raw_headers), "Expected complete Bitcoin headers")
-    write_private(headers, b"".join(raw_headers))
-    return tip
-
-
 def registration_fields(registration):
     withdrawal = registration["withdrawal"]
     return [
@@ -235,11 +229,11 @@ def funding_proof_command(verifier, directory, headers, tip, registration):
     ]
 
 
-def prove_funding(rpc, work, verifier, registrations):
+def prove_funding(rpc, observer, work, verifier, registrations):
     root = work / "bitcoin-funding-proof"
     root.mkdir(mode=0o700)
     headers = root / "chain.headers"
-    tip = selected_headers(rpc, headers)
+    tip, selection = observe_views(rpc, observer, root, verifier)
     proofs = []
     for index, registration in enumerate(registrations):
         directory = root / str(index)
@@ -256,10 +250,12 @@ def prove_funding(rpc, work, verifier, registrations):
             "height": registration["height"], "block": registration["tip"],
             "vaultScript": registration["vaultScript"], "filesBase64": inputs,
         })
-    require(rpc.call("getbestblockhash") == tip, "Bitcoin tip changed during funding verification")
+    require_current_tips(rpc, observer, tip, selection["observerTip"])
+    print("PASS: selected the higher-work Bitcoin tip before vault admission")
     return {
         "profile": FUNDING_PROFILE, "tip": tip, "headersBase64": b64encode(headers.read_bytes()).decode("ascii"),
         "targets": [target(Withdrawal(**item["withdrawal"])) for item in registrations], "proofs": proofs,
+        "selection": selection,
     }
 
 
@@ -271,11 +267,11 @@ def refund_proof_command(verifier, directory, headers, tip, registration):
     ]
 
 
-def verify_bitcoin_refund(rpc, work, verifier, registration, refund):
+def verify_bitcoin_refund(rpc, observer, work, verifier, registration, refund):
     directory = work / "bitcoin-refund-proof"
     directory.mkdir(mode=0o700)
     headers = directory / "chain.headers"
-    tip = selected_headers(rpc, headers)
+    tip, selection = observe_views(rpc, observer, directory, verifier)
     encoded = capture_funding_inputs(rpc, directory, registration)
     encoded["refund.block"] = write_proof_input(
         directory, "refund.block", rpc.call("getblock", refund["block"], 0), 32 * 1024,
@@ -287,13 +283,15 @@ def verify_bitcoin_refund(rpc, work, verifier, registration, refund):
     )
     require(checked.returncode == 0, f"Independent Bitcoin refund verification failed: {checked.stderr.strip()}")
     result = checked.stdout.split()
-    require(len(result) == 4 and result[:3] == [str(refund["height"]), refund["block"], refund["txid"]],
+    require(result == [str(refund["height"]), refund["block"], refund["txid"], selection["work"]],
             "The verified Bitcoin block and transaction must match the relay receipt")
-    require(rpc.call("getbestblockhash") == tip, "Bitcoin tip changed during refund verification")
+    require_current_tips(rpc, observer, tip, selection["observerTip"])
+    print("PASS: selected the higher-work Bitcoin tip before the Zenon refund relay")
     print(f'PASS: verified buried CSV refund at height {refund["height"]} on selected regtest tip {tip}')
     return {
         "profile": "regtest-csv-refund-v1", "tip": tip, "fundingBlock": registration["tip"],
         "refundPublicKey": registration["fundingAuthorization"]["publicKeys"][2], "chainWork": result[3],
+        "selection": selection,
         "filesBase64": {**encoded, "chain.headers": b64encode(headers.read_bytes()).decode("ascii")},
     }
 
@@ -309,6 +307,7 @@ def confirm(work, bitcoind, verifier=None):
         funding_proof = read_json(work / "verified-funding.json", 64 * 1024)
         require(funding_proof["profile"] == FUNDING_PROFILE and funding_proof["targets"] == targets,
                 "The verified funding differs from the registered vaults")
+        require("selection" in funding_proof, "The handoff requires both Bitcoin funding views")
     approval = read_json(work / "verified-authorizations.json")
     require(approval["schema"] == 1 and approval["chainId"] == 69 and approval["domain"] == 1,
             "Unexpected authorization profile")
@@ -321,7 +320,7 @@ def confirm(work, bitcoind, verifier=None):
             "A funding outpoint was reused")
     results = []
     resume_tip = funding_proof["tip"] if funding_proof is not None else registrations[0]["tip"]
-    with start_regtest(bitcoind, work / "bitcoin", resume_tip=resume_tip) as rpc:
+    with start_regtest(bitcoind, work / "bitcoin", resume_tip=resume_tip) as rpc, ExitStack() as observers:
         require(rpc.call("getblockhash", 0) == REGTEST_GENESIS and not rpc.call("getrawmempool"),
                 "Unexpected Bitcoin chain or mempool")
         for withdrawal, item, claim in zip(withdrawals, registrations, claims):
@@ -330,6 +329,11 @@ def confirm(work, bitcoind, verifier=None):
             verify_refund_key_authorization(rpc, approval, claim, withdrawal, item, funding)
         if funding_proof is None:
             rpc.call("generatetoaddress", 1, registrations[0]["miner"])
+        else:
+            observer_tip = funding_proof["selection"]["observerTip"]
+            observer = observers.enter_context(start_regtest(bitcoind, work / "bitcoin-observer", resume_tip=observer_tip))
+            require_primary_tip(verifier, work / "bitcoin-funding-proof", resume_tip, observer_tip)
+            require_current_tips(rpc, observer, resume_tip, observer_tip)
         for withdrawal, item, claim in zip(withdrawals[:2], registrations[:2], claims[:2]):
             txid, block, details = confirm_taproot_release(rpc, withdrawal, item)
             actual = rpc.call("getrawtransaction", txid, False, block)
@@ -345,7 +349,8 @@ def confirm(work, bitcoind, verifier=None):
             })
         refund = confirm_bitcoin_refund(rpc, withdrawals[2], registrations[2]) if len(withdrawals) == 3 else None
         if refund is not None:
-            proof = verify_bitcoin_refund(rpc, work, verifier, registrations[2], refund)
+            mine_observer_view(rpc, observer, refund["height"] - 1)
+            proof = verify_bitcoin_refund(rpc, observer, work, verifier, registrations[2], refund)
     receipt = {**approval, "payouts": results}
     if refund is None:
         emit(work / "multi-asset-release.json", receipt)

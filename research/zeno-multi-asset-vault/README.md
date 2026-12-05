@@ -19,9 +19,12 @@ descriptor. Before the assignment, it also verifies a raw funding
 transaction and its Merkle proof for each outpoint. The Rust verifier
 checks the linked regtest headers and proof of work, the funding block and
 one descendant, and the exact Taproot script and amount in the funding
-output. The handoff retains those proof inputs and reopens the same selected
-Bitcoin tip before release. Bitcoin Core supplies the selected tip and
-the UTXO view. The contract refuses a
+output. The Rust selector compares two validated header views and requires
+the recording node's branch to have the most observed work. Divergent
+equal-work tips stop the operation. The fixture seeds a second isolated
+Bitcoin Core node with the shared prefix and that node mines its own competing
+branch. The handoff retains both views and rechecks their tips before
+release. Bitcoin Core supplies the block and UTXO views. The contract refuses a
 second assignment of that outpoint and claims a deposit only from the
 assigned caller under those terms. It requires the resulting registration
 marker before recording a payout authorization. The contract derives the
@@ -79,12 +82,14 @@ the depositor's confirmed receive. It also checks refusal before the refund
 record, after the payout path has closed and after the deposit refund has
 been claimed.
 
-The receipt retains the bounded proof inputs, selected tip, funding block,
-and refund public key. Bitcoin Core supplies the selected regtest tip, and
-the Rust verifier authenticates the evidence relative to that tip. The
-Bitcoin-only control selects a higher-work replacement branch and checks
-that the original refund is refused. Production needs a consensus-backed
-chain selection policy and a policy for reorgs after an L1 deposit refund.
+The receipt retains both bounded header views, the funding and refund
+proof inputs, and the refund public key. Before the refund relay the
+selector checks the two views again. The Bitcoin-only control advances
+the observer branch to equal and then higher work. It checks that each
+disagreement stops the relay and that the original refund proof fails on
+the higher-work branch. The selected tip is bounded by the two supplied
+views. Production needs authenticated peer discovery and chain observation,
+as well as a policy for reorgs after an L1 deposit refund.
 
 After deploying the immutable WASM, the regtest fixture uses the funding
 output's CSV refund key to sign each registration. The message commits to
