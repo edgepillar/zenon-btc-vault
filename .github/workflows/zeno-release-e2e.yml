@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-handoff]
         default: full
 
 permissions:
@@ -619,7 +619,7 @@ jobs:
           retention-days: 90
 
   multi-asset-handoff:
-    if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-contract'
+    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-handoff"]'), inputs.mode)
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -691,6 +691,36 @@ jobs:
           cargo build --locked --package cargo-zeno
           ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
           ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
+      - name: Replay the current Vault as one payable batch
+        if: inputs.mode == 'multi-asset-payable'
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          umask 077
+          work="$MULTI_ASSET_WORK"
+          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((13 * 1024 * 1024 * 1024))"
+          research="$GITHUB_WORKSPACE/research"
+          shared="$work/zenon-network/go-zenon/common/vaultvalidity"
+          executor="$work/zeno/zeno-executor"
+          command="$executor/cmd/vault-payable-replay"
+          mkdir -p "$shared" "$command"
+          cp "$research/zeno-validity-statement/statement/statement.go" \
+            "$research/zeno-multi-asset-vault/payable/statement/payable.go" "$shared/"
+          cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
+            "$research/zeno-multi-asset-vault/payable/"*.go "$command/"
+          export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
+          export VAULT_PAYABLE_WITNESS="$work/payable-witness.json"
+          (cd "$executor" && timeout 5m go test -mod=readonly -count=1 -v -run '^TestCurrentVaultPayableReplay$' ./cmd/vault-payable-replay)
+          (cd "$work" && sha256sum payable-witness.json > payable-witness.sha256 && cat payable-witness.sha256)
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'multi-asset-payable'
+        with:
+          name: multi-asset-payable-witness
+          path: |
+            ${{ env.MULTI_ASSET_WORK }}/payable-witness.json
+            ${{ env.MULTI_ASSET_WORK }}/payable-witness.sha256
+          if-no-files-found: error
+          retention-days: 90
       - name: Check the pinned capture
         if: inputs.mode == 'multi-asset-handoff'
         shell: bash
