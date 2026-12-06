@@ -59,7 +59,13 @@ if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-pay
       cd "$node"
       timeout 6m go mod tidy -go=1.23.0
       export VAULT_PAYABLE_WITNESS="$capture/proposal.json"
-      timeout 5m go test -mod=readonly -tags devnet -v -run '^TestVaultPayableRequiresProofAtCapturedBatch$' ./vm/embedded/implementation
+      export VAULT_RECORDED_FIXTURE="$repo/research/zeno-settlement-proof/groth16-fixture.json"
+      export VAULT_PAYABLE_JOURNAL="$(jq -er .journal "$guest_pin")"
+      if [[ "$profile" == multi-asset-payable-submit ]]; then
+        export VAULT_PAYABLE_FIXTURE="$work/groth16/fixture.json"
+      fi
+      timeout 5m go test -mod=readonly -tags devnet -v \
+        -run '^TestVaultPayable(RequiresProofAtCapturedBatch|RefusesRecordedProof|Groth16BindsJournal)$' ./vm/embedded/implementation
     )
   fi
   nodes=(pillar pillar2 pillar3 observer rpc)
@@ -74,6 +80,7 @@ if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-pay
     timeout 3m python3 -B -m vault_evidence.payable_preflight "$work"
     if [[ "$profile" == multi-asset-payable-submit ]]; then
       devnet_command 18m flows/validity-submit.ts submit-payable "$work" "$guest_pin" "$VAULT_FIXTURE_SHA256"
+      python3 -B -m vault_evidence.payable_groth16 receipt "$work"
     else
       devnet_command 5m flows/validity-submit.ts preflight-payable "$work" "$guest_pin"
     fi

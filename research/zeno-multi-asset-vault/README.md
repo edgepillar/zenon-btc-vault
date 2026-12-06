@@ -99,11 +99,12 @@ pending ordinal proofs, empty batch and anchor, cursor, and both asset
 credits against the captured Bitcoin amounts. The preflight sends no
 transactions.
 
-The payable submission entry takes a selected Groth16 fixture digest.
-It checks the guest, verifier key, journal and recursion public inputs
-before the executor submits the commitment. It retains the exact send
-and receive identifiers and the batch, cursor and anchor proofs from
-acceptance through the release-eligibility height.
+The `multi-asset-payable-submit` dispatch selects a successful Groth16
+producer by run, attempt and commit. It checks the archive and its full
+Core-to-Groth16 lineage, then binds the guest, verifier key, journal and
+public inputs to the restored proposal. The isolated devnet submits the
+commitment and retains the send and receive identifiers and the batch,
+cursor and anchor proofs through the release-eligibility height.
 
 The `multi-asset-payable-recursion-tools` dispatch builds the compressor
 and Groth16 wrapper separately from Core proving. Both must report the
