@@ -141,6 +141,9 @@ that earlier, immutable revision. The [release review request](https://github.co
 covers funding ownership, uniqueness of the Bitcoin payout per outpoint and
 deposit/refund reconciliation.
 
-Run the mode on the source revision under review. The Bitcoin regtest
-workflow also exercises the shared Bitcoin caller with synthetic
-authorizations on ordinary changes.
+Run the mode on the source revision under review. Its isolated RPC node
+uses the pinned node's libp2p late-join setting so it can sync from the
+pillars after their scheduled transport switch. Settlement configuration
+starts once the producer and RPC have crossed that height and the RPC
+frontier is fresh. The Bitcoin regtest workflow also exercises the shared
+Bitcoin caller with synthetic authorizations on ordinary changes.
