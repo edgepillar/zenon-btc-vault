@@ -90,6 +90,13 @@ It verifies the proof and rejects a changed journal before publishing the
 proof and its provenance record. Recursion and Settlement submission are
 separate steps.
 
+The `multi-asset-payable-preflight` dispatch installs the payable proof gate
+on the pinned disposable devnet and restores the original checkpoint. The
+producer and RPC independently reconstruct the journal and input-chain end
+from Settlement records at the captured height and after the chain resumes.
+The lane checks that Batch 5 requires a proof and captures the read-only
+results. It sends no transactions.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest

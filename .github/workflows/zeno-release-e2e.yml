@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-payable-preflight, multi-asset-handoff]
         default: full
 
 permissions:
@@ -669,7 +669,7 @@ jobs:
           retention-days: ${{ inputs.mode == 'multi-asset-payable-core' && 30 || 14 }}
 
   multi-asset-handoff:
-    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff"]'), inputs.mode)
+    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-payable-preflight", "multi-asset-handoff"]'), inputs.mode)
     permissions:
       actions: read
       contents: read
@@ -694,39 +694,18 @@ jobs:
         with:
           node-version: '24.17.0'
           package-manager-cache: false
-      - name: Execute the pinned multi-asset contract tests
+      - name: Prepare pinned sources and run the requested contract tests
         shell: bash
         env:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: bash research/zeno-multi-asset-vault/build-contract.sh
       - name: Prepare the native payable executor profile
-        if: startsWith(inputs.mode, 'multi-asset-payable')
+        if: startsWith(inputs.mode, 'multi-asset-payable') && inputs.mode != 'multi-asset-payable-preflight'
         timeout-minutes: 7
         shell: bash
         env:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
-        run: |
-          umask 077
-          work="$MULTI_ASSET_WORK"
-          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((13 * 1024 * 1024 * 1024))"
-          research="$GITHUB_WORKSPACE/research"
-          shared="$work/zenon-network/go-zenon/common/vaultvalidity"
-          executor="$work/zeno/zeno-executor"
-          command="$executor/cmd/vault-payable-replay"
-          mkdir -p "$shared" "$command"
-          cp "$research/zeno-validity-statement/statement/statement.go" \
-            "$research/zeno-multi-asset-vault/payable/statement/payable.go" "$shared/"
-          cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
-            "$research/zeno-multi-asset-vault/payable/"*.go "$command/"
-          if [[ "$MULTI_ASSET_MODE" == multi-asset-payable-* ]]; then
-            cp "$research/zeno-validity-devnet/witness.go" "$research/zeno-multi-asset-vault/payable/capture/main.go" "$command/"
-            (cd "$executor" && timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/vault-payable-replay)
-            exit
-          fi
-          export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-          export VAULT_PAYABLE_WITNESS="$work/payable-witness.json"
-          (cd "$executor" && timeout 5m go test -mod=readonly -count=1 -v -run '^TestCurrentVaultPayableReplay$' ./cmd/vault-payable-replay)
-          (cd "$work" && sha256sum payable-witness.json > payable-witness.sha256 && cat payable-witness.sha256)
+        run: bash research/zeno-multi-asset-vault/build-payable-executor.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-payable'
         with:
@@ -761,16 +740,25 @@ jobs:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" "$MULTI_ASSET_MODE"
       - name: Verify the pinned payable capture archive
-        if: inputs.mode == 'multi-asset-payable-restore'
+        if: inputs.mode == 'multi-asset-payable-restore' || inputs.mode == 'multi-asset-payable-preflight'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash research/zeno-multi-asset-vault/fetch-capture.sh "$MULTI_ASSET_WORK"
-      - name: Replay the exact payable proposal from the restored checkpoint
-        if: inputs.mode == 'multi-asset-payable-restore'
+      - name: Check the exact payable proposal on the restored devnet
+        if: inputs.mode == 'multi-asset-payable-restore' || inputs.mode == 'multi-asset-payable-preflight'
         shell: bash
         timeout-minutes: 35
-        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" multi-asset-payable-restore
+        env:
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
+        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" "$MULTI_ASSET_MODE"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'multi-asset-payable-preflight'
+        with:
+          name: current-payable-settlement-preflight
+          path: ${{ env.MULTI_ASSET_WORK }}/settlement-preflight.json
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-payable-capture'
         with:

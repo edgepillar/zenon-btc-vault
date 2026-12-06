@@ -12,6 +12,9 @@ fetch_source() {
   test "$(git -C "$1" rev-parse HEAD)" = "$3"
 }
 fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
+if [[ "$MULTI_ASSET_MODE" == multi-asset-payable-preflight ]]; then
+  exit
+fi
 fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
 fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
 if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff || "$MULTI_ASSET_MODE" == multi-asset-payable-* ]]; then
