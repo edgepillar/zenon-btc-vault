@@ -1,0 +1,26 @@
+{
+  "core": {
+    "source": "fe258695d69f084eb52cd8e9b6445371677e1a1a",
+    "run": 47607344869,
+    "attempt": 1,
+    "job": 145948872805
+  },
+  "tools": {
+    "source": "645a5481541aba53adc2be8aa63005568b72d728",
+    "run": 47608387683,
+    "attempt": 1,
+    "job": 145952183272,
+    "compressor": {
+      "artifact": 15970656623,
+      "bytes": 85396168,
+      "archiveSha256": "3217953bcb5086392a943c6b49a788094d903fdfad3efc4ee65a8b482e6e3171",
+      "binarySha256": "bcffcaf3b665d9d615a0436f87e9bb71d7c7dfc7bb354c525a7fd093da96fa35"
+    },
+    "wrapper": {
+      "artifact": 15970611761,
+      "bytes": 91527066,
+      "archiveSha256": "4ab646174c802e785771b7c6d9260a9ca35943be620248cf70b11d7a5023fce5",
+      "binarySha256": "64aedf9d8a46b90d789cea9d8b9e8cd71c263e498ae24c80381a850ffc474154"
+    }
+  }
+}

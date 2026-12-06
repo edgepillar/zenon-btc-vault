@@ -60,10 +60,15 @@ case "$stage" in
   compress)
     check_digest "$INPUT_SHA256" proof.bin
     use_prover "$COMPRESSOR_SHA256" validity-compressor
+    compress_timeout=170m
+    if [[ "${PAYABLE_RECURSION:-}" == true ]]; then
+      timeout 90s ./validity-compressor guest-key | grep -Fxq "SETTLEMENT_COMPRESSOR_GUEST_KEY $GUEST_KEY"
+      compress_timeout=320m
+    fi
     reserve_spill 32
     ulimit -f 16384
     /usr/bin/time -f 'VALIDITY_RECURSION_SECONDS %e MAX_RSS_KIB %M EXIT %x' \
-      timeout --kill-after=20s 170m nice -n 8 ./validity-compressor compress-live "$JOURNAL" proof.bin compressed.bin
+      timeout --kill-after=20s "$compress_timeout" nice -n 8 ./validity-compressor compress-live "$JOURNAL" proof.bin compressed.bin
     timeout --kill-after=10s 7m ./validity-compressor verify-compressed "$JOURNAL" compressed.bin
     save_digest compressed.bin
     ;;

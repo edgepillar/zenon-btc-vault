@@ -111,6 +111,12 @@ qualified payable guest key, and the rebuilt guest ELF must match the
 original SHA-256. The payable compressor accepts a Core envelope within
 the same 2 GiB bound as the qualified host.
 
+The `payable_recursion` dispatch in Zeno evidence and Settlement checks
+selects the successful original Core producer and the pinned compressor
+and wrapper archives. Its three jobs verify compression, the BN254 outer
+proof and Groth16 in order. Each handoff records its input archive, proof
+digest and tool digest alongside the original guest and witness identity.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
