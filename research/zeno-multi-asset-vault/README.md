@@ -50,6 +50,14 @@ outpoint. The `multi-asset-contract` workflow mode runs these WASM checks
 with seeded admissions. It checks refusal of an unassigned outpoint,
 a foreign depositor and authorization before a deposit is registered.
 
+The `multi-asset-payable` mode uses the same freshly compiled module. The
+pinned native executor replays a single nine-call proposal with two registrar
+admissions, two payable registrations and five authorization calls. It checks
+the two asset credits, the authorization leaves, and compatibility of the
+canonical payable journal with the current module. The hosted run retains the
+synthetic witness and its checksum. Live admission and proof-bearing Settlement
+acceptance are separate qualification stages for this module.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
