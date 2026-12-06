@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-payable-preflight, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-payable-preflight, multi-asset-payable-recursion-tools, multi-asset-handoff]
         default: full
 
 permissions:
@@ -28,7 +28,7 @@ env:
 
 jobs:
   tools:
-    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated'
+    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated' || (github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-recursion-tools')
     runs-on: ubuntu-24.04
     timeout-minutes: 62
     env:
@@ -50,18 +50,21 @@ jobs:
         with:
           go-version: '1.25.4'
           cache: false
-      - name: Build the three proving tools from pinned sources with empty caches
+      - name: Build the selected proving tools from pinned sources with empty caches
         id: build
         timeout-minutes: 55
         shell: bash
+        env:
+          TOOLS_PROFILE: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'payable' || 'legacy' }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/zeno-proving-tools.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          bash research/zeno-validity-devnet/build-tools.sh "$work"
+          bash research/zeno-validity-devnet/build-tools.sh "$work" "$TOOLS_PROFILE"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_core
+        if: inputs.mode != 'multi-asset-payable-recursion-tools'
         with:
           name: zeno-release-tool-core
           path: ${{ env.VALIDITY_WORK }}/simple-go-host
@@ -72,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_compressor
         with:
-          name: zeno-release-tool-compressor
+          name: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'current-payable-compressor' || 'zeno-release-tool-compressor' }}
           path: ${{ env.VALIDITY_WORK }}/validity-compressor
           compression-level: 0
           if-no-files-found: error
@@ -81,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_wrapper
         with:
-          name: zeno-release-tool-wrapper
+          name: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'current-payable-wrapper' || 'zeno-release-tool-wrapper' }}
           path: ${{ env.VALIDITY_WORK }}/validity-wrapper
           compression-level: 0
           if-no-files-found: error
@@ -90,7 +93,7 @@ jobs:
   release:
     name: Isolated devnet and regtest
     needs: tools
-    if: ${{ !cancelled() && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
+    if: ${{ !cancelled() && inputs.mode != 'multi-asset-payable-recursion-tools' && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -391,6 +394,7 @@ jobs:
           retention-days: 90
 
   core:
+    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated'
     needs: tools
     runs-on: ubuntu-24.04
     timeout-minutes: 215

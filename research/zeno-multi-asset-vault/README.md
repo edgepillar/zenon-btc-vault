@@ -97,6 +97,12 @@ from Settlement records at the captured height and after the chain resumes.
 The lane checks that Batch 5 requires a proof and captures the read-only
 results. It sends no transactions.
 
+The `multi-asset-payable-recursion-tools` dispatch builds the compressor
+and Groth16 wrapper separately from Core proving. Both must report the
+qualified payable guest key, and the rebuilt guest ELF must match the
+original SHA-256. The payable compressor accepts a Core envelope within
+the same 2 GiB bound as the qualified host.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
