@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-handoff]
         default: full
 
 permissions:
@@ -619,9 +619,9 @@ jobs:
           retention-days: 90
 
   payable-guest:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-guest'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && contains(fromJSON('["multi-asset-payable-guest","multi-asset-payable-core"]'), inputs.mode)
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: ${{ inputs.mode == 'multi-asset-payable-core' && 358 || 55 }}
     env:
       CARGO_BUILD_JOBS: '3'
       RUSTFLAGS: '-C target-cpu=x86-64-v3'
@@ -630,6 +630,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        if: inputs.mode == 'multi-asset-payable-guest'
         with:
           go-version: '1.25.4'
           cache: false
@@ -642,19 +643,30 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/payable-guest.XXXXXX")"
           printf 'PAYABLE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           bash research/zeno-multi-asset-vault/fetch-capture.sh "$work"
+      - name: Verify the qualified payable guest
+        if: inputs.mode == 'multi-asset-payable-core'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/fetch-guest.sh "$PAYABLE_WORK"
       - name: Run the original witness with the current payable guest
+        if: inputs.mode == 'multi-asset-payable-guest'
         shell: bash
         run: bash research/zeno-multi-asset-vault/payable/ziren/execute.sh "$PAYABLE_WORK"
+      - name: Generate and verify the current payable Core proof
+        if: inputs.mode == 'multi-asset-payable-core'
+        shell: bash
+        run: bash research/zeno-multi-asset-vault/payable/ziren/prove-core.sh "$PAYABLE_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: current-payable-guest
+          name: ${{ inputs.mode == 'multi-asset-payable-core' && 'current-payable-core' || 'current-payable-guest' }}
           path: |
-            ${{ env.PAYABLE_WORK }}/qualified-guest/payable-host
-            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.json
-            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.sha256
+            ${{ env.PAYABLE_WORK }}/${{ inputs.mode == 'multi-asset-payable-core' && 'qualified-core/proof.bin' || 'qualified-guest/payable-host' }}
+            ${{ env.PAYABLE_WORK }}/${{ inputs.mode == 'multi-asset-payable-core' && 'qualified-core/proof.json' || 'qualified-guest/guest.json' }}
+            ${{ inputs.mode == 'multi-asset-payable-guest' && format('{0}/qualified-guest/guest.sha256', env.PAYABLE_WORK) || '' }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: ${{ inputs.mode == 'multi-asset-payable-core' && 30 || 14 }}
 
   multi-asset-handoff:
     if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff"]'), inputs.mode)

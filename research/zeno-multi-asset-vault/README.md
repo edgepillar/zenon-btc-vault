@@ -84,6 +84,12 @@ changes to the selected input range, caller and pre-state. The artifact
 records the resulting guest key, ELF digest, witness digest, journal and
 host executable digest for a subsequent proof run.
 
+The `multi-asset-payable-core` dispatch verifies that host archive and the
+original witness before running the Core prover on a fresh Linux runner.
+It verifies the proof and rejects a changed journal before publishing the
+proof and its provenance record. Recursion and Settlement submission are
+separate steps.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
