@@ -5,7 +5,7 @@ umask 077
 work="$1"
 profile="${2:-multi-asset-handoff}"
 case "$profile" in
-  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore) ;;
+  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore|multi-asset-payable-preflight|multi-asset-payable-submit) ;;
   *) exit 2 ;;
 esac
 repo="$(pwd -P)"
@@ -43,12 +43,31 @@ stop_owned_devnet() {
 }
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-if [[ "$profile" == multi-asset-payable-restore ]]; then
+if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-payable-preflight || "$profile" == multi-asset-payable-submit ]]; then
   capture="$work/capture"
-  replay="$work/replayed"
   test -s "$capture/checkpoint.tar"
-  mkdir -m 0700 "$replay"
-  cp "$capture/pending.json" "$replay/"
+  if [[ "$profile" == multi-asset-payable-submit ]]; then
+    [[ "${VAULT_FIXTURE_SHA256:?expected a selected proof fixture digest}" =~ ^[0-9a-f]{64}$ ]]
+    printf '%s  %s\n' "$VAULT_FIXTURE_SHA256" "$work/groth16/fixture.json" | sha256sum --check --strict
+  fi
+  if [[ "$profile" != multi-asset-payable-restore ]]; then
+    guest_pin="$repo/research/zeno-multi-asset-vault/payable/ziren/qualified-guest.json"
+    recorded_key="$(jq -er .guestKey research/zeno-settlement-proof/groth16-fixture.json)"
+    guest_key="$(jq -er .guestKey "$guest_pin")"
+    python3 -B research/zeno-settlement-proof/prepare-node.py "$node" "$recorded_key" "$guest_key" --payable
+    (
+      cd "$node"
+      timeout 6m go mod tidy -go=1.23.0
+      export VAULT_PAYABLE_WITNESS="$capture/proposal.json"
+      export VAULT_RECORDED_FIXTURE="$repo/research/zeno-settlement-proof/groth16-fixture.json"
+      export VAULT_PAYABLE_JOURNAL="$(jq -er .journal "$guest_pin")"
+      if [[ "$profile" == multi-asset-payable-submit ]]; then
+        export VAULT_PAYABLE_FIXTURE="$work/groth16/fixture.json"
+      fi
+      timeout 5m go test -mod=readonly -tags devnet -v \
+        -run '^TestVaultPayable(RequiresProofAtCapturedBatch|RefusesRecordedProof|Groth16BindsJournal)$' ./vm/embedded/implementation
+    )
+  fi
   nodes=(pillar pillar2 pillar3 observer rpc)
   trap 'result=$?; timeout 90s "${compose[@]}" down --timeout 45 || result=1; exit "$result"' EXIT
   timeout 12m "${compose[@]}" build pillar
@@ -57,6 +76,20 @@ if [[ "$profile" == multi-asset-payable-restore ]]; then
   timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
   timeout 10m python3 -B research/zeno-withdrawal/bootstrap.py
 
+  if [[ "$profile" != multi-asset-payable-restore ]]; then
+    timeout 3m python3 -B -m vault_evidence.payable_preflight "$work"
+    if [[ "$profile" == multi-asset-payable-submit ]]; then
+      devnet_command 18m flows/validity-submit.ts submit-payable "$work" "$guest_pin" "$VAULT_FIXTURE_SHA256"
+      python3 -B -m vault_evidence.payable_groth16 receipt "$work"
+    else
+      devnet_command 5m flows/validity-submit.ts preflight-payable "$work" "$guest_pin"
+    fi
+    exit
+  fi
+
+  replay="$work/replayed"
+  mkdir -m 0700 "$replay"
+  cp "$capture/pending.json" "$replay/"
   timeout 2m "$work/capture-witness" "$replay" "$artifact.wasm"
   for name in proposal.json assigned-inputs.json statement.json; do
     cmp "$capture/$name" "$replay/$name"

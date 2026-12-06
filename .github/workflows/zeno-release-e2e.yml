@@ -6,8 +6,11 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-payable-core, multi-asset-payable-preflight, multi-asset-payable-recursion-tools, multi-asset-payable-submit, multi-asset-handoff]
         default: full
+      payable_groth16:
+        description: Select the successful payable Groth16 producer as run ID, attempt and full commit separated by colons
+        type: string
 
 permissions:
   actions: read
@@ -28,7 +31,7 @@ env:
 
 jobs:
   tools:
-    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated'
+    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated' || (github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-recursion-tools')
     runs-on: ubuntu-24.04
     timeout-minutes: 62
     env:
@@ -50,18 +53,21 @@ jobs:
         with:
           go-version: '1.25.4'
           cache: false
-      - name: Build the three proving tools from pinned sources with empty caches
+      - name: Build the selected proving tools from pinned sources with empty caches
         id: build
         timeout-minutes: 55
         shell: bash
+        env:
+          TOOLS_PROFILE: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'payable' || 'legacy' }}
         run: |
           umask 077
           work="$(mktemp -d "$RUNNER_TEMP/zeno-proving-tools.XXXXXX")"
           printf 'VALIDITY_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          bash research/zeno-validity-devnet/build-tools.sh "$work"
+          bash research/zeno-validity-devnet/build-tools.sh "$work" "$TOOLS_PROFILE"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_core
+        if: inputs.mode != 'multi-asset-payable-recursion-tools'
         with:
           name: zeno-release-tool-core
           path: ${{ env.VALIDITY_WORK }}/simple-go-host
@@ -72,7 +78,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_compressor
         with:
-          name: zeno-release-tool-compressor
+          name: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'current-payable-compressor' || 'zeno-release-tool-compressor' }}
           path: ${{ env.VALIDITY_WORK }}/validity-compressor
           compression-level: 0
           if-no-files-found: error
@@ -81,7 +87,7 @@ jobs:
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         id: upload_wrapper
         with:
-          name: zeno-release-tool-wrapper
+          name: ${{ inputs.mode == 'multi-asset-payable-recursion-tools' && 'current-payable-wrapper' || 'zeno-release-tool-wrapper' }}
           path: ${{ env.VALIDITY_WORK }}/validity-wrapper
           compression-level: 0
           if-no-files-found: error
@@ -90,7 +96,7 @@ jobs:
   release:
     name: Isolated devnet and regtest
     needs: tools
-    if: ${{ !cancelled() && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
+    if: ${{ !cancelled() && inputs.mode != 'multi-asset-payable-recursion-tools' && (needs.tools.result == 'success' || (inputs.mode == 'capture' && needs.tools.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -391,6 +397,7 @@ jobs:
           retention-days: 90
 
   core:
+    if: inputs.mode == 'full' || inputs.mode == 'registered-proof-gated'
     needs: tools
     runs-on: ubuntu-24.04
     timeout-minutes: 215
@@ -619,9 +626,9 @@ jobs:
           retention-days: 90
 
   payable-guest:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-guest'
+    if: github.repository == 'edgepillar/zenon-btc-vault' && contains(fromJSON('["multi-asset-payable-guest","multi-asset-payable-core"]'), inputs.mode)
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: ${{ inputs.mode == 'multi-asset-payable-core' && 358 || 55 }}
     env:
       CARGO_BUILD_JOBS: '3'
       RUSTFLAGS: '-C target-cpu=x86-64-v3'
@@ -630,6 +637,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        if: inputs.mode == 'multi-asset-payable-guest'
         with:
           go-version: '1.25.4'
           cache: false
@@ -642,22 +650,33 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/payable-guest.XXXXXX")"
           printf 'PAYABLE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           bash research/zeno-multi-asset-vault/fetch-capture.sh "$work"
+      - name: Verify the qualified payable guest
+        if: inputs.mode == 'multi-asset-payable-core'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/fetch-guest.sh "$PAYABLE_WORK"
       - name: Run the original witness with the current payable guest
+        if: inputs.mode == 'multi-asset-payable-guest'
         shell: bash
         run: bash research/zeno-multi-asset-vault/payable/ziren/execute.sh "$PAYABLE_WORK"
+      - name: Generate and verify the current payable Core proof
+        if: inputs.mode == 'multi-asset-payable-core'
+        shell: bash
+        run: bash research/zeno-multi-asset-vault/payable/ziren/prove-core.sh "$PAYABLE_WORK"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: current-payable-guest
+          name: ${{ inputs.mode == 'multi-asset-payable-core' && 'current-payable-core' || 'current-payable-guest' }}
           path: |
-            ${{ env.PAYABLE_WORK }}/qualified-guest/payable-host
-            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.json
-            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.sha256
+            ${{ env.PAYABLE_WORK }}/${{ inputs.mode == 'multi-asset-payable-core' && 'qualified-core/proof.bin' || 'qualified-guest/payable-host' }}
+            ${{ env.PAYABLE_WORK }}/${{ inputs.mode == 'multi-asset-payable-core' && 'qualified-core/proof.json' || 'qualified-guest/guest.json' }}
+            ${{ inputs.mode == 'multi-asset-payable-guest' && format('{0}/qualified-guest/guest.sha256', env.PAYABLE_WORK) || '' }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: ${{ inputs.mode == 'multi-asset-payable-core' && 30 || 14 }}
 
   multi-asset-handoff:
-    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff"]'), inputs.mode)
+    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-payable-preflight", "multi-asset-handoff"]'), inputs.mode) || (github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-submit')
     permissions:
       actions: read
       contents: read
@@ -678,43 +697,22 @@ jobs:
           go-version: '1.26.0'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
+        if: contains(fromJSON('["multi-asset-handoff","multi-asset-payable-capture","multi-asset-payable-preflight","multi-asset-payable-submit"]'), inputs.mode)
         with:
           node-version: '24.17.0'
           package-manager-cache: false
-      - name: Execute the pinned multi-asset contract tests
+      - name: Prepare pinned sources and run the requested contract tests
         shell: bash
         env:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: bash research/zeno-multi-asset-vault/build-contract.sh
       - name: Prepare the native payable executor profile
-        if: startsWith(inputs.mode, 'multi-asset-payable')
+        if: contains(fromJSON('["multi-asset-payable","multi-asset-payable-capture","multi-asset-payable-restore"]'), inputs.mode)
         timeout-minutes: 7
         shell: bash
         env:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
-        run: |
-          umask 077
-          work="$MULTI_ASSET_WORK"
-          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((13 * 1024 * 1024 * 1024))"
-          research="$GITHUB_WORKSPACE/research"
-          shared="$work/zenon-network/go-zenon/common/vaultvalidity"
-          executor="$work/zeno/zeno-executor"
-          command="$executor/cmd/vault-payable-replay"
-          mkdir -p "$shared" "$command"
-          cp "$research/zeno-validity-statement/statement/statement.go" \
-            "$research/zeno-multi-asset-vault/payable/statement/payable.go" "$shared/"
-          cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
-            "$research/zeno-multi-asset-vault/payable/"*.go "$command/"
-          if [[ "$MULTI_ASSET_MODE" == multi-asset-payable-* ]]; then
-            cp "$research/zeno-validity-devnet/witness.go" "$research/zeno-multi-asset-vault/payable/capture/main.go" "$command/"
-            (cd "$executor" && timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/vault-payable-replay)
-            exit
-          fi
-          export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-          export VAULT_PAYABLE_WITNESS="$work/payable-witness.json"
-          (cd "$executor" && timeout 5m go test -mod=readonly -count=1 -v -run '^TestCurrentVaultPayableReplay$' ./cmd/vault-payable-replay)
-          (cd "$work" && sha256sum payable-witness.json > payable-witness.sha256 && cat payable-witness.sha256)
+        run: bash research/zeno-multi-asset-vault/build-payable-executor.sh
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-payable'
         with:
@@ -725,7 +723,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Check the pinned capture
-        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
+        if: contains(fromJSON('["multi-asset-handoff","multi-asset-payable-capture","multi-asset-payable-preflight","multi-asset-payable-submit"]'), inputs.mode)
         shell: bash
         env:
           GIT_CONFIG_COUNT: '2'
@@ -733,14 +731,7 @@ jobs:
           GIT_CONFIG_VALUE_0: 'ssh://git@github.com/'
           GIT_CONFIG_KEY_1: url.https://github.com/.insteadOf
           GIT_CONFIG_VALUE_1: 'git@github.com:'
-        run: |
-          cd "$MULTI_ASSET_WORK/devnet"
-          cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/capture.ts" flows/multi-asset-capture.ts
-          cp "$GITHUB_WORKSPACE/research/zeno-withdrawal/batch-proof.ts" flows/
-          cp "$GITHUB_WORKSPACE/research/zeno-validity-devnet/submit.ts" flows/validity-submit.ts
-          chmod 0644 config/gateway.json
-          timeout 8m npm ci --no-audit --no-fund
-          timeout 2m npm run typecheck
+        run: bash research/zeno-multi-asset-vault/prepare-devnet-flows.sh
       - name: Verify the isolated Settlement to Bitcoin handoff
         if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
         shell: bash
@@ -749,16 +740,36 @@ jobs:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" "$MULTI_ASSET_MODE"
       - name: Verify the pinned payable capture archive
-        if: inputs.mode == 'multi-asset-payable-restore'
+        if: contains(fromJSON('["multi-asset-payable-restore","multi-asset-payable-preflight","multi-asset-payable-submit"]'), inputs.mode)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash research/zeno-multi-asset-vault/fetch-capture.sh "$MULTI_ASSET_WORK"
-      - name: Replay the exact payable proposal from the restored checkpoint
-        if: inputs.mode == 'multi-asset-payable-restore'
+          PAYABLE_PRODUCER: ${{ inputs.payable_groth16 }}
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
+        run: |
+          bash research/zeno-multi-asset-vault/fetch-capture.sh "$MULTI_ASSET_WORK"
+          if [[ "$MULTI_ASSET_MODE" == multi-asset-payable-submit ]]; then
+            bash research/zeno-multi-asset-vault/payable/ziren/fetch-settlement-proof.sh "$MULTI_ASSET_WORK" "$PAYABLE_PRODUCER"
+          fi
+      - name: Qualify the exact payable proposal on the restored devnet
+        if: contains(fromJSON('["multi-asset-payable-restore","multi-asset-payable-preflight","multi-asset-payable-submit"]'), inputs.mode)
         shell: bash
-        timeout-minutes: 35
-        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" multi-asset-payable-restore
+        timeout-minutes: ${{ inputs.mode == 'multi-asset-payable-submit' && 60 || 35 }}
+        env:
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
+        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" "$MULTI_ASSET_MODE"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'multi-asset-payable-preflight' || inputs.mode == 'multi-asset-payable-submit'
+        with:
+          name: ${{ inputs.mode == 'multi-asset-payable-submit' && 'current-payable-settlement-acceptance' || 'current-payable-settlement-preflight' }}
+          path: |
+            ${{ env.MULTI_ASSET_WORK }}/settlement-preflight.json
+            ${{ env.MULTI_ASSET_WORK }}/${{ inputs.mode == 'multi-asset-payable-submit' && 'acceptance.json' || 'settlement-sdk-preflight.json' }}
+            ${{ inputs.mode == 'multi-asset-payable-submit' && format('{0}/submission.json', env.MULTI_ASSET_WORK) || '' }}
+            ${{ inputs.mode == 'multi-asset-payable-submit' && format('{0}/groth16/fixture.json', env.MULTI_ASSET_WORK) || '' }}
+            ${{ inputs.mode == 'multi-asset-payable-submit' && format('{0}/groth16/stage.json', env.MULTI_ASSET_WORK) || '' }}
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-payable-capture'
         with:

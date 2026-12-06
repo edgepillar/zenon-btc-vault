@@ -84,6 +84,40 @@ changes to the selected input range, caller and pre-state. The artifact
 records the resulting guest key, ELF digest, witness digest, journal and
 host executable digest for a subsequent proof run.
 
+The `multi-asset-payable-core` dispatch verifies that host archive and the
+original witness before running the Core prover on a fresh Linux runner.
+It verifies the proof and rejects a changed journal before publishing the
+proof and its provenance record. Recursion and Settlement submission are
+separate steps.
+
+The `multi-asset-payable-preflight` dispatch installs the payable proof gate
+on the pinned disposable devnet and restores the original checkpoint. The
+producer and RPC independently reconstruct the journal and input-chain end
+from Settlement records at the captured height and after the chain resumes.
+The lane checks that Batch 5 requires a proof. It also verifies the
+pending ordinal proofs, empty batch and anchor, cursor, and both asset
+credits against the captured Bitcoin amounts. The preflight sends no
+transactions.
+
+The `multi-asset-payable-submit` dispatch selects a successful Groth16
+producer by run, attempt and commit. It checks the archive and its full
+Core-to-Groth16 lineage, then binds the guest, verifier key, journal and
+public inputs to the restored proposal. The isolated devnet submits the
+commitment and retains the send and receive identifiers and the batch,
+cursor and anchor proofs through the release-eligibility height.
+
+The `multi-asset-payable-recursion-tools` dispatch builds the compressor
+and Groth16 wrapper separately from Core proving. Both must report the
+qualified payable guest key, and the rebuilt guest ELF must match the
+original SHA-256. The payable compressor accepts a Core envelope within
+the same 2 GiB bound as the qualified host.
+
+The `payable_recursion` dispatch in Zeno evidence and Settlement checks
+selects the successful original Core producer and the pinned compressor
+and wrapper archives. Its three jobs verify compression, the BN254 outer
+proof and Groth16 in order. Each handoff records its input archive, proof
+digest and tool digest alongside the original guest and witness identity.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest

@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      payable_recursion:
+        description: Wrap the verified current payable Core proof into Groth16
+        type: boolean
+        default: false
       replay_taproot_capture:
         description: Replay the recorded Taproot capture archive
         type: boolean
@@ -54,7 +58,7 @@ env:
 
 jobs:
   release-proof:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true)
+    if: inputs.payable_recursion != true && inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -317,7 +321,7 @@ jobs:
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
 
   evidence:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.payable_recursion != true && inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -382,7 +386,7 @@ jobs:
           timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
 
   settlement:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.payable_recursion != true && inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -422,7 +426,7 @@ jobs:
             ./vm/embedded ./vm/embedded/implementation
 
   execution:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.payable_recursion != true && inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -659,5 +663,137 @@ jobs:
         with:
           name: proof-b-build-audit
           path: ${{ env.AUDIT_WORK }}/evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
+
+  payable-compress:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.payable_recursion == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    permissions: {actions: read, contents: read}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.prove.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Select bounded payable proof and tool archives
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/select-recursion-inputs.sh compress
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          github-token: ${{ github.token }}
+          path: ${{ env.VALIDITY_WORK }}
+          run-id: ${{ steps.inputs.outputs.input_run }}
+          artifact-ids: ${{ steps.inputs.outputs.input_id }}
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          github-token: ${{ github.token }}
+          path: ${{ env.VALIDITY_WORK }}
+          run-id: ${{ steps.inputs.outputs.tool_run }}
+          artifact-ids: ${{ steps.inputs.outputs.tool_id }}
+      - name: Compress the qualified payable Core proof
+        id: prove
+        run: bash research/zeno-multi-asset-vault/payable/ziren/run-recursion-stage.sh compress
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: current-payable-compressed-${{ github.run_attempt }}
+          path: |
+            ${{ env.VALIDITY_WORK }}/compressed.bin
+            ${{ env.VALIDITY_WORK }}/stage.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  payable-outer:
+    needs: payable-compress
+    runs-on: ubuntu-24.04
+    timeout-minutes: 135
+    permissions: {actions: read, contents: read}
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.prove.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Select bounded payable proof and tool archives
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT: ${{ needs.payable-compress.outputs.artifact_id }}
+          INPUT_SHA256: ${{ needs.payable-compress.outputs.sha256 }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/select-recursion-inputs.sh outer
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          path: ${{ env.VALIDITY_WORK }}
+          artifact-ids: ${{ steps.inputs.outputs.input_id }}
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          github-token: ${{ github.token }}
+          path: ${{ env.VALIDITY_WORK }}
+          run-id: ${{ steps.inputs.outputs.tool_run }}
+          artifact-ids: ${{ steps.inputs.outputs.tool_id }}
+      - name: Verify the payable outer STARK
+        id: prove
+        env:
+          INPUT_SHA256: ${{ needs.payable-compress.outputs.sha256 }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/run-recursion-stage.sh outer
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        id: upload
+        with:
+          name: current-payable-outer-${{ github.run_attempt }}
+          path: |
+            ${{ env.VALIDITY_WORK }}/outer.bin
+            ${{ env.VALIDITY_WORK }}/stage.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 30
+
+  payable-groth16:
+    needs: payable-outer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 215
+    permissions: {actions: read, contents: read}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Select bounded payable proof and tool archives
+        id: inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_ARTIFACT: ${{ needs.payable-outer.outputs.artifact_id }}
+          INPUT_SHA256: ${{ needs.payable-outer.outputs.sha256 }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/select-recursion-inputs.sh groth16
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          path: ${{ env.VALIDITY_WORK }}
+          artifact-ids: ${{ steps.inputs.outputs.input_id }}
+      - uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        with:
+          digest-mismatch: error
+          github-token: ${{ github.token }}
+          path: ${{ env.VALIDITY_WORK }}
+          run-id: ${{ steps.inputs.outputs.tool_run }}
+          artifact-ids: ${{ steps.inputs.outputs.tool_id }}
+      - name: Generate and verify the payable Groth16 proof
+        id: prove
+        env:
+          INPUT_SHA256: ${{ needs.payable-outer.outputs.sha256 }}
+        run: bash research/zeno-multi-asset-vault/payable/ziren/run-recursion-stage.sh groth16
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: current-payable-groth16-${{ github.run_attempt }}
+          path: |
+            ${{ env.VALIDITY_WORK }}/fixture.json
+            ${{ env.VALIDITY_WORK }}/stage.json
+          compression-level: 0
           if-no-files-found: error
           retention-days: 90
