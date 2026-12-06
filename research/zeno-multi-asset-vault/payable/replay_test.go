@@ -48,17 +48,23 @@ func replayInput(t *testing.T, index uint64, sender types.Address, args codec.In
 	}}
 }
 
-func deployment(t *testing.T, module []byte, owner types.Address) (types.Hash, types.Hash, []batchLeaf) {
+func deployment(t *testing.T, module []byte, owner types.Address) (types.Hash, types.Hash, []batchLeaf, uint64) {
 	t.Helper()
 	codeHash := types.NewHash(module)
 	meta := (codec.ContractMetadata{Version: codec.ContractMetadataVersion, UpgradePolicy: codec.PolicyImmutable}).Encode()
+	chunkCount := uint32((len(module) + wasm.MaxDeployChunkData - 1) / wasm.MaxDeployChunkData)
 	stream := &proposalInputs{inputs: []ledger.Input{
 		replayInput(t, 0, owner, codec.DeployStartArgs{
-			CodeHash: codeHash, MetadataHash: types.NewHash(meta), TotalSize: uint64(len(module)), ChunkCount: 1, Metadata: meta,
+			CodeHash: codeHash, MetadataHash: types.NewHash(meta), TotalSize: uint64(len(module)), ChunkCount: chunkCount, Metadata: meta,
 		}, nil),
-		replayInput(t, 1, owner, codec.DeployChunkArgs{CodeHash: codeHash, ChunkIndex: 0, ChunkHash: codeHash}, module),
-		replayInput(t, 2, owner, codec.DeployFinalizeArgs{CodeHash: codeHash}, nil),
 	}}
+	for chunk := range slices.Chunk(module, wasm.MaxDeployChunkData) {
+		index := uint64(len(stream.inputs))
+		args := codec.DeployChunkArgs{CodeHash: codeHash, ChunkIndex: uint32(index - 1), ChunkHash: types.NewHash(chunk)}
+		stream.inputs = append(stream.inputs, replayInput(t, index, owner, args, chunk))
+	}
+	finalizeIndex := uint64(len(stream.inputs))
+	stream.inputs = append(stream.inputs, replayInput(t, finalizeIndex, owner, codec.DeployFinalizeArgs{CodeHash: codeHash}, nil))
 	plugin, err := wasm.New(wasm.Config{NetworkName: "devnet", CodeStorePath: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
@@ -71,8 +77,8 @@ func deployment(t *testing.T, module []byte, owner types.Address) (types.Hash, t
 	if err != nil {
 		t.Fatal(err)
 	}
-	deployed, ok, err := driver.NextBatchTo(2)
-	if err != nil || !ok || len(deployed.Receipts) != 3 {
+	deployed, ok, err := driver.NextBatchTo(finalizeIndex)
+	if err != nil || !ok || len(deployed.Receipts) != len(stream.inputs) {
 		t.Fatalf("deployment batch failed: %v", err)
 	}
 	for _, receipt := range deployed.Receipts {
@@ -80,9 +86,10 @@ func deployment(t *testing.T, module []byte, owner types.Address) (types.Hash, t
 			t.Fatalf("deployment returned %s at input %d", receipt.Status, receipt.InputIndex)
 		}
 	}
-	contract := deployed.Receipts[2].ContractID
-	stream.inputs = append(stream.inputs, replayInput(t, 3, owner, codec.BuyStorageArgs{ContractID: contract, Bytes: 4096}, nil))
-	funded, ok, err := driver.NextBatchTo(3)
+	contract := deployed.Receipts[finalizeIndex].ContractID
+	storageIndex := uint64(len(stream.inputs))
+	stream.inputs = append(stream.inputs, replayInput(t, storageIndex, owner, codec.BuyStorageArgs{ContractID: contract, Bytes: 4096}, nil))
+	funded, ok, err := driver.NextBatchTo(storageIndex)
 	if err != nil || !ok || len(funded.Receipts) != 1 || funded.Receipts[0].Status != codec.StatusSuccess {
 		t.Fatalf("storage batch failed: %v", err)
 	}
@@ -111,7 +118,7 @@ func deployment(t *testing.T, module []byte, owner types.Address) (types.Hash, t
 		ordered = append(ordered, batchLeaf{Path: path, Value: value})
 	}
 	slices.SortFunc(ordered, func(a, b batchLeaf) int { return bytes.Compare(a.Path[:], b.Path[:]) })
-	return contract, funded.Commitment.PostStateRoot, ordered
+	return contract, funded.Commitment.PostStateRoot, ordered, uint64(len(stream.inputs))
 }
 
 func TestCurrentVaultPayableReplay(t *testing.T) {
@@ -148,7 +155,7 @@ func TestCurrentVaultPayableReplay(t *testing.T) {
 	}
 	alice, bob := types.PubKeyToAddress([]byte{1}), types.PubKeyToAddress([]byte{2})
 	registrar := types.ParseAddressPanic("z1qq6eg8n43g032hanpsfp02qcdmv7zfj3y2lt5d")
-	contract, parent, leaves := deployment(t, module, alice)
+	contract, parent, leaves, ordinal := deployment(t, module, alice)
 	termsA := vaultTerms{types.NewHash([]byte("synthetic outpoint A")), 0, types.NewHash([]byte("recipient A")), codec.AssetIDFromZTS(types.ZnnTokenStandard), 1_000_000}
 	termsB := vaultTerms{types.NewHash([]byte("synthetic outpoint B")), 1, types.NewHash([]byte("recipient B")), codec.AssetIDFromZTS(types.QsrTokenStandard), 1_250_000}
 	altered := termsA
@@ -171,8 +178,8 @@ func TestCurrentVaultPayableReplay(t *testing.T) {
 		{method: "authorize", owner: alice, terms: termsA, abort: 7},
 	}
 	w := payableWitness{
-		Schema: 2, Ordinal: 4, Contract: contract, Module: module, Leaves: leaves,
-		Start: statement.Seed(chainID, domainID, 2, 4, parent),
+		Schema: 2, Ordinal: ordinal, Contract: contract, Module: module, Leaves: leaves,
+		Start: statement.Seed(chainID, domainID, 2, ordinal, parent),
 	}
 	for i, call := range calls {
 		args := codec.CallL2Args{TargetContract: contract, PlasmaLimit: 20_000_000}
@@ -187,7 +194,7 @@ func TestCurrentVaultPayableReplay(t *testing.T) {
 			binary.BigEndian.PutUint64(args.DepositAmount[24:], call.terms.amount)
 		}
 		args.Payload = call.terms.calldata(selectors[call.method], termsPrefix)
-		w.Inputs = append(w.Inputs, replayInput(t, 11+3*uint64(i), call.owner, args, nil))
+		w.Inputs = append(w.Inputs, replayInput(t, ordinal+7+3*uint64(i), call.owner, args, nil))
 	}
 	result, err := executePayableBatch(w, codec.BatchCommitment{
 		DomainID: domainID, BatchID: 2, ExecutorID: alice, PreStateRoot: parent,
