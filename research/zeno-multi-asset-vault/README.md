@@ -94,8 +94,16 @@ The `multi-asset-payable-preflight` dispatch installs the payable proof gate
 on the pinned disposable devnet and restores the original checkpoint. The
 producer and RPC independently reconstruct the journal and input-chain end
 from Settlement records at the captured height and after the chain resumes.
-The lane checks that Batch 5 requires a proof and captures the read-only
-results. It sends no transactions.
+The lane checks that Batch 5 requires a proof. It also verifies the
+pending ordinal proofs, empty batch and anchor, cursor, and both asset
+credits against the captured Bitcoin amounts. The preflight sends no
+transactions.
+
+The payable submission entry takes a selected Groth16 fixture digest.
+It checks the guest, verifier key, journal and recursion public inputs
+before the executor submits the commitment. It retains the exact send
+and receive identifiers and the batch, cursor and anchor proofs from
+acceptance through the release-eligibility height.
 
 The `multi-asset-payable-recursion-tools` dispatch builds the compressor
 and Groth16 wrapper separately from Core proving. Both must report the

@@ -5,7 +5,7 @@ umask 077
 work="$1"
 profile="${2:-multi-asset-handoff}"
 case "$profile" in
-  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore|multi-asset-payable-preflight) ;;
+  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore|multi-asset-payable-preflight|multi-asset-payable-submit) ;;
   *) exit 2 ;;
 esac
 repo="$(pwd -P)"
@@ -43,12 +43,17 @@ stop_owned_devnet() {
 }
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-payable-preflight ]]; then
+if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-payable-preflight || "$profile" == multi-asset-payable-submit ]]; then
   capture="$work/capture"
   test -s "$capture/checkpoint.tar"
-  if [[ "$profile" == multi-asset-payable-preflight ]]; then
+  if [[ "$profile" == multi-asset-payable-submit ]]; then
+    [[ "${VAULT_FIXTURE_SHA256:?expected a selected proof fixture digest}" =~ ^[0-9a-f]{64}$ ]]
+    printf '%s  %s\n' "$VAULT_FIXTURE_SHA256" "$work/groth16/fixture.json" | sha256sum --check --strict
+  fi
+  if [[ "$profile" != multi-asset-payable-restore ]]; then
+    guest_pin="$repo/research/zeno-multi-asset-vault/payable/ziren/qualified-guest.json"
     recorded_key="$(jq -er .guestKey research/zeno-settlement-proof/groth16-fixture.json)"
-    guest_key="$(jq -er .guestKey research/zeno-multi-asset-vault/payable/ziren/qualified-guest.json)"
+    guest_key="$(jq -er .guestKey "$guest_pin")"
     python3 -B research/zeno-settlement-proof/prepare-node.py "$node" "$recorded_key" "$guest_key" --payable
     (
       cd "$node"
@@ -65,8 +70,13 @@ if [[ "$profile" == multi-asset-payable-restore || "$profile" == multi-asset-pay
   timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
   timeout 10m python3 -B research/zeno-withdrawal/bootstrap.py
 
-  if [[ "$profile" == multi-asset-payable-preflight ]]; then
+  if [[ "$profile" != multi-asset-payable-restore ]]; then
     timeout 3m python3 -B -m vault_evidence.payable_preflight "$work"
+    if [[ "$profile" == multi-asset-payable-submit ]]; then
+      devnet_command 18m flows/validity-submit.ts submit-payable "$work" "$guest_pin" "$VAULT_FIXTURE_SHA256"
+    else
+      devnet_command 5m flows/validity-submit.ts preflight-payable "$work" "$guest_pin"
+    fi
     exit
   fi
 
