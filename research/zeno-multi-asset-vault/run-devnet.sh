@@ -5,7 +5,7 @@ umask 077
 work="$1"
 profile="${2:-multi-asset-handoff}"
 case "$profile" in
-  multi-asset-handoff|multi-asset-payable-capture) ;;
+  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore) ;;
   *) exit 2 ;;
 esac
 repo="$(pwd -P)"
@@ -42,6 +42,29 @@ stop_owned_devnet() {
   exit "$result"
 }
 
+artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
+if [[ "$profile" == multi-asset-payable-restore ]]; then
+  capture="$work/capture"
+  replay="$work/replayed"
+  test -s "$capture/checkpoint.tar"
+  mkdir -m 0700 "$replay"
+  cp "$capture/pending.json" "$replay/"
+  nodes=(pillar pillar2 pillar3 observer rpc)
+  trap 'result=$?; timeout 90s "${compose[@]}" down --timeout 45 || result=1; exit "$result"' EXIT
+  timeout 12m "${compose[@]}" build pillar
+  timeout 2m "${compose[@]}" create --no-build "${nodes[@]}"
+  sudo timeout 3m python3 -B research/zeno-validity-devnet/checkpoint.py restore "$capture/checkpoint.tar"
+  timeout 4m "${compose[@]}" up -d --no-build --pull never "${nodes[@]}"
+  timeout 10m python3 -B research/zeno-withdrawal/bootstrap.py
+
+  timeout 2m "$work/capture-witness" "$replay" "$artifact.wasm"
+  for name in proposal.json assigned-inputs.json statement.json; do
+    cmp "$capture/$name" "$replay/$name"
+  done
+  printf '%s\n' 'VAULT_PAYABLE_RESTORE_VERIFIED proposal, assigned proofs and journal match the original capture'
+  exit
+fi
+
 bash .github/scripts/install-bitcoind.sh "$work"
 (
   export CARGO_HOME="$work/spv-cargo" CARGO_TARGET_DIR="$work/spv-target"
@@ -72,7 +95,6 @@ for ((attempt = 0; attempt < 90; attempt++)); do
 done
 test "$ready" = 1
 
-artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
 if [[ "$profile" == multi-asset-payable-capture ]]; then
   devnet_command 28m flows/multi-asset-capture.ts "$artifact" "$work" "$repo" "$profile"
   timeout 2m "$work/capture-witness" "$work" "$artifact.wasm"

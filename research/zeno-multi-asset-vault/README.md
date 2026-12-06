@@ -70,6 +70,13 @@ payable journal for the current module. The archive binds those inputs,
 the cleanly stopped Zenon checkpoint and both original Bitcoin packages
 with a SHA-256 manifest. The selected batch is pending at capture time.
 
+The `multi-asset-payable-restore` dispatch checks the exact PR #48 archive
+and restores its cold databases in fresh devnet volumes. It independently
+replays the assigned inputs through the pinned native executor and requires
+the original proposal, assignment proofs and journal bytes. The restore
+runs without the executor service, proof submission or Bitcoin broadcast.
+[Original capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47602345901/artifacts/15968294435)
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
