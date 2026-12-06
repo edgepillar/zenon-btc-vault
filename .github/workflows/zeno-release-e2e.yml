@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-handoff]
         default: full
 
 permissions:
@@ -618,6 +618,44 @@ jobs:
           compression-level: 0
           retention-days: 90
 
+  payable-guest:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.mode == 'multi-asset-payable-guest'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      CARGO_BUILD_JOBS: '3'
+      RUSTFLAGS: '-C target-cpu=x86-64-v3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.25.4'
+          cache: false
+      - name: Verify the pinned payable capture archive
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/payable-guest.XXXXXX")"
+          printf 'PAYABLE_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          bash research/zeno-multi-asset-vault/fetch-capture.sh "$work"
+      - name: Run the original witness with the current payable guest
+        shell: bash
+        run: bash research/zeno-multi-asset-vault/payable/ziren/execute.sh "$PAYABLE_WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: current-payable-guest
+          path: |
+            ${{ env.PAYABLE_WORK }}/qualified-guest/payable-host
+            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.json
+            ${{ env.PAYABLE_WORK }}/qualified-guest/guest.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
   multi-asset-handoff:
     if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff"]'), inputs.mode)
     permissions:
@@ -648,50 +686,7 @@ jobs:
         shell: bash
         env:
           MULTI_ASSET_MODE: ${{ inputs.mode }}
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/multi-asset-vault.XXXXXX")"
-          printf 'MULTI_ASSET_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          fetch_source() {
-            mkdir -p "$(dirname "$1")"
-            git init --quiet "$1"
-            timeout 120s git -C "$1" fetch --quiet --depth 1 "$2" "$3"
-            git -C "$1" checkout --quiet --detach FETCH_HEAD
-            test "$(git -C "$1" rev-parse HEAD)" = "$3"
-          }
-          fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
-          fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
-          fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
-          if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff || "$MULTI_ASSET_MODE" == multi-asset-payable-* ]]; then
-            fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
-          fi
-          (
-            cd "$work/zeno/zeno-executor"
-            GOTOOLCHAIN=local GOWORK=off timeout 5m go build \
-              -mod=readonly -trimpath -o "$work/zeno-exec" ./cmd/zeno-exec
-          )
-          cd "$work/sdk"
-          rustc --version
-          cargo fetch --locked
-          cp -R "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/contract" examples/multi_asset_vault
-          cargo update --workspace --offline
-          python3 -B - <<'PY'
-          import subprocess
-          import tomllib
-          from pathlib import Path
-
-          old = tomllib.loads(subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], text=True))
-          new = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
-          new["package"].remove({
-              "name": "multi_asset_vault", "version": "0.1.0",
-              "dependencies": ["sha3", "zeno-contract", "zeno-testing"],
-          })
-          if new != old:
-              raise SystemExit("Only the local vault package may change the SDK lock")
-          PY
-          cargo build --locked --package cargo-zeno
-          ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
-          ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
+        run: bash research/zeno-multi-asset-vault/build-contract.sh
       - name: Prepare the native payable executor profile
         if: startsWith(inputs.mode, 'multi-asset-payable')
         timeout-minutes: 7

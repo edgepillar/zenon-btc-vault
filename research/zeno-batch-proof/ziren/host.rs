@@ -6,9 +6,10 @@ use zkm_sdk::{
 };
 
 const ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/vault-guest"));
-const WITNESS_LIMIT: u64 = 49_152;
-const PROOF_LIMIT: u64 = 536_870_912;
-const MAX_CYCLES: u64 = 300_000_000;
+const PAYABLE: bool = option_env!("ZENO_PAYABLE_GUEST").is_some();
+const WITNESS_LIMIT: u64 = if PAYABLE { 131_072 } else { 49_152 };
+const PROOF_LIMIT: u64 = if PAYABLE { 2_147_483_648 } else { 536_870_912 };
+const MAX_CYCLES: u64 = if PAYABLE { 1_200_000_000 } else { 300_000_000 };
 
 fn read_witness(path: &str) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -46,13 +47,15 @@ fn stdin(raw: &[u8]) -> ZKMStdin {
 
 fn reject(client: &ProverClient, name: &str, witness: &Value) {
     let raw = serde_json::to_vec(witness).expect("encode control witness");
-    assert!(
-        client
-            .execute(ELF, &stdin(&raw))
-            .max_cycles(MAX_CYCLES)
-            .run()
-            .is_err(),
-        "{name} unexpectedly executed successfully"
+    let error = client
+        .execute(ELF, &stdin(&raw))
+        .max_cycles(MAX_CYCLES)
+        .run()
+        .expect_err("modified witness unexpectedly executed successfully");
+    assert_eq!(
+        error.to_string(),
+        "execution failed with exit code 1",
+        "{name} did not reach an explicit guest refusal",
     );
     println!("BATCH_GUEST_REJECTED {name}");
 }
@@ -69,8 +72,13 @@ fn controls(client: &ProverClient, raw: &[u8]) {
     reject(client, "reordered-inputs", &changed);
 
     let mut changed = witness.clone();
-    changed["inputs"][1]["Ctx"]["L1Sender"] = witness["inputs"][0]["Ctx"]["L1Sender"].clone();
-    assert_ne!(changed, witness, "sender control must change the witness");
+    let inputs = changed["inputs"].as_array_mut().expect("input array");
+    let sender = inputs[0]["Ctx"]["L1Sender"].clone();
+    let other = inputs
+        .iter_mut()
+        .find(|input| input["Ctx"]["L1Sender"] != sender)
+        .expect("expected inputs from distinct senders");
+    other["Ctx"]["L1Sender"] = sender;
     reject(client, "substituted-sender", &changed);
 
     let mut changed = witness;
