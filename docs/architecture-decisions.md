@@ -6,7 +6,8 @@
   isolated multi-asset contract and Phase 1 handoff at `7dca093`.
 - [PR #20](https://github.com/edgepillar/zenon-btc-vault/pull/20) is frozen at
   [`vault-payable-ziren-2026-12-05`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-ziren-2026-12-05).
-  The isolated devnet accepted the seven-call batch at Momentum 140.
+  The isolated devnet accepted the seven-call batch at Momentum 140. The
+  same run verified Proof B and confirmed both original Bitcoin packages.
   [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957)
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
