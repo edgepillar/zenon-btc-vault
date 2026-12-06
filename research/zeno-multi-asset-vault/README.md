@@ -77,6 +77,13 @@ the original proposal, assignment proofs and journal bytes. The restore
 runs without the executor service, proof submission or Bitcoin broadcast.
 [Original capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47602345901/artifacts/15968294435)
 
+The `multi-asset-payable-guest` dispatch builds a Linux Ziren host and
+guest from pinned sources for the same capture. The guest pins the current
+immutable Vault WASM hash. It must reproduce the captured journal and refuse
+changes to the selected input range, caller and pre-state. The artifact
+records the resulting guest key, ELF digest, witness digest, journal and
+host executable digest for a subsequent proof run.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest
