@@ -393,9 +393,11 @@ async function capture(ctx: Ctx) {
   }
   const foreignAdmission = await admit(user, 0, 1, 9)
   await foreignAdmission.at("latest")
+  const admissions: Tracked[] = []
   for (const index of targets.keys()) {
-    await (await admit(admin, index, index)).at("latest")
+    admissions.push(await admit(admin, index, index))
   }
+  await Promise.all(admissions.map((receipt) => receipt.at("latest")))
   const duplicateAdmission = await admit(admin, 0, 1, 10)
   await duplicateAdmission.at("latest")
 
@@ -428,7 +430,10 @@ async function capture(ctx: Ctx) {
     approvals.push(await call(owner, "authorize", index))
   }
   const replay = await call(owners[0], "authorize", 0, 7)
+  const latestApprovals = approvals.map((receipt) => receipt.at("latest"))
   const controls = Promise.all([foreignAdmission, duplicateAdmission, foreign, wrongAsset, replay].map(async (receipt) => {
+    // Settlement accepts the queued approvals before it can include the replay receipt.
+    if (receipt === replay) await Promise.all(latestApprovals)
     // The finalization wait begins after the batch is visible in Settlement.
     await receipt.at("latest")
     await receipt.at("finalized")
@@ -436,7 +441,7 @@ async function capture(ctx: Ctx) {
 
   const captures = Promise.all(owners.map(async (owner, index) => {
     // Capture the batch's views before the gateway prunes its historical state.
-    const latest: ReceiptResult = await approvals[index].at("latest")
+    const latest: ReceiptResult = await latestApprovals[index]
     const batch = latest.batchId
     const contract = await ctx.contracts.contract(contractId, batch)
     const target = targets[index]
