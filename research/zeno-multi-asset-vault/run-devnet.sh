@@ -3,6 +3,11 @@ set -euo pipefail
 umask 077
 
 work="$1"
+profile="${2:-multi-asset-handoff}"
+case "$profile" in
+  multi-asset-handoff|multi-asset-payable-capture) ;;
+  *) exit 2 ;;
+esac
 repo="$(pwd -P)"
 test "${GITHUB_ACTIONS:-}" = true
 test "$(uname -s)" = Linux
@@ -68,5 +73,20 @@ done
 test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
+if [[ "$profile" == multi-asset-payable-capture ]]; then
+  devnet_command 28m flows/multi-asset-capture.ts "$artifact" "$work" "$repo" "$profile"
+  timeout 2m "$work/capture-witness" "$work" "$artifact.wasm"
+  timeout 4m "${compose[@]}" stop --timeout 45 pillar pillar2 pillar3 observer rpc
+  sudo timeout 3m python3 -B research/zeno-validity-devnet/checkpoint.py save "$work/checkpoint.tar"
+  sudo chown --reference="$work" "$work/checkpoint.tar"
+  chmod 0600 "$work/checkpoint.tar"
+  (
+    cd "$work"
+    sha256sum pending.json assigned-inputs.json proposal.json statement.json checkpoint.tar \
+      bitcoin-handoff.json bitcoin-blocks.json registrations.json targets.json verified-funding.json > capture.sha256
+    cat capture.sha256
+  )
+  exit
+fi
 # The approval batch finalizes separately, then the L1 receive and receipt trackers settle.
-devnet_command 70m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
+devnet_command 70m flows/multi-asset-capture.ts "$artifact" "$work" "$repo" "$profile"

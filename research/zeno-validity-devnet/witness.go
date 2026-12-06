@@ -69,9 +69,12 @@ func checkCheckpoint(client *znnd.Client, pending pendingCapture) error {
 	return nil
 }
 
-func readInputs(pending pendingCapture, client *znnd.Client, reader *settlement.Reader, view *settlement.View) ([]ledger.Input, error) {
-	const inputTotal = setupBatches + callCount
-	last, ok, err := view.DomainInputOrdinal(domainID, inputTotal-1)
+func readInputs(pending pendingCapture, client *znnd.Client, reader *settlement.Reader, view *settlement.View, setupCount int) ([]ledger.Input, error) {
+	inputTotal := setupCount + len(pending.Sends)
+	if setupCount < 1 || len(pending.Sends) == 0 || inputTotal > 64 {
+		return nil, errors.New("invalid captured input range")
+	}
+	last, ok, err := view.DomainInputOrdinal(domainID, uint64(inputTotal-1))
 	if err != nil || !ok {
 		return nil, errors.New("last admitted ordinal is unavailable")
 	}
@@ -89,14 +92,14 @@ func readInputs(pending pendingCapture, client *znnd.Client, reader *settlement.
 		if err != nil || !ok {
 			return nil, fmt.Errorf("read accepted input %d: %v", i, err)
 		}
-		if i >= setupBatches {
+		if i >= setupCount {
 			ordinal, ok, err := view.DomainInputOrdinal(domainID, uint64(i))
 			if err != nil || !ok {
 				return nil, fmt.Errorf("missing admitted ordinal %d", i)
 			}
 			decoded, err := codec.DecodeInput(input.Payload)
 			if err != nil || decoded.SourceAccountBlockHash != ordinal.SourceAccountBlockHash ||
-				decoded.SourceAccountBlockHash != pending.Sends[i-setupBatches].Hash || input.Ctx.GlobalInputIndex != ordinal.GlobalInputIndex {
+				decoded.SourceAccountBlockHash != pending.Sends[i-setupCount].Hash || input.Ctx.GlobalInputIndex != ordinal.GlobalInputIndex {
 				return nil, fmt.Errorf("selected send differs at ordinal %d", i)
 			}
 		}
@@ -105,7 +108,7 @@ func readInputs(pending pendingCapture, client *znnd.Client, reader *settlement.
 	return inputs, nil
 }
 
-func replaySetup(work string, view *settlement.View, inputs []ledger.Input, pending pendingCapture) ([]batchLeaf, types.Hash, error) {
+func replaySetup(work string, view *settlement.View, inputs []ledger.Input, pending pendingCapture, setupCount int) ([]batchLeaf, types.Hash, error) {
 	var parent types.Hash
 	plugin, err := wasm.New(wasm.Config{NetworkName: "devnet", CodeStorePath: filepath.Join(work, "setup-code")})
 	if err != nil {
@@ -122,35 +125,41 @@ func replaySetup(work string, view *settlement.View, inputs []ledger.Input, pend
 		return nil, parent, err
 	}
 	leaves := make(map[types.Hash][]byte)
-	for id := uint64(0); id < setupBatches; id++ {
+	for id := uint64(0); id < pending.Batch; id++ {
 		entry, ok, err := view.BatchEntry(domainID, id)
 		if err != nil || !ok || entry.PreStateRoot != parent {
 			return nil, parent, fmt.Errorf("missing or unchained setup batch %d", id)
 		}
+		start := stream.next
 		result, ok, err := driver.NextBatchTo(entry.LastInputSeq)
-		if err != nil || !ok || stream.next != int(id)+1 {
+		if err != nil || !ok || stream.next <= start || stream.next > setupCount {
 			return nil, parent, fmt.Errorf("replay setup batch %d: %v", id, err)
 		}
 		if err := settlement.EntryMatches(entry, result.Commitment); err != nil {
 			return nil, parent, fmt.Errorf("setup batch %d: %w", id, err)
 		}
 		records, err := codec.DecodeBundle(result.Bundle)
-		if err != nil || len(records) != 1 {
+		if err != nil || len(records) != stream.next-start {
 			return nil, parent, fmt.Errorf("decode setup batch %d: %v", id, err)
 		}
-		effects, err := codec.DecodeExecutionResult(records[0].ExecutionResult)
-		if err != nil {
-			return nil, parent, err
-		}
-		for _, change := range effects.StateDiff {
-			key := types.Hash(change.Key)
-			if change.Value == nil {
-				delete(leaves, key)
-			} else {
-				leaves[key] = bytes.Clone(change.Value)
+		for _, record := range records {
+			effects, err := codec.DecodeExecutionResult(record.ExecutionResult)
+			if err != nil {
+				return nil, parent, err
+			}
+			for _, change := range effects.StateDiff {
+				key := types.Hash(change.Key)
+				if change.Value == nil {
+					delete(leaves, key)
+				} else {
+					leaves[key] = bytes.Clone(change.Value)
+				}
 			}
 		}
 		parent = entry.PostStateRoot
+	}
+	if stream.next != setupCount {
+		return nil, parent, errors.New("setup replay did not consume the captured prefix")
 	}
 	ordered := make([]batchLeaf, 0, len(leaves))
 	for path, value := range leaves {
@@ -208,8 +217,12 @@ func proveAuthorization(work string, pending pendingCapture, store *state.Store,
 }
 
 func writeOutput(work, name string, value any) error {
+	return writeBoundedOutput(work, name, value, maxWitnessSize)
+}
+
+func writeBoundedOutput(work, name string, value any, limit int) error {
 	raw, err := json.Marshal(value)
-	if err != nil || len(raw) >= maxWitnessSize {
+	if err != nil || len(raw) >= limit {
 		return errors.New("bounded capture encoding failed")
 	}
 	file, err := os.OpenFile(filepath.Join(work, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
@@ -258,11 +271,11 @@ func run(work string) error {
 	if err != nil || count != setupBatches+callCount {
 		return errors.New("expected exactly three outstanding inputs")
 	}
-	inputs, err := readInputs(pending, client, reader, view)
+	inputs, err := readInputs(pending, client, reader, view, setupBatches)
 	if err != nil {
 		return err
 	}
-	leaves, parent, err := replaySetup(work, view, inputs, pending)
+	leaves, parent, err := replaySetup(work, view, inputs, pending, setupBatches)
 	if err != nil {
 		return err
 	}
@@ -301,15 +314,4 @@ func run(work string) error {
 		Journal  string `json:"journal"`
 		ChainEnd string `json:"chainEnd"`
 	}{hex.EncodeToString(journal[:]), hex.EncodeToString(end[:])})
-}
-
-func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "expected the owned devnet work directory")
-		os.Exit(2)
-	}
-	if err := run(os.Args[1]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
 }

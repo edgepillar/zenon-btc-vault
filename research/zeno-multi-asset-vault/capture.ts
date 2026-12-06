@@ -8,17 +8,19 @@ import {
   zenoSelectorV1, type ReadResult, type ReceiptResult,
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
-import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, WITHDRAWAL_DELAY, keyPair, waitFor, waitHeight } from "../src/devnet.js"
+import { ADMIN_DELAY, CHAIN_ID, CONFIRMATION_DEPTH, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, WITHDRAWAL_DELAY, keyPair, waitFor, waitHeight } from "../src/devnet.js"
 import { observeBatch, proveBatch } from "./batch-proof.js"
 import {
-  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user,
+  PLASMA_LIMIT, ZNN_ASSET, buyStorage, docker, expectStatus, flow, release, relay, send, track, user,
   type Ctx, type Tracked,
 } from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const EXECUTOR_CHAIN = Buffer.from("fde2e7378673984ee52a4a1d79dea6d6df4061a8f3cfe3ecd33329b3592c82cf", "hex")
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
-const [artifact, work, repo] = process.argv.slice(2)
+const [artifact, work, repo, profile = "multi-asset-handoff"] = process.argv.slice(2)
+assert.ok(["multi-asset-handoff", "multi-asset-payable-capture"].includes(profile))
+const capturePayable = profile === "multi-asset-payable-capture"
 const bitcoinVerifier = join(work, "spv-target", "debug", "phase-a-bitcoin-spv")
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
@@ -42,6 +44,7 @@ function runBitcoinFixture(mode: string, view: RefundView = "recorded") {
     "python3", [
       "-B", "-m", "vault_evidence.multi_asset_regtest", mode, work, join(work, "bitcoind"),
       "--bitcoin-proof-verifier", bitcoinVerifier, "--refund-view", view,
+      ...(capturePayable && mode === "prepare" ? ["--handoff"] : []),
     ],
     { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 64 * 1024 },
   )
@@ -122,8 +125,9 @@ async function deploy(ctx: Ctx) {
   const { hash } = await send(user, api.deployContractFinalize(DOMAIN_ID, plan.codeHash, plan.fee))
   const deployed = await track(ctx, "immutable multi-asset vault", hash, (r) => expectStatus(r, "SUCCESS")).at("pending")
   const vault = { contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash, deployFee: plan.fee }
-  await (await buyStorage(ctx, vault, 4096n)).at("pending")
-  return vault
+  const storage = await buyStorage(ctx, vault, 4096n)
+  await storage.at("pending")
+  return { ...vault, storage }
 }
 
 async function reconcileRefund(
@@ -348,8 +352,8 @@ async function capture(ctx: Ctx) {
 
   const vault = await deploy(ctx)
   const contractId = vault.contractId.toString()
-  const owners = [user, admin, user]
-  const tokens = [ZNN_ZTS, QSR_ZTS, ZNN_ZTS]
+  const owners = capturePayable ? [user, admin] : [user, admin, user]
+  const tokens = [ZNN_ZTS, QSR_ZTS, ZNN_ZTS].slice(0, owners.length)
   const assets = tokens.map((token) => settlement.assetIdFromZts(token))
   const scope = { schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, contract: contractId, module: vault.codeHash }
   const authorizers = owners.map((owner, index) => ({
@@ -368,22 +372,63 @@ async function capture(ctx: Ctx) {
   assert.match(bitcoinFunding.selection.observerTip, /^[0-9a-f]{64}$/)
   assert.notEqual(bitcoinFunding.tip, bitcoinFunding.selection.observerTip)
   const targets = bitcoinFunding.targets as Target[]
-  assert.equal(targets.length, 3)
+  assert.equal(targets.length, owners.length)
   for (const target of targets) {
     assert.match(target.txid, /^[0-9a-f]{64}$/)
     assert.match(target.recipient, /^[0-9a-f]{64}$/)
     assert.ok(Number.isInteger(target.vout) && target.vout >= 0 && target.vout <= 0xffffffff)
     assert.ok(Number.isSafeInteger(target.sats) && target.sats >= 330)
   }
-  assert.equal(new Set(targets.map((target) => `${target.txid}:${target.vout}`)).size, 3)
+  assert.equal(new Set(targets.map((target) => `${target.txid}:${target.vout}`)).size, owners.length)
   console.log(preparedBitcoin.stdout.trim())
-  const admit = async (caller: KeyPair, index: number, ownerIndex: number, abortCode = 0) => {
+  const sendAdmission = (caller: KeyPair, index: number, ownerIndex: number) => {
     const { txid, vout, sats, recipient } = targets[index]
     const data = prepareCall(vault.iface, "admit_funding", [
       Buffer.from(txid, "hex"), BigInt(vout), owners[ownerIndex].address.toString(),
       assets[index].getBytes(), BigInt(sats), Buffer.from(recipient, "hex"),
     ])
-    const { hash } = await send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
+    return send(caller, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data))
+  }
+  const sendVaultCall = (caller: KeyPair, method: "register" | "authorize", index: number, asset = assets[index]) => {
+    const { txid, vout, sats, recipient } = targets[index]
+    const args = [Buffer.from(txid, "hex"), BigInt(vout)]
+    const payout = [BigInt(sats), Buffer.from(recipient, "hex")]
+    const data = prepareCall(vault.iface, method, method === "register" ? [...args, ...payout] : [...args, asset.getBytes(), ...payout])
+    const tx = method === "register"
+      ? api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data, tokens[index], BigInt(sats))
+      : api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data)
+    return send(caller, tx)
+  }
+
+  if (capturePayable) {
+    const batch = (await vault.storage.at("latest")).batchId + 1
+    await docker("stop", ctx.executor)
+    assert.equal(await docker("inspect", "-f", "{{.State.Running}}", ctx.executor), "false")
+    const sends = [
+      await sendAdmission(admin, 0, 0), await sendAdmission(admin, 1, 1),
+      await sendVaultCall(user, "register", 0), await sendVaultCall(admin, "register", 1),
+      await sendVaultCall(admin, "authorize", 0), await sendVaultCall(user, "authorize", 0, assets[1]),
+      await sendVaultCall(user, "authorize", 0), await sendVaultCall(admin, "authorize", 1),
+      await sendVaultCall(user, "authorize", 0),
+    ].map(({ hash, receiveHeight }) => ({ hash: hash.toString(), receiveHeight }))
+    const minimum = Math.max(...sends.map(({ receiveHeight }) => receiveHeight)) + CONFIRMATION_DEPTH
+    const head = await waitFor("the nine payable calls to reach a confirmed v3 Momentum", 120_000, async () => {
+      const current = await ctx.zenon.ledger.getFrontierMomentum()
+      return current.height >= minimum && current.version === 3 && current.stateRoot ? current : undefined
+    })
+    assert.equal(head.chainIdentifier, CHAIN_ID)
+    assert.equal(await api.getBatch(DOMAIN_ID, batch), null, "The payable proposal was already accepted")
+    await writeFile(join(work, "pending.json"), JSON.stringify({
+      schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, batch, genesis: GENESIS, height: head.height,
+      hash: head.hash.toString(), root: head.stateRoot!.toString(), contract: contractId,
+      moduleHash: vault.codeHash, submitter: keyPair("executor").address.toString(), sends,
+    }) + "\n", { flag: "wx", mode: 0o600 })
+    console.log(`VAULT_PAYABLE_PENDING batch=${batch} height=${head.height} calls=${sends.length}`)
+    return
+  }
+
+  const admit = async (caller: KeyPair, index: number, ownerIndex: number, abortCode = 0) => {
+    const { hash } = await sendAdmission(caller, index, ownerIndex)
     return track(ctx, `admit funding ${index}, expected code ${abortCode}`, hash, (r) => {
       expectStatus(r, abortCode === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contractId)
@@ -401,15 +446,8 @@ async function capture(ctx: Ctx) {
   const duplicateAdmission = await admit(admin, 0, 1, 10)
   await duplicateAdmission.at("latest")
 
-  const call = async (caller: KeyPair, method: string, index: number, abortCode = 0, asset = assets[index]) => {
-    const { txid, vout, sats, recipient } = targets[index]
-    const args = [Buffer.from(txid, "hex"), BigInt(vout)]
-    const payout = [BigInt(sats), Buffer.from(recipient, "hex")]
-    const data = prepareCall(vault.iface, method, method === "register" ? [...args, ...payout] : [...args, asset.getBytes(), ...payout])
-    const tx = method === "register"
-      ? api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data, tokens[index], BigInt(sats))
-      : api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data)
-    const { hash } = await send(caller, tx)
+  const call = async (caller: KeyPair, method: "register" | "authorize", index: number, abortCode = 0, asset = assets[index]) => {
+    const { hash } = await sendVaultCall(caller, method, index, asset)
     return track(ctx, `${method} vault ${index}, expected code ${abortCode}`, hash, (r) => {
       expectStatus(r, abortCode === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contractId)
@@ -513,4 +551,4 @@ async function capture(ctx: Ctx) {
   await writeFile(join(work, "multi-asset-release.json"), final, { flag: "wx", mode: 0o600 })
 }
 
-flow("multi-asset-regtest-authorizations", capture)
+flow(capturePayable ? profile : "multi-asset-regtest-authorizations", capture)
