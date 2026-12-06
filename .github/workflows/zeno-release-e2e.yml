@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-handoff]
         default: full
 
 permissions:
@@ -619,7 +619,7 @@ jobs:
           retention-days: 90
 
   multi-asset-handoff:
-    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-handoff"]'), inputs.mode)
+    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-handoff"]'), inputs.mode)
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -639,7 +639,7 @@ jobs:
           go-version: '1.26.0'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: inputs.mode == 'multi-asset-handoff'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
         with:
           node-version: '24.17.0'
           package-manager-cache: false
@@ -661,7 +661,7 @@ jobs:
           fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
           fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
           fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
-          if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff ]]; then
+          if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff || "$MULTI_ASSET_MODE" == multi-asset-payable-capture ]]; then
             fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
           fi
           (
@@ -691,10 +691,12 @@ jobs:
           cargo build --locked --package cargo-zeno
           ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
           ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault
-      - name: Replay the current Vault as one payable batch
-        if: inputs.mode == 'multi-asset-payable'
+      - name: Prepare the native payable executor profile
+        if: inputs.mode == 'multi-asset-payable' || inputs.mode == 'multi-asset-payable-capture'
         timeout-minutes: 7
         shell: bash
+        env:
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
         run: |
           umask 077
           work="$MULTI_ASSET_WORK"
@@ -708,6 +710,11 @@ jobs:
             "$research/zeno-multi-asset-vault/payable/statement/payable.go" "$shared/"
           cp "$research/zeno-validity-statement/proposal.go" "$research/zeno-batch-proof/batch-witness.go" \
             "$research/zeno-multi-asset-vault/payable/"*.go "$command/"
+          if [[ "$MULTI_ASSET_MODE" == multi-asset-payable-capture ]]; then
+            cp "$research/zeno-validity-devnet/witness.go" "$research/zeno-multi-asset-vault/payable/capture/main.go" "$command/"
+            (cd "$executor" && timeout 5m go build -mod=readonly -trimpath -o "$work/capture-witness" ./cmd/vault-payable-replay)
+            exit
+          fi
           export VAULT_PAYABLE_WASM="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
           export VAULT_PAYABLE_WITNESS="$work/payable-witness.json"
           (cd "$executor" && timeout 5m go test -mod=readonly -count=1 -v -run '^TestCurrentVaultPayableReplay$' ./cmd/vault-payable-replay)
@@ -722,7 +729,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Check the pinned capture
-        if: inputs.mode == 'multi-asset-handoff'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
         shell: bash
         env:
           GIT_CONFIG_COUNT: '2'
@@ -739,10 +746,30 @@ jobs:
           timeout 8m npm ci --no-audit --no-fund
           timeout 2m npm run typecheck
       - name: Verify the isolated Settlement to Bitcoin handoff
-        if: inputs.mode == 'multi-asset-handoff'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
         shell: bash
         timeout-minutes: 75
-        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK"
+        env:
+          MULTI_ASSET_MODE: ${{ inputs.mode }}
+        run: bash research/zeno-multi-asset-vault/run-devnet.sh "$MULTI_ASSET_WORK" "$MULTI_ASSET_MODE"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'multi-asset-payable-capture'
+        with:
+          name: multi-asset-payable-capture
+          path: |
+            ${{ env.MULTI_ASSET_WORK }}/pending.json
+            ${{ env.MULTI_ASSET_WORK }}/assigned-inputs.json
+            ${{ env.MULTI_ASSET_WORK }}/proposal.json
+            ${{ env.MULTI_ASSET_WORK }}/statement.json
+            ${{ env.MULTI_ASSET_WORK }}/checkpoint.tar
+            ${{ env.MULTI_ASSET_WORK }}/bitcoin-handoff.json
+            ${{ env.MULTI_ASSET_WORK }}/bitcoin-blocks.json
+            ${{ env.MULTI_ASSET_WORK }}/registrations.json
+            ${{ env.MULTI_ASSET_WORK }}/targets.json
+            ${{ env.MULTI_ASSET_WORK }}/verified-funding.json
+            ${{ env.MULTI_ASSET_WORK }}/capture.sha256
+          if-no-files-found: error
+          retention-days: 90
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mode == 'multi-asset-handoff'
         with:

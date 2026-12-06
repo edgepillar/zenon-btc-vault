@@ -58,6 +58,18 @@ canonical payable journal with the current module. The hosted run retains the
 synthetic witness and its checksum. Live admission and proof-bearing Settlement
 acceptance are separate qualification stages for this module.
 
+The `multi-asset-payable-capture` mode deploys the current WASM and funds
+two Taproot outputs with signed sponsor children on Bitcoin regtest. A
+walletless node restores the checked Bitcoin tip and preflights both original
+packages. The fixture stops the executor after the deployment and storage
+batches have reached Settlement. It admits the same nine-call range on the
+isolated devnet and selects a v3 Momentum observed by both Zenon nodes.
+The native capture verifies each assigned input against that state root,
+replays the accepted setup prefix and derives the pending commitment and
+payable journal for the current module. The archive binds those inputs,
+the cleanly stopped Zenon checkpoint and both original Bitcoin packages
+with a SHA-256 manifest. The selected batch is pending at capture time.
+
 The `multi-asset-handoff` mode of the
 [Zeno release workflow](../../.github/workflows/zeno-release-e2e.yml)
 runs the contract checks and exercises three funded Bitcoin Core regtest

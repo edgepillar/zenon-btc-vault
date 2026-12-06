@@ -34,6 +34,15 @@ REFUND_FEE_SATS = 1_500
 REFUND_DESCENDANTS = 6
 REFUND_VIEWS = ("recorded", "reconfirmed", "delivery")
 FUNDING_PROFILE = "regtest-vault-funding-v1"
+MAX_HANDOFF_HEIGHT = 120
+MAX_HANDOFF_BLOCK = 16 * 1024
+MAX_HANDOFF_CHAIN = 256 * 1024
+HANDOFF_LIMITS = {
+    "bitcoin-blocks.json": 2 * MAX_HANDOFF_CHAIN + 4096,
+    "registrations.json": 16_384,
+    "targets.json": 2_048,
+    "verified-funding.json": 64 * 1024,
+}
 
 
 def emit(path, item):
@@ -92,11 +101,48 @@ def verify_refund_key_authorization(rpc, approval, claim, withdrawal, item, fund
             "The refund key did not authorize these release terms")
 
 
-def prepare(work, bitcoind, verifier=None):
+def capture_handoff_chain(rpc, verified_tip):
+    height = rpc.call("getblockcount")
+    require(0 < height <= MAX_HANDOFF_HEIGHT and rpc.call("getblockhash", 0) == REGTEST_GENESIS and
+            rpc.call("getbestblockhash") == verified_tip, "Expected the verified short regtest chain")
+    blocks = []
+    total = 0
+    for index in range(1, height + 1):
+        block = rpc.call("getblock", rpc.call("getblockhash", index), 0)
+        require(160 <= len(block) <= 2 * MAX_HANDOFF_BLOCK and len(block) % 2 == 0,
+                "Unexpected regtest block size")
+        total += len(block) // 2
+        require(total <= MAX_HANDOFF_CHAIN, "Regtest handoff exceeded its chain size limit")
+        blocks.append(block)
+    return {"schema": 1, "genesis": REGTEST_GENESIS, "tip": verified_tip, "height": height, "blocks": blocks}
+
+
+def verify_handoff_packages(work, bitcoind, chain, registrations, policy):
+    datadir = work / "bitcoin-probe"
+    datadir.mkdir(mode=0o700)
+    with start_regtest(bitcoind, datadir, disable_wallet=True) as rpc:
+        require(rpc.call("getblockhash", 0) == chain["genesis"] and rpc.call("getblockcount") == 0,
+                "Expected a fresh walletless Bitcoin regtest node")
+        for block in chain["blocks"]:
+            require(rpc.call("submitblock", block) is None, "Bitcoin Core refused a handoff block")
+        require(rpc.call("getblockcount") == chain["height"] and rpc.call("getbestblockhash") == chain["tip"],
+                "The walletless node did not restore the verified Bitcoin tip")
+        for item, claim in zip(registrations, policy["authorizers"]):
+            withdrawal = Withdrawal(**item["withdrawal"])
+            funding = taproot_funding_block(item)
+            verify_refund_key_authorization(rpc, policy, claim, withdrawal, item, funding)
+            require_open_window(rpc, withdrawal, funding)
+            register_taproot_release(rpc, withdrawal, item["signed"], funding, item["signedChild"])
+        require(not rpc.call("getrawmempool"), "Checking the packages changed the walletless mempool")
+
+
+def prepare(work, bitcoind, verifier=None, *, handoff=False):
     policy = read_json(work / "registration-policy.json", 4_096)
     terms = policy["authorizers"]
     require(len(terms) in (2, 3), "Expected two payouts with an optional refund vault")
-    require(len(terms) == 2 or verifier is not None, "Vault admission requires a Bitcoin funding verifier")
+    require((len(terms) == 2 and not handoff) or verifier is not None,
+            "Vault admission requires a Bitcoin funding verifier")
+    require(not handoff or len(terms) == 2, "The paired handoff requires two authorized payouts")
     datadir = work / "bitcoin"
     datadir.mkdir(mode=0o700)
     with start_regtest(bitcoind, datadir) as rpc:
@@ -140,13 +186,15 @@ def prepare(work, bitcoind, verifier=None):
                 "miner": miner, "relayer": relayer, "sponsor": sponsor, "fundingAuthorization": proof,
             }
             verify_refund_key_authorization(rpc, policy, terms[index], withdrawal, registration, funding)
+            if handoff:
+                registration["signedChild"] = child
             if index == 2:
                 registration["refund"] = sign_refund(rpc, outpoint, depositor, sats - REFUND_FEE_SATS)
                 registration["refundScript"] = rpc.call("validateaddress", depositor)["scriptPubKey"]
             registrations.append(registration)
         rpc.call("unloadwallet", "recipient", False)
         require(not rpc.call("getrawmempool"), "Preparing the vaults changed the mempool")
-        if len(terms) == 3:
+        if len(terms) == 3 or handoff:
             rpc.call("generatetoaddress", 1, miner)
             observer_dir = work / "bitcoin-observer"
             observer_dir.mkdir(mode=0o700)
@@ -155,8 +203,21 @@ def prepare(work, bitcoind, verifier=None):
                 funding = prove_funding(rpc, observer, work, verifier, registrations)
             emit(work / "verified-funding.json", funding)
             print(f'PASS: verified {len(registrations)} Bitcoin funding outputs before vault admission at tip {funding["tip"]}')
+        if handoff:
+            chain = capture_handoff_chain(rpc, funding["tip"])
     emit(work / "registrations.json", registrations)
     emit(work / "targets.json", [target(Withdrawal(**item["withdrawal"])) for item in registrations])
+    if handoff:
+        verify_handoff_packages(work, bitcoind, chain, registrations, policy)
+        emit(work / "bitcoin-blocks.json", chain)
+        digests = {}
+        for name, limit in HANDOFF_LIMITS.items():
+            with (work / name).open("rb") as source:
+                raw = source.read(limit + 1)
+            require(0 < len(raw) <= limit, f"Bitcoin handoff file exceeds its limit: {name}")
+            digests[name] = sha256(raw).hexdigest()
+        emit(work / "bitcoin-handoff.json", {"schema": 1, "files": digests})
+        print("PASS: walletless Bitcoin Core checked both original signed payout and sponsor packages")
 
 
 def confirm_bitcoin_refund(rpc, withdrawal, item):
@@ -472,11 +533,12 @@ if __name__ == "__main__":
     parser.add_argument("work", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("--bitcoin-proof-verifier", "--bitcoin-refund-verifier", type=Path)
+    parser.add_argument("--handoff", action="store_true", help="Retain paired regtest packages and their funding chain")
     parser.add_argument("--refund-view", choices=REFUND_VIEWS, default="recorded")
     parser.add_argument("--reconfirmed", dest="refund_view", action="store_const", const="reconfirmed")
     args = parser.parse_args()
     if args.mode == "prepare":
-        prepare(args.work, args.bitcoind, args.bitcoin_proof_verifier)
+        prepare(args.work, args.bitcoind, args.bitcoin_proof_verifier, handoff=args.handoff)
     elif args.mode == "confirm":
         confirm(args.work, args.bitcoind, args.bitcoin_proof_verifier)
     elif args.mode == "extend-refund-observer":
