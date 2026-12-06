@@ -15,8 +15,8 @@ MAX_ARCHIVE_BYTES = 100 * 1024
 
 
 @contextmanager
-def checked_archive(stream, byte_count, expected_digest, limits):
-    require(0 < byte_count <= MAX_ARCHIVE_BYTES, "Evidence archive exceeds its transport limit")
+def checked_archive(stream, byte_count, expected_digest, limits, *, max_archive_bytes=MAX_ARCHIVE_BYTES):
+    require(0 < byte_count <= max_archive_bytes, "Evidence archive exceeds its transport limit")
     data = stream.read(byte_count + 1)
     require(len(data) == byte_count and sha256(data).digest() == digest32(expected_digest),
             "Evidence archive does not match its original digest and size")
@@ -45,8 +45,14 @@ def verify_manifest(root, name, limits):
     for line in read_member(root, name, limits[name]).decode("ascii").splitlines():
         digest, member = line.split("  ", 1)
         require(member in expected and member not in manifest, "Unexpected evidence manifest entry")
-        require(sha256(read_member(root, member, limits[member])).digest() == digest32(digest),
-                "Evidence member does not match the manifest")
+        with (root / member).open("rb") as source:
+            actual = sha256()
+            size = 0
+            while chunk := source.read(min(1024**2, limits[member] + 1 - size)):
+                size += len(chunk)
+                require(size <= limits[member], "Unexpected evidence member size")
+                actual.update(chunk)
+        require(size > 0 and actual.digest() == digest32(digest), "Evidence member does not match the manifest")
         manifest[member] = digest
     require(set(manifest) == expected, "Evidence manifest is incomplete")
     return manifest
