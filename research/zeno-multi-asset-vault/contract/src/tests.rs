@@ -237,15 +237,21 @@ fn a_refunded_vault_returns_its_registered_deposit_once() {
     let current_claim = (outpoint.0, outpoint.1, replacement_block, 44u64);
     let refund = domain.call(&contract, &owner, "claim_refund", current_claim);
     refund.assert_success();
-    assert_eq!(
-        refund.outbox,
-        [Outbox {
-            source_contract: contract.id().to_bytes(),
-            recipient: owner.address(),
-            asset: ZNN,
-            amount,
-        }]
-    );
+    assert!(refund.outbox.is_empty());
+    let claim_key = sha3_256(&[&[0x09], &txid, &vout]);
+    let claim_path = contract.leaf_path(&claim_key);
+    assert!(refund.state_diff.iter().any(|write| {
+        write.path == claim_path && write.value.as_ref().is_some_and(|value| value.len() == 8)
+    }));
+    let header_digest = Hash32::new([11; 32]);
+    for caller in [&owner, &foreign] {
+        let delivery = domain.call(
+            &contract, caller, "approve_refund_delivery",
+            (outpoint.0, outpoint.1, 44u64, refund_txid, replacement_block, header_digest, header_digest),
+        );
+        delivery.assert_error(&VaultError::UnauthorizedRegistrar);
+        assert!(delivery.outbox.is_empty());
+    }
     domain
         .call(&contract, &owner, "claim_refund", current_claim)
         .assert_error(&VaultError::RefundAlreadyClaimed);

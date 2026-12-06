@@ -11,11 +11,12 @@ import { AccountBlockTemplate, Hash, QSR_ZTS, ZNN_ZTS, settlement, type KeyPair 
 import { ADMIN_DELAY, CHAIN_ID, DOMAIN_ID, MAX_BATCH_WITHDRAWAL, WITHDRAWAL_DELAY, keyPair, waitFor, waitHeight } from "../src/devnet.js"
 import { observeBatch, proveBatch } from "./batch-proof.js"
 import {
-  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user, withdrawalState,
+  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, release, relay, send, track, user,
   type Ctx, type Tracked,
 } from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
+const EXECUTOR_CHAIN = Buffer.from("fde2e7378673984ee52a4a1d79dea6d6df4061a8f3cfe3ecd33329b3592c82cf", "hex")
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
 const [artifact, work, repo] = process.argv.slice(2)
 const bitcoinVerifier = join(work, "spv-target", "debug", "phase-a-bitcoin-spv")
@@ -47,7 +48,7 @@ function runBitcoinFixture(mode: string, view: RefundView = "recorded") {
 }
 
 async function recheckBitcoinRefund(
-  stage: "record" | "hold" | "reanchor" | "claim" | "defer-release" | "relay" | "release",
+  stage: "record" | "hold" | "reanchor" | "claim" | "defer-release" | "approve" | "relay" | "release",
   target: Target, refund: BitcoinRefund, view: RefundView = "recorded",
 ) {
   const { stdout } = await runBitcoinFixture(`recheck-${stage}`, view)
@@ -78,6 +79,22 @@ function refundRevision(receipt: ReceiptResult) {
   const revision = receipt.globalInputIndex
   assert.ok(Number.isSafeInteger(revision) && revision >= 0)
   return revision
+}
+
+function refundDeliveryCommitment(
+  contractId: string, target: Target, claimInput: number, refund: BitcoinRefund,
+  headers: { primary: string; observer: string },
+) {
+  const vout = Buffer.alloc(4)
+  vout.writeUInt32BE(target.vout)
+  const claim = Buffer.alloc(8)
+  claim.writeBigUInt64BE(BigInt(claimInput))
+  return hex(sha3(Buffer.concat([
+    Buffer.from("zenon-btc-vault/refund-delivery/v1\0", "ascii"),
+    EXECUTOR_CHAIN, Buffer.from(contractId, "hex"), Buffer.from(target.txid, "hex"), vout, claim,
+    Buffer.from(refund.txid, "hex"), Buffer.from(refund.block, "hex"),
+    Buffer.from(headers.primary, "hex"), Buffer.from(headers.observer, "hex"),
+  ])))
 }
 
 function proveView(read: ReadResult, batch: number, root: string, view: string, params: Record<string, string>) {
@@ -126,7 +143,7 @@ async function reconcileRefund(
       expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contractId)
       assert.equal(r.receipt.abortCode, code)
-      if (method === "claim_refund" && code === 0) {
+      if (method === "approve_refund_delivery" && code === 0) {
         assert.equal(r.outbox.length, 1)
         const item = r.outbox[0]
         assert.equal(item.kind, "L1_WITHDRAWAL")
@@ -179,52 +196,93 @@ async function reconcileRefund(
   const latest = await claim.at("latest")
   assert.ok(Number.isSafeInteger(latest.globalInputIndex) && latest.globalInputIndex >= 0)
   const ownerOutpoint = [l1Caller(owner.address).getBytes(), ...outpoint]
-  const reads = await Promise.all(([
+  type Leaf = readonly [string, string | null, (Uint8Array | bigint)[]]
+  const readLeaves = (batch: number, leaves: readonly Leaf[]) => Promise.all(leaves.map(async ([name, expected, keys]) => {
+    const key = hex(zenoSelectorV1.storageKey(vault.iface, name, keys))
+    const storage = await ctx.contracts.storage(contractId, key, batch)
+    return { name, expected, key, storage }
+  }))
+  const proveLeaves = async (batch: number, reads: Awaited<ReturnType<typeof readLeaves>>) => {
+    const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
+    const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, batch, height)
+    const entry = await proveBatch(snapshot, snapshot.checkpoint, DOMAIN_ID, batch)
+    const root = String(entry.postStateRoot).toLowerCase().replace(/^0x/, "")
+    for (const { expected, key, storage } of reads) {
+      proveView(storage, batch, root, "storage", { contractId, key })
+      assert.equal(storage.result.value, expected)
+      assert.equal(storage.result.present, expected !== null)
+    }
+    return {
+      checkpoint: snapshot.checkpoint, batchProof: snapshot.stateProof,
+      storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
+    }
+  }
+  const claimReads = await readLeaves(latest.batchId, [
     ["bitcoin_refunds", refundTxid, outpoint],
     ["refund_anchors", replacement.block, outpoint],
     ["refund_anchor_revisions", BigInt(activeRevision).toString(16).padStart(16, "0"), outpoint],
     ["refund_claims", BigInt(latest.globalInputIndex).toString(16).padStart(16, "0"), outpoint],
     ["authorizations", null, ownerOutpoint],
-  ] as const).map(async ([name, expected, keys]) => {
-    const key = hex(zenoSelectorV1.storageKey(vault.iface, name, keys))
-    const storage = await ctx.contracts.storage(contractId, key, latest.batchId)
-    return { name, expected, key, storage }
-  }))
+    ["refund_deliveries", null, outpoint],
+  ])
   await invoke(owner, "claim_refund", activeClaim, 16)
-  await claim.at("finalized")
-  const height = (await ctx.zenon.ledger.getFrontierMomentum()).height
-  const snapshot = await observeBatch(ctx.zenon.ledger, DOMAIN_ID, latest.batchId, height)
-  const entry = await proveBatch(snapshot, snapshot.checkpoint, DOMAIN_ID, latest.batchId)
-  const root = String(entry.postStateRoot).toLowerCase().replace(/^0x/, "")
-  for (const { expected, key, storage } of reads) {
-    proveView(storage, latest.batchId, root, "storage", { contractId, key })
-    assert.equal(storage.result.value, expected)
-    assert.equal(storage.result.present, expected !== null)
-  }
+  const finalizedClaim = await claim.at("finalized")
+  assert.equal(finalizedClaim.outbox.length, 0)
+  const claimState = await proveLeaves(latest.batchId, claimReads)
 
   const before = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(owner.address)
   const existing = new Set(before.list.map((block) => block.hash.toString()))
-  const outboxId = latest.outbox[0].outboxId
   const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
-  await waitFor("the refund outbox batch to finalize on Settlement", Number(WITHDRAWAL_DELAY) * 10_000 + 300_000, async () =>
-    (await api.getBatch(DOMAIN_ID, latest.batchId))?.isFinalized ? true : undefined,
-  )
   const beforeDelivery = await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET)
   assert.ok(beforeDelivery)
-  assert.notEqual(await withdrawalState(ctx, outboxId), "released")
+  assert.equal((await api.getReleaseQueue(DOMAIN_ID, 0, 2)).list.length, 0)
   await runBitcoinFixture("extend-refund-observer", "reconfirmed")
   await assert.rejects(
     () => recheckBitcoinRefund("defer-release", target, replacement, "reconfirmed"),
     /observer has a higher-work branch/,
   )
-  const deferredState = await withdrawalState(ctx, outboxId)
-  assert.notEqual(deferredState, "released")
+  const queuedDuringDeferral = (await api.getReleaseQueue(DOMAIN_ID, 0, 2)).list.length
+  assert.equal(queuedDuringDeferral, 0)
   assert.equal((await api.getAssetInfo(DOMAIN_ID, ZNN_ASSET))?.totalReleased, beforeDelivery.totalReleased)
   console.log("MULTI_ASSET_ZENON_REFUND_DELIVERY_DEFERRED", JSON.stringify({
-    outboxId, claimInput: latest.globalInputIndex, state: deferredState, bitcoinBlock: replacement.block,
+    claimInput: latest.globalInputIndex, outboxItems: finalizedClaim.outbox.length, queuedDuringDeferral,
+    bitcoinBlock: replacement.block,
   }))
 
   const delivery = await reconfirmBitcoinRefund("reconfirmed", target, replacement)
+  const oldHeaders = claiming.receipt.headersSha256
+  await (await invoke(registrar, "approve_refund_delivery", [
+    ...outpoint, BigInt(latest.globalInputIndex) + 1n, Buffer.from(refundTxid, "hex"), newBlock,
+    Buffer.from(oldHeaders.primary, "hex"), Buffer.from(oldHeaders.observer, "hex"),
+  ], 21)).at("latest")
+  const approving = await recheckBitcoinRefund("approve", target, delivery, "delivery")
+  const headers = approving.receipt.headersSha256
+  assert.match(headers.primary, /^[0-9a-f]{64}$/)
+  assert.match(headers.observer, /^[0-9a-f]{64}$/)
+  const approvalArgs = [
+    ...outpoint, BigInt(latest.globalInputIndex), Buffer.from(refundTxid, "hex"), Buffer.from(delivery.block, "hex"),
+    Buffer.from(headers.primary, "hex"), Buffer.from(headers.observer, "hex"),
+  ]
+  const approval = await invoke(registrar, "approve_refund_delivery", approvalArgs)
+  const deliveryResult = await approval.at("latest")
+  const approvalInput = refundRevision(deliveryResult)
+  assert.ok(approvalInput > latest.globalInputIndex)
+  const outboxId = deliveryResult.outbox[0].outboxId
+  const commitment = refundDeliveryCommitment(contractId, target, latest.globalInputIndex, delivery, headers)
+  const deliveryReads = await readLeaves(deliveryResult.batchId, [
+    ["refund_deliveries", BigInt(approvalInput).toString(16).padStart(16, "0"), outpoint],
+    ["refund_delivery_blocks", delivery.block, outpoint],
+    ["refund_delivery_commitments", commitment, outpoint],
+  ])
+  await (await invoke(registrar, "approve_refund_delivery", approvalArgs, 22)).at("latest")
+  await approval.at("finalized")
+  const deliveryState = await proveLeaves(deliveryResult.batchId, deliveryReads)
+  await waitFor("the refund outbox batch to finalize on Settlement", Number(WITHDRAWAL_DELAY) * 10_000 + 300_000, async () =>
+    (await api.getBatch(DOMAIN_ID, deliveryResult.batchId))?.isFinalized ? true : undefined,
+  )
+  console.log("MULTI_ASSET_ZENON_REFUND_DELIVERY_APPROVED", JSON.stringify({
+    claimInput: latest.globalInputIndex, approvalInput, outboxId, commitment, block: delivery.block,
+  }))
   const relaying = await recheckBitcoinRefund("relay", target, delivery, "delivery")
   const releasedBefore = await relay(ctx, "registered deposit refund", outboxId)
   assert.equal(releasedBefore, beforeDelivery.totalReleased)
@@ -252,15 +310,21 @@ async function reconcileRefund(
     return block
   })
   const evidence = {
-    outboxId, batch: latest.batchId, amount: amount.toString(), recipient: address,
-    bitcoinRechecks: [recording.receipt, reanchoring.receipt, claiming.receipt, relaying.receipt, releasing.receipt],
+    outboxId, batch: deliveryResult.batchId, amount: amount.toString(), recipient: address,
+    bitcoinRechecks: [
+      recording.receipt, reanchoring.receipt, claiming.receipt, approving.receipt, relaying.receipt, releasing.receipt,
+    ],
     bitcoinRecheckHeaders: {
       ...recording.newHeaders, ...reanchoring.newHeaders, ...claiming.newHeaders, ...relaying.newHeaders, ...releasing.newHeaders,
+      ...approving.newHeaders,
     },
     bitcoinRecovery: { originalRevision, heldRevision, activeRevision, replacement },
-    bitcoinDelivery: { deferredState, reconfirmed: delivery },
-    sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), checkpoint: snapshot.checkpoint,
-    batchProof: snapshot.stateProof, storage: reads.map(({ name, key, storage }) => ({ name, key, storage })),
+    bitcoinDelivery: { claimInput: latest.globalInputIndex, approvalInput, commitment, reconfirmed: delivery },
+    claimState: {
+      batch: latest.batchId, input: latest.globalInputIndex, outboxItems: finalizedClaim.outbox.length,
+      queuedDuringDeferral, ...claimState,
+    },
+    sendHash: returned.hash.toString(), receiveHash: received.hash.toString(), ...deliveryState,
   }
   console.log("MULTI_ASSET_ZENON_REFUND_CONFIRMED", JSON.stringify({
     outboxId, batch: evidence.batch, amount: evidence.amount, sendHash: evidence.sendHash, receiveHash: evidence.receiveHash,
@@ -329,9 +393,11 @@ async function capture(ctx: Ctx) {
   }
   const foreignAdmission = await admit(user, 0, 1, 9)
   await foreignAdmission.at("latest")
+  const admissions: Tracked[] = []
   for (const index of targets.keys()) {
-    await (await admit(admin, index, index)).at("latest")
+    admissions.push(await admit(admin, index, index))
   }
+  await Promise.all(admissions.map((receipt) => receipt.at("latest")))
   const duplicateAdmission = await admit(admin, 0, 1, 10)
   await duplicateAdmission.at("latest")
 
@@ -364,7 +430,10 @@ async function capture(ctx: Ctx) {
     approvals.push(await call(owner, "authorize", index))
   }
   const replay = await call(owners[0], "authorize", 0, 7)
+  const latestApprovals = approvals.map((receipt) => receipt.at("latest"))
   const controls = Promise.all([foreignAdmission, duplicateAdmission, foreign, wrongAsset, replay].map(async (receipt) => {
+    // Settlement accepts the queued approvals before it can include the replay receipt.
+    if (receipt === replay) await Promise.all(latestApprovals)
     // The finalization wait begins after the batch is visible in Settlement.
     await receipt.at("latest")
     await receipt.at("finalized")
@@ -372,7 +441,7 @@ async function capture(ctx: Ctx) {
 
   const captures = Promise.all(owners.map(async (owner, index) => {
     // Capture the batch's views before the gateway prunes its historical state.
-    const latest: ReceiptResult = await approvals[index].at("latest")
+    const latest: ReceiptResult = await latestApprovals[index]
     const batch = latest.batchId
     const contract = await ctx.contracts.contract(contractId, batch)
     const target = targets[index]

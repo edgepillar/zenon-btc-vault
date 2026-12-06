@@ -51,7 +51,9 @@ PR #19 merged at [`7dca093`](https://github.com/edgepillar/zenon-btc-vault/commi
 PR #20 is frozen at [`vault-payable-ziren-2026-12-05`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-ziren-2026-12-05) (`f22973f`).
 The [fresh Settlement receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15924035145) records a 256-byte Groth16 proof and seven consumed calls at Momentum 140.
 The [earlier paired regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47469603898/job/145514717389) confirmed the original payouts from the archived acceptance.
-The [fresh run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957) tracks Proof B and Bitcoin confirmation for its own acceptance.
+The frozen run then [verified Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/job/145606294659)
+and [confirmed both original payout and sponsor packages](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15928052471)
+on walletless Bitcoin regtest for that same Settlement acceptance.
 
 For the multi-asset release, the remaining checks include authenticated
 checkpoint selection, funding ownership, one payout per Bitcoin outpoint and

@@ -10,7 +10,18 @@ test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((21 * 1024 * 1024 
 
 export ZENO_DEVNET_SRC="$work"
 export DEVNET_BIND_ADDRESS=127.0.0.1
-compose=(docker compose -p zeno-devnet -f "$work/zenon-network/go-zenon/docker-compose.yml")
+node="$work/zenon-network/go-zenon"
+# The ingress node can be behind the transport switch when all of its seeders
+# have already moved to libp2p. Use the pinned node's late-join setting here.
+jq -e 'select(.Net.P2PBackend == null and (.Net.BootstrapPeers | length) == 3)
+       | .Net.P2PBackend = "libp2p"' "$node/docker/devnet/rpc/config.json" > "$work/rpc-libp2p.json"
+cat > "$work/rpc-compose.yml" <<'YAML'
+services:
+  rpc:
+    volumes:
+      - "${ZENO_DEVNET_SRC:?}/rpc-libp2p.json:/devnet/rpc/config.json:ro"
+YAML
+compose=(docker compose -p zeno-devnet -f "$node/docker-compose.yml" -f "$work/rpc-compose.yml")
 
 devnet_command() (
   local limit="$1"
@@ -38,6 +49,9 @@ timeout 12m "${compose[@]}" build pillar
 devnet_command 15m flows/validity-submit.ts build-executor
 timeout 4m "${compose[@]}" up -d --no-build --pull never pillar pillar2 pillar3 observer rpc
 timeout 10m python3 -B research/zeno-withdrawal/bootstrap.py
+timeout 10s "${compose[@]}" exec -T rpc cat /root/.znn/config.json |
+  jq -e '.Net.P2PBackend == "libp2p"' >/dev/null
+printf '%s\n' 'The isolated RPC node caught up using libp2p.'
 devnet_command 14m src/cli.ts configure
 devnet_command 4m flows/validity-submit.ts start-executor
 
@@ -54,5 +68,5 @@ done
 test "$ready" = 1
 
 artifact="$work/sdk/examples/multi_asset_vault/artifacts/multi_asset_vault"
-# Admission, authorization and the refund hold and reanchor wait on the devnet block cadence.
-devnet_command 60m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"
+# The approval batch finalizes separately, then the L1 receive and receipt trackers settle.
+devnet_command 70m flows/multi-asset-capture.ts "$artifact" "$work" "$repo"

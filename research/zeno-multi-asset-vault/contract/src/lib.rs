@@ -59,6 +59,15 @@ mod vault {
     #[storage(0x0b, key(funding_txid, funding_vout))]
     const REFUND_ANCHOR_REVISIONS: Map<(Hash32, u32), u64> = Map::new();
 
+    #[storage(0x0c, key(funding_txid, funding_vout))]
+    const REFUND_DELIVERIES: Map<(Hash32, u32), u64> = Map::new();
+
+    #[storage(0x0d, key(funding_txid, funding_vout))]
+    const REFUND_DELIVERY_BLOCKS: Map<(Hash32, u32), Hash32> = Map::new();
+
+    #[storage(0x0e, key(funding_txid, funding_vout))]
+    const REFUND_DELIVERY_COMMITMENTS: Map<(Hash32, u32), Hash32> = Map::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The outpoint, recipient program or payout amount is invalid.
@@ -91,7 +100,7 @@ mod vault {
         RefundAlreadyRecorded = 14,
         /// The registrar has not recorded a confirmed Bitcoin refund.
         RefundNotRecorded = 15,
-        /// The registered deposit has already issued its L1 refund.
+        /// The owner has already recorded a refund claim.
         RefundAlreadyClaimed = 16,
         /// The registrar is waiting for the same Bitcoin refund to reconfirm.
         RefundOnHold = 17,
@@ -101,6 +110,10 @@ mod vault {
         RefundAnchorMustBeHeld = 19,
         /// The anchor update does not change the recorded block.
         RefundAnchorUnchanged = 20,
+        /// Delivery must refer to the recorded refund claim.
+        RefundClaimMismatch = 21,
+        /// The refund has already emitted its withdrawal message.
+        RefundDeliveryExists = 22,
     }
 
     fn require_registrar(ctx: &Ctx) -> Result<(), VaultError> {
@@ -306,7 +319,7 @@ mod vault {
         Ok(())
     }
 
-    /// Refund the recorded source deposit to the original L1 account once.
+    /// Record the original owner's claim while the source deposit remains in custody.
     #[method]
     pub fn claim_refund(
         ctx: &mut Ctx,
@@ -337,12 +350,57 @@ mod vault {
         {
             return Err(VaultError::RefundAnchorMismatch);
         }
+        let input = ctx.input_index();
+        REFUND_CLAIMS.save(ctx, &outpoint, &input);
+        Ok(())
+    }
+
+    /// Emit the original depositor's withdrawal after the registrar verifies current Bitcoin evidence.
+    #[method]
+    pub fn approve_refund_delivery(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        claim_input: u64,
+        bitcoin_refund_txid: Hash32,
+        bitcoin_refund_block: Hash32,
+        primary_headers: Hash32,
+        observer_headers: Hash32,
+    ) -> Result<(), VaultError> {
+        require_registrar(ctx)?;
+        let outpoint = (funding_txid, funding_vout);
+        if REFUND_DELIVERIES.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundDeliveryExists);
+        }
+        if REFUND_CLAIMS.may_load(ctx, &outpoint) != Some(claim_input) {
+            return Err(VaultError::RefundClaimMismatch);
+        }
+        if BITCOIN_REFUNDS.may_load(ctx, &outpoint) != Some(bitcoin_refund_txid)
+            || [bitcoin_refund_block, primary_headers, observer_headers].contains(&Hash32::default())
+        {
+            return Err(VaultError::InvalidBitcoinRefund);
+        }
+        let owner = FUNDING_OWNERS.may_load(ctx, &outpoint).ok_or(VaultError::UnknownVault)?;
         let depositor = DEPOSITORS.may_load(ctx, &outpoint).ok_or(VaultError::UnknownVault)?;
         let key = (owner, funding_txid, funding_vout);
         let asset = ASSETS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
         let amount = PAYOUTS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
+
+        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/refund-delivery/v1\0");
+        hash.update(ctx.chain_id().to_bytes());
+        hash.update(ctx.contract_id().to_bytes());
+        hash.update(funding_txid.to_bytes());
+        hash.update(funding_vout.to_be_bytes());
+        hash.update(claim_input.to_be_bytes());
+        hash.update(bitcoin_refund_txid.to_bytes());
+        hash.update(bitcoin_refund_block.to_bytes());
+        hash.update(primary_headers.to_bytes());
+        hash.update(observer_headers.to_bytes());
+        let commitment = Hash32::new(hash.finalize().into());
         let input = ctx.input_index();
-        REFUND_CLAIMS.save(ctx, &outpoint, &input);
+        REFUND_DELIVERIES.save(ctx, &outpoint, &input);
+        REFUND_DELIVERY_BLOCKS.save(ctx, &outpoint, &bitcoin_refund_block);
+        REFUND_DELIVERY_COMMITMENTS.save(ctx, &outpoint, &commitment);
         ctx.withdraw(depositor, asset, U256::from(amount));
         Ok(())
     }
