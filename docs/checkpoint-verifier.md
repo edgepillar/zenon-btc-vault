@@ -324,5 +324,136 @@ subgroup membership, and full-width stake weights against a trusted
 transition. A per-checkpoint proof should select the same chain, epoch and
 manifest and prove that the signed bitmap, aggregate key and weighted quorum
 derive from that roster. It must still bind the QC to the certified
-Momentum and state root. Measure the additional witness data and recursion
-before adopting that circuit split.
+Momentum and state root. The [epoch and checkpoint split](#epoch-and-checkpoint-split)
+measures that division for the fixture roster without proofs of possession
+or recursion.
+
+## Epoch and checkpoint split
+
+Vault revision `1be6ac43ab8d4044c6c9ecb97b6f40368fce457a` splits the
+committed committee into two BN254 circuits over the same fixture roster.
+A verifier checks the epoch proof once, records its Poseidon2 commitment
+for that chain and epoch, and checks each checkpoint proof against the
+recorded commitment.
+[Epoch circuit](https://github.com/edgepillar/zenon-btc-vault/blob/1be6ac43ab8d4044c6c9ecb97b6f40368fce457a/research/authorization-proof/cmd/phase-a-qc-cost/epoch_roster_test.go)
+· [Checkpoint circuit](https://github.com/edgepillar/zenon-btc-vault/blob/1be6ac43ab8d4044c6c9ecb97b6f40368fce457a/research/authorization-proof/cmd/phase-a-qc-cost/checkpoint_quorum_test.go)
+
+| Check | Monolithic circuit | Epoch circuit | Checkpoint circuit |
+| --- | --- | --- | --- |
+| SHA3-256 root over the chain, epoch, keys and weights | Each checkpoint | Once per epoch | Not repeated |
+| Curve and subgroup membership of each key and its infinity encoding | Each checkpoint | Once per epoch | Not repeated |
+| Nonzero 256-bit weights | Each checkpoint | Once per epoch | Through the commitment |
+| Poseidon2 roster commitment | None | Computed and public | Recomputed and compared with the public input |
+| Signer bits, aggregate key and `3 * signed_weight > 2 * total_weight` | Each checkpoint | None | Each checkpoint |
+| Header hash, hash-to-G2 and pairing | Each checkpoint | None | Each checkpoint |
+
+The commitment absorbs a tag, the chain, the epoch and the roster size.
+For each member it then absorbs the low 192 and high 189 bits of both key
+coordinates and the two 128-bit weight halves. The checkpoint circuit
+reads the chain from the signed header. The emulated field range-checks
+each 64-bit key limb on first use, so each block of three limbs fixes the
+limbs themselves. The pairing still checks the aggregate key in G1.
+
+The epoch circuit accepted two distinct rosters with their commitments.
+It refused another roster's commitment, and a changed weight, epoch,
+chain or key order under the original root. With a matching root and
+commitment, it refused a key outside the G1 subgroup, an off-curve key,
+the identity and a zero weight. The checkpoint circuit accepted a weighted
+quorum under the commitment computed from the epoch witness. It refused
+another roster's commitment, a valid signature at exactly two thirds,
+and a changed weight, epoch or order of unsigned keys under the original
+commitment. It also refused a validly signed header from another chain
+and a key limb carried past 64 bits that leaves the commitment block
+unchanged.
+
+The eight-member controls of both circuits passed on hosted Linux in the
+same dispatch as the scaling jobs below. The monolithic circuit kept
+3,331,160 constraints after its key encoding and weight halves moved into
+shared helpers.
+[Eight-member controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409237486/job/148679933799)
+
+### Measured split costs
+
+The `phase_a_profile=split` dispatch input runs each circuit and size in
+its own job. The compile-and-solve jobs used Go 1.26.8, gnark v0.16.5 and
+`GOMEMLIMIT=12GiB` on hosted Linux amd64. Each accepted a valid witness and
+refused a changed one: a changed last weight under the original root for
+the epoch circuit, and one signer below the quorum for the checkpoint
+circuit. Peak RSS covers the whole test process.
+
+| Pillars | Circuit | R1CS constraints | Compile | Accepted solve | Peak RSS (KiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 8 | Epoch | 1,291,371 | 6.58 s | 478 ms | 1,424,408 |
+| 32 | Epoch | 4,678,420 | 28.94 s | 1.78 s | 4,644,672 |
+| 64 | Epoch | 9,131,481 | 37.35 s | 2.17 s | 8,224,932 |
+| 100 | Epoch | 14,164,803 | 66.82 s | 4.00 s | 12,570,352 |
+| 8 | Checkpoint | 2,190,697 | 7.06 s | 1.20 s | 2,446,344 |
+| 32 | Checkpoint | 2,252,885 | 5.94 s | 1.12 s | 2,375,200 |
+| 64 | Checkpoint | 2,335,839 | 6.09 s | 996 ms | 2,452,752 |
+| 100 | Checkpoint | 2,429,221 | 6.55 s | 1.12 s | 2,714,608 |
+
+[Compile-and-solve measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409237486)
+
+The checkpoint circuit adds about 2,593 constraints per Pillar. At 100
+Pillars it has 15.0% of the monolithic circuit's 16,231,609 constraints.
+The epoch circuit adds between 139,158 and 141,127 constraints per Pillar,
+close to the monolithic slope of 141,419, because the SHA3-256 root and G1
+checks remain in it.
+
+The Groth16 jobs ran the same measurement as the monolithic profile
+inside a 14 GiB cgroup with `GOMEMLIMIT=11GiB` and `GOGC=50`. Each completed
+process performed real setup, proved one accepted witness and verified it.
+Verification refused the epoch proof with a changed commitment and the
+checkpoint proof with the commitment of a roster whose last weight differs.
+
+| Pillars | Circuit | R1CS constraints | Compile | Setup | Prove | Verify | Proving key | Verifying key | Peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | Epoch | 1,291,371 | 9.20 s | 235.12 s | 10.99 s | 2.094 ms | 280.22 MiB | 2.14 KiB | 2.48 GiB |
+| 32 | Epoch | 4,678,420 | 32.60 s | 851.88 s | 40.10 s | 2.144 ms | 1,021.18 MiB | 2.14 KiB | 7.87 GiB |
+| 64 | Epoch | 9,131,481 | 46.30 s | 1,211.19 s | 56.25 s | 1.654 ms | 1,999.47 MiB | 2.14 KiB | 11.58 GiB |
+| 8 | Checkpoint | 2,190,697 | 6.28 s | 294.83 s | 16.99 s | 1.292 ms | 523.42 MiB | 3.27 KiB | 4.67 GiB |
+| 32 | Checkpoint | 2,252,885 | 6.51 s | 340.34 s | 19.02 s | 1.421 ms | 533.52 MiB | 4.02 KiB | 4.54 GiB |
+| 64 | Checkpoint | 2,335,839 | 6.96 s | 346.11 s | 19.59 s | 1.434 ms | 546.98 MiB | 5.02 KiB | 4.66 GiB |
+| 100 | Checkpoint | 2,429,221 | 6.98 s | 355.45 s | 19.84 s | 1.361 ms | 562.12 MiB | 6.14 KiB | 4.77 GiB |
+
+[Groth16 measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853)
+
+The 100-Pillar epoch process compiled 14,164,803 constraints in 75.74 s.
+During setup, 13 minutes 28 seconds after compilation, the session inside
+the measurement scope was terminated and the job failed with exit code
+143. The process reported no setup result or peak RSS. The termination
+came long before the 52-minute process timeout and the 64-minute step
+timeout. The log does not name the cause. The measured epoch trend below
+places the expected peak above the 14 GiB scope.
+[100-Pillar epoch job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/job/148679955307)
+
+### Extrapolated epoch proof at 100 Pillars
+
+This estimate extends the epoch circuit's measured slopes between 32 and
+64 Pillars to its measured 100-Pillar constraint count. The slopes are
+0.874 KiB of peak RSS and 230.36 bytes of serialized proving key per
+constraint. Setup and proving at this size remain unmeasured. Both sizes
+use a 2^24 evaluation domain, but working set changes can shift the
+actual cost.
+
+| Pillars | Measured R1CS constraints | Estimated proving key | Estimated peak RSS |
+| ---: | ---: | ---: | ---: |
+| 100 | 14,164,803 | 3,105.23 MiB | 15.78 GiB |
+
+### Outcome of the split
+
+The split brings the per-checkpoint proof for 100 Pillars well within the
+hosted runner. It needed 4.77 GiB and a 562.12 MiB proving key, compared
+with an estimated 23.61 GiB for the monolithic circuit. The once-per-epoch
+proof still carries the SHA3-256 root and G1 checks. It completed at 64
+Pillars with 11.58 GiB but did not complete at 100 Pillars inside the
+14 GiB scope. A 100-Pillar epoch proof therefore needs a runner with more
+memory or a further division of the roster hashing across proofs.
+
+A verifier must accept a checkpoint commitment only from a verified epoch
+proof for the same chain and epoch. The split adds a second verifying key
+and one epoch proof per epoch. These measurements verify the two proofs
+separately and do not measure recursion. The fixture roster still lacks
+producer addresses, proofs of possession, the canonical Stage 2 manifest
+encoding with its 128-bit stake bounds, and authenticated epoch
+transitions. The commitment encoding and tag are fixture choices.
