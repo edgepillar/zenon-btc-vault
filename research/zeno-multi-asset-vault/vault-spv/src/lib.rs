@@ -1,0 +1,65 @@
+//! Allocation-free Bitcoin SPV checks for a Zeno vault contract.
+//!
+//! A Zeno module is `no_std` without `alloc`, and its only imports are the
+//! storage reads and `abort`. This crate therefore parses every header,
+//! branch and transaction in place and hashes with SHA-256 compiled into the
+//! module. `research/phase-a-bitcoin-spv` remains the reference: its rules
+//! decide what this crate accepts, and the tests run both on the same
+//! evidence.
+//!
+//! See `../registrar-spv.md` for the design and the measured gas.
+
+#![no_std]
+#![forbid(unsafe_code)]
+
+mod chain;
+mod evidence;
+mod hash;
+mod merkle;
+mod transaction;
+mod u256;
+mod vault;
+
+pub use chain::{BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE};
+pub use evidence::{split_evidence, Inclusion, TxProof, WitnessProof};
+pub use merkle::MAX_BRANCH_DEPTH;
+pub use transaction::{Input, Output, Transaction, Witness};
+pub use u256::U256;
+pub use vault::{check_csv_refund, check_funding, csv_leaf, FundingTerms, RefundTerms};
+
+/// Why the verifier refused the evidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// Evidence bytes are truncated, trailing or non-canonical.
+    Malformed,
+    /// A header does not commit to the hash of its predecessor.
+    Disconnected,
+    /// A header's bits differ from the network's difficulty rule.
+    UnexpectedDifficulty,
+    /// A header's hash is above its target.
+    InsufficientProofOfWork,
+    /// The chain carries less work than the best tip already accepted.
+    StaleChain,
+    /// A different tip carries exactly the work of the accepted best tip.
+    EqualWorkFork,
+    /// The block is not among the presented headers.
+    BlockNotInChain,
+    /// The block has fewer confirmations than the call requires.
+    InsufficientConfirmations,
+    /// The block and its descendants carry less work than the call requires.
+    InsufficientWork,
+    /// The branch does not lead to the header's Merkle root.
+    MerkleMismatch,
+    /// A 64-byte transaction cannot be told apart from an inner node.
+    SixtyFourByteTransaction,
+    /// The witness commitment is missing or does not match.
+    WitnessCommitment,
+    /// The output differs from the admitted amount, program or commitment.
+    FundingMismatch,
+    /// The transaction does not spend the vault through its CSV leaf.
+    NotCsvRefund,
+    /// The block is at or below the checkpoint, which is final.
+    BelowCheckpoint,
+    /// The presented chain still holds the recorded block.
+    BlockStillInChain,
+}

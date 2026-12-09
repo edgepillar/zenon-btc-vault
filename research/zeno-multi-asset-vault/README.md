@@ -167,6 +167,14 @@ test covers Phase 1 execution and Bitcoin release under those checkpoints.
 Phase 2 validity proofs, independent Zenon consensus finality and production
 release remain separate research milestones.
 
+## Bitcoin SPV in place of the registrar
+
+The [registrar SPV design](registrar-spv.md) maps each registrar call to the
+Bitcoin evidence that a new contract version would check itself. It adds an
+allocation-free verifier, tests that run it beside the Phase A verifier, and
+gas measured on the pinned executor. This contract and its evidence stay as
+they are.
+
 ## Recorded handoff
 
 Attempt 1 at `69bab0e` built and tested the pinned contract, verified the

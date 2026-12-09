@@ -1,0 +1,17 @@
+[package]
+name = "vault-spv"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "Allocation-free Bitcoin SPV checks for the Zeno vault contract"
+
+[dependencies]
+# The pinned Zeno SDK lock already carries this version.
+sha2 = { version = "=0.10.9", default-features = false }
+
+[dev-dependencies]
+# The version the Phase A verifier uses, as a fixture builder and reference.
+bitcoin = "=0.32.11"
+# The probe contract derives its admission commitment with this version.
+sha3 = "=0.10.8"

@@ -71,6 +71,8 @@ jobs:
               stage_2_qc_fixture_test.go stage_2_checkpoint_test.go
           )
           cargo +1.96.0 test --locked --manifest-path "$manifest"
+          spv_manifest=research/zeno-multi-asset-vault/vault-spv/Cargo.toml
+          cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
           script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
           python3 -B -m tests.regtest_phase_a_anchor \
             "$anchor_datadir" "$work_dir/bitcoind" --spv-evidence "$anchor_evidence" --stage-2-script "$script"
@@ -87,4 +89,6 @@ jobs:
             headers_sha256=7392b8e1a8701a7db4745224e23823c772c5533988b34ad3e56f772781d1e9b3
             printf '%s  %s\n' "$headers_sha256" "$headers" | sha256sum --check --strict
             cargo +1.96.0 run --locked --manifest-path "$manifest" -- --mainnet-retarget "$headers"
+            MAINNET_HEADERS="$headers" cargo +1.96.0 test --locked --manifest-path "$spv_manifest" \
+              --test mainnet -- --ignored
           fi
