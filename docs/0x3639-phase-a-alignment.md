@@ -109,12 +109,7 @@ witness and validated the 32-byte scalar against the locked point. The
 node confirmed the recipient's exact ZNN credit. The controls checked
 the unfinished witness, changed sighash, wrong point, and abandoned nonce
 session. A withheld completion left the depositor's CSV refund and the
-Zenon locker’s reclaim available. After the Zenon unlock, the reorganization
-control disconnects the payout block and spends the relayer's original
-sponsor coin elsewhere at a higher fee. A second relayer then sponsors the
-same signed parent with a larger P2A fee child. The payout reconfirms at its
-original height before CSV maturity, and the depositor's refund stays
-non-final until the payout spends the vault.
+Zenon locker’s reclaim available.
 [Lane A CI on main](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47377699137)
 · [Locked adaptor dependencies](../research/lane-a-adaptor/Cargo.lock)
 
@@ -122,9 +117,14 @@ The harness budgets Bitcoin inclusion and confirmation against CSV and
 time for the Zenon claim against `ExpirationTime`. A completed signature
 can expose the scalar to anyone with the presignature before confirmation.
 The recipient fixture uses a confirmed block lookup and the timing tests
-cover Bitcoin and Zenon branch changes. A deployment needs explicit
-mempool and reorg assumptions, durable signer state policy and independent
-cryptographic review.
+cover Bitcoin and Zenon branch changes. After the Zenon unlock, the
+`reorg_after_disclosure` scenario of the [Lane A workflow](../.github/workflows/lane-a-ptlc.yml)
+disconnects the payout block and spends the relayer's original sponsor coin
+elsewhere at a higher fee. A second relayer then sponsors the same signed
+parent with a larger P2A fee child. The payout must reconfirm at its original
+height before CSV maturity, and the depositor's refund must stay non-final
+until then. A deployment needs explicit mempool and reorg assumptions, durable
+signer state policy and independent cryptographic review.
 
 ## Upstream issue draft
 

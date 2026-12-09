@@ -32,12 +32,12 @@ from regtest_taproot import (
     vault_descriptor,
 )
 from tests.regtest_lane_a_timing import require_refusal
+from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
 # and a second relayer re-sponsors the same signed parent with a larger fee.
 SPONSOR_CONFLICT_FEE_SATS = 20_000
 BACKUP_SPONSOR_FEE_SATS = 12_000
-from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 
 @contextmanager

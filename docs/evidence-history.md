@@ -139,7 +139,9 @@ repository and remains open.
   PR source and record the run links. Record the manual release status separately.
   The final head `9a0e6a9` passed [Bitcoin regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46211856701)
   and the evidence, Settlement and execution jobs of the [Zeno checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46211856703).
-  The manual release status is recorded in the [validity devnet history](../research/zeno-validity-devnet/README.md#verified-run).
+  The release workflow did not run on `9a0e6a9`. Its last runs on the PR branch, [manual at `d9a60ad`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46165308101)
+  and [push at `2c4e2e5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797), failed in the Groth16 job. The [validity devnet history](../research/zeno-validity-devnet/README.md#verified-run)
+  records the passing release run on `ac9e3c8`, an earlier commit in the PR's history.
 - [x] Confirm the consolidation is on `main`, with the pinned source, original
   run identifiers and retained archive digests linked from this history.
   `e5379a3` is in the history of `main`.
@@ -147,7 +149,7 @@ repository and remains open.
   preserved refs. Confirm ownership and preservation before closing the PRs or
   deleting their retired branches. All fifteen PRs belong to this repository's
   owner and are merged or closed. Each head commit is in `main`, except PR #7,
-  whose head is preserved by the [`vault-research-archive-2026-12-04`](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04) tag.
+  whose head is preserved by the [`vault-research-archive-2026-12-04`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-research-archive-2026-12-04) tag.
 - [ ] Reconcile the [public research brief](https://edgepillar.com/zenon-btc-vault-research/)
   with the published revision and its verified results. Keep the archived
   proof results and the fresh manual release status tied to their own revisions.
