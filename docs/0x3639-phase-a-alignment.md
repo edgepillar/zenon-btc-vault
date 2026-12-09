@@ -126,7 +126,12 @@ height before CSV maturity, and the depositor's refund must stay non-final
 until then. A deployment needs explicit mempool and reorg assumptions, durable
 signer state policy and independent cryptographic review.
 
-## Upstream issue draft
+## Upstream issue
+
+The request below was filed on 2026-12-09 as
+[0x3639/zenon-consensus-upgrade#11](https://github.com/0x3639/zenon-consensus-upgrade/issues/11).
+The filed issue is the reference. This section keeps the request as it was
+drafted.
 
 **Publish Stage 2 Momentum v4 and v5 Bitcoin checkpoint conformance vectors**
 
