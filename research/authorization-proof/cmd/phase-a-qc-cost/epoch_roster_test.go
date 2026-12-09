@@ -57,15 +57,7 @@ func (c *epochRosterCircuit) Define(api frontend.API) error {
 	if size == 0 || size > maximumCommitteeSize {
 		return fmt.Errorf("unexpected epoch roster size %d", size)
 	}
-	curve, err := sw_emulated.New[sw.BaseField, sw.ScalarField](api, sw_emulated.GetBLS12381Params())
-	if err != nil {
-		return err
-	}
-	g1, err := sw.NewG1(api)
-	if err != nil {
-		return err
-	}
-	bytes, err := uints.NewBytes(api)
+	checks, err := newRosterChecks(api)
 	if err != nil {
 		return err
 	}
@@ -73,7 +65,7 @@ func (c *epochRosterCircuit) Define(api frontend.API) error {
 	if err != nil {
 		return err
 	}
-	commitment, err := newRosterCommitment(api, bytes, c.Chain[:], c.Epoch[:], size)
+	commitment, err := newRosterCommitment(api, checks.bytes, c.Chain[:], c.Epoch[:], size)
 	if err != nil {
 		return err
 	}
@@ -81,21 +73,52 @@ func (c *epochRosterCircuit) Define(api frontend.API) error {
 	hasher.Write(c.Chain[:])
 	hasher.Write(c.Epoch[:])
 	for i := range c.Members {
-		member := &c.Members[i]
-		g1.AssertIsOnG1(&member.Key)
-		hasher.Write(canonicalKeyBytes(api, curve, bytes, member.Key))
-		hasher.Write(member.Weight[:])
-		weight := weightHalves(api, bytes, &member.Weight)
-		api.AssertIsEqual(api.Mul(api.IsZero(weight[0]), api.IsZero(weight[1])), 0)
-		if err := commitment.writeMember(&member.Key, weight); err != nil {
+		if err := checks.member(&c.Members[i], hasher.Write, commitment); err != nil {
 			return err
 		}
 	}
 	for i, digestByte := range hasher.Sum() {
-		bytes.AssertIsEqual(c.Root[i], digestByte)
+		checks.bytes.AssertIsEqual(c.Root[i], digestByte)
 	}
 	api.AssertIsEqual(commitment.hasher.Sum(), c.Commitment)
 	return nil
+}
+
+// rosterChecks applies the per-member checks shared by the epoch circuit and
+// its segments.
+type rosterChecks struct {
+	api   frontend.API
+	curve *sw_emulated.Curve[sw.BaseField, sw.ScalarField]
+	g1    *sw.G1
+	bytes *uints.Bytes
+}
+
+func newRosterChecks(api frontend.API) (*rosterChecks, error) {
+	curve, err := sw_emulated.New[sw.BaseField, sw.ScalarField](api, sw_emulated.GetBLS12381Params())
+	if err != nil {
+		return nil, err
+	}
+	g1, err := sw.NewG1(api)
+	if err != nil {
+		return nil, err
+	}
+	bytes, err := uints.NewBytes(api)
+	if err != nil {
+		return nil, err
+	}
+	return &rosterChecks{api: api, curve: curve, g1: g1, bytes: bytes}, nil
+}
+
+// member checks curve and subgroup membership of the key, rejects the
+// infinity encoding and a zero weight, passes the 96 key bytes and 32 weight
+// bytes to absorb and adds the member to the commitment.
+func (r *rosterChecks) member(member *committedMember, absorb func([]uints.U8), commitment *rosterCommitment) error {
+	r.g1.AssertIsOnG1(&member.Key)
+	absorb(canonicalKeyBytes(r.api, r.curve, r.bytes, member.Key))
+	absorb(member.Weight[:])
+	weight := weightHalves(r.api, r.bytes, &member.Weight)
+	r.api.AssertIsEqual(r.api.Mul(r.api.IsZero(weight[0]), r.api.IsZero(weight[1])), 0)
+	return commitment.writeMember(&member.Key, weight)
 }
 
 // rosterCommitment hashes one BN254 scalar per block with Poseidon2 in
@@ -103,7 +126,7 @@ func (c *epochRosterCircuit) Define(api frontend.API) error {
 // is also absorbed after the tag, chain and epoch.
 type rosterCommitment struct {
 	api    frontend.API
-	hasher gnarkhash.FieldHasher
+	hasher gnarkhash.StateStorer
 }
 
 func newRosterCommitment(api frontend.API, bytes *uints.Bytes, chain, epoch []uints.U8, size int) (*rosterCommitment, error) {
@@ -113,6 +136,20 @@ func newRosterCommitment(api frontend.API, bytes *uints.Bytes, chain, epoch []ui
 	}
 	tag := new(big.Int).SetBytes([]byte(rosterCommitmentTag))
 	hasher.Write(tag, bigEndianValue(api, bytes, chain), bigEndianValue(api, bytes, epoch), size)
+	return &rosterCommitment{api: api, hasher: hasher}, nil
+}
+
+// resumeRosterCommitment continues the commitment from the chaining state
+// after some members. It is the hasher state itself, since the Merkle-Damgard
+// construction has no finalization step.
+func resumeRosterCommitment(api frontend.API, state frontend.Variable) (*rosterCommitment, error) {
+	hasher, err := poseidon2.New(api)
+	if err != nil {
+		return nil, err
+	}
+	if err := hasher.SetState([]frontend.Variable{state}); err != nil {
+		return nil, err
+	}
 	return &rosterCommitment{api: api, hasher: hasher}, nil
 }
 
@@ -173,41 +210,59 @@ func (r nativeRoster) clone() nativeRoster {
 	return r
 }
 
+// prefixBytes and memberBytes are the SHA3-256 input: the domain, chain and
+// epoch, then the uncompressed key and big-endian weight of each member.
+func (r nativeRoster) prefixBytes() []byte {
+	return slices.Concat([]byte(committeeDomain), r.chain[:], r.epoch[:])
+}
+
+func (r nativeRoster) memberBytes(i int) []byte {
+	encodedKey := r.keys[i].RawBytes()
+	var encodedWeight [32]byte
+	r.weights[i].FillBytes(encodedWeight[:])
+	return slices.Concat(encodedKey[:], encodedWeight[:])
+}
+
 func (r nativeRoster) root() [32]byte {
 	hasher := sha3.New256()
-	hasher.Write([]byte(committeeDomain))
-	hasher.Write(r.chain[:])
-	hasher.Write(r.epoch[:])
+	hasher.Write(r.prefixBytes())
 	for i := range r.keys {
-		encodedKey := r.keys[i].RawBytes()
-		hasher.Write(encodedKey[:])
-		var encodedWeight [32]byte
-		r.weights[i].FillBytes(encodedWeight[:])
-		hasher.Write(encodedWeight[:])
+		hasher.Write(r.memberBytes(i))
 	}
 	return [32]byte(hasher.Sum(nil))
 }
 
-func (r nativeRoster) commitment() *big.Int {
-	hasher := nativeposeidon2.NewHasher()
-	write := func(values ...*big.Int) {
-		for _, value := range values {
-			var element fr.Element
-			element.SetBigInt(value)
-			hasher.WriteElement(element)
-		}
-	}
-	write(new(big.Int).SetBytes([]byte(rosterCommitmentTag)), new(big.Int).SetBytes(r.chain[:]),
-		new(big.Int).SetBytes(r.epoch[:]), big.NewInt(int64(len(r.keys))))
+// prefixElements and memberElements are the Poseidon2 commitment input.
+func (r nativeRoster) prefixElements() []*big.Int {
+	return []*big.Int{new(big.Int).SetBytes([]byte(rosterCommitmentTag)), new(big.Int).SetBytes(r.chain[:]),
+		new(big.Int).SetBytes(r.epoch[:]), big.NewInt(int64(len(r.keys)))}
+}
+
+func (r nativeRoster) memberElements(i int) []*big.Int {
 	blockBits := uint(limbsPerBlock * limbBits)
 	blockMask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), blockBits), big.NewInt(1))
 	halfMask := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 128), big.NewInt(1))
+	var elements []*big.Int
+	for _, coordinate := range []*fp.Element{&r.keys[i].X, &r.keys[i].Y} {
+		value := coordinate.BigInt(new(big.Int))
+		elements = append(elements, new(big.Int).And(value, blockMask), new(big.Int).Rsh(value, blockBits))
+	}
+	return append(elements, new(big.Int).And(r.weights[i], halfMask), new(big.Int).Rsh(r.weights[i], 128))
+}
+
+func writeElements(hasher *nativeposeidon2.Hasher, values ...*big.Int) {
+	for _, value := range values {
+		var element fr.Element
+		element.SetBigInt(value)
+		hasher.WriteElement(element)
+	}
+}
+
+func (r nativeRoster) commitment() *big.Int {
+	hasher := nativeposeidon2.NewHasher()
+	writeElements(hasher, r.prefixElements()...)
 	for i := range r.keys {
-		for _, coordinate := range []*fp.Element{&r.keys[i].X, &r.keys[i].Y} {
-			value := coordinate.BigInt(new(big.Int))
-			write(new(big.Int).And(value, blockMask), new(big.Int).Rsh(value, blockBits))
-		}
-		write(new(big.Int).And(r.weights[i], halfMask), new(big.Int).Rsh(r.weights[i], 128))
+		writeElements(hasher, r.memberElements(i)...)
 	}
 	digest := hasher.SumDigest()
 	return digest.BigInt(new(big.Int))

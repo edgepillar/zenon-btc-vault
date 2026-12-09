@@ -1,6 +1,7 @@
 package phaseaqccost
 
 import (
+	"fmt"
 	"io"
 	"math/big"
 	"os"
@@ -127,6 +128,32 @@ func TestPhaseACheckpointQuorumGroth16(t *testing.T) {
 	changed := valid
 	changed.Commitment = committeeRoster(members, preimage).commitment()
 	measureGroth16(t, "checkpoint", size, &profile, &valid, &changed, "other_roster_commitment")
+}
+
+// Each segment position of the segmented epoch proof has its own circuit and
+// is measured in its own process. The control changes the boundary that links
+// the segment to its neighbour, or the commitment of a single segment.
+func TestPhaseAEpochSegmentGroth16(t *testing.T) {
+	size := groth16CommitteeSize(t, 8, 32, 64, 100)
+	segments := rosterSegments(size, epochSegmentMembers)
+	position := segmentPosition(t, len(segments))
+	segment := segments[position]
+	profile := newEpochSegment(segment)
+	valid := committeeRoster(fullWidthCommittee(size), fixtureMomentumPreimage()).segmentWitnesses(segments)[position]
+	changed := valid.clone()
+	increment := func(value frontend.Variable) frontend.Variable {
+		return new(big.Int).Add(value.(*big.Int), big.NewInt(1))
+	}
+	var control string
+	switch {
+	case !segment.first():
+		changed.Incoming[0], control = increment(valid.Incoming[0]), "changed_incoming_boundary"
+	case !segment.last():
+		changed.Outgoing[0], control = increment(valid.Outgoing[0]), "changed_outgoing_boundary"
+	default:
+		changed.Commitment[0], control = increment(valid.Commitment[0]), "changed_commitment"
+	}
+	measureGroth16(t, fmt.Sprintf("epoch-segment-%d", position), size, &profile, &valid, &changed, control)
 }
 
 // Compile these components separately from the proving process. They retain
