@@ -1,0 +1,577 @@
+//! Accepts and refuses vault evidence on mined regtest chains.
+
+mod common;
+
+use bitcoin::blockdata::constants::genesis_block;
+use bitcoin::consensus::encode::serialize;
+use bitcoin::hashes::Hash;
+use common::*;
+use vault_spv::{
+    check_csv_refund, check_funding, BestTip, ChainPoint, Depth, Error, FundingTerms, HeaderChain,
+    Network, RefundTerms, Transaction, TxProof, WitnessProof, U256,
+};
+
+/// Phase A admits funding with one descendant block.
+const FUNDING_DEPTH: Depth = Depth {
+    confirmations: 2,
+    minimum_work: U256::ZERO,
+};
+/// Phase A records a refund with six descendant blocks.
+const REFUND_DEPTH: Depth = Depth {
+    confirmations: 7,
+    minimum_work: U256::ZERO,
+};
+
+fn genesis() -> ChainPoint {
+    ChainPoint::genesis(Network::Regtest)
+}
+
+fn genesis_best() -> BestTip {
+    BestTip {
+        hash: genesis().hash,
+        chain_work: genesis().chain_work,
+    }
+}
+
+fn funding_terms(scenario: &Scenario) -> FundingTerms {
+    FundingTerms {
+        vout: 0,
+        value: VAULT_SATS,
+        output_key: scenario.vault.output_key(),
+        commitment: Some(COMMITMENT),
+    }
+}
+
+fn refund_terms(scenario: &Scenario) -> RefundTerms {
+    RefundTerms {
+        funding_txid: scenario.funding.compute_txid().to_byte_array(),
+        funding_vout: 0,
+        funded_value: VAULT_SATS,
+        refund_key: scenario.vault.refund_key(),
+        csv_delay: CSV_DELAY,
+    }
+}
+
+fn verify(chain: &Chain) -> (Vec<u8>, ChainPoint) {
+    let headers = chain.headers_after(0);
+    let tip = *HeaderChain::verify(Network::Regtest, genesis(), &headers)
+        .expect("valid regtest headers")
+        .tip();
+    (headers, tip)
+}
+
+#[test]
+fn genesis_checkpoints_match_rust_bitcoin() {
+    for (network, ours) in [
+        (bitcoin::Network::Bitcoin, Network::Bitcoin),
+        (bitcoin::Network::Regtest, Network::Regtest),
+    ] {
+        let block = genesis_block(network);
+        let point = ChainPoint::genesis(ours);
+        assert_eq!(point.hash, block.block_hash().to_byte_array());
+        assert_eq!(point.time, block.header.time);
+        assert_eq!(point.bits, block.header.bits.to_consensus());
+        let work = block.header.work().to_be_bytes();
+        assert_eq!(point.chain_work, U256::from_be_bytes(work));
+        assert_eq!(ChainPoint::from_bytes(&point.to_bytes()), point);
+    }
+}
+
+#[test]
+fn accepts_a_buried_funding_output() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (headers, tip) = verify(&scenario.chain);
+    assert_eq!(tip.height, 16);
+    assert_eq!(tip.hash, scenario.chain.tip().block_hash().to_byte_array());
+    assert_eq!(tip.chain_work, U256::from_u64(2 * 17));
+
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    chain.check_fork_choice(&genesis_best()).unwrap();
+    let encoded = tx_proof(&scenario.chain, scenario.funding.compute_txid());
+    let inclusion = chain
+        .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+        .unwrap();
+    assert_eq!(
+        inclusion.txid,
+        scenario.funding.compute_txid().to_byte_array()
+    );
+    assert_eq!(
+        inclusion.block_hash,
+        scenario.chain.blocks[4].block_hash().to_byte_array()
+    );
+    assert_eq!((inclusion.height, inclusion.confirmations), (4, 13));
+    check_funding(&inclusion.tx, &funding_terms(&scenario)).unwrap();
+
+    // The same transaction without its witnesses proves the same txid.
+    let stripped = serialize(&strip(&scenario.funding));
+    let block = &scenario.chain.blocks[4];
+    let encoded = encode_tx_proof(4, 3, &txid_branch(block, 3), &stripped);
+    let inclusion = chain
+        .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+        .unwrap();
+    assert_eq!(
+        inclusion.txid,
+        scenario.funding.compute_txid().to_byte_array()
+    );
+}
+
+#[test]
+fn accepts_a_csv_refund_through_the_witness_commitment() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (headers, _) = verify(&scenario.chain);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = encode_witness_proof(&scenario.chain, scenario.refund.compute_txid());
+    let inclusion = chain
+        .verify_witness(&REFUND_DEPTH, &WitnessProof::decode(&encoded).unwrap())
+        .unwrap();
+    assert_eq!(
+        inclusion.txid,
+        scenario.refund.compute_txid().to_byte_array()
+    );
+    assert_eq!(
+        inclusion.block_hash,
+        scenario.chain.blocks[10].block_hash().to_byte_array()
+    );
+    assert_eq!((inclusion.height, inclusion.confirmations), (10, 7));
+    check_csv_refund(&inclusion.tx, &refund_terms(&scenario)).unwrap();
+}
+
+#[test]
+fn refuses_a_wrong_merkle_branch() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (headers, _) = verify(&scenario.chain);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let funding = serialize(&scenario.funding);
+    let block = &scenario.chain.blocks[4];
+    let refuse = |index: u32, branch: &[u8]| {
+        let encoded = encode_tx_proof(4, index, branch, &funding);
+        chain
+            .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+            .unwrap_err()
+    };
+
+    let mut flipped = txid_branch(block, 3);
+    flipped[40] ^= 1;
+    assert_eq!(refuse(3, &flipped), Error::MerkleMismatch);
+    assert_eq!(refuse(2, &txid_branch(block, 3)), Error::MerkleMismatch);
+    assert_eq!(refuse(1, &txid_branch(block, 1)), Error::MerkleMismatch);
+    assert_eq!(
+        refuse(3, &txid_branch(block, 3)[32..]),
+        Error::MerkleMismatch
+    );
+    assert_eq!(refuse(8, &txid_branch(block, 3)), Error::Malformed);
+
+    // The witness path refuses a changed wtxid branch, coinbase branch or
+    // reserved value.
+    let encoded = encode_witness_proof(&scenario.chain, scenario.refund.compute_txid());
+    let depth = usize::from(encoded[8]);
+    let coinbase_branch = 9;
+    let branch = coinbase_branch + 32 * depth;
+    let reserved = branch + 32 * depth;
+    for (offset, reason) in [
+        (coinbase_branch, Error::MerkleMismatch),
+        (branch, Error::WitnessCommitment),
+        (reserved, Error::WitnessCommitment),
+    ] {
+        let mut changed = encoded.clone();
+        changed[offset] ^= 1;
+        let proof = WitnessProof::decode(&changed).unwrap();
+        assert_eq!(
+            chain.verify_witness(&REFUND_DEPTH, &proof).unwrap_err(),
+            reason
+        );
+    }
+}
+
+#[test]
+fn refuses_a_short_chain() {
+    let scenario = Scenario::new(COMMITMENT);
+    // The funding block as the tip has no descendant.
+    let short = scenario.chain.truncated(4);
+    let (headers, _) = verify(&short);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = tx_proof(&short, scenario.funding.compute_txid());
+    let proof = TxProof::decode(&encoded).unwrap();
+    assert_eq!(
+        chain
+            .verify_transaction(&FUNDING_DEPTH, &proof)
+            .unwrap_err(),
+        Error::InsufficientConfirmations
+    );
+
+    // Five refund descendants are one short of the Phase A burial.
+    let short = scenario.chain.truncated(15);
+    let (headers, _) = verify(&short);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = encode_witness_proof(&short, scenario.refund.compute_txid());
+    let proof = WitnessProof::decode(&encoded).unwrap();
+    assert_eq!(
+        chain.verify_witness(&REFUND_DEPTH, &proof).unwrap_err(),
+        Error::InsufficientConfirmations
+    );
+
+    // A proof for a block above the presented tip is outside the chain.
+    let short = scenario.chain.truncated(3);
+    let (headers, _) = verify(&short);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = tx_proof(&scenario.chain, scenario.funding.compute_txid());
+    let proof = TxProof::decode(&encoded).unwrap();
+    assert_eq!(
+        chain
+            .verify_transaction(&FUNDING_DEPTH, &proof)
+            .unwrap_err(),
+        Error::BlockNotInChain
+    );
+}
+
+#[test]
+fn refuses_a_low_work_chain() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (headers, _) = verify(&scenario.chain);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = encode_witness_proof(&scenario.chain, scenario.refund.compute_txid());
+    let proof = WitnessProof::decode(&encoded).unwrap();
+    // Seven regtest blocks carry 14 units of work.
+    let enough = Depth {
+        confirmations: 7,
+        minimum_work: U256::from_u64(14),
+    };
+    chain.verify_witness(&enough, &proof).unwrap();
+    let more = Depth {
+        minimum_work: U256::from_u64(15),
+        ..enough
+    };
+    assert_eq!(
+        chain.verify_witness(&more, &proof).unwrap_err(),
+        Error::InsufficientWork
+    );
+
+    // Regtest difficulty is far below the mainnet proof-of-work limit.
+    let mainnet_profile = HeaderChain::verify(Network::Bitcoin, genesis(), &headers);
+    assert_eq!(mainnet_profile.unwrap_err(), Error::UnexpectedDifficulty);
+
+    // A header whose hash misses its target.
+    let mut missed = headers.clone();
+    let offset = 4 * 80;
+    loop {
+        missed[offset + 76] = missed[offset + 76].wrapping_add(1);
+        let hash = bitcoin::hashes::sha256d::Hash::hash(&missed[offset..offset + 80]);
+        if hash.to_byte_array()[31] >= 0x80 {
+            break;
+        }
+    }
+    assert_eq!(
+        HeaderChain::verify(Network::Regtest, genesis(), &missed).unwrap_err(),
+        Error::InsufficientProofOfWork
+    );
+
+    // A header that claims a difficulty off the schedule.
+    let mut harder = scenario.chain.truncated(4);
+    let mut header = harder.blocks[4].header;
+    header.bits = bitcoin::CompactTarget::from_consensus(0x1f7f_ffff);
+    while header.validate_pow(header.target()).is_err() {
+        header.nonce += 1;
+    }
+    harder.blocks[4].header = header;
+    let harder_headers = harder.headers_after(0);
+    assert_eq!(
+        HeaderChain::verify(Network::Regtest, genesis(), &harder_headers).unwrap_err(),
+        Error::UnexpectedDifficulty
+    );
+
+    // Headers out of order do not link.
+    let mut swapped = headers.clone();
+    let (first, second) = swapped.split_at_mut(160);
+    first[80..160].swap_with_slice(&mut second[..80]);
+    assert_eq!(
+        HeaderChain::verify(Network::Regtest, genesis(), &swapped).unwrap_err(),
+        Error::Disconnected
+    );
+}
+
+#[test]
+fn refuses_a_sixty_four_byte_transaction() {
+    let mut chain = Chain::new();
+    let short = sixty_four_byte_transaction();
+    chain.mine(vec![filler(9), short.clone(), filler(10)], 0);
+    chain.mine_empty(1, 0);
+    let (headers, _) = verify(&chain);
+    let verified = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let encoded = tx_proof(&chain, short.compute_txid());
+    // The Merkle branch itself is valid.
+    let proof = TxProof::decode(&encoded).unwrap();
+    assert_eq!(proof.tx.len(), 64);
+    assert_eq!(
+        verified
+            .verify_transaction(&FUNDING_DEPTH, &proof)
+            .unwrap_err(),
+        Error::SixtyFourByteTransaction
+    );
+
+    // An inner node posing as a transaction never verifies as one.
+    let block = &chain.blocks[1];
+    let leaves: Vec<_> = block
+        .txdata
+        .iter()
+        .map(|tx| tx.compute_txid().to_byte_array())
+        .collect();
+    let inner = [leaves[0], leaves[1]].concat();
+    let upper = txid_branch(block, 0)[32..].to_vec();
+    let encoded = encode_tx_proof(1, 0, &upper, &inner);
+    assert!(verified
+        .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+        .is_err());
+}
+
+#[test]
+fn refuses_a_reorganized_block() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (original_headers, original) = verify(&scenario.chain);
+    let branch = scenario.reorganized();
+    let (branch_headers, replacement) = verify(&branch);
+    assert!(replacement.chain_work > original.chain_work);
+    let original_chain =
+        HeaderChain::verify(Network::Regtest, genesis(), &original_headers).unwrap();
+    let branch_chain = HeaderChain::verify(Network::Regtest, genesis(), &branch_headers).unwrap();
+    let anchor = scenario.chain.blocks[10].block_hash().to_byte_array();
+
+    // Once the heavier branch is the best tip, the original chain is stale.
+    let best = branch_chain.best_tip();
+    assert_eq!(
+        original_chain.check_fork_choice(&best).unwrap_err(),
+        Error::StaleChain
+    );
+    // A different tip with the same work does not replace the best tip.
+    let mut rival = scenario.chain.truncated(9);
+    rival.mine_empty(7, 2);
+    let (rival_headers, _) = verify(&rival);
+    let rival_chain = HeaderChain::verify(Network::Regtest, genesis(), &rival_headers).unwrap();
+    assert_eq!(
+        rival_chain
+            .check_fork_choice(&original_chain.best_tip())
+            .unwrap_err(),
+        Error::EqualWorkFork
+    );
+
+    // The heavier branch justifies holding the anchor, the recorded chain
+    // does not, and neither does an extension that keeps the block.
+    branch_chain
+        .check_reorganized(original.chain_work, &anchor, 10)
+        .unwrap();
+    assert_eq!(
+        original_chain
+            .check_reorganized(original.chain_work, &anchor, 10)
+            .unwrap_err(),
+        Error::StaleChain
+    );
+    let mut extended = scenario.chain.clone();
+    extended.mine_empty(2, 0);
+    let (extended_headers, _) = verify(&extended);
+    let extended_chain =
+        HeaderChain::verify(Network::Regtest, genesis(), &extended_headers).unwrap();
+    assert_eq!(
+        extended_chain
+            .check_reorganized(original.chain_work, &anchor, 10)
+            .unwrap_err(),
+        Error::BlockStillInChain
+    );
+
+    // The original proof no longer matches the block at its height.
+    let old = encode_witness_proof(&scenario.chain, scenario.refund.compute_txid());
+    let old = WitnessProof::decode(&old).unwrap();
+    assert_eq!(
+        branch_chain
+            .verify_witness(&REFUND_DEPTH, &old)
+            .unwrap_err(),
+        Error::MerkleMismatch
+    );
+
+    // The same signed refund reconfirms on the new branch.
+    let new = encode_witness_proof(&branch, scenario.refund.compute_txid());
+    let inclusion = branch_chain
+        .verify_witness(&REFUND_DEPTH, &WitnessProof::decode(&new).unwrap())
+        .unwrap();
+    assert_eq!(
+        inclusion.txid,
+        scenario.refund.compute_txid().to_byte_array()
+    );
+    assert_eq!((inclusion.height, inclusion.confirmations), (11, 7));
+    assert_ne!(inclusion.block_hash, anchor);
+    check_csv_refund(&inclusion.tx, &refund_terms(&scenario)).unwrap();
+}
+
+#[test]
+fn refuses_outputs_and_spends_outside_the_admitted_terms() {
+    let scenario = Scenario::new(COMMITMENT);
+    let funding_bytes = serialize(&scenario.funding);
+    let funding = Transaction::parse(&funding_bytes).unwrap();
+    let terms = funding_terms(&scenario);
+    for changed in [
+        FundingTerms {
+            value: VAULT_SATS - 1,
+            ..terms
+        },
+        FundingTerms { vout: 1, ..terms },
+        FundingTerms { vout: 7, ..terms },
+        FundingTerms {
+            output_key: [7; 32],
+            ..terms
+        },
+        FundingTerms {
+            commitment: Some([7; 32]),
+            ..terms
+        },
+    ] {
+        assert_eq!(
+            check_funding(&funding, &changed).unwrap_err(),
+            Error::FundingMismatch
+        );
+    }
+    let without = scenario.vault.funding([0x6b; 32]);
+    let without_bytes = serialize(&without);
+    let without = Transaction::parse(&without_bytes).unwrap();
+    assert_eq!(
+        check_funding(&without, &terms).unwrap_err(),
+        Error::FundingMismatch
+    );
+    check_funding(
+        &without,
+        &FundingTerms {
+            commitment: None,
+            ..terms
+        },
+    )
+    .unwrap();
+
+    let terms = refund_terms(&scenario);
+    let mut changes: Vec<bitcoin::Transaction> = Vec::new();
+    let mut sequence = scenario.refund.clone();
+    sequence.input[0].sequence = bitcoin::Sequence::from_height(CSV_DELAY - 1);
+    changes.push(sequence);
+    let mut key_path = scenario.refund.clone();
+    key_path.input[0].witness = bitcoin::Witness::from_slice(&[[0x01; 64]]);
+    changes.push(key_path);
+    let mut version = scenario.refund.clone();
+    version.version = bitcoin::transaction::Version::ONE;
+    changes.push(version);
+    let mut outputs = scenario.refund.clone();
+    outputs.output.push(outputs.output[0].clone());
+    changes.push(outputs);
+    let mut leaf = scenario.refund.clone();
+    let mut items: Vec<Vec<u8>> = leaf.input[0].witness.iter().map(<[u8]>::to_vec).collect();
+    items[1][1] ^= 1;
+    leaf.input[0].witness = bitcoin::Witness::from_slice(&items);
+    changes.push(leaf);
+    let mut control = scenario.refund.clone();
+    let mut items: Vec<Vec<u8>> = control.input[0]
+        .witness
+        .iter()
+        .map(<[u8]>::to_vec)
+        .collect();
+    items[2].push(0);
+    control.input[0].witness = bitcoin::Witness::from_slice(&items);
+    changes.push(control);
+    for changed in changes {
+        let bytes = serialize(&changed);
+        let tx = Transaction::parse(&bytes).unwrap();
+        assert_eq!(
+            check_csv_refund(&tx, &terms).unwrap_err(),
+            Error::NotCsvRefund
+        );
+    }
+    let refund_bytes = serialize(&scenario.refund);
+    let refund = Transaction::parse(&refund_bytes).unwrap();
+    for changed in [
+        RefundTerms {
+            funding_vout: 1,
+            ..terms
+        },
+        RefundTerms {
+            funded_value: VAULT_SATS - REFUND_FEE,
+            ..terms
+        },
+        RefundTerms {
+            refund_key: [7; 32],
+            ..terms
+        },
+        RefundTerms {
+            csv_delay: CSV_DELAY + 1,
+            ..terms
+        },
+    ] {
+        assert_eq!(
+            check_csv_refund(&refund, &changed).unwrap_err(),
+            Error::NotCsvRefund
+        );
+    }
+}
+
+#[test]
+fn parses_transactions_as_rust_bitcoin_does() {
+    let scenario = Scenario::new(COMMITMENT);
+    let branch = scenario.reorganized();
+    for block in scenario.chain.blocks.iter().chain(&branch.blocks) {
+        for tx in &block.txdata {
+            for encoding in [serialize(tx), serialize(&strip(tx))] {
+                let parsed = Transaction::parse(&encoding).unwrap();
+                assert_eq!(parsed.txid(), tx.compute_txid().to_byte_array());
+                assert_eq!(parsed.base_size(), tx.base_size());
+                assert_eq!(parsed.output_count(), tx.output.len());
+            }
+            let parsed_bytes = serialize(tx);
+            let parsed = Transaction::parse(&parsed_bytes).unwrap();
+            assert_eq!(parsed.wtxid(), tx.compute_wtxid().to_byte_array());
+        }
+    }
+    let encoded = serialize(&scenario.refund);
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert_eq!(Transaction::parse(&trailing).unwrap_err(), Error::Malformed);
+    assert_eq!(
+        Transaction::parse(&encoded[..encoded.len() - 1]).unwrap_err(),
+        Error::Malformed
+    );
+    // A CompactSize of 0xfd that encodes a value below 253.
+    let stripped = serialize(&strip(&scenario.refund));
+    let mut noncanonical = stripped[..4].to_vec();
+    noncanonical.extend([0xfd, 0x01, 0x00]);
+    noncanonical.extend(&stripped[5..]);
+    assert_eq!(
+        Transaction::parse(&noncanonical).unwrap_err(),
+        Error::Malformed
+    );
+    // A witness flag with only empty stacks.
+    let mut empty_witness = stripped[..4].to_vec();
+    empty_witness.extend([0x00, 0x01]);
+    empty_witness.extend(&stripped[4..stripped.len() - 4]);
+    empty_witness.push(0);
+    empty_witness.extend(&stripped[stripped.len() - 4..]);
+    assert_eq!(
+        Transaction::parse(&empty_witness).unwrap_err(),
+        Error::Malformed
+    );
+}
+
+#[test]
+fn checkpoints_taken_from_a_chain_extend_like_its_tip() {
+    let scenario = Scenario::new(COMMITMENT);
+    let (headers, tip) = verify(&scenario.chain);
+    let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    for height in [0, 1, 9, 15, 16] {
+        let point = chain.point_at(height).unwrap();
+        let prefix = &headers[..80 * height as usize];
+        assert_eq!(
+            point,
+            *HeaderChain::verify(Network::Regtest, genesis(), prefix)
+                .unwrap()
+                .tip()
+        );
+        let rest = &headers[80 * height as usize..];
+        assert_eq!(
+            *HeaderChain::verify(Network::Regtest, point, rest)
+                .unwrap()
+                .tip(),
+            tip
+        );
+    }
+}

@@ -1,0 +1,418 @@
+use core::cmp::Ordering;
+
+use crate::hash::sha256d;
+use crate::{Error, U256};
+
+/// The size of a serialized Bitcoin block header.
+pub const HEADER_SIZE: usize = 80;
+const RETARGET_INTERVAL: u32 = 2016;
+const TARGET_TIMESPAN: u64 = 14 * 24 * 60 * 60;
+
+/// The consensus profile whose difficulty rules a chain must follow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Network {
+    /// Mainnet: the target changes every 2016 blocks within a factor of four.
+    Bitcoin,
+    /// Bitcoin Core regtest: every block uses the minimum difficulty.
+    Regtest,
+}
+
+impl Network {
+    fn pow_limit(self) -> U256 {
+        match self {
+            Self::Bitcoin => U256::from_limbs([u64::MAX, u64::MAX, u64::MAX, 0xffff_ffff]),
+            Self::Regtest => U256::from_limbs([u64::MAX, u64::MAX, u64::MAX, u64::MAX >> 1]),
+        }
+    }
+
+    /// The bits a header at a period boundary must carry, as Bitcoin Core's
+    /// `CalculateNextWorkRequired` derives them from the ending period.
+    fn next_bits(self, parent: &ChainPoint) -> Result<u32, Error> {
+        if self == Self::Regtest {
+            return Ok(parent.bits);
+        }
+        let elapsed = u64::from(parent.time.saturating_sub(parent.period_start_time))
+            .clamp(TARGET_TIMESPAN / 4, TARGET_TIMESPAN * 4);
+        let target = U256::from_compact(parent.bits).ok_or(Error::UnexpectedDifficulty)?;
+        let target = target
+            .scale(elapsed, TARGET_TIMESPAN)
+            .ok_or(Error::UnexpectedDifficulty)?;
+        Ok(target.min(self.pow_limit()).to_compact())
+    }
+}
+
+/// A read-only view of one 80-byte header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header<'a>(&'a [u8]);
+
+impl<'a> Header<'a> {
+    fn field(&self, offset: usize) -> u32 {
+        u32::from_le_bytes(self.0[offset..offset + 4].try_into().expect("4-byte field"))
+    }
+
+    pub fn bytes(&self) -> &'a [u8] {
+        self.0
+    }
+
+    pub fn prev_hash(&self) -> &'a [u8; 32] {
+        self.0[4..36].try_into().expect("32-byte field")
+    }
+
+    pub fn merkle_root(&self) -> &'a [u8; 32] {
+        self.0[36..68].try_into().expect("32-byte field")
+    }
+
+    pub fn time(&self) -> u32 {
+        self.field(68)
+    }
+
+    pub fn bits(&self) -> u32 {
+        self.field(72)
+    }
+
+    /// The block hash in internal byte order.
+    pub fn hash(&self) -> [u8; 32] {
+        sha256d(self.0)
+    }
+}
+
+/// A block whose header and cumulative work the verifier relies on: a
+/// trusted checkpoint, or the tip of a checked chain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChainPoint {
+    /// Block hash in internal byte order.
+    pub hash: [u8; 32],
+    pub height: u32,
+    pub bits: u32,
+    pub time: u32,
+    /// Timestamp of the first block of this block's difficulty period.
+    pub period_start_time: u32,
+    /// Work of every block up to and including this one.
+    pub chain_work: U256,
+}
+
+impl ChainPoint {
+    /// The genesis block of a network, the checkpoint of the fixtures.
+    pub fn genesis(network: Network) -> Self {
+        let (hash, time, bits) = match network {
+            Network::Bitcoin => (
+                "6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000",
+                1_231_006_505,
+                0x1d00_ffff,
+            ),
+            Network::Regtest => (
+                "06226e46111a0b59caaf126043eb5bbf28c34f3a5e332a1fc7b2b73cf188910f",
+                1_296_688_602,
+                0x207f_ffff,
+            ),
+        };
+        let mut bytes = [0; 32];
+        for (index, byte) in bytes.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hash[2 * index..2 * index + 2], 16).expect("hex constant");
+        }
+        Self {
+            hash: bytes,
+            height: 0,
+            bits,
+            time,
+            period_start_time: time,
+            chain_work: U256::block_work(U256::from_compact(bits).expect("genesis target")),
+        }
+    }
+
+    /// The 80-byte record a contract stores for a checkpoint.
+    pub fn to_bytes(&self) -> [u8; 80] {
+        let mut bytes = [0; 80];
+        bytes[..32].copy_from_slice(&self.hash);
+        bytes[32..36].copy_from_slice(&self.height.to_be_bytes());
+        bytes[36..40].copy_from_slice(&self.bits.to_be_bytes());
+        bytes[40..44].copy_from_slice(&self.time.to_be_bytes());
+        bytes[44..48].copy_from_slice(&self.period_start_time.to_be_bytes());
+        bytes[48..].copy_from_slice(&self.chain_work.to_be_bytes());
+        bytes
+    }
+
+    pub fn from_bytes(bytes: &[u8; 80]) -> Self {
+        let word = |offset: usize| {
+            u32::from_be_bytes(bytes[offset..offset + 4].try_into().expect("4-byte field"))
+        };
+        Self {
+            hash: bytes[..32].try_into().expect("32-byte field"),
+            height: word(32),
+            bits: word(36),
+            time: word(40),
+            period_start_time: word(44),
+            chain_work: U256::from_be_bytes(bytes[48..].try_into().expect("32-byte field")),
+        }
+    }
+}
+
+/// The heaviest tip a contract has accepted so far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BestTip {
+    pub hash: [u8; 32],
+    pub chain_work: U256,
+}
+
+/// How deep a block must be before a call relies on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Depth {
+    /// The block itself counts as the first confirmation.
+    pub confirmations: u32,
+    /// Work that the block and its descendants must carry together.
+    pub minimum_work: U256,
+}
+
+/// Headers that extend a checkpoint. Construction checks each header's
+/// link to its parent, its difficulty bits and its proof of work.
+#[derive(Clone, Copy, Debug)]
+pub struct HeaderChain<'a> {
+    network: Network,
+    base: ChainPoint,
+    headers: &'a [u8],
+    tip: ChainPoint,
+}
+
+impl<'a> HeaderChain<'a> {
+    pub fn verify(network: Network, base: ChainPoint, headers: &'a [u8]) -> Result<Self, Error> {
+        if !headers.len().is_multiple_of(HEADER_SIZE) {
+            return Err(Error::Malformed);
+        }
+        let pow_limit = network.pow_limit();
+        let mut tip = base;
+        // The target and work only change with the bits, so each period
+        // decodes them once: (bits, target, work).
+        let mut cached = (0, U256::ZERO, U256::ZERO);
+        for raw in headers.as_chunks::<HEADER_SIZE>().0 {
+            let header = Header(raw);
+            if header.prev_hash() != &tip.hash {
+                return Err(Error::Disconnected);
+            }
+            let height = tip.height.checked_add(1).ok_or(Error::Malformed)?;
+            let starts_period = height % RETARGET_INTERVAL == 0;
+            let expected = if starts_period {
+                network.next_bits(&tip)?
+            } else {
+                tip.bits
+            };
+            if header.bits() != expected {
+                return Err(Error::UnexpectedDifficulty);
+            }
+            if cached.0 != expected || cached.1.is_zero() {
+                let target = U256::from_compact(expected)
+                    .filter(|target| *target <= pow_limit)
+                    .ok_or(Error::UnexpectedDifficulty)?;
+                cached = (expected, target, U256::block_work(target));
+            }
+            let hash = header.hash();
+            if U256::from_le_bytes(hash) > cached.1 {
+                return Err(Error::InsufficientProofOfWork);
+            }
+            tip = ChainPoint {
+                hash,
+                height,
+                bits: expected,
+                time: header.time(),
+                period_start_time: if starts_period {
+                    header.time()
+                } else {
+                    tip.period_start_time
+                },
+                chain_work: tip
+                    .chain_work
+                    .checked_add(cached.2)
+                    .ok_or(Error::Malformed)?,
+            };
+        }
+        Ok(Self {
+            network,
+            base,
+            headers,
+            tip,
+        })
+    }
+
+    pub fn network(&self) -> Network {
+        self.network
+    }
+
+    pub fn base(&self) -> &ChainPoint {
+        &self.base
+    }
+
+    pub fn tip(&self) -> &ChainPoint {
+        &self.tip
+    }
+
+    /// The header at `height`, which must be above the checkpoint.
+    pub fn header_at(&self, height: u32) -> Option<Header<'a>> {
+        let offset = height.checked_sub(self.base.height)?.checked_sub(1)? as usize;
+        let start = offset.checked_mul(HEADER_SIZE)?;
+        self.headers.get(start..start + HEADER_SIZE).map(Header)
+    }
+
+    /// The hash of the block at `height`, from the checkpoint to the tip.
+    pub fn hash_at(&self, height: u32) -> Option<[u8; 32]> {
+        if height == self.tip.height {
+            return Some(self.tip.hash);
+        }
+        if height == self.base.height {
+            return Some(self.base.hash);
+        }
+        // A successor's link field is the hash its check already compared.
+        self.header_at(height.checked_add(1)?)
+            .map(|header| *header.prev_hash())
+    }
+
+    /// Work of the block at `height` and its descendants up to the tip.
+    pub fn work_from(&self, height: u32) -> U256 {
+        let mut work = U256::ZERO;
+        let mut cached = (0, U256::ZERO);
+        let mut current = height.max(self.base.height + 1);
+        while let Some(header) = self.header_at(current) {
+            if cached.0 != header.bits() {
+                let target = U256::from_compact(header.bits()).expect("checked target");
+                cached = (header.bits(), U256::block_work(target));
+            }
+            work = work.checked_add(cached.1).expect("checked chain work");
+            current += 1;
+        }
+        work
+    }
+
+    /// The checked block at `height`, as a checkpoint record.
+    pub fn point_at(&self, height: u32) -> Option<ChainPoint> {
+        if height == self.base.height {
+            return Some(self.base);
+        }
+        let header = self.header_at(height)?;
+        let period_start = height - height % RETARGET_INTERVAL;
+        let period_start_time = if period_start > self.base.height {
+            self.header_at(period_start)?.time()
+        } else {
+            self.base.period_start_time
+        };
+        let above = self.work_from(height.checked_add(1)?);
+        Some(ChainPoint {
+            hash: self.hash_at(height)?,
+            height,
+            bits: header.bits(),
+            time: header.time(),
+            period_start_time,
+            chain_work: self.tip.chain_work.checked_sub(above)?,
+        })
+    }
+
+    /// Fork choice: the presented chain must carry at least the work of the
+    /// best tip the contract knows. Equal work counts only for the same tip.
+    pub fn check_fork_choice(&self, best: &BestTip) -> Result<(), Error> {
+        match self.tip.chain_work.cmp(&best.chain_work) {
+            Ordering::Greater => Ok(()),
+            Ordering::Equal if self.tip.hash == best.hash => Ok(()),
+            Ordering::Equal => Err(Error::EqualWorkFork),
+            Ordering::Less => Err(Error::StaleChain),
+        }
+    }
+
+    pub fn best_tip(&self) -> BestTip {
+        BestTip {
+            hash: self.tip.hash,
+            chain_work: self.tip.chain_work,
+        }
+    }
+
+    /// The header of a block above the checkpoint that satisfies `depth`.
+    pub fn buried(&self, height: u32, depth: &Depth) -> Result<Header<'a>, Error> {
+        let header = self.header_at(height).ok_or(Error::BlockNotInChain)?;
+        if self.tip.height - height + 1 < depth.confirmations {
+            return Err(Error::InsufficientConfirmations);
+        }
+        if self.work_from(height) < depth.minimum_work {
+            return Err(Error::InsufficientWork);
+        }
+        Ok(header)
+    }
+
+    /// Shows that this chain no longer holds `block` at `height`, and that it
+    /// carries more work than the chain on which the block was recorded.
+    pub fn check_reorganized(
+        &self,
+        recorded_work: U256,
+        block: &[u8; 32],
+        height: u32,
+    ) -> Result<(), Error> {
+        if self.tip.chain_work <= recorded_work {
+            return Err(Error::StaleChain);
+        }
+        if height <= self.base.height {
+            return Err(Error::BelowCheckpoint);
+        }
+        if self.hash_at(height).as_ref() == Some(block) {
+            return Err(Error::BlockStillInChain);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::vec;
+
+    use super::{ChainPoint, Network, TARGET_TIMESPAN};
+    use crate::U256;
+    use bitcoin::CompactTarget;
+
+    /// A deterministic generator for targets and timespans.
+    fn sequence(seed: &mut u64) -> u64 {
+        *seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *seed >> 11
+    }
+
+    #[test]
+    fn retargets_as_rust_bitcoin_does() {
+        let params = bitcoin::Network::Bitcoin.params();
+        let mut seed = 0x5eed;
+        let mut cases = vec![
+            (0x1d00_ffff, 0),
+            (0x1d00_ffff, u32::MAX),
+            (0x1d00_d86a, 1_000_000),
+        ];
+        for _ in 0..4000 {
+            let exponent = 0x04 + (sequence(&mut seed) % 0x1a) as u32;
+            let mantissa = 0x8000 + (sequence(&mut seed) % 0x7f_8000) as u32;
+            let elapsed = (sequence(&mut seed) % (6 * TARGET_TIMESPAN)) as u32;
+            cases.push((exponent << 24 | mantissa, elapsed));
+        }
+        for (bits, elapsed) in cases {
+            let Some(target) = U256::from_compact(bits) else {
+                continue;
+            };
+            if target > Network::Bitcoin.pow_limit() {
+                continue;
+            }
+            let parent = ChainPoint {
+                hash: [0; 32],
+                height: 2015,
+                bits,
+                time: elapsed,
+                period_start_time: 0,
+                chain_work: U256::ZERO,
+            };
+            let expected = CompactTarget::from_next_work_required(
+                CompactTarget::from_consensus(bits),
+                u64::from(elapsed),
+                params,
+            );
+            assert_eq!(
+                Network::Bitcoin.next_bits(&parent),
+                Ok(expected.to_consensus()),
+                "bits {bits:08x} over {elapsed} seconds"
+            );
+            assert_eq!(Network::Regtest.next_bits(&parent), Ok(bits));
+        }
+    }
+}

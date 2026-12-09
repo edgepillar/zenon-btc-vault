@@ -1,0 +1,260 @@
+# Bitcoin SPV in place of the vault registrar
+
+The [multi-asset vault](contract/src/lib.rs) accepts every Bitcoin fact from
+one `REGISTRAR` account. Funding admission, refund recording, refund
+re-anchoring and refund delivery all rest on the registrar's own Bitcoin
+checks. This note designs a contract version that checks the same facts from
+Bitcoin evidence. It also records a prototype verifier, its tests and the
+gas it costs on the pinned Zeno executor.
+
+The deployed WASM is immutable and pinned by archived evidence, so the design
+targets a new contract version. Nothing here changes the existing contract,
+its module or its evidence.
+
+| Part | Path |
+| --- | --- |
+| Allocation-free verifier | [`vault-spv`](vault-spv/src/lib.rs) |
+| Verifier tests | [`vault-spv/tests`](vault-spv/tests) |
+| Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
+| Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
+
+## What the registrar checks today
+
+The registrar's host runs the [Phase A verifier](../phase-a-bitcoin-spv/src/main.rs)
+before each call. The contract sees only the call's arguments.
+
+| Call | Host check before the call | Bitcoin data in the arguments |
+| --- | --- | --- |
+| `admit_funding` | [`--vault-funding`](../phase-a-bitcoin-spv/src/vault_funding.rs): regtest headers from genesis with links, bits and proof of work; the funding block and one descendant; a partial Merkle tree for the funding txid; the 64-byte guard; the output's exact amount and Taproot script. A message signed by the CSV refund key binds the Zenon caller, asset, outpoint, block and payout. | Outpoint only |
+| `record_bitcoin_refund` | [`--csv-refund`](../phase-a-bitcoin-spv/src/csv_refund.rs): the funding check again; the full refund block, its Merkle root and witness commitment; six descendants; the refund at least six blocks after the funding block; the exact signed bytes, the CSV leaf, its Taproot commitment and the Schnorr signature. | Refund txid and block |
+| `update_bitcoin_refund_anchor` | [`--select-regtest-tip`](../phase-a-bitcoin-spv/src/regtest_chain.rs) on the primary and observer views. A zero block holds the anchor once another branch overtakes it. A block re-anchors the same signed refund after it reconfirms. | Block or zero |
+| `approve_refund_delivery` | Both views reopened and the refund rechecked against them. | Refund txid, block and digests of both header views |
+
+## Evidence for each call
+
+In the SPV version, each Bitcoin-facing call carries one `evidence` argument:
+a header count, the headers that extend the stored checkpoint, then a
+proof. Any account may submit it. The contract checks the evidence before it
+writes.
+
+| Call | Header chain and work | Depth | Inclusion proof | Transaction rule | Stored |
+| --- | --- | --- | --- | --- | --- |
+| `admit_funding` | Headers from the checkpoint; the tip passes fork choice | Funding block plus one descendant, as Phase A; a mainnet release should use the reorganization depth | txid branch of the funding transaction | Output `vout` pays exactly `payout_sats` to `OP_1 <output key>`; a zero-value `OP_RETURN` output carries the admission commitment | Funding block and height, refund key, best tip |
+| `record_bitcoin_refund` | Same | Refund block plus six descendants; the admitted funding block still at its height when above the checkpoint; refund height at least funding height plus the CSV delay | Coinbase txid branch, witness reserved value, the coinbase's BIP141 commitment and the refund's wtxid branch of equal depth | One input spending the admitted outpoint, empty `scriptSig`, `nSequence` equal to the CSV delay, version 2 or more, one output below the funded value; witness of a 64-byte signature, the exact CSV leaf and a `0xc0` control block | Refund txid, anchor block and height, the work of the presented chain |
+| Hold (zero block) | A chain heavier than the one that recorded the anchor, which does not hold the anchor at its height | None | None | None | Zero anchor, new revision |
+| Re-anchor | Same as recording | Refund block plus six descendants | txid branch of the recorded refund | The txid equals the recorded one | Anchor block, height and work |
+| `approve_refund_delivery` | Same | Refund block plus six descendants in the probe; a release sets the delivery depth | txid branch of the recorded refund | The txid equals the recorded one | Delivery input, block and a commitment to the claim, refund, block, tip and tip work |
+| `advance_checkpoint` (new) | Same | The new checkpoint trails the tip by `D` blocks | None | None | Checkpoint record, best tip |
+
+The one `update_bitcoin_refund_anchor` call becomes two methods, because a
+hold and a re-anchor need different evidence. Their revision rules stay as
+they are. `register`, `authorize` and `claim_refund` read no Bitcoin data and
+keep their current logic.
+
+Three registrar inputs have no SPV counterpart:
+
+- **Refund-key message.** The funding transaction carries the admission
+  commitment instead. Only the funder can sign that transaction, and the
+  commitment binds the depositor's L1 address. A relayer can submit the
+  admission but cannot redirect it. Binding through a BIP340 signature by the
+  refund key would need secp256k1 arithmetic in WASM. Its gas is not measured.
+- **Full refund block.** The witness commitment path proves the signed refund
+  bytes with two branches instead of the whole block.
+- **Two header views.** Fork choice compares each presented chain with the
+  best tip that any earlier call presented.
+
+The contract does not verify the refund's Schnorr signature or the leaf's
+Taproot commitment. Bitcoin consensus enforces both for a transaction in a
+valid block, so a confirmed spend of the vault output whose witness reveals
+the CSV leaf shows that the leaf is in the vault's tree. That inference is
+the SPV assumption, listed below with the other trusted parts.
+
+### Header chain
+
+The contract stores the checkpoint as three leaves: hash, cumulative work,
+and height, bits, time and period start time. The verifier extends it header
+by header:
+
+- each header commits to its parent's hash;
+- the bits follow the network rule. On mainnet the bits change at every
+  2016-block boundary from the parent's bits and the time since the first
+  block of the ending period, within a factor of four and under the
+  proof-of-work limit. Regtest keeps the minimum difficulty;
+- the hash meets the target;
+- the work of every header adds to the chain work.
+
+The verifier does not check median time past, the two-hour future limit,
+version floors or the testnet and signet rules. Without the time checks, a
+forger who mines the last block of a period can set its time freely and make
+the next target up to four times easier. A per-call minimum work bounds that
+case on mainnet; the regtest probe sets it to zero.
+
+The 8 KiB call payload holds at most 100 headers, and fewer next to a proof.
+The checkpoint must therefore trail the tip by fewer than about 85 blocks,
+roughly 14 hours on mainnet. `advance_checkpoint` moves it to `D` blocks below
+a presented tip, and anyone may call it. A late relayer advances it again in
+steps of up to 100 headers.
+
+### Fork choice and reorganizations
+
+The contract stores the best tip any call has presented: its hash and work.
+Every call's chain must carry at least that work, and equal work counts only
+for the same tip, which is the Phase A selection rule. A heavier chain
+becomes the best tip. A reorganized block is refused in three ways:
+
+1. a chain lighter than the best tip is stale;
+2. a proof for a block that the presented chain does not hold does not match
+   the header at that height;
+3. a hold needs a chain heavier than the one that recorded the anchor, and
+   that chain must not hold the anchor.
+
+Delivery uses the block that holds the refund in the presented chain, which
+can differ from the claim's anchor after a reorganization, as it can today.
+
+### Inclusion
+
+A txid branch folds sibling hashes up to the header's Merkle root. The
+verifier refuses a transaction whose base or total size is 64 bytes, which an
+inner node could pose as (CVE-2017-12842). It parses transactions in place and
+requires the canonical encoding, at least one input and output, and no
+trailing bytes. A branch is at most 20 levels deep.
+
+A witness proof first proves the coinbase at position 0, with the null
+prevout, against the Merkle root. It then takes the last coinbase output with
+the BIP141 prefix. The wtxid branch, with the reserved value, must reproduce
+that commitment. The two branches must have equal depth, and the transaction
+cannot sit at position 0.
+
+## What remains trusted
+
+**Header source.** The contract checks every header it receives but cannot
+see headers that nobody presents. A chain only has to carry more work than
+the best tip the contract has seen. If relayers fall behind, an attacker who
+mines the required confirmations on a private branch can present a funding
+or refund that the public chain never confirmed. Fake evidence therefore
+costs at least the work of the required confirmations. If the contract's
+view is current, it costs more than the public chain's work since the fork.
+Permissionless submission keeps the honest view current while one honest
+relayer is live. A freshness bound against the Momentum time and a delay
+before delivery would narrow the window. The probe implements neither.
+
+**Checkpoint.** The release pins the first checkpoint: hash, height, bits,
+time, period start time and cumulative work. Everything the contract accepts
+extends it. A checkpoint on a minority branch makes every later check wrong,
+and a reorganization below the checkpoint cannot be followed. Advancing the
+checkpoint is final, so the advancement depth `D` is part of the trust.
+
+**Reorganization depth.** Each call names its confirmation depth: the
+funding depth, six refund descendants and the delivery depth. The checkpoint
+depth `D` should be at least the largest of them. A reorganization deeper than
+a call's depth but above the checkpoint is followed, so a refund can go on
+hold and be re-anchored until delivery. Delivery emits an irreversible L1
+withdrawal, so its depth is the final assumption.
+
+**Consensus validity.** The contract assumes that the heaviest chain contains
+only valid blocks. It does not run scripts or check signatures. A miner who
+produces the required confirmations can include an invalid spend.
+
+**Vault descriptor.** The contract checks the funding output key against the
+admitted key but cannot derive that key from the descriptor without curve
+arithmetic. The release verifier keeps the descriptor check, as it does today.
+
+The Zeno side is unchanged: Settlement acceptance and the Momentum
+checkpoints carry the same trust as in the current handoff.
+
+## In-contract verification or a proof-carrying path
+
+| | In-contract verification (prototype) | Proof-carrying path |
+| --- | --- | --- |
+| Where the check runs | In the vault call, in WASM | In a prover such as Ziren or SP1, outside the call |
+| Contract inputs | Headers and branches, 1 to 2.5 KB per call in the fixture | A proof and its public statement |
+| Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
+| Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
+| Per-call cost | 1.8 to 3.6 million gas measured, below 4% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
+| Checkpoint | Needed, because a payload holds at most 100 headers | A proof can start at genesis and drop the checkpoint trust |
+| Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
+| Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
+| Zeno validity proofs | Proof A replays the contract, so it covers these checks | A separate statement |
+
+The in-contract path is the smaller step for the next contract version. It
+removes the registrar's attestation without a protocol change, and the batch
+validity proof replays its checks. A proof-carrying path suits checkpoint
+advancement, where one proof could replace a long header range, and the
+release side, which already uses Proof B. Neither path removes the
+header-source and fork-choice trust.
+
+## Measured cost
+
+[`measure.sh`](vault-spv-probe/measure.sh) builds the probe with the SDK
+(`bc1548d`) and executor (`a14bf0e`) that the multi-asset handoff pins, and
+Rust 1.99.1 as the SDK requires. `cargo zeno` warns that its own executor pin
+is `caeaf76`; the probe keeps the handoff's executor. The probe makes each
+replaced call's storage writes on top of the verifier. Its evidence comes from
+[`fixture.txt`](vault-spv-probe/fixture.txt). A regtest chain with 4,001
+transactions in the funding and refund blocks gives 12-level branches, as in
+a full mainnet block. The verifier test
+[`probe_fixture.rs`](vault-spv/tests/probe_fixture.rs) regenerates the file
+and requires the committed copy.
+
+| Call | Evidence | Headers | Gas |
+| --- | ---: | ---: | ---: |
+| `admit_funding` | 1,045 B | 5 | 2,301,771 |
+| `record_bitcoin_refund` | 2,447 B | 16 | 3,609,753 |
+| Hold | 1,362 B | 17 | 1,786,058 |
+| Re-anchor | 1,990 B | 17 | 2,642,663 |
+| `claim_refund`, no evidence | 0 B | 0 | 577,157 |
+| `approve_refund_delivery` | 1,990 B | 17 | 2,847,151 |
+| `advance_checkpoint` | 1,362 B | 17 | 1,648,414 |
+
+| `advance_checkpoint` headers | 8 | 16 | 32 | 64 | 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Gas | 1,228,086 | 1,619,918 | 2,403,582 | 3,970,910 | 5,734,154 |
+
+Each header adds 48,979 gas: three SHA-256 compressions and the checks. A
+12-level txid branch with its transaction costs about 0.86 million gas, the
+difference between a re-anchor and a hold over the same 17 headers. A witness
+proof has two such branches. Storage follows the executor's gas table: 16,000
+gas the first time a call touches a key, plus 500 gas and 20 gas per 32 bytes
+for each write.
+
+The executor also charges every call 150 gas per 32 bytes of the instrumented
+module before it runs. A call that only returns the chain ID costs 318,648 gas
+on the 45,597-byte probe. The registrar-backed contract is 22,752 bytes, and
+its `admit_funding` costs 179,542 gas when it stops at the registrar check.
+The SDK fixes `opt-level = "z"`. A hand-unrolled SHA-256 might cut the
+per-header cost, at the price of a larger module. That trade is not
+measured.
+
+Not measured: a mainnet retarget header inside the contract (it adds one
+compact decode and scale; the pinned mainnet header range runs only on the
+host), mainnet coinbase transactions above the fixture's size, BIP340
+verification in WASM, pure-WASM Groth16 verification, and the price of gas or
+storage quota.
+
+## Tests
+
+| Test | Checks |
+| --- | --- |
+| [`regtest.rs`](vault-spv/tests/regtest.rs) | Accepts the buried funding output and the CSV refund through the witness commitment. Refuses changed branches, indexes, coinbase branches and reserved values; short chains; low work, regtest headers under the mainnet profile, a missed target and off-schedule bits; a 64-byte transaction and an inner node posing as one; stale, equal-work and reorganized chains; changed funding terms and refund shapes; non-canonical encodings. |
+| [`phase_a.rs`](vault-spv/tests/phase_a.rs) | Builds the Phase A binary from its own lock file and runs it on the same evidence. Both accept the funding and refund, both refuse the underconfirmed and reorganized cases, the 64-byte transaction and a wrong branch, and both pick the same tip. |
+| [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
+| [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
+| [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
+
+Run the verifier tests from `vault-spv` with `cargo test --locked`. The
+mainnet test needs `MAINNET_HEADERS` and `-- --ignored`. Run the probe with
+`vault-spv-probe/measure.sh <work-dir>`.
+
+## Open items
+
+- The release binds `ctx.contract_id()` in the admission commitment. The
+  probe binds only the chain ID, because the harness assigns the contract ID
+  from the number of deployment chunks, which the fixture cannot know in
+  advance.
+- Mainnet parameters: confirmation depths, minimum work per call and the
+  checkpoint depth `D`.
+- A freshness bound or a delivery delay against a stale view.
+- The relayer that keeps the checkpoint and best tip current, and who pays
+  its gas. Relaying 144 headers a day costs about 9 million gas.
+- The outpoint policy across contract deployments, as the handoff README
+  notes for production.
