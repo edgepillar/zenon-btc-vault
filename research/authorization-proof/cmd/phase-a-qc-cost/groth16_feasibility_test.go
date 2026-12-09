@@ -172,7 +172,7 @@ func (c *committeeG1Cost) Define(api frontend.API) error {
 }
 
 func TestPhaseAGroth16Components(t *testing.T) {
-	size := groth16CommitteeSize(t)
+	size := groth16CommitteeSize(t, 8, 32)
 	memberBytes := len((&bls.G1Affine{}).RawBytes()) + len(committedMember{}.Weight)
 	for _, component := range []struct {
 		name    string
