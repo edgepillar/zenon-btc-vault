@@ -28,7 +28,7 @@ The Bitcoin checkpoint track depends on Stage 2 and Momentum v4.
 | Bitcoin checkpoint | The canonical preimage and Taproot output-key vector, the same valid MomentumQC, and accumulated work and burial evidence for the selected policy. |
 
 [v4 wire types](https://github.com/0x3639/zenon-consensus-upgrade/blob/242c63c567ad69dcd7388043a6b904a30e62a3e4/website/docs/specification/virtual-momentum-projection.md#L87-L125)
-· [Conformance vector draft](0x3639-phase-a-alignment.md#upstream-issue-draft)
+· [Conformance vector request](https://github.com/0x3639/zenon-consensus-upgrade/issues/11)
 
 The [Stage 2 native fixture](../research/authorization-proof/cmd/phase-a-qc-cost/stage_2_qc_fixture_test.go)
 prepares one selected roster and reuses it for two distinct signed hashes.
