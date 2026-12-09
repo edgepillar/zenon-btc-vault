@@ -70,7 +70,7 @@ jobs:
             go test -mod=readonly -count=1 -v -run '^TestStage2CertifiedCheckpoint$' \
               stage_2_qc_fixture_test.go stage_2_checkpoint_test.go
           )
-          cargo +1.96.0 test --locked --manifest-path "$manifest" --test stage_2_taproot_candidate
+          cargo +1.96.0 test --locked --manifest-path "$manifest"
           script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
           python3 -B -m tests.regtest_phase_a_anchor \
             "$anchor_datadir" "$work_dir/bitcoind" --spv-evidence "$anchor_evidence" --stage-2-script "$script"

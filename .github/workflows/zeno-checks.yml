@@ -351,7 +351,7 @@ jobs:
           python3 -B -m vault_evidence.native_checkpoint "$work/native" --replay "$work/verify-signatures"
           cmp "$native/fixture/native-replay.json" "$work/native/native-replay.json"
           printf '\n## Signed checkpoint replay\n\n' >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"- Verified \(.headerSignatures) signatures and \(.cutStatePaths) state paths from Momentum \(.selected.height) through \(.cut.height)"' \
+          jq -r '"- Verified \(.headerSignatures) signatures against the recorded producer keys and \(.cutStatePaths) state paths from Momentum \(.selected.height) through \(.cut.height)"' \
             "$work/native/native-replay.json" >> "$GITHUB_STEP_SUMMARY"
           jq -r '"PROPOSAL_JOURNAL \(.journal)", "PROPOSAL_CHAIN_END \(.chainEnd)"' \
             "$native/fixture/statement.json" > "$work/statement.log"

@@ -14,7 +14,7 @@ the Proof B and Taproot release boundary and its test assumptions.
 
 ## Run locally
 
-The unit tests require Python 3.9 or later. The integration runner uses Bitcoin Core 32.1 with wallet support and an existing empty data directory. It starts a regtest node with loopback RPC and peer networking disabled. Hosted CI runs the integration on Linux with the same pinned [Bitcoin Core release](https://bitcoincore.org/en/releases/32.1/).
+The unit tests require Python 3.9 or later, and the devnet helper scripts that CI runs need Python 3.11 or later. The integration runner uses Bitcoin Core 32.1 with wallet support and an existing empty data directory. It starts a regtest node with loopback RPC and peer networking disabled. Hosted CI runs the integration on Linux with the same pinned [Bitcoin Core release](https://bitcoincore.org/en/releases/32.1/).
 
 ```sh
 python3 -B -m unittest discover -s tests -v

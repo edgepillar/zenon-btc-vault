@@ -171,6 +171,35 @@ class RegisterReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "zero-fee parent"):
             self.register(fee_child=self.fee_child)
 
+    def test_checks_the_vault_against_its_own_funding_amount(self):
+        self.funding["value"] = Decimal("0.02000000")
+        with self.assertRaisesRegex(RegtestError, "confirmed funding amount"):
+            self.register()
+        self.rpc.call.side_effect = [self.decoded, self.funding, [{"allowed": True}]]
+        registered = register_release(
+            self.rpc, self.withdrawal, self.raw, vault_script=self.vault_script, funding_sats=2_000_000,
+        )
+        self.assertEqual(registered.release_signed_transaction(self.withdrawal), self.raw)
+
+    def test_registers_a_zero_fee_parent_for_its_own_funding_amount(self):
+        self.funding["value"] = Decimal("0.02000000")
+        self.withdrawal = replace(self.withdrawal, amount_sats=2_000_000)
+        self.payout["value"] = self.funding["value"]
+        self.decoded_child["vout"][0]["value"] = Decimal("0.01999000")
+        self.rpc.call.side_effect = [self.decoded, self.funding, self.decoded_child, {"hex": "01"}]
+        registered = register_release(
+            self.rpc, self.withdrawal, self.raw, vault_script=self.vault_script,
+            fee_child=self.fee_child, funding_sats=2_000_000,
+        )
+        self.assertEqual(registered.release_signed_transaction(self.withdrawal), self.raw)
+        self.rpc.call.assert_called_with("generateblock", "raw(51)", [self.raw, self.fee_child], False)
+
+    def test_refuses_an_invalid_funding_amount(self):
+        for funding_sats in (0, -1, True, 1.0):
+            with self.subTest(funding_sats=funding_sats), self.assertRaisesRegex(RegtestError, "positive integer"):
+                register_release(self.rpc, self.withdrawal, self.raw, vault_script=self.vault_script,
+                                 funding_sats=funding_sats)
+
 
 class TaprootOpeningWindowTests(unittest.TestCase):
     def setUp(self):

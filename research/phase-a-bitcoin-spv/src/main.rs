@@ -147,6 +147,11 @@ impl HeaderChain {
         transaction: &Transaction,
         burial: usize,
     ) -> Result<usize> {
+        // A 64-byte transaction can be presented as an inner node of the Merkle tree
+        // (CVE-2017-12842), so a partial Merkle proof cannot establish its inclusion.
+        if transaction.base_size() == 64 {
+            return Err("a 64-byte transaction cannot be proven by a partial Merkle tree".into());
+        }
         let height = self
             .headers
             .iter()
@@ -253,8 +258,10 @@ fn verify_regtest_anchor(directory: &Path) -> Result<()> {
 }
 
 fn stage2_script(digest: [u8; 32]) -> Result<ScriptBuf> {
-    // The fixed fixture internal key is selected independently of the Bitcoin transaction.
-    const INTERNAL_KEY: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    // BIP341's NUMS point H has no known discrete logarithm, so nobody can spend the
+    // checkpoint output through the key path. The secp256k1 generator G, used before,
+    // made the tweaked output key spendable by anyone who knew the public digest.
+    const INTERNAL_KEY: &str = "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0";
     let key: XOnlyPublicKey = INTERNAL_KEY.parse()?;
     Ok(ScriptBuf::new_p2tr(
         &Secp256k1::verification_only(),
@@ -347,4 +354,38 @@ fn main() -> Result<()> {
         return verify_stage2_anchor(Path::new(&directory), digest);
     }
     verify_regtest_anchor(Path::new(&first))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bitcoin::absolute::LockTime;
+    use bitcoin::transaction::Version;
+    use bitcoin::{OutPoint, Sequence, TxIn, TxOut, Witness};
+
+    #[test]
+    fn refuses_a_64_byte_transaction_before_reading_the_proof() {
+        let transaction = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::null(),
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::MAX,
+                witness: Witness::new(),
+            }],
+            output: vec![TxOut {
+                value: Amount::ZERO,
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51; 4]),
+            }],
+        };
+        assert_eq!(transaction.base_size(), 64);
+        let header = genesis_block(Network::Regtest).header;
+        let proof =
+            MerkleBlock::from_header_txids_with_predicate(&header, &[transaction.compute_txid()], |_| true);
+        let reason = HeaderChain::new(Network::Regtest)
+            .verify_inclusion(&proof, &transaction, 0)
+            .expect_err("a 64-byte transaction must be refused");
+        assert!(reason.to_string().contains("64-byte transaction"));
+    }
 }
