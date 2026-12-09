@@ -293,7 +293,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         # The private test harness closes the disclosure window before completion.
         # An observer with the final signature can extract from public mempool data.
         budget = DisclosureBudget(bitcoin_inclusion_blocks=1, payout_confirmations=1,
-                                  bitcoin_wait_seconds=20, zenon_claim_seconds=10)
+                                  bitcoin_wait_seconds=20, zenon_claim_seconds=10, bitcoin_block_seconds=5)
         require_disclosure_window(rpc, withdrawal, funding, approved_lock=lock,
                                   observe_lock=lambda _: lock, budget=budget)
         raw = counterparty("adapt", pubnonce=selected_nonce)["tx"]

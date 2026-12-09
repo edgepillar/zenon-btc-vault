@@ -136,8 +136,11 @@ The checkpoint prose says 88 bytes and the field widths sum to 95.
   (8 bytes), Momentum hash `00..1f`, and state root `20..3f`.
   That sequence is 95 bytes and has SHA3-256 digest
   `6f0f6a3e517acd302266b9718d88312c8ce5d4addded35c83e8c01a6c6adf1c0`.
-  With the test internal key in the linked vector, the even output key is
-  `af4150993e8530456fee7c993a3aa6edd8ccfb15bfe2daff11822b4907babc80`.
+  The linked vector uses BIP341's NUMS point H
+  (`50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0`) as the
+  internal key, so nobody can spend the output through the key path. Its output
+  key has odd parity and is
+  `9f942293e9e9d1b1a0ddd79416d7cab619b029da85ae9519c2e6b642243accc3`.
   The script is `5120` followed by that key. Please confirm the canonical
   encoding and publish an upstream output-key vector with its matched QC.
   [Candidate bytes and TapTweak](https://github.com/edgepillar/zenon-btc-vault/blob/main/research/phase-a-bitcoin-spv/tests/stage_2_taproot_candidate.txt)

@@ -62,3 +62,10 @@ contract identity and batch commitments. The Zeno Phase 2 outline calls for
 a full STF guest, an L1-authenticated input chain and Settlement verification
 under the domain registry key. Those requirements and independently verified
 mainnet finality remain open. [Phase 2 outline](https://github.com/Zeno-L2/zeno-docs/blob/d74ba1fc4b01583af0daf33a2dedfc84ea2b9419/phase-2/SPEC.md)
+
+The [release proof](cmd/release-proof/) is a test fixture in the same sense.
+Its checkpoint authorities derive their keys from public seeds in
+[`authority.go`](cmd/release-proof/authority.go), so anyone can sign a
+checkpoint for that roster. `prepare-registered` runs a single-party Groth16
+setup on the machine that calls it. Do not register these keys or setups for
+a release that protects real funds.

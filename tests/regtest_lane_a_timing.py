@@ -42,7 +42,7 @@ def run_freshness_controls(rpc, withdrawal, funding, observations):
             original.lock_sha256 == replacement.lock_sha256 and reclaimed.expiry is None,
             "Expected the same lock on competing frontiers followed by its confirmed refund")
     budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
-                              bitcoin_wait_seconds=20, zenon_claim_seconds=10)
+                              bitcoin_wait_seconds=20, zenon_claim_seconds=10, bitcoin_block_seconds=5)
 
     def check(approved, observe):
         return require_disclosure_window(rpc, withdrawal, funding, approved_lock=approved,
@@ -66,7 +66,7 @@ def run_controls(rpc, zenon_observations, reorg_observations):
             early.timestamp < cutoff.timestamp < cutoff.expiry,
             "Expected two confirmed observations of the same open PTLC")
     budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
-                              bitcoin_wait_seconds=40, zenon_claim_seconds=20)
+                              bitcoin_wait_seconds=40, zenon_claim_seconds=20, bitcoin_block_seconds=5)
     require(cutoff.expiry - cutoff.timestamp == budget.bitcoin_wait_seconds + budget.zenon_claim_seconds,
             "The Zenon cutoff fixture must land on the exact budget boundary")
 

@@ -38,12 +38,18 @@ class DisclosureBudget:
     payout_confirmations: int
     bitcoin_wait_seconds: int
     zenon_claim_seconds: int
+    bitcoin_block_seconds: int
 
     def __post_init__(self):
         require(all(type(value) is int and value > 0 for value in (
             self.bitcoin_inclusion_blocks, self.payout_confirmations,
-            self.bitcoin_wait_seconds, self.zenon_claim_seconds,
+            self.bitcoin_wait_seconds, self.zenon_claim_seconds, self.bitcoin_block_seconds,
         )), "Lane A disclosure budgets must be positive integers")
+        # The Zenon claim deadline counts this wait, so it has to cover the blocks that the
+        # Bitcoin payout budget plans for, at the assumed block interval.
+        planned_blocks = self.bitcoin_inclusion_blocks + self.payout_confirmations - 1
+        require(self.bitcoin_wait_seconds >= planned_blocks * self.bitcoin_block_seconds,
+                "The Bitcoin wait is shorter than its planned blocks")
 
 
 def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget):

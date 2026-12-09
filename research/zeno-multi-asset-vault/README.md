@@ -138,6 +138,9 @@ commitment to the claim and both checked header views. A duplicate approval
 reverts. The handoff proves these leaves against the approval batch's
 state root, rechecks Bitcoin before relay and release, and verifies the
 depositor's confirmed L1 receive.
+Delivery records the block that the registrar checked. The contract does
+not compare it with the claim's anchor, which can differ after a
+reorganization.
 The fixture trusts the registrar's Bitcoin verification. After approval
 emits the outbox message, Settlement relay and release remain available
 to other senders. Recovery after approval or L1 payment remains separate.
@@ -151,7 +154,9 @@ the public keys and verifies the signed message against the key in the
 CSV branch. The result demonstrates control of that refund key in the
 isolated release flow. Production needs admission backed by an
 authenticated Bitcoin chain view and a rule covering outpoints across
-contract deployments.
+contract deployments. It should also prove control of the refund key with a
+BIP322 or BIP340 signature. The fixture signs a legacy ECDSA message with the
+same key that the CSV branch uses for Schnorr signatures.
 [Bitcoin Core signed-message verification](https://bitcoincore.org/en/doc/30.0.0/rpc/util/verifymessage/)
 
 The resulting receipt records state proofs and regtest confirmations. The

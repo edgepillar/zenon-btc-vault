@@ -193,7 +193,7 @@ def mempool_result(rpc, raw):
     return result
 
 
-def check_release_package(rpc, parent, parent_txid, fee_child):
+def check_release_package(rpc, parent, parent_txid, fee_child, *, funding_sats=VAULT_SATS):
     child = rpc.call("decoderawtransaction", fee_child)
     require(len(child["vin"]) == 1, "The fee child must spend only the release payout")
     child_input = child["vin"][0]
@@ -202,7 +202,7 @@ def check_release_package(rpc, parent, parent_txid, fee_child):
         "The fee child must spend the registered release payout",
     )
     require(
-        sum(output["value"] for output in child["vout"]) * COIN < VAULT_SATS,
+        sum(output["value"] for output in child["vout"]) * COIN < funding_sats,
         "The fee child must pay a positive fee",
     )
     # Core 32.1's dry-run mempool RPC checks fees per transaction. An unsubmitted
@@ -211,8 +211,9 @@ def check_release_package(rpc, parent, parent_txid, fee_child):
     require(bool(block.get("hex")), "Bitcoin Core did not return an unsubmitted candidate block")
 
 
-def register_release(rpc, withdrawal, signed_transaction, *, vault_script, fee_child=None):
+def register_release(rpc, withdrawal, signed_transaction, *, vault_script, fee_child=None, funding_sats=VAULT_SATS):
     """Check the funded vault and the signed spend, then register the parent."""
+    require(type(funding_sats) is int and funding_sats > 0, "The vault funding amount must be a positive integer")
     candidate = RegisteredRelease(withdrawal, signed_transaction)
     decoded = rpc.call("decoderawtransaction", candidate.signed_transaction)
     require(
@@ -249,15 +250,15 @@ def register_release(rpc, withdrawal, signed_transaction, *, vault_script, fee_c
         funding["scriptPubKey"]["hex"] == vault_script,
         "Funding output does not match the expected vault script",
     )
-    require(funding["value"] * COIN == VAULT_SATS, "Unexpected confirmed funding amount")
+    require(funding["value"] * COIN == funding_sats, "Unexpected confirmed funding amount")
     if fee_child is None:
         require(
             mempool_result(rpc, candidate.signed_transaction)["allowed"],
             "Bitcoin Core rejected the registered spend",
         )
     else:
-        require(withdrawal.amount_sats == VAULT_SATS, "A package release must have a zero-fee parent")
-        check_release_package(rpc, candidate.signed_transaction, decoded["txid"], fee_child)
+        require(withdrawal.amount_sats == funding_sats, "A package release must have a zero-fee parent")
+        check_release_package(rpc, candidate.signed_transaction, decoded["txid"], fee_child, funding_sats=funding_sats)
     return candidate
 
 

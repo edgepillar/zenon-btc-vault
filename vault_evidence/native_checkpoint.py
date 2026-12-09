@@ -255,7 +255,8 @@ def replay_checkpoint(work, verifier):
     record = read_json(work / "native-checkpoint.json", MAX_RECORD)
     result = verify_checkpoint_record(record, eligible, verifier)
     write_private(work / "native-replay.json", (json.dumps(result, separators=(",", ":")) + "\n").encode("ascii"))
-    print(f"Verified {result['headerSignatures']} Momentum signatures and {result['cutStatePaths']} cut state paths")
+    print(f"Verified {result['headerSignatures']} Momentum signatures against their recorded producer keys "
+          f"and {result['cutStatePaths']} cut state paths")
 
 
 def release_after_checkpoint(work, bitcoind, verifier):

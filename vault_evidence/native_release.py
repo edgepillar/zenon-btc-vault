@@ -21,7 +21,7 @@ from .native_checkpoint import (
     GENESIS, MAX_RECORD, NODE_REVISION, NODES, SUCCESSORS,
     checkpoint_summary, validate_segment, verify_checkpoint_record,
 )
-from .proofs import b64, digest32, read_json, write_private, zenon_address_bytes
+from .proofs import digest32, read_json, write_private, zenon_address_bytes
 from .regtest_release import TAPROOT_PROFILE, verify_eligible_batch, verify_proposed_authorization
 from .release_audit import derive_journal
 

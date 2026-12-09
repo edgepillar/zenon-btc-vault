@@ -131,6 +131,9 @@ In run `46026102217`, attempt 1, the tools job built and checked both binaries.
 
 ## PR #16 closeout checklist
 
+PR #16 merged on 2026-11-29 as `e5379a3`. The items below have not been
+checked off since then.
+
 - [ ] Confirm Bitcoin regtest and all three Zeno check jobs pass on the final
   PR source and record the run links. Record the manual release status separately.
 - [ ] Confirm the consolidation is on `main`, with the pinned source, original
