@@ -126,6 +126,16 @@ class LookupTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("Unexpected evidence manifest profile", err)
 
+    def test_download_runs_the_named_cli(self):
+        process = mock.MagicMock()
+        process.__enter__.return_value = process
+        process.stdout.read.side_effect = [b"zip", b""]
+        process.wait.return_value = 0
+        with mock.patch.object(archive.subprocess, "Popen", return_value=process) as popen:
+            self.assertEqual(archive.release_asset("1-a.zip", 3, gh="/opt/gh/bin/gh"), b"zip")
+        self.assertEqual(popen.call_args[0][0], ["/opt/gh/bin/gh", "release", "download", archive.ARCHIVE_TAG,
+                                                 "--repo", archive.REPOSITORY, "--pattern", "1-a.zip", "--output", "-"])
+
     def test_download_refuses_unexpected_asset_names_before_running_the_cli(self):
         with mock.patch.object(archive.subprocess, "Popen") as popen:
             for name in ("manifest.json", "../1-a.zip", "1-a.zip --repo x", "1-*.zip"):
