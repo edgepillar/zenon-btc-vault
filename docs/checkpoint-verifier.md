@@ -547,6 +547,7 @@ RSS covers the whole test process.
 | 3 | 75 to 99 | 3,668,710 | 18.04 s | 1.06 s | 3,715,760 |
 
 [Compile-and-solve measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424618412)
+· [Run log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/48424618412-attempt-1-logs.zip)
 
 The four segments hold 14,589,512 constraints together, 424,709 or 3.0%
 more than the epoch circuit's 14,164,803 at 100 Pillars. The Keccak work is
@@ -574,6 +575,9 @@ Every process returned zero.
 · [1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734780690)
 · [2](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734781152)
 · [3](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734781180)
+· [Run log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/48424623407-attempt-1-logs.zip)
+
+Segment measurement logs: [0](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16343794043-phase-a-groth16-epoch-segment-0-100-1.zip) · [1](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16344643432-phase-a-groth16-epoch-segment-1-100-1.zip) · [2](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16343943642-phase-a-groth16-epoch-segment-2-100-1.zip) · [3](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16346320262-phase-a-groth16-epoch-segment-3-100-1.zip).
 
 The four proving keys hold 3,047,106,260 bytes, or 2,905.95 MiB, together.
 Summed over the four jobs, setup took 2,294.00 s and proving 92.10 s. The
