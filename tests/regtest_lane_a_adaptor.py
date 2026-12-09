@@ -32,6 +32,11 @@ from regtest_taproot import (
     vault_descriptor,
 )
 from tests.regtest_lane_a_timing import require_refusal
+
+# After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
+# and a second relayer re-sponsors the same signed parent with a larger fee.
+SPONSOR_CONFLICT_FEE_SATS = 20_000
+BACKUP_SPONSOR_FEE_SATS = 12_000
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 
@@ -68,7 +73,7 @@ def adaptor_cli(executable, *arguments, crash_on_exit=False):
             require(status == (-signal.SIGKILL if crash_on_exit else 0), "Adaptor CLI exited unexpectedly")
 
 
-def fund_fixture(rpc, depositor_key, counterparty_key):
+def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
     create_vault_wallets(rpc)
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
@@ -82,11 +87,17 @@ def fund_fixture(rpc, depositor_key, counterparty_key):
     rpc.call("generatetoaddress", 103, miner)
     coin = fund_vault(rpc, depositor, amount_sats=VAULT_SATS + 25_000, wallet="miner")
     sponsor = fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner")
+    backup = None
+    if backup_relayer:
+        # Confirmed before the vault funding, so a reorganization of the payout block keeps it.
+        rpc.call("createwallet", "backup-relayer")
+        change = rpc.call("getnewaddress", "", "bech32m", wallet="backup-relayer")
+        backup = {"sponsor": fund_vault(rpc, change, amount_sats=SPONSOR_SATS, wallet="miner"), "change": change}
     rpc.call("generatetoaddress", 1, miner)
     outpoint = fund_depositor_vault(rpc, coin, vault, VAULT_SATS)
     block, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), block, rpc.call("validateaddress", vault)["scriptPubKey"])
-    return outpoint, sponsor, funding, miner, depositor, recipient, relayer
+    return outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup
 
 
 def unsigned_spend(rpc, outpoint, recipient, funding, *, sats=VAULT_SATS, anchor=None):
@@ -169,7 +180,16 @@ def confirmed_witness(rpc, *, block, txid, funding, child):
     return rpc.call("getrawtransaction", txid, False, block), record["height"]
 
 
-def reconfirm_after_disclosure(rpc, *, outcome, raw, child, child_id, child_fee, funding, recipient):
+def conflict_with_sponsor(rpc, sponsor, relayer):
+    """Spend the relayer's original sponsor coin elsewhere at a higher fee."""
+    unsigned = rpc.call("createrawtransaction", [sponsor],
+                        [{relayer: bitcoin_amount(SPONSOR_SATS - SPONSOR_CONFLICT_FEE_SATS)}])
+    signed = rpc.call("signrawtransactionwithwallet", unsigned, [], "DEFAULT", wallet="relayer")
+    require(signed["complete"], "The relayer could not sign the conflicting sponsor spend")
+    return rpc.call("sendrawtransaction", signed["hex"])
+
+
+def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipient, refund, sponsor, relayer, backup):
     print(json.dumps(outcome), flush=True)
     line = sys.stdin.readline(8_193)
     require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon unlock")
@@ -187,26 +207,38 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child, child_id, child_fee,
             current == outcome["height"] - 1 and current + 1 < refund_height and
             rpc.call("getblockhash", funding.height) == funding.block_hash,
             "Expected a one-block reorg with the original funding block and an open CSV window")
+    require(set(rpc.call("getrawmempool")) <= {txid, child_id},
+            "Expected at most the disclosed package after the reorganization")
 
-    expected_package = {txid, child_id}
-    if set(rpc.call("getrawmempool")) == expected_package:
-        require(rpc.call("getrawtransaction", txid, False) == raw and
-                rpc.call("getrawtransaction", child_id, False) == child and
-                rpc.call("sendrawtransaction", raw) == txid and
-                rpc.call("sendrawtransaction", child) == child_id,
-                "The reinserted package differs from the disclosed spend")
+    # The disclosed parent must still confirm before CSV maturity after its first sponsor is lost.
+    conflict_id = conflict_with_sponsor(rpc, sponsor, relayer)
+    pool = set(rpc.call("getrawmempool"))
+    require(conflict_id in pool and child_id not in pool and pool <= {txid, conflict_id},
+            "The conflicting sponsor spend did not evict the original fee child")
+    early = mempool_result(rpc, refund)
+    require(not early["allowed"] and early.get("reject-reason") == "non-BIP68-final",
+            "The depositor's CSV refund must stay non-final while the parent is re-sponsored")
+
+    rescue = sign_sponsor(rpc, txid, backup["sponsor"], backup["change"], BACKUP_SPONSOR_FEE_SATS,
+                          wallet="backup-relayer")
+    rescue_id = rpc.call("decoderawtransaction", rescue)["txid"]
+    if txid in pool:
+        require(rpc.call("sendrawtransaction", rescue) == rescue_id, "The backup relayer's fee child was refused")
     else:
-        require(submit_release_package(rpc, raw, child, child_fee) == expected_package,
+        require(submit_release_package(rpc, raw, rescue, BACKUP_SPONSOR_FEE_SATS) == {txid, rescue_id},
                 "Rebroadcast returned a different release package")
-    require(set(rpc.call("getrawmempool")) == expected_package,
-            "Expected only the two original transactions after rebroadcast")
+    require(set(rpc.call("getrawmempool")) == {txid, rescue_id, conflict_id},
+            "Expected the disclosed parent, its new fee child and the sponsor conflict")
+
     replacement_miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     replacement, = rpc.call("generatetoaddress", 1, replacement_miner)
-    confirmed, height = confirmed_witness(rpc, block=replacement, txid=txid, funding=funding, child=child_id)
-    require(replacement != outcome["block"] and confirmed == raw and
-            rpc.call("getrawtransaction", child_id, False, replacement) == child,
-            "The replacement branch confirmed different signed bytes")
+    confirmed, height = confirmed_witness(rpc, block=replacement, txid=txid, funding=funding, child=rescue_id)
+    mined = set(rpc.call("getblock", replacement)["tx"])
+    require(replacement != outcome["block"] and confirmed == raw and conflict_id in mined and
+            child_id not in mined and rpc.call("getrawtransaction", rescue_id, False, replacement) == rescue,
+            "The replacement branch confirmed different signed bytes or sponsors")
     require_confirmed_payout(rpc, txid, recipient, VAULT_SATS)
+    require(not mempool_result(rpc, refund)["allowed"], "The CSV refund stayed valid after the payout reconfirmed")
     return {"status": "reconfirmed", "height": height, "refund_height": refund_height,
             "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
 
@@ -216,8 +248,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         depositor_key = initializer("public_key")["pubkey"]
         initializer("new_secret", error="wrong_party")
     counterparty_key = counterparty("public_key")["pubkey"]
-    outpoint, sponsor, funding, miner, depositor, recipient, relayer = fund_fixture(
-        rpc, depositor_key, counterparty_key,
+    outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup = fund_fixture(
+        rpc, depositor_key, counterparty_key, backup_relayer=scenario == "reorg_after_disclosure",
     )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
@@ -319,8 +351,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                    "wtxid": wtxid, "secret": extracted, "odd_nonce": signed["odd_nonce"]}
         if scenario == "reorg_after_disclosure":
             return reconfirm_after_disclosure(
-                rpc, outcome=outcome, raw=confirmed, child=child, child_id=child_id, child_fee=child_fee,
-                funding=funding, recipient=recipient_script,
+                rpc, outcome=outcome, raw=confirmed, child_id=child_id, funding=funding,
+                recipient=recipient_script, refund=refund, sponsor=sponsor, relayer=relayer, backup=backup,
             )
         return outcome
 

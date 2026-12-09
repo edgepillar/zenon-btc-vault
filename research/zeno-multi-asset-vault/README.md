@@ -140,7 +140,8 @@ state root, rechecks Bitcoin before relay and release, and verifies the
 depositor's confirmed L1 receive.
 Delivery records the block that the registrar checked. The contract does
 not compare it with the claim's anchor, which can differ after a
-reorganization.
+reorganization. `REFUND_ANCHORS` therefore keeps the anchor that the claim
+used, and `REFUND_DELIVERY_BLOCKS` holds the block that delivery used.
 The fixture trusts the registrar's Bitcoin verification. After approval
 emits the outbox message, Settlement relay and release remain available
 to other senders. Recovery after approval or L1 payment remains separate.

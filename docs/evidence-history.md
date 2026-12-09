@@ -131,16 +131,23 @@ In run `46026102217`, attempt 1, the tools job built and checked both binaries.
 
 ## PR #16 closeout checklist
 
-PR #16 merged on 2026-11-29 as `e5379a3`. The items below have not been
-checked off since then.
+PR #16 merged on 2026-11-29 as `e5379a3`. The first three items were checked
+against GitHub on 2026-12-09. The fourth concerns a website outside this
+repository and remains open.
 
-- [ ] Confirm Bitcoin regtest and all three Zeno check jobs pass on the final
+- [x] Confirm Bitcoin regtest and all three Zeno check jobs pass on the final
   PR source and record the run links. Record the manual release status separately.
-- [ ] Confirm the consolidation is on `main`, with the pinned source, original
+  The final head `9a0e6a9` passed [Bitcoin regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46211856701)
+  and the evidence, Settlement and execution jobs of the [Zeno checks](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46211856703).
+  The manual release status is recorded in the [validity devnet history](../research/zeno-validity-devnet/README.md#verified-run).
+- [x] Confirm the consolidation is on `main`, with the pinned source, original
   run identifiers and retained archive digests linked from this history.
-- [ ] Map the tips of PRs #1–#15 and their evidence to the consolidated tree or
+  `e5379a3` is in the history of `main`.
+- [x] Map the tips of PRs #1–#15 and their evidence to the consolidated tree or
   preserved refs. Confirm ownership and preservation before closing the PRs or
-  deleting their retired branches.
+  deleting their retired branches. All fifteen PRs belong to this repository's
+  owner and are merged or closed. Each head commit is in `main`, except PR #7,
+  whose head is preserved by the [`vault-research-archive-2026-12-04`](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04) tag.
 - [ ] Reconcile the [public research brief](https://edgepillar.com/zenon-btc-vault-research/)
   with the published revision and its verified results. Keep the archived
   proof results and the fresh manual release status tied to their own revisions.

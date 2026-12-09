@@ -109,7 +109,12 @@ witness and validated the 32-byte scalar against the locked point. The
 node confirmed the recipient's exact ZNN credit. The controls checked
 the unfinished witness, changed sighash, wrong point, and abandoned nonce
 session. A withheld completion left the depositor's CSV refund and the
-Zenon locker’s reclaim available.
+Zenon locker’s reclaim available. After the Zenon unlock, the reorganization
+control disconnects the payout block and spends the relayer's original
+sponsor coin elsewhere at a higher fee. A second relayer then sponsors the
+same signed parent with a larger P2A fee child. The payout reconfirms at its
+original height before CSV maturity, and the depositor's refund stays
+non-final until the payout spends the vault.
 [Lane A CI on main](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47377699137)
 · [Locked adaptor dependencies](../research/lane-a-adaptor/Cargo.lock)
 

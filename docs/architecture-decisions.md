@@ -87,7 +87,13 @@ and `secp 0.7.0` with the `secp256k1` backend for the regtest prototype.
 Production signers need a constant-time backend and a version-matched audit of
 adaptor operations and nonce handling. The prototype signer accepts the Taproot
 payout that its coordinator supplies. A production signer must check the payout
-destination against its own policy before it signs. An exact `libsecp256k1-zkp` release or
+destination against its own policy before it signs. The counterparty keeps the
+adaptor secret only in process memory. If it stops after the Zenon lock exists,
+the swap cannot complete, and both sides recover through the CSV refund and the
+PTLC reclaim after their timeouts. Each signer keeps a marker for every public
+nonce it published or accepted. The markers must last as long as the signing
+key. A long-running signer would scope them by session and remove them only when
+it retires that key. An exact `libsecp256k1-zkp` release or
 an equivalent backend is a candidate when that coverage is established.
 [Pinned MuSig2 features](https://github.com/conduition/musig2/blob/5a09b1197b1b5c621a5a9abc60fa95fa84a1da30/Cargo.toml#L33-L38)
 · [Review request](https://github.com/edgepillar/zenon-btc-vault/pull/23#issuecomment-7396003212)
