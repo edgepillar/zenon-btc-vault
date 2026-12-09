@@ -24,12 +24,13 @@ on:
         type: boolean
         default: false
       phase_a_profile:
-        description: With measure_phase_a_qc, scale the monolithic committee circuit or the epoch and checkpoint split
+        description: With measure_phase_a_qc, scale the monolithic committee circuit, the epoch and checkpoint split, or the 100-Pillar epoch segments
         type: choice
         default: monolithic
         options:
           - monolithic
           - split
+          - segmented
       audit_release_build:
         description: Rebuild and compare the pinned Linux Proof B verifiers
         type: boolean
@@ -98,7 +99,7 @@ jobs:
           timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/phase-a-qc.test" ./cmd/phase-a-qc-cost
           for test_name in TestPhaseAPairingCost TestPhaseAHeaderBindingCost \
             TestPhaseAFixedCommitteeCost TestPhaseACommittedCommitteeCost TestPhaseAParentQCLinkCost \
-            TestPhaseAEpochRosterCost TestPhaseACheckpointQuorumCost; do
+            TestPhaseAEpochRosterCost TestPhaseAEpochSegmentCost TestPhaseACheckpointQuorumCost; do
             /usr/bin/time -f "PHASE_A_QC_PROCESS test=$test_name elapsed_s=%e peak_rss_kib=%M" \
               timeout --kill-after=5s 3m "$work/phase-a-qc.test" \
                 -test.v -test.count=1 -test.run "^$test_name$" -test.timeout=170s
@@ -112,8 +113,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        circuit: ${{ fromJSON(inputs.phase_a_profile == 'split' && '["epoch", "checkpoint"]' || '["monolithic"]') }}
-        members: [8, 32, 64, 100]
+        circuit: ${{ fromJSON(inputs.phase_a_profile == 'split' && '["epoch", "checkpoint"]' || inputs.phase_a_profile == 'segmented' && '["epoch-segment-0", "epoch-segment-1", "epoch-segment-2", "epoch-segment-3"]' || '["monolithic"]') }}
+        members: ${{ fromJSON(inputs.phase_a_profile == 'segmented' && '[100]' || '[8, 32, 64, 100]') }}
     env:
       PHASE_A_CIRCUIT: ${{ matrix.circuit }}
       PHASE_A_COMMITTEE_SIZE: ${{ matrix.members }}
@@ -136,6 +137,9 @@ jobs:
             monolithic) test_name=TestPhaseACommittedCommitteeScale ;;
             epoch) test_name=TestPhaseAEpochRosterScale ;;
             checkpoint) test_name=TestPhaseACheckpointQuorumScale ;;
+            epoch-segment-[0-3])
+              test_name=TestPhaseAEpochSegmentScale
+              export PHASE_A_SEGMENT="${PHASE_A_CIRCUIT#epoch-segment-}" ;;
             *) exit 1 ;;
           esac
           free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')"
@@ -158,8 +162,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        circuit: ${{ fromJSON(inputs.phase_a_profile == 'split' && '["epoch", "checkpoint"]' || '["monolithic"]') }}
-        members: ${{ fromJSON(inputs.phase_a_profile == 'split' && '[8, 32, 64, 100]' || '[8, 32]') }}
+        circuit: ${{ fromJSON(inputs.phase_a_profile == 'split' && '["epoch", "checkpoint"]' || inputs.phase_a_profile == 'segmented' && '["epoch-segment-0", "epoch-segment-1", "epoch-segment-2", "epoch-segment-3"]' || '["monolithic"]') }}
+        members: ${{ fromJSON(inputs.phase_a_profile == 'split' && '[8, 32, 64, 100]' || inputs.phase_a_profile == 'segmented' && '[100]' || '[8, 32]') }}
     env:
       PHASE_A_CIRCUIT: ${{ matrix.circuit }}
       PHASE_A_COMMITTEE_SIZE: ${{ matrix.members }}
@@ -181,6 +185,9 @@ jobs:
             monolithic) proof_test=TestPhaseAGroth16Feasibility ;;
             epoch) proof_test=TestPhaseAEpochRosterGroth16 ;;
             checkpoint) proof_test=TestPhaseACheckpointQuorumGroth16 ;;
+            epoch-segment-[0-3])
+              proof_test=TestPhaseAEpochSegmentGroth16
+              PHASE_A_SEGMENT="${PHASE_A_CIRCUIT#epoch-segment-}" ;;
             *) exit 1 ;;
           esac
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
@@ -197,7 +204,7 @@ jobs:
             local stage="$1" test_name="$2" duration="$3"
             sudo -n systemd-run --quiet --scope -p MemoryMax=14G -p MemorySwapMax=0 -- \
               runuser -u "$(id -un)" -- env PHASE_A_GROTH16=1 \
-                PHASE_A_COMMITTEE_SIZE="$PHASE_A_COMMITTEE_SIZE" GOMEMLIMIT=11GiB GOGC=50 \
+                PHASE_A_COMMITTEE_SIZE="$PHASE_A_COMMITTEE_SIZE" PHASE_A_SEGMENT="${PHASE_A_SEGMENT-}" GOMEMLIMIT=11GiB GOGC=50 \
                 /usr/bin/time -f "PHASE_A_GROTH16_PROCESS circuit=$PHASE_A_CIRCUIT size=$PHASE_A_COMMITTEE_SIZE stage=$stage elapsed_s=%e peak_rss_kib=%M exit=%x" \
                 timeout --kill-after=5s "$duration" "$work/committee.test" \
                   -test.v -test.count=1 -test.run "^$test_name$" -test.timeout="$duration"
