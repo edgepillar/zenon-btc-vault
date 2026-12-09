@@ -50,5 +50,5 @@ All 20 state proofs passed, and the checkpoint rule rejected both mismatched
 views. The receipt matched the authorized 999,000-satoshi output.
 [Run summary](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46110829171#summary-140873760172)
 
-The [audit record](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46110829171/artifacts/15249263916)
+The [audit record](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15249263916-zeno-release-audit-result.zip)
 has archive SHA-256 `b6a73105ce82f72891d2a7dfd0a03a4c15af6f96f16fb88fd8fea3c4120fa026`.

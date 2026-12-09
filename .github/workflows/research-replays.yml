@@ -94,7 +94,7 @@ jobs:
                    .run_attempt == 1 and .head_sha == env.CAPTURE_SOURCE and .name == "Isolated devnet and regtest")
           ')"
           verified_archive() {
-            local role="$1" id="$2" bytes="$3" digest="$4" stage="$5" window artifact
+            local role="$1" id="$2" bytes="$3" digest="$4" stage="$5" window
             window="$(jq -ce --arg stage "$stage" '
               .steps as $steps |
               [$steps[] | select(.name == $stage and .conclusion == "success")] |
@@ -106,17 +106,15 @@ jobs:
                                $producer.completed_at <= .started_at) |
               {start: .started_at, end: .completed_at}
             ' <<< "$job")" || return
-            artifact="$api/artifacts/$id"
-            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" --argjson bytes "$bytes" \
-              --arg digest "$digest" --argjson window "$window" '
-              .id == $id and .name == ("zeno-validity-release-" + $role) and
-              .expired == false and .size_in_bytes == $bytes and .digest == ("sha256:" + $digest) and
-              .workflow_run.id == (env.CAPTURE_RUN | tonumber) and .workflow_run.head_sha == env.CAPTURE_SOURCE and
-              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-              .workflow_run.head_repository_id == .workflow_run.repository_id and
+            # The pinned evidence manifest records the original artifact and its upload time.
+            timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$id" | jq -e --arg role "$role" \
+              --argjson id "$id" --argjson bytes "$bytes" --arg digest "$digest" --argjson window "$window" '
+              .artifact_id == $id and .artifact_name == ("zeno-validity-release-" + $role) and
+              .bytes == $bytes and .sha256 == $digest and
+              .workflow_run_id == (env.CAPTURE_RUN | tonumber) and .workflow_run_head_sha == env.CAPTURE_SOURCE and
               (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
             ' >/dev/null || return
-            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+            timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$id"
           }
 
           replay="$(verified_archive proposal "$CAPTURE_ARTIFACT" "$CAPTURE_BYTES" "$CAPTURE_SHA256" \
@@ -197,7 +195,7 @@ jobs:
 
           verified_archive() {
             local role="$1" job="$2" job_name="$3" stage="$4" id="$5" bytes="$6" digest="$7"
-            local window artifact="$api/artifacts/$id"
+            local window
             window="$(timeout 20s gh api "$api/jobs/$job" | jq -ce --argjson job "$job" \
                 --arg job_name "$job_name" --arg stage "$stage" '
               select(.id == $job and .run_id == (env.SOURCE_RUN | tonumber) and
@@ -213,17 +211,15 @@ jobs:
                                  $producer.completed_at <= .started_at)] |
               select(length == 1) | .[0] | {start: .started_at, end: .completed_at}
             ')" || return
-            timeout 20s gh api "$artifact" | jq -e --arg role "$role" --argjson id "$id" \
-                --argjson bytes "$bytes" --arg digest "$digest" --argjson window "$window" '
-              .id == $id and .name == ("zeno-validity-release-" + $role) and
-              .expired == false and .size_in_bytes == $bytes and .size_in_bytes <= 12288 and
-              .digest == ("sha256:" + $digest) and
-              .workflow_run.id == (env.SOURCE_RUN | tonumber) and .workflow_run.head_sha == env.SOURCE_SHA and
-              .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-              .workflow_run.head_repository_id == .workflow_run.repository_id and
+            # The pinned evidence manifest records the original artifact and its upload time.
+            timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$id" | jq -e --arg role "$role" \
+                --argjson id "$id" --argjson bytes "$bytes" --arg digest "$digest" --argjson window "$window" '
+              .artifact_id == $id and .artifact_name == ("zeno-validity-release-" + $role) and
+              .bytes == $bytes and .bytes <= 12288 and .sha256 == $digest and
+              .workflow_run_id == (env.SOURCE_RUN | tonumber) and .workflow_run_head_sha == env.SOURCE_SHA and
               (.created_at | type) == "string" and $window.start <= .created_at and .created_at <= $window.end
             ' >/dev/null || return
-            timeout --kill-after=5s 35s gh api --allow-escape-sequences "$artifact/zip"
+            timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$id"
           }
 
           journal="$(verified_archive proposal "$PROPOSAL_JOB" 'Isolated devnet and regtest' \
@@ -289,8 +285,7 @@ jobs:
             .artifacts[] | [(.name | ltrimstr("zeno-validity-release-")), .id, .bytes, .sha256] | @tsv
           ' "$work/lineage.json")"
           while IFS=$'\t' read -r role id bytes digest; do
-            timeout --kill-after=5s 35s gh api --allow-escape-sequences \
-              "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" |
+            timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$id" |
               python3 -B -m vault_evidence.native_release unpack "$work" "$role" signed "$bytes" "$digest"
           done <<< "$rows"
 
@@ -414,8 +409,7 @@ jobs:
             select(length == 1) | .[0] | [.id, .bytes, .sha256] | @tsv
           ' "$work/archive-lineage.json")"
           IFS=$'\t' read -r artifact bytes digest <<< "$row"
-          timeout --kill-after=5s 35s gh api --allow-escape-sequences \
-            "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" |
+          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$artifact" |
             python3 -B -c '
           from hashlib import sha256
           import json
@@ -702,22 +696,20 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/actions"
           timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1" | jq -e '
             .id == (env.PROFILE_RUN | tonumber) and .run_attempt == 1 and
-            .head_sha == env.PROFILE_SOURCE and .status == "completed" and .conclusion == "success"
+            .head_sha == env.PROFILE_SOURCE and .status == "completed" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber) and .head_repository.id == .repository.id
           ' >/dev/null
           timeout 20s gh api "$api/runs/$PROFILE_RUN/attempts/1/jobs" | jq -e '
             any(.jobs[]; .id == (env.PROFILE_JOB | tonumber) and .head_sha == env.PROFILE_SOURCE and
               .name == "proof-profile" and .conclusion == "success" and
               any(.steps[]; .name == "Bind the serialized profile to its producing runs" and .conclusion == "success"))
           ' >/dev/null
-          artifact="$api/artifacts/$PROFILE_ARTIFACT"
-          timeout 20s gh api "$artifact" | jq -e '
-            .id == (env.PROFILE_ARTIFACT | tonumber) and .name == "vault-sp1-projected-profile" and
-            .expired == false and .digest == ("sha256:" + env.PROFILE_SHA256) and
-            .size_in_bytes == (env.PROFILE_BYTES | tonumber) and
-            .workflow_run.id == (env.PROFILE_RUN | tonumber) and .workflow_run.head_sha == env.PROFILE_SOURCE and
-            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber)
+          timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$PROFILE_ARTIFACT" | jq -e '
+            .artifact_id == (env.PROFILE_ARTIFACT | tonumber) and .artifact_name == "vault-sp1-projected-profile" and
+            .sha256 == env.PROFILE_SHA256 and .bytes == (env.PROFILE_BYTES | tonumber) and
+            .workflow_run_id == (env.PROFILE_RUN | tonumber) and .workflow_run_head_sha == env.PROFILE_SOURCE
           ' >/dev/null
-          timeout 45s gh api --allow-escape-sequences "$artifact/zip" |
+          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$PROFILE_ARTIFACT" |
             python3 -B -m vault_evidence.babe_profile \
               --bytes "$PROFILE_BYTES" --archive-sha256 "$PROFILE_SHA256" \
               --instance "$REGISTERED_INSTANCE" --proof-b-key-sha256 "$PROOF_B_KEY_SHA256" \

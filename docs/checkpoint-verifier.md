@@ -286,8 +286,8 @@ the full compile, setup and proving process, including serialization.
 | 8 | 3,331,160 | 12.67 s | 446.27 s | 21.16 s | 1.490 ms | 708.23 MiB | 4.30 KiB | 6.15 GiB |
 | 32 | 6,725,220 | 30.93 s | 860.77 s | 37.30 s | 1.265 ms | 1,387.09 MiB | 5.05 KiB | 10.75 GiB |
 
-[8-member log archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15928287963)
-· [32-member log archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15929067799)
+[8-member log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15928287963-phase-a-groth16-8-1.zip)
+· [32-member log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15929067799-phase-a-groth16-32-1.zip)
 
 The following estimates extend the measured slopes of serialized proving
 key bytes and peak RSS against R1CS constraint count. The constraint

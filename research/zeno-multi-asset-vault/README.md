@@ -75,7 +75,7 @@ and restores its cold databases in fresh devnet volumes. It independently
 replays the assigned inputs through the pinned native executor and requires
 the original proposal, assignment proofs and journal bytes. The restore
 runs without the executor service, proof submission or Bitcoin broadcast.
-[Original capture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47602345901/artifacts/15968294435)
+[Original capture](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15968294435-multi-asset-payable-capture.zip)
 
 The `multi-asset-payable-guest` dispatch builds a Linux Ziren host and
 guest from pinned sources for the same capture. The guest pins the current
@@ -166,7 +166,7 @@ Attempt 1 at `69bab0e` built and tested the pinned contract, verified the
 isolated Phase 1 Settlement paths and confirmed both original signed payouts
 on Bitcoin Core regtest before their respective CSV refund heights.
 [Hosted handoff](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/job/145325636795)
-· [Receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/artifacts/15884578989)
+· [Receipt](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15884578989-multi-asset-regtest-receipt.zip)
 
 The [technical review](https://github.com/edgepillar/zenon-btc-vault/pull/19#issuecomment-7370888078)
 covered the contract source at `063eb81`. The contract directory has the

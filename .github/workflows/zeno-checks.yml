@@ -227,25 +227,23 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/release-relation.XXXXXX")"
           printf 'RELATION_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           run="repos/$GITHUB_REPOSITORY/actions/runs/$RELATION_RUN/attempts/1"
-          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$RELATION_ARTIFACT"
           timeout 20s gh api "$run" | jq -e '
             .id == (env.RELATION_RUN | tonumber) and .run_attempt == 1 and
             .head_sha == env.RELATION_SOURCE and .event == "workflow_dispatch" and
-            .path == ".github/workflows/zeno-checks.yml" and .conclusion == "success"
+            .path == ".github/workflows/zeno-checks.yml" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber)
           ' >/dev/null
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
             any(.jobs[]; .id == 141368838712 and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
               any(.steps[]; .name == "Verify the registered proof and confirm the exact Taproot payout" and .conclusion == "success"))
           ' >/dev/null
-          timeout 20s gh api "$artifact" | jq -e '
-            .id == (env.RELATION_ARTIFACT | tonumber) and .name == "release-proof-taproot" and
-            .expired == false and .size_in_bytes == (env.RELATION_BYTES | tonumber) and
-            .digest == ("sha256:" + env.RELATION_ARCHIVE_SHA) and
-            .workflow_run.id == (env.RELATION_RUN | tonumber) and
-            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-            .workflow_run.head_sha == env.RELATION_SOURCE
+          # The pinned evidence manifest records the original artifact after GitHub's retention period.
+          timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$RELATION_ARTIFACT" | jq -e '
+            .artifact_id == (env.RELATION_ARTIFACT | tonumber) and .artifact_name == "release-proof-taproot" and
+            .bytes == (env.RELATION_BYTES | tonumber) and .sha256 == env.RELATION_ARCHIVE_SHA and
+            .workflow_run_id == (env.RELATION_RUN | tonumber) and .workflow_run_head_sha == env.RELATION_SOURCE
           ' >/dev/null
-          timeout --kill-after=5s 30s gh api --allow-escape-sequences "$artifact/zip" | python3 -B -c '
+          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$RELATION_ARTIFACT" | python3 -B -c '
           from pathlib import Path
           import sys
           from vault_evidence.archives import checked_archive, read_member
@@ -292,26 +290,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
-          artifact="repos/$GITHUB_REPOSITORY/actions/artifacts/$CAPTURE_ARTIFACT"
           timeout 20s gh api "$run" | jq -e '
             .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
             .head_sha == env.CAPTURE_SOURCE and .event == "workflow_dispatch" and
-            .status == "completed" and .conclusion == "success"
+            .status == "completed" and .conclusion == "success" and
+            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber)
           ' >/dev/null
           timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
             any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == 141230155676 and .conclusion == "success" and
               any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success"))
           ' >/dev/null
-          timeout 20s gh api "$artifact" | jq -e '
-            .id == (env.CAPTURE_ARTIFACT | tonumber) and .name == "zeno-validity-release-proposal" and
-            .expired == false and .size_in_bytes == (env.CAPTURE_BYTES | tonumber) and
-            .digest == ("sha256:" + env.CAPTURE_ARCHIVE_SHA) and
-            .workflow_run.id == (env.CAPTURE_RUN | tonumber) and
-            .workflow_run.repository_id == (env.GITHUB_REPOSITORY_ID | tonumber) and
-            .workflow_run.head_sha == env.CAPTURE_SOURCE
+          # The pinned evidence manifest records the original artifact after GitHub's retention period.
+          timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$CAPTURE_ARTIFACT" | jq -e '
+            .artifact_id == (env.CAPTURE_ARTIFACT | tonumber) and .artifact_name == "zeno-validity-release-proposal" and
+            .bytes == (env.CAPTURE_BYTES | tonumber) and .sha256 == env.CAPTURE_ARCHIVE_SHA and
+            .workflow_run_id == (env.CAPTURE_RUN | tonumber) and .workflow_run_head_sha == env.CAPTURE_SOURCE
           ' >/dev/null
-          result="$(timeout 35s gh api --allow-escape-sequences "$artifact/zip" | python3 -B -m vault_evidence.capture_audit \
-            "$CAPTURE_BYTES" "$CAPTURE_ARCHIVE_SHA")"
+          result="$(timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$CAPTURE_ARTIFACT" |
+            python3 -B -m vault_evidence.capture_audit "$CAPTURE_BYTES" "$CAPTURE_ARCHIVE_SHA")"
           jq -e '.targetFileSha256 == env.CAPTURE_TARGET_SHA and .pendingMomentum == 110 and .batch == 4' \
             <<<"$result" >/dev/null
           printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
@@ -617,8 +613,7 @@ jobs:
             select(.id == (env.HELD_ARCHIVE | tonumber) and .sha256 == env.HELD_ARCHIVE_SHA) |
             [.id, .bytes, .sha256] | @tsv
           ' "$AUDIT_WORK/archives.json")
-          timeout --kill-after=5s 35s gh api --allow-escape-sequences \
-            "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" |
+          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$artifact" |
             python3 -B -c '
           import json
           import sys

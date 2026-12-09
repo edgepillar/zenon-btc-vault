@@ -1,0 +1,1706 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-09",
+ "source_commit": "c442a1a030efdd92be2d11e470a169d2e49afd72",
+ "method": "Original artifact ZIP files downloaded from the GitHub Actions API without modification. Each file's SHA-256 equals the digest GitHub recorded for the artifact.",
+ "artifacts": [
+  {
+   "artifact_id": 15159988463,
+   "artifact_name": "zeno-settlement-compressed-proof",
+   "asset": "15159988463-zeno-settlement-compressed-proof.zip",
+   "bytes": 290730,
+   "sha256": "c1a1e7e29271ce758fd59355dbf76fc7af7630db669ed7965e4ba5013ee5e591",
+   "created_at": "2026-11-26T23:31:40Z",
+   "original_expires_at": "2026-12-26T23:31:40Z",
+   "workflow_run_id": 45903287946,
+   "workflow_run_head_sha": "b93ca91e30bb635b76c9063bfad9ba5cc6c6a004",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45903287946/artifacts/15159988463",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-settlement-proof/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15160812424,
+   "artifact_name": "zeno-settlement-outer-proof",
+   "asset": "15160812424-zeno-settlement-outer-proof.zip",
+   "bytes": 353331,
+   "sha256": "f942fb070cd6b195663a35a2675df1159d8db1e0492fd4276ac08c2604dda02b",
+   "created_at": "2026-11-26T23:47:58Z",
+   "original_expires_at": "2026-12-26T23:47:57Z",
+   "workflow_run_id": 45911549775,
+   "workflow_run_head_sha": "eb3d97197aa319894f608d860ee82432a62b6989",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45911549775/artifacts/15160812424",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-settlement-proof/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15163885284,
+   "artifact_name": "zeno-settlement-groth16-fixture",
+   "asset": "15163885284-zeno-settlement-groth16-fixture.zip",
+   "bytes": 1222,
+   "sha256": "97550b33c79cb091a245ae18682c848f2f6e4d84e7786b2639413bbd02019cb1",
+   "created_at": "2026-11-27T00:48:49Z",
+   "original_expires_at": "2027-02-25T00:29:22Z",
+   "workflow_run_id": 45916994671,
+   "workflow_run_head_sha": "f59d7a4cc71241e91c8c9568f4817455216e2e1f",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45916994671/artifacts/15163885284",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-settlement-proof/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15164481249,
+   "artifact_name": "zeno-settlement-devnet-evidence",
+   "asset": "15164481249-zeno-settlement-devnet-evidence.zip",
+   "bytes": 4282,
+   "sha256": "51bb72cff8f67535ef1fcce69b7b22d6aa7154482ad6f298afdef1e15012602e",
+   "created_at": "2026-11-27T01:01:50Z",
+   "original_expires_at": "2027-02-25T00:53:09Z",
+   "workflow_run_id": 45919348117,
+   "workflow_run_head_sha": "a021970402b0db900d4c47a6d66e50fc6a33f7be",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45919348117/artifacts/15164481249",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-settlement-proof/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15191441539,
+   "artifact_name": "zeno-proposed-batch-witness",
+   "asset": "15191441539-zeno-proposed-batch-witness.zip",
+   "bytes": 10704,
+   "sha256": "079394e795640209d8c5fb4fc199b4fc6c5a10837cdcb96e0d3b8b62a3251812",
+   "created_at": "2026-11-27T10:47:41Z",
+   "original_expires_at": "2026-12-27T10:47:40Z",
+   "workflow_run_id": 45983864343,
+   "workflow_run_head_sha": "97175d393548b23d1afbbc5e127159b7d943f362",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/artifacts/15191441539",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md",
+    "research/zeno-validity-statement/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15200588430,
+   "artifact_name": "zeno-proposed-batch-core-proof",
+   "asset": "15200588430-zeno-proposed-batch-core-proof.zip",
+   "bytes": 146349598,
+   "sha256": "6aeed1f5d8546928d4fdefaa9c48d629526abe36c0e4f15e128d0a9b1de18ceb",
+   "created_at": "2026-11-27T13:24:51Z",
+   "original_expires_at": "2027-02-25T12:09:15Z",
+   "workflow_run_id": 45996257713,
+   "workflow_run_head_sha": "6c3a47cb9dd2157f0a6ce39e83a0d9fd53404683",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/45996257713/artifacts/15200588430",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-validity-statement/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-validity-statement/README.md"
+   ]
+  },
+  {
+   "artifact_id": 15212787070,
+   "artifact_name": "zeno-live-validity-wrapper",
+   "asset": "15212787070-zeno-live-validity-wrapper.zip",
+   "bytes": 91446770,
+   "sha256": "9a7610bad71a333f3eba4a020438a6e8dde7184e2b68baba20bf99d013a6e25d",
+   "created_at": "2026-11-27T15:45:09Z",
+   "original_expires_at": "2026-12-11T15:45:07Z",
+   "workflow_run_id": 46026102217,
+   "workflow_run_head_sha": "7f4591481b2c9ea6b35afccc8b895ea0e4f20942",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026102217/artifacts/15212787070",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/evidence-history.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "docs/evidence-history.md"
+   ]
+  },
+  {
+   "artifact_id": 15212891808,
+   "artifact_name": "zeno-live-validity-compressor",
+   "asset": "15212891808-zeno-live-validity-compressor.zip",
+   "bytes": 85293448,
+   "sha256": "7340ed78fc477a53c77be7b809e1106bb33a0427ad79bdb320b617c74cf46dea",
+   "created_at": "2026-11-27T15:45:07Z",
+   "original_expires_at": "2026-12-11T15:45:04Z",
+   "workflow_run_id": 46026102217,
+   "workflow_run_head_sha": "7f4591481b2c9ea6b35afccc8b895ea0e4f20942",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026102217/artifacts/15212891808",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/evidence-history.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "docs/evidence-history.md"
+   ]
+  },
+  {
+   "artifact_id": 15214366639,
+   "artifact_name": "zeno-live-proposal",
+   "asset": "15214366639-zeno-live-proposal.zip",
+   "bytes": 11888,
+   "sha256": "b6bd52720ba553efaee1a5b9b497fe01c898be1aba1c9dbc6e2cc33213825074",
+   "created_at": "2026-11-27T16:02:03Z",
+   "original_expires_at": "2026-12-27T16:02:02Z",
+   "workflow_run_id": 46026658716,
+   "workflow_run_head_sha": "02a4833d5c5e5ad77de8352672b5ea56f1f00684",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026658716/artifacts/15214366639",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15219097304,
+   "artifact_name": "zeno-live-validity-core",
+   "asset": "15219097304-zeno-live-validity-core.zip",
+   "bytes": 146349598,
+   "sha256": "50f2350a7bbdf6b30792b09dde3785d71c48d15a69ff83416602ed3503ed4861",
+   "created_at": "2026-11-27T17:06:12Z",
+   "original_expires_at": "2026-12-27T17:06:08Z",
+   "workflow_run_id": 46030531390,
+   "workflow_run_head_sha": "9d66cb2b376c61d143e8534e0c39c0fcf2e43525",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/artifacts/15219097304",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15222457377,
+   "artifact_name": "zeno-live-validity-compressed",
+   "asset": "15222457377-zeno-live-validity-compressed.zip",
+   "bytes": 290730,
+   "sha256": "9725ba4560ad56c9256972fb1119f7a51d8e2337279cbff08271f835f5591f51",
+   "created_at": "2026-11-27T18:05:15Z",
+   "original_expires_at": "2026-12-27T18:05:14Z",
+   "workflow_run_id": 46030531390,
+   "workflow_run_head_sha": "9d66cb2b376c61d143e8534e0c39c0fcf2e43525",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/artifacts/15222457377",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15223754159,
+   "artifact_name": "zeno-live-validity-groth16",
+   "asset": "15223754159-zeno-live-validity-groth16.zip",
+   "bytes": 1223,
+   "sha256": "d65b3d35a8aaf8d207ec001951cf6fce8218a93085387c183cccc952a7a54c11",
+   "created_at": "2026-11-27T18:45:43Z",
+   "original_expires_at": "2027-02-25T16:05:02Z",
+   "workflow_run_id": 46030531390,
+   "workflow_run_head_sha": "9d66cb2b376c61d143e8534e0c39c0fcf2e43525",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/artifacts/15223754159",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15224046278,
+   "artifact_name": "zeno-live-validity-outer",
+   "asset": "15224046278-zeno-live-validity-outer.zip",
+   "bytes": 353362,
+   "sha256": "68143192897d6c47d3b4237c8bad4a14867abbef2a5fe4e94d55a0e8412d7465",
+   "created_at": "2026-11-27T18:29:03Z",
+   "original_expires_at": "2026-12-27T18:29:03Z",
+   "workflow_run_id": 46030531390,
+   "workflow_run_head_sha": "9d66cb2b376c61d143e8534e0c39c0fcf2e43525",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/artifacts/15224046278",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15224783871,
+   "artifact_name": "zeno-live-validity-acceptance",
+   "asset": "15224783871-zeno-live-validity-acceptance.zip",
+   "bytes": 16042,
+   "sha256": "6dfbf0fbb4af59c0673ec994e5d0c9bcff7774e6ea782acf27a080abebabcca6",
+   "created_at": "2026-11-27T18:56:12Z",
+   "original_expires_at": "2027-02-25T18:52:27Z",
+   "workflow_run_id": 46052640002,
+   "workflow_run_head_sha": "d7fa4ab2bbf765f24c28baf20625a60eddd87e1b",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46052640002/artifacts/15224783871",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15224842797,
+   "artifact_name": "zeno-live-validity-acceptance",
+   "asset": "15224842797-zeno-live-validity-acceptance.zip",
+   "bytes": 16043,
+   "sha256": "40b20d85b35cd386606aecac73d01bc8f969f914773bc8c282ec2e00fc0a6d87",
+   "created_at": "2026-11-27T18:50:11Z",
+   "original_expires_at": "2027-02-25T18:47:11Z",
+   "workflow_run_id": 46052023492,
+   "workflow_run_head_sha": "20470e5876a379f82bf9e3ce6ed33c17d34fd418",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46052023492/artifacts/15224842797",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15234651467,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15234651467-zeno-validity-release-proposal.zip",
+   "bytes": 7358,
+   "sha256": "4d021e64a4d32d13d6a2a05548d7df7e1bf3dcccbae57046716d4fd459e29e8b",
+   "created_at": "2026-11-27T22:05:33Z",
+   "original_expires_at": "2027-02-25T21:39:02Z",
+   "workflow_run_id": 46071669878,
+   "workflow_run_head_sha": "73c2dd4ad3a3683c8740612e7fc7671409f83d16",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46071669878/artifacts/15234651467",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15238493491,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15238493491-zeno-validity-release-proposal.zip",
+   "bytes": 7364,
+   "sha256": "4c908f273cc33e51c4ebaeb5ce16a1210f44f88ee10659a367b66e2fef6338dd",
+   "created_at": "2026-11-27T23:53:22Z",
+   "original_expires_at": "2027-02-25T23:28:49Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15238493491",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-release-audit/profile.json"
+   ]
+  },
+  {
+   "artifact_id": 15239924701,
+   "artifact_name": "zeno-validity-release-core",
+   "asset": "15239924701-zeno-validity-release-core.zip",
+   "bytes": 146349598,
+   "sha256": "87245d81ec16066b664644f0390a13c417d961d359da6e9f7ca20a68276b7ad5",
+   "created_at": "2026-11-28T00:52:05Z",
+   "original_expires_at": "2026-12-28T00:52:01Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15239924701",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15242869291,
+   "artifact_name": "zeno-validity-release-compressed",
+   "asset": "15242869291-zeno-validity-release-compressed.zip",
+   "bytes": 290730,
+   "sha256": "19f0e28c6300fba7df53ce9f189221efe0b219bac9c6326485a8e17a8d540b27",
+   "created_at": "2026-11-28T02:03:01Z",
+   "original_expires_at": "2026-12-28T02:03:01Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15242869291",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15244111032,
+   "artifact_name": "zeno-validity-release-outer",
+   "asset": "15244111032-zeno-validity-release-outer.zip",
+   "bytes": 353200,
+   "sha256": "52b5384e55ba6eded6af4d32ee29c9387e175fc97a4bfddf89c6842563db4f9e",
+   "created_at": "2026-11-28T02:16:36Z",
+   "original_expires_at": "2026-12-28T02:16:35Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15244111032",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15244437809,
+   "artifact_name": "zeno-validity-release-groth16",
+   "asset": "15244437809-zeno-validity-release-groth16.zip",
+   "bytes": 1421,
+   "sha256": "bd34351cb819b75da19f205792a181ba267a1352132f609c0f0e430eac447599",
+   "created_at": "2026-11-28T02:35:09Z",
+   "original_expires_at": "2027-02-25T23:28:49Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15244437809",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-release-audit/profile.json"
+   ]
+  },
+  {
+   "artifact_id": 15244812672,
+   "artifact_name": "zeno-validity-release-acceptance",
+   "asset": "15244812672-zeno-validity-release-acceptance.zip",
+   "bytes": 6876,
+   "sha256": "05167320c163c450f3897bc1ce1e89ea43d34db1f016ede209d0c5e58027c245",
+   "created_at": "2026-11-28T02:41:01Z",
+   "original_expires_at": "2027-02-25T23:28:49Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15244812672",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-release-audit/profile.json"
+   ]
+  },
+  {
+   "artifact_id": 15245135382,
+   "artifact_name": "zeno-validity-release-result",
+   "asset": "15245135382-zeno-validity-release-result.zip",
+   "bytes": 1186,
+   "sha256": "539b7d503c53aeae64a1c95f7adef1f2fed78cff92d526777c345eba66501c58",
+   "created_at": "2026-11-28T02:41:02Z",
+   "original_expires_at": "2027-02-25T23:28:49Z",
+   "workflow_run_id": 46082713518,
+   "workflow_run_head_sha": "ac9e3c868c63c44528f28c241656782408750db3",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15245135382",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-release-audit/profile.json"
+   ]
+  },
+  {
+   "artifact_id": 15249263916,
+   "artifact_name": "zeno-release-audit-result",
+   "asset": "15249263916-zeno-release-audit-result.zip",
+   "bytes": 474,
+   "sha256": "b6a73105ce82f72891d2a7dfd0a03a4c15af6f96f16fb88fd8fea3c4120fa026",
+   "created_at": "2026-11-28T05:10:20Z",
+   "original_expires_at": "2027-02-26T05:09:50Z",
+   "workflow_run_id": 46110829171,
+   "workflow_run_head_sha": "034cdb4fed8113c14a01a911fe41964b116f3235",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46110829171/artifacts/15249263916",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-release-audit/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-release-audit/README.md"
+   ]
+  },
+  {
+   "artifact_id": 15251645707,
+   "artifact_name": "zeno-native-checkpoint",
+   "asset": "15251645707-zeno-native-checkpoint.zip",
+   "bytes": 9300,
+   "sha256": "54a6f73adb460b9dea3f515ece84bf7f91b58def9b02d58f427e791daedcc696",
+   "created_at": "2026-11-28T06:08:03Z",
+   "original_expires_at": "2027-02-26T05:55:04Z",
+   "workflow_run_id": 46114229782,
+   "workflow_run_head_sha": "ddcfeff9f6729a282a06c2d19751dbcec8485332",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46114229782/artifacts/15251645707",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15251742907,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15251742907-zeno-validity-release-proposal.zip",
+   "bytes": 7362,
+   "sha256": "1a03a8c4d5386180145b0c6ea6f0238a6a7a3f5fd339cc82a92f80ad3a3da23e",
+   "created_at": "2026-11-28T06:35:54Z",
+   "original_expires_at": "2027-02-26T06:10:05Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15251742907",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15252192897,
+   "artifact_name": "zeno-native-checkpoint",
+   "asset": "15252192897-zeno-native-checkpoint.zip",
+   "bytes": 15894,
+   "sha256": "e1b4bd93d7ba8f30ea6560ab94211f6693ac07a54970aeedfdb4f09c2a44b2c5",
+   "created_at": "2026-11-28T06:45:22Z",
+   "original_expires_at": "2027-02-26T06:33:03Z",
+   "workflow_run_id": 46117123125,
+   "workflow_run_head_sha": "5eb82c39991fa79568d9534e0f73bdc39fc9e469",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46117123125/artifacts/15252192897",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15252279325,
+   "artifact_name": "zeno-native-checkpoint-replay",
+   "asset": "15252279325-zeno-native-checkpoint-replay.zip",
+   "bytes": 613,
+   "sha256": "d09e53eb6a264f0e7f40b6c77e6df8f380012b006e63d9bf9928ec7a6f630c8a",
+   "created_at": "2026-11-28T06:45:55Z",
+   "original_expires_at": "2027-02-26T06:33:03Z",
+   "workflow_run_id": 46117123125,
+   "workflow_run_head_sha": "5eb82c39991fa79568d9534e0f73bdc39fc9e469",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46117123125/artifacts/15252279325",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15255040100,
+   "artifact_name": "zeno-validity-release-core",
+   "asset": "15255040100-zeno-validity-release-core.zip",
+   "bytes": 146349598,
+   "sha256": "98486a2d513738e72ae80fc32d4b97953aedc2ddbd68d1c63f3e1ac3095f8f13",
+   "created_at": "2026-11-28T07:52:20Z",
+   "original_expires_at": "2026-12-28T07:52:18Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15255040100",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15256776692,
+   "artifact_name": "zeno-validity-release-compressed",
+   "asset": "15256776692-zeno-validity-release-compressed.zip",
+   "bytes": 290730,
+   "sha256": "3c428ade11dddc01d09f67c9c7bfe3da7590ba9080677b2bae8d4fbf3c9302dd",
+   "created_at": "2026-11-28T09:03:33Z",
+   "original_expires_at": "2026-12-28T09:03:33Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15256776692",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15258110401,
+   "artifact_name": "zeno-validity-release-outer",
+   "asset": "15258110401-zeno-validity-release-outer.zip",
+   "bytes": 353214,
+   "sha256": "695ddb53a21adc7c0a315e3f82f56bc6c8a2bcf68f1be8a71b06153139fd3dd3",
+   "created_at": "2026-11-28T09:29:42Z",
+   "original_expires_at": "2026-12-28T09:29:41Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15258110401",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15258302605,
+   "artifact_name": "zeno-validity-release-groth16",
+   "asset": "15258302605-zeno-validity-release-groth16.zip",
+   "bytes": 1422,
+   "sha256": "12dc533fd35379f12af59736a180c481056a2563fa59a09554ba4fba31d8c623",
+   "created_at": "2026-11-28T09:47:43Z",
+   "original_expires_at": "2027-02-26T06:10:05Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15258302605",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15258602477,
+   "artifact_name": "zeno-validity-release-result",
+   "asset": "15258602477-zeno-validity-release-result.zip",
+   "bytes": 3585,
+   "sha256": "21f385f5d8eb4dad0426212a8da5bb9e9aeb3decb39f65b15554e285fba246cf",
+   "created_at": "2026-11-28T09:58:23Z",
+   "original_expires_at": "2027-02-26T06:10:05Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15258602477",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15258627316,
+   "artifact_name": "zeno-validity-release-acceptance",
+   "asset": "15258627316-zeno-validity-release-acceptance.zip",
+   "bytes": 6367,
+   "sha256": "2a792bf114f3c32050361a0488af1e44fedf6fc3df0128bef908fa547d3a4883",
+   "created_at": "2026-11-28T09:58:22Z",
+   "original_expires_at": "2027-02-26T06:10:05Z",
+   "workflow_run_id": 46115346873,
+   "workflow_run_head_sha": "e897ff850c35bddc57e8e094db10f45b7ab9dbdf",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46115346873/artifacts/15258627316",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-native-checkpoint/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15281776530,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15281776530-zeno-validity-release-proposal.zip",
+   "bytes": 7354,
+   "sha256": "dd96cf688f78e42fda4ef55a445f260a29985a42f4ce79a712aff305ea48f03e",
+   "created_at": "2026-11-28T21:21:04Z",
+   "original_expires_at": "2027-02-26T20:45:29Z",
+   "workflow_run_id": 46188054797,
+   "workflow_run_head_sha": "2c4e2e5d484de695b6eccc549651e9a19ca9b511",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797/artifacts/15281776530",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15283911823,
+   "artifact_name": "zeno-validity-release-core",
+   "asset": "15283911823-zeno-validity-release-core.zip",
+   "bytes": 146349598,
+   "sha256": "44631c62ba231ae3b6a4262c8bb1a61448fb7425b1be6de40083d1edfafe236d",
+   "created_at": "2026-11-28T22:22:39Z",
+   "original_expires_at": "2026-12-28T22:22:36Z",
+   "workflow_run_id": 46188054797,
+   "workflow_run_head_sha": "2c4e2e5d484de695b6eccc549651e9a19ca9b511",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797/artifacts/15283911823",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15285514103,
+   "artifact_name": "zeno-validity-release-compressed",
+   "asset": "15285514103-zeno-validity-release-compressed.zip",
+   "bytes": 290730,
+   "sha256": "2d4efc3452de3c29155e15926d70ee927ecf89f4d91c35ae0cbe430078943652",
+   "created_at": "2026-11-28T23:21:24Z",
+   "original_expires_at": "2026-12-28T23:21:23Z",
+   "workflow_run_id": 46188054797,
+   "workflow_run_head_sha": "2c4e2e5d484de695b6eccc549651e9a19ca9b511",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797/artifacts/15285514103",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15286173615,
+   "artifact_name": "zeno-validity-release-outer",
+   "asset": "15286173615-zeno-validity-release-outer.zip",
+   "bytes": 353472,
+   "sha256": "c44e3ed1736f6acad5d159ea8847b4f434311bc4d45d7a36c7a26180e557a058",
+   "created_at": "2026-11-28T23:46:02Z",
+   "original_expires_at": "2026-12-28T23:46:01Z",
+   "workflow_run_id": 46188054797,
+   "workflow_run_head_sha": "2c4e2e5d484de695b6eccc549651e9a19ca9b511",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46188054797/artifacts/15286173615",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15296467493,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15296467493-zeno-validity-release-proposal.zip",
+   "bytes": 7653,
+   "sha256": "97e9296fd7a5936492baf6a2aebc01c78b51eed2039ad90173107859a5b80b29",
+   "created_at": "2026-11-29T05:06:15Z",
+   "original_expires_at": "2027-02-27T04:38:37Z",
+   "workflow_run_id": 46225702118,
+   "workflow_run_head_sha": "dbc1b47352f09b8760e64b36e8c22862431411c9",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118/artifacts/15296467493",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/zeno-checks.yml",
+    "research/zeno-validity-devnet/README.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/zeno-checks.yml",
+    "research/zeno-validity-devnet/README.md"
+   ]
+  },
+  {
+   "artifact_id": 15314959753,
+   "artifact_name": "taproot-proof-release-receipt",
+   "asset": "15314959753-taproot-proof-release-receipt.zip",
+   "bytes": 913,
+   "sha256": "cb9ba8eaa01f8bf5cab301f7339a05af725200f09a2221ed6994fe59020ddbe4",
+   "created_at": "2026-11-29T14:57:30Z",
+   "original_expires_at": "2027-02-27T13:56:25Z",
+   "workflow_run_id": 46270093565,
+   "workflow_run_head_sha": "e21a05b673a08f127dafaebc48bbc3b28e072ad9",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15314959753",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15316035599,
+   "artifact_name": "release-proof-taproot",
+   "asset": "15316035599-release-proof-taproot.zip",
+   "bytes": 1070,
+   "sha256": "892314b249df7ee70081f286835bd335a5aca164c33461ee37b3b7be5b58afd1",
+   "created_at": "2026-11-29T14:57:29Z",
+   "original_expires_at": "2027-02-27T13:56:25Z",
+   "workflow_run_id": 46270093565,
+   "workflow_run_head_sha": "e21a05b673a08f127dafaebc48bbc3b28e072ad9",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46270093565/artifacts/15316035599",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/zeno-checks.yml"
+   ]
+  },
+  {
+   "artifact_id": 15577262526,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15577262526-zeno-validity-release-proposal.zip",
+   "bytes": 7650,
+   "sha256": "62e19a876a8b61e7102af8e7f93d9e814649df22c2136285d74660e8df8bb380",
+   "created_at": "2026-12-02T06:32:35Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15577262526",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15579713423,
+   "artifact_name": "zeno-validity-release-registered-instance",
+   "asset": "15579713423-zeno-validity-release-registered-instance.zip",
+   "bytes": 1884,
+   "sha256": "2f632deafefc7a37506ad2769a6e87d59195fa6e9a433d934153152cf3331d5e",
+   "created_at": "2026-12-02T07:23:23Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15579713423",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/zeno-checks.yml"
+   ]
+  },
+  {
+   "artifact_id": 15581700366,
+   "artifact_name": "zeno-validity-release-core",
+   "asset": "15581700366-zeno-validity-release-core.zip",
+   "bytes": 146349598,
+   "sha256": "7cd039a70b3eea7dc54ad503cc0fde9a34cf90a613784bff8c578694fbcf474a",
+   "created_at": "2026-12-02T07:31:59Z",
+   "original_expires_at": "2027-01-01T07:31:55Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15581700366",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15585667979,
+   "artifact_name": "zeno-validity-release-outer",
+   "asset": "15585667979-zeno-validity-release-outer.zip",
+   "bytes": 353312,
+   "sha256": "796667bcd55230fa610c129cfdadb8c5fb0eabce9c553c8d74807821c3dc5efc",
+   "created_at": "2026-12-02T08:55:51Z",
+   "original_expires_at": "2027-01-01T08:55:49Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15585667979",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15586330899,
+   "artifact_name": "zeno-validity-release-compressed",
+   "asset": "15586330899-zeno-validity-release-compressed.zip",
+   "bytes": 290730,
+   "sha256": "c63b04aed5a1f8d258ffe873c12d314d50b763f0f667839466ea97e6441e3327",
+   "created_at": "2026-12-02T08:43:57Z",
+   "original_expires_at": "2027-01-01T08:43:55Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15586330899",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15587067703,
+   "artifact_name": "zeno-validity-release-groth16",
+   "asset": "15587067703-zeno-validity-release-groth16.zip",
+   "bytes": 1421,
+   "sha256": "ef20e74789fee71c694d97f39971be6dcd982d6faa89158955d0ddfcac01e8bc",
+   "created_at": "2026-12-02T09:06:17Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15587067703",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15588245976,
+   "artifact_name": "zeno-validity-release-acceptance",
+   "asset": "15588245976-zeno-validity-release-acceptance.zip",
+   "bytes": 6291,
+   "sha256": "3a06e9e000b7b9d0fbc9a3ed647eb1f7f48c149e6ba7de1201e91b150aa8211f",
+   "created_at": "2026-12-02T09:17:03Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15588245976",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15588640318,
+   "artifact_name": "zeno-validity-release-checkpoint",
+   "asset": "15588640318-zeno-validity-release-checkpoint.zip",
+   "bytes": 8748,
+   "sha256": "a54a5b92f5d05f448dce3ca96f843a239a5c5c749dc3b859c0d916ccf4189717",
+   "created_at": "2026-12-02T09:17:04Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15588640318",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15589404908,
+   "artifact_name": "zeno-validity-release-proof-b",
+   "asset": "15589404908-zeno-validity-release-proof-b.zip",
+   "bytes": 4464,
+   "sha256": "5b98c75ad1c537c3b7308ed73dc4a1399e645d682da7c154549ac101df12e8f7",
+   "created_at": "2026-12-02T09:57:33Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15589404908",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15592215066,
+   "artifact_name": "zeno-validity-release-result",
+   "asset": "15592215066-zeno-validity-release-result.zip",
+   "bytes": 11299,
+   "sha256": "28434917b79fe98bb63d8123e053dcc0bd67b3813c02c4f5f342ef4d9374f02c",
+   "created_at": "2026-12-02T09:57:35Z",
+   "original_expires_at": "2027-03-02T05:56:07Z",
+   "workflow_run_id": 46820756817,
+   "workflow_run_head_sha": "6136c3e25c1f89faf7a38c0c91e09dc50dce0278",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46820756817/artifacts/15592215066",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml",
+    "docs/withdrawal-policy.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15612472134,
+   "artifact_name": "multi-asset-regtest-receipt",
+   "asset": "15612472134-multi-asset-regtest-receipt.zip",
+   "bytes": 6350,
+   "sha256": "07b5b5f12d586345919201d962f03819162b2552e466d527668776d9229793fa",
+   "created_at": "2026-12-02T14:02:55Z",
+   "original_expires_at": "2027-03-02T13:30:58Z",
+   "workflow_run_id": 46892305108,
+   "workflow_run_head_sha": "063eb81102b4646d49fed1cde66925f6e7123e44",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46892305108/artifacts/15612472134",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15622162656,
+   "artifact_name": "payable-devnet-proposal",
+   "asset": "15622162656-payable-devnet-proposal.zip",
+   "bytes": 14932,
+   "sha256": "ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e",
+   "created_at": "2026-12-02T15:18:46Z",
+   "original_expires_at": "2027-01-01T15:18:45Z",
+   "workflow_run_id": 46907572606,
+   "workflow_run_head_sha": "df417f016e275443c8680155f8166ddfeda2fa00",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/artifacts/15622162656",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": [
+    "docs/evidence-history.md"
+   ]
+  },
+  {
+   "artifact_id": 15622871682,
+   "artifact_name": "payable-devnet-checkpoint",
+   "asset": "15622871682-payable-devnet-checkpoint.zip",
+   "bytes": 9531857,
+   "sha256": "8532c7babc40f75bb9978f537ecb688a3877eaa1f4e8b767aec14552ec9e1f46",
+   "created_at": "2026-12-02T15:18:49Z",
+   "original_expires_at": "2027-01-01T15:18:46Z",
+   "workflow_run_id": 46907572606,
+   "workflow_run_head_sha": "df417f016e275443c8680155f8166ddfeda2fa00",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/artifacts/15622871682",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15635210732,
+   "artifact_name": "payable-devnet-proposal",
+   "asset": "15635210732-payable-devnet-proposal.zip",
+   "bytes": 14923,
+   "sha256": "30ee34f19ebf031558a65b02ea85a9d89cc97ca8d1bd49e625611d8213af9839",
+   "created_at": "2026-12-02T17:26:45Z",
+   "original_expires_at": "2027-01-01T17:26:45Z",
+   "workflow_run_id": 46930351236,
+   "workflow_run_head_sha": "963ecadddb77053b52d4d23f041df1d908fe8030",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46930351236/artifacts/15635210732",
+   "selection": "used by a script that a current workflow runs from a retained revision",
+   "referenced_by": [
+    "research/zeno-payable-statement/devnet/hydrate-capture.sh at 0de7c5c (run by .github/workflows/research-replays.yml)"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15635355658,
+   "artifact_name": "payable-devnet-bitcoin-handoff",
+   "asset": "15635355658-payable-devnet-bitcoin-handoff.zip",
+   "bytes": 12806,
+   "sha256": "29f136743c5691d6bb14b37bf98cef597f9b9eff022ca4ed1c2c2d25adac35ff",
+   "created_at": "2026-12-02T17:26:48Z",
+   "original_expires_at": "2027-01-01T17:26:47Z",
+   "workflow_run_id": 46930351236,
+   "workflow_run_head_sha": "963ecadddb77053b52d4d23f041df1d908fe8030",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46930351236/artifacts/15635355658",
+   "selection": "used by a script that a current workflow runs from a retained revision",
+   "referenced_by": [
+    "research/zeno-payable-statement/devnet/hydrate-capture.sh at 0de7c5c (run by .github/workflows/research-replays.yml)"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15635876598,
+   "artifact_name": "payable-devnet-bitcoin-inputs-verified",
+   "asset": "15635876598-payable-devnet-bitcoin-inputs-verified.zip",
+   "bytes": 4603,
+   "sha256": "7bb38c0390af0ee556a06cf5517b565b2d9961d8a600009fdbbfe9d4104cae6e",
+   "created_at": "2026-12-02T17:43:04Z",
+   "original_expires_at": "2027-01-01T17:43:03Z",
+   "workflow_run_id": 46934256923,
+   "workflow_run_head_sha": "7c9cc4ee0f7a199fd2262bee7c031208d13210a8",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46934256923/artifacts/15635876598",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15636610222,
+   "artifact_name": "payable-devnet-checkpoint",
+   "asset": "15636610222-payable-devnet-checkpoint.zip",
+   "bytes": 9732055,
+   "sha256": "bc0d5cd36b048c1682f6dec66009434f3006ea0b034e0f0ea89d82f76b4497cc",
+   "created_at": "2026-12-02T17:26:47Z",
+   "original_expires_at": "2027-01-01T17:26:46Z",
+   "workflow_run_id": 46930351236,
+   "workflow_run_head_sha": "963ecadddb77053b52d4d23f041df1d908fe8030",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46930351236/artifacts/15636610222",
+   "selection": "used by a script that a current workflow runs from a retained revision",
+   "referenced_by": [
+    "research/zeno-payable-statement/devnet/hydrate-capture.sh at 0de7c5c (run by .github/workflows/research-replays.yml)"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15671458487,
+   "artifact_name": "payable-devnet-outer-proof",
+   "asset": "15671458487-payable-devnet-outer-proof.zip",
+   "bytes": 354582,
+   "sha256": "082f23b35b6fb34cbea0bf1a205f03cbcf2da613bf648b2367386bfde907659b",
+   "created_at": "2026-12-03T00:57:07Z",
+   "original_expires_at": "2027-01-02T00:57:05Z",
+   "workflow_run_id": 46978917384,
+   "workflow_run_head_sha": "affd18cac6a0dd4fe79f41de06ded531a9e243e7",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46978917384/artifacts/15671458487",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15672241857,
+   "artifact_name": "payable-devnet-compressed-proof",
+   "asset": "15672241857-payable-devnet-compressed-proof.zip",
+   "bytes": 291764,
+   "sha256": "6b5d5acba81da95ca0c5cee668dcbf2c3c3f81ebe69da97db14ef9c72d7eeb30",
+   "created_at": "2026-12-03T00:40:32Z",
+   "original_expires_at": "2027-01-02T00:40:31Z",
+   "workflow_run_id": 46978917384,
+   "workflow_run_head_sha": "affd18cac6a0dd4fe79f41de06ded531a9e243e7",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46978917384/artifacts/15672241857",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15675442013,
+   "artifact_name": "payable-devnet-groth16-proof",
+   "asset": "15675442013-payable-devnet-groth16-proof.zip",
+   "bytes": 2705,
+   "sha256": "fab9c5ad4eeb722e577b72077341de5d517602cd4b39fbb9048ac24a0cf5ded7",
+   "created_at": "2026-12-03T01:33:24Z",
+   "original_expires_at": "2027-03-03T01:32:45Z",
+   "workflow_run_id": 47012441839,
+   "workflow_run_head_sha": "eb6b4bd2d15517119ab80fb33145adcb13b1b38c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47012441839/artifacts/15675442013",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml"
+   ]
+  },
+  {
+   "artifact_id": 15675978647,
+   "artifact_name": "payable-devnet-acceptance",
+   "asset": "15675978647-payable-devnet-acceptance.zip",
+   "bytes": 24325,
+   "sha256": "f09f38bfe0fb4579912aaedbb31aee1c06ad1b989cbe92719c10f78189fb927c",
+   "created_at": "2026-12-03T01:46:52Z",
+   "original_expires_at": "2027-03-03T01:32:45Z",
+   "workflow_run_id": 47012441839,
+   "workflow_run_head_sha": "eb6b4bd2d15517119ab80fb33145adcb13b1b38c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47012441839/artifacts/15675978647",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml"
+   ]
+  },
+  {
+   "artifact_id": 15683853146,
+   "artifact_name": "paired-devnet-proof-b",
+   "asset": "15683853146-paired-devnet-proof-b.zip",
+   "bytes": 2035,
+   "sha256": "d3860b25422cacbad825129d2636ad733a2d624f2d7f56ba7ac7491c9a05a597",
+   "created_at": "2026-12-03T03:54:26Z",
+   "original_expires_at": "2027-03-03T01:48:12Z",
+   "workflow_run_id": 47014554731,
+   "workflow_run_head_sha": "1bcf3a77d0c7a82a1729bc6a5cf42ebef4b72a26",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47014554731/artifacts/15683853146",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/babe-release-comparison.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml"
+   ]
+  },
+  {
+   "artifact_id": 15691943767,
+   "artifact_name": "paired-devnet-sp1-proof-b",
+   "asset": "15691943767-paired-devnet-sp1-proof-b.zip",
+   "bytes": 1728,
+   "sha256": "ea2475dc32902feab929bf92d641190c330ed289adadb1bb7375a20c12565dd4",
+   "created_at": "2026-12-03T06:37:31Z",
+   "original_expires_at": "2027-03-03T04:01:39Z",
+   "workflow_run_id": 47032125371,
+   "workflow_run_head_sha": "0de7c5c44b51db11ba46211ef047d601fe7fc97c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/artifacts/15691943767",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/babe-release-comparison.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15696417234,
+   "artifact_name": "paired-devnet-praxis-regtest-evidence",
+   "asset": "15696417234-paired-devnet-praxis-regtest-evidence.zip",
+   "bytes": 2972,
+   "sha256": "e99bf878aa6bc3c4c9ad224edfd589ee4985079e0202cbf1b0a97006523b80c1",
+   "created_at": "2026-12-03T07:37:51Z",
+   "original_expires_at": "2027-03-03T04:01:39Z",
+   "workflow_run_id": 47032125371,
+   "workflow_run_head_sha": "0de7c5c44b51db11ba46211ef047d601fe7fc97c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47032125371/artifacts/15696417234",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/babe-release-comparison.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15743151262,
+   "artifact_name": "vault-sp1-projected-profile",
+   "asset": "15743151262-vault-sp1-projected-profile.zip",
+   "bytes": 1788,
+   "sha256": "bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003",
+   "created_at": "2026-12-03T15:33:59Z",
+   "original_expires_at": "2027-03-03T15:29:36Z",
+   "workflow_run_id": 47139186220,
+   "workflow_run_head_sha": "fbd85bbc33d0268aeba14d8f2b2cd056c36b4094",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/artifacts/15743151262",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    "docs/babe-release-comparison.md"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml",
+    "docs/babe-release-comparison.md"
+   ]
+  },
+  {
+   "artifact_id": 15745650730,
+   "artifact_name": "payable-wasm-witness",
+   "asset": "15745650730-payable-wasm-witness.zip",
+   "bytes": 9770,
+   "sha256": "044993c30895cc2c9f6080648c2c75e10100430d338e2d04f0f0af73bbb66bc1",
+   "created_at": "2026-12-03T15:49:27Z",
+   "original_expires_at": "2027-01-02T15:49:26Z",
+   "workflow_run_id": 47142875723,
+   "workflow_run_head_sha": "65e8fa987716d0ae3d03ddf31229c51b11b3366d",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142875723/artifacts/15745650730",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15748606467,
+   "artifact_name": "payable-devnet-checkpoint",
+   "asset": "15748606467-payable-devnet-checkpoint.zip",
+   "bytes": 9761640,
+   "sha256": "6a2733da7b88d9000fc3c1986550fe1be94736f35c4123493f5c79db955013a0",
+   "created_at": "2026-12-03T16:15:47Z",
+   "original_expires_at": "2027-01-02T16:15:46Z",
+   "workflow_run_id": 47142876032,
+   "workflow_run_head_sha": "65e8fa987716d0ae3d03ddf31229c51b11b3366d",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142876032/artifacts/15748606467",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15748676400,
+   "artifact_name": "payable-devnet-proposal",
+   "asset": "15748676400-payable-devnet-proposal.zip",
+   "bytes": 14920,
+   "sha256": "52660bfe894d9b2df621fdf05ada7a400c99aa583aa7a960679a3169a9c90345",
+   "created_at": "2026-12-03T16:15:45Z",
+   "original_expires_at": "2027-01-02T16:15:45Z",
+   "workflow_run_id": 47142876032,
+   "workflow_run_head_sha": "65e8fa987716d0ae3d03ddf31229c51b11b3366d",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47142876032/artifacts/15748676400",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15763731774,
+   "artifact_name": "zeno-release-tool-wrapper",
+   "asset": "15763731774-zeno-release-tool-wrapper.zip",
+   "bytes": 91596082,
+   "sha256": "4b6f544ab8ed6461c4e300d989e2e5413aee78112bb4b35354871d2ffa2f9342",
+   "created_at": "2026-12-03T19:17:33Z",
+   "original_expires_at": "2026-12-10T19:17:30Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15763731774",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15764351435,
+   "artifact_name": "zeno-release-tool-compressor",
+   "asset": "15764351435-zeno-release-tool-compressor.zip",
+   "bytes": 85440024,
+   "sha256": "3b97754f47e83478eeef266301ec4d556928ad0aa99267beec640a0095cc7f8a",
+   "created_at": "2026-12-03T19:17:30Z",
+   "original_expires_at": "2026-12-10T19:17:27Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15764351435",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15765416385,
+   "artifact_name": "zeno-release-tool-core",
+   "asset": "15765416385-zeno-release-tool-core.zip",
+   "bytes": 85388846,
+   "sha256": "4597406f284c77acaad815f986a99c9dfa53c5f5682183c5bebaf355117ef3b7",
+   "created_at": "2026-12-03T19:17:27Z",
+   "original_expires_at": "2026-12-10T19:17:23Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15765416385",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15765632041,
+   "artifact_name": "zeno-validity-release-proposal",
+   "asset": "15765632041-zeno-validity-release-proposal.zip",
+   "bytes": 7650,
+   "sha256": "9118d8e24cf969dbabae14e262be183a0572812e4b526604c813497edab2edda",
+   "created_at": "2026-12-03T19:43:04Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15765632041",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml"
+   ]
+  },
+  {
+   "artifact_id": 15769228465,
+   "artifact_name": "zeno-validity-release-registered-instance",
+   "asset": "15769228465-zeno-validity-release-registered-instance.zip",
+   "bytes": 1889,
+   "sha256": "301a8e55cfb2cc2e0f74d013b4dc3705b2e2dcaa71c8b40891af0fb49a75c170",
+   "created_at": "2026-12-03T20:33:24Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15769228465",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ]
+  },
+  {
+   "artifact_id": 15771955464,
+   "artifact_name": "zeno-validity-release-core",
+   "asset": "15771955464-zeno-validity-release-core.zip",
+   "bytes": 146349598,
+   "sha256": "319e7cc9dbba6f8f4e98ef8243f81b438e70c1a459a62fa6f84adc98bc2aa95b",
+   "created_at": "2026-12-03T20:45:11Z",
+   "original_expires_at": "2027-01-02T20:45:08Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15771955464",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15777669610,
+   "artifact_name": "zeno-validity-release-groth16",
+   "asset": "15777669610-zeno-validity-release-groth16.zip",
+   "bytes": 1422,
+   "sha256": "60747071b2b158bcd3e894a0f782cc969b40185a634275f59338ce9199e3a768",
+   "created_at": "2026-12-03T22:24:05Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15777669610",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": [
+    ".github/workflows/research-replays.yml"
+   ]
+  },
+  {
+   "artifact_id": 15778635065,
+   "artifact_name": "zeno-validity-release-compressed",
+   "asset": "15778635065-zeno-validity-release-compressed.zip",
+   "bytes": 290730,
+   "sha256": "02972d383ae8f0d2d2ff8cb1066d206d2e7e77d9fec778fa1c76f6f308c6b9f0",
+   "created_at": "2026-12-03T21:56:21Z",
+   "original_expires_at": "2027-01-02T21:56:20Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15778635065",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15778947025,
+   "artifact_name": "zeno-validity-release-outer",
+   "asset": "15778947025-zeno-validity-release-outer.zip",
+   "bytes": 353443,
+   "sha256": "a375830f65511b65e013b1c1e3c9b09e42a06313b4ccb83bd52ec6fe0ed8f713",
+   "created_at": "2026-12-03T22:11:12Z",
+   "original_expires_at": "2027-01-02T22:11:10Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15778947025",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15781270556,
+   "artifact_name": "zeno-validity-release-checkpoint",
+   "asset": "15781270556-zeno-validity-release-checkpoint.zip",
+   "bytes": 8734,
+   "sha256": "0734afefc1825ca7d0675442531553f83fb763a98978b7ffdc3961b1960c0eda",
+   "created_at": "2026-12-03T22:34:43Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15781270556",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15781355502,
+   "artifact_name": "zeno-validity-release-acceptance",
+   "asset": "15781355502-zeno-validity-release-acceptance.zip",
+   "bytes": 6365,
+   "sha256": "b74b43a2754eec96aec82fad026752daf07db20c83d3b19d67561815b15acfad",
+   "created_at": "2026-12-03T22:34:42Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15781355502",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15783522026,
+   "artifact_name": "zeno-validity-release-result",
+   "asset": "15783522026-zeno-validity-release-result.zip",
+   "bytes": 11278,
+   "sha256": "4ad088cb44becf48b7c8d8ff3077a426db524a8e3733f8e3a09834e47bafa2d3",
+   "created_at": "2026-12-03T23:15:16Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15783522026",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15783761840,
+   "artifact_name": "zeno-validity-release-proof-b",
+   "asset": "15783761840-zeno-validity-release-proof-b.zip",
+   "bytes": 4457,
+   "sha256": "f856afdd8ff54ba070ccd8c6bc92468a6251018b9c5bf7d8fcf991fc07df590e",
+   "created_at": "2026-12-03T23:15:15Z",
+   "original_expires_at": "2027-03-03T19:08:12Z",
+   "workflow_run_id": 47181613501,
+   "workflow_run_head_sha": "c6c83e25976a07bef2ac8370d6123970ff96db4c",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47181613501/artifacts/15783761840",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    ".github/workflows/research-replays.yml",
+    ".github/workflows/zeno-checks.yml"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15884578989,
+   "artifact_name": "multi-asset-regtest-receipt",
+   "asset": "15884578989-multi-asset-regtest-receipt.zip",
+   "bytes": 6342,
+   "sha256": "6c377897d4dba697e51ffa514f9aa06d91441af0fe9fabe87c52025b9cdab5b2",
+   "created_at": "2026-12-04T20:32:45Z",
+   "original_expires_at": "2027-03-04T20:01:11Z",
+   "workflow_run_id": 47414253048,
+   "workflow_run_head_sha": "69bab0e5af1137b5b0496ef250bfe59dbb9170df",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47414253048/artifacts/15884578989",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/README.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15910434907,
+   "artifact_name": "archived-paired-confirmation-1",
+   "asset": "15910434907-archived-paired-confirmation-1.zip",
+   "bytes": 3047,
+   "sha256": "bbf7f0c6acd26d9b1990526247ed67703fd47d6b75a9da8bc475d487af78a02a",
+   "created_at": "2026-12-05T02:48:50Z",
+   "original_expires_at": "2027-03-05T02:47:38Z",
+   "workflow_run_id": 47469603898,
+   "workflow_run_head_sha": "23a87c883d011270581144c418bee7325aadd920",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47469603898/artifacts/15910434907",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15921960722,
+   "artifact_name": "payable-devnet-compressed-proof-1",
+   "asset": "15921960722-payable-devnet-compressed-proof-1.zip",
+   "bytes": 294715,
+   "sha256": "89a6cbe772bb1fc0ea58d51bdd5b4304db98df87254fd22f01c2af782b5ab582",
+   "created_at": "2026-12-05T07:28:24Z",
+   "original_expires_at": "2027-01-04T07:28:23Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15921960722",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15922302120,
+   "artifact_name": "payable-devnet-outer-proof-1",
+   "asset": "15922302120-payable-devnet-outer-proof-1.zip",
+   "bytes": 357374,
+   "sha256": "e4c1d8ddce7598bc95aea376b1847a12070bbfdd430787bdd9987b3b0eee2633",
+   "created_at": "2026-12-05T07:50:54Z",
+   "original_expires_at": "2027-01-04T07:50:52Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15922302120",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15923038762,
+   "artifact_name": "payable-devnet-groth16-proof-1",
+   "asset": "15923038762-payable-devnet-groth16-proof-1.zip",
+   "bytes": 5396,
+   "sha256": "e13e17bb26518f35624ad8b7f7ce249e339ca4a511e732226a6979d490b73a08",
+   "created_at": "2026-12-05T08:03:28Z",
+   "original_expires_at": "2027-03-05T03:51:58Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15923038762",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15924035145,
+   "artifact_name": "payable-devnet-acceptance-1",
+   "asset": "15924035145-payable-devnet-acceptance-1.zip",
+   "bytes": 34658,
+   "sha256": "c604bdf9a58ad0671bd9ec5ebb9cd970c60a268c9df07bee0b662c9e8d8f76f7",
+   "created_at": "2026-12-05T08:16:59Z",
+   "original_expires_at": "2027-03-05T03:51:58Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15924035145",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15928052471,
+   "artifact_name": "payable-paired-regtest-1",
+   "asset": "15928052471-payable-paired-regtest-1.zip",
+   "bytes": 3035,
+   "sha256": "3cd6e7ce5fefc27b6a522081136cdf4e92496ee5a07b429c6e08c361f7b0d9a6",
+   "created_at": "2026-12-05T10:24:10Z",
+   "original_expires_at": "2027-03-05T03:51:58Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15928052471",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15928181793,
+   "artifact_name": "payable-paired-proof-b-1",
+   "asset": "15928181793-payable-paired-proof-b-1.zip",
+   "bytes": 1662,
+   "sha256": "29b803a7be082889e97bc9256025c649268c7b9aa959a887d13a0615894706ad",
+   "created_at": "2026-12-05T10:23:05Z",
+   "original_expires_at": "2027-03-05T03:51:58Z",
+   "workflow_run_id": 47475563957,
+   "workflow_run_head_sha": "f22973fccd9550f88c47b561b5dad27cd1288143",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15928181793",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/architecture-decisions.md",
+    "docs/evidence-history.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15928287963,
+   "artifact_name": "phase-a-groth16-8-1",
+   "asset": "15928287963-phase-a-groth16-8-1.zip",
+   "bytes": 902,
+   "sha256": "7c512922bd99cbfb4aefda817b62ed46c01acf5bcc81cb9b32e172a5e9350838",
+   "created_at": "2026-12-05T10:43:00Z",
+   "original_expires_at": "2027-03-05T10:34:13Z",
+   "workflow_run_id": 47510046919,
+   "workflow_run_head_sha": "9ef28f5a1b3b17d43caa6ee7cffe3cd6e811e89e",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15928287963",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/0x3639-phase-a-alignment.md",
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15929067799,
+   "artifact_name": "phase-a-groth16-32-1",
+   "asset": "15929067799-phase-a-groth16-32-1.zip",
+   "bytes": 911,
+   "sha256": "2396cacadc5169b08a2e741ebb6efc64ac86d53ee45b976942eaaa085585b2e2",
+   "created_at": "2026-12-05T10:50:49Z",
+   "original_expires_at": "2027-03-05T10:34:13Z",
+   "workflow_run_id": 47510046919,
+   "workflow_run_head_sha": "9ef28f5a1b3b17d43caa6ee7cffe3cd6e811e89e",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47510046919/artifacts/15929067799",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "docs/0x3639-phase-a-alignment.md",
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 15968294435,
+   "artifact_name": "multi-asset-payable-capture",
+   "asset": "15968294435-multi-asset-payable-capture.zip",
+   "bytes": 9965879,
+   "sha256": "4bdc9718d97afa2f8d534b85b50a4de37e2dc8388bc67095ff5cecadd730c25e",
+   "created_at": "2026-12-06T03:43:37Z",
+   "original_expires_at": "2027-03-06T03:15:51Z",
+   "workflow_run_id": 47602345901,
+   "workflow_run_head_sha": "daf55db918472b09b2dfde0fb1e923489658e023",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47602345901/artifacts/15968294435",
+   "selection": "referenced by artifact ID",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/README.md"
+   ],
+   "sha256_pinned_in": [
+    "research/zeno-multi-asset-vault/fetch-capture.sh",
+    "research/zeno-multi-asset-vault/payable/ziren/execute.sh",
+    "vault_evidence/payable_capture.py"
+   ]
+  }
+ ],
+ "unrecoverable": [
+  {
+   "artifact_id": 15191636225,
+   "description": "Core prover tool archive",
+   "workflow_run_id": 45983864343,
+   "recorded_sha256": "da3a368f90bca1b51c8fa398937d28ba4b38217280229948ba7b7a2256814edb",
+   "recorded_in": [
+    "docs/evidence-history.md"
+   ],
+   "status": "expired before this archive was created; not recoverable from GitHub"
+  }
+ ]
+}
