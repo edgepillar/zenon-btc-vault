@@ -2,6 +2,7 @@ package phaseaqccost
 
 import (
 	"io"
+	"math/big"
 	"os"
 	"runtime/debug"
 	"slices"
@@ -19,32 +20,33 @@ import (
 	"github.com/consensys/gnark/std/math/uints"
 )
 
-func groth16CommitteeSize(t *testing.T) int {
+func groth16CommitteeSize(t *testing.T, sizes ...int) int {
 	t.Helper()
 	if os.Getenv("PHASE_A_GROTH16") != "1" {
 		t.Skip("select the Phase A Groth16 hosted measurement")
 	}
 	size, err := strconv.Atoi(os.Getenv("PHASE_A_COMMITTEE_SIZE"))
-	if err != nil || (size != 8 && size != 32) {
-		t.Fatal("select one Groth16 committee size: 8 or 32")
+	if err != nil || !slices.Contains(sizes, size) {
+		t.Fatalf("select one Groth16 committee size from %v", sizes)
 	}
 	return size
 }
 
-func TestPhaseAGroth16Feasibility(t *testing.T) {
-	size := groth16CommitteeSize(t)
+// measureGroth16 compiles the profile, performs real setup, proves the valid
+// assignment and requires verification to refuse the changed public inputs.
+// Serialized key sizes are counted through io.Discard.
+func measureGroth16(t *testing.T, name string, size int, profile, valid, changed frontend.Circuit, control string) {
+	t.Helper()
 	field := ecc.BN254.ScalarField()
-	profile := newCommittedCommittee(size)
 	start := time.Now()
-	circuit, err := frontend.Compile(field, r1cs.NewBuilder, &profile)
+	circuit, err := frontend.Compile(field, r1cs.NewBuilder, profile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("PHASE_A_GROTH16_COMPILE size=%d constraints=%d duration_ms=%d",
-		size, circuit.GetNbConstraints(), time.Since(start).Milliseconds())
+	t.Logf("PHASE_A_GROTH16_COMPILE circuit=%s size=%d constraints=%d duration_ms=%d",
+		name, size, circuit.GetNbConstraints(), time.Since(start).Milliseconds())
 
-	valid := committedWitness(t, fullWidthCommittee(size), fixtureMomentumPreimage())
-	witness, err := frontend.NewWitness(&valid, field)
+	witness, err := frontend.NewWitness(valid, field)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +69,8 @@ func TestPhaseAGroth16Feasibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("PHASE_A_GROTH16_SETUP size=%d duration_ms=%d pk_bytes=%d vk_bytes=%d",
-		size, setup.Milliseconds(), pkBytes, vkBytes)
+	t.Logf("PHASE_A_GROTH16_SETUP circuit=%s size=%d duration_ms=%d pk_bytes=%d vk_bytes=%d",
+		name, size, setup.Milliseconds(), pkBytes, vkBytes)
 
 	debug.FreeOSMemory()
 	start = time.Now()
@@ -76,24 +78,55 @@ func TestPhaseAGroth16Feasibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("PHASE_A_GROTH16_PROVE size=%d duration_ms=%d", size, time.Since(start).Milliseconds())
+	t.Logf("PHASE_A_GROTH16_PROVE circuit=%s size=%d duration_ms=%d", name, size, time.Since(start).Milliseconds())
 	start = time.Now()
 	if err := groth16.Verify(proof, vk, public); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("PHASE_A_GROTH16_VERIFY size=%d duration_us=%d", size, time.Since(start).Microseconds())
+	t.Logf("PHASE_A_GROTH16_VERIFY circuit=%s size=%d duration_us=%d", name, size, time.Since(start).Microseconds())
 
-	changed := valid
-	changed.Signers = slices.Clone(valid.Signers)
-	changed.Signers[0] = 0
-	changedPublic, err := frontend.NewWitness(&changed, field, frontend.PublicOnly())
+	changedPublic, err := frontend.NewWitness(changed, field, frontend.PublicOnly())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := groth16.Verify(proof, vk, changedPublic); err == nil {
-		t.Fatal("Groth16 accepted a changed public signer set")
+		t.Fatalf("Groth16 accepted the %s circuit proof with %s", name, control)
 	}
-	t.Logf("PHASE_A_GROTH16_CONTROL size=%d changed_signers=refused", size)
+	t.Logf("PHASE_A_GROTH16_CONTROL circuit=%s size=%d %s=refused", name, size, control)
+}
+
+func TestPhaseAGroth16Feasibility(t *testing.T) {
+	size := groth16CommitteeSize(t, 8, 32)
+	profile := newCommittedCommittee(size)
+	valid := committedWitness(t, fullWidthCommittee(size), fixtureMomentumPreimage())
+	changed := valid
+	changed.Signers = slices.Clone(valid.Signers)
+	changed.Signers[0] = 0
+	measureGroth16(t, "monolithic", size, &profile, &valid, &changed, "changed_signers")
+}
+
+// The split profiles are measured at every scaled committee size. Each size
+// and circuit runs in its own process and hosted runner.
+func TestPhaseAEpochRosterGroth16(t *testing.T) {
+	size := groth16CommitteeSize(t, 8, 32, 64, 100)
+	profile := newEpochRoster(size)
+	roster := committeeRoster(fullWidthCommittee(size), fixtureMomentumPreimage())
+	valid := roster.epochWitness()
+	changed := valid
+	changed.Commitment = new(big.Int).Add(valid.Commitment.(*big.Int), big.NewInt(1))
+	measureGroth16(t, "epoch", size, &profile, &valid, &changed, "changed_commitment")
+}
+
+func TestPhaseACheckpointQuorumGroth16(t *testing.T) {
+	size := groth16CommitteeSize(t, 8, 32, 64, 100)
+	profile := newCheckpointQuorum(size)
+	preimage := fixtureMomentumPreimage()
+	members := fullWidthCommittee(size)
+	valid := checkpointWitness(t, members, preimage)
+	members[size-1].weight = new(big.Int).Add(members[size-1].weight, big.NewInt(1))
+	changed := valid
+	changed.Commitment = committeeRoster(members, preimage).commitment()
+	measureGroth16(t, "checkpoint", size, &profile, &valid, &changed, "other_roster_commitment")
 }
 
 // Compile these components separately from the proving process. They retain
