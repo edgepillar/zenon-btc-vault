@@ -95,7 +95,9 @@ the first accepted witness in 1.21 s and reached 3,648,300 KiB peak RSS.
 The 100-member process measured 12.40 GiB peak RSS for compilation and
 solving. For a proving service, measure key size, setup and proving
 latency and compare against an epoch authentication proof that can be
-reused across checkpoints.
+reused across checkpoints. The [epoch and checkpoint split](checkpoint-verifier.md#epoch-and-checkpoint-split)
+proved a 100-Pillar checkpoint in 4.77 GiB on a hosted runner. Its
+100-Pillar epoch proof did not complete inside the 14 GiB measurement scope.
 [Measurement method and results](checkpoint-verifier.md#full-width-committee-scaling-and-parentqc)
 · [Exact hosted attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
 

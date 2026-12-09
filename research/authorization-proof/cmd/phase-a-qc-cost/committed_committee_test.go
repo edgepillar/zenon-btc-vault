@@ -2,7 +2,6 @@ package phaseaqccost
 
 import (
 	"crypto/sha3"
-	"encoding/binary"
 	"fmt"
 	"math/big"
 	"math/bits"
@@ -61,6 +60,33 @@ func scaledStakeBits(api frontend.API, sum stakeHalves, scale, size int) []front
 	return append(low[:halfBits:halfBits], high...)
 }
 
+// canonicalKeyBytes returns the 96-byte uncompressed encoding of a key and
+// rejects the infinity encoding.
+func canonicalKeyBytes(api frontend.API, curve *sw_emulated.Curve[sw.BaseField, sw.ScalarField], bytes *uints.Bytes, key sw.G1Affine) []uints.U8 {
+	encodedKey := curve.MarshalG1(key, algopts.WithCanonicalBitRepresentation())
+	api.AssertIsEqual(encodedKey[1], 0)
+	keyBytes := make([]uints.U8, len(encodedKey)/8)
+	for j := range keyBytes {
+		var value frontend.Variable = 0
+		for _, keyBit := range encodedKey[j*8 : (j+1)*8] {
+			value = api.Add(api.Mul(value, 2), keyBit)
+		}
+		keyBytes[j] = bytes.ValueOf(value)
+	}
+	return keyBytes
+}
+
+// weightHalves splits a big-endian 256-bit weight into its low and high
+// 128-bit halves.
+func weightHalves(api frontend.API, bytes *uints.Bytes, weight *[32]uints.U8) stakeHalves {
+	halves := stakeHalves{0, 0}
+	for j := 0; j < 16; j++ {
+		halves[0] = api.Add(api.Mul(halves[0], 256), bytes.Value(weight[16+j]))
+		halves[1] = api.Add(api.Mul(halves[1], 256), bytes.Value(weight[j]))
+	}
+	return halves
+}
+
 func (c *committedCommitteeCircuit) Define(api frontend.API) error {
 	size := len(c.Members)
 	if size == 0 || size > maximumCommitteeSize || size != len(c.Signers) {
@@ -93,23 +119,9 @@ func (c *committedCommitteeCircuit) Define(api frontend.API) error {
 		bit := c.Signers[i]
 		api.AssertIsBoolean(bit)
 		g1.AssertIsOnG1(&member.Key)
-		encodedKey := curve.MarshalG1(member.Key, algopts.WithCanonicalBitRepresentation())
-		api.AssertIsEqual(encodedKey[1], 0) // Reject the infinity encoding.
-		keyBytes := make([]uints.U8, len(encodedKey)/8)
-		for j := range keyBytes {
-			var value frontend.Variable = 0
-			for _, keyBit := range encodedKey[j*8 : (j+1)*8] {
-				value = api.Add(api.Mul(value, 2), keyBit)
-			}
-			keyBytes[j] = bytes.ValueOf(value)
-		}
-		hasher.Write(keyBytes)
+		hasher.Write(canonicalKeyBytes(api, curve, bytes, member.Key))
 		hasher.Write(member.Weight[:])
-		weight := stakeHalves{0, 0}
-		for j := 0; j < 16; j++ {
-			weight[0] = api.Add(api.Mul(weight[0], 256), bytes.Value(member.Weight[16+j]))
-			weight[1] = api.Add(api.Mul(weight[1], 256), bytes.Value(member.Weight[j]))
-		}
+		weight := weightHalves(api, bytes, &member.Weight)
 		api.AssertIsEqual(api.Mul(api.IsZero(weight[0]), api.IsZero(weight[1])), 0)
 		for j := range weight {
 			total[j] = api.Add(total[j], weight[j])
@@ -130,38 +142,22 @@ type nativeCommitteeMember struct {
 	signed bool
 }
 
-func committedWitness(t *testing.T, members []nativeCommitteeMember, preimage [momentumPreimageBytes]byte) committedCommitteeCircuit {
+// signedFixtureHeader signs the bare preimage hash with the summed secrets
+// of the selected members and checks the aggregate natively.
+func signedFixtureHeader(t *testing.T, members []nativeCommitteeMember, preimage [momentumPreimageBytes]byte) headerBinding {
 	t.Helper()
-	witness := newCommittedCommittee(len(members))
-	var epoch [8]byte
-	binary.BigEndian.PutUint64(epoch[:], 9)
-	copy(witness.Epoch[:], uints.NewU8Array(epoch[:]))
-	hasher := sha3.New256()
-	hasher.Write([]byte(committeeDomain))
-	hasher.Write(preimage[8:16])
-	hasher.Write(epoch[:])
 	_, _, generator, _ := bls.Generators()
 	var aggregate bls.G1Affine
 	var totalSecret big.Int
-	for i, member := range members {
-		var key bls.G1Affine
-		secret := big.NewInt(member.secret)
-		key.ScalarMultiplication(&generator, secret)
-		witness.Signers[i] = 0
+	for _, member := range members {
 		if member.signed {
-			witness.Signers[i] = 1
+			var key bls.G1Affine
+			secret := big.NewInt(member.secret)
+			key.ScalarMultiplication(&generator, secret)
 			totalSecret.Add(&totalSecret, secret)
 			aggregate.Add(&aggregate, &key)
 		}
-		encodedKey := key.RawBytes()
-		hasher.Write(encodedKey[:])
-		var encodedWeight [32]byte
-		member.weight.FillBytes(encodedWeight[:])
-		hasher.Write(encodedWeight[:])
-		witness.Members[i].Key = sw.NewG1Affine(key)
-		copy(witness.Members[i].Weight[:], uints.NewU8Array(encodedWeight[:]))
 	}
-	copy(witness.Root[:], uints.NewU8Array(hasher.Sum(nil)))
 	digest := sha3.Sum256(preimage[:])
 	message, err := bls.HashToG2(digest[:], []byte(blsSignatureDomain))
 	if err != nil {
@@ -174,21 +170,34 @@ func committedWitness(t *testing.T, members []nativeCommitteeMember, preimage [m
 	if err != nil || !ok {
 		t.Fatalf("unexpected native committee signature result %v, error %v", ok, err)
 	}
-	witness.Header = fixtureHeader(preimage, digest, signature)
+	return fixtureHeader(preimage, digest, signature)
+}
+
+func signerBit(member nativeCommitteeMember) frontend.Variable {
+	if member.signed {
+		return 1
+	}
+	return 0
+}
+
+func committedWitness(t *testing.T, members []nativeCommitteeMember, preimage [momentumPreimageBytes]byte) committedCommitteeCircuit {
+	t.Helper()
+	roster := committeeRoster(members, preimage)
+	witness := newCommittedCommittee(len(members))
+	copy(witness.Epoch[:], uints.NewU8Array(roster.epoch[:]))
+	root := roster.root()
+	copy(witness.Root[:], uints.NewU8Array(root[:]))
+	for i, member := range members {
+		witness.Signers[i] = signerBit(member)
+		witness.Members[i] = roster.committedMember(i)
+	}
+	witness.Header = signedFixtureHeader(t, members, preimage)
 	return witness
 }
 
 func committedCommitteeWitness(t *testing.T, bitmap uint8, extraWeight int64, preimage [momentumPreimageBytes]byte) committedCommitteeCircuit {
 	t.Helper()
-	members := make([]nativeCommitteeMember, len(fixtureCommittee))
-	for i, signer := range fixtureCommittee {
-		weight := new(big.Int).Lsh(big.NewInt(int64(signer.weight)), 253)
-		if i == 0 {
-			weight.Add(weight, big.NewInt(extraWeight))
-		}
-		members[i] = nativeCommitteeMember{secret: signer.scalar, weight: weight, signed: (bitmap>>i)&1 == 1}
-	}
-	return committedWitness(t, members, preimage)
+	return committedWitness(t, fixtureCommitteeMembers(bitmap, extraWeight), preimage)
 }
 
 func TestPhaseACommittedCommitteeCost(t *testing.T) {
@@ -253,7 +262,8 @@ func fullWidthCommittee(size int) []nativeCommitteeMember {
 	return members
 }
 
-func TestPhaseACommittedCommitteeScale(t *testing.T) {
+func scaleCommitteeSize(t *testing.T) int {
+	t.Helper()
 	value, selected := os.LookupEnv("PHASE_A_COMMITTEE_SIZE")
 	if !selected {
 		t.Skip("select a committee size for the independent measurement process")
@@ -262,6 +272,11 @@ func TestPhaseACommittedCommitteeScale(t *testing.T) {
 	if err != nil || (size != 8 && size != 32 && size != 64 && size != 100) {
 		t.Fatal("select one measured committee size: 8, 32, 64 or 100")
 	}
+	return size
+}
+
+func TestPhaseACommittedCommitteeScale(t *testing.T) {
+	size := scaleCommitteeSize(t)
 	preimage := fixtureMomentumPreimage()
 	members := fullWidthCommittee(size)
 	valid := committedWitness(t, members, preimage)
