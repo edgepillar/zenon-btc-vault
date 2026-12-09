@@ -98,6 +98,8 @@ latency and compare against an epoch authentication proof that can be
 reused across checkpoints. The [epoch and checkpoint split](checkpoint-verifier.md#epoch-and-checkpoint-split)
 proved a 100-Pillar checkpoint in 4.77 GiB on a hosted runner. Its
 100-Pillar epoch proof did not complete inside the 14 GiB measurement scope.
+Four chained [epoch segment proofs](checkpoint-verifier.md#segmented-epoch-proof)
+of 25 Pillars each proved the same roster with at most 6.04 GiB.
 [Measurement method and results](checkpoint-verifier.md#full-width-committee-scaling-and-parentqc)
 · [Exact hosted attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47378336875)
 
