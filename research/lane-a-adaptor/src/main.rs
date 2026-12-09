@@ -1,4 +1,6 @@
 mod party;
+#[cfg(all(test, feature = "zkp-crosscheck"))]
+mod zkp_crosscheck;
 
 use bitcoin::consensus::{deserialize, serialize};
 use bitcoin::hashes::Hash;

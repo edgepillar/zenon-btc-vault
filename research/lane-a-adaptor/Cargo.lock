@@ -234,6 +234,7 @@ name = "lane-a-adaptor"
 version = "0.1.0"
 dependencies = [
  "bitcoin",
+ "cc",
  "getrandom 0.4.3",
  "hex",
  "musig2",
