@@ -393,6 +393,7 @@ circuit. Peak RSS covers the whole test process.
 | 100 | Checkpoint | 2,429,221 | 6.55 s | 1.12 s | 2,714,608 |
 
 [Compile-and-solve measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409237486)
+· [Run log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/48409237486-attempt-1-logs.zip)
 
 The checkpoint circuit adds about 2,593 constraints per Pillar. At 100
 Pillars it has 15.0% of the monolithic circuit's 16,231,609 constraints.
@@ -417,6 +418,10 @@ checkpoint proof with the commitment of a roster whose last weight differs.
 | 100 | Checkpoint | 2,429,221 | 6.98 s | 355.45 s | 19.84 s | 1.361 ms | 562.12 MiB | 6.14 KiB | 4.77 GiB |
 
 [Groth16 measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853)
+· [Run log archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/48409243853-attempt-1-logs.zip)
+
+Epoch measurement logs by Pillars: [8](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16338017207-phase-a-groth16-epoch-8-1.zip) · [32](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16339335523-phase-a-groth16-epoch-32-1.zip) · [64](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16339531649-phase-a-groth16-epoch-64-1.zip) · [100](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16339410199-phase-a-groth16-epoch-100-1.zip).
+Checkpoint measurement logs by Pillars: [8](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16337382898-phase-a-groth16-checkpoint-8-1.zip) · [32](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16338317324-phase-a-groth16-checkpoint-32-1.zip) · [64](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16337941245-phase-a-groth16-checkpoint-64-1.zip) · [100](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/16338061225-phase-a-groth16-checkpoint-100-1.zip).
 
 The 100-Pillar epoch process compiled 14,164,803 constraints in 75.74 s.
 During setup, 13 minutes 28 seconds after compilation, the session inside

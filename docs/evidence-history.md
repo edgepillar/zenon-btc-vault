@@ -66,6 +66,17 @@ run attempt, unchanged. GitHub deletes run logs 90 days after each run.
 [Log manifest](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/logs-manifest.json) ·
 [Log checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/LOGS-SHA256SUMS)
 
+On 2026-12-10 the release gained the eight Groth16 measurement logs and the
+run logs of the two dispatches that the
+[epoch and checkpoint split](checkpoint-verifier.md#epoch-and-checkpoint-split)
+cites. A separate manifest records them, so `manifest.json`, its pinned
+digest in `evidence_archive.py` and the log manifest are unchanged. Before
+upload, each artifact matched the SHA-256 digest that GitHub recorded for it.
+The archive tests pin the committed copy of the new manifest and accept
+documentation links to the assets it lists.
+[2026-12-10 manifest](evidence-archive-manifest-2026-12-10.json) ·
+[2026-12-10 checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
