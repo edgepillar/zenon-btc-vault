@@ -77,6 +77,16 @@ documentation links to the assets it lists.
 [2026-12-10 manifest](evidence-archive-manifest-2026-12-10.json) ·
 [2026-12-10 checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10)
 
+Later on 2026-12-10 the release gained the four Groth16 measurement logs and
+the run logs of the two dispatches that the
+[segmented epoch proof](checkpoint-verifier.md#segmented-epoch-proof) cites.
+A second supplement manifest records them in the same form, and the earlier
+manifests and checksum files are unchanged. Before upload, each artifact
+matched the SHA-256 digest that GitHub recorded for it. The archive tests pin
+the committed copy of this manifest as well.
+[2026-12-10 segment manifest](evidence-archive-manifest-2026-12-10-segments.json) ·
+[2026-12-10 segment checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-segments)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
