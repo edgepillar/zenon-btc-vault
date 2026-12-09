@@ -141,3 +141,53 @@ Zenon consensus finality, production setup and confidential
 release remain open. The frozen Praxis history records the
 witness-encryption experiments and their qualification limits.
 [Praxis lab archive](https://github.com/edgepillar/zenon-btc-vault/tree/c735e313f08854c14b393a3e3be4f584f6209bd6)
+
+## Lane A adaptor backend
+
+This section evaluates the `libsecp256k1-zkp` candidate named in
+[Verification and dependencies](#verification-and-dependencies).
+`BlockstreamResearch/secp256k1-zkp` publishes no releases or tags, so the
+evaluation pins `master` commit `a2c9ab3` of 2026-11-20. No maintained Rust
+binding exposes its MuSig2 adaptor functions. `secp256k1-zkp 0.11.2` has
+no MuSig2 module, and `secp256k1 0.33.1` binds the upstream module, which
+has no adaptor support. The test-only `zkp-crosscheck` feature compiles
+the pinned C source behind a minimal FFI layer. The Lane A PTLC workflow
+runs it against the same commit.
+
+At that commit the `musig` module covers key aggregation with a Taproot
+tweak, nonce generation, nonce processing with an adaptor point, partial
+signing and verification, adaptation and secret extraction. It has no
+pre-signature check for an observer, which the CLI's `verify` and
+`extract` requests perform. Its extraction does not compare the secret
+with the adaptor point.
+
+On four fixed vectors both backends derive the same output key, public
+nonces and aggregate nonce, and both reveal the same secret. Signing
+differs. zkp adds the adaptor point to the first aggregate nonce before it
+hashes the nonce coefficient, and `musig2 0.4.1` adds the point afterwards.
+The partial and final signatures therefore differ, although both final
+signatures are valid BIP340 signatures. A `musig2` signer rejects a zkp
+partial signature. zkp adapts and extracts from the CLI's pre-signatures,
+the CLI's `verify` and `extract` requests accept zkp results, and both
+backends refuse a wrong adaptor point.
+
+| Property | `musig2 0.4.1` with `secp 0.7.0` | `libsecp256k1-zkp` at `a2c9ab3` |
+| --- | --- | --- |
+| Constant time | Secret operations call libsecp256k1 v0.6.0 through `secp256k1 0.31.1`. No constant-time test covers the Rust protocol code. | Its CI runs constant-time tests under Valgrind for nonce generation, partial signing, adaptation and extraction. |
+| Secret zeroization | Secret scalars are `Copy` and `SecNonce` is `Clone`, with no erasure. The CLI keeps its own secret bytes in `Zeroizing` buffers. | Internal secrets are cleared. Signing erases the secret nonce, and nonce generation erases the session randomness. |
+| Nonce handling | BIP327 generation. The CLI adds the 33-byte adaptor point as extra input and journals each public nonce it publishes or accepts. | BIP327 generation with an optional 32-byte extra input. Signing erases the secret nonce, so its reuse fails in process. Durable reuse protection stays with the caller. |
+| Audit status | No published audit found. | No published audit found. Open PR 330 would move the adaptor functions into a separate experimental module. |
+
+Recommendation: keep `musig2 0.4.1` as the CLI backend, because
+`libsecp256k1-zkp` cannot replace it as a drop-in. A switch changes the
+signing construction for both parties at once, needs project-owned unsafe
+bindings to an untagged commit, and depends on an adaptor API that may
+move. zkp has the stronger constant-time and erasure evidence for the
+secret-dependent steps of a production signer. Revisit it when a tagged
+release or a maintained binding exposes the adaptor API. Public checks
+such as `verify` and `extract` can stay on the existing code, which
+accepts zkp results.
+[Cross-check](../research/lane-a-adaptor/src/zkp_crosscheck.rs)
+· [Pinned MuSig2 API](https://github.com/BlockstreamResearch/secp256k1-zkp/blob/a2c9ab39ce6125a707bba7a69aac66da275b344e/include/secp256k1_musig.h)
+· [Constant-time tests](https://github.com/BlockstreamResearch/secp256k1-zkp/blob/a2c9ab39ce6125a707bba7a69aac66da275b344e/src/ctime_tests.c#L278-L350)
+· [Adaptor API split](https://github.com/BlockstreamResearch/secp256k1-zkp/pull/330)

@@ -43,6 +43,7 @@ jobs:
     timeout-minutes: 15
     env:
       ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
+      ZKP_SOURCE: a2c9ab39ce6125a707bba7a69aac66da275b344e
       GOTOOLCHAIN: local
       GOWORK: 'off'
     steps:
@@ -55,11 +56,17 @@ jobs:
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BlockstreamResearch/secp256k1-zkp
+          ref: ${{ env.ZKP_SOURCE }}
+          path: zkp-source
+          persist-credentials: false
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Build the adaptor test CLI
+      - name: Build the adaptor test CLI and cross-check libsecp256k1-zkp
         timeout-minutes: 8
         shell: bash
         working-directory: research/lane-a-adaptor
@@ -69,6 +76,9 @@ jobs:
           export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
           rustup toolchain install 1.96.0 --profile minimal --component rustfmt
           cargo +1.96.0 fmt --check
+          test "$(git -C "$GITHUB_WORKSPACE/zkp-source" rev-parse HEAD)" = "$ZKP_SOURCE"
+          LANE_A_ZKP_SOURCE="$GITHUB_WORKSPACE/zkp-source" \
+            cargo +1.96.0 test --locked --features zkp-crosscheck
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
       - name: Check the PTLC contract, recovery and disclosure window
