@@ -56,8 +56,15 @@ answers the script's artifact requests from the manifest and the release, and
 passes its run, job and step queries to the Actions API. It serves an archive
 only after the replay binds that archive to the upload step that produced it.
 The repository IDs in each artifact record come from the producing run, and
-`expired` is false because the release holds the original bytes. Run logs are
-not part of the archive.
+`expired` is false because the release holds the original bytes.
+
+The same release keeps the log archives of 59 workflow runs. They cover the runs
+that the documentation cites, the runs that produced an artifact cited by ID,
+and the producer runs that the current workflows check. Each
+`<run-id>-attempt-<n>-logs.zip` is the log archive that GitHub served for that
+run attempt, unchanged. GitHub deletes run logs 90 days after each run.
+[Log manifest](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/logs-manifest.json) ·
+[Log checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/LOGS-SHA256SUMS)
 
 ## Multi-asset and payable evidence
 

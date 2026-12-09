@@ -41,7 +41,8 @@ class CommittedManifestTests(unittest.TestCase):
     def test_documentation_links_name_archived_assets(self):
         linked = {match for path in tracked_markdown()
                   for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text())}
-        assets = {item["asset"] for item in self.manifest["artifacts"]} | {"manifest.json", "SHA256SUMS"}
+        assets = {item["asset"] for item in self.manifest["artifacts"]} | {
+            "manifest.json", "SHA256SUMS", "logs-manifest.json", "LOGS-SHA256SUMS"}
         self.assertTrue(linked)
         self.assertEqual(linked - assets, set())
 
