@@ -453,7 +453,8 @@ with an estimated 23.61 GiB for the monolithic circuit. The once-per-epoch
 proof still carries the SHA3-256 root and G1 checks. It completed at 64
 Pillars with 11.58 GiB but did not complete at 100 Pillars inside the
 14 GiB scope. A 100-Pillar epoch proof therefore needs a runner with more
-memory or a further division of the roster hashing across proofs.
+memory or a further division of the roster hashing across proofs. The
+[segmented epoch proof](#segmented-epoch-proof) measures that division.
 
 A verifier must accept a checkpoint commitment only from a verified epoch
 proof for the same chain and epoch. The split adds a second verifying key
@@ -462,3 +463,135 @@ separately and do not measure recursion. The fixture roster still lacks
 producer addresses, proofs of possession, the canonical Stage 2 manifest
 encoding with its 128-bit stake bounds, and authenticated epoch
 transitions. The commitment encoding and tag are fixture choices.
+
+### Segmented epoch proof
+
+Vault revision `d20dfd0f8e8836f75a165b70383a46b69bcda3d4` divides the
+100-Pillar epoch proof into four segment proofs of 25 members each.
+[Segment circuit](https://github.com/edgepillar/zenon-btc-vault/blob/d20dfd0f8e8836f75a165b70383a46b69bcda3d4/research/authorization-proof/cmd/phase-a-qc-cost/epoch_segment_test.go)
+
+Each segment applies the epoch circuit's member checks to its members: curve
+and subgroup membership of the key, the infinity encoding and a nonzero
+weight. Both circuits call the same helper. A segment continues the SHA3-256
+sponge with gnark's Keccak-f[1600] permutation, XORing each input byte into
+the state and permuting after every 136-byte block. It also continues the
+Poseidon2 roster commitment from its chaining value. Between two segments,
+the state is the 25 Keccak lanes, with the bytes absorbed since the last
+permutation already XORed in, and the Poseidon2 chaining value. The number
+of absorbed members fixes how many bytes are buffered in the lanes.
+
+The boundary between two segments is one public value: the Poseidon2 digest
+of a tag, the number of absorbed members, the 25 lanes and the chaining
+value. The next segment receives the lanes and chaining value as private
+inputs and recomputes this digest. It decomposes each lane into range-checked
+bytes, which bounds the lane below 2^64.
+
+| Segment | Members | Public inputs |
+| ---: | ---: | --- |
+| 0 | 0 to 24 | Chain, epoch, outgoing boundary |
+| 1 | 25 to 49 | Incoming boundary, outgoing boundary |
+| 2 | 50 to 74 | Incoming boundary, outgoing boundary |
+| 3 | 75 to 99 | Incoming boundary, SHA3-256 root, Poseidon2 commitment |
+
+The last segment pads and finalizes SHA3-256 and compares the digest with
+the public root. It exposes the same Poseidon2 commitment as the epoch
+circuit, so the checkpoint circuit is unchanged. Each position has its own
+circuit and keys. A verifier checks each segment proof with the key of its
+position and requires each incoming boundary to equal the outgoing boundary
+of the previous segment. It then records the last segment's commitment for
+the chain and epoch of the first segment, after comparing the claimed root
+with the root it selected for them.
+
+The eight-member controls divide the fixture roster into four segments of
+two members, so the two middle segments have the same public inputs.
+Chaining the native sponge and commitment through the boundaries reaches the
+standard library's SHA3-256 root and the epoch circuit's commitment. Each
+segment accepted its witness, and the last segment accepted that root and
+commitment. The segments also accepted a roster whose two middle segments
+were exchanged, under that roster's own root. They refused:
+
+- the third segment's witness at the second position;
+- the exchanged middle segments under the original root;
+- a changed chain under the original outgoing boundary;
+- a changed lane or chaining value under the original incoming boundary;
+- a changed lane or chaining value under its own recomputed boundary, in
+  the last segment;
+- a lane exceeding 64 bits under its own recomputed boundary, with the
+  byte decomposition hint replaced so that the lane's recomposition
+  constraint decides;
+- a changed outgoing boundary;
+- a changed weight under the original outgoing boundary, and in the last
+  segment under the original root;
+- a key outside the G1 subgroup, the identity key and a zero weight.
+
+The eight-member controls passed on hosted Linux in the same dispatch as
+the segment jobs below. The epoch circuit kept 1,291,371 constraints after
+its member checks moved into the shared helper.
+[Eight-member segment controls](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424618412/job/148734767039)
+
+#### Measured segment costs
+
+The `phase_a_profile=segmented` dispatch input runs each segment of a
+100-Pillar roster in its own job. The compile-and-solve jobs used Go 1.26.8,
+gnark v0.16.5 and `GOMEMLIMIT=12GiB` on hosted Linux amd64. Each segment
+accepted its witness from the chained full-width roster. It refused the same
+witness after the weight of its last member changed, under the original
+outgoing boundary or, for the last segment, under the original root. Peak
+RSS covers the whole test process.
+
+| Segment | Members | R1CS constraints | Compile | Accepted solve | Peak RSS (KiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 0 to 24 | 3,573,790 | 18.13 s | 1.21 s | 3,647,476 |
+| 1 | 25 to 49 | 3,673,506 | 15.68 s | 934 ms | 3,889,536 |
+| 2 | 50 to 74 | 3,673,506 | 25.49 s | 1.28 s | 3,814,376 |
+| 3 | 75 to 99 | 3,668,710 | 18.04 s | 1.06 s | 3,715,760 |
+
+[Compile-and-solve measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424618412)
+
+The four segments hold 14,589,512 constraints together, 424,709 or 3.0%
+more than the epoch circuit's 14,164,803 at 100 Pillars. The Keccak work is
+unchanged: the first segment absorbs 23 blocks, the middle segments 24 each
+and the last segment 23 blocks and the padded final block, the same 95
+permutations as the epoch circuit. The excess is the fixed overhead that
+each segment circuit repeats, and the boundary digests.
+
+The Groth16 jobs ran the same measurement as the other profiles inside a
+14 GiB cgroup with `GOMEMLIMIT=11GiB` and `GOGC=50`. Each process compiled
+its segment, performed real setup, proved the accepted witness and verified
+it. Verification refused the first segment's proof with a changed outgoing
+boundary and each later segment's proof with a changed incoming boundary.
+Every process returned zero.
+
+| Segment | R1CS constraints | Compile | Setup | Prove | Verify | Proving key | Verifying key | Peak RSS |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 3,573,790 | 20.00 s | 519.45 s | 20.06 s | 1.614 ms | 715.26 MiB | 1.14 KiB | 5.71 GiB |
+| 1 | 3,673,506 | 26.20 s | 613.60 s | 24.92 s | 2.019 ms | 730.49 MiB | 0.55 KiB | 6.04 GiB |
+| 2 | 3,673,506 | 22.02 s | 548.29 s | 22.03 s | 1.855 ms | 730.52 MiB | 0.55 KiB | 5.87 GiB |
+| 3 | 3,668,710 | 27.48 s | 612.66 s | 25.09 s | 2.099 ms | 729.67 MiB | 1.55 KiB | 6.04 GiB |
+
+[Groth16 measurements, attempt 1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407)
+· Segment jobs: [0](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734781188)
+· [1](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734780690)
+· [2](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734781152)
+· [3](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48424623407/job/148734781180)
+
+The four proving keys hold 3,047,106,260 bytes, or 2,905.95 MiB, together.
+Summed over the four jobs, setup took 2,294.00 s and proving 92.10 s. The
+jobs ran in parallel on separate runners, and the longest process ran for
+666.75 s from compilation to the refused control.
+
+#### Outcome of the segmentation
+
+Every segment proof of the 100-Pillar epoch completed inside the 14 GiB
+scope, with at most 6.04 GiB of peak RSS. The undivided epoch proof did not
+complete at that size; the earlier extrapolation placed it at 15.78 GiB with
+a 3,105.23 MiB proving key, and those two figures remain estimates. The
+segmentation costs 3.0% more constraints, four verifying keys instead of
+one, four proofs per epoch and the boundary comparisons in the verifier.
+The checkpoint proof and its commitment are unchanged.
+
+The segment size of 25 keeps each circuit below a 2^22 evaluation domain.
+A verifier must check all four proofs and their links before it records
+the commitment. These measurements prove and verify each segment
+separately and do not aggregate the proofs or measure recursion. The
+fixture limitations of the epoch circuit apply to the segments unchanged.
