@@ -385,6 +385,7 @@ jobs:
         run: |
           bash .github/scripts/verify-registered-release-uploads.sh "$SOURCE_RUN" "$SOURCE_SHA" \
             > "$REPLAY_WORK/archive-lineage.json"
+          printf 'ARCHIVE_LINEAGE=%s\n' "$REPLAY_WORK/archive-lineage.json" >> "$GITHUB_ENV"
 
       - name: Restore the original registered release evidence
         shell: bash
@@ -394,7 +395,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$AUDITOR_SHA"
-          bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
+          # The retained script runs unchanged. The archive front-end answers its artifact
+          # requests with the archives bound in the previous step.
+          PATH="$GITHUB_WORKSPACE/.github/archive-gh:$PATH" bash .github/scripts/fetch-accepted-release.sh "$REPLAY_WORK"
 
       - name: Match the standalone checkpoint to the release receipt archive
         shell: bash
@@ -555,6 +558,18 @@ jobs:
           go-version: '1.26.8'
           cache: false
 
+      - name: Bind the archived inputs to their producer upload steps
+        timeout-minutes: 2
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          lineage="$RUNNER_TEMP/paired-archive-lineage.json"
+          bash .github/scripts/verify-paired-csv-uploads.sh > "$lineage"
+          printf 'ARCHIVE_LINEAGE=%s\n' "$lineage" >> "$GITHUB_ENV"
+
       - name: Select the original attempt and restore its proposal and funding blocks
         id: archive
         timeout-minutes: 4
@@ -564,8 +579,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(git rev-parse HEAD)" = "$AUDITOR_REVISION"
-          bash .github/scripts/select-paired-payable-acceptance.sh
-          bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
+          # The retained scripts in this job run unchanged. The archive front-end answers
+          # their artifact requests with the archives bound in the previous step.
+          PATH="$GITHUB_WORKSPACE/.github/archive-gh:$PATH" bash .github/scripts/select-paired-payable-acceptance.sh
+          PATH="$GITHUB_WORKSPACE/.github/archive-gh:$PATH" bash research/zeno-payable-statement/devnet/hydrate-capture.sh release
 
       - name: Build the pinned release verifiers and install Bitcoin Core regtest
         timeout-minutes: 7
@@ -598,7 +615,8 @@ jobs:
           ACCEPTANCE_ID: ${{ steps.archive.outputs.acceptance_id }}
           ACCEPTANCE_SIZE: ${{ steps.archive.outputs.acceptance_size }}
           ACCEPTANCE_SHA: ${{ steps.archive.outputs.acceptance_sha }}
-        run: bash .github/scripts/replay-paired-payable-acceptance.sh
+        run: |
+          PATH="$GITHUB_WORKSPACE/.github/archive-gh:$PATH" bash .github/scripts/replay-paired-payable-acceptance.sh
 
       - name: Verify the original Proof B and its registered instance
         timeout-minutes: 3
@@ -618,7 +636,7 @@ jobs:
             "$recorded/payable-authorizations.json" "$auth_sha" \
             "$recorded/bitcoin-registration.json" "$BITCOIN_REGISTRATION_SHA256")"
           test "$selected" = "$REGISTERED_INSTANCE"
-          bash .github/scripts/recover-paired-proof-b.sh
+          PATH="$GITHUB_WORKSPACE/.github/archive-gh:$PATH" bash .github/scripts/recover-paired-proof-b.sh
 
       - name: Replay the original funding chain without keys
         timeout-minutes: 2

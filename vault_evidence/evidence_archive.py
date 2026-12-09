@@ -26,10 +26,10 @@ ASSET_NAME = re.compile(r"[1-9][0-9]{0,15}-[a-z0-9][a-z0-9-]{0,99}\.zip")
 CHUNK = 1024 * 1024
 
 
-def release_asset(name, size):
+def release_asset(name, size, gh="gh"):
     """Download one release asset with the GitHub CLI and refuse any other length."""
     require(ASSET_NAME.fullmatch(name) is not None, "Unexpected evidence asset name")
-    command = ["gh", "release", "download", ARCHIVE_TAG, "--repo", REPOSITORY, "--pattern", name, "--output", "-"]
+    command = [str(gh), "release", "download", ARCHIVE_TAG, "--repo", REPOSITORY, "--pattern", name, "--output", "-"]
     chunks, received = [], 0
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as process:
         while received <= size:

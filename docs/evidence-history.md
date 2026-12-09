@@ -49,9 +49,14 @@ the manifest and its bytes from the release.
 manifest digest and refuses an archive that differs from its record.
 
 The `registered-release`, `registered-release-historical`, `reproducible-build`
-and `paired-csv` replays run fetch scripts from their retained audit revisions.
-Those scripts still read the original artifacts, so these replays stop working
-once those artifacts expire, between 1 January and 3 March 2027. Run logs are
+and `paired-csv` replays run fetch scripts from their retained audit revisions
+without changing them. While a retained script runs, the replay puts the
+[archive front-end](../.github/archive-gh/gh) first on `PATH`. The front-end
+answers the script's artifact requests from the manifest and the release, and
+passes its run, job and step queries to the Actions API. It serves an archive
+only after the replay binds that archive to the upload step that produced it.
+The repository IDs in each artifact record come from the producing run, and
+`expired` is false because the release holds the original bytes. Run logs are
 not part of the archive.
 
 ## Multi-asset and payable evidence
