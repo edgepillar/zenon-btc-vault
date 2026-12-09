@@ -19,7 +19,9 @@ attempt="$(timeout 20s gh api "$api/runs/$run" | jq -ce --argjson run "$run" --a
   {status, conclusion}
 ')"
 jobs="$(timeout 20s gh api "$api/runs/$run/attempts/1/jobs?per_page=20")"
-archives="$(timeout 20s gh api "$api/runs/$run/artifacts?per_page=50")"
+# GitHub deletes run artifacts after the retention period. The pinned evidence
+# manifest records the original artifact identity, size, digest and upload time.
+archives="$(timeout 20s python3 -B -m vault_evidence.evidence_archive run "$run")"
 
 jq -en --argjson run "$run" --arg source "$source" --argjson repo "$repository_id" \
   --arg stage "$stage" --argjson attempt "$attempt" --argjson jobs "$jobs" --argjson archives "$archives" '
@@ -37,21 +39,18 @@ jq -en --argjson run "$run" --arg source "$source" --argjson repo "$repository_i
     ([$job.steps[] | select(.number == $producer.number + $offset and .conclusion == "success" and
       (.name | startswith("Run actions/upload-artifact@")))] | one($role + " upload")) as $upload |
     ("zeno-validity-release-" + $role) as $name |
-    [$archives.artifacts[] | select(.name == $name)] | one($name) |
-    if .expired == false and .size_in_bytes > 0 and .size_in_bytes <= 102400 and
-       (.digest | test("^sha256:[0-9a-f]{64}$")) and .workflow_run.id == $run and
-       .workflow_run.head_sha == $source and .workflow_run.repository_id == $repo and
-       .workflow_run.head_repository_id == $repo and
+    [$archives.artifacts[] | select(.artifact_name == $name)] | one($name) |
+    if .bytes > 0 and .bytes <= 102400 and (.sha256 | test("^[0-9a-f]{64}$")) and
+       .workflow_run_id == $run and .workflow_run_head_sha == $source and
        (.created_at | type) == "string" and ($producer.completed_at | type) == "string" and
        ($upload.started_at | type) == "string" and
        ($upload.completed_at | type) == "string" and
        $producer.completed_at <= $upload.started_at and
        $upload.started_at <= .created_at and .created_at <= $upload.completed_at
-    then {id, name, bytes: .size_in_bytes, sha256: (.digest | ltrimstr("sha256:")), createdAt: .created_at,
+    then {id: .artifact_id, name: .artifact_name, bytes, sha256, createdAt: .created_at,
           jobId: $job.id, uploadStep: $upload.number}
     else error("Archive does not match its producer upload: " + $name) end;
-  select($jobs.total_count == ($jobs.jobs | length) and
-         $archives.total_count == ($archives.artifacts | length)) |
+  select($jobs.total_count == ($jobs.jobs | length)) |
   producer("Isolated devnet and regtest"; $stage == "release") as $release |
   producer("groth16"; true) as $groth16 |
   ["tools", "core", "compress", "outer"] | map(producer(.; true)) |

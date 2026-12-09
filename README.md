@@ -5,7 +5,9 @@ A Bitcoin Core regtest fixture for a vault with a fixed withdrawal destination. 
 [Public research brief and roadmap](https://edgepillar.com/zenon-btc-vault-research/)
 
 The [active workflows and evidence history](docs/evidence-history.md) record
-the source of the retained devnet and regtest results.
+the source of the retained devnet and regtest results. The
+[permanent evidence archive](docs/evidence-history.md#permanent-evidence-archive)
+keeps the cited workflow artifacts after GitHub deletes them.
 
 The [architecture decisions](docs/architecture-decisions.md) describe
 the Proof B and Taproot release boundary and its test assumptions.

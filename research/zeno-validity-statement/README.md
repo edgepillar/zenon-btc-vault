@@ -98,7 +98,7 @@ same journal with the pinned guest key and rejected a changed journal.
 | --- | --- |
 | Raw proof SHA-256 | `32e98e615d6d7179f9daf0e7fa421a26f72ad96548d601b97435d76b6c7584c0` |
 | Artifact ZIP SHA-256 | `6aeed1f5d8546928d4fdefaa9c48d629526abe36c0e4f15e128d0a9b1de18ceb` |
-| Artifact | [15200588430](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45996257713/artifacts/15200588430) |
+| Artifact | [15200588430](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15200588430-zeno-proposed-batch-core-proof.zip) |
 
 ## Devnet acceptance scope
 

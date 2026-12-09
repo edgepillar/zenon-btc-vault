@@ -74,7 +74,7 @@ Its raw SHA-256 is
 `a1e1b629a6d38483e2c11174e28b948507e61973cdb74fc5a21d5f168a1dd30d`.
 The fixture JSON SHA-256 is
 `6067cb907a1bd3fdd9ff23976f51d80d86886c0c1bb71d35e9f602ed56e1e839`.
-[Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/job/140678025767) · [Fixture artifact](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/artifacts/15223754159)
+[Groth16 job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46030531390/job/140678025767) · [Fixture artifact](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15223754159-zeno-live-validity-groth16.zip)
 
 ## Acceptance evidence
 
@@ -117,7 +117,7 @@ The exact [acceptance record](acceptance.json) and [Groth16 fixture](groth16-fix
 are retained with their [acceptance checksum](acceptance.sha256) and
 [fixture checksum](groth16-fixture.sha256). The archived acceptance artifact is
 bound to run `46052640002`, attempt 1.
-[Acceptance artifact](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46052640002/artifacts/15224783871)
+[Acceptance artifact](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15224783871-zeno-live-validity-acceptance.zip)
 
 The protocol profile retains the Phase 1 setup batches and withdrawal delay.
 The result is scoped to the three-call authorizer profile and the devnet
@@ -189,7 +189,7 @@ at both checkpoints.
 | Capture record | Value |
 | --- | --- |
 | SHA-256 of `target.hex` | `81946e232cd2f127fa21791ea52f7aeba62d2b998fa461d986dcec1e905021fc` |
-| [Proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46225702118/artifacts/15296467493) | 7,653 bytes |
+| [Proposal archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15296467493-zeno-validity-release-proposal.zip) | 7,653 bytes |
 | GitHub's archive SHA-256 | `97e9296fd7a5936492baf6a2aebc01c78b51eed2039ad90173107859a5b80b29` |
 
 The run covers proposal capture and resumed-node verification. Batch proving,
@@ -240,7 +240,7 @@ JSON reproduces the checksum reported by the runner.
 | `release.json` | `9c55b345fba3c395e92be21b794127536f680e0c931957e79d987ac43fdb4edb` |
 
 The workflow retained the proposed contract proofs, the Groth16 fixture, the
-Settlement state proofs and the Bitcoin release record. [Proposal evidence](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15238493491) · [Groth16 fixture](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15244437809) · [Settlement acceptance](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15244812672) · [Bitcoin release](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46082713518/artifacts/15245135382)
+Settlement state proofs and the Bitcoin release record. [Proposal evidence](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15238493491-zeno-validity-release-proposal.zip) · [Groth16 fixture](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15244437809-zeno-validity-release-groth16.zip) · [Settlement acceptance](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15244812672-zeno-validity-release-acceptance.zip) · [Bitcoin release](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15245135382-zeno-validity-release-result.zip)
 
 The initial run captured its own proposal. GitHub reported a lost runner
 connection during Core proving. The successful run started with a fresh

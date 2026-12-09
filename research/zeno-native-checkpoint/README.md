@@ -32,7 +32,7 @@ request, and an offline control refused a conflicting view at the same
 height. This run used PR 13's demo authorization digest.
 [Original batch proof](https://github.com/edgepillar/zenon-btc-vault/pull/13) ·
 [Run summary](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46114229782#summary-140884312846) ·
-[Checkpoint record](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46114229782/artifacts/15251645707)
+[Checkpoint record](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15251645707-zeno-native-checkpoint.zip)
 
 The workflow also retains the v3 hash preimages, public keys, signatures and
 both sets of Settlement paths in the version 2 checkpoint record. A

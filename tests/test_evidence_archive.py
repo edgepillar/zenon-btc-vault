@@ -1,0 +1,134 @@
+from contextlib import redirect_stderr
+from hashlib import sha256
+import io
+import json
+from pathlib import Path
+import re
+from tempfile import TemporaryDirectory
+import unittest
+from unittest import mock
+
+from vault_evidence import evidence_archive as archive
+
+
+ROOT = Path(__file__).resolve().parent.parent
+RELEASE_PREFIX = f"https://github.com/{archive.REPOSITORY}/releases/download/{archive.ARCHIVE_TAG}/"
+
+
+def tracked_markdown():
+    return [path for path in ROOT.rglob("*.md") if ".git" not in path.parts]
+
+
+class CommittedManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = archive.load_manifest()
+
+    def test_entries_are_unique_and_well_formed(self):
+        items = self.manifest["artifacts"]
+        self.assertEqual(len({item["artifact_id"] for item in items}), len(items))
+        for item in items:
+            self.assertEqual(archive.entry(self.manifest, item["artifact_id"]), item)
+
+    def test_covers_every_artifact_pinned_by_the_current_workflows(self):
+        sources = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / ".github" / "scripts").glob("*.sh"),
+                   ROOT / "research" / "zeno-multi-asset-vault" / "fetch-capture.sh"]
+        pinned = {int(match) for path in sources
+                  for match in re.findall(r"(?<![0-9])(15[0-9]{9})(?![0-9])", path.read_text())}
+        archived = {item["artifact_id"] for item in self.manifest["artifacts"]}
+        self.assertTrue(pinned)
+        self.assertEqual(pinned - archived, set())
+
+    def test_documentation_links_name_archived_assets(self):
+        linked = {match for path in tracked_markdown()
+                  for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text())}
+        assets = {item["asset"] for item in self.manifest["artifacts"]} | {"manifest.json", "SHA256SUMS"}
+        self.assertTrue(linked)
+        self.assertEqual(linked - assets, set())
+
+    def test_documentation_has_no_expiring_artifact_links(self):
+        expiring = re.compile(r"/actions/runs/[0-9]+/artifacts/[0-9]+")
+        self.assertEqual([str(path.relative_to(ROOT)) for path in tracked_markdown() if expiring.search(path.read_text())], [])
+
+
+class LookupTests(unittest.TestCase):
+    def setUp(self):
+        self.payload = b"PK\x05\x06" + bytes(18)
+        self.item = {
+            "artifact_id": 15000000001, "artifact_name": "synthetic-proof", "asset": "15000000001-synthetic-proof.zip",
+            "bytes": len(self.payload), "sha256": sha256(self.payload).hexdigest(),
+            "workflow_run_id": 46000000001, "workflow_run_head_sha": "ab" * 20, "created_at": "2026-12-01T00:00:00Z",
+        }
+        self.other = {**self.item, "artifact_id": 15000000002, "artifact_name": "other-run",
+                      "asset": "15000000002-other-run.zip", "workflow_run_id": 46000000002}
+        self.directory = TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+
+    def run_main(self, manifest, argv, fetch=None):
+        raw = json.dumps(manifest).encode("ascii")
+        path = Path(self.directory.name) / "manifest.json"
+        path.write_bytes(raw)
+        out, err = io.BytesIO(), io.StringIO()
+        fetch = fetch or (lambda name, size: self.payload)
+        with mock.patch.object(archive, "MANIFEST_PATH", path), \
+                mock.patch.object(archive, "MANIFEST_SHA256", sha256(raw).hexdigest()), redirect_stderr(err):
+            try:
+                archive.main(argv, fetch=fetch, stdout=out)
+            except SystemExit as exit_:
+                return None, err.getvalue(), exit_.code
+        return out.getvalue(), err.getvalue(), 0
+
+    def manifest(self, *items):
+        return {"schema": 1, "repository": archive.REPOSITORY, "release_tag": archive.ARCHIVE_TAG,
+                "artifacts": list(items or (self.item, self.other))}
+
+    def test_meta_and_run_print_manifest_records(self):
+        out, _, code = self.run_main(self.manifest(), ["meta", "15000000001"])
+        self.assertEqual((code, json.loads(out)), (0, self.item))
+        out, _, code = self.run_main(self.manifest(), ["run", "46000000002"])
+        self.assertEqual((code, json.loads(out)), (0, {"artifacts": [self.other]}))
+
+    def test_zip_returns_the_exact_archived_bytes(self):
+        requested = []
+        out, _, code = self.run_main(self.manifest(), ["zip", "15000000001"],
+                                     fetch=lambda name, size: requested.append((name, size)) or self.payload)
+        self.assertEqual((code, out, requested), (0, self.payload, [(self.item["asset"], self.item["bytes"])]))
+
+    def test_refuses_changed_archive_bytes(self):
+        for changed in (self.payload[:-1] + b"\x01", self.payload + b"\x00"):
+            with self.subTest(length=len(changed)):
+                _, err, code = self.run_main(self.manifest(), ["zip", "15000000001"], fetch=lambda name, size: changed)
+                self.assertEqual(code, 1)
+                self.assertIn("differs from the evidence manifest", err)
+
+    def test_refuses_a_manifest_that_differs_from_its_pin(self):
+        raw = json.dumps(self.manifest()).encode("ascii")
+        path = Path(self.directory.name) / "manifest.json"
+        path.write_bytes(raw)
+        with self.assertRaisesRegex(Exception, "pinned SHA-256"):
+            archive.load_manifest(path, sha256(raw + b" ").hexdigest())
+
+    def test_refuses_unknown_and_malformed_entries(self):
+        _, err, code = self.run_main(self.manifest(), ["meta", "15999999999"])
+        self.assertEqual(code, 1)
+        self.assertIn("is not in the evidence archive", err)
+        for bad in ({**self.item, "asset": "../15000000001-synthetic-proof.zip"},
+                    {**self.item, "artifact_name": "synthetic proof*", "asset": "15000000001-synthetic proof*.zip"},
+                    {**self.item, "sha256": "AB" * 32}, {**self.item, "bytes": True}):
+            with self.subTest(item=bad):
+                _, err, code = self.run_main(self.manifest(bad), ["zip", "15000000001"])
+                self.assertEqual(code, 1)
+                self.assertIn("Malformed evidence manifest entry", err)
+
+    def test_refuses_another_repository_or_release(self):
+        for changed in ({"repository": "someone/else"}, {"release_tag": "another-tag"}, {"schema": 2}):
+            with self.subTest(changed=changed):
+                _, err, code = self.run_main({**self.manifest(), **changed}, ["meta", "15000000001"])
+                self.assertEqual(code, 1)
+                self.assertIn("Unexpected evidence manifest profile", err)
+
+    def test_download_refuses_unexpected_asset_names_before_running_the_cli(self):
+        with mock.patch.object(archive.subprocess, "Popen") as popen:
+            for name in ("manifest.json", "../1-a.zip", "1-a.zip --repo x", "1-*.zip"):
+                with self.subTest(name=name), self.assertRaisesRegex(Exception, "Unexpected evidence asset name"):
+                    archive.release_asset(name, 1)
+            popen.assert_not_called()

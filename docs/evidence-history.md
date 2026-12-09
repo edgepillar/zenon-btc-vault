@@ -15,7 +15,9 @@ has a separate evidence requirement for a fresh devnet and regtest release.
 The [pre-consolidation tree](https://github.com/edgepillar/zenon-btc-vault/tree/5eb82c39991fa79568d9534e0f73bdc39fc9e469/.github/workflows)
 preserves the experiment workflows with their original retention periods.
 Their downloadable artifacts remain subject to the original expiration dates.
-The recorded outcomes and source identities below also apply after expiration.
+The [permanent evidence archive](#permanent-evidence-archive) keeps the cited
+artifacts after those dates. The recorded outcomes and source identities below
+also apply after expiration.
 
 | Experiment | Retained evidence |
 | --- | --- |
@@ -26,6 +28,31 @@ The recorded outcomes and source identities below also apply after expiration.
 | Fresh proof-bearing SubmitBatch and registered release | [Live validity](../research/zeno-validity-devnet/README.md), [Release evidence audit](../research/zeno-release-audit/README.md) |
 | Native checkpoint and offline signature replay | [Native checkpoint](../research/zeno-native-checkpoint/README.md) |
 | Mainnet header sample | [Observation and scope](../research/mainnet-readiness/README.md), [Original workflow](https://github.com/edgepillar/zenon-btc-vault/blob/066b29b30adbec3aaf62b9497869545752bfa39f/.github/workflows/mainnet-readiness.yml) |
+
+## Permanent evidence archive
+
+GitHub deletes Actions artifacts and run logs after the retention period.
+The [`vault-evidence-archive-2026-12-09`](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-evidence-archive-2026-12-09)
+release keeps the original ZIP files of 93 artifacts. It holds every artifact
+that the documentation or the current workflows cite by ID and the other
+artifacts of the runs they cite. It also holds three archives that the
+`paired-csv` replay reads through a retained script. Before upload, each file
+matched the SHA-256 digest that GitHub recorded for the artifact.
+[Manifest](evidence-archive-manifest.json) ·
+[Release checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS)
+
+The manifest records the producing run, head commit, upload time, size and
+SHA-256 of each archive. The replay jobs still authenticate the producing run,
+job and upload step through the Actions API. They take the artifact record from
+the manifest and its bytes from the release.
+[`evidence_archive.py`](../vault_evidence/evidence_archive.py) pins the
+manifest digest and refuses an archive that differs from its record.
+
+The `registered-release`, `registered-release-historical`, `reproducible-build`
+and `paired-csv` replays run fetch scripts from their retained audit revisions.
+Those scripts still read the original artifacts, so these replays stop working
+once those artifacts expire, between 1 January and 3 March 2027. Run logs are
+not part of the archive.
 
 ## Multi-asset and payable evidence
 
@@ -40,19 +67,20 @@ The recorded outcomes and source identities below also apply after expiration.
 | Archived paired payout cutoff replay | `19789abac08d2c24a56d1afda0b7038d289983d7` | Replays the pinned payable acceptance and Proof B, then checks the original paired payouts at the CSV cutoff and after a funding reorg on Bitcoin regtest. [Cutoff replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47324672599/job/145012649833) |
 
 The guest check consumes the
-[14,932-byte proposal archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46907572606/artifacts/15622162656)
+[14,932-byte proposal archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15622162656-payable-devnet-proposal.zip)
 from producer revision `df417f016e275443c8680155f8166ddfeda2fa00`,
 run `46907572606`, attempt 1. Its SHA-256 is
 `ff41356de911d5cc658f94815a484bb3f1f2813743d9ce62fd159ecb4f0bbc7e`.
-GitHub's retention window ends on 1 January 2027 at 15:18:45 UTC.
+The original Actions artifact expires on 1 January 2027 at 15:18:45 UTC.
+The link points to its permanent copy.
 A newer devnet capture has its own source and artifact identity.
 
 PR #19 merged at [`7dca093`](https://github.com/edgepillar/zenon-btc-vault/commit/7dca093842a71a21d2a8f679c01a7f429249558d).
 PR #20 is frozen at [`vault-payable-ziren-2026-12-05`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-ziren-2026-12-05) (`f22973f`).
-The [fresh Settlement receipt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15924035145) records a 256-byte Groth16 proof and seven consumed calls at Momentum 140.
+The [fresh Settlement receipt](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15924035145-payable-devnet-acceptance-1.zip) records a 256-byte Groth16 proof and seven consumed calls at Momentum 140.
 The [earlier paired regtest](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47469603898/job/145514717389) confirmed the original payouts from the archived acceptance.
 The frozen run then [verified Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/job/145606294659)
-and [confirmed both original payout and sponsor packages](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/artifacts/15928052471)
+and [confirmed both original payout and sponsor packages](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15928052471-payable-paired-regtest-1.zip)
 on walletless Bitcoin regtest for that same Settlement acceptance.
 
 For the multi-asset release, the remaining checks include authenticated
@@ -66,13 +94,15 @@ The archived three-call proof uses a separate journal domain.
 
 | Artifact | Source revision | Archive SHA-256 |
 | --- | --- | --- |
-| [Core prover](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/artifacts/15191636225) | `97175d393548b23d1afbbc5e127159b7d943f362` | `da3a368f90bca1b51c8fa398937d28ba4b38217280229948ba7b7a2256814edb` |
-| [Compressor](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026102217/artifacts/15212891808) | `7f4591481b2c9ea6b35afccc8b895ea0e4f20942` | `7340ed78fc477a53c77be7b809e1106bb33a0427ad79bdb320b617c74cf46dea` |
-| [Wrapper](https://github.com/edgepillar/zenon-btc-vault/actions/runs/46026102217/artifacts/15212787070) | `7f4591481b2c9ea6b35afccc8b895ea0e4f20942` | `9a7610bad71a333f3eba4a020438a6e8dde7184e2b68baba20bf99d013a6e25d` |
+| Core prover (expired) | `97175d393548b23d1afbbc5e127159b7d943f362` | `da3a368f90bca1b51c8fa398937d28ba4b38217280229948ba7b7a2256814edb` |
+| [Compressor](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15212891808-zeno-live-validity-compressor.zip) | `7f4591481b2c9ea6b35afccc8b895ea0e4f20942` | `7340ed78fc477a53c77be7b809e1106bb33a0427ad79bdb320b617c74cf46dea` |
+| [Wrapper](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15212787070-zeno-live-validity-wrapper.zip) | `7f4591481b2c9ea6b35afccc8b895ea0e4f20942` | `9a7610bad71a333f3eba4a020438a6e8dde7184e2b68baba20bf99d013a6e25d` |
 
 In run `45983864343`, attempt 1, the statement job built and checked the Core
 prover. The later proof job lost runner communication and the attempt ended
-in failure. The preserved tool belongs to the successful statement job.
+in failure. The tool came from the successful statement job. Its artifact
+expired before the permanent archive was made, so only its source revision
+and archive digest remain.
 In run `46026102217`, attempt 1, the tools job built and checked both binaries.
 [Statement job](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/job/140454345462) ·
 [Proof attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/45983864343/job/140458911997) ·

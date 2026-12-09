@@ -140,9 +140,10 @@ archive. The manifest SHA-256 is
 `95100f94959a018c77c37cae7ca95136df64e0e7e04387b711f678ff1e1499ed`.
 The hosted ZIP SHA-256 is
 `bcfd49f767ba1d3c7d95f5156d24e7036625a957b82fcde1b3a7675397eef003`.
-The hosted archive expires on 3 March 2027.
+The original Actions artifact expires on 3 March 2027. The profile archive
+link points to its permanent copy.
 [Profile production and replay](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/job/144369668964)
-· [Profile archive](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47139186220/artifacts/15743151262)
+· [Profile archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15743151262-vault-sp1-projected-profile.zip)
 
 The archive replay binds the three public inputs to the registered
 instance, native Proof B key digest and pinned SP1 values. Run
