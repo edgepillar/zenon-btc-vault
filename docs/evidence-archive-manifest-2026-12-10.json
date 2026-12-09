@@ -1,0 +1,184 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-10",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [
+  {
+   "artifact_id": 16337382898,
+   "artifact_name": "phase-a-groth16-checkpoint-8-1",
+   "asset": "16337382898-phase-a-groth16-checkpoint-8-1.zip",
+   "bytes": 832,
+   "sha256": "b374c0f2d13faefc67f51af85fd6a1e614e8cc473ced91fff1ca47f40f3b5a92",
+   "created_at": "2026-12-09T21:32:56Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16337382898",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16337941245,
+   "artifact_name": "phase-a-groth16-checkpoint-64-1",
+   "asset": "16337941245-phase-a-groth16-checkpoint-64-1.zip",
+   "bytes": 830,
+   "sha256": "0d7962c174174b82675cf9f486cd25bd22e6f0b85983836ad5cb8cd5de3ee79d",
+   "created_at": "2026-12-09T21:33:53Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16337941245",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16338017207,
+   "artifact_name": "phase-a-groth16-epoch-8-1",
+   "asset": "16338017207-phase-a-groth16-epoch-8-1.zip",
+   "bytes": 824,
+   "sha256": "40fb9606ba2b3a34412b65de6af6b7cd27018c69055adf063bd4c924c482cc6f",
+   "created_at": "2026-12-09T21:32:03Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16338017207",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16338061225,
+   "artifact_name": "phase-a-groth16-checkpoint-100-1",
+   "asset": "16338061225-phase-a-groth16-checkpoint-100-1.zip",
+   "bytes": 832,
+   "sha256": "8e699362315f969e1382fc3d55ba1cc0fb07f4adf65c76efd79d3df31fbaa614",
+   "created_at": "2026-12-09T21:34:06Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16338061225",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16338317324,
+   "artifact_name": "phase-a-groth16-checkpoint-32-1",
+   "asset": "16338317324-phase-a-groth16-checkpoint-32-1.zip",
+   "bytes": 832,
+   "sha256": "49864c175c4f5472d5f6e5318f74ca50c25607e3b9a95a65bc9f91b02912c99f",
+   "created_at": "2026-12-09T21:33:48Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16338317324",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16339335523,
+   "artifact_name": "phase-a-groth16-epoch-32-1",
+   "asset": "16339335523-phase-a-groth16-epoch-32-1.zip",
+   "bytes": 826,
+   "sha256": "288536852198ae393e279677e59ac731a125fdc4d7878024639e73ee7ea02b0a",
+   "created_at": "2026-12-09T21:43:12Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16339335523",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16339410199,
+   "artifact_name": "phase-a-groth16-epoch-100-1",
+   "asset": "16339410199-phase-a-groth16-epoch-100-1.zip",
+   "bytes": 697,
+   "sha256": "3ce3a1d9a6b32cbdf4055240ca8e5be3a60a1214a147f4350de544810542a210",
+   "created_at": "2026-12-09T21:42:26Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16339410199",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 16339531649,
+   "artifact_name": "phase-a-groth16-epoch-64-1",
+   "asset": "16339531649-phase-a-groth16-epoch-64-1.zip",
+   "bytes": 827,
+   "sha256": "857a70a1c36d1fad30d2f13b58ae851bd6e4065c875bab64f0763377b790580b",
+   "created_at": "2026-12-09T21:49:32Z",
+   "original_expires_at": "2027-03-09T21:26:59Z",
+   "workflow_run_id": 48409243853,
+   "workflow_run_head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853/artifacts/16339531649",
+   "selection": "belongs to a referenced workflow run",
+   "referenced_by": [
+    "docs/checkpoint-verifier.md"
+   ],
+   "sha256_pinned_in": []
+  }
+ ],
+ "logs": [
+  {
+   "run": 48409237486,
+   "attempt": 1,
+   "asset": "48409237486-attempt-1-logs.zip",
+   "bytes": 152284,
+   "sha256": "8d2c7e8fdc2ece7f1f7ed76cd4d49a7ee89937789c3bf696f653ce8885dd516b",
+   "files": 81,
+   "unpacked_bytes": 494874,
+   "workflow": "zeno-checks.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "created_at": "2026-12-09T21:26:56Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409237486"
+  },
+  {
+   "run": 48409243853,
+   "attempt": 1,
+   "asset": "48409243853-attempt-1-logs.zip",
+   "bytes": 155761,
+   "sha256": "5a72f40807ba0a2008d7495bb7b5c65f75114ed34044bd40a3a1bf79efae7a52",
+   "files": 79,
+   "unpacked_bytes": 487367,
+   "workflow": "zeno-checks.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "1be6ac43ab8d4044c6c9ecb97b6f40368fce457a",
+   "created_at": "2026-12-09T21:26:58Z",
+   "conclusion": "failure",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/48409243853"
+  }
+ ]
+}

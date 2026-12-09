@@ -13,6 +13,13 @@ from vault_evidence import evidence_archive as archive
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE_PREFIX = f"https://github.com/{archive.REPOSITORY}/releases/download/{archive.ARCHIVE_TAG}/"
+# Later additions to the release have their own manifest, so the pinned
+# manifest and the replays that read it stay unchanged.
+SUPPLEMENTS = {
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-10.json":
+        ("d016ef8424a635483d667ff662626ee243452dc6285e732c7a4d4fc267a251d0",
+         "manifest-2026-12-10.json", "SHA256SUMS-2026-12-10"),
+}
 
 
 def tracked_markdown():
@@ -43,8 +50,26 @@ class CommittedManifestTests(unittest.TestCase):
                   for match in re.findall(re.escape(RELEASE_PREFIX) + r"([^)\s]+)", path.read_text())}
         assets = {item["asset"] for item in self.manifest["artifacts"]} | {
             "manifest.json", "SHA256SUMS", "logs-manifest.json", "LOGS-SHA256SUMS"}
+        for path, (digest, *files) in SUPPLEMENTS.items():
+            supplement = archive.load_manifest(path, digest)
+            assets |= {item["asset"] for item in supplement["artifacts"] + supplement["logs"]} | set(files)
         self.assertTrue(linked)
         self.assertEqual(linked - assets, set())
+
+    def test_supplements_add_distinct_well_formed_entries(self):
+        known = {item["artifact_id"] for item in self.manifest["artifacts"]}
+        for path, (digest, *_) in SUPPLEMENTS.items():
+            supplement = archive.load_manifest(path, digest)
+            items = supplement["artifacts"]
+            ids = {item["artifact_id"] for item in items}
+            self.assertEqual(len(ids), len(items))
+            self.assertEqual(ids & known, set())
+            known |= ids
+            for item in items:
+                self.assertEqual(archive.entry(supplement, item["artifact_id"]), item)
+            for log in supplement["logs"]:
+                self.assertEqual(log["asset"], f"{log['run']}-attempt-{log['attempt']}-logs.zip")
+                self.assertRegex(log["sha256"], r"\A[0-9a-f]{64}\Z")
 
     def test_documentation_has_no_expiring_artifact_links(self):
         expiring = re.compile(r"/actions/runs/[0-9]+/artifacts/[0-9]+")
