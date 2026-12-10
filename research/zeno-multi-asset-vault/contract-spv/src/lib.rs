@@ -7,10 +7,11 @@
 //! the evidence. The funding transaction commits to the outpoint's
 //! assignment, so a relayer cannot redirect an admission.
 //!
-//! The contract keeps the hash of every checkpoint it advances to. Every
-//! evidence-carrying call except the advance also accepts a block that the
-//! checkpoint has passed, through header links from that block to a stored
-//! checkpoint, so an advance cannot strand an admission or a refund.
+//! The contract keeps the hash of the current checkpoint and of every height
+//! that is a multiple of `MAX_ADVANCE` it has passed. Every evidence-carrying
+//! call except the advance also accepts a block that the checkpoint has
+//! passed, through header links from that block to a stored checkpoint, so
+//! an advance cannot strand an admission or a refund.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
@@ -66,6 +67,11 @@ const CHECKPOINT_DEPTH: u32 = 7;
 /// full mainnet block. Without the bound, one permissionless advance over a
 /// full payload would move the checkpoint 95 blocks, past what a final
 /// witness proof can link, and strand refunds in the blocks it skipped.
+///
+/// Checkpoint hashes stay stored at its multiples, so a final link stays
+/// within 64 headers when an advance drops the previous checkpoint's hash.
+/// Stored hashes then grow by one per 64 blocks, however often anyone
+/// advances.
 const MAX_ADVANCE: u32 = 64;
 
 #[contract]
@@ -157,8 +163,9 @@ mod vault {
     #[storage(0x19, key(funding_txid, funding_vout))]
     const REFUND_ANCHOR_WORK: Map<(Hash32, u32), U256> = Map::new();
 
-    /// The hash of every checkpoint the contract advanced to, by height.
-    /// Final proofs link a block at or below the checkpoint to one of them.
+    /// The hash of the current checkpoint and of each multiple of
+    /// `MAX_ADVANCE` that the checkpoint has passed, by height. Final proofs
+    /// link a block at or below the checkpoint to one of them.
     #[storage(0x1a, key(height))]
     const CHECKPOINT_HASHES: Map<u32, Hash32> = Map::new();
 
@@ -409,18 +416,34 @@ mod vault {
     /// Moves the checkpoint to a block `CHECKPOINT_DEPTH` below the
     /// presented tip, or `MAX_ADVANCE` blocks above the current one if that
     /// is lower. Reorganizations below it can no longer be followed.
+    ///
+    /// The advance keeps the hash of a multiple of `MAX_ADVANCE` that it
+    /// passes and drops the previous checkpoint's hash unless it is at one.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let (chain, _) = presented(ctx, evidence)?;
+        let base = chain.base().height;
         let height = chain
             .tip()
             .height
             .saturating_sub(CHECKPOINT_DEPTH)
-            .min(chain.base().height.saturating_add(MAX_ADVANCE));
-        if height <= chain.base().height {
+            .min(base.saturating_add(MAX_ADVANCE));
+        if height <= base {
             return Err(VaultError::Checkpoint);
         }
         let point = chain.point_at(height).ok_or(VaultError::Checkpoint)?;
+        // An advance moves at most `MAX_ADVANCE` blocks, so it passes at
+        // most one multiple; the new checkpoint stores its own hash.
+        let multiple = (base / MAX_ADVANCE)
+            .saturating_add(1)
+            .saturating_mul(MAX_ADVANCE);
+        if multiple < height {
+            let hash = chain.hash_at(multiple).ok_or(VaultError::Checkpoint)?;
+            CHECKPOINT_HASHES.save(ctx, &multiple, &Hash32::new(hash));
+        }
+        if base % MAX_ADVANCE != 0 {
+            CHECKPOINT_HASHES.remove(ctx, &base);
+        }
         save_checkpoint(ctx, &point);
         accept(ctx, &chain);
         Ok(())

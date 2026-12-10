@@ -1,8 +1,8 @@
 //! Proofs for blocks at or below the checkpoint.
 //!
 //! A presented chain starts at the checkpoint, so it cannot reach a block
-//! that the checkpoint has passed. A contract that stores the hash of every
-//! checkpoint it advanced to can still prove such a block: the headers from
+//! that the checkpoint has passed. A contract that keeps the hashes of
+//! checkpoints it advanced to can still prove such a block: the headers from
 //! the block up to a stored checkpoint link to each other, and the stored
 //! hash fixes the top header. Each link fixes the header below it, so the
 //! links alone show that every header belongs to the chain below that

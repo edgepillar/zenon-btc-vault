@@ -18,6 +18,10 @@ headers from just above the checkpoint to the tip. A block at or below it is
 proven with final evidence: headers from the block up to the lowest stored
 checkpoint at or above it. The pinned SDK caps a call payload at 8,192
 bytes, so the builder refuses evidence that the call cannot carry.
+
+The contract keeps the hashes of its first checkpoint, of every multiple of
+MAX_ADVANCE that the checkpoint has passed, and of the current checkpoint,
+so the current height alone gives the stored heights.
 """
 
 import argparse
@@ -271,6 +275,15 @@ def advance(chain, checkpoint_height):
     return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last))), stored
 
 
+def stored_checkpoints(checkpoint, first=0):
+    """The heights whose hashes the contract keeps once its checkpoint is
+    at `checkpoint`: `first`, the multiples of MAX_ADVANCE above it, and the
+    current checkpoint."""
+    require(checkpoint >= first, "The checkpoint is below the first checkpoint")
+    multiples = range((first // MAX_ADVANCE + 1) * MAX_ADVANCE, checkpoint + 1, MAX_ADVANCE)
+    return sorted({first, *multiples, checkpoint})
+
+
 def _final_top(stored, height):
     above = [stored_height for stored_height in stored if stored_height >= height]
     require(above, "No stored checkpoint is at or above the block")
@@ -301,13 +314,19 @@ def main():
     parser = argparse.ArgumentParser(description="Build an SPV-checked vault call argument from a Bitcoin Core node.")
     parser.add_argument("--rpc-port", type=int, required=True)
     parser.add_argument("--cookie", type=Path, required=True)
-    parser.add_argument("--stored", required=True,
-                        help="the contract's stored checkpoint heights, comma-separated")
+    stored = parser.add_mutually_exclusive_group(required=True)
+    stored.add_argument("--checkpoint", type=int, help="the contract's current checkpoint height")
+    stored.add_argument("--stored", help="the contract's stored checkpoint heights, comma-separated")
+    parser.add_argument("--first-checkpoint", type=int, default=0,
+                        help="the height of the contract's constant first checkpoint")
     parser.add_argument("call", choices=["advance_checkpoint", *FINAL])
     parser.add_argument("--txid", help="the transaction to prove, in Bitcoin Core's byte order")
     parser.add_argument("--anchor-height", type=int, help="the anchor's height, for a hold")
     args = parser.parse_args()
-    stored = sorted({int(height) for height in args.stored.split(",")})
+    if args.stored is None:
+        stored = stored_checkpoints(args.checkpoint, args.first_checkpoint)
+    else:
+        stored = sorted({int(height) for height in args.stored.split(",")})
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     chain = Chain.from_rpc(rpc, stored[0] + 1)
     if args.call == "advance_checkpoint":
