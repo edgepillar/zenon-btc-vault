@@ -176,6 +176,51 @@ arithmetic. The release verifier keeps the descriptor check, as it does today.
 The Zeno side is unchanged: Settlement acceptance and the Momentum
 checkpoints carry the same trust as in the current handoff.
 
+### Mainnet parameters
+
+At height 979,560 mainnet's difficulty was 145.09 T. A block then carries
+about 6.2 × 10²³ hashes of work and earned its miner about 3.14 BTC on
+average over the 15 blocks up to that height, according to mempool.space.
+Each forged block therefore costs a miner about one block reward that it
+does not earn on the public chain.
+
+The most damaging attack does not forge a refund; it moves the checkpoint.
+`advance_checkpoint` stores the block `D` below the presented tip, and
+headers that do not extend the stored checkpoint no longer connect. A miner
+mines `D + 1` blocks on top of the best tip the contract knows. If it
+presents them in an advance before any relayer presents more work, the
+checkpoint lands on its private branch; when the best tip is more than 63
+blocks above the checkpoint, the 64-block cap makes this two advances. From
+then on no relayer can present the public chain. The contract follows only
+the attacker's branch, and every admitted vault depends on it. With `D` = 7
+this takes 8 blocks, about 25 BTC in forgone rewards.
+
+Whether a miner can find those blocks first depends on how far the
+contract's view lags the public chain. If relayers present every block, the
+attacker must outpace the whole network, as in a majority attack. If the best
+tip is refreshed only every `R` blocks, a miner with share `q` needs
+`(D + 1) / q` block intervals on average to find its blocks. A pool with
+`q ≥ (D + 1) / R` therefore finds them within one refresh interval on
+average. A relayer that only advances in 64-block steps has `R` = 64, and
+with `D` = 7 that is a 12.5 percent share. In the week up to height 979,560,
+AntPool, Foundry USA and F2Pool each mined more than 16 percent of blocks.
+
+A forged refund costs one block less, the refund block and six
+descendants, about 22 BTC, but affects one vault. The depositor controls
+when it records, claims and approves,
+and no call can hold an anchor after its claim. A delay between claim and
+delivery, counted in Momentums, would give relayers time to present the
+heavier public chain, which makes the forged chain stale for the approval.
+
+| Parameter | Fixture | What a mainnet value must cover |
+| --- | ---: | --- |
+| Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the contract, so `D` prices that attack. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
+| Best-tip refresh | None | Relayers must present new blocks faster than any pool can mine `D + 1` blocks. |
+| Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
+| Funding depth | 2 | The reorganization depth, as Phase A notes. |
+| Delivery delay | None | At least one relayer refresh, so the public chain reaches the contract before delivery. |
+| Minimum work per call | 0 | The work of the call's depth at the checkpoint's difficulty, so that blocks made easier by a forged timestamp at a retarget do not count. |
+
 ## In-contract verification or a proof-carrying path
 
 | | In-contract verification (prototype) | Proof-carrying path |
@@ -575,8 +620,11 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
   deployment, so a version that binds the contract ID would work there. The
   committed Core chain and the rust-bitcoin fixture would then need a contract
   ID fixed before they are generated.
-- Mainnet parameters: confirmation depths, minimum work per call and the
-  checkpoint depth `D`.
+- Mainnet parameters, which the section above prices: the checkpoint depth
+  `D`, the relayers' refresh interval, the confirmation depths, a delivery
+  delay and the minimum work per call. The capture of the checkpoint by
+  `D + 1` private blocks is the binding case; a two-step advance that a
+  heavier chain can cancel would raise its cost.
 - A freshness bound or a delivery delay against a stale view.
 - A standing relayer that keeps the checkpoint and best tip current and pays
   its gas. The devnet run reads the checkpoint from the vault's proven state

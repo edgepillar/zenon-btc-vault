@@ -53,9 +53,12 @@ refund. Its executor tests run on blocks that Bitcoin Core 32.1 mined and
 validated, and a relayer can build each call's evidence from a Core node.
 On the isolated devnet the same lifecycle ran with evidence from a live Core
 node, through a reorganization, to the refund received on L1.
-It remains a regtest fixture. Open items include mainnet parameters, the
-contract ID in the admission commitment, a freshness bound or delivery delay,
-the outpoint policy and a standing relayer.
+It remains a regtest fixture. On mainnet, a miner that mines `D + 1` blocks
+before relayers present the public chain could move the checkpoint onto its
+own branch, which the design note prices with the other parameters. Open
+items include mainnet parameters, the contract ID in the admission
+commitment, a freshness bound or delivery delay, the outpoint policy and a
+standing relayer.
 [Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault
