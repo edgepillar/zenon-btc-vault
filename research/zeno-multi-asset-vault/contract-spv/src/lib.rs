@@ -7,10 +7,10 @@
 //! the evidence. The funding transaction commits to the outpoint's
 //! assignment, so a relayer cannot redirect an admission.
 //!
-//! The contract keeps the hash of every checkpoint it advances to. The
-//! refund calls also accept a block that the checkpoint has passed, through
-//! header links from that block to a stored checkpoint, so an advance cannot
-//! strand a recorded refund.
+//! The contract keeps the hash of every checkpoint it advances to. Every
+//! evidence-carrying call except the advance also accepts a block that the
+//! checkpoint has passed, through header links from that block to a stored
+//! checkpoint, so an advance cannot strand an admission or a refund.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
@@ -21,7 +21,7 @@ use sha3::{Digest, Sha3_256};
 use vault_spv::{
     BestTip, ChainPoint, Depth, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
     RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding,
-    split_evidence,
+    split_evidence, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -258,14 +258,13 @@ mod vault {
         CHECKPOINT_HASHES.save(ctx, &point.height, &Hash32::new(point.hash));
     }
 
-    /// Checks evidence whose headers run from the lowest block the call
-    /// needs up to the stored checkpoint at `checkpoint_height`.
+    /// Checks a final proof: the height of a stored checkpoint, then headers
+    /// that run from the lowest block the call needs up to that checkpoint.
     fn finalized<'a>(
         ctx: &Ctx,
-        checkpoint_height: u32,
         evidence: &'a [u8],
     ) -> Result<(FinalChain<'a>, &'a [u8]), VaultError> {
-        let (headers, proof) = split_evidence(evidence)?;
+        let (checkpoint_height, headers, proof) = split_final_evidence(evidence)?;
         let first = ChainPoint::from_bytes(&CHECKPOINT);
         let hash = match CHECKPOINT_HASHES.may_load(ctx, &checkpoint_height) {
             Some(hash) => hash.to_bytes(),
@@ -414,11 +413,26 @@ mod vault {
         Ok(())
     }
 
-    /// Admits a funding output proven in a buried block. Replaces the
-    /// registrar's `admit_funding` attestation.
+    /// The admission's own terms, before any evidence is read.
+    fn check_admission(
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+    ) -> Result<(), VaultError> {
+        if recipient_program == Hash32::default()
+            || !(P2TR_DUST_SATS..=MAX_BITCOIN_SATS).contains(&payout_sats)
+            || !depositor.is_user()
+        {
+            return Err(VaultError::InvalidTarget);
+        }
+        check_asset(asset)
+    }
+
+    /// Checks the proven funding output against the committed terms and
+    /// records the outpoint's assignment.
     #[allow(clippy::too_many_arguments)]
-    #[method]
-    pub fn admit_funding(
+    fn admit(
         ctx: &mut Ctx,
         funding_vout: u32,
         depositor: L1Address,
@@ -427,17 +441,8 @@ mod vault {
         recipient_program: Hash32,
         output_key: Hash32,
         refund_key: Hash32,
-        evidence: &[u8],
+        inclusion: &Inclusion<'_>,
     ) -> Result<(), VaultError> {
-        if recipient_program == Hash32::default()
-            || !(P2TR_DUST_SATS..=MAX_BITCOIN_SATS).contains(&payout_sats)
-            || !depositor.is_user()
-        {
-            return Err(VaultError::InvalidTarget);
-        }
-        check_asset(asset)?;
-        let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
         let commitment = admission_commitment(
             ctx,
             funding_vout,
@@ -471,8 +476,71 @@ mod vault {
         FUNDING_BLOCKS.save(ctx, &outpoint, &Hash32::new(inclusion.block_hash));
         FUNDING_HEIGHTS.save(ctx, &outpoint, &inclusion.height);
         REFUND_KEYS.save(ctx, &outpoint, &refund_key);
+        Ok(())
+    }
+
+    /// Admits a funding output proven in a buried block. Replaces the
+    /// registrar's `admit_funding` attestation.
+    #[allow(clippy::too_many_arguments)]
+    #[method]
+    pub fn admit_funding(
+        ctx: &mut Ctx,
+        funding_vout: u32,
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+        output_key: Hash32,
+        refund_key: Hash32,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let (chain, proof) = presented(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
+        admit(
+            ctx,
+            funding_vout,
+            depositor,
+            asset,
+            payout_sats,
+            recipient_program,
+            output_key,
+            refund_key,
+            &inclusion,
+        )?;
         accept(ctx, &chain);
         Ok(())
+    }
+
+    /// Admits a funding output whose block the checkpoint has passed,
+    /// through header links from that block to a stored checkpoint.
+    #[allow(clippy::too_many_arguments)]
+    #[method]
+    pub fn admit_final_funding(
+        ctx: &mut Ctx,
+        funding_vout: u32,
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+        output_key: Hash32,
+        refund_key: Hash32,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
+        admit(
+            ctx,
+            funding_vout,
+            depositor,
+            asset,
+            payout_sats,
+            recipient_program,
+            output_key,
+            refund_key,
+            &inclusion,
+        )
     }
 
     /// Claim the attached asset under this caller's admitted vault record.
@@ -761,12 +829,11 @@ mod vault {
         ctx: &mut Ctx,
         funding_txid: Hash32,
         funding_vout: u32,
-        checkpoint_height: u32,
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let (owner, funded_value, refund_key, _, funding_height) = refund_terms(ctx, &outpoint)?;
-        let (chain, proof) = finalized(ctx, checkpoint_height, evidence)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_witness(&WitnessProof::decode(proof)?)?;
         record_refund(
             ctx,
@@ -811,12 +878,11 @@ mod vault {
         funding_txid: Hash32,
         funding_vout: u32,
         expected_revision: u64,
-        checkpoint_height: u32,
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let (anchor, height, _) = holdable_anchor(ctx, &outpoint, expected_revision)?;
-        let (chain, _) = finalized(ctx, checkpoint_height, evidence)?;
+        let (chain, _) = finalized(ctx, evidence)?;
         let block = chain
             .hash_at(height)
             .ok_or(vault_spv::Error::BlockNotInChain)?;
@@ -857,12 +923,11 @@ mod vault {
         funding_txid: Hash32,
         funding_vout: u32,
         expected_revision: u64,
-        checkpoint_height: u32,
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = held_refund(ctx, &outpoint, expected_revision)?;
-        let (chain, proof) = finalized(ctx, checkpoint_height, evidence)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
@@ -947,12 +1012,11 @@ mod vault {
         funding_txid: Hash32,
         funding_vout: u32,
         claim_input: u64,
-        checkpoint_height: u32,
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
-        let (chain, proof) = finalized(ctx, checkpoint_height, evidence)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
@@ -965,8 +1029,8 @@ mod vault {
         hash.update(claim_input.to_be_bytes());
         hash.update(refund.to_bytes());
         hash.update(inclusion.block_hash);
-        hash.update(checkpoint_height.to_be_bytes());
-        hash.update(chain.hash_at(checkpoint_height).expect("stored checkpoint"));
+        hash.update(chain.top().to_be_bytes());
+        hash.update(chain.hash_at(chain.top()).expect("stored checkpoint"));
         let commitment = Hash32::new(hash.finalize().into());
         deliver(ctx, outpoint, inclusion.block_hash, commitment)
     }

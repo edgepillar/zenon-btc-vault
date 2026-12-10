@@ -22,7 +22,7 @@ mod u256;
 mod vault;
 
 pub use chain::{BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE};
-pub use evidence::{split_evidence, Inclusion, TxProof, WitnessProof};
+pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;
 pub use merkle::MAX_BRANCH_DEPTH;
 pub use transaction::{Input, Output, Transaction, Witness};

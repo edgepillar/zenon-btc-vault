@@ -510,6 +510,13 @@ fn heights(headers: &[u8], from: usize, to: usize) -> Vec<u8> {
     headers[80 * (from - 1)..80 * to].to_vec()
 }
 
+/// A final proof: the stored checkpoint's height, then the evidence.
+fn final_evidence(checkpoint_height: u32, headers: &[u8], proof: &[u8]) -> Vec<u8> {
+    let mut bytes = checkpoint_height.to_be_bytes().to_vec();
+    bytes.extend(evidence(headers, proof));
+    bytes
+}
+
 fn evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
     let mut bytes = u16::try_from(headers.len() / 80)
         .unwrap()
@@ -550,6 +557,25 @@ fn extend(headers: &[u8], count: u32) -> Vec<u8> {
         all.extend(header);
     }
     all
+}
+
+/// The fixture's admission arguments for `depositor`.
+#[allow(clippy::type_complexity)]
+fn admission(
+    depositor: L1Address,
+    payout: u64,
+    evidence: &[u8],
+) -> (u32, L1Address, AssetId, u64, Hash32, Hash32, Hash32, &[u8]) {
+    (
+        0u32,
+        depositor,
+        ZNN,
+        payout,
+        hash("recipient"),
+        hash("output_key"),
+        hash("refund_key"),
+        evidence,
+    )
 }
 
 /// Admits the fixture funding for alice and registers her deposit.
@@ -623,20 +649,21 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
 
-    let at_ten = evidence(&heights(&branch, 10, 10), &witness);
+    let wrong_height = final_evidence(9, &heights(&branch, 10, 10), &witness);
+    let at_ten = final_evidence(10, &heights(&branch, 10, 10), &witness);
     domain
         .call(
             &contract,
             &relayer,
             "record_final_bitcoin_refund",
-            (txid, 0u32, 9u32, at_ten.as_slice()),
+            (txid, 0u32, wrong_height.as_slice()),
         )
         .assert_error(&VaultError::UnknownCheckpoint);
     let receipt = domain.call(
         &contract,
         &relayer,
         "record_final_bitcoin_refund",
-        (txid, 0u32, 10u32, at_ten.as_slice()),
+        (txid, 0u32, at_ten.as_slice()),
     );
     report("record_final_bitcoin_refund", at_ten.len(), &receipt);
     let anchor = hash("refund_block");
@@ -646,13 +673,13 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
     );
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     // A final anchor cannot be put on hold.
-    let headers_only = evidence(&heights(&branch, 10, 10), &[]);
+    let headers_only = final_evidence(10, &heights(&branch, 10, 10), &[]);
     domain
         .call(
             &contract,
             &relayer,
             "hold_final_bitcoin_refund",
-            (txid, 0u32, revision, 10u32, headers_only.as_slice()),
+            (txid, 0u32, revision, headers_only.as_slice()),
         )
         .assert_error(&bitcoin(BLOCK_STILL_IN_CHAIN));
 
@@ -665,12 +692,12 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
         )
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
-    let final_proof = evidence(&heights(&branch, 10, 10), &txid_proof);
+    let final_proof = final_evidence(10, &heights(&branch, 10, 10), &txid_proof);
     let receipt = domain.call(
         &contract,
         &relayer,
         "approve_final_refund_delivery",
-        (txid, 0u32, claim_input, 10u32, final_proof.as_slice()),
+        (txid, 0u32, claim_input, final_proof.as_slice()),
     );
     report("approve_final_refund_delivery", final_proof.len(), &receipt);
     assert_eq!(receipt.outbox.len(), 1);
@@ -681,7 +708,7 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
             &contract,
             &relayer,
             "approve_final_refund_delivery",
-            (txid, 0u32, claim_input, 10u32, final_proof.as_slice()),
+            (txid, 0u32, claim_input, final_proof.as_slice()),
         )
         .assert_error(&VaultError::RefundDeliveryExists);
 }
@@ -725,12 +752,12 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
             (txid, 0u32, revision, recent.as_slice()),
         )
         .assert_error(&bitcoin(BELOW_CHECKPOINT));
-    let checkpoint_block = evidence(&heights(&branch, 10, 10), &[]);
+    let checkpoint_block = final_evidence(10, &heights(&branch, 10, 10), &[]);
     let receipt = domain.call(
         &contract,
         &relayer,
         "hold_final_bitcoin_refund",
-        (txid, 0u32, revision, 10u32, checkpoint_block.as_slice()),
+        (txid, 0u32, revision, checkpoint_block.as_slice()),
     );
     report(
         "hold_final_bitcoin_refund",
@@ -758,12 +785,12 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
             (txid, 0u32, revision, recent.as_slice()),
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
-    let at_eleven = evidence(&heights(&branch, 11, 11), &reconfirmed);
+    let at_eleven = final_evidence(11, &heights(&branch, 11, 11), &reconfirmed);
     let receipt = domain.call(
         &contract,
         &relayer,
         "reanchor_final_bitcoin_refund",
-        (txid, 0u32, revision, 11u32, at_eleven.as_slice()),
+        (txid, 0u32, revision, at_eleven.as_slice()),
     );
     report("reanchor_final_bitcoin_refund", at_eleven.len(), &receipt);
     let block = hash("reanchor_block");
@@ -783,12 +810,12 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     // The link from block 10 reaches the stored checkpoint at 11 as well.
-    let linked = evidence(&heights(&branch, 10, 11), &reconfirmed);
+    let linked = final_evidence(11, &heights(&branch, 10, 11), &reconfirmed);
     let receipt = domain.call(
         &contract,
         &relayer,
         "approve_final_refund_delivery",
-        (txid, 0u32, claim_input, 11u32, linked.as_slice()),
+        (txid, 0u32, claim_input, linked.as_slice()),
     );
     receipt.assert_success();
     assert_eq!(receipt.outbox[0].recipient, alice.address());
@@ -797,4 +824,69 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
         outpoint_leaf(&mut domain, &contract, 0x0d, txid),
         Some(block.to_bytes().to_vec())
     );
+}
+
+#[test]
+fn a_funding_proven_below_the_checkpoint_is_admitted() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    let (branch, _) = parts("record");
+    let (_, funding) = parts("admit");
+    // An advance to a tip at 16 puts the checkpoint at 9, past the funding
+    // block at 4, before anyone admits it.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (evidence(&branch, &[]).as_slice(),),
+        )
+        .assert_success();
+    let recent = evidence(&heights(&branch, 10, 16), &funding);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), payout, &recent),
+        )
+        .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    let linked = final_evidence(9, &heights(&branch, 4, 9), &funding);
+    // The commitment still binds the depositor.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_final_funding",
+            admission(relayer.address(), payout, &linked),
+        )
+        .assert_error(&bitcoin(FUNDING_MISMATCH));
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "admit_final_funding",
+        admission(alice.address(), payout, &linked),
+    );
+    report("admit_final_funding", linked.len(), &receipt);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_final_funding",
+            admission(alice.address(), payout, &linked),
+        )
+        .assert_error(&VaultError::FundingAlreadyAdmitted);
+    domain
+        .call_with_deposit(
+            &contract,
+            &alice,
+            "register",
+            (hash("funding_txid"), 0u32, payout, hash("recipient")),
+            ZNN,
+            U256::from(payout),
+        )
+        .assert_success();
 }

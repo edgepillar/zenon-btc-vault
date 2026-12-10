@@ -6,7 +6,9 @@ mod common;
 use bitcoin::consensus::encode::serialize;
 use bitcoin::hashes::Hash;
 use common::*;
-use vault_spv::{check_csv_refund, Error, FinalChain, RefundTerms, TxProof, WitnessProof};
+use vault_spv::{
+    check_csv_refund, split_final_evidence, Error, FinalChain, RefundTerms, TxProof, WitnessProof,
+};
 
 /// Headers of blocks `from..=to`, as a final proof carries them.
 fn headers(chain: &Chain, from: u32, to: u32) -> Vec<u8> {
@@ -176,5 +178,34 @@ fn final_proofs_keep_the_sixty_four_byte_guard() {
             .verify_transaction(&TxProof::decode(&encoded).unwrap())
             .unwrap_err(),
         Error::SixtyFourByteTransaction
+    );
+}
+
+#[test]
+fn final_evidence_names_its_stored_checkpoint_first() {
+    let scenario = Scenario::new(COMMITMENT);
+    let chain = &scenario.chain;
+    let linked = headers(chain, 4, 12);
+    let proof = tx_proof(chain, scenario.funding.compute_txid());
+    let mut evidence = 12u32.to_be_bytes().to_vec();
+    evidence.extend(9u16.to_be_bytes());
+    evidence.extend(&linked);
+    evidence.extend(&proof);
+    let (height, headers, rest) = split_final_evidence(&evidence).unwrap();
+    assert_eq!(
+        (height, headers, rest),
+        (12, linked.as_slice(), proof.as_slice())
+    );
+    let final_chain = FinalChain::verify(headers, height, &hash(chain, height)).unwrap();
+    final_chain
+        .verify_transaction(&TxProof::decode(rest).unwrap())
+        .unwrap();
+    assert_eq!(
+        split_final_evidence(&evidence[..5]).unwrap_err(),
+        Error::Malformed
+    );
+    assert_eq!(
+        split_final_evidence(&evidence[..6 + 80 * 9 - 1]).unwrap_err(),
+        Error::Malformed
     );
 }

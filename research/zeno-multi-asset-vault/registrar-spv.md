@@ -241,8 +241,8 @@ storage quota.
 | [`phase_a.rs`](vault-spv/tests/phase_a.rs) | Builds the Phase A binary from its own lock file and runs it on the same evidence. Both accept the funding and refund, both refuse the underconfirmed and reorganized cases, the 64-byte transaction and a wrong branch, and both pick the same tip. |
 | [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
-| [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
-| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a refund recorded and delivered after the checkpoint passed its block, and an orphaned anchor held and re-anchored below the checkpoint. |
+| [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
+| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
 Run the verifier tests from `vault-spv` with `cargo test --locked`. The
@@ -282,15 +282,18 @@ It differs from the probe in five ways:
 - The checkpoint trails the presented tip by seven blocks instead of six. The
   section on reorganization depth asks for at least the deepest call's depth,
   which is the refund's seven blocks.
-- It keeps the hash of every checkpoint it advances to, and four calls accept
-  a block that the checkpoint has passed. Such a proof carries the headers
-  from that block up to a stored checkpoint, and `FinalChain` checks that each
-  header links to the next and that the last one hashes to the stored value.
-  The stored hash fixes every header below it, so no proof of work is checked
-  again.
+- It keeps the hash of every checkpoint it advances to, and every
+  evidence-carrying call except the advance has a variant that accepts a block
+  the checkpoint has passed. Its evidence names a stored checkpoint and
+  carries the headers from that block up to it:
+  `checkpoint_height u32 | header_count u16 | headers | proof`. `FinalChain`
+  checks that each header links to the next and that the last one hashes to
+  the stored value. The stored hash fixes every header below it, so no proof
+  of work is checked again.
 
 | Call | Final variant | What the links show |
 | --- | --- | --- |
+| `admit_funding` | `admit_final_funding` | The funding output is in a final block. |
 | `record_bitcoin_refund` | `record_final_bitcoin_refund` | The refund's block is final; so is its funding, which it spends. |
 | `hold_bitcoin_refund` | `hold_final_bitcoin_refund` | The final chain holds another block at the anchor's height. |
 | `reanchor_bitcoin_refund` | `reanchor_final_bitcoin_refund` | The same refund is in a final block. |
@@ -316,19 +319,20 @@ build, because the module bytes do not depend on the build host.
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,045 B | 2,355,215 |
-| `register`, with the ZNN deposit | 0 B | 696,925 |
-| `authorize` | 0 B | 788,297 |
-| `record_bitcoin_refund` | 2,447 B | 3,717,803 |
-| `record_final_bitcoin_refund`, one linked header | 1,247 B | 2,520,597 |
-| `hold_bitcoin_refund` | 1,362 B | 1,842,557 |
-| `hold_final_bitcoin_refund`, one linked header | 82 B | 783,549 |
-| `reanchor_bitcoin_refund` | 1,990 B | 2,699,939 |
-| `reanchor_final_bitcoin_refund`, one linked header | 710 B | 1,478,167 |
-| `claim_refund`, no evidence | 0 B | 734,375 |
-| `approve_refund_delivery` | 1,990 B | 2,903,994 |
-| `approve_final_refund_delivery`, one linked header | 710 B | 1,665,166 |
-| `advance_checkpoint`, 17 headers | 1,362 B | 1,752,008 |
+| `admit_funding` | 1,045 B | 2,360,772 |
+| `admit_final_funding`, six linked headers | 1,129 B | 1,944,357 |
+| `register`, with the ZNN deposit | 0 B | 703,083 |
+| `authorize` | 0 B | 794,457 |
+| `record_bitcoin_refund` | 2,447 B | 3,723,963 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,525,615 |
+| `hold_bitcoin_refund` | 1,362 B | 1,848,717 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 788,567 |
+| `reanchor_bitcoin_refund` | 1,990 B | 2,706,099 |
+| `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,483,185 |
+| `claim_refund`, no evidence | 0 B | 740,535 |
+| `approve_refund_delivery` | 1,990 B | 2,910,154 |
+| `approve_final_refund_delivery`, one linked header | 714 B | 1,670,187 |
+| `advance_checkpoint`, 17 headers | 1,362 B | 1,758,166 |
 
 Each figure includes the executor's charge for the larger module. A final
 proof hashes each linked header once and checks no work, so it costs less
@@ -336,9 +340,8 @@ than a proof above the checkpoint over the same blocks.
 
 ## Open items
 
-- A funding admission still needs its block above the checkpoint. No deposit
-  waits on it, because registration follows admission, and the depositor's
-  CSV refund stays available on Bitcoin. The refund calls have final variants.
+- Each advance stores one more checkpoint hash, so the contract's storage
+  quota has to grow with the number of advances.
 - A final proof carries the headers up to the next stored checkpoint, so the
   gap between stored checkpoints bounds its size. One advance moves the
   checkpoint at most about 93 blocks, and the 8 KiB payload holds a witness

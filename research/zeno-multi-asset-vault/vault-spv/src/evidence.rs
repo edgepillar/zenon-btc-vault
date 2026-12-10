@@ -137,6 +137,16 @@ pub fn split_evidence(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
     Ok((headers, cursor.0))
 }
 
+/// Splits a final proof's argument into the stored checkpoint's height, the
+/// headers that link up to it and a proof:
+/// `checkpoint_height u32 | header_count u16 | header_count * 80 bytes | proof`.
+pub fn split_final_evidence(bytes: &[u8]) -> Result<(u32, &[u8], &[u8]), Error> {
+    let mut cursor = Cursor(bytes);
+    let height = cursor.u32()?;
+    let (headers, proof) = split_evidence(cursor.0)?;
+    Ok((height, headers, proof))
+}
+
 /// Parses a proven transaction and refuses the 64-byte encodings that can
 /// pose as an inner Merkle node (CVE-2017-12842).
 fn parse_leaf(bytes: &[u8]) -> Result<Transaction<'_>, Error> {
