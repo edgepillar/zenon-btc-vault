@@ -96,6 +96,20 @@ each artifact matched the SHA-256 digest that GitHub recorded for it.
 [2026-12-10 payable Core manifest](evidence-archive-manifest-2026-12-10-payable-core.json) ·
 [2026-12-10 payable Core checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-payable-core)
 
+Also on 2026-12-10 the release gained the run logs that the
+[SPV-checked vault](../research/zeno-multi-asset-vault/registrar-spv.md)
+cites for its gas figures, its Bitcoin Core chain and its first devnet run,
+and that run's receipt artifact. It also gained the logs of three runs from
+2026-11-28 and 2026-11-29 that this history cites and the first log archive
+missed: a release dispatch on the consolidation branch and the final Bitcoin
+regtest and Zeno checks of its pull request. A fourth supplement manifest
+records them in the same form, and the earlier manifests and checksum files
+are unchanged. Before upload, each artifact matched the SHA-256 digest that
+GitHub recorded for it. The release notes now also list the payable Core
+supplement in their Verify, Archives and Run logs sections.
+[2026-12-10 SPV manifest](evidence-archive-manifest-2026-12-10-spv.json) ·
+[2026-12-10 SPV checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
