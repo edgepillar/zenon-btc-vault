@@ -96,8 +96,9 @@ headers after the method selector and the length prefixes, and fewer next to
 a proof.
 The checkpoint must therefore trail the tip by fewer than about 85 blocks,
 roughly 14 hours on mainnet. `advance_checkpoint` moves it to `D` blocks below
-a presented tip, and anyone may call it. A late relayer advances it again in
-steps of up to 102 headers.
+a presented tip, and anyone may call it. The SPV-checked vault moves it at
+most 64 blocks per call. A late relayer advances it again in steps of up to
+102 headers.
 
 ### Fork choice and reorganizations
 
@@ -294,6 +295,16 @@ It differs from the probe in five ways:
   checks that each header links to the next and that the last one hashes to
   the stored value. The stored hash fixes every header below it, so no proof
   of work is checked again.
+- One advance moves the checkpoint at most 64 blocks (`MAX_ADVANCE`). A final
+  proof carries the headers from its block up to the next stored checkpoint,
+  so the gap between stored checkpoints bounds it. Without the cap, one
+  permissionless advance over a full payload moved the checkpoint 95 blocks.
+  A refund just above the old checkpoint then needed a 95-header link, 7,600
+  bytes, which left about 540 bytes for a witness proof. The refund's proof
+  from Core's two-transaction block takes 485 bytes, and the probe's from a
+  4,001-transaction block 1,165 bytes, so a refund in any but the smallest
+  blocks was stranded. With the cap, a link takes at most 5,120 bytes, leaving about
+  3 KB for a witness proof from a full mainnet block.
 
 | Call | Final variant | What the links show |
 | --- | --- | --- |
@@ -320,27 +331,27 @@ authorization rules to two vaults. The `spv-vault` job of the
 [Zeno checks](../../.github/workflows/zeno-checks.yml) runs this script and
 `measure.sh` on every pull request and prints each call's gas. Both scripts
 give the same figures on that hosted Linux runner and on a local arm64 macOS
-build, because the module bytes do not depend on the build host. Every gas
-figure in this note, including the probe's, appears in the job's log for
-`main` at `b061e5d`.
+build, because the module bytes do not depend on the build host. The
+probe's figures appear in the job's log for `main` at `b061e5d`; the advance
+cap changed only the vault's.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,045 B | 2,360,772 |
-| `admit_final_funding`, six linked headers | 1,129 B | 1,944,357 |
-| `register`, with the ZNN deposit | 0 B | 703,083 |
-| `authorize` | 0 B | 794,457 |
-| `record_bitcoin_refund` | 2,447 B | 3,723,963 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,525,615 |
-| `hold_bitcoin_refund` | 1,362 B | 1,848,717 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 788,567 |
-| `reanchor_bitcoin_refund` | 1,990 B | 2,706,099 |
-| `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,483,185 |
-| `claim_refund`, no evidence | 0 B | 740,535 |
-| `approve_refund_delivery` | 1,990 B | 2,910,154 |
-| `approve_final_refund_delivery`, one linked header | 714 B | 1,670,187 |
-| `advance_checkpoint`, 17 headers | 1,362 B | 1,758,166 |
+| `admit_funding` | 1,045 B | 2,360,922 |
+| `admit_final_funding`, six linked headers | 1,129 B | 1,944,507 |
+| `register`, with the ZNN deposit | 0 B | 703,233 |
+| `authorize` | 0 B | 794,607 |
+| `record_bitcoin_refund` | 2,447 B | 3,724,113 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,525,765 |
+| `hold_bitcoin_refund` | 1,362 B | 1,848,867 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 788,717 |
+| `reanchor_bitcoin_refund` | 1,990 B | 2,706,249 |
+| `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,483,335 |
+| `claim_refund`, no evidence | 0 B | 740,685 |
+| `approve_refund_delivery` | 1,990 B | 2,910,304 |
+| `approve_final_refund_delivery`, one linked header | 714 B | 1,670,337 |
+| `advance_checkpoint`, 17 headers | 1,362 B | 1,758,333 |
 
 Each figure includes the executor's charge for the larger module. A final
 proof hashes each linked header once and checks no work, so it costs less
@@ -376,7 +387,8 @@ tests, and it derives the contract's call arguments from Core's blocks.
 The contract tests in [`core_chain.rs`](contract-spv/src/tests/core_chain.rs)
 must first advance the checkpoint, because from the genesis checkpoint the
 funding proof would need 103 headers, more than a payload holds. One advance
-over the first 100 headers stores block 93. The first test then admits the
+over the first 100 headers stores block 64, the most one advance moves it; a
+recent proof from block 94 no longer connects. The first test then admits the
 funding, registers and authorizes the deposit, records the refund at 108,
 holds the anchor on Core's heavier fork, refuses a re-anchor from the stale
 branch, re-anchors at 109, claims and delivers. The second test advances
@@ -387,15 +399,15 @@ and cost less than the fixture's 12-level branches.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 8,002 B | 5,847,889 |
-| `admit_funding`, 10 headers | 1,030 B | 2,093,786 |
-| `record_bitcoin_refund`, 21 headers | 2,167 B | 2,948,076 |
-| `hold_bitcoin_refund`, 22 headers | 1,762 B | 2,096,392 |
-| `reanchor_bitcoin_refund`, 22 headers | 2,038 B | 2,435,767 |
-| `approve_refund_delivery`, 22 headers | 2,038 B | 2,639,822 |
-| `admit_final_funding`, 12 linked headers | 1,194 B | 1,708,841 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,690,823 |
-| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,340,951 |
+| `advance_checkpoint`, 100 headers | 8,002 B | 5,866,036 |
+| `admit_funding`, 39 headers | 3,350 B | 3,516,676 |
+| `record_bitcoin_refund`, 50 headers | 4,487 B | 4,370,966 |
+| `hold_bitcoin_refund`, 51 headers | 4,082 B | 3,519,282 |
+| `reanchor_bitcoin_refund`, 51 headers | 4,358 B | 3,858,657 |
+| `approve_refund_delivery`, 51 headers | 4,358 B | 4,062,712 |
+| `admit_final_funding`, 12 linked headers | 1,194 B | 1,708,991 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,690,973 |
+| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,341,101 |
 
 ### Relayer evidence
 
@@ -409,14 +421,15 @@ contract's stored checkpoint heights, the highest being the current one:
   stored checkpoint at or above the block, and the final variant of the call.
 
 It refuses evidence that a call's payload cannot carry, counting the selector
-and the call's other arguments. An advance presents at most 102 headers.
+and the call's other arguments. An advance presents at most 102 headers and
+reports the height that the contract will store.
 [`test_spv_evidence.py`](../../tests/test_spv_evidence.py) checks the proofs
 against the Rust encoder. It rebuilds, byte for byte, every argument that
 the contract tests pass to the vault on Bitcoin Core's blocks, and reads the
 blocks through the RPC calls that Bitcoin Core serves.
 
 ```bash
-python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --stored 0,93,113 approve_refund_delivery --txid <refund txid>
+python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --stored 0,64,113 approve_refund_delivery --txid <refund txid>
 ```
 
 The builder does not read the stored checkpoints from the contract or submit
@@ -424,13 +437,18 @@ the call.
 
 ## Open items
 
-- Each advance stores one more checkpoint hash, so the contract's storage
-  quota has to grow with the number of advances.
-- A final proof carries the headers up to the next stored checkpoint, so the
-  gap between stored checkpoints bounds its size. One advance moves the
-  checkpoint at most about 95 blocks, and the 8 KiB payload holds a witness
-  proof of about 1.2 KB with roughly 85 headers. Relayers should therefore
-  advance in steps of at most about 80 blocks.
+- Each advance stores one more checkpoint hash. The executor counts 64 bytes
+  per leaf plus its value, so each one takes 96 bytes of storage quota.
+  Advances at the 64-block cap use about 79 KB a year. Anyone may advance,
+  though, and an advance that moves the checkpoint one block still stores a
+  hash: one per Bitcoin block would use about 5 MB a year, at about 1.2
+  million gas per call to the caller. Once the purchased quota runs out,
+  every call that writes new storage fails until someone buys more.
+- A witness proof carries the refund block's coinbase. Next to a 64-header
+  final link, the payload leaves room for a coinbase of about 1.9 KB in a
+  13-level block. A pool that pays many miners from its coinbase can exceed
+  that. A refund in such a block must then be recorded before the
+  checkpoint passes it, or relayers must advance in smaller steps.
 - The release binds `ctx.contract_id()` in the admission commitment. The
   probe and the SPV-checked vault bind only the chain ID, because the harness
   assigns the contract ID from the number of deployment chunks, which the
