@@ -5,62 +5,10 @@ mod common;
 
 use bitcoin::hashes::Hash;
 use common::*;
-use sha3::{Digest, Sha3_256};
 use vault_spv::{ChainPoint, Network};
 
-/// The SDK harness's chain ID, which the admission commitment binds. The
-/// probe test checks it.
-const CHAIN_ID: &str = "2ec4956003e8ee66d5b7776357eedc548c1410231e64cf072db91a46aa667ab9";
-const RECIPIENT: [u8; 32] = [0x42; 32];
 /// About as many transactions as a mainnet block, for a 12-level tree.
 const FILLERS: u32 = 4_000;
-
-fn unhex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
-        .collect()
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// Account 0xA1 of the harness: a zero byte, then 19 bytes of 0xA1.
-fn depositor() -> [u8; 20] {
-    let mut address = [0xa1; 20];
-    address[0] = 0;
-    address
-}
-
-/// L1 ZNN in the SDK's 32-byte asset layout.
-fn znn() -> [u8; 32] {
-    let mut asset = [0; 32];
-    asset[22..].copy_from_slice(&[0x14, 0xe6, 0x63, 0x18, 0xc6, 0x31, 0x8c, 0x63, 0x18, 0xc6]);
-    asset
-}
-
-/// The probe's `admission_commitment` for vout 0.
-fn admission_commitment(refund_key: [u8; 32]) -> [u8; 32] {
-    let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v1\0");
-    hash.update(unhex(CHAIN_ID));
-    hash.update(0u32.to_be_bytes());
-    hash.update(depositor());
-    hash.update(znn());
-    hash.update(VAULT_SATS.to_be_bytes());
-    hash.update(RECIPIENT);
-    hash.update(refund_key);
-    hash.update(CSV_DELAY.to_be_bytes());
-    hash.finalize().into()
-}
-
-/// One call argument: header count, headers, then the proof.
-fn evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
-    let mut bytes = ((headers.len() / 80) as u16).to_be_bytes().to_vec();
-    bytes.extend(headers);
-    bytes.extend(proof);
-    bytes
-}
 
 fn generate() -> String {
     let vault = Vault::new();

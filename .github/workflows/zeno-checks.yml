@@ -547,7 +547,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
           spv=research/zeno-multi-asset-vault
           timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
-          grep -q 'test result: ok. 7 passed' "$work/vault.log"
+          grep -q 'test result: ok. 9 passed' "$work/vault.log"
           timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
           grep -q 'test result: ok. 4 passed' "$work/probe.log"
           grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'

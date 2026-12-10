@@ -1,0 +1,296 @@
+//! Runs the vault on blocks that Bitcoin Core 32.1 mined and validated.
+//! `vault-spv/tests/core_regtest.rs` derives `core-fixture.txt` from them:
+//! 101 maturity blocks, the funding at height 102, the CSV refund at 108
+//! with six descendants up to 114, and a heavier fork that replaces block
+//! 108, reconfirms the same refund at 109 and ends at 120.
+use super::*;
+
+const CORE: &str = include_str!("../../core-fixture.txt");
+const FUNDING_HEIGHT: usize = 102;
+const REFUND_HEIGHT: usize = 108;
+
+fn core(name: &str) -> Vec<u8> {
+    unhex(value(CORE, name))
+}
+
+fn core_hash(name: &str) -> Hash32 {
+    Hash32::new(core(name).try_into().unwrap())
+}
+
+fn payout() -> u64 {
+    value(CORE, "payout_sats").parse().unwrap()
+}
+
+/// The admission arguments for alice's vault.
+#[allow(clippy::type_complexity)]
+fn admission(
+    depositor: L1Address,
+    evidence: &[u8],
+) -> (u32, L1Address, AssetId, u64, Hash32, Hash32, Hash32, &[u8]) {
+    (
+        0u32,
+        depositor,
+        ZNN,
+        payout(),
+        core_hash("recipient"),
+        core_hash("output_key"),
+        core_hash("refund_key"),
+        evidence,
+    )
+}
+
+fn register(domain: &mut TestDomain, contract: &Contract) -> U256 {
+    let alice = domain.account(0xA1);
+    let amount = U256::from(payout());
+    let terms = (
+        core_hash("funding_txid"),
+        0u32,
+        payout(),
+        core_hash("recipient"),
+    );
+    domain
+        .call_with_deposit(contract, &alice, "register", terms, ZNN, amount)
+        .assert_success();
+    amount
+}
+
+/// Core's maturity blocks put the funding far above the genesis checkpoint,
+/// so an advance over the first 100 headers comes first and stores block 93.
+fn advance_past_maturity(domain: &mut TestDomain, contract: &Contract) {
+    let relayer = domain.account(0xC3);
+    let headers = evidence(&heights(&core("main_headers"), 1, 100), &[]);
+    let receipt = domain.call(
+        contract,
+        &relayer,
+        "advance_checkpoint",
+        (headers.as_slice(),),
+    );
+    report("core advance_checkpoint", headers.len(), &receipt);
+}
+
+#[test]
+fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let fork = core("fork_headers");
+    let txid = core_hash("funding_txid");
+    let funding_proof = core("funding_proof");
+
+    advance_past_maturity(&mut domain, &contract);
+    // Headers from the genesis checkpoint no longer connect.
+    let from_genesis = evidence(&heights(&main, 1, 10), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), &from_genesis),
+        )
+        .assert_error(&bitcoin(DISCONNECTED));
+    // The funding block and one descendant, above the checkpoint at 93.
+    let admit = evidence(&heights(&main, 94, FUNDING_HEIGHT + 1), &funding_proof);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "admit_funding",
+        admission(alice.address(), &admit),
+    );
+    report("core admit_funding", admit.len(), &receipt);
+    let amount = register(&mut domain, &contract);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "authorize",
+            (txid, 0u32, ZNN, payout(), core_hash("recipient")),
+        )
+        .assert_success();
+
+    // The refund at 108 and its six descendants close the payout path.
+    let record = evidence(
+        &heights(&main, 94, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "record_bitcoin_refund",
+        (txid, 0u32, record.as_slice()),
+    );
+    report("core record_bitcoin_refund", record.len(), &receipt);
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(core_hash("refund_block").to_bytes().to_vec())
+    );
+
+    // Core's heavier fork drops block 108, so the anchor goes on hold.
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let hold = evidence(&heights(&fork, 94, REFUND_HEIGHT + 7), &[]);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "hold_bitcoin_refund",
+        (txid, 0u32, revision, hold.as_slice()),
+    );
+    report("core hold_bitcoin_refund", hold.len(), &receipt);
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let stale = evidence(
+        &heights(&main, 94, REFUND_HEIGHT + 6),
+        &core("refund_proof"),
+    );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "reanchor_bitcoin_refund",
+            (txid, 0u32, revision, stale.as_slice()),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
+    // The same signed refund, reconfirmed at 109 with six descendants.
+    let reanchor = evidence(
+        &heights(&fork, 94, REFUND_HEIGHT + 7),
+        &core("reconfirmed_proof"),
+    );
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "reanchor_bitcoin_refund",
+        (txid, 0u32, revision, reanchor.as_slice()),
+    );
+    report("core reanchor_bitcoin_refund", reanchor.len(), &receipt);
+    let block = core_hash("reanchor_block");
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(block.to_bytes().to_vec())
+    );
+
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_refund_delivery",
+        (txid, 0u32, claim_input, reanchor.as_slice()),
+    );
+    report("core approve_refund_delivery", reanchor.len(), &receipt);
+    assert_eq!(receipt.outbox.len(), 1);
+    assert_eq!(receipt.outbox[0].recipient, alice.address());
+    assert_eq!(receipt.outbox[0].asset, ZNN);
+    assert_eq!(receipt.outbox[0].amount, amount);
+}
+
+#[test]
+fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let fork = core("fork_headers");
+    let txid = core_hash("funding_txid");
+    let funding_proof = core("funding_proof");
+
+    // A second advance to the fork's tip at 120 stores block 113, past the
+    // funding and the reconfirmed refund, before anyone proves either.
+    advance_past_maturity(&mut domain, &contract);
+    let headers = evidence(&heights(&fork, 94, 120), &[]);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (headers.as_slice(),),
+        )
+        .assert_success();
+    let recent = evidence(&heights(&fork, 114, 120), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), &recent),
+        )
+        .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    let linked = final_evidence(113, &heights(&fork, FUNDING_HEIGHT, 113), &funding_proof);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "admit_final_funding",
+        admission(alice.address(), &linked),
+    );
+    report("core admit_final_funding", linked.len(), &receipt);
+    let amount = register(&mut domain, &contract);
+
+    // The main chain's blocks 108 to 113 do not end at the stored block 113.
+    let main = core("main_headers");
+    let original = final_evidence(
+        113,
+        &heights(&main, REFUND_HEIGHT, 113),
+        &core("refund_witness"),
+    );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_final_bitcoin_refund",
+            (txid, 0u32, original.as_slice()),
+        )
+        .assert_error(&bitcoin(UNKNOWN_CHECKPOINT));
+    let record = final_evidence(
+        113,
+        &heights(&fork, REFUND_HEIGHT + 1, 113),
+        &core("reconfirmed_witness"),
+    );
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "record_final_bitcoin_refund",
+        (txid, 0u32, record.as_slice()),
+    );
+    report("core record_final_bitcoin_refund", record.len(), &receipt);
+    let block = core_hash("reanchor_block");
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(block.to_bytes().to_vec())
+    );
+
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let delivery = final_evidence(
+        113,
+        &heights(&fork, REFUND_HEIGHT + 1, 113),
+        &core("reconfirmed_proof"),
+    );
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_final_refund_delivery",
+        (txid, 0u32, claim_input, delivery.as_slice()),
+    );
+    report(
+        "core approve_final_refund_delivery",
+        delivery.len(),
+        &receipt,
+    );
+    assert_eq!(receipt.outbox.len(), 1);
+    assert_eq!(receipt.outbox[0].recipient, alice.address());
+    assert_eq!(receipt.outbox[0].amount, amount);
+}
