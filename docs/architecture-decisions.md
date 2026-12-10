@@ -14,6 +14,12 @@
   Its hosted Core proof reached the job's time limit, so the recursion and
   Groth16 handoff never ran.
   [Payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
+- PRs [#59](https://github.com/edgepillar/zenon-btc-vault/pull/59) and
+  [#68](https://github.com/edgepillar/zenon-btc-vault/pull/68) to
+  [#71](https://github.com/edgepillar/zenon-btc-vault/pull/71) added the
+  SPV-checked vault: the registrar SPV design, the contract, final proofs
+  below the checkpoint, blocks mined by Bitcoin Core and the relayer's
+  evidence builder.
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
@@ -35,6 +41,19 @@ refund after six descendant blocks. The contract clears the payout
 authorization and issues one Settlement outbox refund to the admitted L1
 depositor. The handoff follows that message to the depositor's L1 receive.
 Production needs a policy for Bitcoin reorganizations after that receive.
+
+The [SPV-checked vault](../research/zeno-multi-asset-vault/contract-spv/src/lib.rs)
+replaces the registrar's attestations with Bitcoin evidence that the
+contract checks itself, so anyone may relay it. The contract tracks the
+best tip by chain work and puts a refund anchor on hold when a heavier chain
+drops it. Final proofs link blocks below the permissionless checkpoint to a
+stored checkpoint hash, so an advance cannot strand an admission or a
+refund. Its executor tests run on blocks that Bitcoin Core 32.1 mined and
+validated, and a relayer can build each call's evidence from a Core node.
+It remains a regtest fixture. Open items include mainnet parameters, the
+contract ID in the admission commitment, a freshness bound or delivery delay,
+the outpoint policy and a relayer that submits the calls.
+[Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault
 
