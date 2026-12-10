@@ -320,7 +320,10 @@ authorization rules to two vaults. The `spv-vault` job of the
 [Zeno checks](../../.github/workflows/zeno-checks.yml) runs this script and
 `measure.sh` on every pull request and prints each call's gas. Both scripts
 give the same figures on that hosted Linux runner and on a local arm64 macOS
-build, because the module bytes do not depend on the build host.
+build, because the module bytes do not depend on the build host. Every gas
+figure in this note, including the probe's, appears in the job's log for
+`main` at `b061e5d`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
@@ -363,7 +366,9 @@ signature and its relative lock time. The script signs with fixed keys and
 BIP 340 nonces without auxiliary randomness, and it sets each block's time
 with `setmocktime`, so every run mines the same bytes. The
 [regtest workflow](../../.github/workflows/regtest.yml) mines the chain again
-and requires the committed copy byte for byte.
+and requires the committed copy byte for byte; at `b061e5d` Bitcoin Core on
+the x86_64 runner mined the same bytes as the arm64 build that produced it.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144612/job/148844596911)
 [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) checks that the refund
 is byte-identical to the one rust-bitcoin and libsecp256k1 sign for the other
 tests, and it derives the contract's call arguments from Core's blocks.
