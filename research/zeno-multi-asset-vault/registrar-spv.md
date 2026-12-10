@@ -347,7 +347,9 @@ probe's figures appear in the job's log for `main` at `b061e5d`.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
 Dropping checkpoint hashes made the vault's module larger, which added about
 3,000 gas to each of its calls, including those on Core's blocks below. The
-probe's figures did not change.
+probe's figures did not change. The vault's appear in the job's log for
+`6ce300f`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48566133083/job/149221273903)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
