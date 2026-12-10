@@ -174,8 +174,10 @@ Bitcoin evidence that a new contract version would check itself. It adds an
 allocation-free verifier, tests that run it beside the Phase A verifier, and
 gas measured on the pinned executor. The [SPV-checked vault](contract-spv/src/lib.rs)
 is that version as a regtest fixture: it keeps this contract's rules and
-replaces each registrar call with the evidence the design describes. This
-contract and its evidence stay as they are.
+replaces each registrar call with the evidence the design describes. Its
+calls also accept blocks that the checkpoint has passed, so advancing the
+checkpoint cannot strand an admission or a recorded refund. This contract and its
+evidence stay as they are.
 
 ## Recorded handoff
 

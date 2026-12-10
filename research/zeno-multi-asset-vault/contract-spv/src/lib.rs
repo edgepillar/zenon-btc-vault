@@ -7,6 +7,11 @@
 //! the evidence. The funding transaction commits to the outpoint's
 //! assignment, so a relayer cannot redirect an admission.
 //!
+//! The contract keeps the hash of every checkpoint it advances to. Every
+//! evidence-carrying call except the advance also accepts a block that the
+//! checkpoint has passed, through header links from that block to a stored
+//! checkpoint, so an advance cannot strand an admission or a refund.
+//!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
 //! own depths. See `../registrar-spv.md` for the design and what stays trusted.
@@ -14,8 +19,9 @@
 
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    BestTip, ChainPoint, Depth, FundingTerms, HeaderChain, Network, RefundTerms, TxProof,
-    U256 as Work, WitnessProof, check_csv_refund, check_funding, split_evidence,
+    BestTip, ChainPoint, Depth, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
+    RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding,
+    split_evidence, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -138,8 +144,15 @@ mod vault {
     #[storage(0x18, key(funding_txid, funding_vout))]
     const REFUND_ANCHOR_HEIGHTS: Map<(Hash32, u32), u32> = Map::new();
 
+    /// The chain work recorded with the anchor. A hold needs a heavier
+    /// chain; an anchor proven below the checkpoint records the maximum.
     #[storage(0x19, key(funding_txid, funding_vout))]
     const REFUND_ANCHOR_WORK: Map<(Hash32, u32), U256> = Map::new();
+
+    /// The hash of every checkpoint the contract advanced to, by height.
+    /// Final proofs link a block at or below the checkpoint to one of them.
+    #[storage(0x1a, key(height))]
+    const CHECKPOINT_HASHES: Map<u32, Hash32> = Map::new();
 
     #[contract_error]
     pub enum VaultError {
@@ -191,6 +204,8 @@ mod vault {
         RefundClaimMismatch = 23,
         /// The refund has already emitted its withdrawal message.
         RefundDeliveryExists = 24,
+        /// The contract never stored a checkpoint at the named height.
+        UnknownCheckpoint = 25,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -240,6 +255,32 @@ mod vault {
         CHECKPOINT_HASH.save(ctx, &Hash32::new(point.hash));
         CHECKPOINT_WORK.save(ctx, &work(point.chain_work));
         CHECKPOINT_FIELDS.save(ctx, &fields);
+        CHECKPOINT_HASHES.save(ctx, &point.height, &Hash32::new(point.hash));
+    }
+
+    /// Checks a final proof: the height of a stored checkpoint, then headers
+    /// that run from the lowest block the call needs up to that checkpoint.
+    fn finalized<'a>(
+        ctx: &Ctx,
+        evidence: &'a [u8],
+    ) -> Result<(FinalChain<'a>, &'a [u8]), VaultError> {
+        let (checkpoint_height, headers, proof) = split_final_evidence(evidence)?;
+        let first = ChainPoint::from_bytes(&CHECKPOINT);
+        let hash = match CHECKPOINT_HASHES.may_load(ctx, &checkpoint_height) {
+            Some(hash) => hash.to_bytes(),
+            None if checkpoint_height == first.height => first.hash,
+            None => return Err(VaultError::UnknownCheckpoint),
+        };
+        Ok((
+            FinalChain::verify(headers, checkpoint_height, &hash)?,
+            proof,
+        ))
+    }
+
+    /// The chain work recorded for an anchor that no heavier chain can
+    /// replace, because its block is at or below the checkpoint.
+    fn final_work() -> U256 {
+        U256::from_be_bytes([0xff; 32])
     }
 
     /// Checks the evidence's headers from the checkpoint and applies fork
@@ -372,11 +413,26 @@ mod vault {
         Ok(())
     }
 
-    /// Admits a funding output proven in a buried block. Replaces the
-    /// registrar's `admit_funding` attestation.
+    /// The admission's own terms, before any evidence is read.
+    fn check_admission(
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+    ) -> Result<(), VaultError> {
+        if recipient_program == Hash32::default()
+            || !(P2TR_DUST_SATS..=MAX_BITCOIN_SATS).contains(&payout_sats)
+            || !depositor.is_user()
+        {
+            return Err(VaultError::InvalidTarget);
+        }
+        check_asset(asset)
+    }
+
+    /// Checks the proven funding output against the committed terms and
+    /// records the outpoint's assignment.
     #[allow(clippy::too_many_arguments)]
-    #[method]
-    pub fn admit_funding(
+    fn admit(
         ctx: &mut Ctx,
         funding_vout: u32,
         depositor: L1Address,
@@ -385,17 +441,8 @@ mod vault {
         recipient_program: Hash32,
         output_key: Hash32,
         refund_key: Hash32,
-        evidence: &[u8],
+        inclusion: &Inclusion<'_>,
     ) -> Result<(), VaultError> {
-        if recipient_program == Hash32::default()
-            || !(P2TR_DUST_SATS..=MAX_BITCOIN_SATS).contains(&payout_sats)
-            || !depositor.is_user()
-        {
-            return Err(VaultError::InvalidTarget);
-        }
-        check_asset(asset)?;
-        let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
         let commitment = admission_commitment(
             ctx,
             funding_vout,
@@ -429,8 +476,71 @@ mod vault {
         FUNDING_BLOCKS.save(ctx, &outpoint, &Hash32::new(inclusion.block_hash));
         FUNDING_HEIGHTS.save(ctx, &outpoint, &inclusion.height);
         REFUND_KEYS.save(ctx, &outpoint, &refund_key);
+        Ok(())
+    }
+
+    /// Admits a funding output proven in a buried block. Replaces the
+    /// registrar's `admit_funding` attestation.
+    #[allow(clippy::too_many_arguments)]
+    #[method]
+    pub fn admit_funding(
+        ctx: &mut Ctx,
+        funding_vout: u32,
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+        output_key: Hash32,
+        refund_key: Hash32,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let (chain, proof) = presented(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
+        admit(
+            ctx,
+            funding_vout,
+            depositor,
+            asset,
+            payout_sats,
+            recipient_program,
+            output_key,
+            refund_key,
+            &inclusion,
+        )?;
         accept(ctx, &chain);
         Ok(())
+    }
+
+    /// Admits a funding output whose block the checkpoint has passed,
+    /// through header links from that block to a stored checkpoint.
+    #[allow(clippy::too_many_arguments)]
+    #[method]
+    pub fn admit_final_funding(
+        ctx: &mut Ctx,
+        funding_vout: u32,
+        depositor: L1Address,
+        asset: AssetId,
+        payout_sats: u64,
+        recipient_program: Hash32,
+        output_key: Hash32,
+        refund_key: Hash32,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
+        admit(
+            ctx,
+            funding_vout,
+            depositor,
+            asset,
+            payout_sats,
+            recipient_program,
+            output_key,
+            refund_key,
+            &inclusion,
+        )
     }
 
     /// Claim the attached asset under this caller's admitted vault record.
@@ -497,6 +607,183 @@ mod vault {
         Ok(())
     }
 
+    /// The registered vault's refund terms: owner, funded value, refund key,
+    /// funding block and funding height.
+    fn refund_terms(
+        ctx: &Ctx,
+        outpoint: &(Hash32, u32),
+    ) -> Result<(Caller, u64, Hash32, Hash32, u32), VaultError> {
+        let owner = FUNDING_OWNERS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        if REGISTRATIONS.may_load(ctx, outpoint).is_none() {
+            return Err(VaultError::UnknownVault);
+        }
+        if BITCOIN_REFUNDS.may_load(ctx, outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyRecorded);
+        }
+        let key = (owner, outpoint.0, outpoint.1);
+        let funded_value = PAYOUTS
+            .may_load(ctx, &key)
+            .ok_or(VaultError::UnknownVault)?;
+        let refund_key = REFUND_KEYS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        let funding_block = FUNDING_BLOCKS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        let funding_height = FUNDING_HEIGHTS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        Ok((
+            owner,
+            funded_value,
+            refund_key,
+            funding_block,
+            funding_height,
+        ))
+    }
+
+    /// Checks a proven refund against the vault and records its anchor.
+    #[allow(clippy::too_many_arguments)]
+    fn record_refund(
+        ctx: &mut Ctx,
+        outpoint: (Hash32, u32),
+        owner: Caller,
+        funded_value: u64,
+        refund_key: Hash32,
+        funding_height: u32,
+        inclusion: &Inclusion<'_>,
+        anchor_work: U256,
+    ) -> Result<(), VaultError> {
+        check_csv_refund(
+            &inclusion.tx,
+            &RefundTerms {
+                funding_txid: outpoint.0.to_bytes(),
+                funding_vout: outpoint.1,
+                funded_value,
+                refund_key: refund_key.to_bytes(),
+                csv_delay: CSV_DELAY,
+            },
+        )?;
+        if inclusion.height < funding_height + u32::from(CSV_DELAY) {
+            return Err(VaultError::InvalidBitcoinRefund);
+        }
+        BITCOIN_REFUNDS.save(ctx, &outpoint, &Hash32::new(inclusion.txid));
+        set_anchor(ctx, &outpoint, inclusion, anchor_work);
+        AUTHORIZATIONS.remove(ctx, &(owner, outpoint.0, outpoint.1));
+        Ok(())
+    }
+
+    fn set_anchor(
+        ctx: &mut Ctx,
+        outpoint: &(Hash32, u32),
+        inclusion: &Inclusion<'_>,
+        anchor_work: U256,
+    ) {
+        REFUND_ANCHORS.save(ctx, outpoint, &Hash32::new(inclusion.block_hash));
+        REFUND_ANCHOR_REVISIONS.save(ctx, outpoint, &ctx.input_index());
+        REFUND_ANCHOR_HEIGHTS.save(ctx, outpoint, &inclusion.height);
+        REFUND_ANCHOR_WORK.save(ctx, outpoint, &anchor_work);
+    }
+
+    /// The active anchor, its height and recorded work, for a hold.
+    fn holdable_anchor(
+        ctx: &Ctx,
+        outpoint: &(Hash32, u32),
+        expected_revision: u64,
+    ) -> Result<(Hash32, u32, U256), VaultError> {
+        if REFUND_CLAIMS.may_load(ctx, outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyClaimed);
+        }
+        let anchor = REFUND_ANCHORS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)?;
+        if REFUND_ANCHOR_REVISIONS.may_load(ctx, outpoint) != Some(expected_revision) {
+            return Err(VaultError::RefundAnchorMismatch);
+        }
+        if anchor == Hash32::default() {
+            return Err(VaultError::RefundAnchorUnchanged);
+        }
+        let height = REFUND_ANCHOR_HEIGHTS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)?;
+        let recorded = REFUND_ANCHOR_WORK
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)?;
+        Ok((anchor, height, recorded))
+    }
+
+    fn put_on_hold(ctx: &mut Ctx, outpoint: &(Hash32, u32)) {
+        REFUND_ANCHORS.save(ctx, outpoint, &Hash32::default());
+        REFUND_ANCHOR_REVISIONS.save(ctx, outpoint, &ctx.input_index());
+    }
+
+    /// The recorded refund of a held anchor, for a re-anchor.
+    fn held_refund(
+        ctx: &Ctx,
+        outpoint: &(Hash32, u32),
+        expected_revision: u64,
+    ) -> Result<Hash32, VaultError> {
+        if REFUND_CLAIMS.may_load(ctx, outpoint).is_some() {
+            return Err(VaultError::RefundAlreadyClaimed);
+        }
+        let anchor = REFUND_ANCHORS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)?;
+        if REFUND_ANCHOR_REVISIONS.may_load(ctx, outpoint) != Some(expected_revision) {
+            return Err(VaultError::RefundAnchorMismatch);
+        }
+        if anchor != Hash32::default() {
+            return Err(VaultError::RefundAnchorMustBeHeld);
+        }
+        BITCOIN_REFUNDS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)
+    }
+
+    /// The claimed refund awaiting delivery.
+    fn deliverable_refund(
+        ctx: &Ctx,
+        outpoint: &(Hash32, u32),
+        claim_input: u64,
+    ) -> Result<Hash32, VaultError> {
+        if REFUND_DELIVERIES.may_load(ctx, outpoint).is_some() {
+            return Err(VaultError::RefundDeliveryExists);
+        }
+        if REFUND_CLAIMS.may_load(ctx, outpoint) != Some(claim_input) {
+            return Err(VaultError::RefundClaimMismatch);
+        }
+        BITCOIN_REFUNDS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundNotRecorded)
+    }
+
+    /// Records the delivery and emits the depositor's withdrawal.
+    fn deliver(
+        ctx: &mut Ctx,
+        outpoint: (Hash32, u32),
+        block_hash: [u8; 32],
+        commitment: Hash32,
+    ) -> Result<(), VaultError> {
+        let owner = FUNDING_OWNERS
+            .may_load(ctx, &outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        let depositor = DEPOSITORS
+            .may_load(ctx, &outpoint)
+            .ok_or(VaultError::UnknownVault)?;
+        let key = (owner, outpoint.0, outpoint.1);
+        let asset = ASSETS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
+        let amount = PAYOUTS
+            .may_load(ctx, &key)
+            .ok_or(VaultError::UnknownVault)?;
+        REFUND_DELIVERIES.save(ctx, &outpoint, &ctx.input_index());
+        REFUND_DELIVERY_BLOCKS.save(ctx, &outpoint, &Hash32::new(block_hash));
+        REFUND_DELIVERY_COMMITMENTS.save(ctx, &outpoint, &commitment);
+        ctx.withdraw(depositor, asset, U256::from(amount));
+        Ok(())
+    }
+
     /// Records the depositor's CSV refund proven through the block's
     /// witness commitment, and closes the payout path. Replaces the
     /// registrar's `record_bitcoin_refund` attestation.
@@ -508,41 +795,10 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
-        let owner = FUNDING_OWNERS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-        if REGISTRATIONS.may_load(ctx, &outpoint).is_none() {
-            return Err(VaultError::UnknownVault);
-        }
-        if BITCOIN_REFUNDS.may_load(ctx, &outpoint).is_some() {
-            return Err(VaultError::RefundAlreadyRecorded);
-        }
-        let key = (owner, funding_txid, funding_vout);
-        let funded_value = PAYOUTS
-            .may_load(ctx, &key)
-            .ok_or(VaultError::UnknownVault)?;
-        let refund_key = REFUND_KEYS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-        let funding_block = FUNDING_BLOCKS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-        let funding_height = FUNDING_HEIGHTS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-
+        let (owner, funded_value, refund_key, funding_block, funding_height) =
+            refund_terms(ctx, &outpoint)?;
         let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_witness(&REFUND_DEPTH, &WitnessProof::decode(proof)?)?;
-        check_csv_refund(
-            &inclusion.tx,
-            &RefundTerms {
-                funding_txid: funding_txid.to_bytes(),
-                funding_vout,
-                funded_value,
-                refund_key: refund_key.to_bytes(),
-                csv_delay: CSV_DELAY,
-            },
-        )?;
         // Funding at or below the checkpoint is final. Above it, the
         // presented chain must still hold the admitted block.
         if funding_height > chain.base().height
@@ -550,17 +806,45 @@ mod vault {
         {
             return Err(VaultError::FundingReorganized);
         }
-        if inclusion.height < funding_height + u32::from(CSV_DELAY) {
-            return Err(VaultError::InvalidBitcoinRefund);
-        }
-        BITCOIN_REFUNDS.save(ctx, &outpoint, &Hash32::new(inclusion.txid));
-        REFUND_ANCHORS.save(ctx, &outpoint, &Hash32::new(inclusion.block_hash));
-        REFUND_ANCHOR_REVISIONS.save(ctx, &outpoint, &ctx.input_index());
-        REFUND_ANCHOR_HEIGHTS.save(ctx, &outpoint, &inclusion.height);
-        REFUND_ANCHOR_WORK.save(ctx, &outpoint, &work(chain.tip().chain_work));
-        AUTHORIZATIONS.remove(ctx, &key);
+        let tip_work = work(chain.tip().chain_work);
+        record_refund(
+            ctx,
+            outpoint,
+            owner,
+            funded_value,
+            refund_key,
+            funding_height,
+            &inclusion,
+            tip_work,
+        )?;
         accept(ctx, &chain);
         Ok(())
+    }
+
+    /// Records a CSV refund whose block the checkpoint has passed, through
+    /// header links from that block to a stored checkpoint. Its funding is
+    /// final as well, because the refund spends it.
+    #[method]
+    pub fn record_final_bitcoin_refund(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        let outpoint = (funding_txid, funding_vout);
+        let (owner, funded_value, refund_key, _, funding_height) = refund_terms(ctx, &outpoint)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
+        let inclusion = chain.verify_witness(&WitnessProof::decode(proof)?)?;
+        record_refund(
+            ctx,
+            outpoint,
+            owner,
+            funded_value,
+            refund_key,
+            funding_height,
+            &inclusion,
+            final_work(),
+        )
     }
 
     /// Puts the anchor on hold when a heavier chain no longer holds its
@@ -574,33 +858,38 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
-        if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
-            return Err(VaultError::RefundAlreadyClaimed);
-        }
-        let anchor = REFUND_ANCHORS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
-        if REFUND_ANCHOR_REVISIONS.may_load(ctx, &outpoint) != Some(expected_revision) {
-            return Err(VaultError::RefundAnchorMismatch);
-        }
-        if anchor == Hash32::default() {
-            return Err(VaultError::RefundAnchorUnchanged);
-        }
-        let height = REFUND_ANCHOR_HEIGHTS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
-        let recorded = REFUND_ANCHOR_WORK
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
+        let (anchor, height, recorded) = holdable_anchor(ctx, &outpoint, expected_revision)?;
         let (chain, _) = presented(ctx, evidence)?;
         chain.check_reorganized(
             Work::from_be_bytes(recorded.to_be_bytes()),
             &anchor.to_bytes(),
             height,
         )?;
-        REFUND_ANCHORS.save(ctx, &outpoint, &Hash32::default());
-        REFUND_ANCHOR_REVISIONS.save(ctx, &outpoint, &ctx.input_index());
+        put_on_hold(ctx, &outpoint);
         accept(ctx, &chain);
+        Ok(())
+    }
+
+    /// Puts the anchor on hold when the checkpoint has passed its height on
+    /// a chain that holds another block there.
+    #[method]
+    pub fn hold_final_bitcoin_refund(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        expected_revision: u64,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        let outpoint = (funding_txid, funding_vout);
+        let (anchor, height, _) = holdable_anchor(ctx, &outpoint, expected_revision)?;
+        let (chain, _) = finalized(ctx, evidence)?;
+        let block = chain
+            .hash_at(height)
+            .ok_or(vault_spv::Error::BlockNotInChain)?;
+        if block == anchor.to_bytes() {
+            return Err(vault_spv::Error::BlockStillInChain.into());
+        }
+        put_on_hold(ctx, &outpoint);
         Ok(())
     }
 
@@ -615,31 +904,35 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
-        if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
-            return Err(VaultError::RefundAlreadyClaimed);
-        }
-        let anchor = REFUND_ANCHORS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
-        if REFUND_ANCHOR_REVISIONS.may_load(ctx, &outpoint) != Some(expected_revision) {
-            return Err(VaultError::RefundAnchorMismatch);
-        }
-        if anchor != Hash32::default() {
-            return Err(VaultError::RefundAnchorMustBeHeld);
-        }
-        let refund = BITCOIN_REFUNDS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
+        let refund = held_refund(ctx, &outpoint, expected_revision)?;
         let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
         }
-        REFUND_ANCHORS.save(ctx, &outpoint, &Hash32::new(inclusion.block_hash));
-        REFUND_ANCHOR_REVISIONS.save(ctx, &outpoint, &ctx.input_index());
-        REFUND_ANCHOR_HEIGHTS.save(ctx, &outpoint, &inclusion.height);
-        REFUND_ANCHOR_WORK.save(ctx, &outpoint, &work(chain.tip().chain_work));
+        set_anchor(ctx, &outpoint, &inclusion, work(chain.tip().chain_work));
         accept(ctx, &chain);
+        Ok(())
+    }
+
+    /// Anchors a held refund to a block at or below the checkpoint that
+    /// holds the same transaction.
+    #[method]
+    pub fn reanchor_final_bitcoin_refund(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        expected_revision: u64,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        let outpoint = (funding_txid, funding_vout);
+        let refund = held_refund(ctx, &outpoint, expected_revision)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
+        if inclusion.txid != refund.to_bytes() {
+            return Err(VaultError::InvalidBitcoinRefund);
+        }
+        set_anchor(ctx, &outpoint, &inclusion, final_work());
         Ok(())
     }
 
@@ -688,32 +981,12 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
-        if REFUND_DELIVERIES.may_load(ctx, &outpoint).is_some() {
-            return Err(VaultError::RefundDeliveryExists);
-        }
-        if REFUND_CLAIMS.may_load(ctx, &outpoint) != Some(claim_input) {
-            return Err(VaultError::RefundClaimMismatch);
-        }
-        let refund = BITCOIN_REFUNDS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::RefundNotRecorded)?;
+        let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
         let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
         }
-        let owner = FUNDING_OWNERS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-        let depositor = DEPOSITORS
-            .may_load(ctx, &outpoint)
-            .ok_or(VaultError::UnknownVault)?;
-        let key = (owner, funding_txid, funding_vout);
-        let asset = ASSETS.may_load(ctx, &key).ok_or(VaultError::UnknownVault)?;
-        let amount = PAYOUTS
-            .may_load(ctx, &key)
-            .ok_or(VaultError::UnknownVault)?;
-
         let tip = chain.tip();
         let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-refund-delivery/v1\0");
         hash.update(ctx.chain_id().to_bytes());
@@ -726,12 +999,40 @@ mod vault {
         hash.update(tip.hash);
         hash.update(tip.chain_work.to_be_bytes());
         let commitment = Hash32::new(hash.finalize().into());
-        REFUND_DELIVERIES.save(ctx, &outpoint, &ctx.input_index());
-        REFUND_DELIVERY_BLOCKS.save(ctx, &outpoint, &Hash32::new(inclusion.block_hash));
-        REFUND_DELIVERY_COMMITMENTS.save(ctx, &outpoint, &commitment);
         accept(ctx, &chain);
-        ctx.withdraw(depositor, asset, U256::from(amount));
-        Ok(())
+        deliver(ctx, outpoint, inclusion.block_hash, commitment)
+    }
+
+    /// Emits the depositor's withdrawal for a refund whose block the
+    /// checkpoint has passed, proven through header links to a stored
+    /// checkpoint.
+    #[method]
+    pub fn approve_final_refund_delivery(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        claim_input: u64,
+        evidence: &[u8],
+    ) -> Result<(), VaultError> {
+        let outpoint = (funding_txid, funding_vout);
+        let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
+        let (chain, proof) = finalized(ctx, evidence)?;
+        let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
+        if inclusion.txid != refund.to_bytes() {
+            return Err(VaultError::InvalidBitcoinRefund);
+        }
+        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-final-refund-delivery/v1\0");
+        hash.update(ctx.chain_id().to_bytes());
+        hash.update(ctx.contract_id().to_bytes());
+        hash.update(funding_txid.to_bytes());
+        hash.update(funding_vout.to_be_bytes());
+        hash.update(claim_input.to_be_bytes());
+        hash.update(refund.to_bytes());
+        hash.update(inclusion.block_hash);
+        hash.update(chain.top().to_be_bytes());
+        hash.update(chain.hash_at(chain.top()).expect("stored checkpoint"));
+        let commitment = Hash32::new(hash.finalize().into());
+        deliver(ctx, outpoint, inclusion.block_hash, commitment)
     }
 }
 
