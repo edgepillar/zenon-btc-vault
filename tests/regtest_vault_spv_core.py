@@ -9,13 +9,18 @@ the committed copy that the Rust verifier and contract tests read.
 The vault and refund match `vault-spv/tests/common/mod.rs`: the same keys,
 the same CSV leaf, and BIP 340 signatures without auxiliary randomness, as
 libsecp256k1 makes them. The Rust tests check that they are byte-identical.
+
+The `main` and `fork` commands mine the same two branches, one at a time, on
+a running node and for another chain ID and depositor. The devnet run of the
+vault mines them between its contract calls.
 """
 
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
-from regtest import CURVE_ORDER, require, start_regtest
+from regtest import CURVE_ORDER, BitcoinRPC, require, start_regtest
 from vault_evidence.proofs import write_private
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -159,9 +164,13 @@ class Transaction:
 
 
 class Vault:
-    """The Taproot vault: the cooperative key path and the depositor's CSV leaf."""
+    """The Taproot vault: the cooperative key path and the depositor's CSV leaf.
+    Its admission commitment binds `chain_id` and `depositor`."""
 
-    def __init__(self):
+    def __init__(self, chain_id=CHAIN_ID, depositor=DEPOSITOR):
+        require(len(chain_id) == 32 and len(depositor) == 20, "Expected a 32-byte chain ID and a 20-byte depositor")
+        self.chain_id = chain_id
+        self.depositor = depositor
         self.refund_key = xonly(point_mul(REFUND_SECRET))
         self.internal = point_mul(COOPERATIVE_SECRET)
         self.leaf = b"\x20" + self.refund_key + bytes([0xAD, 0x50 + CSV_DELAY, 0xB2])
@@ -174,7 +183,7 @@ class Vault:
     def commitment(self):
         """The contract's admission commitment for vout 0."""
         return hashlib.sha3_256(
-            b"zenon-btc-vault/spv-admission/v1\0" + CHAIN_ID + (0).to_bytes(4, "big") + DEPOSITOR + ZNN
+            b"zenon-btc-vault/spv-admission/v1\0" + self.chain_id + (0).to_bytes(4, "big") + self.depositor + ZNN
             + VAULT_SATS.to_bytes(8, "big") + RECIPIENT + self.refund_key + CSV_DELAY.to_bytes(2, "big")
         ).digest()
 
@@ -223,15 +232,14 @@ def contains(rpc, block, transaction):
     return transaction.txid()[::-1].hex() in rpc.call("getblock", block, 1)["tx"]
 
 
-def build(rpc):
+def mine_main(rpc, vault):
+    """Mines the main branch from genesis: the maturity blocks, the funding,
+    the CSV refund and its six descendants."""
     require(rpc.call("getblockhash", 0) == REGTEST_GENESIS, "Expected the regtest Bitcoin genesis")
+    require(rpc.call("getblockcount") == 0, "Expected a chain without blocks above genesis")
     address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
-    vault = Vault()
-
     main = [mine(rpc, address, height) for height in range(1, FUNDING_HEIGHT)]
-    coinbase = rpc.call("getblock", main[0], 2)["tx"][0]
-    require(coinbase["vout"][0]["scriptPubKey"]["hex"] == MINER_SCRIPT.hex(), "Expected the miner's coinbase")
-    funding = vault.funding(bytes.fromhex(coinbase["txid"])[::-1])
+    funding = vault.funding(coinbase_txid(rpc, main[0]))
     main.append(mine(rpc, address, FUNDING_HEIGHT, [funding]))
     main += [mine(rpc, address, height) for height in range(FUNDING_HEIGHT + 1, REFUND_HEIGHT)]
     refund = vault.refund(funding)
@@ -241,11 +249,16 @@ def build(rpc):
     require(contains(rpc, main[REFUND_HEIGHT - 1], refund), "Expected the refund at its height")
     print(f"PASS: Bitcoin Core accepted the vault funding at {FUNDING_HEIGHT} "
           f"and its CSV refund at {REFUND_HEIGHT}", flush=True)
-    main_blocks = [rpc.call("getblock", block, 0) for block in main]
+    return main, funding, refund
 
-    # The heavier branch replaces the refund's block with an empty one and
-    # reconfirms the same signed refund in the next block.
-    rpc.call("invalidateblock", main[REFUND_HEIGHT - 1])
+
+def mine_fork(rpc, refund):
+    """Mines the heavier branch: it replaces the refund's block with an
+    empty one and reconfirms the same signed refund in the next block."""
+    original = rpc.call("getblockhash", REFUND_HEIGHT)
+    require(contains(rpc, original, refund), "Expected the refund in the main branch")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    rpc.call("invalidateblock", original)
     fork = [mine(rpc, address, REFUND_HEIGHT, branch=1)]
     fork.append(mine(rpc, address, REFUND_HEIGHT + 1, [refund], branch=1))
     fork += [mine(rpc, address, height, branch=1) for height in range(REFUND_HEIGHT + 2, FORK_TIP + 1)]
@@ -253,7 +266,24 @@ def build(rpc):
     require(contains(rpc, fork[1], refund), "Expected the reconfirmed refund")
     print(f"PASS: the fork reconfirmed the same refund at {REFUND_HEIGHT + 1} "
           f"and became the active chain at {FORK_TIP}", flush=True)
-    fork_blocks = [rpc.call("getblock", block, 0) for block in fork]
+    return fork
+
+
+def coinbase_txid(rpc, block):
+    coinbase = rpc.call("getblock", block, 2)["tx"][0]
+    require(coinbase["vout"][0]["scriptPubKey"]["hex"] == MINER_SCRIPT.hex(), "Expected the miner's coinbase")
+    return bytes.fromhex(coinbase["txid"])[::-1]
+
+
+def build(rpc):
+    """Mines both branches with the contract tests' terms and returns the
+    committed fixture's text."""
+    vault = Vault()
+    mine_live(rpc, vault, "main")
+    main_blocks = [rpc.call("getblock", rpc.call("getblockhash", height), 0) for height in range(1, MAIN_TIP + 1)]
+    mine_live(rpc, vault, "fork")
+    fork_blocks = [rpc.call("getblock", rpc.call("getblockhash", height), 0)
+                   for height in range(REFUND_HEIGHT, FORK_TIP + 1)]
 
     lines = [
         "# Bitcoin Core regtest blocks for the vault SPV tests, mined by",
@@ -267,15 +297,62 @@ def build(rpc):
     return "".join(line + "\n" for line in lines)
 
 
+def contract_hash(display):
+    """A block hash or txid from Bitcoin Core's byte order to the contract's."""
+    return bytes.fromhex(display)[::-1].hex()
+
+
+def mine_live(rpc, vault, stage):
+    """Mines one branch on a running node and returns what the contract
+    calls need: the admission terms, the refund and the tip."""
+    if stage == "main":
+        main, funding, refund = mine_main(rpc, vault)
+        # Hashes go in the contract's byte order; the `Rpc` txids are in
+        # Bitcoin Core's, for `vault_evidence.spv_evidence --txid`.
+        result = {
+            "fundingTxid": funding.txid().hex(),
+            "fundingTxidRpc": funding.txid()[::-1].hex(),
+            "fundingVout": 0,
+            "payoutSats": VAULT_SATS,
+            "recipient": RECIPIENT.hex(),
+            "outputKey": vault.output_key.hex(),
+            "refundKey": vault.refund_key.hex(),
+            "commitment": vault.commitment().hex(),
+            "refundTxidRpc": refund.txid()[::-1].hex(),
+            "fundingHeight": FUNDING_HEIGHT,
+            "refundHeight": REFUND_HEIGHT,
+            "refundBlock": contract_hash(main[REFUND_HEIGHT - 1]),
+        }
+    else:
+        require(rpc.call("getblockcount") == MAIN_TIP, "Expected the main branch's tip")
+        funding = vault.funding(coinbase_txid(rpc, rpc.call("getblockhash", 1)))
+        fork = mine_fork(rpc, vault.refund(funding))
+        result = {"reanchorHeight": REFUND_HEIGHT + 1, "reanchorBlock": contract_hash(fork[1])}
+    result["tip"] = rpc.call("getblockcount")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("datadir", type=Path)
-    parser.add_argument("bitcoind", type=Path)
-    parser.add_argument("output", type=Path)
+    commands = parser.add_subparsers(dest="command", required=True)
+    fixture = commands.add_parser("fixture", help="mine both branches on a new node and write their blocks")
+    fixture.add_argument("datadir", type=Path)
+    fixture.add_argument("bitcoind", type=Path)
+    fixture.add_argument("output", type=Path)
+    for stage in ("main", "fork"):
+        live = commands.add_parser(stage, help=f"mine the {stage} branch on a running node")
+        live.add_argument("--rpc-port", type=int, required=True)
+        live.add_argument("--cookie", type=Path, required=True)
+        live.add_argument("--chain-id", type=bytes.fromhex, required=True)
+        live.add_argument("--depositor", type=bytes.fromhex, required=True)
     args = parser.parse_args()
-    with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
-        chain = build(rpc)
-    write_private(args.output, chain.encode("ascii"))
+    if args.command == "fixture":
+        with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
+            chain = build(rpc)
+        write_private(args.output, chain.encode("ascii"))
+        return
+    rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    print(json.dumps(mine_live(rpc, Vault(args.chain_id, args.depositor), args.command)), flush=True)
 
 
 if __name__ == "__main__":
