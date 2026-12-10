@@ -43,7 +43,7 @@ impl Network {
 
 /// A read-only view of one 80-byte header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Header<'a>(&'a [u8]);
+pub struct Header<'a>(pub(crate) &'a [u8]);
 
 impl<'a> Header<'a> {
     fn field(&self, offset: usize) -> u32 {

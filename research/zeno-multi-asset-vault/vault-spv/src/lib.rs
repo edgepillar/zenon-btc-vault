@@ -14,6 +14,7 @@
 
 mod chain;
 mod evidence;
+mod final_chain;
 mod hash;
 mod merkle;
 mod transaction;
@@ -22,6 +23,7 @@ mod vault;
 
 pub use chain::{BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE};
 pub use evidence::{split_evidence, Inclusion, TxProof, WitnessProof};
+pub use final_chain::FinalChain;
 pub use merkle::MAX_BRANCH_DEPTH;
 pub use transaction::{Input, Output, Transaction, Witness};
 pub use u256::U256;
@@ -62,4 +64,6 @@ pub enum Error {
     BelowCheckpoint,
     /// The presented chain still holds the recorded block.
     BlockStillInChain,
+    /// The headers do not end at the stored checkpoint they name.
+    UnknownCheckpoint,
 }

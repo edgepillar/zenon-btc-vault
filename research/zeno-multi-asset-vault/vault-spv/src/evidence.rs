@@ -1,4 +1,4 @@
-use crate::chain::{Depth, HeaderChain};
+use crate::chain::{Depth, Header, HeaderChain};
 use crate::hash::sha256d_parts;
 use crate::merkle::branch_root;
 use crate::transaction::Transaction;
@@ -155,11 +155,7 @@ impl<'a> HeaderChain<'a> {
         proof: &TxProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
         let header = self.buried(proof.height, depth)?;
-        let tx = parse_leaf(proof.tx)?;
-        let txid = tx.txid();
-        if branch_root(txid, proof.index, proof.branch)? != *header.merkle_root() {
-            return Err(Error::MerkleMismatch);
-        }
+        let (tx, txid) = prove_txid(&header, proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 
@@ -171,37 +167,8 @@ impl<'a> HeaderChain<'a> {
         proof: &WitnessProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
         let header = self.buried(proof.height, depth)?;
-        // Equal depths bind both branches to one tree, and position 0 is
-        // the coinbase, whose wtxid is defined as zero.
-        if proof.index == 0 || proof.branch.len() != proof.coinbase_branch.len() {
-            return Err(Error::MerkleMismatch);
-        }
-        let coinbase = parse_leaf(proof.coinbase)?;
-        let input = coinbase.input(0).ok_or(Error::Malformed)?;
-        if coinbase.input_count() != 1 || input.prev_txid != &[0; 32] || input.prev_vout != u32::MAX
-        {
-            return Err(Error::WitnessCommitment);
-        }
-        if branch_root(coinbase.txid(), 0, proof.coinbase_branch)? != *header.merkle_root() {
-            return Err(Error::MerkleMismatch);
-        }
-        // BIP141: the commitment is the last output that carries the prefix.
-        let commitment = coinbase
-            .outputs()
-            .filter(|output| {
-                output.script_pubkey.len() >= 38 && output.script_pubkey[..6] == WITNESS_COMMITMENT
-            })
-            .last()
-            .ok_or(Error::WitnessCommitment)?;
-        let tx = parse_leaf(proof.tx)?;
-        if !tx.has_witness() {
-            return Err(Error::WitnessCommitment);
-        }
-        let root = branch_root(tx.wtxid(), proof.index, proof.branch)?;
-        if sha256d_parts(&[&root, proof.reserved_value]) != commitment.script_pubkey[6..38] {
-            return Err(Error::WitnessCommitment);
-        }
-        Ok(self.inclusion(tx, tx.txid(), proof.height))
+        let (tx, txid) = prove_wtxid(&header, proof)?;
+        Ok(self.inclusion(tx, txid, proof.height))
     }
 
     fn inclusion(&self, tx: Transaction<'a>, txid: [u8; 32], height: u32) -> Inclusion<'a> {
@@ -213,4 +180,55 @@ impl<'a> HeaderChain<'a> {
             confirmations: self.tip().height - height + 1,
         }
     }
+}
+
+/// Proves a transaction's txid against a block header's Merkle root.
+pub(crate) fn prove_txid<'a>(
+    header: &Header<'_>,
+    proof: &TxProof<'a>,
+) -> Result<(Transaction<'a>, [u8; 32]), Error> {
+    let tx = parse_leaf(proof.tx)?;
+    let txid = tx.txid();
+    if branch_root(txid, proof.index, proof.branch)? != *header.merkle_root() {
+        return Err(Error::MerkleMismatch);
+    }
+    Ok((tx, txid))
+}
+
+/// Proves a transaction with its witnesses through the BIP141 commitment
+/// of a block, and returns it with its txid.
+pub(crate) fn prove_wtxid<'a>(
+    header: &Header<'_>,
+    proof: &WitnessProof<'a>,
+) -> Result<(Transaction<'a>, [u8; 32]), Error> {
+    // Equal depths bind both branches to one tree, and position 0 is
+    // the coinbase, whose wtxid is defined as zero.
+    if proof.index == 0 || proof.branch.len() != proof.coinbase_branch.len() {
+        return Err(Error::MerkleMismatch);
+    }
+    let coinbase = parse_leaf(proof.coinbase)?;
+    let input = coinbase.input(0).ok_or(Error::Malformed)?;
+    if coinbase.input_count() != 1 || input.prev_txid != &[0; 32] || input.prev_vout != u32::MAX {
+        return Err(Error::WitnessCommitment);
+    }
+    if branch_root(coinbase.txid(), 0, proof.coinbase_branch)? != *header.merkle_root() {
+        return Err(Error::MerkleMismatch);
+    }
+    // BIP141: the commitment is the last output that carries the prefix.
+    let commitment = coinbase
+        .outputs()
+        .filter(|output| {
+            output.script_pubkey.len() >= 38 && output.script_pubkey[..6] == WITNESS_COMMITMENT
+        })
+        .last()
+        .ok_or(Error::WitnessCommitment)?;
+    let tx = parse_leaf(proof.tx)?;
+    if !tx.has_witness() {
+        return Err(Error::WitnessCommitment);
+    }
+    let root = branch_root(tx.wtxid(), proof.index, proof.branch)?;
+    if sha256d_parts(&[&root, proof.reserved_value]) != commitment.script_pubkey[6..38] {
+        return Err(Error::WitnessCommitment);
+    }
+    Ok((tx, tx.txid()))
 }
