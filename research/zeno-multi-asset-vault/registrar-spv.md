@@ -20,6 +20,7 @@ its module or its evidence.
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
 | Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
+| Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json) |
 
 ## What the registrar checks today
 
@@ -240,7 +241,8 @@ measured.
 
 Not measured: a mainnet retarget header inside the contract (it adds one
 compact decode and scale; the pinned mainnet header range runs only on the
-host), mainnet coinbase transactions above the fixture's size, BIP340
+host), the gas of mainnet coinbases above the fixture's size (the open items
+give their sizes), BIP340
 verification in WASM, pure-WASM Groth16 verification, and the price of gas or
 storage quota.
 
@@ -555,6 +557,17 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
   so a final link can always need 64 headers. Hashing the coinbase from a
   SHA-256 midstate would carry only its end, but the proof must still show
   that the commitment is one of its outputs.
+
+  [`sample.py`](coinbase-sample/sample.py) measured the coinbases on
+  mainnet. It read every fourth block of the 2,016 up to height 979,560 from
+  mempool.space and checked each header and coinbase against their hashes
+  ([`sample.json`](coinbase-sample/sample.json)). The median stripped
+  coinbase was 401 bytes, the 99th percentile 1,013 bytes and the largest
+  1,878 bytes. All six above 1,000 bytes came from OCEAN, which pays its
+  miners from the coinbase. Every sampled block left room for a 64-header
+  final link next to the vault's 233-byte refund, but the largest coinbase,
+  in a 13-level block, left exactly 64. Eleven blocks had 14 levels, where
+  the limit is 1,848 bytes, so an OCEAN block of that depth would not fit.
 - The release binds `ctx.contract_id()` in the admission commitment. The
   probe and the SPV-checked vault bind only the chain ID, because the harness
   assigns the contract ID from the number of deployment chunks, which the
