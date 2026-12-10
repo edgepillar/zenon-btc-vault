@@ -12,7 +12,8 @@ libsecp256k1 makes them. The Rust tests check that they are byte-identical.
 
 The `main` and `fork` commands mine the same two branches, one at a time, on
 a running node and for another chain ID and depositor. The devnet run of the
-vault mines them between its contract calls.
+vault mines them between its contract calls, and `extend` mines further
+blocks on the fork.
 """
 
 import argparse
@@ -332,6 +333,16 @@ def mine_live(rpc, vault, stage):
     return result
 
 
+def extend(rpc, blocks):
+    """Mines `blocks` more empty blocks on the fork, past its tip at 120."""
+    tip = rpc.call("getblockcount")
+    require(tip >= FORK_TIP and blocks > 0, "Expected the fork's tip and at least one block")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    for height in range(tip + 1, tip + blocks + 1):
+        mine(rpc, address, height, branch=1)
+    return {"tip": rpc.call("getblockcount")}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -345,6 +356,10 @@ def main():
         live.add_argument("--cookie", type=Path, required=True)
         live.add_argument("--chain-id", type=bytes.fromhex, required=True)
         live.add_argument("--depositor", type=bytes.fromhex, required=True)
+    more = commands.add_parser("extend", help="mine more blocks on the fork on a running node")
+    more.add_argument("--rpc-port", type=int, required=True)
+    more.add_argument("--cookie", type=Path, required=True)
+    more.add_argument("--blocks", type=int, default=1)
     args = parser.parse_args()
     if args.command == "fixture":
         with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
@@ -352,6 +367,9 @@ def main():
         write_private(args.output, chain.encode("ascii"))
         return
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    if args.command == "extend":
+        print(json.dumps(extend(rpc, args.blocks)), flush=True)
+        return
     print(json.dumps(mine_live(rpc, Vault(args.chain_id, args.depositor), args.command)), flush=True)
 
 

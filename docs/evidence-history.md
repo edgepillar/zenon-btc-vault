@@ -110,6 +110,13 @@ supplement in their Verify, Archives and Run logs sections.
 [2026-12-10 SPV manifest](evidence-archive-manifest-2026-12-10-spv.json) ·
 [2026-12-10 SPV checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv)
 
+The second devnet run of the SPV-checked vault, which reads its checkpoint
+from the vault's proven state, followed with its run log and receipt
+artifact in a fifth supplement of the same form. The receipt matches the
+copy in the repository byte for byte.
+[2026-12-10 SPV devnet manifest](evidence-archive-manifest-2026-12-10-spv-devnet.json) ·
+[2026-12-10 SPV devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv-devnet)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

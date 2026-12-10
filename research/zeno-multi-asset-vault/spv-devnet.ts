@@ -2,18 +2,24 @@
 // Bitcoin Core regtest mines the vault's funding and CSV refund for the
 // devnet's chain ID and depositor, then a heavier branch that reconfirms the
 // refund one block later. `vault_evidence.spv_evidence` builds each call's
-// evidence from the node. The delivery's withdrawal is relayed, released and
-// received on L1.
+// evidence from the node, for the checkpoint that the flow reads from the
+// vault's proven state. The delivery's withdrawal is relayed, released and
+// received on L1. Two more advances, the second by one block, then show
+// which checkpoint hashes the vault keeps.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult } from "zeno-client"
+import {
+  contractId, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1, type ReceiptResult,
+} from "zeno-client"
 import { AccountBlockTemplate, Hash, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import { CHAIN_ID, DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
-import { PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, type Ctx } from "./lib.js"
+import {
+  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
+} from "./lib.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -27,7 +33,8 @@ const BITCOIN_EVIDENCE = 1
 const STALE_CHAIN = "04"
 const FUNDING_MISMATCH = "0c"
 const REFUND_DELIVERY_EXISTS = 24
-// The first advance stops this many blocks above the genesis checkpoint.
+// The first advance stops this many blocks above the genesis checkpoint, and
+// the vault keeps the checkpoint hashes at its multiples.
 const MAX_ADVANCE = 64
 
 type Args = Parameters<typeof prepareCall>[2]
@@ -58,6 +65,13 @@ interface Evidence {
   method: string
   evidence: string
   checkpoint?: number
+}
+
+interface CheckpointRecord {
+  after: string
+  height: number
+  batch: number
+  kept: Record<string, boolean>
 }
 
 interface CallRecord {
@@ -202,22 +216,55 @@ async function spvVault(ctx: Ctx) {
   const depositor = hex(user.address.getBytes())
   assert.equal(depositor.length, 40)
 
+  // The relayer reads the checkpoint from the vault's state, proven against
+  // the batch root that Settlement records, instead of tracking it.
+  const leaf = async (name: string, keys: Args = []) => {
+    const read = await ctx.contracts.storage(contract, hex(zenoSelectorV1.storageKey(vault.iface, name, keys)), "latest")
+    verified(read, 1)
+    return read
+  }
+  const checkpoint = async () => {
+    const read = await leaf("checkpoint_fields")
+    // Until the first advance the vault starts at its constant regtest genesis.
+    const height = read.result.value === null ? 0 : Buffer.from(read.result.value, "hex").readUInt32BE(0)
+    return { height, batch: read.batchId }
+  }
+  const checkpoints: CheckpointRecord[] = []
+  const expectKept = async (after: string, height: number, kept: Record<number, boolean>) => {
+    const current = await checkpoint()
+    assert.equal(current.height, height, `checkpoint after ${after}`)
+    const found: Record<string, boolean> = {}
+    for (const [stored, expected] of Object.entries(kept)) {
+      found[stored] = (await leaf("checkpoint_hashes", [Number(stored)])).result.present
+      assert.equal(found[stored], expected, `checkpoint hash ${stored} after ${after}`)
+    }
+    const record = { after, height, batch: current.batch, kept: found }
+    checkpoints.push(record)
+    console.log("SPV_VAULT_CHECKPOINT", JSON.stringify(record))
+  }
+
   const bitcoin = await startBitcoin()
-  let stored = [0]
   const node = ["--rpc-port", String(bitcoin.port), "--cookie", bitcoin.cookie]
   const mine = (stage: "main" | "fork") =>
     python<MainBranch & ForkBranch>(["tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", depositor])
-  const prove = (method: string, ...flags: string[]) =>
-    python<Evidence>(["vault_evidence.spv_evidence", ...node, "--stored", stored.join(","), method, ...flags])
+  const prove = async (method: string, ...flags: string[]) => {
+    const { height } = await checkpoint()
+    return python<Evidence>(["vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), method, ...flags])
+  }
+  const advance = async (label: string, ...flags: string[]) => {
+    const built = await prove("advance_checkpoint", ...flags)
+    await call(relayer, "advance_checkpoint", [Buffer.from(built.evidence, "hex")], { evidence: built.evidence })
+    assert.ok(built.checkpoint !== undefined)
+    console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label, checkpoint: built.checkpoint }))
+    return built.checkpoint
+  }
   try {
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
 
     // One advance over a full payload moves the checkpoint MAX_ADVANCE blocks.
-    const advance = await prove("advance_checkpoint")
-    assert.equal(advance.checkpoint, MAX_ADVANCE)
-    await call(relayer, "advance_checkpoint", [Buffer.from(advance.evidence, "hex")], { evidence: advance.evidence })
-    stored = [0, MAX_ADVANCE]
+    assert.equal(await advance("first"), MAX_ADVANCE)
+    await expectKept("the first advance", MAX_ADVANCE, { [MAX_ADVANCE]: true })
 
     const admission = await prove("admit_funding", "--txid", main.fundingTxidRpc)
     assert.equal(admission.method, "admit_funding")
@@ -310,10 +357,20 @@ async function spvVault(ctx: Ctx) {
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
 
+    // The fork's tip at 120 moves the checkpoint to 113. One more block lets
+    // an advance move it one block, which drops block 113's hash: only the
+    // multiples of MAX_ADVANCE and the current checkpoint stay stored.
+    assert.equal(await advance("to the fork's tip"), 113)
+    await expectKept("the advance to the fork's tip", 113, { [MAX_ADVANCE]: true, 113: true })
+    const extended = await python<{ tip: number }>(["tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "1"])
+    assert.equal(extended.tip, 121)
+    assert.equal(await advance("one block"), 114)
+    await expectKept("the one-block advance", 114, { [MAX_ADVANCE]: true, 113: false, 114: true })
+
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
-      bitcoin: { core: bitcoin.version, depositor, main, fork, stored }, calls,
+      bitcoin: { core: bitcoin.version, depositor, main, fork }, checkpoints, calls,
       delivery: {
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
         sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
