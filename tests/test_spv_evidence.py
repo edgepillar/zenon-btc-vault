@@ -103,25 +103,25 @@ class RelayerTests(unittest.TestCase):
     tests in `contract-spv/src/tests/core_chain.rs` pass to the vault."""
 
     def test_recent_evidence_above_the_checkpoint(self):
-        stored = [0, 93]
+        stored = [0, 64]
         funding = argument("funding_txid")
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
         self.assertEqual(
             prove(main_chain(103), "admit_funding", stored, txid=funding),
-            ("admit_funding", evidence(heights("main_headers", 94, 103), argument("funding_proof"))))
+            ("admit_funding", evidence(heights("main_headers", 65, 103), argument("funding_proof"))))
         self.assertEqual(
             prove(main_chain(), "record_bitcoin_refund", stored, txid=refund),
-            ("record_bitcoin_refund", evidence(heights("main_headers", 94, 114), argument("refund_witness"))))
+            ("record_bitcoin_refund", evidence(heights("main_headers", 65, 114), argument("refund_witness"))))
         fork = fork_chain(115)
         self.assertEqual(
             prove(fork, "hold_bitcoin_refund", stored, height=FORK_HEIGHT),
-            ("hold_bitcoin_refund", evidence(heights("fork_headers", 94, 115))))
-        reanchor = evidence(heights("fork_headers", 94, 115), argument("reconfirmed_proof"))
+            ("hold_bitcoin_refund", evidence(heights("fork_headers", 65, 115))))
+        reanchor = evidence(heights("fork_headers", 65, 115), argument("reconfirmed_proof"))
         for call in ("reanchor_bitcoin_refund", "approve_refund_delivery"):
             self.assertEqual(prove(fork, call, stored, txid=refund), (call, reanchor))
 
     def test_final_evidence_at_or_below_the_checkpoint(self):
-        stored = [0, 93, 113]
+        stored = [0, 64, 113]
         fork = fork_chain()
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
         self.assertEqual(
@@ -138,14 +138,17 @@ class RelayerTests(unittest.TestCase):
              final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof"))))
         # A lower stored checkpoint gives a shorter link.
         self.assertEqual(
-            prove(fork, "hold_bitcoin_refund", [0, 93, 110, 113], height=FORK_HEIGHT),
+            prove(fork, "hold_bitcoin_refund", [0, 64, 110, 113], height=FORK_HEIGHT),
             ("hold_final_bitcoin_refund", final_evidence(110, heights("fork_headers", 108, 110))))
 
     def test_advances_within_one_payload(self):
-        self.assertEqual(advance(main_chain(100), 0), evidence(heights("main_headers", 1, 100)))
+        # The contract tests' first advance: 100 headers, capped at block 64.
+        self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 64))
         # Past 102 headers the payload is full; the rest waits for the next advance.
-        self.assertEqual(advance(main_chain(), 0), evidence(heights("main_headers", 1, 102)))
-        self.assertEqual(advance(main_chain(), 95), evidence(heights("main_headers", 96, 114)))
+        self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 102)), 64))
+        self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
+        # The second advance along the fork stores block 113.
+        self.assertEqual(advance(fork_chain(), 64), (evidence(heights("fork_headers", 65, 120)), 113))
         with self.assertRaisesRegex(RegtestError, "too close"):
             advance(main_chain(103), 96)
 
@@ -154,17 +157,17 @@ class RelayerTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
             prove(main_chain(103), "admit_funding", [0], txid=argument("funding_txid"))
         with self.assertRaisesRegex(RegtestError, "hold takes the anchor height"):
-            prove(main_chain(), "hold_bitcoin_refund", [0, 93], txid=argument("funding_txid"))
+            prove(main_chain(), "hold_bitcoin_refund", [0, 64], txid=argument("funding_txid"))
         with self.assertRaisesRegex(LookupError, "not in the loaded blocks"):
-            prove(main_chain(101), "admit_funding", [0, 93], txid=argument("funding_txid"))
+            prove(main_chain(101), "admit_funding", [0, 64], txid=argument("funding_txid"))
 
     def test_reads_the_node_over_rpc(self):
         rpc = FakeRPC(FORK)
-        chain = Chain.from_rpc(rpc, 94)
-        self.assertEqual((chain.start, chain.tip_height), (94, 120))
-        self.assertEqual(chain.headers(94, 120), heights("fork_headers", 94, 120))
+        chain = Chain.from_rpc(rpc, 65)
+        self.assertEqual((chain.start, chain.tip_height), (65, 120))
+        self.assertEqual(chain.headers(65, 120), heights("fork_headers", 65, 120))
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid[::-1].hex()
-        argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--stored", "0,93,113",
+        argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--stored", "0,64,113",
                 "approve_refund_delivery", "--txid", refund]
         output = io.StringIO()
         with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \

@@ -59,6 +59,14 @@ const REFUND_DEPTH: Depth = Depth {
 /// blocks. With the probe's six, the advance that a refund's seventh
 /// confirmation allows would move the checkpoint onto the refund block.
 const CHECKPOINT_DEPTH: u32 = 7;
+/// The most blocks one advance moves the checkpoint. A final proof carries
+/// the headers from its block up to the next stored checkpoint, so the gap
+/// between stored checkpoints bounds it. 64 headers take 5,120 bytes and
+/// leave about 3 KB of the 8,192-byte payload for a witness proof from a
+/// full mainnet block. Without the bound, one permissionless advance over a
+/// full payload would move the checkpoint 95 blocks, past what a final
+/// witness proof can link, and strand refunds in the blocks it skipped.
+const MAX_ADVANCE: u32 = 64;
 
 #[contract]
 mod vault {
@@ -399,11 +407,16 @@ mod vault {
     }
 
     /// Moves the checkpoint to a block `CHECKPOINT_DEPTH` below the
-    /// presented tip. Reorganizations below it can no longer be followed.
+    /// presented tip, or `MAX_ADVANCE` blocks above the current one if that
+    /// is lower. Reorganizations below it can no longer be followed.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let (chain, _) = presented(ctx, evidence)?;
-        let height = chain.tip().height.saturating_sub(CHECKPOINT_DEPTH);
+        let height = chain
+            .tip()
+            .height
+            .saturating_sub(CHECKPOINT_DEPTH)
+            .min(chain.base().height.saturating_add(MAX_ADVANCE));
         if height <= chain.base().height {
             return Err(VaultError::Checkpoint);
         }

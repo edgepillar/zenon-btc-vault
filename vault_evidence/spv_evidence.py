@@ -32,8 +32,10 @@ from regtest import BitcoinRPC, require
 HEADER_SIZE = 80
 MAX_PAYLOAD = 8192
 MAX_BRANCH_DEPTH = 20
-# The contract stores a checkpoint this many blocks below a presented tip.
+# The contract stores a checkpoint this many blocks below a presented tip,
+# and one advance moves it at most MAX_ADVANCE blocks.
 CHECKPOINT_DEPTH = 7
+MAX_ADVANCE = 64
 WITNESS_COMMITMENT = bytes.fromhex("6a24aa21a9ed")
 
 # Payload bytes besides the evidence: the 4-byte selector, the call's other
@@ -258,13 +260,15 @@ def _fit(call, argument):
 
 
 def advance(chain, checkpoint_height):
-    """`advance_checkpoint` evidence: the headers above the checkpoint up to
-    the tip, or as many as one payload holds."""
+    """`advance_checkpoint` evidence, with the height the contract will
+    store: the headers above the checkpoint up to the tip, or as many as one
+    payload holds."""
     room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
     last = min(chain.tip_height, checkpoint_height + room)
     require(last - CHECKPOINT_DEPTH > checkpoint_height,
             "The tip is too close to the checkpoint to advance it")
-    return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
+    stored = min(last - CHECKPOINT_DEPTH, checkpoint_height + MAX_ADVANCE)
+    return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last))), stored
 
 
 def _final_top(stored, height):
@@ -307,10 +311,11 @@ def main():
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     chain = Chain.from_rpc(rpc, stored[0] + 1)
     if args.call == "advance_checkpoint":
-        method, argument = args.call, advance(chain, stored[-1])
-    else:
-        txid = bytes.fromhex(args.txid)[::-1] if args.txid else None
-        method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height)
+        argument, checkpoint = advance(chain, stored[-1])
+        print(json.dumps({"method": args.call, "evidence": argument.hex(), "checkpoint": checkpoint}))
+        return
+    txid = bytes.fromhex(args.txid)[::-1] if args.txid else None
+    method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height)
     print(json.dumps({"method": method, "evidence": argument.hex()}))
 
 

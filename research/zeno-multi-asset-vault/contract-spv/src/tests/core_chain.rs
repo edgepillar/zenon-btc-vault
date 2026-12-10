@@ -8,6 +8,8 @@ use super::*;
 const CORE: &str = include_str!("../../core-fixture.txt");
 const FUNDING_HEIGHT: usize = 102;
 const REFUND_HEIGHT: usize = 108;
+/// The first advance stops `MAX_ADVANCE` blocks above the genesis checkpoint.
+const FIRST_CHECKPOINT: usize = 64;
 
 fn core(name: &str) -> Vec<u8> {
     unhex(value(CORE, name))
@@ -55,7 +57,9 @@ fn register(domain: &mut TestDomain, contract: &Contract) -> U256 {
 }
 
 /// Core's maturity blocks put the funding far above the genesis checkpoint,
-/// so an advance over the first 100 headers comes first and stores block 93.
+/// so an advance over the first 100 headers comes first. It would put the
+/// checkpoint at 93, seven blocks below the presented tip, but one advance
+/// moves it at most 64 blocks, so it stores block 64.
 fn advance_past_maturity(domain: &mut TestDomain, contract: &Contract) {
     let relayer = domain.account(0xC3);
     let headers = evidence(&heights(&core("main_headers"), 1, 100), &[]);
@@ -90,8 +94,20 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
             admission(alice.address(), &from_genesis),
         )
         .assert_error(&bitcoin(DISCONNECTED));
-    // The funding block and one descendant, above the checkpoint at 93.
-    let admit = evidence(&heights(&main, 94, FUNDING_HEIGHT + 1), &funding_proof);
+    let above_93 = evidence(&heights(&main, 94, FUNDING_HEIGHT + 1), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), &above_93),
+        )
+        .assert_error(&bitcoin(DISCONNECTED));
+    // The funding block and one descendant, above the checkpoint at 64.
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &funding_proof,
+    );
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -111,7 +127,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
 
     // The refund at 108 and its six descendants close the payout path.
     let record = evidence(
-        &heights(&main, 94, REFUND_HEIGHT + 6),
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
         &core("refund_witness"),
     );
     let receipt = domain.call(
@@ -128,7 +144,10 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
 
     // Core's heavier fork drops block 108, so the anchor goes on hold.
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
-    let hold = evidence(&heights(&fork, 94, REFUND_HEIGHT + 7), &[]);
+    let hold = evidence(
+        &heights(&fork, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 7),
+        &[],
+    );
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -138,7 +157,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
     report("core hold_bitcoin_refund", hold.len(), &receipt);
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     let stale = evidence(
-        &heights(&main, 94, REFUND_HEIGHT + 6),
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
         &core("refund_proof"),
     );
     domain
@@ -151,7 +170,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
         .assert_error(&bitcoin(STALE_CHAIN));
     // The same signed refund, reconfirmed at 109 with six descendants.
     let reanchor = evidence(
-        &heights(&fork, 94, REFUND_HEIGHT + 7),
+        &heights(&fork, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 7),
         &core("reconfirmed_proof"),
     );
     let receipt = domain.call(
@@ -203,7 +222,7 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     // A second advance to the fork's tip at 120 stores block 113, past the
     // funding and the reconfirmed refund, before anyone proves either.
     advance_past_maturity(&mut domain, &contract);
-    let headers = evidence(&heights(&fork, 94, 120), &[]);
+    let headers = evidence(&heights(&fork, FIRST_CHECKPOINT + 1, 120), &[]);
     domain
         .call(
             &contract,
