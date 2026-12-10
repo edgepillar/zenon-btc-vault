@@ -9,6 +9,11 @@
   The isolated devnet accepted the seven-call batch at Momentum 140. The
   same run verified Proof B and confirmed both original Bitcoin packages.
   [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957)
+- [PR #51](https://github.com/edgepillar/zenon-btc-vault/pull/51) is frozen at
+  [`vault-payable-core-2026-12-10`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-core-2026-12-10).
+  Its hosted Core proof reached the job's time limit, so the recursion and
+  Groth16 handoff never ran.
+  [Payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
