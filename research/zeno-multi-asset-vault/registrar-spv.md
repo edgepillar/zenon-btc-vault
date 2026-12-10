@@ -532,7 +532,12 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
   final link, the payload leaves room for a coinbase of about 1.9 KB in a
   13-level block. A pool that pays many miners from its coinbase can exceed
   that. A refund in such a block must then be recorded before the
-  checkpoint passes it, or relayers must advance in smaller steps.
+  checkpoint passes it. Smaller advances do not help: fork choice makes an
+  advance present at least the best tip that any call has shown, and an
+  advance drops the previous checkpoint's hash unless it is a multiple of 64,
+  so a final link can always need 64 headers. Hashing the coinbase from a
+  SHA-256 midstate would carry only its end, but the proof must still show
+  that the commitment is one of its outputs.
 - The release binds `ctx.contract_id()` in the admission commitment. The
   probe and the SPV-checked vault bind only the chain ID, because the harness
   assigns the contract ID from the number of deployment chunks, which the
