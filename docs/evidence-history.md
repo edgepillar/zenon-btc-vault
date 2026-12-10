@@ -117,6 +117,17 @@ copy in the repository byte for byte.
 [2026-12-10 SPV devnet manifest](evidence-archive-manifest-2026-12-10-spv-devnet.json) ·
 [2026-12-10 SPV devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv-devnet)
 
+The [public research brief](https://edgepillar.com/zenon-btc-vault-research/),
+reviewed on 2026-12-06, links 16 workflow runs. Eight of them were not in the
+archive: a Taproot regtest run on `main`, a witness-encrypted release
+dispatch and its proof and payout replay, a Settlement acceptance, a
+wallet-disabled two-vault confirmation, a Taproot receipt test, a confirmed
+release dispatch and the two-party Lane A verification. A sixth supplement holds their log archives
+in the same form; the other eight and the one artifact that the brief cites
+were already archived.
+[2026-12-10 brief manifest](evidence-archive-manifest-2026-12-10-brief.json) ·
+[2026-12-10 brief checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-brief)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

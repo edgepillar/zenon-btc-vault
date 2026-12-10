@@ -1,0 +1,155 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-10",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [],
+ "logs": [
+  {
+   "run": 46727004272,
+   "attempt": 1,
+   "asset": "46727004272-attempt-1-logs.zip",
+   "bytes": 303569,
+   "sha256": "a5d5f7b3ba63c19e6077a9b9374f0d28f3dbbcabd21295a8429094a24bdaa388",
+   "files": 14,
+   "unpacked_bytes": 1854598,
+   "workflow": "zeno-release-e2e.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "198f80f44eb89c38b6e7382375c4ffa242602d5d",
+   "created_at": "2026-12-01T19:30:04Z",
+   "conclusion": "failure",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46727004272"
+  },
+  {
+   "run": 46797083700,
+   "attempt": 1,
+   "asset": "46797083700-attempt-1-logs.zip",
+   "bytes": 9902,
+   "sha256": "e6ec3374d9e9cd4090fc7362aab496a6fa5b812b10e401661339c4d00fbc0cd5",
+   "files": 2,
+   "unpacked_bytes": 39057,
+   "workflow": "zeno-checks.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "ae47f0d916e718008da5e4bcacdff70934a5b9f5",
+   "created_at": "2026-12-02T02:42:31Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46797083700"
+  },
+  {
+   "run": 46819172470,
+   "attempt": 1,
+   "asset": "46819172470-attempt-1-logs.zip",
+   "bytes": 6765,
+   "sha256": "25c5df56ab83da0dc7ece87b45e35be91ec9d1b202986ed2620a129134681ee1",
+   "files": 2,
+   "unpacked_bytes": 27624,
+   "workflow": "regtest.yml",
+   "event": "push",
+   "head_sha": "4282af798adec57c86766142143021d65ae3f49a",
+   "created_at": "2026-12-02T05:43:17Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46819172470"
+  },
+  {
+   "run": 46928586296,
+   "attempt": 1,
+   "asset": "46928586296-attempt-1-logs.zip",
+   "bytes": 25113,
+   "sha256": "9260fed23a3c80ea376d62e3f49b089df14da970b9fab2e17b24e7865f4798a3",
+   "files": 4,
+   "unpacked_bytes": 97774,
+   "workflow": "zeno-multi-asset.yml",
+   "event": "push",
+   "head_sha": "b2c12f9d3abf05a2dc1da7bf975a51ce6100e88c",
+   "created_at": "2026-12-02T16:46:58Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46928586296"
+  },
+  {
+   "run": 46940295960,
+   "attempt": 1,
+   "asset": "46940295960-attempt-1-logs.zip",
+   "bytes": 291535,
+   "sha256": "066ebd15c76a5f01810b2c3eea28108b08fc393500f50f409906994d5ab6df90",
+   "files": 8,
+   "unpacked_bytes": 2253255,
+   "workflow": "zeno-payable-recursion.yml",
+   "event": "push",
+   "head_sha": "06d5d85143f151b8f0e0981ed076c98c0d09938d",
+   "created_at": "2026-12-02T18:27:22Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/46940295960"
+  },
+  {
+   "run": 47183711150,
+   "attempt": 1,
+   "asset": "47183711150-attempt-1-logs.zip",
+   "bytes": 8898,
+   "sha256": "bef2ceda3096906486c407984eeeaeb48c9202f3f70b1b400a206f285e9aefe5",
+   "files": 2,
+   "unpacked_bytes": 33933,
+   "workflow": "regtest.yml",
+   "event": "pull_request",
+   "head_sha": "00873d19323d524b45ef5f0c9de549680268f963",
+   "created_at": "2026-12-03T19:19:26Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47183711150"
+  },
+  {
+   "run": 47358549532,
+   "attempt": 1,
+   "asset": "47358549532-attempt-1-logs.zip",
+   "bytes": 221003,
+   "sha256": "2530dabe452b2e300b24ca864b07c8a6204ed33b70ab5cf6509e29ce6fb2a761",
+   "files": 12,
+   "unpacked_bytes": 1417213,
+   "workflow": "zeno-release-e2e.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "19789abac08d2c24a56d1afda0b7038d289983d7",
+   "created_at": "2026-12-04T14:52:19Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47358549532"
+  },
+  {
+   "run": 47509371244,
+   "attempt": 1,
+   "asset": "47509371244-attempt-1-logs.zip",
+   "bytes": 16342,
+   "sha256": "2f15691ac62362b3bb0cf4e3b73fb2fef9a46d1e0611239adaf38d76c3134486",
+   "files": 2,
+   "unpacked_bytes": 79726,
+   "workflow": "lane-a-ptlc.yml",
+   "event": "pull_request",
+   "head_sha": "3b3841bc3ecff902ec874fe66ba0797f1400ca1b",
+   "created_at": "2026-12-05T10:26:19Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited by the public research brief that docs/evidence-history.md links"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47509371244"
+  }
+ ]
+}
