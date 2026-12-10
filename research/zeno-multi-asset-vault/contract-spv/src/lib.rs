@@ -48,8 +48,11 @@ const REFUND_DEPTH: Depth = Depth {
     confirmations: 7,
     minimum_work: Work::ZERO,
 };
-/// An advanced checkpoint trails the presented tip by this many blocks.
-const CHECKPOINT_DEPTH: u32 = 6;
+/// An advanced checkpoint trails the presented tip by this many blocks. The
+/// design requires at least the deepest call's depth, the refund's seven
+/// blocks. With the probe's six, the advance that a refund's seventh
+/// confirmation allows would move the checkpoint onto the refund block.
+const CHECKPOINT_DEPTH: u32 = 7;
 
 #[contract]
 mod vault {

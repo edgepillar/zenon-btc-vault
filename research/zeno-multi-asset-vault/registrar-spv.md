@@ -265,7 +265,7 @@ relay the evidence.
 | `approve_refund_delivery` | `approve_refund_delivery` with the refund proof on the best chain |
 | None | `advance_checkpoint` |
 
-It differs from the probe in three ways:
+It differs from the probe in four ways:
 
 - No caller sets the checkpoint. Until the first `advance_checkpoint`, the
   evidence starts at the constant `CHECKPOINT`, the regtest genesis block. A
@@ -277,6 +277,9 @@ It differs from the probe in three ways:
   claim it.
 - A claim fixes the anchor that it used, as in the registrar-backed contract.
   `REFUND_DELIVERY_BLOCKS` keeps the block that proved the refund at delivery.
+- The checkpoint trails the presented tip by seven blocks instead of six. The
+  section on reorganization depth asks for at least the deepest call's depth,
+  which is the refund's seven blocks.
 
 [`check.sh`](contract-spv/check.sh) builds the vault with the pinned SDK and
 executor. It then runs the executor tests on the probe's fixture. The
@@ -292,6 +295,15 @@ authorization rules to two vaults. The `spv-vault` job of the
 
 ## Open items
 
+- A proof needs its block above the checkpoint, because the checkpoint keeps
+  no header to prove inclusion against. Anyone may advance the checkpoint, and
+  once it passes a block that a pending call needs, that call can no longer
+  succeed. The pending call might be a funding admission, a refund record, a
+  re-anchor or a refund delivery. A refund recorded but not yet delivered
+  would then leave the depositor's deposit in the contract. With `D = 7` the
+  window after a refund's seventh confirmation can be one block. A fix keeps
+  every checkpoint hash and accepts a proof for a block at or below the
+  checkpoint through the header links from that block to a stored checkpoint.
 - The release binds `ctx.contract_id()` in the admission commitment. The
   probe and the SPV-checked vault bind only the chain ID, because the harness
   assigns the contract ID from the number of deployment chunks, which the
