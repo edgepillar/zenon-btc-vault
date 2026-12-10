@@ -207,6 +207,12 @@ average. A relayer that only advances in 64-block steps has `R` = 64, and
 with `D` = 7 that is a 12.5 percent share. In the week up to height 979,560,
 AntPool, Foundry USA and F2Pool each mined more than 16 percent of blocks.
 
+Frequent refreshes cost gas. A one-block advance on Core's chain costs
+1,357,829 gas, so refreshing every block takes about 196 million gas a day.
+An advance in 64-block steps presents about 71 headers. The devnet's
+56-header advance cost 3,677,679 gas, and 15 more headers at 49,680 gas each
+bring that to about 4.4 million, or about 10 million gas a day.
+
 A forged refund costs one block less, the refund block and six
 descendants, about 22 BTC, but affects one vault. The depositor controls
 when it records, claims and approves, and no call can hold an anchor after
@@ -631,6 +637,7 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
 - A standing relayer that keeps the checkpoint and best tip current and pays
   its gas. The devnet run reads the checkpoint from the vault's proven state
   and submits the evidence that `spv_evidence.py` builds, but only for the
-  calls of one vault. Relaying 144 headers a day costs about 9 million gas.
+  calls of one vault. Relaying in 64-block steps costs about 10 million gas
+  a day, and refreshing every block about 196 million.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.
