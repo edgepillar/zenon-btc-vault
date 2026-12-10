@@ -150,7 +150,9 @@ costs at least the work of the required confirmations. If the contract's
 view is current, it costs more than the public chain's work since the fork.
 Permissionless submission keeps the honest view current while one honest
 relayer is live. A freshness bound against the Momentum time and a delay
-before delivery would narrow the window. The probe implements neither.
+before delivery would narrow the window; neither the probe nor the
+SPV-checked vault implements them. [Mainnet parameters](#mainnet-parameters)
+prices these attacks.
 
 **Checkpoint.** The release pins the first checkpoint: hash, height, bits,
 time, period start time and cumulative work. Everything the contract accepts
@@ -207,10 +209,10 @@ AntPool, Foundry USA and F2Pool each mined more than 16 percent of blocks.
 
 A forged refund costs one block less, the refund block and six
 descendants, about 22 BTC, but affects one vault. The depositor controls
-when it records, claims and approves,
-and no call can hold an anchor after its claim. A delay between claim and
-delivery, counted in Momentums, would give relayers time to present the
-heavier public chain, which makes the forged chain stale for the approval.
+when it records, claims and approves, and no call can hold an anchor after
+its claim. A delay between claim and delivery, counted in Momentums, would
+give relayers time to present the heavier public chain, which makes the
+forged chain stale for the approval.
 
 | Parameter | Fixture | What a mainnet value must cover |
 | --- | ---: | --- |
@@ -226,10 +228,10 @@ heavier public chain, which makes the forged chain stale for the approval.
 | | In-contract verification (prototype) | Proof-carrying path |
 | --- | --- | --- |
 | Where the check runs | In the vault call, in WASM | In a prover such as Ziren or SP1, outside the call |
-| Contract inputs | Headers and branches, 1 to 2.5 KB per call in the fixture | A proof and its public statement |
+| Contract inputs | Headers and branches: 1 to 2.5 KB per call in the probe's fixture, up to 8 KB for a full advance | A proof and its public statement |
 | Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
 | Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
-| Per-call cost | 1.8 to 3.6 million gas measured, below 4% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
+| Per-call cost | 0.8 to 6.0 million gas measured for evidence-carrying calls, at most 6% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
 | Checkpoint | Needed, because a payload holds at most 102 headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
@@ -269,7 +271,8 @@ and requires the committed copy.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Gas | 1,229,736 | 1,621,568 | 2,405,232 | 3,972,560 | 5,735,804 |
 
-Each header adds 48,979 gas: three SHA-256 compressions and the checks. A
+Each header adds 48,979 gas in the probe and 49,680 in the SPV-checked
+vault: three SHA-256 compressions and the checks. A
 12-level txid branch with its transaction costs about 0.86 million gas, the
 difference between a re-anchor and a hold over the same 17 headers. A witness
 proof has two such branches. Storage follows the executor's gas table: 16,000
@@ -287,9 +290,8 @@ measured.
 Not measured: a mainnet retarget header inside the contract (it adds one
 compact decode and scale; the pinned mainnet header range runs only on the
 host), the gas of mainnet coinbases above the fixture's size (the open items
-give their sizes), BIP340
-verification in WASM, pure-WASM Groth16 verification, and the price of gas or
-storage quota.
+give their sizes), BIP340 verification in WASM, pure-WASM Groth16
+verification, and the price of gas or storage quota.
 
 ## Tests
 
@@ -301,7 +303,7 @@ storage quota.
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
-| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. |
+| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused. |
 | [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, and advances that keep one checkpoint hash per 64 blocks. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
@@ -327,7 +329,7 @@ relay the evidence.
 | `approve_refund_delivery` | `approve_refund_delivery` with the refund proof on the best chain |
 | None | `advance_checkpoint` |
 
-It differs from the probe in five ways:
+It differs from the probe in seven ways:
 
 - No caller sets the checkpoint. Until the first `advance_checkpoint`, the
   evidence starts at the constant `CHECKPOINT`, the regtest genesis block. A
@@ -358,8 +360,8 @@ It differs from the probe in five ways:
   bytes, which left about 540 bytes for a witness proof. The refund's proof
   from Core's two-transaction block takes 485 bytes, and the probe's from a
   4,001-transaction block 1,165 bytes, so a refund in any but the smallest
-  blocks was stranded. With the cap, a link takes at most 5,120 bytes, leaving about
-  3 KB for a witness proof from a full mainnet block.
+  blocks was stranded. With the cap, a link takes at most 5,120 bytes,
+  leaving about 3 KB for a witness proof from a full mainnet block.
 - It keeps the hash of the current checkpoint and of each multiple of 64
   that the checkpoint has passed. An advance stores the multiple it passes,
   if any, and drops the previous checkpoint's hash unless that is a multiple.
@@ -385,8 +387,8 @@ binds the stored checkpoint's height and hash instead of the presented tip.
 
 [`check.sh`](contract-spv/check.sh) builds the vault with the pinned SDK and
 executor. It then runs the executor tests on the probe's fixture and on
-Bitcoin Core's chain. The
-lifecycle test admits the funding through its proof and checks that a
+Bitcoin Core's chain. The lifecycle test admits the funding through its
+proof and checks that a
 relayer can neither redirect it nor change its asset. It then registers the
 deposit and authorizes the payout. The CSV refund removes the authorization
 and refuses a second one. The test holds and re-anchors the refund across the
@@ -469,9 +471,9 @@ branch, re-anchors at 109, claims and delivers. The second test advances
 along the fork to 120, which stores block 113, then admits the funding,
 records the refund and delivers it through final proofs. A third test
 advances one block at a time and then past block 64, and checks which
-checkpoint hashes remain. Each block holds
-only the coinbase and one transaction, so these branches are one level deep
-and cost less than the fixture's 12-level branches.
+checkpoint hashes remain. Each block holds only the coinbase and one
+transaction, so these branches are one level deep and cost less than the
+fixture's 12-level branches.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
@@ -620,11 +622,11 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
   deployment, so a version that binds the contract ID would work there. The
   committed Core chain and the rust-bitcoin fixture would then need a contract
   ID fixed before they are generated.
-- Mainnet parameters, which the section above prices: the checkpoint depth
-  `D`, the relayers' refresh interval, the confirmation depths, a delivery
-  delay and the minimum work per call. The capture of the checkpoint by
-  `D + 1` private blocks is the binding case; a two-step advance that a
-  heavier chain can cancel would raise its cost.
+- Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
+  the checkpoint depth `D`, the relayers' refresh interval, the
+  confirmation depths, a delivery delay and the minimum work per call. The
+  capture of the checkpoint by `D + 1` private blocks is the binding case; a
+  two-step advance that a heavier chain can cancel would raise its cost.
 - A freshness bound or a delivery delay against a stale view.
 - A standing relayer that keeps the checkpoint and best tip current and pays
   its gas. The devnet run reads the checkpoint from the vault's proven state
