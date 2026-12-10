@@ -25,6 +25,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-10-payable-core.json":
         ("bb67111632d1ea9e5e4bd0c6d4f91dbf045a6b3a55a0b12843facff519bdf289",
          "manifest-2026-12-10-payable-core.json", "SHA256SUMS-2026-12-10-payable-core"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-spv.json":
+        ("360d910804aa0ef10784dc6b15412a76cc4a9c2a5833fc42f6af0578b62dc0d9",
+         "manifest-2026-12-10-spv.json", "SHA256SUMS-2026-12-10-spv"),
 }
 
 
