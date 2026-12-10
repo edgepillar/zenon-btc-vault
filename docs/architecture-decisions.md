@@ -16,10 +16,11 @@
   [Payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
 - PRs [#59](https://github.com/edgepillar/zenon-btc-vault/pull/59) and
   [#68](https://github.com/edgepillar/zenon-btc-vault/pull/68) to
-  [#71](https://github.com/edgepillar/zenon-btc-vault/pull/71) added the
+  [#75](https://github.com/edgepillar/zenon-btc-vault/pull/75) added the
   SPV-checked vault: the registrar SPV design, the contract, final proofs
-  below the checkpoint, blocks mined by Bitcoin Core and the relayer's
-  evidence builder.
+  below the checkpoint, blocks mined by Bitcoin Core, the relayer's evidence
+  builder, a 64-block cap on each checkpoint advance and a run on the
+  isolated devnet.
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
@@ -50,9 +51,11 @@ drops it. Final proofs link blocks below the permissionless checkpoint to a
 stored checkpoint hash, so an advance cannot strand an admission or a
 refund. Its executor tests run on blocks that Bitcoin Core 32.1 mined and
 validated, and a relayer can build each call's evidence from a Core node.
+On the isolated devnet the same lifecycle ran with evidence from a live Core
+node, through a reorganization, to the refund received on L1.
 It remains a regtest fixture. Open items include mainnet parameters, the
 contract ID in the admission commitment, a freshness bound or delivery delay,
-the outpoint policy and a relayer that submits the calls.
+the outpoint policy and a standing relayer.
 [Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault

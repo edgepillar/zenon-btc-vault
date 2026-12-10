@@ -19,6 +19,7 @@ its module or its evidence.
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
+| Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
 
 ## What the registrar checks today
 
@@ -385,6 +386,11 @@ the x86_64 runner mined the same bytes as the arm64 build that produced it.
 [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) checks that the refund
 is byte-identical to the one rust-bitcoin and libsecp256k1 sign for the other
 tests, and it derives the contract's call arguments from Core's blocks.
+The generator's `fixture` command mines both branches through the `main`
+and `fork` stages that the devnet run below calls on a running node, for its
+own chain ID and depositor. [`test_regtest_vault_spv_core.py`](../../tests/test_regtest_vault_spv_core.py)
+runs the stages against the committed blocks, without a node: each block's
+time and transactions must match the committed copy.
 
 The contract tests in [`core_chain.rs`](contract-spv/src/tests/core_chain.rs)
 must first advance the checkpoint, because from the genesis checkpoint the
@@ -435,7 +441,67 @@ python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/re
 ```
 
 The builder does not read the stored checkpoints from the contract or submit
-the call.
+the call; the devnet run below submits what it builds.
+
+### Devnet run
+
+The `spv-vault-devnet` mode of the
+[release workflow](../../.github/workflows/zeno-release-e2e.yml) runs the vault
+on the isolated devnet of the [recorded handoff](README.md#recorded-handoff),
+with no registrar. [`build-contract.sh`](build-contract.sh) builds the vault
+and runs its executor tests with `check.sh`. [`run-devnet.sh`](run-devnet.sh)
+then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
+
+1. The flow deploys the immutable vault and reads, through `context`, the
+   chain ID that the admission commitment binds. It checks that the executor
+   derived the contract ID from the same chain ID.
+2. The `main` stage mines the funding and the CSV refund on Bitcoin Core for
+   that chain ID and the devnet account that deposits.
+3. Each call carries evidence that `spv_evidence.py` builds from the node.
+   The advance stores block 64, the relayer admits the funding, the depositor
+   registers the ZNN deposit and authorizes the payout, and the relayer
+   records the refund.
+4. The `fork` stage makes Core's heavier branch active. The relayer holds the
+   anchor and re-anchors the refund at 109. The depositor claims it, and the
+   relayer approves the delivery.
+5. The flow relays and releases the withdrawal, then receives it on L1.
+
+Three calls must revert:
+
+- an admission for another account (abort 1, `FundingMismatch`);
+- a re-anchor with evidence from the lighter branch (abort 1, `StaleChain`);
+- a second delivery (abort 24, `RefundDeliveryExists`).
+
+The run passed at `1be011b`; the flow took 38 minutes once the devnet was
+up. It deployed the module with code hash `a71cac32…`, the artifact that the
+executor tests in the same job had run. Calls without evidence used the gas
+that the contract tests measure. The advance and the admission cost exactly
+49,680 gas per header more than in the tests on Core's chain, which present
+100 and 39 headers.
+[`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
+holds each call's send hash, input index, batch, gas and evidence size, and
+the L1 send and receive of the refund.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
+
+| Call on the devnet | Evidence | Gas |
+| --- | ---: | ---: |
+| `context` | 0 B | 383,240 |
+| `advance_checkpoint`, 102 headers | 8,162 B | 5,965,396 |
+| `admit_funding` for another account, reverted | 4,230 B | 3,479,150 |
+| `admit_funding`, 50 headers | 4,230 B | 4,063,156 |
+| `register`, with the ZNN deposit | 0 B | 703,233 |
+| `authorize` | 0 B | 794,607 |
+| `record_bitcoin_refund`, 50 headers | 4,487 B | 4,348,630 |
+| `hold_bitcoin_refund`, 56 headers | 4,482 B | 3,764,582 |
+| `reanchor_bitcoin_refund` from the lighter branch, reverted | 4,278 B | 3,305,844 |
+| `reanchor_bitcoin_refund`, 56 headers | 4,758 B | 4,107,057 |
+| `claim_refund` | 0 B | 740,685 |
+| `approve_refund_delivery`, 56 headers | 4,758 B | 4,311,112 |
+| A second `approve_refund_delivery`, reverted | 4,758 B | 461,650 |
+
+A reverted call still costs its caller the gas spent until the check that
+failed. Evidence for the wrong account or from a lighter branch fails after
+the headers are checked, so it cost 86 and 80 percent of the valid call.
 
 ## Open items
 
@@ -454,13 +520,16 @@ the call.
 - The release binds `ctx.contract_id()` in the admission commitment. The
   probe and the SPV-checked vault bind only the chain ID, because the harness
   assigns the contract ID from the number of deployment chunks, which the
-  fixture cannot know in advance.
+  fixture cannot know in advance. The devnet run mines its funding after the
+  deployment, so a version that binds the contract ID would work there. The
+  committed Core chain and the rust-bitcoin fixture would then need a contract
+  ID fixed before they are generated.
 - Mainnet parameters: confirmation depths, minimum work per call and the
   checkpoint depth `D`.
 - A freshness bound or a delivery delay against a stale view.
-- The relayer that reads the contract's stored checkpoints, submits the
-  evidence that `spv_evidence.py` builds and keeps the checkpoint and best
-  tip current, and who pays its gas. Relaying 144 headers a day costs about
-  9 million gas.
+- A standing relayer that reads the contract's stored checkpoints, keeps the
+  checkpoint and best tip current, and pays its gas. The devnet run submits
+  the evidence that `spv_evidence.py` builds, but it tracks the stored
+  checkpoints itself. Relaying 144 headers a day costs about 9 million gas.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.

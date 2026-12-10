@@ -178,8 +178,10 @@ replaces each registrar call with the evidence the design describes. Its
 calls also accept blocks that the checkpoint has passed, so advancing the
 checkpoint cannot strand an admission or a recorded refund. Its tests also run
 the vault on blocks that Bitcoin Core mined and validated, including a
-reorganization that moves the refund. This contract and its evidence stay as
-they are.
+reorganization that moves the refund. The `spv-vault-devnet` mode runs the
+same lifecycle on the isolated devnet, with evidence built from a live Core
+node, through to the refund received on L1. This contract and its evidence
+stay as they are.
 
 ## Recorded handoff
 
