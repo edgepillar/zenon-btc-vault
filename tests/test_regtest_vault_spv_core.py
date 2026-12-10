@@ -145,6 +145,31 @@ class GeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "without blocks above genesis"):
             quietly(generator.mine_live, rpc, generator.Vault(), "main")
 
+    def test_extends_the_fork_past_the_committed_blocks(self):
+        class ExtendingRPC(ReplayRPC):
+            def call(self, method, *params):
+                # Past the committed tip, record the block instead of replaying it.
+                if method == "generateblock" and len(self.active) >= len(self.branch):
+                    self.extra.append((self.mocktime, params))
+                    self.active.append(self.active[-1])
+                    return {"hash": f"{len(self.active):064x}"}
+                if method == "getblockheader" and params[0] == f"{len(self.active):064x}":
+                    return {"height": len(self.active)}
+                return super().call(method, *params)
+
+        rpc = ExtendingRPC()
+        rpc.extra = []
+        with self.assertRaisesRegex(RegtestError, "fork's tip"):
+            generator.extend(rpc, 1)
+        quietly(generator.mine_live, rpc, generator.Vault(), "main")
+        quietly(generator.mine_live, rpc, generator.Vault(), "fork")
+        self.assertEqual(generator.extend(rpc, 2), {"tip": generator.FORK_TIP + 2})
+        # Fork blocks are one second later than main-chain times at their heights.
+        self.assertEqual(rpc.extra, [(generator.GENESIS_TIME + 600 * height + 1, ("miner", []))
+                                     for height in (generator.FORK_TIP + 1, generator.FORK_TIP + 2)])
+        with self.assertRaisesRegex(RegtestError, "at least one block"):
+            generator.extend(rpc, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
