@@ -1,0 +1,318 @@
+"""Build the SPV-checked vault's evidence arguments from Bitcoin blocks.
+
+A relayer reads blocks from Bitcoin Core and passes these bytes to the vault
+in `research/zeno-multi-asset-vault/contract-spv`. The layouts are the ones
+that `vault-spv` decodes, with big-endian integers:
+
+- evidence: the header count (u16), the headers, then a proof;
+- final evidence: a stored checkpoint's height (u32), then evidence whose
+  headers end at that checkpoint;
+- txid proof: the block height and the transaction's position (u32 each),
+  the branch depth (u8), the txid branch, then the transaction (u16 length);
+- witness proof: height, position and depth as above, the coinbase's txid
+  branch, the transaction's wtxid branch, the witness reserved value, then
+  the coinbase without witnesses and the transaction (u16 length each).
+
+A block above the contract's checkpoint is proven with recent evidence:
+headers from just above the checkpoint to the tip. A block at or below it is
+proven with final evidence: headers from the block up to the lowest stored
+checkpoint at or above it. The pinned SDK caps a call payload at 8,192
+bytes, so the builder refuses evidence that the call cannot carry.
+"""
+
+import argparse
+import json
+from hashlib import sha256
+from pathlib import Path
+from struct import pack
+
+from regtest import BitcoinRPC, require
+
+
+HEADER_SIZE = 80
+MAX_PAYLOAD = 8192
+MAX_BRANCH_DEPTH = 20
+# The contract stores a checkpoint this many blocks below a presented tip.
+CHECKPOINT_DEPTH = 7
+WITNESS_COMMITMENT = bytes.fromhex("6a24aa21a9ed")
+
+# Payload bytes besides the evidence: the 4-byte selector, the call's other
+# arguments, and the evidence's 4-byte length.
+OVERHEAD = {
+    "advance_checkpoint": 4 + 4,
+    # vout, depositor, asset, payout, recipient, output key, refund key
+    "admit_funding": 4 + 4 + 20 + 32 + 8 + 32 + 32 + 32 + 4,
+    # funding txid and vout
+    "record_bitcoin_refund": 4 + 32 + 4 + 4,
+    # funding txid, vout and the expected revision or claim input
+    "hold_bitcoin_refund": 4 + 32 + 4 + 8 + 4,
+    "reanchor_bitcoin_refund": 4 + 32 + 4 + 8 + 4,
+    "approve_refund_delivery": 4 + 32 + 4 + 8 + 4,
+}
+FINAL = {
+    "admit_funding": "admit_final_funding",
+    "record_bitcoin_refund": "record_final_bitcoin_refund",
+    "hold_bitcoin_refund": "hold_final_bitcoin_refund",
+    "reanchor_bitcoin_refund": "reanchor_final_bitcoin_refund",
+    "approve_refund_delivery": "approve_final_refund_delivery",
+}
+# The refund record reads the refund's witness through the coinbase
+# commitment; the other calls prove txids.
+WITNESS_CALLS = {"record_bitcoin_refund"}
+
+
+def hash256(data):
+    return sha256(sha256(data).digest()).digest()
+
+
+def _varint(data, offset):
+    require(offset < len(data), "Truncated Bitcoin data")
+    first = data[offset]
+    if first < 0xFD:
+        return first, offset + 1
+    size = {0xFD: 2, 0xFE: 4, 0xFF: 8}[first]
+    end = offset + 1 + size
+    require(end <= len(data), "Truncated Bitcoin varint")
+    return int.from_bytes(data[offset + 1:end], "little"), end
+
+
+def _skip(data, offset, size):
+    end = offset + size
+    require(end <= len(data), "Truncated Bitcoin data")
+    return end
+
+
+class Transaction:
+    """A transaction as a block serializes it, with its txid and wtxid."""
+
+    def __init__(self, raw, stripped, outputs, witnesses):
+        self.raw = raw
+        self.stripped = stripped
+        self.outputs = outputs
+        self.witnesses = witnesses
+        self.txid = hash256(stripped)
+        self.wtxid = hash256(raw)
+
+
+def parse_transaction(data, offset=0):
+    start = offset
+    offset = _skip(data, offset, 4)
+    segwit = data[offset:offset + 2] == b"\x00\x01"
+    if segwit:
+        offset += 2
+    body = offset
+    inputs, offset = _varint(data, offset)
+    require(inputs > 0, "A transaction needs an input")
+    for _ in range(inputs):
+        offset = _skip(data, offset, 36)
+        length, offset = _varint(data, offset)
+        offset = _skip(data, offset, length + 4)
+    count, offset = _varint(data, offset)
+    outputs = []
+    for _ in range(count):
+        value_end = _skip(data, offset, 8)
+        length, script = _varint(data, value_end)
+        offset = _skip(data, script, length)
+        outputs.append((int.from_bytes(data[value_end - 8:value_end], "little"), data[script:offset]))
+    body_end = offset
+    witnesses = []
+    if segwit:
+        for _ in range(inputs):
+            items, offset = _varint(data, offset)
+            stack = []
+            for _ in range(items):
+                length, offset = _varint(data, offset)
+                stack.append(data[offset:_skip(data, offset, length)])
+                offset += length
+            witnesses.append(stack)
+    end = _skip(data, offset, 4)
+    stripped = data[start:start + 4] + data[body:body_end] + data[offset:end]
+    return Transaction(data[start:end], stripped, outputs, witnesses), end
+
+
+def _merkle_root(leaves):
+    level = list(leaves)
+    while len(level) > 1:
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [hash256(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0]
+
+
+def merkle_branch(leaves, index):
+    """The sibling hashes from a leaf to the root, leaf level first."""
+    level = list(leaves)
+    branch = []
+    while len(level) > 1:
+        branch.append(level[index ^ 1 if index ^ 1 < len(level) else index])
+        if len(level) % 2:
+            level.append(level[-1])
+        level = [hash256(level[i] + level[i + 1]) for i in range(0, len(level), 2)]
+        index //= 2
+    require(len(branch) <= MAX_BRANCH_DEPTH, "The Merkle branch is deeper than the verifier accepts")
+    return branch
+
+
+class Block:
+    def __init__(self, raw):
+        require(len(raw) > HEADER_SIZE, "Truncated Bitcoin block")
+        self.header = raw[:HEADER_SIZE]
+        count, offset = _varint(raw, HEADER_SIZE)
+        self.transactions = []
+        for _ in range(count):
+            transaction, offset = parse_transaction(raw, offset)
+            self.transactions.append(transaction)
+        require(offset == len(raw), "Trailing bytes after the block's transactions")
+        require(self.transactions and _merkle_root([tx.txid for tx in self.transactions]) == raw[36:68],
+                "The block's transactions do not match its Merkle root")
+        self.raw = raw
+        self.hash = hash256(self.header)
+        self.prev_hash = raw[4:36]
+
+
+class Chain:
+    """Consecutive blocks; `blocks[0]` is at height `start`."""
+
+    def __init__(self, start, blocks):
+        require(start >= 0 and blocks, "Expected at least one block")
+        for parent, block in zip(blocks, blocks[1:]):
+            require(block.prev_hash == parent.hash, "The blocks do not link")
+        self.start = start
+        self.blocks = blocks
+
+    @classmethod
+    def from_rpc(cls, rpc, start, end=None):
+        """The node's active chain from `start` to `end` or its tip."""
+        end = rpc.call("getblockcount") if end is None else end
+        require(0 <= start <= end, "Expected a block range on the node's chain")
+        blocks = [Block(bytes.fromhex(rpc.call("getblock", rpc.call("getblockhash", height), 0)))
+                  for height in range(start, end + 1)]
+        return cls(start, blocks)
+
+    @property
+    def tip_height(self):
+        return self.start + len(self.blocks) - 1
+
+    def block(self, height):
+        require(self.start <= height <= self.tip_height, f"Block {height} is outside the loaded range")
+        return self.blocks[height - self.start]
+
+    def headers(self, first, last):
+        require(first <= last, "Expected a header range")
+        return b"".join(self.block(height).header for height in range(first, last + 1))
+
+    def locate(self, txid):
+        for offset, block in enumerate(self.blocks):
+            for index, transaction in enumerate(block.transactions):
+                if transaction.txid == txid:
+                    return self.start + offset, index
+        raise LookupError("The transaction is not in the loaded blocks")
+
+
+def _sized(data):
+    require(len(data) < 1 << 16, "A proof transaction exceeds 65,535 bytes")
+    return pack(">H", len(data)) + data
+
+
+def tx_proof(chain, txid):
+    height, index = chain.locate(txid)
+    block = chain.block(height)
+    branch = merkle_branch([tx.txid for tx in block.transactions], index)
+    return (pack(">IIB", height, index, len(branch)) + b"".join(branch)
+            + _sized(block.transactions[index].raw))
+
+
+def witness_proof(chain, txid):
+    height, index = chain.locate(txid)
+    require(index > 0, "A witness proof cannot prove the coinbase")
+    block = chain.block(height)
+    coinbase = block.transactions[0]
+    wtxids = [bytes(32)] + [tx.wtxid for tx in block.transactions[1:]]
+    commitments = [script[6:38] for _, script in coinbase.outputs
+                   if len(script) >= 38 and script[:6] == WITNESS_COMMITMENT]
+    require(commitments and len(coinbase.witnesses) == 1 and len(coinbase.witnesses[0]) == 1 and
+            len(coinbase.witnesses[0][0]) == 32, "Expected a BIP 141 witness commitment")
+    reserved = coinbase.witnesses[0][0]
+    require(hash256(_merkle_root(wtxids) + reserved) == commitments[-1],
+            "The coinbase does not commit to the block's witnesses")
+    coinbase_branch = merkle_branch([tx.txid for tx in block.transactions], 0)
+    branch = merkle_branch(wtxids, index)
+    return (pack(">IIB", height, index, len(branch)) + b"".join(coinbase_branch) + b"".join(branch)
+            + reserved + _sized(coinbase.stripped) + _sized(block.transactions[index].raw))
+
+
+def evidence(headers, proof=b""):
+    count = len(headers) // HEADER_SIZE
+    require(len(headers) % HEADER_SIZE == 0 and 0 < count < 1 << 16, "Expected whole headers")
+    return pack(">H", count) + headers + proof
+
+
+def final_evidence(checkpoint_height, headers, proof=b""):
+    return pack(">I", checkpoint_height) + evidence(headers, proof)
+
+
+def _fit(call, argument):
+    require(len(argument) + OVERHEAD[call] <= MAX_PAYLOAD,
+            f"The {call} evidence exceeds the {MAX_PAYLOAD}-byte call payload; advance the checkpoint first")
+    return argument
+
+
+def advance(chain, checkpoint_height):
+    """`advance_checkpoint` evidence: the headers above the checkpoint up to
+    the tip, or as many as one payload holds."""
+    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
+    last = min(chain.tip_height, checkpoint_height + room)
+    require(last - CHECKPOINT_DEPTH > checkpoint_height,
+            "The tip is too close to the checkpoint to advance it")
+    return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
+
+
+def _final_top(stored, height):
+    above = [stored_height for stored_height in stored if stored_height >= height]
+    require(above, "No stored checkpoint is at or above the block")
+    return min(above)
+
+
+def prove(chain, call, stored, *, txid=None, height=None):
+    """The method and evidence for `call`, given the contract's stored
+    checkpoint heights, the highest being the current checkpoint.
+
+    `txid` names the transaction to prove; a hold names the anchor's
+    `height` instead, since it proves only that the chain moved on."""
+    require(call in FINAL, f"Unknown evidence call {call}")
+    require((txid is None) == (call == "hold_bitcoin_refund") and (height is None) != (txid is None),
+            "A hold takes the anchor height; the other calls take a txid")
+    proof = b""
+    if txid is not None:
+        height, _ = chain.locate(txid)
+        proof = witness_proof(chain, txid) if call in WITNESS_CALLS else tx_proof(chain, txid)
+    checkpoint = max(stored)
+    if height > checkpoint:
+        return call, _fit(call, evidence(chain.headers(checkpoint + 1, chain.tip_height), proof))
+    top = _final_top(stored, height)
+    return FINAL[call], _fit(call, final_evidence(top, chain.headers(height, top), proof))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Build an SPV-checked vault call argument from a Bitcoin Core node.")
+    parser.add_argument("--rpc-port", type=int, required=True)
+    parser.add_argument("--cookie", type=Path, required=True)
+    parser.add_argument("--stored", required=True,
+                        help="the contract's stored checkpoint heights, comma-separated")
+    parser.add_argument("call", choices=["advance_checkpoint", *FINAL])
+    parser.add_argument("--txid", help="the transaction to prove, in Bitcoin Core's byte order")
+    parser.add_argument("--anchor-height", type=int, help="the anchor's height, for a hold")
+    args = parser.parse_args()
+    stored = sorted({int(height) for height in args.stored.split(",")})
+    rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    chain = Chain.from_rpc(rpc, stored[0] + 1)
+    if args.call == "advance_checkpoint":
+        method, argument = args.call, advance(chain, stored[-1])
+    else:
+        txid = bytes.fromhex(args.txid)[::-1] if args.txid else None
+        method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height)
+    print(json.dumps({"method": method, "evidence": argument.hex()}))
+
+
+if __name__ == "__main__":
+    main()
