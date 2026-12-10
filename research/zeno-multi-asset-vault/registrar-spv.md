@@ -332,9 +332,11 @@ authorization rules to two vaults. The `spv-vault` job of the
 `measure.sh` on every pull request and prints each call's gas. Both scripts
 give the same figures on that hosted Linux runner and on a local arm64 macOS
 build, because the module bytes do not depend on the build host. The
-probe's figures appear in the job's log for `main` at `b061e5d`; the advance
-cap changed only the vault's.
+probe's figures appear in the job's log for `main` at `b061e5d`.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
+The advance cap changed only the vault's figures, including those on Core's
+blocks below, which appear in the job's log for `17715b0`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48461337385/job/148862178932)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
