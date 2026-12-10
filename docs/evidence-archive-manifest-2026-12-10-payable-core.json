@@ -1,0 +1,163 @@
+{
+  "schema": 1,
+  "repository": "edgepillar/zenon-btc-vault",
+  "release_tag": "vault-evidence-archive-2026-12-09",
+  "archived_on": "2026-12-10",
+  "log_retention_days": 90,
+  "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+  "artifacts": [
+    {
+      "artifact_id": 15969403373,
+      "artifact_name": "current-payable-guest",
+      "asset": "15969403373-current-payable-guest.zip",
+      "bytes": 85325892,
+      "sha256": "db40a3a802ce93e5d06315250964375f224d305a32ec22ca5bec340ef12e45b2",
+      "created_at": "2026-12-06T04:11:10Z",
+      "original_expires_at": "2026-12-20T04:11:07Z",
+      "workflow_run_id": 47606261437,
+      "workflow_run_head_sha": "2ba1afef0461343a4b411297b3bd1414919c1fc3",
+      "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47606261437/artifacts/15969403373",
+      "selection": "pinned by a frozen revision",
+      "referenced_by": [
+        "docs/evidence-history.md",
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-guest.json at vault-payable-core-2026-12-10"
+      ],
+      "sha256_pinned_in": [
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-guest.json at vault-payable-core-2026-12-10"
+      ]
+    },
+    {
+      "artifact_id": 15970656623,
+      "artifact_name": "current-payable-compressor",
+      "asset": "15970656623-current-payable-compressor.zip",
+      "bytes": 85396168,
+      "sha256": "3217953bcb5086392a943c6b49a788094d903fdfad3efc4ee65a8b482e6e3171",
+      "created_at": "2026-12-06T04:38:36Z",
+      "original_expires_at": "2026-12-13T04:38:34Z",
+      "workflow_run_id": 47608387683,
+      "workflow_run_head_sha": "645a5481541aba53adc2be8aa63005568b72d728",
+      "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47608387683/artifacts/15970656623",
+      "selection": "pinned by a frozen revision",
+      "referenced_by": [
+        "docs/evidence-history.md",
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-recursion.json at vault-payable-core-2026-12-10"
+      ],
+      "sha256_pinned_in": [
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-recursion.json at vault-payable-core-2026-12-10"
+      ]
+    },
+    {
+      "artifact_id": 15970611761,
+      "artifact_name": "current-payable-wrapper",
+      "asset": "15970611761-current-payable-wrapper.zip",
+      "bytes": 91527066,
+      "sha256": "4ab646174c802e785771b7c6d9260a9ca35943be620248cf70b11d7a5023fce5",
+      "created_at": "2026-12-06T04:38:38Z",
+      "original_expires_at": "2026-12-13T04:38:36Z",
+      "workflow_run_id": 47608387683,
+      "workflow_run_head_sha": "645a5481541aba53adc2be8aa63005568b72d728",
+      "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47608387683/artifacts/15970611761",
+      "selection": "pinned by a frozen revision",
+      "referenced_by": [
+        "docs/evidence-history.md",
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-recursion.json at vault-payable-core-2026-12-10"
+      ],
+      "sha256_pinned_in": [
+        "research/zeno-multi-asset-vault/payable/ziren/qualified-recursion.json at vault-payable-core-2026-12-10"
+      ]
+    },
+    {
+      "artifact_id": 15970938712,
+      "artifact_name": "current-payable-settlement-preflight",
+      "asset": "15970938712-current-payable-settlement-preflight.zip",
+      "bytes": 7300,
+      "sha256": "a452c8ad9497da8cbba14d52bbcfa2d11a74ac071967d2cf7026ab49c80504ee",
+      "created_at": "2026-12-06T05:01:04Z",
+      "original_expires_at": "2027-03-06T04:57:40Z",
+      "workflow_run_id": 47610710866,
+      "workflow_run_head_sha": "1e5087918cbf607a3fc435a4dd905ea7306de8eb",
+      "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47610710866/artifacts/15970938712",
+      "selection": "belongs to a referenced workflow run",
+      "referenced_by": [
+        "docs/evidence-history.md"
+      ],
+      "sha256_pinned_in": []
+    }
+  ],
+  "logs": [
+    {
+      "run": 47606261437,
+      "attempt": 1,
+      "asset": "47606261437-attempt-1-logs.zip",
+      "bytes": 27246,
+      "sha256": "05614bbded95d52e64fb738b91cfada4a78af1991352b8336a0dc19454bd8f08",
+      "files": 2,
+      "unpacked_bytes": 123047,
+      "workflow": "zeno-release-e2e.yml",
+      "event": "workflow_dispatch",
+      "head_sha": "2ba1afef0461343a4b411297b3bd1414919c1fc3",
+      "created_at": "2026-12-06T04:03:04Z",
+      "conclusion": "success",
+      "reasons": [
+        "produced an artifact that a frozen revision pins",
+        "cited in documentation"
+      ],
+      "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47606261437"
+    },
+    {
+      "run": 47608387683,
+      "attempt": 1,
+      "asset": "47608387683-attempt-1-logs.zip",
+      "bytes": 29840,
+      "sha256": "5e9dcde0bd702a0f136742c0dbe281f0524cec1a3cdb83a08e35802782c51e23",
+      "files": 2,
+      "unpacked_bytes": 149966,
+      "workflow": "zeno-release-e2e.yml",
+      "event": "workflow_dispatch",
+      "head_sha": "645a5481541aba53adc2be8aa63005568b72d728",
+      "created_at": "2026-12-06T04:28:29Z",
+      "conclusion": "success",
+      "reasons": [
+        "produced an artifact that a frozen revision pins",
+        "cited in documentation"
+      ],
+      "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47608387683"
+    },
+    {
+      "run": 47607344869,
+      "attempt": 1,
+      "asset": "47607344869-attempt-1-logs.zip",
+      "bytes": 23181,
+      "sha256": "68186582ccacc7783c69f99b50091178a3a2dab46929e044855bd63a58bd8ad8",
+      "files": 2,
+      "unpacked_bytes": 128308,
+      "workflow": "zeno-release-e2e.yml",
+      "event": "workflow_dispatch",
+      "head_sha": "fe258695d69f084eb52cd8e9b6445371677e1a1a",
+      "created_at": "2026-12-06T04:15:58Z",
+      "conclusion": "failure",
+      "reasons": [
+        "cited in documentation"
+      ],
+      "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47607344869"
+    },
+    {
+      "run": 47610710866,
+      "attempt": 1,
+      "asset": "47610710866-attempt-1-logs.zip",
+      "bytes": 17920,
+      "sha256": "b98bf18829cbcd8c432b0b4c6b9253fe61225abe86a8ac410f4653683c4f6d3a",
+      "files": 2,
+      "unpacked_bytes": 69848,
+      "workflow": "zeno-release-e2e.yml",
+      "event": "workflow_dispatch",
+      "head_sha": "1e5087918cbf607a3fc435a4dd905ea7306de8eb",
+      "created_at": "2026-12-06T04:57:39Z",
+      "conclusion": "success",
+      "reasons": [
+        "cited in documentation"
+      ],
+      "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/47610710866"
+    }
+  ]
+}

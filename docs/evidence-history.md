@@ -87,6 +87,15 @@ the committed copy of this manifest as well.
 [2026-12-10 segment manifest](evidence-archive-manifest-2026-12-10-segments.json) ·
 [2026-12-10 segment checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-segments)
 
+Also on 2026-12-10 the release gained the archives and run logs of the
+payable Core proof handoff that PR #51 built before it was frozen. Three of
+the archives are the guest, compressor and wrapper that the frozen revision
+pins by SHA-256. A third supplement manifest records them in the same form,
+and the earlier manifests and checksum files are unchanged. Before upload,
+each artifact matched the SHA-256 digest that GitHub recorded for it.
+[2026-12-10 payable Core manifest](evidence-archive-manifest-2026-12-10-payable-core.json) ·
+[2026-12-10 payable Core checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-payable-core)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
@@ -115,6 +124,16 @@ The [earlier paired regtest](https://github.com/edgepillar/zenon-btc-vault/actio
 The frozen run then [verified Proof B](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47475563957/job/145606294659)
 and [confirmed both original payout and sponsor packages](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15928052471-payable-paired-regtest-1.zip)
 on walletless Bitcoin regtest for that same Settlement acceptance.
+
+[PR #51](https://github.com/edgepillar/zenon-btc-vault/pull/51) is frozen at [`vault-payable-core-2026-12-10`](https://github.com/edgepillar/zenon-btc-vault/tree/vault-payable-core-2026-12-10) (`1e50879`) instead of being merged.
+[Run 47606261437](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47606261437) built the [qualified guest archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15969403373-current-payable-guest.zip).
+In [run 47607344869](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47607344869/job/145948872805), the producer verified the pinned capture archive and the qualified guest.
+Its Core proof step then reached the job's time limit at shard 400 after about five and a half hours.
+No Core proof exists, so the dependent recursion and Groth16 jobs never ran. [Producer log](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/47607344869-attempt-1-logs.zip)
+[Run 47608387683](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47608387683) rebuilt the [compressor](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15970656623-current-payable-compressor.zip)
+and the [Groth16 wrapper](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15970611761-current-payable-wrapper.zip) and checked that both report the original guest key.
+The last read-only Settlement and SDK submission preflight passed in [run 47610710866](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47610710866) without submitting a batch.
+[Preflight archive](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/15970938712-current-payable-settlement-preflight.zip)
 
 For the multi-asset release, the remaining checks include authenticated
 checkpoint selection, funding ownership, one payout per Bitcoin outpoint and
