@@ -527,6 +527,31 @@ jobs:
           )
           timeout 60s "$work/proof-tool" verify "$work/statement.json" "$source/proof.json" "$(cat "$source/proof.sha256")"
 
+  spv-vault:
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Run the SPV-checked vault and the gas probe on the pinned executor
+        shell: bash
+        run: |
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
+          spv=research/zeno-multi-asset-vault
+          timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
+          grep -q 'test result: ok. 4 passed' "$work/vault.log"
+          timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
+          grep -q 'test result: ok. 4 passed' "$work/probe.log"
+          grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
+
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build
     permissions:
