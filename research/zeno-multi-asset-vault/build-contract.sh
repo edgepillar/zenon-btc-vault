@@ -25,7 +25,7 @@ if [[ "$MULTI_ASSET_MODE" == spv-vault-devnet ]]; then
     --target wasm32v1-none --component rust-src,clippy,rustfmt
   timeout 30m bash "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/contract-spv/check.sh" "$work" 2>&1 |
     tee "$work/vault.log"
-  grep -q 'test result: ok. 9 passed' "$work/vault.log"
+  grep -q 'test result: ok. 10 passed' "$work/vault.log"
   exit
 fi
 (

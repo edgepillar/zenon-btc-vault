@@ -788,6 +788,17 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
         )
         .assert_success();
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    // The advance dropped the hash of block 10, which is not a multiple of
+    // `MAX_ADVANCE`, so links now end at block 11.
+    let dropped = final_evidence(10, &heights(&branch, 10, 10), &reconfirmed);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "reanchor_final_bitcoin_refund",
+            (txid, 0u32, revision, dropped.as_slice()),
+        )
+        .assert_error(&VaultError::UnknownCheckpoint);
     let recent = evidence(&heights(&longer, 12, 18), &reconfirmed);
     domain
         .call(

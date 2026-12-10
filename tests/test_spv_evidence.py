@@ -136,7 +136,7 @@ class RelayerTests(unittest.TestCase):
             prove(fork, "approve_refund_delivery", stored, txid=refund),
             ("approve_final_refund_delivery",
              final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof"))))
-        # A lower stored checkpoint gives a shorter link.
+        # A stored checkpoint closer above the block gives a shorter link.
         self.assertEqual(
             prove(fork, "hold_bitcoin_refund", [0, 64, 110, 113], height=FORK_HEIGHT),
             ("hold_final_bitcoin_refund", final_evidence(110, heights("fork_headers", 108, 110))))
@@ -161,22 +161,35 @@ class RelayerTests(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "not in the loaded blocks"):
             prove(main_chain(101), "admit_funding", [0, 64], txid=argument("funding_txid"))
 
+    def test_derives_the_stored_heights_from_the_checkpoint(self):
+        stored = spv_evidence.stored_checkpoints
+        self.assertEqual(stored(0), [0])
+        self.assertEqual(stored(64), [0, 64])
+        self.assertEqual(stored(113), [0, 64, 113])
+        self.assertEqual(stored(200), [0, 64, 128, 192, 200])
+        # A first checkpoint off the multiples stays stored below them.
+        self.assertEqual(stored(150, first=100), [100, 128, 150])
+        with self.assertRaisesRegex(RegtestError, "below the first checkpoint"):
+            stored(99, first=100)
+
     def test_reads_the_node_over_rpc(self):
         rpc = FakeRPC(FORK)
         chain = Chain.from_rpc(rpc, 65)
         self.assertEqual((chain.start, chain.tip_height), (65, 120))
         self.assertEqual(chain.headers(65, 120), heights("fork_headers", 65, 120))
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid[::-1].hex()
-        argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--stored", "0,64,113",
-                "approve_refund_delivery", "--txid", refund]
-        output = io.StringIO()
-        with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \
-                mock.patch.object(sys, "argv", argv), redirect_stdout(output):
-            spv_evidence.main()
-        self.assertEqual(json.loads(output.getvalue()), {
+        expected = {
             "method": "approve_final_refund_delivery",
             "evidence": final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof")).hex(),
-        })
+        }
+        for heights_flag in (["--stored", "0,64,113"], ["--checkpoint", "113"]):
+            argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", *heights_flag,
+                    "approve_refund_delivery", "--txid", refund]
+            output = io.StringIO()
+            with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \
+                    mock.patch.object(sys, "argv", argv), redirect_stdout(output):
+                spv_evidence.main()
+            self.assertEqual(json.loads(output.getvalue()), expected)
 
 
 if __name__ == "__main__":

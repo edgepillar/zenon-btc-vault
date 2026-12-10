@@ -313,3 +313,86 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     assert_eq!(receipt.outbox[0].recipient, alice.address());
     assert_eq!(receipt.outbox[0].amount, amount);
 }
+
+/// The stored checkpoint hash at `height`, if the vault keeps one. A map
+/// key of up to 30 bytes is stored unhashed after its namespace.
+fn stored_checkpoint(domain: &mut TestDomain, contract: &Contract, height: u32) -> Option<Vec<u8>> {
+    let [a, b, c, d] = height.to_be_bytes();
+    domain.storage(contract, &[0x1a, a, b, c, d])
+}
+
+#[test]
+fn advances_keep_one_checkpoint_hash_per_64_blocks() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let fork = core("fork_headers");
+    let funding_proof = core("funding_proof");
+    let advance = |domain: &mut TestDomain, headers: &[u8]| {
+        let evidence = evidence(headers, &[]);
+        let receipt = domain.call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (evidence.as_slice(),),
+        );
+        (receipt, evidence.len())
+    };
+
+    // Tips at 57, 58 and 59 move the checkpoint to 50, 51 and 52. Each
+    // advance drops the hash before it, so one-block advances do not
+    // accumulate storage.
+    advance(&mut domain, &heights(&main, 1, 57))
+        .0
+        .assert_success();
+    let (receipt, size) = advance(&mut domain, &heights(&main, 51, 58));
+    report("core advance_checkpoint, 1 block", size, &receipt);
+    advance(&mut domain, &heights(&main, 52, 59))
+        .0
+        .assert_success();
+    for height in [50, 51] {
+        assert_eq!(stored_checkpoint(&mut domain, &contract, height), None);
+    }
+    assert!(stored_checkpoint(&mut domain, &contract, 52).is_some());
+
+    // The fork's tip at 120 moves the checkpoint to 113. The advance keeps
+    // the hash of block 64, the multiple of `MAX_ADVANCE` it passes, and
+    // drops block 52's.
+    let (receipt, size) = advance(&mut domain, &heights(&fork, 53, 120));
+    report("core advance_checkpoint past 64", size, &receipt);
+    assert_eq!(stored_checkpoint(&mut domain, &contract, 52), None);
+    for height in [64, 113] {
+        assert!(stored_checkpoint(&mut domain, &contract, height).is_some());
+    }
+    let to_52 = final_evidence(52, &heights(&main, 50, 52), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_final_funding",
+            admission(alice.address(), &to_52),
+        )
+        .assert_error(&VaultError::UnknownCheckpoint);
+    // A link to block 64 reaches its kept hash; the call then fails only
+    // because the funding is in block 102, outside the link.
+    let to_64 = final_evidence(64, &heights(&main, 60, 64), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_final_funding",
+            admission(alice.address(), &to_64),
+        )
+        .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    let linked = final_evidence(113, &heights(&fork, FUNDING_HEIGHT, 113), &funding_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_final_funding",
+            admission(alice.address(), &linked),
+        )
+        .assert_success();
+}

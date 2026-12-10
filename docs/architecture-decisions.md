@@ -16,11 +16,11 @@
   [Payable evidence](evidence-history.md#multi-asset-and-payable-evidence)
 - PRs [#59](https://github.com/edgepillar/zenon-btc-vault/pull/59) and
   [#68](https://github.com/edgepillar/zenon-btc-vault/pull/68) to
-  [#75](https://github.com/edgepillar/zenon-btc-vault/pull/75) added the
+  [#76](https://github.com/edgepillar/zenon-btc-vault/pull/76) added the
   SPV-checked vault: the registrar SPV design, the contract, final proofs
   below the checkpoint, blocks mined by Bitcoin Core, the relayer's evidence
-  builder, a 64-block cap on each checkpoint advance and a run on the
-  isolated devnet.
+  builder, a 64-block cap on each checkpoint advance, a run on the isolated
+  devnet and one stored checkpoint hash per 64 blocks.
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
