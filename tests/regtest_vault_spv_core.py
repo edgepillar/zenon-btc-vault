@@ -1,0 +1,282 @@
+"""Mine the SPV vault's test chain on Bitcoin Core regtest.
+
+The chain carries a vault funding transaction, the depositor's CSV refund of
+it, and a heavier branch that drops the refund's block and reconfirms the
+same refund one block later. Keys, signatures and block times are fixed, so
+Bitcoin Core mines the same blocks on every run, and CI compares them with
+the committed copy that the Rust verifier and contract tests read.
+
+The vault and refund match `vault-spv/tests/common/mod.rs`: the same keys,
+the same CSV leaf, and BIP 340 signatures without auxiliary randomness, as
+libsecp256k1 makes them. The Rust tests check that they are byte-identical.
+"""
+
+import argparse
+import hashlib
+from pathlib import Path
+
+from regtest import CURVE_ORDER, require, start_regtest
+from vault_evidence.proofs import write_private
+from withdrawal_authorization import REGTEST_GENESIS
+
+
+FIELD = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+GENERATOR = (
+    0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+    0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8,
+)
+
+GENESIS_TIME = 1_296_688_602
+SUBSIDY_SATS = 50 * 100_000_000
+CSV_DELAY = 6
+VAULT_SATS = 1_250_000
+FUNDING_FEE_SATS = 10_000
+REFUND_FEE_SATS = 1_000
+# Block 1's coinbase matures at height 101, so the funding confirms at 102.
+FUNDING_HEIGHT = 102
+REFUND_HEIGHT = FUNDING_HEIGHT + CSV_DELAY
+MAIN_TIP = REFUND_HEIGHT + 6
+# Long enough for a checkpoint advance past the reconfirmed refund.
+FORK_TIP = 120
+
+REFUND_SECRET = int.from_bytes(b"\x11" * 32, "big")
+# Stands in for the cooperative MuSig2 key of the release path.
+COOPERATIVE_SECRET = int.from_bytes(b"\x22" * 32, "big")
+# The miner pays itself to P2WSH(OP_TRUE), so funding needs no signature.
+MINER_SCRIPT = b"\x00\x20" + hashlib.sha256(b"\x51").digest()
+
+# The admission terms of the contract tests: the harness chain ID, account
+# 0xA1 as the depositor, ZNN, and the recipient program.
+CHAIN_ID = bytes.fromhex("2ec4956003e8ee66d5b7776357eedc548c1410231e64cf072db91a46aa667ab9")
+DEPOSITOR = b"\x00" + b"\xa1" * 19
+ZNN = bytes(22) + bytes.fromhex("14e66318c6318c6318c6")
+RECIPIENT = b"\x42" * 32
+
+
+def point_add(a, b):
+    if a is None:
+        return b
+    if b is None:
+        return a
+    if a[0] == b[0] and (a[1] + b[1]) % FIELD == 0:
+        return None
+    if a == b:
+        slope = 3 * a[0] * a[0] * pow(2 * a[1], FIELD - 2, FIELD)
+    else:
+        slope = (b[1] - a[1]) * pow(b[0] - a[0], FIELD - 2, FIELD)
+    slope %= FIELD
+    x = (slope * slope - a[0] - b[0]) % FIELD
+    return x, (slope * (a[0] - x) - a[1]) % FIELD
+
+
+def point_mul(scalar, point=GENERATOR):
+    result = None
+    while scalar:
+        if scalar & 1:
+            result = point_add(result, point)
+        point = point_add(point, point)
+        scalar >>= 1
+    return result
+
+
+def lift_x(x):
+    square = (pow(x, 3, FIELD) + 7) % FIELD
+    y = pow(square, (FIELD + 1) // 4, FIELD)
+    require(y * y % FIELD == square, "Expected a point on secp256k1")
+    return x, y if y % 2 == 0 else FIELD - y
+
+
+def xonly(point):
+    return point[0].to_bytes(32, "big")
+
+
+def tagged(tag, data):
+    prefix = hashlib.sha256(tag.encode("ascii")).digest()
+    return hashlib.sha256(prefix + prefix + data).digest()
+
+
+def taproot_output(internal, merkle_root=b""):
+    tweak = int.from_bytes(tagged("TapTweak", xonly(internal) + merkle_root), "big")
+    require(tweak < CURVE_ORDER, "Expected a Taproot tweak below the curve order")
+    return point_add(lift_x(internal[0]), point_mul(tweak))
+
+
+def sign_schnorr(secret, message):
+    """BIP 340 with 32 zero bytes of auxiliary randomness, which is what
+    libsecp256k1 uses when the signer passes none."""
+    public = point_mul(secret)
+    if public[1] % 2:
+        secret = CURVE_ORDER - secret
+    mask = tagged("BIP0340/aux", bytes(32))
+    masked = bytes(a ^ b for a, b in zip(secret.to_bytes(32, "big"), mask))
+    nonce = int.from_bytes(tagged("BIP0340/nonce", masked + xonly(public) + message), "big") % CURVE_ORDER
+    require(nonce != 0, "Expected a nonzero BIP 340 nonce")
+    commitment = point_mul(nonce)
+    if commitment[1] % 2:
+        nonce = CURVE_ORDER - nonce
+    challenge = tagged("BIP0340/challenge", xonly(commitment) + xonly(public) + message)
+    scalar = (nonce + int.from_bytes(challenge, "big") % CURVE_ORDER * secret) % CURVE_ORDER
+    return xonly(commitment) + scalar.to_bytes(32, "big")
+
+
+def var_bytes(data):
+    require(len(data) < 0xFD, "Expected a one-byte length")
+    return bytes([len(data)]) + data
+
+
+def sha256d(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+class Transaction:
+    """A version 2 transaction without a lock time. Each input is
+    (previous txid, vout, sequence, witness items); each output is
+    (value, script)."""
+
+    def __init__(self, inputs, outputs):
+        self.inputs = inputs
+        self.outputs = outputs
+
+    def outputs_bytes(self):
+        return b"".join(value.to_bytes(8, "little") + var_bytes(script) for value, script in self.outputs)
+
+    def serialize(self, witness=True):
+        body = bytes([len(self.inputs)])
+        for txid, vout, sequence, _ in self.inputs:
+            body += txid + vout.to_bytes(4, "little") + var_bytes(b"") + sequence.to_bytes(4, "little")
+        body += bytes([len(self.outputs)]) + self.outputs_bytes()
+        version, lock_time = (2).to_bytes(4, "little"), bytes(4)
+        if not witness:
+            return version + body + lock_time
+        witnesses = b"".join(
+            bytes([len(items)]) + b"".join(var_bytes(item) for item in items)
+            for *_, items in self.inputs
+        )
+        return version + b"\x00\x01" + body + witnesses + lock_time
+
+    def txid(self):
+        return sha256d(self.serialize(witness=False))
+
+
+class Vault:
+    """The Taproot vault: the cooperative key path and the depositor's CSV leaf."""
+
+    def __init__(self):
+        self.refund_key = xonly(point_mul(REFUND_SECRET))
+        self.internal = point_mul(COOPERATIVE_SECRET)
+        self.leaf = b"\x20" + self.refund_key + bytes([0xAD, 0x50 + CSV_DELAY, 0xB2])
+        self.leaf_hash = tagged("TapLeaf", b"\xc0" + var_bytes(self.leaf))
+        output = taproot_output(self.internal, self.leaf_hash)
+        self.output_key = xonly(output)
+        self.control = bytes([0xC0 | output[1] % 2]) + xonly(self.internal)
+        self.script = b"\x51\x20" + self.output_key
+
+    def commitment(self):
+        """The contract's admission commitment for vout 0."""
+        return hashlib.sha3_256(
+            b"zenon-btc-vault/spv-admission/v1\0" + CHAIN_ID + (0).to_bytes(4, "big") + DEPOSITOR + ZNN
+            + VAULT_SATS.to_bytes(8, "big") + RECIPIENT + self.refund_key + CSV_DELAY.to_bytes(2, "big")
+        ).digest()
+
+    def funding(self, coinbase_txid):
+        return Transaction(
+            [(coinbase_txid, 0, 0xFFFFFFFD, [b"\x51"])],
+            [
+                (VAULT_SATS, self.script),
+                (0, b"\x6a\x20" + self.commitment()),
+                (SUBSIDY_SATS - VAULT_SATS - FUNDING_FEE_SATS, MINER_SCRIPT),
+            ],
+        )
+
+    def refund(self, funding):
+        refund_output = taproot_output(lift_x(int.from_bytes(self.refund_key, "big")))
+        refund = Transaction(
+            [(funding.txid(), 0, CSV_DELAY, [])],
+            [(VAULT_SATS - REFUND_FEE_SATS, b"\x51\x20" + xonly(refund_output))],
+        )
+        sha = lambda data: hashlib.sha256(data).digest()  # noqa: E731
+        txid, vout, sequence, _ = refund.inputs[0]
+        # BIP 341 signature message: epoch, SIGHASH_DEFAULT, version, lock
+        # time, the input and output digests, a script-path spend of input 0,
+        # then the leaf hash, key version 0 and no OP_CODESEPARATOR.
+        message = (
+            b"\x00\x00" + (2).to_bytes(4, "little") + bytes(4)
+            + sha(txid + vout.to_bytes(4, "little")) + sha(VAULT_SATS.to_bytes(8, "little"))
+            + sha(var_bytes(self.script)) + sha(sequence.to_bytes(4, "little")) + sha(refund.outputs_bytes())
+            + b"\x02" + bytes(4) + self.leaf_hash + b"\x00" + b"\xff" * 4
+        )
+        signature = sign_schnorr(REFUND_SECRET, tagged("TapSighash", message))
+        refund.inputs[0] = (txid, vout, sequence, [signature, self.leaf, self.control])
+        return refund
+
+
+def mine(rpc, address, height, transactions=(), branch=0):
+    """Mines one block. The fork's blocks are one second later than the main
+    chain's at the same height."""
+    rpc.call("setmocktime", GENESIS_TIME + 600 * height + branch)
+    block = rpc.call("generateblock", address, [tx.serialize().hex() for tx in transactions])["hash"]
+    require(rpc.call("getblockheader", block)["height"] == height, "Expected the next block height")
+    return block
+
+
+def contains(rpc, block, transaction):
+    return transaction.txid()[::-1].hex() in rpc.call("getblock", block, 1)["tx"]
+
+
+def build(rpc):
+    require(rpc.call("getblockhash", 0) == REGTEST_GENESIS, "Expected the regtest Bitcoin genesis")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    vault = Vault()
+
+    main = [mine(rpc, address, height) for height in range(1, FUNDING_HEIGHT)]
+    coinbase = rpc.call("getblock", main[0], 2)["tx"][0]
+    require(coinbase["vout"][0]["scriptPubKey"]["hex"] == MINER_SCRIPT.hex(), "Expected the miner's coinbase")
+    funding = vault.funding(bytes.fromhex(coinbase["txid"])[::-1])
+    main.append(mine(rpc, address, FUNDING_HEIGHT, [funding]))
+    main += [mine(rpc, address, height) for height in range(FUNDING_HEIGHT + 1, REFUND_HEIGHT)]
+    refund = vault.refund(funding)
+    main.append(mine(rpc, address, REFUND_HEIGHT, [refund]))
+    main += [mine(rpc, address, height) for height in range(REFUND_HEIGHT + 1, MAIN_TIP + 1)]
+    require(contains(rpc, main[FUNDING_HEIGHT - 1], funding), "Expected the funding at its height")
+    require(contains(rpc, main[REFUND_HEIGHT - 1], refund), "Expected the refund at its height")
+    print(f"PASS: Bitcoin Core accepted the vault funding at {FUNDING_HEIGHT} "
+          f"and its CSV refund at {REFUND_HEIGHT}", flush=True)
+    main_blocks = [rpc.call("getblock", block, 0) for block in main]
+
+    # The heavier branch replaces the refund's block with an empty one and
+    # reconfirms the same signed refund in the next block.
+    rpc.call("invalidateblock", main[REFUND_HEIGHT - 1])
+    fork = [mine(rpc, address, REFUND_HEIGHT, branch=1)]
+    fork.append(mine(rpc, address, REFUND_HEIGHT + 1, [refund], branch=1))
+    fork += [mine(rpc, address, height, branch=1) for height in range(REFUND_HEIGHT + 2, FORK_TIP + 1)]
+    require(rpc.call("getbestblockhash") == fork[-1], "Expected the fork as the active chain")
+    require(contains(rpc, fork[1], refund), "Expected the reconfirmed refund")
+    print(f"PASS: the fork reconfirmed the same refund at {REFUND_HEIGHT + 1} "
+          f"and became the active chain at {FORK_TIP}", flush=True)
+    fork_blocks = [rpc.call("getblock", block, 0) for block in fork]
+
+    lines = [
+        "# Bitcoin Core regtest blocks for the vault SPV tests, mined by",
+        "# tests/regtest_vault_spv_core.py. \"main\" lines start at height 1;",
+        f"# \"fork\" lines start at height {REFUND_HEIGHT} on the branch that",
+        "# replaces the main chain's refund block.",
+        f"core {rpc.call('getnetworkinfo')['subversion']}",
+        *(f"main {block}" for block in main_blocks),
+        *(f"fork {block}" for block in fork_blocks),
+    ]
+    return "".join(line + "\n" for line in lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("datadir", type=Path)
+    parser.add_argument("bitcoind", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
+        chain = build(rpc)
+    write_private(args.output, chain.encode("ascii"))
+
+
+if __name__ == "__main__":
+    main()

@@ -91,11 +91,13 @@ forger who mines the last block of a period can set its time freely and make
 the next target up to four times easier. A per-call minimum work bounds that
 case on mainnet; the regtest probe sets it to zero.
 
-The 8 KiB call payload holds at most 100 headers, and fewer next to a proof.
+The pinned SDK caps a call payload at 8,192 bytes, which holds at most 102
+headers after the method selector and the length prefixes, and fewer next to
+a proof.
 The checkpoint must therefore trail the tip by fewer than about 85 blocks,
 roughly 14 hours on mainnet. `advance_checkpoint` moves it to `D` blocks below
 a presented tip, and anyone may call it. A late relayer advances it again in
-steps of up to 100 headers.
+steps of up to 102 headers.
 
 ### Fork choice and reorganizations
 
@@ -173,7 +175,7 @@ checkpoints carry the same trust as in the current handoff.
 | Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
 | Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
 | Per-call cost | 1.8 to 3.6 million gas measured, below 4% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
-| Checkpoint | Needed, because a payload holds at most 100 headers | A proof can start at genesis and drop the checkpoint trust |
+| Checkpoint | Needed, because a payload holds at most 102 headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
 | Zeno validity proofs | Proof A replays the contract, so it covers these checks | A separate statement |
@@ -242,7 +244,9 @@ storage quota.
 | [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
+| [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
 | [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. |
+| [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, and the same vault proven entirely below the checkpoint. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
 Run the verifier tests from `vault-spv` with `cargo test --locked`. The
@@ -304,7 +308,8 @@ later chain can put it on hold. The delivery commitment of the final variant
 binds the stored checkpoint's height and hash instead of the presented tip.
 
 [`check.sh`](contract-spv/check.sh) builds the vault with the pinned SDK and
-executor. It then runs the executor tests on the probe's fixture. The
+executor. It then runs the executor tests on the probe's fixture and on
+Bitcoin Core's chain. The
 lifecycle test admits the funding through its proof and checks that a
 relayer can neither redirect it nor change its asset. It then registers the
 deposit and authorizes the payout. The CSV refund removes the authorization
@@ -338,13 +343,62 @@ Each figure includes the executor's charge for the larger module. A final
 proof hashes each linked header once and checks no work, so it costs less
 than a proof above the checkpoint over the same blocks.
 
+### Blocks mined by Bitcoin Core
+
+The fixtures above come from rust-bitcoin. To check that the vault accepts
+what Bitcoin Core produces, [`regtest_vault_spv_core.py`](../../tests/regtest_vault_spv_core.py)
+mines a chain on Bitcoin Core 32.1 regtest and writes its blocks to
+[`core-regtest.txt`](vault-spv/tests/core-regtest.txt):
+
+- 101 blocks, so that block 1's coinbase matures;
+- the vault funding at height 102, with the admission commitment for the
+  contract tests' depositor, asset and recipient;
+- the depositor's CSV refund at 108, the first height the leaf allows, and
+  six descendants up to 114;
+- a fork from 107 that leaves the refund out of its block 108, reconfirms the
+  same refund at 109 and ends at 120.
+
+Core validates every block, including the refund's Taproot script-path
+signature and its relative lock time. The script signs with fixed keys and
+BIP 340 nonces without auxiliary randomness, and it sets each block's time
+with `setmocktime`, so every run mines the same bytes. The
+[regtest workflow](../../.github/workflows/regtest.yml) mines the chain again
+and requires the committed copy byte for byte.
+[`core_regtest.rs`](vault-spv/tests/core_regtest.rs) checks that the refund
+is byte-identical to the one rust-bitcoin and libsecp256k1 sign for the other
+tests, and it derives the contract's call arguments from Core's blocks.
+
+The contract tests in [`core_chain.rs`](contract-spv/src/tests/core_chain.rs)
+must first advance the checkpoint, because from the genesis checkpoint the
+funding proof would need 103 headers, more than a payload holds. One advance
+over the first 100 headers stores block 93. The first test then admits the
+funding, registers and authorizes the deposit, records the refund at 108,
+holds the anchor on Core's heavier fork, refuses a re-anchor from the stale
+branch, re-anchors at 109, claims and delivers. The second test advances
+along the fork to 120, which stores block 113, then admits the funding,
+records the refund and delivers it through final proofs. Each block holds
+only the coinbase and one transaction, so these branches are one level deep
+and cost less than the fixture's 12-level branches.
+
+| Call on Core's blocks | Evidence | Gas |
+| --- | ---: | ---: |
+| `advance_checkpoint`, 100 headers | 8,002 B | 5,847,889 |
+| `admit_funding`, 10 headers | 1,030 B | 2,093,786 |
+| `record_bitcoin_refund`, 21 headers | 2,167 B | 2,948,076 |
+| `hold_bitcoin_refund`, 22 headers | 1,762 B | 2,096,392 |
+| `reanchor_bitcoin_refund`, 22 headers | 2,038 B | 2,435,767 |
+| `approve_refund_delivery`, 22 headers | 2,038 B | 2,639,822 |
+| `admit_final_funding`, 12 linked headers | 1,194 B | 1,708,841 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,690,823 |
+| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,340,951 |
+
 ## Open items
 
 - Each advance stores one more checkpoint hash, so the contract's storage
   quota has to grow with the number of advances.
 - A final proof carries the headers up to the next stored checkpoint, so the
   gap between stored checkpoints bounds its size. One advance moves the
-  checkpoint at most about 93 blocks, and the 8 KiB payload holds a witness
+  checkpoint at most about 95 blocks, and the 8 KiB payload holds a witness
   proof of about 1.2 KB with roughly 85 headers. Relayers should therefore
   advance in steps of at most about 80 blocks.
 - The release binds `ctx.contract_id()` in the admission commitment. The

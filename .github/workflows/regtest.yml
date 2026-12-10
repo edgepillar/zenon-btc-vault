@@ -72,6 +72,12 @@ jobs:
           )
           cargo +1.96.0 test --locked --manifest-path "$manifest"
           spv_manifest=research/zeno-multi-asset-vault/vault-spv/Cargo.toml
+          # The SPV tests read a chain that Bitcoin Core mined; mine it again
+          # and require the committed copy byte for byte.
+          core_datadir="$(mktemp -d "${work_dir}/regtest-vault-spv-core.XXXXXX")"
+          python3 -B -m tests.regtest_vault_spv_core \
+            "$core_datadir" "$work_dir/bitcoind" "$work_dir/core-regtest.txt"
+          cmp "$work_dir/core-regtest.txt" research/zeno-multi-asset-vault/vault-spv/tests/core-regtest.txt
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
           script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
           python3 -B -m tests.regtest_phase_a_anchor \

@@ -1,6 +1,7 @@
 //! Runs the vault on the pinned executor. The Bitcoin evidence comes from
 //! the SPV probe's `fixture.txt`, which `vault-spv/tests/probe_fixture.rs`
-//! generates and checks; `check.sh` copies it next to this crate.
+//! generates and checks; `check.sh` copies it next to this crate. The
+//! `core_chain` tests use blocks that Bitcoin Core mined instead.
 extern crate std;
 
 use std::println;
@@ -22,21 +23,32 @@ const BLOCK_NOT_IN_CHAIN: u8 = 6;
 const FUNDING_MISMATCH: u8 = 12;
 const BELOW_CHECKPOINT: u8 = 14;
 const BLOCK_STILL_IN_CHAIN: u8 = 15;
+const UNKNOWN_CHECKPOINT: u8 = 16;
 
-fn field(name: &str) -> &'static str {
-    FIXTURE
+mod core_chain;
+
+/// A `name value` line of a fixture.
+fn value(fixture: &'static str, name: &str) -> &'static str {
+    fixture
         .lines()
         .filter_map(|line| line.split_once(' '))
         .find_map(|(key, value)| (key == name).then_some(value))
         .unwrap_or_else(|| panic!("fixture field {name}"))
 }
 
-fn bytes(name: &str) -> Vec<u8> {
-    let text = field(name);
+fn unhex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)
         .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
         .collect()
+}
+
+fn field(name: &str) -> &'static str {
+    value(FIXTURE, name)
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    unhex(field(name))
 }
 
 fn hash(name: &str) -> Hash32 {
