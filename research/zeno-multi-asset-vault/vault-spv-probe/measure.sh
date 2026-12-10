@@ -30,7 +30,10 @@ fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$S
 )
 
 cd "$work/sdk"
-rm -rf "$work/vault-spv" examples/vault_spv_probe examples/multi_asset_vault
+# Drop crates that earlier runs copied into the SDK, so the workspace
+# holds only its own members and the one under test.
+git clean -fdq -- examples
+rm -rf "$work/vault-spv"
 git checkout --quiet -- Cargo.lock
 rustc --version
 cargo fetch --locked

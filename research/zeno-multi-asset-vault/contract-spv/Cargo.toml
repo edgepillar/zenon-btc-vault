@@ -1,0 +1,21 @@
+[package]
+name = "multi_asset_vault_spv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[dependencies]
+sha3 = { version = "=0.10.8", default-features = false }
+vault-spv = { path = "../vault-spv" }
+zeno-contract = { path = "../../crates/zeno-contract" }
+
+[dev-dependencies]
+zeno-testing = { path = "../../crates/zeno-testing" }
+
+[package.metadata.zeno]
+artifacts = [{ name = "multi_asset_vault_spv", metadata = "immutable" }]

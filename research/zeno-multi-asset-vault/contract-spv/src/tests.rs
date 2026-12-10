@@ -1,0 +1,494 @@
+//! Runs the vault on the pinned executor. The Bitcoin evidence comes from
+//! the SPV probe's `fixture.txt`, which `vault-spv/tests/probe_fixture.rs`
+//! generates and checks; `check.sh` copies it next to this crate.
+extern crate std;
+
+use std::println;
+use std::vec::Vec;
+
+use vault_spv::{ChainPoint, Network};
+use zeno_contract::{AssetId, Hash32, L1Address};
+use zeno_testing::{Account, Contract, Outbox, Receipt, TestDomain, U256, sha3_256};
+
+use crate::vault::VaultError;
+use crate::{QSR, ZNN};
+
+const FIXTURE: &str = include_str!("../fixture.txt");
+
+// vault-spv error indexes that `VaultError::Bitcoin` carries.
+const DISCONNECTED: u8 = 1;
+const STALE_CHAIN: u8 = 4;
+const FUNDING_MISMATCH: u8 = 12;
+
+fn field(name: &str) -> &'static str {
+    FIXTURE
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find_map(|(key, value)| (key == name).then_some(value))
+        .unwrap_or_else(|| panic!("fixture field {name}"))
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    let text = field(name);
+    (0..text.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text[index..index + 2], 16).unwrap())
+        .collect()
+}
+
+fn hash(name: &str) -> Hash32 {
+    Hash32::new(bytes(name).try_into().unwrap())
+}
+
+fn bitcoin(reason: u8) -> VaultError {
+    VaultError::Bitcoin { reason }
+}
+
+fn report(label: &str, evidence: usize, receipt: &Receipt) {
+    receipt.assert_success();
+    println!(
+        "GAS {label:<30} {:>10} gas {evidence:>6} evidence bytes",
+        receipt.gas_used
+    );
+}
+
+/// The leaf of an outpoint map at `namespace`, for output 0.
+fn outpoint_leaf(
+    domain: &mut TestDomain,
+    contract: &Contract,
+    namespace: u8,
+    txid: Hash32,
+) -> Option<Vec<u8>> {
+    let key = sha3_256(&[&[namespace], &txid.to_bytes(), &0u32.to_be_bytes()]);
+    domain.storage(contract, &key)
+}
+
+fn outpoint_u64(domain: &mut TestDomain, contract: &Contract, namespace: u8, txid: Hash32) -> u64 {
+    let value = outpoint_leaf(domain, contract, namespace, txid).expect("stored leaf");
+    u64::from_be_bytes(value.try_into().unwrap())
+}
+
+fn deploy(domain: &mut TestDomain) -> Contract {
+    let alice = domain.account(0xA1);
+    let contract = domain.deploy_immutable("multi_asset_vault_spv", &alice);
+    domain
+        .buy_storage(&contract, &alice, 16_384)
+        .assert_success();
+    contract
+}
+
+#[test]
+fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
+    // Until the first advance, the contract checks evidence from the
+    // regtest genesis block, which is the fixture's checkpoint.
+    let genesis = ChainPoint::genesis(Network::Regtest).to_bytes();
+    assert_eq!(crate::CHECKPOINT, genesis);
+    assert_eq!(bytes("checkpoint"), genesis);
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let chain_id = domain
+        .call(&contract, &alice, "context", ())
+        .decode_return::<Hash32>();
+    assert_eq!(chain_id, hash("chain_id"), "the harness chain ID moved");
+}
+
+#[test]
+fn spv_evidence_replaces_each_registrar_attestation() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let bob = domain.account(0xB2);
+    let relayer = domain.account(0xC3);
+
+    let txid = hash("funding_txid");
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    let amount = U256::from(payout);
+    let recipient = hash("recipient");
+    let admit = bytes("admit");
+    let admission = |depositor: L1Address, asset: AssetId| {
+        (
+            0u32,
+            depositor,
+            asset,
+            payout,
+            recipient,
+            hash("output_key"),
+            hash("refund_key"),
+            admit.as_slice(),
+        )
+    };
+    let terms = (txid, 0u32, payout, recipient);
+    let authorization = (txid, 0u32, ZNN, payout, recipient);
+
+    domain
+        .call_with_deposit(&contract, &alice, "register", terms, ZNN, amount)
+        .assert_error(&VaultError::FundingNotAdmitted);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), AssetId::from_zts([7; 10])),
+        )
+        .assert_error(&VaultError::UnsupportedAsset);
+    // The funding transaction commits to the depositor and the asset, so a
+    // relayer may submit the admission but cannot redirect or change it.
+    for redirected in [
+        admission(relayer.address(), ZNN),
+        admission(alice.address(), QSR),
+    ] {
+        domain
+            .call(&contract, &relayer, "admit_funding", redirected)
+            .assert_error(&bitcoin(FUNDING_MISMATCH));
+    }
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "admit_funding",
+        admission(alice.address(), ZNN),
+    );
+    report("admit_funding", admit.len(), &receipt);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), ZNN),
+        )
+        .assert_error(&VaultError::FundingAlreadyAdmitted);
+
+    // A refund closes a registered vault only.
+    let record = bytes("record");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_error(&VaultError::UnknownVault);
+
+    let foreign = domain.call_with_deposit(&contract, &bob, "register", terms, ZNN, amount);
+    foreign.assert_error(&VaultError::FundingTermsMismatch);
+    assert_eq!(foreign.claimed_deposit, U256::ZERO);
+    assert_eq!(
+        foreign.outbox,
+        [Outbox {
+            source_contract: [0; 32],
+            recipient: bob.address(),
+            asset: ZNN,
+            amount,
+        }]
+    );
+    domain
+        .call_with_deposit(
+            &contract,
+            &alice,
+            "register",
+            terms,
+            ZNN,
+            U256::from(payout + 1),
+        )
+        .assert_error(&VaultError::DepositAmountMismatch);
+    domain
+        .call_with_deposit(&contract, &alice, "register", terms, QSR, amount)
+        .assert_error(&VaultError::FundingTermsMismatch);
+    let receipt = domain.call_with_deposit(&contract, &alice, "register", terms, ZNN, amount);
+    report("register", 0, &receipt);
+    assert_eq!(receipt.claimed_deposit, amount);
+    assert!(receipt.outbox.is_empty());
+    domain
+        .call_with_deposit(&contract, &alice, "register", terms, ZNN, amount)
+        .assert_error(&VaultError::AlreadyRegistered);
+
+    domain
+        .call(&contract, &bob, "authorize", authorization)
+        .assert_error(&VaultError::UnknownVault);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "authorize",
+            (txid, 0u32, ZNN, payout, hash("output_key")),
+        )
+        .assert_error(&VaultError::TargetMismatch);
+    let receipt = domain.call(&contract, &alice, "authorize", authorization);
+    report("authorize", 0, &receipt);
+    domain
+        .call(&contract, &alice, "authorize", authorization)
+        .assert_error(&VaultError::AlreadyAuthorized);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, hash("refund_block"), 0u64),
+        )
+        .assert_error(&VaultError::RefundNotRecorded);
+
+    // The CSV refund closes the payout path and removes the authorization.
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "record_bitcoin_refund",
+        (txid, 0u32, record.as_slice()),
+    );
+    report("record_bitcoin_refund", record.len(), &receipt);
+    let authorization_key = sha3_256(&[
+        &[0x04],
+        &alice.caller().to_bytes(),
+        &txid.to_bytes(),
+        &0u32.to_be_bytes(),
+    ]);
+    assert_eq!(domain.storage(&contract, &authorization_key), None);
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(hash("refund_block").to_bytes().to_vec())
+    );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_error(&VaultError::RefundAlreadyRecorded);
+    domain
+        .call(&contract, &alice, "authorize", authorization)
+        .assert_error(&VaultError::RefundAlreadyRecorded);
+
+    // The chain that recorded the anchor cannot put it on hold.
+    let stale = bytes("stale");
+    let stale_headers = &stale[..2 + 80 * usize::from(u16::from_be_bytes([stale[0], stale[1]]))];
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, stale_headers),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
+    let hold = bytes("hold");
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "hold_bitcoin_refund",
+        (txid, 0u32, revision, hold.as_slice()),
+    );
+    report("hold_bitcoin_refund", hold.len(), &receipt);
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, hash("refund_block"), revision),
+        )
+        .assert_error(&VaultError::RefundOnHold);
+
+    // The heavier branch is now the best tip, so the original chain is stale.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "reanchor_bitcoin_refund",
+            (txid, 0u32, revision, stale.as_slice()),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
+    let reanchor = bytes("reanchor");
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "reanchor_bitcoin_refund",
+        (txid, 0u32, revision, reanchor.as_slice()),
+    );
+    report("reanchor_bitcoin_refund", reanchor.len(), &receipt);
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    // A hold needs more work than the chain that anchored the refund.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
+
+    let block = hash("reanchor_block");
+    domain
+        .call(
+            &contract,
+            &bob,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_error(&VaultError::UnknownVault);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, hash("refund_block"), revision),
+        )
+        .assert_error(&VaultError::RefundAnchorMismatch);
+    let receipt = domain.call(
+        &contract,
+        &alice,
+        "claim_refund",
+        (txid, 0u32, block, revision),
+    );
+    report("claim_refund (no evidence)", 0, &receipt);
+    assert!(receipt.outbox.is_empty());
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_error(&VaultError::RefundAlreadyClaimed);
+    // A claim fixes the anchor that it used.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_error(&VaultError::RefundAlreadyClaimed);
+
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input + 1, reanchor.as_slice()),
+        )
+        .assert_error(&VaultError::RefundClaimMismatch);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_refund_delivery",
+        (txid, 0u32, claim_input, reanchor.as_slice()),
+    );
+    report("approve_refund_delivery", reanchor.len(), &receipt);
+    assert_eq!(receipt.outbox.len(), 1);
+    assert_eq!(receipt.outbox[0].recipient, alice.address());
+    assert_eq!(receipt.outbox[0].asset, ZNN);
+    assert_eq!(receipt.outbox[0].amount, amount);
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0d, txid),
+        Some(block.to_bytes().to_vec())
+    );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, reanchor.as_slice()),
+        )
+        .assert_error(&VaultError::RefundDeliveryExists);
+
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "advance_checkpoint",
+        (hold.as_slice(),),
+    );
+    report("advance_checkpoint", hold.len(), &receipt);
+    // Evidence must now start at the new checkpoint.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (hold.as_slice(),),
+        )
+        .assert_error(&bitcoin(DISCONNECTED));
+}
+
+fn seed_admission(
+    domain: &mut TestDomain,
+    contract: &Contract,
+    depositor: &Account,
+    asset: AssetId,
+    (txid, vout, sats, recipient): (Hash32, u32, u64, Hash32),
+) {
+    // Writes the leaves that an SPV admission records for the registration
+    // rules. The lifecycle test above admits through the evidence.
+    let txid = txid.to_bytes();
+    let vout = vout.to_be_bytes();
+    let owner = depositor.caller().to_bytes();
+    let outpoint_key = sha3_256(&[&[0x05], &txid, &vout]);
+    domain.set_storage(contract, &outpoint_key, Some(&owner));
+    let address_key = sha3_256(&[&[0x07], &txid, &vout]);
+    domain.set_storage(
+        contract,
+        &address_key,
+        Some(&depositor.address().to_bytes()),
+    );
+    let values: [(u8, &[u8]); 3] = [
+        (0x01, &asset.to_bytes()),
+        (0x02, &sats.to_be_bytes()),
+        (0x03, &recipient.to_bytes()),
+    ];
+    for (selector, value) in values {
+        let key = sha3_256(&[&[selector], &owner, &txid, &vout]);
+        domain.set_storage(contract, &key, Some(value));
+    }
+}
+
+#[test]
+fn two_vaults_authorize_only_their_recorded_terms_once() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let bob = domain.account(0xB2);
+
+    let txid = Hash32::new([3; 32]);
+    let recipient_a = Hash32::new([4; 32]);
+    let recipient_b = Hash32::new([5; 32]);
+    let sats_a = 1_000u64;
+    let sats_b = 2_000u64;
+    let first = (txid, 0u32, sats_a, recipient_a);
+    let second = (txid, 1u32, sats_b, recipient_b);
+    seed_admission(&mut domain, &contract, &alice, ZNN, first);
+    seed_admission(&mut domain, &contract, &bob, QSR, second);
+
+    let authorize_a = (txid, 0u32, ZNN, sats_a, recipient_a);
+    let authorize_b = (txid, 1u32, QSR, sats_b, recipient_b);
+    domain
+        .call(&contract, &alice, "authorize", authorize_a)
+        .assert_error(&VaultError::UnknownVault);
+    for (owner, terms, asset, sats) in [(&alice, first, ZNN, sats_a), (&bob, second, QSR, sats_b)] {
+        let receipt =
+            domain.call_with_deposit(&contract, owner, "register", terms, asset, U256::from(sats));
+        receipt.assert_success();
+        assert_eq!(receipt.claimed_deposit, U256::from(sats));
+    }
+    for (caller, foreign) in [(&alice, authorize_b), (&bob, authorize_a)] {
+        domain
+            .call(&contract, caller, "authorize", foreign)
+            .assert_error(&VaultError::UnknownVault);
+    }
+    for altered in [
+        (txid, 0u32, QSR, sats_a, recipient_a),
+        (txid, 0u32, ZNN, sats_b, recipient_a),
+        (txid, 0u32, ZNN, sats_a, recipient_b),
+    ] {
+        domain
+            .call(&contract, &alice, "authorize", altered)
+            .assert_error(&VaultError::TargetMismatch);
+    }
+    for (owner, terms) in [(&alice, authorize_a), (&bob, authorize_b)] {
+        domain
+            .call(&contract, owner, "authorize", terms)
+            .assert_success();
+        domain
+            .call(&contract, owner, "authorize", terms)
+            .assert_error(&VaultError::AlreadyAuthorized);
+    }
+}

@@ -4,8 +4,8 @@ The [multi-asset vault](contract/src/lib.rs) accepts every Bitcoin fact from
 one `REGISTRAR` account. Funding admission, refund recording, refund
 re-anchoring and refund delivery all rest on the registrar's own Bitcoin
 checks. This note designs a contract version that checks the same facts from
-Bitcoin evidence. It also records a prototype verifier, its tests and the
-gas it costs on the pinned Zeno executor.
+Bitcoin evidence. It also records a prototype verifier, its tests, the gas it
+costs on the pinned Zeno executor, and a vault contract that uses it.
 
 The deployed WASM is immutable and pinned by archived evidence, so the design
 targets a new contract version. Nothing here changes the existing contract,
@@ -17,6 +17,8 @@ its module or its evidence.
 | Verifier tests | [`vault-spv/tests`](vault-spv/tests) |
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
+| SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
+| Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
 
 ## What the registrar checks today
 
@@ -245,12 +247,55 @@ Run the verifier tests from `vault-spv` with `cargo test --locked`. The
 mainnet test needs `MAINNET_HEADERS` and `-- --ignored`. Run the probe with
 `vault-spv-probe/measure.sh <work-dir>`.
 
+## SPV-checked vault
+
+[`contract-spv`](contract-spv/src/lib.rs) is the contract version that the
+in-contract path describes, as a regtest fixture. It keeps the deposit,
+registration, authorization and refund rules of the
+[registrar-backed contract](contract/src/lib.rs) and its storage namespaces.
+Each registrar call becomes the probe's evidence-carrying call, and anyone may
+relay the evidence.
+
+| Registrar-backed call | SPV-checked call |
+| --- | --- |
+| `admit_funding` | `admit_funding` with the funding transaction proof |
+| `record_bitcoin_refund` | `record_bitcoin_refund` with the refund's witness proof |
+| `update_bitcoin_refund_anchor` with a zero block | `hold_bitcoin_refund` with a heavier chain that drops the anchor |
+| `update_bitcoin_refund_anchor` with a block | `reanchor_bitcoin_refund` with the same refund in a new block |
+| `approve_refund_delivery` | `approve_refund_delivery` with the refund proof on the best chain |
+| None | `advance_checkpoint` |
+
+It differs from the probe in three ways:
+
+- No caller sets the checkpoint. Until the first `advance_checkpoint`, the
+  evidence starts at the constant `CHECKPOINT`, the regtest genesis block. A
+  test checks the constant against `ChainPoint::genesis`. The contract does not
+  call that function itself, because deriving the chain work costs a 256-bit
+  division on every call.
+- `register` and `authorize` are the registrar-backed contract's. A refund is
+  recorded only for a registered vault, and only the registered owner may
+  claim it.
+- A claim fixes the anchor that it used, as in the registrar-backed contract.
+  `REFUND_DELIVERY_BLOCKS` keeps the block that proved the refund at delivery.
+
+[`check.sh`](contract-spv/check.sh) builds the vault with the pinned SDK and
+executor. It then runs the executor tests on the probe's fixture. The
+lifecycle test admits the funding through its proof and checks that a
+relayer can neither redirect it nor change its asset. It then registers the
+deposit and authorizes the payout. The CSV refund removes the authorization
+and refuses a second one. The test holds and re-anchors the refund across the
+reorganized branch, then claims it and checks that delivery withdraws the
+registered deposit once. A second test applies the registration and
+authorization rules to two vaults. The `spv-vault` job of the
+[Zeno checks](../../.github/workflows/zeno-checks.yml) runs this script and
+`measure.sh` on every pull request and prints each call's gas.
+
 ## Open items
 
 - The release binds `ctx.contract_id()` in the admission commitment. The
-  probe binds only the chain ID, because the harness assigns the contract ID
-  from the number of deployment chunks, which the fixture cannot know in
-  advance.
+  probe and the SPV-checked vault bind only the chain ID, because the harness
+  assigns the contract ID from the number of deployment chunks, which the
+  fixture cannot know in advance.
 - Mainnet parameters: confirmation depths, minimum work per call and the
   checkpoint depth `D`.
 - A freshness bound or a delivery delay against a stale view.
