@@ -392,6 +392,31 @@ and cost less than the fixture's 12-level branches.
 | `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,690,823 |
 | `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,340,951 |
 
+### Relayer evidence
+
+[`spv_evidence.py`](../../vault_evidence/spv_evidence.py) builds each call's
+evidence from Bitcoin Core's blocks, which it reads over RPC. It takes the
+contract's stored checkpoint heights, the highest being the current one:
+
+- a block above the checkpoint gets recent evidence, with headers from just
+  above the checkpoint to the node's tip;
+- a block at or below it gets final evidence, with headers up to the lowest
+  stored checkpoint at or above the block, and the final variant of the call.
+
+It refuses evidence that a call's payload cannot carry, counting the selector
+and the call's other arguments. An advance presents at most 102 headers.
+[`test_spv_evidence.py`](../../tests/test_spv_evidence.py) checks the proofs
+against the Rust encoder. It rebuilds, byte for byte, every argument that
+the contract tests pass to the vault on Bitcoin Core's blocks, and reads the
+blocks through the RPC calls that Bitcoin Core serves.
+
+```bash
+python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --stored 0,93,113 approve_refund_delivery --txid <refund txid>
+```
+
+The builder does not read the stored checkpoints from the contract or submit
+the call.
+
 ## Open items
 
 - Each advance stores one more checkpoint hash, so the contract's storage
@@ -408,7 +433,9 @@ and cost less than the fixture's 12-level branches.
 - Mainnet parameters: confirmation depths, minimum work per call and the
   checkpoint depth `D`.
 - A freshness bound or a delivery delay against a stale view.
-- The relayer that keeps the checkpoint and best tip current, and who pays
-  its gas. Relaying 144 headers a day costs about 9 million gas.
+- The relayer that reads the contract's stored checkpoints, submits the
+  evidence that `spv_evidence.py` builds and keeps the checkpoint and best
+  tip current, and who pays its gas. Relaying 144 headers a day costs about
+  9 million gas.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.
