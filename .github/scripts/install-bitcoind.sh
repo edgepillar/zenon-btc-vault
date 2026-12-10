@@ -8,8 +8,12 @@ archive_size=93921790
 # https://bitcoincore.org/bin/bitcoin-core-32.1/SHA256SUMS
 archive_sha256=61545c17c3120fb7412f896d248b11993af04ec8817aad3649c55b2afb044963
 
+# The 94 MB archive needs about 1 MB/s to arrive within the time limit. A
+# connection that stays slower for 20 seconds is dropped and the download is
+# retried, up to three times.
 curl --disable --fail --silent --show-error --proto '=https' \
   --connect-timeout 10 --max-time 120 --max-filesize "$archive_size" \
+  --speed-limit 1048576 --speed-time 20 --retry 3 --retry-all-errors --retry-delay 5 \
   --output "$archive" "https://bitcoincore.org/bin/bitcoin-core-32.1/${archive_name}"
 test "$(stat --format=%s "$archive")" = "$archive_size"
 printf '%s  %s\n' "$archive_sha256" "$archive" | sha256sum --check --strict
