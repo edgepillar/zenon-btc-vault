@@ -14,8 +14,19 @@ fetch_source() {
 fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
 fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
 fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
-if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff || "$MULTI_ASSET_MODE" == multi-asset-payable-* ]]; then
+if [[ "$MULTI_ASSET_MODE" == multi-asset-handoff || "$MULTI_ASSET_MODE" == multi-asset-payable-* ||
+      "$MULTI_ASSET_MODE" == spv-vault-devnet ]]; then
   fetch_source "$work/devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
+fi
+if [[ "$MULTI_ASSET_MODE" == spv-vault-devnet ]]; then
+  # The SPV-checked vault pins the same node, executor and SDK. Its script
+  # builds the module and runs the executor tests before the devnet uses it.
+  timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+    --target wasm32v1-none --component rust-src,clippy,rustfmt
+  timeout 30m bash "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/contract-spv/check.sh" "$work" 2>&1 |
+    tee "$work/vault.log"
+  grep -q 'test result: ok. 9 passed' "$work/vault.log"
+  exit
 fi
 (
   cd "$work/zeno/zeno-executor"

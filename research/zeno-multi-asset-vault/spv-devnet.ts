@@ -1,0 +1,329 @@
+// Runs the SPV-checked vault on the isolated devnet, with no registrar.
+// Bitcoin Core regtest mines the vault's funding and CSV refund for the
+// devnet's chain ID and depositor, then a heavier branch that reconfirms the
+// refund one block later. `vault_evidence.spv_evidence` builds each call's
+// evidence from the node. The delivery's withdrawal is relayed, released and
+// received on L1.
+import assert from "node:assert/strict"
+import { execFile, spawn } from "node:child_process"
+import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { createServer } from "node:net"
+import { join } from "node:path"
+import { promisify } from "node:util"
+import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult } from "zeno-client"
+import { AccountBlockTemplate, Hash, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
+import { CHAIN_ID, DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
+import { PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, type Ctx } from "./lib.js"
+
+const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
+const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
+const [artifact, work, repo] = process.argv.slice(2)
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+const run = promisify(execFile)
+
+// Failed Bitcoin evidence reverts with abort code 1 and the vault-spv error
+// index as its one byte of return data.
+const BITCOIN_EVIDENCE = 1
+const STALE_CHAIN = "04"
+const FUNDING_MISMATCH = "0c"
+const REFUND_DELIVERY_EXISTS = 24
+// The first advance stops this many blocks above the genesis checkpoint.
+const MAX_ADVANCE = 64
+
+type Args = Parameters<typeof prepareCall>[2]
+
+interface MainBranch {
+  fundingTxid: string
+  fundingTxidRpc: string
+  fundingVout: number
+  payoutSats: number
+  recipient: string
+  outputKey: string
+  refundKey: string
+  commitment: string
+  refundTxidRpc: string
+  fundingHeight: number
+  refundHeight: number
+  refundBlock: string
+  tip: number
+}
+
+interface ForkBranch {
+  reanchorHeight: number
+  reanchorBlock: string
+  tip: number
+}
+
+interface Evidence {
+  method: string
+  evidence: string
+  checkpoint?: number
+}
+
+interface CallRecord {
+  method: string
+  caller: string
+  evidenceBytes: number
+  payloadBytes: number
+  status: string
+  abortCode: number
+  returnData: string
+  gasUsed: number
+  globalInputIndex: number
+  batchId: number
+  sendHash: string
+}
+
+interface Vault {
+  contractId: Hash
+  iface: ReturnType<typeof parseInterface>
+  codeHash: string
+  deployFee: bigint
+  wasmBytes: number
+  chunks: number
+  deployInput: number
+}
+
+async function freePort(): Promise<number> {
+  const server = createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => resolve())
+  })
+  const address = server.address()
+  assert.ok(address !== null && typeof address === "object")
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return address.port
+}
+
+async function startBitcoin() {
+  const datadir = join(work, "spv-bitcoin")
+  await mkdir(datadir, { mode: 0o700 })
+  const port = await freePort()
+  const node = spawn(join(work, "bitcoind"), [
+    "-regtest", `-datadir=${datadir}`, "-server", "-networkactive=0", "-listen=0", "-dnsseed=0", "-fixedseeds=0",
+    "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", `-rpcport=${port}`, "-disablewallet=1", "-printtoconsole=0",
+  ], { cwd: datadir, stdio: "ignore" })
+  const cookie = join(datadir, "regtest", ".cookie")
+  const version = await waitFor("Bitcoin Core's regtest RPC", 30_000, async () => {
+    assert.equal(node.exitCode, null, "Bitcoin Core exited during startup")
+    const auth = Buffer.from((await readFile(cookie, "utf8")).trim()).toString("base64")
+    const reply = await fetch(`http://127.0.0.1:${port}/`, {
+      method: "POST",
+      headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getnetworkinfo", params: [] }),
+    })
+    if (!reply.ok) return undefined
+    const { result } = (await reply.json()) as { result: { subversion: string; networkactive: boolean } }
+    assert.equal(result.networkactive, false)
+    return result.subversion
+  })
+  return { port, cookie, version, stop: () => node.kill("SIGTERM") }
+}
+
+// Runs a repository module and returns the JSON on its last line of output.
+async function python<T>(args: string[]): Promise<T> {
+  const { stdout } = await run("python3", ["-B", "-m", ...args], {
+    cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024,
+  })
+  const lines = stdout.trim().split("\n")
+  for (const line of lines.slice(0, -1)) console.log(line)
+  return JSON.parse(lines[lines.length - 1]) as T
+}
+
+async function deploy(ctx: Ctx): Promise<Vault> {
+  const wasm = await readFile(`${artifact}.wasm`)
+  const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
+  prepareDeploy(wasm, iface, { interfaceEncodings: ctx.contracts.interfaceEncodings })
+  const api = ctx.zenon.embedded.settlement
+  const prices = await api.getPeripheryConfig()
+  assert.ok(prices)
+  const plan = settlement.planDeploy(wasm, IMMUTABLE_METADATA, { znnPerByteOfBytecode: prices.znnPerByteOfBytecode }, 0)
+  await send(user, api.deployContractStart(DOMAIN_ID, plan.codeHash, plan.metadataHash, plan.totalSize, plan.chunkCount, IMMUTABLE_METADATA))
+  for (const chunk of plan.chunks) {
+    await send(user, api.deployContractChunk(DOMAIN_ID, plan.codeHash, chunk.index, chunk.chunkHash, chunk.data))
+  }
+  const { hash } = await send(user, api.deployContractFinalize(DOMAIN_ID, plan.codeHash, plan.fee))
+  const deployed = await track(ctx, "immutable SPV-checked vault", hash, (r) => expectStatus(r, "SUCCESS")).at("latest")
+  const vault: Vault = {
+    contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash: hex(sha3(wasm)), deployFee: plan.fee,
+    wasmBytes: wasm.length, chunks: plan.chunkCount, deployInput: deployed.globalInputIndex,
+  }
+  await (await buyStorage(ctx, vault, 16_384n)).at("latest")
+  return vault
+}
+
+async function spvVault(ctx: Ctx) {
+  assert.equal(CHAIN_ID, 69)
+  assert.equal(DOMAIN_ID, 1)
+  const genesis = (await ctx.zenon.ledger.getMomentumsByHeight(1, 1)).list[0]
+  assert.equal(genesis?.hash.toString(), GENESIS, "Unexpected source genesis")
+  const api = ctx.zenon.embedded.settlement
+  const relayer = keyPair("admin")
+  const vault = await deploy(ctx)
+  const contract = vault.contractId.toString()
+  const calls: CallRecord[] = []
+
+  const call = async (
+    caller: KeyPair, method: string, args: Args,
+    expected: { evidence?: string; deposit?: bigint; abortCode?: number; returnData?: string; outbox?: number } = {},
+  ): Promise<ReceiptResult> => {
+    const data = prepareCall(vault.iface, method, args)
+    const tx = expected.deposit === undefined
+      ? api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data)
+      : api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, data, ZNN_ZTS, expected.deposit)
+    const { hash } = await send(caller, tx)
+    const code = expected.abortCode ?? 0
+    const label = code === 0 ? method : `${method}, expected code ${code}`
+    const receipt = await track(ctx, label, hash, (r) => {
+      expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
+      assert.equal(r.receipt.contractId, contract)
+      assert.equal(r.receipt.abortCode, code)
+      if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
+      assert.equal(r.outbox.length, expected.outbox ?? 0)
+    }).at("latest")
+    const record: CallRecord = {
+      method, caller: caller.address.toString(), evidenceBytes: (expected.evidence?.length ?? 0) / 2,
+      payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
+      returnData: receipt.returnData, gasUsed: receipt.receipt.gasUsed, globalInputIndex: receipt.globalInputIndex,
+      batchId: receipt.batchId, sendHash: hash.toString(),
+    }
+    calls.push(record)
+    console.log("SPV_VAULT_CALL", JSON.stringify(record))
+    return receipt
+  }
+
+  // The vault reads the chain ID that its admission commitment binds. The
+  // executor derives the contract ID from the same chain ID.
+  const context = await call(relayer, "context", [])
+  const chainId = context.returnData
+  assert.match(chainId, /^[0-9a-f]{64}$/)
+  assert.equal(contractId(user.address, BigInt(vault.deployInput), Hash.parse(chainId)).toString(), contract)
+  const depositor = hex(user.address.getBytes())
+  assert.equal(depositor.length, 40)
+
+  const bitcoin = await startBitcoin()
+  let stored = [0]
+  const node = ["--rpc-port", String(bitcoin.port), "--cookie", bitcoin.cookie]
+  const mine = (stage: "main" | "fork") =>
+    python<MainBranch & ForkBranch>(["tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", depositor])
+  const prove = (method: string, ...flags: string[]) =>
+    python<Evidence>(["vault_evidence.spv_evidence", ...node, "--stored", stored.join(","), method, ...flags])
+  try {
+    const main: MainBranch = await mine("main")
+    assert.equal(main.tip, 114)
+
+    // One advance over a full payload moves the checkpoint MAX_ADVANCE blocks.
+    const advance = await prove("advance_checkpoint")
+    assert.equal(advance.checkpoint, MAX_ADVANCE)
+    await call(relayer, "advance_checkpoint", [Buffer.from(advance.evidence, "hex")], { evidence: advance.evidence })
+    stored = [0, MAX_ADVANCE]
+
+    const admission = await prove("admit_funding", "--txid", main.fundingTxidRpc)
+    assert.equal(admission.method, "admit_funding")
+    const admit = (account: KeyPair): Args => [
+      BigInt(main.fundingVout), account.address.toString(), ZNN_ASSET.getBytes(), BigInt(main.payoutSats),
+      Buffer.from(main.recipient, "hex"), Buffer.from(main.outputKey, "hex"), Buffer.from(main.refundKey, "hex"),
+      Buffer.from(admission.evidence, "hex"),
+    ]
+    // The funding commits to its depositor, so it admits for no other account.
+    await call(relayer, "admit_funding", admit(relayer), {
+      evidence: admission.evidence, abortCode: BITCOIN_EVIDENCE, returnData: FUNDING_MISMATCH,
+    })
+    await call(relayer, "admit_funding", admit(user), { evidence: admission.evidence })
+    const outpoint = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
+    const payout = [BigInt(main.payoutSats), Buffer.from(main.recipient, "hex")]
+    await call(user, "register", [...outpoint, ...payout], { deposit: BigInt(main.payoutSats) })
+    await call(user, "authorize", [...outpoint, ZNN_ASSET.getBytes(), ...payout])
+
+    const recording = await prove("record_bitcoin_refund", "--txid", main.refundTxidRpc)
+    assert.equal(recording.method, "record_bitcoin_refund")
+    const recorded = await call(relayer, "record_bitcoin_refund", [...outpoint, Buffer.from(recording.evidence, "hex")], {
+      evidence: recording.evidence,
+    })
+    // A re-anchor from this branch, presented after the heavier one.
+    const stale = await prove("reanchor_bitcoin_refund", "--txid", main.refundTxidRpc)
+    console.log("SPV_VAULT_REFUND_RECORDED", JSON.stringify({ block: main.refundBlock, revision: recorded.globalInputIndex }))
+
+    const fork: ForkBranch = await mine("fork")
+    assert.equal(fork.tip, 120)
+    const holding = await prove("hold_bitcoin_refund", "--anchor-height", String(main.refundHeight))
+    assert.equal(holding.method, "hold_bitcoin_refund")
+    const held = await call(relayer, "hold_bitcoin_refund", [
+      ...outpoint, BigInt(recorded.globalInputIndex), Buffer.from(holding.evidence, "hex"),
+    ], { evidence: holding.evidence })
+    await call(relayer, "reanchor_bitcoin_refund", [
+      ...outpoint, BigInt(held.globalInputIndex), Buffer.from(stale.evidence, "hex"),
+    ], { evidence: stale.evidence, abortCode: BITCOIN_EVIDENCE, returnData: STALE_CHAIN })
+    const reanchoring = await prove("reanchor_bitcoin_refund", "--txid", main.refundTxidRpc)
+    assert.equal(reanchoring.method, "reanchor_bitcoin_refund")
+    const reanchored = await call(relayer, "reanchor_bitcoin_refund", [
+      ...outpoint, BigInt(held.globalInputIndex), Buffer.from(reanchoring.evidence, "hex"),
+    ], { evidence: reanchoring.evidence })
+    console.log("SPV_VAULT_REFUND_REANCHORED", JSON.stringify({
+      original: main.refundBlock, block: fork.reanchorBlock, held: held.globalInputIndex, revision: reanchored.globalInputIndex,
+    }))
+
+    const claim = await call(user, "claim_refund", [
+      ...outpoint, Buffer.from(fork.reanchorBlock, "hex"), BigInt(reanchored.globalInputIndex),
+    ])
+    const unreceived = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
+    const existing = new Set(unreceived.list.map((block) => block.hash.toString()))
+    const delivering = await prove("approve_refund_delivery", "--txid", main.refundTxidRpc)
+    assert.equal(delivering.method, "approve_refund_delivery")
+    const delivery: Args = [...outpoint, BigInt(claim.globalInputIndex), Buffer.from(delivering.evidence, "hex")]
+    const approved = await call(relayer, "approve_refund_delivery", delivery, { evidence: delivering.evidence, outbox: 1 })
+    const item = approved.outbox[0]
+    assert.equal(item.kind, "L1_WITHDRAWAL")
+    assert.equal(item.sourceContract, contract)
+    assert.equal(item.recipient, user.address.toString())
+    assert.equal(item.assetId, ZNN_ASSET.toString())
+    assert.equal(item.amount, String(main.payoutSats))
+    await call(relayer, "approve_refund_delivery", delivery, {
+      evidence: delivering.evidence, abortCode: REFUND_DELIVERY_EXISTS, returnData: "",
+    })
+
+    const amount = BigInt(main.payoutSats)
+    const address = user.address.toString()
+    const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
+    const releasedBefore = await relay(ctx, "SPV-proven deposit refund", item.outboxId)
+    await release(ctx, "SPV-proven deposit refund", item.outboxId, amount, releasedBefore)
+    const returned = await waitFor("the exact L1 refund send", 180_000, async () => {
+      const blocks = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
+      const matches = blocks.list.filter((block) => !existing.has(block.hash.toString()) &&
+        block.address.toString() === from && block.toAddress.toString() === address &&
+        block.tokenStandard.toString() === ZNN_ZTS.toString() && BigInt(block.amount.toString()) === amount)
+      assert.ok(matches.length <= 1, "Multiple L1 sends matched the refund")
+      return matches[0]
+    })
+    const received = await ctx.zenon.prepareBlock(AccountBlockTemplate.receive(returned.hash), user)
+    await ctx.zenon.ledger.publishRawTransaction(received)
+    await waitFor("the confirmed L1 refund receive", 180_000, async () => {
+      const block = await ctx.zenon.ledger.getAccountBlockByHash(received.hash)
+      if (!block?.confirmationDetail) return undefined
+      assert.equal(block.address.toString(), address)
+      assert.equal(block.fromBlockHash.toString(), returned.hash.toString())
+      return block
+    })
+    console.log("SPV_VAULT_REFUND_DELIVERED", JSON.stringify({
+      outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(),
+      sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
+    }))
+
+    const receipt = JSON.stringify({
+      schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
+      codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
+      bitcoin: { core: bitcoin.version, depositor, main, fork, stored }, calls,
+      delivery: {
+        outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
+        sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
+      },
+    }) + "\n"
+    assert.ok(Buffer.byteLength(receipt) <= 64 * 1024, "The receipt exceeded its byte limit")
+    await writeFile(join(work, "spv-vault-devnet.json"), receipt, { flag: "wx", mode: 0o600 })
+  } finally {
+    bitcoin.stop()
+  }
+}
+
+flow("spv-vault-devnet", spvVault)

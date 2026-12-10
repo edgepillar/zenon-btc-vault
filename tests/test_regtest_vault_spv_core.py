@@ -1,0 +1,150 @@
+"""Replays the committed Bitcoin Core chain through the generator's mining
+calls, so the `main` and `fork` stages that the devnet run uses are checked
+against the blocks that the Rust tests read."""
+
+from contextlib import redirect_stdout
+import hashlib
+import io
+from pathlib import Path
+import unittest
+
+from regtest import RegtestError
+from vault_evidence.spv_evidence import Block
+from withdrawal_authorization import REGTEST_GENESIS
+
+from tests import regtest_vault_spv_core as generator
+
+ROOT = Path(__file__).resolve().parent.parent
+SPV = ROOT / "research" / "zeno-multi-asset-vault"
+CORE_CHAIN = SPV / "vault-spv" / "tests" / "core-regtest.txt"
+CORE_ARGUMENTS = SPV / "contract-spv" / "core-fixture.txt"
+
+
+def lines(kind):
+    return [line.split(" ", 1)[1] for line in CORE_CHAIN.read_text(encoding="ascii").splitlines()
+            if line.startswith(kind + " ")]
+
+
+MAIN = [Block(bytes.fromhex(raw)) for raw in lines("main")]
+FORK = MAIN[:generator.REFUND_HEIGHT - 1] + [Block(bytes.fromhex(raw)) for raw in lines("fork")]
+ARGUMENTS = dict(line.split(" ", 1) for line in CORE_ARGUMENTS.read_text(encoding="ascii").splitlines()
+                 if line and not line.startswith("#"))
+
+
+def display(block):
+    return block.hash[::-1].hex()
+
+
+class ReplayRPC:
+    """Answers the generator's RPC calls from the committed blocks, as
+    Bitcoin Core did when it mined them. Each generated block must carry the
+    committed block's time and transactions."""
+
+    def __init__(self):
+        self.branch = MAIN
+        self.active = []
+        self.heights = {}
+        self.mocktime = None
+
+    def call(self, method, *params):
+        if method == "getblockhash":
+            return REGTEST_GENESIS if params[0] == 0 else display(self.active[params[0] - 1])
+        if method == "getblockcount":
+            return len(self.active)
+        if method == "getbestblockhash":
+            return display(self.active[-1])
+        if method == "decodescript":
+            assert params == (generator.MINER_SCRIPT.hex(),)
+            return {"address": "miner"}
+        if method == "setmocktime":
+            self.mocktime = params[0]
+            return None
+        if method == "generateblock":
+            assert params[0] == "miner"
+            block = self.branch[len(self.active)]
+            if int.from_bytes(block.header[68:72], "little") != self.mocktime:
+                raise RegtestError("The block time differs from the committed block")
+            if params[1] != [tx.raw.hex() for tx in block.transactions[1:]]:
+                raise RegtestError("The transactions differ from the committed block")
+            self.active.append(block)
+            self.heights[display(block)] = len(self.active)
+            return {"hash": display(block)}
+        if method == "getblockheader":
+            return {"height": self.heights[params[0]]}
+        if method == "getblock":
+            block = self.active[self.heights[params[0]] - 1]
+            txids = [tx.txid[::-1].hex() for tx in block.transactions]
+            if params[1] == 0:
+                return block.raw.hex()
+            if params[1] == 1:
+                return {"tx": txids}
+            script = block.transactions[0].outputs[0][1]
+            return {"tx": [{"txid": txids[0], "vout": [{"scriptPubKey": {"hex": script.hex()}}]}]}
+        if method == "invalidateblock":
+            height = self.heights[params[0]]
+            assert self.branch is MAIN and height == generator.REFUND_HEIGHT
+            self.branch = FORK
+            self.active = self.active[:height - 1]
+            return None
+        if method == "getnetworkinfo":
+            return {"subversion": CORE_CHAIN.read_text(encoding="ascii").split("\ncore ", 1)[1].split("\n", 1)[0]}
+        raise AssertionError(method)
+
+
+def quietly(function, *args):
+    with redirect_stdout(io.StringIO()):
+        return function(*args)
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_mines_the_committed_chain(self):
+        self.assertEqual(quietly(generator.build, ReplayRPC()), CORE_CHAIN.read_text(encoding="ascii"))
+
+    def test_live_stages_report_the_contract_arguments(self):
+        rpc = ReplayRPC()
+        main = quietly(generator.mine_live, rpc, generator.Vault(), "main")
+        for name, field in [("fundingTxid", "funding_txid"), ("recipient", "recipient"),
+                            ("outputKey", "output_key"), ("refundKey", "refund_key"),
+                            ("refundBlock", "refund_block")]:
+            self.assertEqual(main[name], ARGUMENTS[field], name)
+        self.assertEqual(main["payoutSats"], int(ARGUMENTS["payout_sats"]))
+        self.assertEqual(bytes.fromhex(main["fundingTxidRpc"])[::-1].hex(), main["fundingTxid"])
+        refund = MAIN[generator.REFUND_HEIGHT - 1].transactions[1]
+        self.assertEqual(main["refundTxidRpc"], refund.txid[::-1].hex())
+        self.assertEqual(main["commitment"], MAIN[generator.FUNDING_HEIGHT - 1].transactions[1].outputs[1][1][2:].hex())
+        self.assertEqual(main["tip"], generator.MAIN_TIP)
+
+        fork = quietly(generator.mine_live, rpc, generator.Vault(), "fork")
+        self.assertEqual(fork, {"reanchorHeight": generator.REFUND_HEIGHT + 1,
+                                "reanchorBlock": ARGUMENTS["reanchor_block"], "tip": generator.FORK_TIP})
+
+    def test_the_commitment_binds_the_chain_and_depositor(self):
+        chain_id, depositor = bytes(range(32)), b"\x00" + bytes(range(1, 20))
+        vault = generator.Vault(chain_id, depositor)
+        expected = hashlib.sha3_256(
+            b"zenon-btc-vault/spv-admission/v1\0" + chain_id + bytes(4) + depositor + generator.ZNN
+            + generator.VAULT_SATS.to_bytes(8, "big") + generator.RECIPIENT + vault.refund_key
+            + generator.CSV_DELAY.to_bytes(2, "big")
+        ).digest()
+        self.assertEqual(vault.commitment(), expected)
+        self.assertNotEqual(vault.commitment(), generator.Vault().commitment())
+        # Another chain ID changes the funding, so the committed blocks no
+        # longer match from the funding block on.
+        rpc = ReplayRPC()
+        with self.assertRaisesRegex(RegtestError, "transactions differ"):
+            quietly(generator.mine_live, rpc, vault, "main")
+        self.assertEqual(rpc.call("getblockcount"), generator.FUNDING_HEIGHT - 1)
+        with self.assertRaisesRegex(RegtestError, "32-byte chain ID"):
+            generator.Vault(chain_id[:20], depositor)
+
+    def test_stages_refuse_a_node_at_another_height(self):
+        rpc = ReplayRPC()
+        with self.assertRaisesRegex(RegtestError, "main branch's tip"):
+            quietly(generator.mine_live, rpc, generator.Vault(), "fork")
+        quietly(generator.mine_live, rpc, generator.Vault(), "main")
+        with self.assertRaisesRegex(RegtestError, "without blocks above genesis"):
+            quietly(generator.mine_live, rpc, generator.Vault(), "main")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -75,7 +75,7 @@ jobs:
           # The SPV tests read a chain that Bitcoin Core mined; mine it again
           # and require the committed copy byte for byte.
           core_datadir="$(mktemp -d "${work_dir}/regtest-vault-spv-core.XXXXXX")"
-          python3 -B -m tests.regtest_vault_spv_core \
+          python3 -B -m tests.regtest_vault_spv_core fixture \
             "$core_datadir" "$work_dir/bitcoind" "$work_dir/core-regtest.txt"
           cmp "$work_dir/core-regtest.txt" research/zeno-multi-asset-vault/vault-spv/tests/core-regtest.txt
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"

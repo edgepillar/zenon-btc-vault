@@ -6,7 +6,7 @@ on:
       mode:
         description: Select a release, capture or multi-asset contract check
         type: choice
-        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-handoff]
+        options: [full, registered-proof-gated, capture, multi-asset-contract, multi-asset-payable, multi-asset-payable-capture, multi-asset-payable-restore, multi-asset-payable-guest, multi-asset-handoff, spv-vault-devnet]
         default: full
 
 permissions:
@@ -657,7 +657,7 @@ jobs:
           retention-days: 14
 
   multi-asset-handoff:
-    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff"]'), inputs.mode)
+    if: contains(fromJSON('["multi-asset-contract", "multi-asset-payable", "multi-asset-payable-capture", "multi-asset-payable-restore", "multi-asset-handoff", "spv-vault-devnet"]'), inputs.mode)
     permissions:
       actions: read
       contents: read
@@ -678,7 +678,7 @@ jobs:
           go-version: '1.26.0'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture' || inputs.mode == 'spv-vault-devnet'
         with:
           node-version: '24.17.0'
           package-manager-cache: false
@@ -725,7 +725,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Check the pinned capture
-        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture' || inputs.mode == 'spv-vault-devnet'
         shell: bash
         env:
           GIT_CONFIG_COUNT: '2'
@@ -736,13 +736,14 @@ jobs:
         run: |
           cd "$MULTI_ASSET_WORK/devnet"
           cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/capture.ts" flows/multi-asset-capture.ts
+          cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/spv-devnet.ts" flows/spv-vault-devnet.ts
           cp "$GITHUB_WORKSPACE/research/zeno-withdrawal/batch-proof.ts" flows/
           cp "$GITHUB_WORKSPACE/research/zeno-validity-devnet/submit.ts" flows/validity-submit.ts
           chmod 0644 config/gateway.json
           timeout 8m npm ci --no-audit --no-fund
           timeout 2m npm run typecheck
       - name: Verify the isolated Settlement to Bitcoin handoff
-        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture'
+        if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture' || inputs.mode == 'spv-vault-devnet'
         shell: bash
         timeout-minutes: 75
         env:
@@ -782,5 +783,12 @@ jobs:
         with:
           name: multi-asset-regtest-receipt
           path: ${{ env.MULTI_ASSET_WORK }}/multi-asset-release.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: inputs.mode == 'spv-vault-devnet'
+        with:
+          name: spv-vault-devnet-receipt
+          path: ${{ env.MULTI_ASSET_WORK }}/spv-vault-devnet.json
           if-no-files-found: error
           retention-days: 90
