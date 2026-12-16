@@ -672,29 +672,33 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `d52deb8`; the flow took 68 minutes once the devnet was
-up, 18 more than before the two-step advance. It deployed the module with
-code hash `71d1a6da…`, the artifact that the executor tests in the same job
-had run. The first proposal executed at Momentum 119 and was finalized after
-Momentum 149. The claim executed at Momentum 241 and the proposal of block
-96 at 261, so the two delays ran together, and the delivery succeeded after
-Momentum 301. The second advance to the fork's tip was proposed at Momentum
-358 and the one-block advance at 400. Calls without evidence, and the
-one-block proposal and finalization, used exactly the gas that the contract
-tests measured. The first proposal and the admission cost exactly 49,680 gas
-per header more than those tests on Core's chain, which present 100 and 55
+The run passed at `141783e`; the flow took 78 minutes once the devnet was
+up. It deployed the module with code hash `71d1a6da…`, the artifact that the
+executor tests in the same job had run. The first proposal executed at
+Momentum 119 and was finalized after Momentum 149. The claim executed at
+Momentum 240 and the proposal of block 96 at 260, so the two delays ran
+together, and the delivery succeeded after Momentum 300. The second advance
+to the fork's tip was proposed at Momentum 358 and the one-block advance at
+399. The private branch's proposal executed at Momentum 440. The public
+chain's answer at 450 replaced it and restarted the delay, so block 116 was
+finalized after Momentum 480. Calls without evidence, and the one-block
+proposal and finalization, used exactly the gas that the contract tests
+measured. The first proposal and the admission cost exactly 49,680 gas per
+header more than those tests on Core's chain, which present 100 and 55
 headers, and the first finalization 49,060 gas per header more.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, and the L1 send and receive of the refund.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
-every checkpoint hash, and the third added the delivery delay.
+every checkpoint hash, and the third added the delivery delay. A fourth run
+at `d52deb8` passed steps 1 to 6 with the two-step advance.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
+· [Fourth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -721,11 +725,16 @@ every checkpoint hash, and the third added the delivery delay.
 | `finalize_checkpoint`, 24 headers | 1,922 B | 2,058,137 |
 | `advance_checkpoint` by one block, 8 headers | 642 B | 1,410,046 |
 | `finalize_checkpoint` by one block, 8 headers | 642 B | 1,303,716 |
+| `advance_checkpoint` on the private branch, 8 headers | 642 B | 1,410,046 |
+| `advance_checkpoint` with the public chain, replacing it, 9 headers | 722 B | 1,447,489 |
+| `finalize_checkpoint` with the private branch, reverted | 642 B | 1,141,950 |
+| `finalize_checkpoint` of public block 116, 9 headers | 722 B | 1,352,776 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
 the headers are checked, so it cost 88 and 84 percent of the valid call, and
-a repeated proposal 95 percent. An early delivery or finalization fails
+a repeated proposal 95 percent. A finalization with the private branch fails
+at fork choice, after its headers, at 84 percent of the public one. An early delivery or finalization fails
 before the evidence is read, at 11 and 9 percent.
 
 ## Open items
