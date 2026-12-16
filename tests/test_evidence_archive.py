@@ -43,6 +43,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-private-branch.json":
         ("085c9760fe285d05ea90635873560cb34168928afa080e74ee3ee11f5d1856e5",
          "manifest-2026-12-16-spv-private-branch.json", "SHA256SUMS-2026-12-16-spv-private-branch"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-contract-id.json":
+        ("817f1b7a88d49c70aa21533c69c00116d5e83b16ab062979b5b3deeca97a910b",
+         "manifest-2026-12-16-spv-contract-id.json", "SHA256SUMS-2026-12-16-spv-contract-id"),
 }
 
 
