@@ -587,13 +587,22 @@ contract's stored checkpoint heights, the highest being the current one:
 It refuses evidence that a call's payload cannot carry, counting the selector
 and the call's other arguments. An advance presents at most 102 headers and
 reports the height that the contract will propose; `finalize_checkpoint`
-takes the same evidence. `--checkpoint` takes the
-contract's current checkpoint height and derives the stored heights from it;
-`--stored` lists them instead.
+takes the same evidence. `--checkpoint` takes the contract's current
+checkpoint height and derives the stored heights from it; `--stored` lists
+them instead.
 [`test_spv_evidence.py`](../../tests/test_spv_evidence.py) checks the proofs
 against the Rust encoder. It rebuilds, byte for byte, every argument that
 the contract tests pass to the vault on Bitcoin Core's blocks, and reads the
 blocks through the RPC calls that Bitcoin Core serves.
+
+`answer_proposal` tells a relayer what to do about a pending checkpoint. It
+takes the proposal's height and hash, which the vault keeps in
+`pending_fields` and `pending_hash`. When the node's chain holds the
+proposed block, it returns `finalize_checkpoint` evidence for use once the
+delay has passed. Otherwise it returns `advance_checkpoint` evidence from
+the node's chain, which replaces the proposal if that chain is heavier than
+the vault's best tip. The tests answer a proposal on Core's fork from a node
+on each branch.
 
 ```bash
 python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --checkpoint 113 approve_refund_delivery --txid <refund txid>
@@ -757,6 +766,8 @@ before the evidence is read, at 11 and 9 percent.
   and submits the evidence that `spv_evidence.py` builds, but only for the
   calls of one vault. Moving the checkpoint in 48-block steps costs about 22
   million gas a day, and the relayer must also answer, within the checkpoint
-  delay, any proposal that the public chain does not hold.
+  delay, any proposal that the public chain does not hold;
+  `spv_evidence.py answer_proposal` builds that answer, but nothing yet
+  watches the vault for proposals.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.

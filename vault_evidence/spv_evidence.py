@@ -279,6 +279,25 @@ def advance(chain, checkpoint_height):
     return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last))), stored
 
 
+def answer_proposal(chain, checkpoint_height, pending_height, pending_hash):
+    """What a relayer submits about the vault's pending checkpoint, from the
+    node's chain: `finalize_checkpoint` once the proposal's delay has passed
+    if the chain holds the proposed block, and otherwise
+    `advance_checkpoint`, whose chain replaces the proposal when it is
+    heavier than the vault's best tip. `pending_hash` is the stored hash, in
+    the header's own byte order. Returns the method, its evidence, whether
+    the chain holds the proposal, and the height that the call stores or
+    proposes."""
+    require(checkpoint_height < pending_height <= checkpoint_height + MAX_ADVANCE,
+            "The proposal is not within one advance of the checkpoint")
+    require(len(pending_hash) == 32, "Expected a 32-byte block hash")
+    argument, proposed = advance(chain, checkpoint_height)
+    held = pending_height <= chain.tip_height and chain.block(pending_height).hash == pending_hash
+    if held:
+        return "finalize_checkpoint", argument, True, pending_height
+    return "advance_checkpoint", argument, False, proposed
+
+
 def stored_checkpoints(checkpoint, first=0):
     """The heights whose hashes the contract keeps once its checkpoint is
     at `checkpoint`: `first`, the multiples of MAX_ADVANCE above it, and the
@@ -323,16 +342,26 @@ def main():
     stored.add_argument("--stored", help="the contract's stored checkpoint heights, comma-separated")
     parser.add_argument("--first-checkpoint", type=int, default=0,
                         help="the height of the contract's constant first checkpoint")
-    parser.add_argument("call", choices=["advance_checkpoint", "finalize_checkpoint", *FINAL])
+    parser.add_argument("call", choices=["advance_checkpoint", "finalize_checkpoint", "answer_proposal", *FINAL])
     parser.add_argument("--txid", help="the transaction to prove, in Bitcoin Core's byte order")
     parser.add_argument("--anchor-height", type=int, help="the anchor's height, for a hold")
+    parser.add_argument("--pending-height", type=int, help="the pending checkpoint's height, for answer_proposal")
+    parser.add_argument("--pending-hash", help="the pending checkpoint's stored hash in hex, for answer_proposal")
     args = parser.parse_args()
+    if args.call == "answer_proposal":
+        require(args.pending_height is not None and args.pending_hash is not None,
+                "answer_proposal takes --pending-height and --pending-hash")
     if args.stored is None:
         stored = stored_checkpoints(args.checkpoint, args.first_checkpoint)
     else:
         stored = sorted({int(height) for height in args.stored.split(",")})
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     chain = Chain.from_rpc(rpc, stored[0] + 1)
+    if args.call == "answer_proposal":
+        method, argument, held, checkpoint = answer_proposal(
+            chain, stored[-1], args.pending_height, bytes.fromhex(args.pending_hash))
+        print(json.dumps({"method": method, "evidence": argument.hex(), "held": held, "checkpoint": checkpoint}))
+        return
     if args.call in ("advance_checkpoint", "finalize_checkpoint"):
         argument, checkpoint = advance(chain, stored[-1])
         print(json.dumps({"method": args.call, "evidence": argument.hex(), "checkpoint": checkpoint}))
