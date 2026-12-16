@@ -143,6 +143,12 @@ repository's copy byte for byte.
 [2026-12-16 two-step manifest](evidence-archive-manifest-2026-12-16-spv-two-step.json) ·
 [2026-12-16 two-step checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-two-step)
 
+A ninth supplement added the fifth devnet run, in which the public chain
+replaces a checkpoint that a miner proposed on a private branch, with its
+receipt artifact. The receipt matches the repository's copy byte for byte.
+[2026-12-16 private-branch manifest](evidence-archive-manifest-2026-12-16-spv-private-branch.json) ·
+[2026-12-16 private-branch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-private-branch)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
