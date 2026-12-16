@@ -479,8 +479,8 @@ about 58,000 gas to `claim_refund` and checking it about 50,000 to each
 delivery, while dropping the funding checks saves about 89,000 when a refund
 is recorded. The probe's figures did not change, which shows that the
 harness patches leave metering alone. The vault's figures appear in the
-job's log for `d08fdc0`.
-[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49851819440/job/153612857167)
+job's log for `d52deb8`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855605520/job/153626354171)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
@@ -650,47 +650,61 @@ Six calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `5a4ba61`; the flow took 50 minutes once the devnet was
-up. It deployed the module with code hash `d6c7b370…`, the artifact that the
-executor tests in the same job had run. The claim executed at Momentum 206,
-and the delivery succeeded after Momentum 266. Calls without evidence, and
-the one-block advance, used exactly the gas that the contract tests measured
-at that commit.
-The first advance and the admission cost exactly 49,680 gas per header more
-than those tests on Core's chain, which present 100 and 39 headers.
+The run passed at `d52deb8`; the flow took 68 minutes once the devnet was
+up, 18 more than before the two-step advance. It deployed the module with
+code hash `71d1a6da…`, the artifact that the executor tests in the same job
+had run. The first proposal executed at Momentum 119 and was finalized after
+Momentum 149. The claim executed at Momentum 241 and the proposal of block
+96 at 261, so the two delays ran together, and the delivery succeeded after
+Momentum 301. The second advance to the fork's tip was proposed at Momentum
+358 and the one-block advance at 400. Calls without evidence, and the
+one-block proposal and finalization, used exactly the gas that the contract
+tests measured. The first proposal and the admission cost exactly 49,680 gas
+per header more than those tests on Core's chain, which present 100 and 55
+headers, and the first finalization 49,060 gas per header more.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
-proven checkpoint reads, the claim's Momentum, and the L1 send and receive of
-the refund.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
-Earlier runs at `1be011b` and `2f04224`, before the delivery delay, passed
-the same lifecycle; the first also kept every checkpoint hash.
+proposals and their Momentums, the proven checkpoint reads, the claim's
+Momentum, and the L1 send and receive of the refund.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
+Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
+advance, passed the same lifecycle with a 64-block cap. The first also kept
+every checkpoint hash, and the third added the delivery delay.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
+· [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
-| `context` | 0 B | 386,991 |
-| `advance_checkpoint`, 102 headers | 8,162 B | 5,969,613 |
-| `admit_funding` for another account, reverted | 4,230 B | 3,482,901 |
-| `admit_funding`, 50 headers | 4,230 B | 4,066,793 |
-| `register`, with the ZNN deposit | 0 B | 706,984 |
-| `authorize` | 0 B | 798,358 |
-| `record_bitcoin_refund`, 50 headers | 4,487 B | 4,352,449 |
-| `hold_bitcoin_refund`, 56 headers | 4,482 B | 3,768,179 |
-| `reanchor_bitcoin_refund` from the lighter branch, reverted | 4,278 B | 3,309,595 |
-| `reanchor_bitcoin_refund`, 56 headers | 4,758 B | 4,110,842 |
-| `claim_refund` | 0 B | 801,902 |
-| `approve_refund_delivery` before the delay, reverted | 4,758 B | 563,078 |
-| `approve_refund_delivery`, 56 headers | 4,758 B | 4,364,188 |
-| A second `approve_refund_delivery`, reverted | 4,758 B | 465,408 |
-| `advance_checkpoint` to the fork's tip, 56 headers | 4,482 B | 3,678,429 |
-| `advance_checkpoint` by one block, 8 headers | 642 B | 1,358,579 |
+| `context` | 0 B | 406,276 |
+| `advance_checkpoint`, 102 headers | 8,162 B | 6,043,491 |
+| `advance_checkpoint` again on the same chain, reverted | 8,162 B | 5,733,166 |
+| `finalize_checkpoint` before the delay, reverted | 8,162 B | 532,674 |
+| `finalize_checkpoint`, 102 headers | 8,162 B | 5,881,255 |
+| `admit_funding` for another account, reverted | 5,510 B | 4,286,398 |
+| `admit_funding`, 66 headers | 5,510 B | 4,870,298 |
+| `register`, with the ZNN deposit | 0 B | 726,210 |
+| `authorize` | 0 B | 817,579 |
+| `record_bitcoin_refund`, 66 headers | 5,767 B | 5,058,189 |
+| `hold_bitcoin_refund`, 72 headers | 5,762 B | 4,571,565 |
+| `reanchor_bitcoin_refund` from the lighter branch, reverted | 5,558 B | 4,113,725 |
+| `reanchor_bitcoin_refund`, 72 headers | 6,038 B | 4,914,342 |
+| `claim_refund` | 0 B | 821,128 |
+| `approve_refund_delivery` before the delay, reverted | 6,038 B | 591,278 |
+| `advance_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,538,830 |
+| `approve_refund_delivery`, 72 headers | 6,038 B | 5,167,746 |
+| A second `approve_refund_delivery`, reverted | 6,038 B | 493,608 |
+| `finalize_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,413,017 |
+| `advance_checkpoint` again to the fork's tip, 24 headers | 1,922 B | 2,173,410 |
+| `finalize_checkpoint`, 24 headers | 1,922 B | 2,058,137 |
+| `advance_checkpoint` by one block, 8 headers | 642 B | 1,410,046 |
+| `finalize_checkpoint` by one block, 8 headers | 642 B | 1,303,716 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
-the headers are checked, so it cost 86 and 80 percent of the valid call. An
-early delivery fails before the evidence is read, at 13 percent.
+the headers are checked, so it cost 88 and 84 percent of the valid call, and
+a repeated proposal 95 percent. An early delivery or finalization fails
+before the evidence is read, at 11 and 9 percent.
 
 ## Open items
 

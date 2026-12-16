@@ -21,6 +21,12 @@
   below the checkpoint, blocks mined by Bitcoin Core, the relayer's evidence
   builder, a 64-block cap on each checkpoint advance, a run on the isolated
   devnet and one stored checkpoint hash per 64 blocks.
+- PRs [#85](https://github.com/edgepillar/zenon-btc-vault/pull/85),
+  [#86](https://github.com/edgepillar/zenon-btc-vault/pull/86) and
+  [#88](https://github.com/edgepillar/zenon-btc-vault/pull/88) added a
+  60-Momentum delay before a refund's delivery, the replacement of a held
+  refund by a fee-bumped one, and a two-step checkpoint advance capped at 48
+  blocks.
 - The [research archive tag](https://github.com/edgepillar/zenon-btc-vault/releases/tag/vault-research-archive-2026-12-04)
   preserves the retired branch tips, including earlier payable experiments
   and the frozen Praxis lab.
@@ -53,13 +59,16 @@ refund. Its executor tests run on blocks that Bitcoin Core 32.1 mined and
 validated, and a relayer can build each call's evidence from a Core node.
 On the isolated devnet the same lifecycle ran with evidence from a live Core
 node, through a reorganization, to the refund received on L1.
-It remains a regtest fixture. On mainnet, a miner that mines `D + 1` blocks
-before relayers present the public chain could move the checkpoint onto its
-own branch, which the design note prices with the other parameters. Open
-items include mainnet parameters, the contract ID in the admission
-commitment, a freshness bound, the outpoint policy and a standing relayer.
-A claimed refund waits 60 Momentums before delivery, so relayers can present
-the public chain before a forged refund pays out.
+It remains a regtest fixture. An advance only proposes a checkpoint, which
+becomes final 30 Momentums later unless a heavier chain without it replaces
+the proposal. A miner that mines `D + 1` private blocks must therefore keep
+its branch heavier than every chain relayers present during that delay; the
+design note prices this with the other parameters. A claimed refund waits 60
+Momentums before delivery, so relayers can present the public chain before a
+forged refund pays out. A held refund can be replaced by a fee-bumped refund
+of the same output. Open items include mainnet parameters, the contract ID
+in the admission commitment, a freshness bound, the outpoint policy and a
+standing relayer.
 [Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault
