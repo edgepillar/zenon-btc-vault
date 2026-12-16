@@ -100,7 +100,7 @@ test "$ready" = 1
 if [[ "$profile" == spv-vault-devnet ]]; then
   # Each call waits for its batch, the delivery waits for the vault's
   # 60-Momentum delay and then for finalization.
-  devnet_command 80m flows/spv-vault-devnet.ts \
+  devnet_command 95m flows/spv-vault-devnet.ts \
     "$work/sdk/examples/multi_asset_vault_spv/artifacts/multi_asset_vault_spv" "$work" "$repo"
   exit
 fi

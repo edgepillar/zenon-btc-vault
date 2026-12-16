@@ -602,7 +602,7 @@ proposed block, it returns `finalize_checkpoint` evidence for use once the
 delay has passed. Otherwise it returns `advance_checkpoint` evidence from
 the node's chain, which replaces the proposal if that chain is heavier than
 the vault's best tip. The tests answer a proposal on Core's fork from a node
-on each branch.
+on each branch, and the devnet run below answers every proposal with it.
 
 ```bash
 python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --checkpoint 113 approve_refund_delivery --txid <refund txid>
@@ -632,7 +632,9 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    node. The first advance proposes block 48. A second proposal on the same
    chain and a finalization right away revert; the flow reads the
    proposal's Momentum from the vault's proven state, waits 30 Momentums
-   past it and finalizes block 48. The relayer admits the funding, the
+   past it and finalizes block 48. Each finalization reads the proposal's
+   height and hash from the vault's proven state, and `answer_proposal`
+   checks that the node's chain holds it. The relayer admits the funding, the
    depositor registers the ZNN deposit and authorizes the payout, and the
    relayer records the refund.
 4. The `fork` stage makes Core's heavier branch active. The relayer holds the
@@ -647,8 +649,17 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    the fork's tip stores block 113. The `extend` stage mines block 121, and
    a one-block advance stores block 114 and drops block 113. Proven reads of
    `checkpoint_hashes` check each step.
+7. The `private` stage invalidates block 115 and mines eight blocks above
+   block 114 on a third branch, one more than the public chain holds. The
+   depositor's account, standing in for the miner, proposes its block 115.
+   The `public` stage then makes the public chain active and mines two more
+   blocks on it, to 123. `answer_proposal` finds that the node's chain does
+   not hold the proposed block, so the relayer presents that chain, which
+   replaces the proposal with public block 116 and restarts the delay. After
+   the delay, a finalization with the private branch reverts, and the
+   relayer finalizes block 116, which drops block 114.
 
-Six calls must revert:
+Seven calls must revert:
 
 - a second proposal on the chain that holds the first (abort 27,
   `CheckpointPending`);
@@ -656,32 +667,38 @@ Six calls must revert:
   `CheckpointTooEarly`);
 - an admission for another account (abort 1, `FundingMismatch`);
 - a re-anchor with evidence from the lighter branch (abort 1, `StaleChain`);
+- a finalization with the private branch after the public chain replaced
+  its proposal (abort 1, `StaleChain`);
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `d52deb8`; the flow took 68 minutes once the devnet was
-up, 18 more than before the two-step advance. It deployed the module with
-code hash `71d1a6da…`, the artifact that the executor tests in the same job
-had run. The first proposal executed at Momentum 119 and was finalized after
-Momentum 149. The claim executed at Momentum 241 and the proposal of block
-96 at 261, so the two delays ran together, and the delivery succeeded after
-Momentum 301. The second advance to the fork's tip was proposed at Momentum
-358 and the one-block advance at 400. Calls without evidence, and the
-one-block proposal and finalization, used exactly the gas that the contract
-tests measured. The first proposal and the admission cost exactly 49,680 gas
-per header more than those tests on Core's chain, which present 100 and 55
+The run passed at `141783e`; the flow took 78 minutes once the devnet was
+up. It deployed the module with code hash `71d1a6da…`, the artifact that the
+executor tests in the same job had run. The first proposal executed at
+Momentum 119 and was finalized after Momentum 149. The claim executed at
+Momentum 240 and the proposal of block 96 at 260, so the two delays ran
+together, and the delivery succeeded after Momentum 300. The second advance
+to the fork's tip was proposed at Momentum 358 and the one-block advance at
+399. The private branch's proposal executed at Momentum 440. The public
+chain's answer at 450 replaced it and restarted the delay, so block 116 was
+finalized after Momentum 480. Calls without evidence, and the one-block
+proposal and finalization, used exactly the gas that the contract tests
+measured. The first proposal and the admission cost exactly 49,680 gas per
+header more than those tests on Core's chain, which present 100 and 55
 headers, and the first finalization 49,060 gas per header more.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, and the L1 send and receive of the refund.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
-every checkpoint hash, and the third added the delivery delay.
+every checkpoint hash, and the third added the delivery delay. A fourth run
+at `d52deb8` passed steps 1 to 6 with the two-step advance.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
+· [Fourth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -708,11 +725,16 @@ every checkpoint hash, and the third added the delivery delay.
 | `finalize_checkpoint`, 24 headers | 1,922 B | 2,058,137 |
 | `advance_checkpoint` by one block, 8 headers | 642 B | 1,410,046 |
 | `finalize_checkpoint` by one block, 8 headers | 642 B | 1,303,716 |
+| `advance_checkpoint` on the private branch, 8 headers | 642 B | 1,410,046 |
+| `advance_checkpoint` with the public chain, replacing it, 9 headers | 722 B | 1,447,489 |
+| `finalize_checkpoint` with the private branch, reverted | 642 B | 1,141,950 |
+| `finalize_checkpoint` of public block 116, 9 headers | 722 B | 1,352,776 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
 the headers are checked, so it cost 88 and 84 percent of the valid call, and
-a repeated proposal 95 percent. An early delivery or finalization fails
+a repeated proposal 95 percent. A finalization with the private branch fails
+at fork choice, after its headers, at 84 percent of the public one. An early delivery or finalization fails
 before the evidence is read, at 11 and 9 percent.
 
 ## Open items
@@ -767,12 +789,11 @@ before the evidence is read, at 11 and 9 percent.
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
 - A standing relayer that keeps the checkpoint and best tip current and pays
-  its gas. The devnet run reads the checkpoint from the vault's proven state
-  and submits the evidence that `spv_evidence.py` builds, but only for the
-  calls of one vault. Moving the checkpoint in 48-block steps costs about 22
-  million gas a day, and the relayer must also answer, within the checkpoint
-  delay, any proposal that the public chain does not hold;
-  `spv_evidence.py answer_proposal` builds that answer, but nothing yet
-  watches the vault for proposals.
+  its gas. The devnet run reads the checkpoint and the pending proposal from
+  the vault's proven state, submits the evidence that `spv_evidence.py`
+  builds and answers a proposal on a private branch, but only within its own
+  flow and for one vault. Moving the checkpoint in 48-block steps costs
+  about 22 million gas a day, and a standing relayer must also answer, within
+  the checkpoint delay, any proposal that the public chain does not hold.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.

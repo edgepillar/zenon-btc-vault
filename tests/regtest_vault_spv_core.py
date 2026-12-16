@@ -13,7 +13,8 @@ libsecp256k1 makes them. The Rust tests check that they are byte-identical.
 The `main` and `fork` commands mine the same two branches, one at a time, on
 a running node and for another chain ID and depositor. The devnet run of the
 vault mines them between its contract calls, and `extend` mines further
-blocks on the fork.
+blocks on the fork. `private` stands in for a miner's private branch above a
+height, and `public` makes the public chain active and heavier again.
 """
 
 import argparse
@@ -343,6 +344,35 @@ def extend(rpc, blocks):
     return {"tip": rpc.call("getblockcount")}
 
 
+def mine_private(rpc, base, blocks):
+    """Mines `blocks` blocks from `base` on a third branch, two seconds later
+    than the main chain's at each height, after invalidating the active
+    chain above `base`. It stands in for a miner's private branch, heavier
+    than the public chain that the node had."""
+    tip = rpc.call("getblockcount")
+    require(tip >= FORK_TIP and REFUND_HEIGHT < base < tip and base + blocks > tip,
+            "Expected a private branch above the fork point that outgrows the active chain")
+    public = rpc.call("getblockhash", base + 1)
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    rpc.call("invalidateblock", public)
+    branch = [mine(rpc, address, height, branch=2) for height in range(base + 1, base + blocks + 1)]
+    require(rpc.call("getbestblockhash") == branch[-1], "Expected the private branch as the active chain")
+    return {"tip": base + blocks, "public": public, "private": branch[0]}
+
+
+def restore_public(rpc, public, private, blocks):
+    """Makes the public branch active again and mines `blocks` more blocks
+    on it, as the rest of the network does while the miner stays private."""
+    require(blocks > 0, "Expected at least one block")
+    rpc.call("reconsiderblock", public)
+    rpc.call("invalidateblock", private)
+    tip = rpc.call("getblockcount")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    hashes = [mine(rpc, address, height, branch=1) for height in range(tip + 1, tip + blocks + 1)]
+    require(rpc.call("getbestblockhash") == hashes[-1], "Expected the public branch as the active chain")
+    return {"tip": tip + blocks}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -360,6 +390,17 @@ def main():
     more.add_argument("--rpc-port", type=int, required=True)
     more.add_argument("--cookie", type=Path, required=True)
     more.add_argument("--blocks", type=int, default=1)
+    private = commands.add_parser("private", help="mine a private branch above a height on a running node")
+    private.add_argument("--rpc-port", type=int, required=True)
+    private.add_argument("--cookie", type=Path, required=True)
+    private.add_argument("--base", type=int, required=True)
+    private.add_argument("--blocks", type=int, required=True)
+    public = commands.add_parser("public", help="make the public branch active and heavier again")
+    public.add_argument("--rpc-port", type=int, required=True)
+    public.add_argument("--cookie", type=Path, required=True)
+    public.add_argument("--public", required=True, help="the public block that `private` invalidated")
+    public.add_argument("--private", required=True, help="the first block of the private branch")
+    public.add_argument("--blocks", type=int, required=True)
     args = parser.parse_args()
     if args.command == "fixture":
         with start_regtest(args.bitcoind, args.datadir, disable_wallet=True) as rpc:
@@ -369,6 +410,12 @@ def main():
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     if args.command == "extend":
         print(json.dumps(extend(rpc, args.blocks)), flush=True)
+        return
+    if args.command == "private":
+        print(json.dumps(mine_private(rpc, args.base, args.blocks)), flush=True)
+        return
+    if args.command == "public":
+        print(json.dumps(restore_public(rpc, args.public, args.private, args.blocks)), flush=True)
         return
     print(json.dumps(mine_live(rpc, Vault(args.chain_id, args.depositor), args.command)), flush=True)
 
