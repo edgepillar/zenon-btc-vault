@@ -164,6 +164,11 @@ impl Vault {
 
     /// The depositor's signed CSV script-path refund of the funding output.
     pub fn refund(&self, funding: &Transaction) -> Transaction {
+        self.refund_with_fee(funding, REFUND_FEE)
+    }
+
+    /// The same refund paying `fee`, as a fee bump replaces it.
+    pub fn refund_with_fee(&self, funding: &Transaction, fee: u64) -> Transaction {
         let secp = Secp256k1::new();
         let funded = funding.output[0].clone();
         let mut refund = Transaction {
@@ -176,7 +181,7 @@ impl Vault {
                 witness: Witness::new(),
             }],
             output: vec![TxOut {
-                value: Amount::from_sat(VAULT_SATS - REFUND_FEE),
+                value: Amount::from_sat(VAULT_SATS - fee),
                 script_pubkey: ScriptBuf::new_p2tr(&secp, self.refund.x_only_public_key().0, None),
             }],
         };

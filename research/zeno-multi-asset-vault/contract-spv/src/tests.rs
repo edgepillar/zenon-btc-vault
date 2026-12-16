@@ -941,3 +941,177 @@ fn a_funding_proven_below_the_checkpoint_is_admitted() {
         )
         .assert_success();
 }
+
+#[test]
+fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let (txid, amount) = admitted_and_registered(&mut domain, &contract);
+    let record = bytes("record");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    // Only a held refund can be replaced.
+    let replace = bytes("replace");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "replace_bitcoin_refund",
+            (txid, 0u32, revision, replace.as_slice()),
+        )
+        .assert_error(&VaultError::RefundAnchorMustBeHeld);
+
+    // A heavier branch drops block 10 and confirms a fee-bumped refund of
+    // the same output at 11.
+    let hold = bytes("replace_hold");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    // A re-anchor needs the recorded txid, which that branch cannot hold.
+    let delivery = bytes("replace_delivery");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "reanchor_bitcoin_refund",
+            (txid, 0u32, revision, delivery.as_slice()),
+        )
+        .assert_error(&VaultError::InvalidBitcoinRefund);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "replace_bitcoin_refund",
+        (txid, 0u32, revision, replace.as_slice()),
+    );
+    report("replace_bitcoin_refund", replace.len(), &receipt);
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x08, txid),
+        Some(bytes("replacement_txid"))
+    );
+    let block = hash("replacement_block");
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(block.to_bytes().to_vec())
+    );
+    // The refund stays recorded, so recording another one still fails.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, replace.as_slice()),
+        )
+        .assert_error(&VaultError::RefundAlreadyRecorded);
+
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    at_momentum(&mut domain, DELIVERY_DELAY);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_refund_delivery",
+        (txid, 0u32, claim_input, delivery.as_slice()),
+    );
+    receipt.assert_success();
+    assert_eq!(receipt.outbox.len(), 1);
+    assert_eq!(receipt.outbox[0].recipient, alice.address());
+    assert_eq!(receipt.outbox[0].amount, amount);
+}
+
+#[test]
+fn a_held_refund_is_replaced_below_the_checkpoint() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let (txid, amount) = admitted_and_registered(&mut domain, &contract);
+    let record = bytes("record");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let hold = bytes("replace_hold");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_success();
+
+    // An advance along the branch to 24 puts the checkpoint at 17, past the
+    // fee-bumped refund at 11.
+    let headers = bytes("replacement_headers");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (evidence(&headers, &[]).as_slice(),),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let linked = final_evidence(17, &heights(&headers, 11, 17), &bytes("replace_witness"));
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "replace_final_bitcoin_refund",
+        (txid, 0u32, revision, linked.as_slice()),
+    );
+    report("replace_final_bitcoin_refund", linked.len(), &receipt);
+    let block = hash("replacement_block");
+    assert_eq!(
+        outpoint_leaf(&mut domain, &contract, 0x0a, txid),
+        Some(block.to_bytes().to_vec())
+    );
+
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, block, revision),
+        )
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    at_momentum(&mut domain, DELIVERY_DELAY);
+    let delivery = final_evidence(17, &heights(&headers, 11, 17), &bytes("replace_proof"));
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_final_refund_delivery",
+        (txid, 0u32, claim_input, delivery.as_slice()),
+    );
+    receipt.assert_success();
+    assert_eq!(receipt.outbox[0].amount, amount);
+}

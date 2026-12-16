@@ -53,6 +53,7 @@ OVERHEAD = {
     # funding txid, vout and the expected revision or claim input
     "hold_bitcoin_refund": 4 + 32 + 4 + 8 + 4,
     "reanchor_bitcoin_refund": 4 + 32 + 4 + 8 + 4,
+    "replace_bitcoin_refund": 4 + 32 + 4 + 8 + 4,
     "approve_refund_delivery": 4 + 32 + 4 + 8 + 4,
 }
 FINAL = {
@@ -60,11 +61,12 @@ FINAL = {
     "record_bitcoin_refund": "record_final_bitcoin_refund",
     "hold_bitcoin_refund": "hold_final_bitcoin_refund",
     "reanchor_bitcoin_refund": "reanchor_final_bitcoin_refund",
+    "replace_bitcoin_refund": "replace_final_bitcoin_refund",
     "approve_refund_delivery": "approve_final_refund_delivery",
 }
-# The refund record reads the refund's witness through the coinbase
-# commitment; the other calls prove txids.
-WITNESS_CALLS = {"record_bitcoin_refund"}
+# The refund record and its replacement read the refund's witness through
+# the coinbase commitment; the other calls prove txids.
+WITNESS_CALLS = {"record_bitcoin_refund", "replace_bitcoin_refund"}
 
 
 def hash256(data):
