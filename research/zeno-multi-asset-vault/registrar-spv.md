@@ -441,7 +441,9 @@ including those on Core's blocks below. Storing the claim's Momentum adds
 about 58,000 gas to `claim_refund` and checking it about 50,000 to each
 delivery, while dropping the funding checks saves about 89,000 when a refund
 is recorded. The probe's figures did not change, which shows that the
-harness patches leave metering alone.
+harness patches leave metering alone. The vault's figures appear in the
+job's log for `d08fdc0`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49851819440/job/153612857167)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
