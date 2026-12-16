@@ -205,6 +205,7 @@ async function spvVault(ctx: Ctx) {
   const relayer = keyPair("admin")
   const vault = await deploy(ctx)
   const contract = vault.contractId.toString()
+  assert.match(contract, /^[0-9a-f]{64}$/)
   const calls: CallRecord[] = []
 
   const call = async (
@@ -236,8 +237,9 @@ async function spvVault(ctx: Ctx) {
     return receipt
   }
 
-  // The vault reads the chain ID that its admission commitment binds. The
-  // executor derives the contract ID from the same chain ID.
+  // The vault reads the chain ID that its admission commitment binds with
+  // its contract ID. The executor derives the contract ID from the same
+  // chain ID, so the funding commits to this deployment alone.
   const context = await call(relayer, "context", [])
   const chainId = context.returnData
   assert.match(chainId, /^[0-9a-f]{64}$/)
@@ -275,7 +277,10 @@ async function spvVault(ctx: Ctx) {
   const bitcoin = await startBitcoin()
   const node = ["--rpc-port", String(bitcoin.port), "--cookie", bitcoin.cookie]
   const mine = (stage: "main" | "fork") =>
-    python<MainBranch & ForkBranch>(["tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", depositor])
+    python<MainBranch & ForkBranch>([
+      "tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", depositor,
+      "--contract-id", contract,
+    ])
   const prove = async (method: string, ...flags: string[]) => {
     const { height } = await checkpoint()
     return python<Evidence>(["vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), method, ...flags])

@@ -58,6 +58,10 @@ CHAIN_ID = bytes.fromhex("2ec4956003e8ee66d5b7776357eedc548c1410231e64cf072db91a
 DEPOSITOR = b"\x00" + b"\xa1" * 19
 ZNN = bytes(22) + bytes.fromhex("14e66318c6318c6318c6")
 RECIPIENT = b"\x42" * 32
+# The contract tests deploy every contract from the depositor's account at
+# input 20, and the executor hashes the deployer, that index and the chain
+# ID into the contract ID.
+CONTRACT_ID = hashlib.sha3_256(DEPOSITOR + (20).to_bytes(8, "big") + CHAIN_ID).digest()
 
 
 def point_add(a, b):
@@ -167,11 +171,13 @@ class Transaction:
 
 class Vault:
     """The Taproot vault: the cooperative key path and the depositor's CSV leaf.
-    Its admission commitment binds `chain_id` and `depositor`."""
+    Its admission commitment binds `chain_id`, `contract_id` and `depositor`."""
 
-    def __init__(self, chain_id=CHAIN_ID, depositor=DEPOSITOR):
-        require(len(chain_id) == 32 and len(depositor) == 20, "Expected a 32-byte chain ID and a 20-byte depositor")
+    def __init__(self, chain_id=CHAIN_ID, depositor=DEPOSITOR, contract_id=CONTRACT_ID):
+        require(len(chain_id) == 32 and len(contract_id) == 32 and len(depositor) == 20,
+                "Expected a 32-byte chain ID and contract ID and a 20-byte depositor")
         self.chain_id = chain_id
+        self.contract_id = contract_id
         self.depositor = depositor
         self.refund_key = xonly(point_mul(REFUND_SECRET))
         self.internal = point_mul(COOPERATIVE_SECRET)
@@ -185,7 +191,8 @@ class Vault:
     def commitment(self):
         """The contract's admission commitment for vout 0."""
         return hashlib.sha3_256(
-            b"zenon-btc-vault/spv-admission/v1\0" + self.chain_id + (0).to_bytes(4, "big") + self.depositor + ZNN
+            b"zenon-btc-vault/spv-admission/v2\0" + self.chain_id + self.contract_id + (0).to_bytes(4, "big")
+            + self.depositor + ZNN
             + VAULT_SATS.to_bytes(8, "big") + RECIPIENT + self.refund_key + CSV_DELAY.to_bytes(2, "big")
         ).digest()
 
@@ -386,6 +393,7 @@ def main():
         live.add_argument("--cookie", type=Path, required=True)
         live.add_argument("--chain-id", type=bytes.fromhex, required=True)
         live.add_argument("--depositor", type=bytes.fromhex, required=True)
+        live.add_argument("--contract-id", type=bytes.fromhex, required=True)
     more = commands.add_parser("extend", help="mine more blocks on the fork on a running node")
     more.add_argument("--rpc-port", type=int, required=True)
     more.add_argument("--cookie", type=Path, required=True)
@@ -417,7 +425,8 @@ def main():
     if args.command == "public":
         print(json.dumps(restore_public(rpc, args.public, args.private, args.blocks)), flush=True)
         return
-    print(json.dumps(mine_live(rpc, Vault(args.chain_id, args.depositor), args.command)), flush=True)
+    vault = Vault(args.chain_id, args.depositor, args.contract_id)
+    print(json.dumps(mine_live(rpc, vault, args.command)), flush=True)
 
 
 if __name__ == "__main__":

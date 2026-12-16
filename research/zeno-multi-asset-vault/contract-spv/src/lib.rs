@@ -463,9 +463,9 @@ mod vault {
     }
 
     /// The commitment that a zero-value OP_RETURN output of the funding
-    /// transaction carries. It binds the outpoint's Zeno assignment, so
-    /// anyone may relay the admission. It binds the chain ID but not the
-    /// contract ID, which the fixture cannot know before deployment.
+    /// transaction carries. It binds the outpoint's Zeno assignment,
+    /// including the chain and this contract, so anyone may relay the
+    /// admission and no other deployment accepts the same funding.
     #[allow(clippy::too_many_arguments)]
     fn admission_commitment(
         ctx: &Ctx,
@@ -476,8 +476,9 @@ mod vault {
         recipient_program: Hash32,
         refund_key: Hash32,
     ) -> [u8; 32] {
-        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v1\0");
+        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v2\0");
         hash.update(ctx.chain_id().to_bytes());
+        hash.update(ctx.contract_id().to_bytes());
         hash.update(funding_vout.to_be_bytes());
         hash.update(depositor.to_bytes());
         hash.update(asset.to_bytes());

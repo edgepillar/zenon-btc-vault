@@ -8,8 +8,8 @@ use std::println;
 use std::vec::Vec;
 
 use vault_spv::{ChainPoint, Network};
-use zeno_contract::{AssetId, Hash32, L1Address};
-use zeno_testing::{Account, Contract, Outbox, Receipt, TestDomain, U256, sha3_256};
+use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
+use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
 use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, QSR, ZNN};
@@ -108,9 +108,40 @@ fn outpoint_u64(domain: &mut TestDomain, contract: &Contract, namespace: u8, txi
     u64::from_be_bytes(value.try_into().unwrap())
 }
 
+/// Every test finalizes its deployment at this input, past the largest
+/// deployment: a start, 18 chunks of 15 KiB and the finalize. The executor
+/// hashes the deployer, this index and the chain ID into the contract ID,
+/// so the ID that the fixtures' admission commitments bind does not change
+/// as the module grows.
+const DEPLOY_INPUT: usize = 20;
+const CHUNK_BYTES: usize = 15 * 1024;
+
+/// Deploys `artifact` from account 0xA1, as the first inputs of a new
+/// domain, so that its finalize is input `DEPLOY_INPUT`. Calls to a missing
+/// contract fail validation but each takes an input.
+fn deploy_at_fixed_id(domain: &mut TestDomain, artifact: &str) -> Contract {
+    let alice = domain.account(0xA1);
+    let path = std::format!("{}/artifacts/{artifact}.wasm", env!("CARGO_MANIFEST_DIR"));
+    let chunks = std::fs::read(path).unwrap().len().div_ceil(CHUNK_BYTES);
+    let missing = domain.contract_at(ContractId::new([0; 32]));
+    for _ in 0..DEPLOY_INPUT - 2 - chunks {
+        assert_eq!(
+            domain.call_raw(&missing, &alice, &[], None).status,
+            Status::ValidationFailed
+        );
+    }
+    let contract = domain.deploy_immutable(artifact, &alice);
+    assert_eq!(
+        contract.id().to_bytes(),
+        hash("contract_id").to_bytes(),
+        "the deployment did not finalize at input {DEPLOY_INPUT}"
+    );
+    contract
+}
+
 fn deploy(domain: &mut TestDomain) -> Contract {
     let alice = domain.account(0xA1);
-    let contract = domain.deploy_immutable("multi_asset_vault_spv", &alice);
+    let contract = deploy_at_fixed_id(domain, "multi_asset_vault_spv");
     domain
         .buy_storage(&contract, &alice, 16_384)
         .assert_success();

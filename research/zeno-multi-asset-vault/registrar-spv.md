@@ -61,8 +61,9 @@ Three registrar inputs have no SPV counterpart:
 
 - **Refund-key message.** The funding transaction carries the admission
   commitment instead. Only the funder can sign that transaction, and the
-  commitment binds the depositor's L1 address. A relayer can submit the
-  admission but cannot redirect it. Binding through a BIP340 signature by the
+  commitment binds the depositor's L1 address, the chain ID and the
+  contract ID, as the release does. A relayer can submit the admission but
+  cannot redirect it, and no other deployment accepts the same funding. Binding through a BIP340 signature by the
   refund key would need secp256k1 arithmetic in WASM. Its gas is not measured.
 - **Full refund block.** The witness commitment path proves the signed refund
   bytes with two branches instead of the whole block.
@@ -289,12 +290,12 @@ and requires the committed copy.
 
 | Call | Evidence | Headers | Gas |
 | --- | ---: | ---: | ---: |
-| `admit_funding` | 1,045 B | 5 | 2,305,689 |
+| `admit_funding` | 1,045 B | 5 | 2,306,304 |
 | `record_bitcoin_refund` | 2,447 B | 16 | 3,614,223 |
 | Hold | 1,362 B | 17 | 1,787,708 |
 | Re-anchor | 1,990 B | 17 | 2,646,581 |
-| `claim_refund`, no evidence | 0 B | 0 | 578,807 |
-| `approve_refund_delivery` | 1,990 B | 17 | 2,851,069 |
+| `claim_refund`, no evidence | 0 B | 0 | 578,835 |
+| `approve_refund_delivery` | 1,990 B | 17 | 2,851,275 |
 | `advance_checkpoint` | 1,362 B | 17 | 1,650,064 |
 
 | `advance_checkpoint` headers | 8 | 16 | 32 | 64 | 100 |
@@ -311,7 +312,7 @@ for each write.
 
 The executor also charges every call 150 gas per 32 bytes of the instrumented
 module before it runs. A call that only returns the chain ID costs 320,298 gas
-on the 45,959-byte probe. The registrar-backed contract is 22,752 bytes, and
+on the 45,973-byte probe. The registrar-backed contract is 22,752 bytes, and
 its `admit_funding` costs 179,542 gas when it stops at the registrar check.
 The SDK fixes `opt-level = "z"`. A hand-unrolled SHA-256 might cut the
 per-header cost, at the price of a larger module. That trade is not
@@ -458,8 +459,17 @@ Momentum on the server's call and deposit commands, and
 metering unchanged, and they stand in for the change requested as
 [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3).
 It then runs the executor tests on the probe's fixture and on
-Bitcoin Core's chain. The lifecycle test admits the funding through its
-proof and checks that a
+Bitcoin Core's chain.
+
+The probe and the vault bind their contract ID in the admission
+commitment. The executor derives the ID from the deployer, the finalize's
+input index and the chain ID, and the index depends on how many 15 KiB
+chunks the module takes. Both test suites therefore finalize every
+deployment at input 20, after calls to a missing contract that fail
+validation, so both contracts get the one ID that the committed fixtures
+bind however their modules grow.
+
+The lifecycle test admits the funding through its proof and checks that a
 relayer can neither redirect it nor change its asset. It then registers the
 deposit and authorizes the payout. The CSV refund removes the authorization
 and refuses a second one. The test holds and re-anchors the refund across the
@@ -470,22 +480,24 @@ authorization rules to two vaults. The `spv-vault` job of the
 `measure.sh` on every pull request and prints each call's gas. Both scripts
 give the same figures on that hosted Linux runner and on a local arm64 macOS
 build, because the module bytes do not depend on the build host. The
-probe's figures appear in the job's log for `main` at `b061e5d`.
-[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
+probe's figures appear in the job's log for `7a6f504`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908710895/job/153815621990)
 Later changes made the vault's module larger: dropping checkpoint hashes,
 the delivery delay, refund replacement and the two-step advance add about
 23,000 gas to each call, including those on Core's blocks below. Storing the
 claim's Momentum adds about 58,000 gas to `claim_refund` and checking it
-about 50,000 to each delivery, while dropping the funding checks saves about 89,000 when a refund
-is recorded. The probe's figures did not change, which shows that the
-harness patches leave metering alone. The vault's figures appear in the
-job's log for `d52deb8`.
-[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855605520/job/153626354171)
+about 50,000 to each delivery, while dropping the funding checks saves
+about 89,000 when a refund is recorded. The harness patches left the
+probe's figures unchanged, which shows that they leave metering alone.
+Binding the contract ID adds 615 to 842 gas to an admission and 206 to a
+delivery above the checkpoint, in the probe as in the vault; the new
+fixture bytes move a few other figures by less than 250. The vault's
+figures appear in the same job's log.
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,045 B | 2,381,917 |
-| `admit_final_funding`, six linked headers | 1,129 B | 1,967,527 |
+| `admit_funding` | 1,045 B | 2,382,731 |
+| `admit_final_funding`, six linked headers | 1,129 B | 1,968,341 |
 | `register`, with the ZNN deposit | 0 B | 726,210 |
 | `authorize` | 0 B | 817,579 |
 | `record_bitcoin_refund` | 2,447 B | 3,647,369 |
@@ -496,9 +508,9 @@ job's log for `d52deb8`.
 | `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,506,352 |
 | `replace_bitcoin_refund`, 24 headers | 3,087 B | 4,122,572 |
 | `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,836,017 |
-| `claim_refund`, no evidence | 0 B | 821,128 |
-| `approve_refund_delivery` | 1,990 B | 2,980,791 |
-| `approve_final_refund_delivery`, one linked header | 714 B | 1,742,680 |
+| `claim_refund`, no evidence | 0 B | 821,156 |
+| `approve_refund_delivery` | 1,990 B | 2,980,997 |
+| `approve_final_refund_delivery`, one linked header | 714 B | 1,742,451 |
 | `advance_checkpoint`, a proposal over 17 headers | 1,362 B | 1,826,428 |
 | `finalize_checkpoint`, 17 headers | 1,362 B | 1,711,155 |
 
@@ -526,15 +538,15 @@ signature and its relative lock time. The script signs with fixed keys and
 BIP 340 nonces without auxiliary randomness, and it sets each block's time
 with `setmocktime`, so every run mines the same bytes. The
 [regtest workflow](../../.github/workflows/regtest.yml) mines the chain again
-and requires the committed copy byte for byte; at `b061e5d` Bitcoin Core on
+and requires the committed copy byte for byte; at `7a6f504` Bitcoin Core on
 the x86_64 runner mined the same bytes as the arm64 build that produced it.
-[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144612/job/148844596911)
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908710725/job/153815620260)
 [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) checks that the refund
 is byte-identical to the one rust-bitcoin and libsecp256k1 sign for the other
 tests, and it derives the contract's call arguments from Core's blocks.
 The generator's `fixture` command mines both branches through the `main`
 and `fork` stages that the devnet run below calls on a running node, for its
-own chain ID and depositor. [`test_regtest_vault_spv_core.py`](../../tests/test_regtest_vault_spv_core.py)
+own chain ID, contract ID and depositor. [`test_regtest_vault_spv_core.py`](../../tests/test_regtest_vault_spv_core.py)
 runs the stages against the committed blocks, without a node: each block's
 time and transactions must match the committed copy.
 
@@ -564,14 +576,14 @@ block 48.
 | `finalize_checkpoint` one block, 8 headers | 642 B | 1,303,716 |
 | `advance_checkpoint` past block 48, 54 headers | 4,322 B | 3,666,806 |
 | `finalize_checkpoint` past block 48, 54 headers | 4,322 B | 3,595,441 |
-| `admit_funding`, 55 headers | 4,630 B | 4,323,818 |
+| `admit_funding`, 55 headers | 4,630 B | 4,324,660 |
 | `record_bitcoin_refund`, 66 headers | 5,767 B | 5,080,369 |
 | `hold_bitcoin_refund`, 67 headers | 5,362 B | 4,326,265 |
 | `reanchor_bitcoin_refund`, 67 headers | 5,638 B | 4,665,942 |
-| `approve_refund_delivery`, 67 headers | 5,638 B | 4,919,346 |
-| `admit_final_funding`, 12 linked headers | 1,194 B | 1,732,011 |
+| `approve_refund_delivery`, 67 headers | 5,638 B | 4,919,552 |
+| `admit_final_funding`, 12 linked headers | 1,194 B | 1,732,853 |
 | `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,617,689 |
-| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,413,444 |
+| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,413,215 |
 
 ### Relayer evidence
 
@@ -622,10 +634,11 @@ and runs its executor tests with `check.sh`. [`run-devnet.sh`](run-devnet.sh)
 then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
 
 1. The flow deploys the immutable vault and reads, through `context`, the
-   chain ID that the admission commitment binds. It checks that the executor
-   derived the contract ID from the same chain ID.
+   chain ID that the admission commitment binds with the contract ID. It
+   checks that the executor derived the contract ID from the same chain ID.
 2. The `main` stage mines the funding and the CSV refund on Bitcoin Core for
-   that chain ID and the devnet account that deposits.
+   that chain ID, the vault's contract ID and the devnet account that
+   deposits.
 3. Before each call, the flow reads the vault's checkpoint from its state
    through the gateway, proven against the batch root that Settlement
    records, and `spv_evidence.py --checkpoint` builds the evidence from the
@@ -672,33 +685,40 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `141783e`; the flow took 78 minutes once the devnet was
-up. It deployed the module with code hash `71d1a6da…`, the artifact that the
+The run passed at `7a6f504`; the flow took 77 minutes once the devnet was
+up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run. The first proposal executed at
-Momentum 119 and was finalized after Momentum 149. The claim executed at
-Momentum 240 and the proposal of block 96 at 260, so the two delays ran
-together, and the delivery succeeded after Momentum 300. The second advance
-to the fork's tip was proposed at Momentum 358 and the one-block advance at
-399. The private branch's proposal executed at Momentum 440. The public
-chain's answer at 450 replaced it and restarted the delay, so block 116 was
-finalized after Momentum 480. Calls without evidence, and the one-block
-proposal and finalization, used exactly the gas that the contract tests
-measured. The first proposal and the admission cost exactly 49,680 gas per
-header more than those tests on Core's chain, which present 100 and 55
-headers, and the first finalization 49,060 gas per header more.
+Momentum 131 and was finalized after Momentum 161. The claim executed at
+Momentum 252 and the proposal of block 96 at 272, so the two delays ran
+together, and the delivery succeeded after Momentum 312. The second advance
+to the fork's tip was proposed at Momentum 365 and the one-block advance at
+406. The private branch's proposal executed at Momentum 447. The public
+chain's answer at 458 replaced it and restarted the delay, so block 116 was
+finalized after Momentum 488. `register`, `authorize`, and the one-block
+proposal and finalization used exactly the gas that the contract tests
+measured. `claim_refund` used 28 gas less: in those tests the re-anchored
+block's hash begins with a zero byte, so the check that the refund is not on
+hold compares one more byte. The first proposal and the delivery cost
+exactly 49,680 gas per header more than those tests on Core's chain, which
+present 100 and 67 headers, and the first finalization 49,060 gas per header
+more. The admission cost 49,680 gas per header more than the test with 55
+headers, less 28 gas.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, and the L1 send and receive of the refund.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908629972/job/153815340196)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
-at `d52deb8` passed steps 1 to 6 with the two-step advance.
+at `d52deb8` passed steps 1 to 6 with the two-step advance, and a fifth at
+`141783e` passed all seven steps before the admission commitment bound the
+contract ID.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
 · [Fourth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
+· [Fifth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -707,8 +727,8 @@ at `d52deb8` passed steps 1 to 6 with the two-step advance.
 | `advance_checkpoint` again on the same chain, reverted | 8,162 B | 5,733,166 |
 | `finalize_checkpoint` before the delay, reverted | 8,162 B | 532,674 |
 | `finalize_checkpoint`, 102 headers | 8,162 B | 5,881,255 |
-| `admit_funding` for another account, reverted | 5,510 B | 4,286,398 |
-| `admit_funding`, 66 headers | 5,510 B | 4,870,298 |
+| `admit_funding` for another account, reverted | 5,510 B | 4,287,212 |
+| `admit_funding`, 66 headers | 5,510 B | 4,871,112 |
 | `register`, with the ZNN deposit | 0 B | 726,210 |
 | `authorize` | 0 B | 817,579 |
 | `record_bitcoin_refund`, 66 headers | 5,767 B | 5,058,189 |
@@ -718,7 +738,7 @@ at `d52deb8` passed steps 1 to 6 with the two-step advance.
 | `claim_refund` | 0 B | 821,128 |
 | `approve_refund_delivery` before the delay, reverted | 6,038 B | 591,278 |
 | `advance_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,538,830 |
-| `approve_refund_delivery`, 72 headers | 6,038 B | 5,167,746 |
+| `approve_refund_delivery`, 72 headers | 6,038 B | 5,167,952 |
 | A second `approve_refund_delivery`, reverted | 6,038 B | 493,608 |
 | `finalize_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,413,017 |
 | `advance_checkpoint` again to the fork's tip, 24 headers | 1,922 B | 2,173,410 |
@@ -771,13 +791,6 @@ before the evidence is read, at 11 and 9 percent.
   64-header link left room for only 1,848 bytes, so an OCEAN block of that
   depth would not have fit. The 48-block cap raises that limit to 3,128
   bytes, above every sampled coinbase.
-- The release binds `ctx.contract_id()` in the admission commitment. The
-  probe and the SPV-checked vault bind only the chain ID, because the harness
-  assigns the contract ID from the number of deployment chunks, which the
-  fixture cannot know in advance. The devnet run mines its funding after the
-  deployment, so a version that binds the contract ID would work there. The
-  committed Core chain and the rust-bitcoin fixture would then need a contract
-  ID fixed before they are generated.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, the delivery and checkpoint delays and the minimum

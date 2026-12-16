@@ -208,6 +208,7 @@ fn generate() -> String {
     let txid = funding.compute_txid();
     let refund = vault.refund(funding).compute_txid();
     let lines = [
+        ("contract_id", hex(&contract_id())),
         ("funding_txid", hex(&txid.to_byte_array())),
         ("payout_sats", VAULT_SATS.to_string()),
         ("recipient", hex(&RECIPIENT)),
