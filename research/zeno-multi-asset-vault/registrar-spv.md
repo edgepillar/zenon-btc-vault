@@ -47,6 +47,7 @@ writes.
 | `record_bitcoin_refund` | Same | Refund block plus six descendants; the admitted funding block still at its height when above the checkpoint; refund height at least funding height plus the CSV delay | Coinbase txid branch, witness reserved value, the coinbase's BIP141 commitment and the refund's wtxid branch of equal depth | One input spending the admitted outpoint, empty `scriptSig`, `nSequence` equal to the CSV delay, version 2 or more, one output below the funded value; witness of a 64-byte signature, the exact CSV leaf and a `0xc0` control block | Refund txid, anchor block and height, the work of the presented chain |
 | Hold (zero block) | A chain heavier than the one that recorded the anchor, which does not hold the anchor at its height | None | None | None | Zero anchor, new revision |
 | Re-anchor | Same as recording | Refund block plus six descendants | txid branch of the recorded refund | The txid equals the recorded one | Anchor block, height and work |
+| Replace (SPV-checked vault) | Same as recording | Refund block plus six descendants | Same as recording | The recording rules, with another txid; the anchor must be on hold | Refund txid, anchor block, height and work |
 | `approve_refund_delivery` | Same | Refund block plus six descendants in the probe; a release sets the delivery depth | txid branch of the recorded refund | The txid equals the recorded one | Delivery input, block and a commitment to the claim, refund, block, tip and tip work |
 | `advance_checkpoint` (new) | Same | The new checkpoint trails the tip by `D` blocks | None | None | Checkpoint record, best tip |
 
@@ -209,7 +210,7 @@ with `D` = 7 that is a 12.5 percent share. In the week up to height 979,560,
 AntPool, Foundry USA and F2Pool each mined more than 16 percent of blocks.
 
 Frequent refreshes cost gas. A one-block advance on Core's chain costs
-1,358,579 gas, so refreshing every block takes about 196 million gas a day.
+1,367,289 gas, so refreshing every block takes about 197 million gas a day.
 An advance in 64-block steps presents about 71 headers. The devnet's
 56-header advance cost 3,678,429 gas, and 15 more headers at 49,680 gas each
 bring that to about 4.4 million, or about 10 million gas a day.
@@ -310,7 +311,7 @@ verification, and the price of gas or storage quota.
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
-| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. |
+| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. |
 | [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, and advances that keep one checkpoint hash per 64 blocks. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
@@ -336,7 +337,7 @@ relay the evidence.
 | `approve_refund_delivery` | `approve_refund_delivery` with the refund proof on the best chain |
 | None | `advance_checkpoint` |
 
-It differs from the probe in eight ways:
+It differs from the probe in ten ways:
 
 - No caller sets the checkpoint. Until the first `advance_checkpoint`, the
   evidence starts at the constant `CHECKPOINT`, the regtest genesis block. A
@@ -377,11 +378,27 @@ It differs from the probe in eight ways:
   advancing one block at a time could use about 5 MB of storage quota a year.
   The hashes now grow by one 96-byte leaf per 64 blocks, about 79 KB a year,
   however often anyone advances. A one-block advance on Core's chain costs
-  1,358,579 gas and leaves the stored total unchanged. A relayer derives the
+  1,367,289 gas and leaves the stored total unchanged. A relayer derives the
   stored heights from the current checkpoint.
 - A claim records its Momentum, and both delivery calls refuse with
   `DeliveryTooEarly` until `DELIVERY_DELAY` Momentums, 60 in the fixture,
   have passed since it.
+- A held refund can be replaced by another CSV refund of the same output,
+  proven through the block's witness commitment (`replace_bitcoin_refund`
+  and `replace_final_bitcoin_refund`). The depositor can sign more than one
+  refund, and its sequence signals replacement, so a fee bump can confirm in
+  place of the recorded refund after a reorganization. A re-anchor needs
+  the recorded txid, so without the replacement the anchor stayed on hold
+  and the deposit could not be claimed. The refund pays its fee from the
+  vault output, and a fee bump replaces it instead of adding an input, so
+  `check_csv_refund` keeps its one input and one output.
+- Recording a refund does not compare the admitted funding block or
+  height. A valid CSV refund spends the admitted outpoint, so Bitcoin
+  consensus already fixes that the funding is in the chain and that the CSV
+  delay passed. A reorganization that moves the funding to another block
+  could otherwise refuse a valid refund for good: the funding-block check
+  in the recent call until the checkpoint passed it, and the height check in
+  both calls.
 
 | Call | Final variant | What the links show |
 | --- | --- | --- |
@@ -389,6 +406,7 @@ It differs from the probe in eight ways:
 | `record_bitcoin_refund` | `record_final_bitcoin_refund` | The refund's block is final; so is its funding, which it spends. |
 | `hold_bitcoin_refund` | `hold_final_bitcoin_refund` | The final chain holds another block at the anchor's height. |
 | `reanchor_bitcoin_refund` | `reanchor_final_bitcoin_refund` | The same refund is in a final block. |
+| `replace_bitcoin_refund` | `replace_final_bitcoin_refund` | Another refund of the same output is in a final block. |
 | `approve_refund_delivery` | `approve_final_refund_delivery` | The claimed refund is in a final block. |
 
 An anchor proven below the checkpoint records the maximum chain work, so no
@@ -417,30 +435,34 @@ give the same figures on that hosted Linux runner and on a local arm64 macOS
 build, because the module bytes do not depend on the build host. The
 probe's figures appear in the job's log for `main` at `b061e5d`.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
-Dropping checkpoint hashes and the delivery delay made the vault's module
-larger, which added about 3,750 gas to each of its calls, including those on
-Core's blocks below. Storing the claim's Momentum adds about 58,000 gas to
-`claim_refund`, and checking it about 50,000 to each delivery. The probe's
-figures did not change, which shows that the harness patches leave metering
-alone. The vault's figures appear in the job's log for `5a4ba61`.
-[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785502678/job/153379358741)
+Later changes made the vault's module larger: dropping checkpoint hashes,
+the delivery delay and refund replacement add about 12,500 gas to each call,
+including those on Core's blocks below. Storing the claim's Momentum adds
+about 58,000 gas to `claim_refund` and checking it about 50,000 to each
+delivery, while dropping the funding checks saves about 89,000 when a refund
+is recorded. The probe's figures did not change, which shows that the
+harness patches leave metering alone. The vault's figures appear in the
+job's log for `d08fdc0`.
+[Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49851819440/job/153612857167)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,045 B | 2,364,559 |
-| `admit_final_funding`, six linked headers | 1,129 B | 1,948,306 |
-| `register`, with the ZNN deposit | 0 B | 706,984 |
-| `authorize` | 0 B | 798,358 |
-| `record_bitcoin_refund` | 2,447 B | 3,727,768 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,529,582 |
-| `hold_bitcoin_refund` | 1,362 B | 1,852,464 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 792,476 |
-| `reanchor_bitcoin_refund` | 1,990 B | 2,710,034 |
-| `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,487,118 |
-| `claim_refund`, no evidence | 0 B | 801,902 |
-| `approve_refund_delivery` | 1,990 B | 2,963,380 |
-| `approve_final_refund_delivery`, one linked header | 714 B | 1,723,411 |
-| `advance_checkpoint`, 17 headers | 1,362 B | 1,762,714 |
+| `admit_funding` | 1,045 B | 2,373,269 |
+| `admit_final_funding`, six linked headers | 1,129 B | 1,957,011 |
+| `register`, with the ZNN deposit | 0 B | 715,694 |
+| `authorize` | 0 B | 807,063 |
+| `record_bitcoin_refund` | 2,447 B | 3,638,713 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,441,957 |
+| `hold_bitcoin_refund` | 1,362 B | 1,861,050 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 801,057 |
+| `reanchor_bitcoin_refund` | 1,990 B | 2,718,739 |
+| `reanchor_final_bitcoin_refund`, one linked header | 714 B | 1,495,828 |
+| `replace_bitcoin_refund`, 24 headers | 3,087 B | 4,113,924 |
+| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,825,493 |
+| `claim_refund`, no evidence | 0 B | 810,612 |
+| `approve_refund_delivery` | 1,990 B | 2,972,103 |
+| `approve_final_refund_delivery`, one linked header | 714 B | 1,732,116 |
+| `advance_checkpoint`, 17 headers | 1,362 B | 1,771,424 |
 
 Each figure includes the executor's charge for the larger module. A final
 proof hashes each linked header once and checks no work, so it costs less
@@ -495,17 +517,17 @@ fixture's 12-level branches.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 8,002 B | 5,870,253 |
-| `advance_checkpoint` one block, 8 headers | 642 B | 1,358,579 |
-| `advance_checkpoint` past block 64, 68 headers | 5,442 B | 4,352,480 |
-| `admit_funding`, 39 headers | 3,350 B | 3,520,313 |
-| `record_bitcoin_refund`, 50 headers | 4,487 B | 4,374,621 |
-| `hold_bitcoin_refund`, 51 headers | 4,082 B | 3,522,879 |
-| `reanchor_bitcoin_refund`, 51 headers | 4,358 B | 3,862,442 |
-| `approve_refund_delivery`, 51 headers | 4,358 B | 4,115,788 |
-| `admit_final_funding`, 12 linked headers | 1,194 B | 1,712,790 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,694,790 |
-| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,394,175 |
+| `advance_checkpoint`, 100 headers | 8,002 B | 5,878,963 |
+| `advance_checkpoint` one block, 8 headers | 642 B | 1,367,289 |
+| `advance_checkpoint` past block 64, 68 headers | 5,442 B | 4,361,190 |
+| `admit_funding`, 39 headers | 3,350 B | 3,529,023 |
+| `record_bitcoin_refund`, 50 headers | 4,487 B | 4,285,566 |
+| `hold_bitcoin_refund`, 51 headers | 4,082 B | 3,531,465 |
+| `reanchor_bitcoin_refund`, 51 headers | 4,358 B | 3,871,147 |
+| `approve_refund_delivery`, 51 headers | 4,358 B | 4,124,511 |
+| `admit_final_funding`, 12 linked headers | 1,194 B | 1,721,495 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,607,165 |
+| `approve_final_refund_delivery`, 5 linked headers | 682 B | 1,402,880 |
 
 ### Relayer evidence
 
@@ -577,7 +599,8 @@ The run passed at `5a4ba61`; the flow took 50 minutes once the devnet was
 up. It deployed the module with code hash `d6c7b370…`, the artifact that the
 executor tests in the same job had run. The claim executed at Momentum 206,
 and the delivery succeeded after Momentum 266. Calls without evidence, and
-the one-block advance, used exactly the gas that the contract tests measure.
+the one-block advance, used exactly the gas that the contract tests measured
+at that commit.
 The first advance and the admission cost exactly 49,680 gas per header more
 than those tests on Core's chain, which present 100 and 39 headers.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
@@ -661,6 +684,6 @@ early delivery fails before the evidence is read, at 13 percent.
   its gas. The devnet run reads the checkpoint from the vault's proven state
   and submits the evidence that `spv_evidence.py` builds, but only for the
   calls of one vault. Relaying in 64-block steps costs about 10 million gas
-  a day, and refreshing every block about 196 million.
+  a day, and refreshing every block about 197 million.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.

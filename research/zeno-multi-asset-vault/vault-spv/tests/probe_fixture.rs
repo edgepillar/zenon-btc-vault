@@ -59,6 +59,28 @@ fn generate() -> String {
         &tx_proof(&chain, refund.compute_txid()),
     );
 
+    // Another heavier branch drops block 10 and confirms a fee-bumped
+    // refund of the same output at 11, with a different txid. Thirteen
+    // descendants let an advance put the checkpoint above it.
+    let bumped = vault.refund_with_fee(&funding, 2 * REFUND_FEE);
+    let mut replacement = chain.truncated(9);
+    replacement.mine(fillers(40_000, FILLERS), 2);
+    let mut block = fillers(50_000, 1_000);
+    block.push(bumped.clone());
+    block.extend(fillers(51_000, FILLERS - 1_000));
+    replacement.mine(block, 2);
+    replacement.mine_empty(13, 2);
+    assert_eq!(replacement.locate(bumped.compute_txid()), (11, 1_001));
+    let replace_hold = evidence(&replacement.headers_after(0), &[]);
+    let replace = evidence(
+        &replacement.headers_after(0),
+        &encode_witness_proof(&replacement, bumped.compute_txid()),
+    );
+    let replace_delivery = evidence(
+        &replacement.headers_after(0),
+        &tx_proof(&replacement, bumped.compute_txid()),
+    );
+
     let lines = [
         ("chain_id", CHAIN_ID.to_owned()),
         (
@@ -83,6 +105,26 @@ fn generate() -> String {
         ("hold", hex(&hold)),
         ("reanchor", hex(&reanchor)),
         ("stale", hex(&stale)),
+        (
+            "replacement_txid",
+            hex(&bumped.compute_txid().to_byte_array()),
+        ),
+        (
+            "replacement_block",
+            hex(&replacement.blocks[11].block_hash().to_byte_array()),
+        ),
+        ("replacement_headers", hex(&replacement.headers_after(0))),
+        ("replace_hold", hex(&replace_hold)),
+        ("replace", hex(&replace)),
+        ("replace_delivery", hex(&replace_delivery)),
+        (
+            "replace_witness",
+            hex(&encode_witness_proof(&replacement, bumped.compute_txid())),
+        ),
+        (
+            "replace_proof",
+            hex(&tx_proof(&replacement, bumped.compute_txid())),
+        ),
     ];
     lines
         .iter()

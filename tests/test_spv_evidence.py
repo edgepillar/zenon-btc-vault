@@ -141,6 +141,19 @@ class RelayerTests(unittest.TestCase):
             prove(fork, "hold_bitcoin_refund", [0, 64, 110, 113], height=FORK_HEIGHT),
             ("hold_final_bitcoin_refund", final_evidence(110, heights("fork_headers", 108, 110))))
 
+    def test_replacement_reads_the_witness(self):
+        # A held refund's replacement carries the refund's witness, as a
+        # record does; here the fork reconfirms the same signed refund.
+        refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
+        self.assertEqual(
+            prove(fork_chain(115), "replace_bitcoin_refund", [0, 64], txid=refund),
+            ("replace_bitcoin_refund",
+             evidence(heights("fork_headers", 65, 115), argument("reconfirmed_witness"))))
+        self.assertEqual(
+            prove(fork_chain(), "replace_bitcoin_refund", [0, 64, 113], txid=refund),
+            ("replace_final_bitcoin_refund",
+             final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_witness"))))
+
     def test_advances_within_one_payload(self):
         # The contract tests' first advance: 100 headers, capped at block 64.
         self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 64))
