@@ -12,7 +12,7 @@ use zeno_contract::{AssetId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
-use crate::{QSR, ZNN};
+use crate::{DELIVERY_DELAY, QSR, ZNN};
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
@@ -65,6 +65,12 @@ fn report(label: &str, evidence: usize, receipt: &Receipt) {
         "GAS {label:<30} {:>10} gas {evidence:>6} evidence bytes",
         receipt.gas_used
     );
+}
+
+/// Runs later calls `momentums` Momentums after the zero Momentum in which
+/// the tests' claims execute.
+fn at_momentum(domain: &mut TestDomain, momentums: u64) {
+    domain.set_momentum(momentums, 0, [0; 32]);
 }
 
 /// The leaf of an outpoint map at `namespace`, for output 0.
@@ -383,6 +389,17 @@ fn spv_evidence_replaces_each_registrar_attestation() {
             (txid, 0u32, claim_input + 1, reanchor.as_slice()),
         )
         .assert_error(&VaultError::RefundClaimMismatch);
+    // Delivery waits `DELIVERY_DELAY` Momentums after the claim.
+    at_momentum(&mut domain, DELIVERY_DELAY - 1);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, reanchor.as_slice()),
+        )
+        .assert_error(&VaultError::DeliveryTooEarly);
+    at_momentum(&mut domain, DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -705,6 +722,16 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     let final_proof = final_evidence(10, &heights(&branch, 10, 10), &txid_proof);
+    // The final variant waits for the same delay.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_final_refund_delivery",
+            (txid, 0u32, claim_input, final_proof.as_slice()),
+        )
+        .assert_error(&VaultError::DeliveryTooEarly);
+    at_momentum(&mut domain, DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -834,6 +861,7 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     // The link from block 10 reaches the stored checkpoint at 11 as well.
     let linked = final_evidence(11, &heights(&branch, 10, 11), &reconfirmed);
+    at_momentum(&mut domain, DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,

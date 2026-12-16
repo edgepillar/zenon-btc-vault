@@ -73,6 +73,13 @@ const CHECKPOINT_DEPTH: u32 = 7;
 /// Stored hashes then grow by one per 64 blocks, however often anyone
 /// advances.
 const MAX_ADVANCE: u32 = 64;
+/// Momentums that must pass between a refund's claim and its delivery. A
+/// forged refund on a private branch can be delivered only while no relayer
+/// presents the heavier public chain, and the depositor chooses when to
+/// claim and approve. The delay gives relayers that time: once the public
+/// chain is the best tip, the forged chain is stale for the approval. The
+/// regtest fixture uses about ten minutes of Momentums.
+pub const DELIVERY_DELAY: u64 = 60;
 
 #[contract]
 mod vault {
@@ -169,6 +176,10 @@ mod vault {
     #[storage(0x1a, key(height))]
     const CHECKPOINT_HASHES: Map<u32, Hash32> = Map::new();
 
+    /// The Momentum height of each refund claim.
+    #[storage(0x1b, key(funding_txid, funding_vout))]
+    const REFUND_CLAIM_MOMENTUMS: Map<(Hash32, u32), u64> = Map::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -221,6 +232,8 @@ mod vault {
         RefundDeliveryExists = 24,
         /// The contract never stored a checkpoint at the named height.
         UnknownCheckpoint = 25,
+        /// `DELIVERY_DELAY` Momentums have not passed since the claim.
+        DeliveryTooEarly = 26,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -790,6 +803,12 @@ mod vault {
         if REFUND_CLAIMS.may_load(ctx, outpoint) != Some(claim_input) {
             return Err(VaultError::RefundClaimMismatch);
         }
+        let claimed = REFUND_CLAIM_MOMENTUMS
+            .may_load(ctx, outpoint)
+            .ok_or(VaultError::RefundClaimMismatch)?;
+        if ctx.momentum().height < claimed.saturating_add(DELIVERY_DELAY) {
+            return Err(VaultError::DeliveryTooEarly);
+        }
         BITCOIN_REFUNDS
             .may_load(ctx, outpoint)
             .ok_or(VaultError::RefundNotRecorded)
@@ -973,7 +992,8 @@ mod vault {
     }
 
     /// Record the original owner's claim against the active anchor while
-    /// the source deposit remains in custody.
+    /// the source deposit remains in custody. The claim's Momentum starts
+    /// the delivery delay.
     #[method]
     pub fn claim_refund(
         ctx: &mut Ctx,
@@ -1002,6 +1022,7 @@ mod vault {
             return Err(VaultError::RefundAnchorMismatch);
         }
         REFUND_CLAIMS.save(ctx, &outpoint, &ctx.input_index());
+        REFUND_CLAIM_MOMENTUMS.save(ctx, &outpoint, &ctx.momentum().height);
         Ok(())
     }
 

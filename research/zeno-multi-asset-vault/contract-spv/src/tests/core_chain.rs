@@ -196,6 +196,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
         )
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    at_momentum(&mut domain, DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -298,6 +299,7 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
         &heights(&fork, REFUND_HEIGHT + 1, 113),
         &core("reconfirmed_proof"),
     );
+    at_momentum(&mut domain, DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,

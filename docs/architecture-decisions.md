@@ -57,8 +57,9 @@ It remains a regtest fixture. On mainnet, a miner that mines `D + 1` blocks
 before relayers present the public chain could move the checkpoint onto its
 own branch, which the design note prices with the other parameters. Open
 items include mainnet parameters, the contract ID in the admission
-commitment, a freshness bound or delivery delay, the outpoint policy and a
-standing relayer.
+commitment, a freshness bound, the outpoint policy and a standing relayer.
+A claimed refund waits 60 Momentums before delivery, so relayers can present
+the public chain before a forged refund pays out.
 [Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault
