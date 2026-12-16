@@ -331,7 +331,7 @@ verification, and the price of gas or storage quota.
 | [`phase_a.rs`](vault-spv/tests/phase_a.rs) | Builds the Phase A binary from its own lock file and runs it on the same evidence. Both accept the funding and refund, both refuse the underconfirmed and reorganized cases, the 64-byte transaction and a wrong branch, and both pick the same tip. |
 | [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers, the first difficulty change and the cumulative work. |
-| [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. |
+| [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. A refund in a 14-level block with a 3,128-byte coinbase fits a 48-header link at the payload cap. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
 | [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. |
 | [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, and advances that keep one checkpoint hash per 48 blocks. |
@@ -375,9 +375,9 @@ It differs from the probe in eleven ways:
   section on reorganization depth asks for at least the deepest call's depth,
   which is the refund's seven blocks.
 - It keeps checkpoint hashes, and every evidence-carrying call except the
-  advance and its finalization has a variant that accepts a block the checkpoint has passed. Its
-  evidence names a stored checkpoint and carries the headers from that block
-  up to it:
+  advance and its finalization has a variant that accepts a block the
+  checkpoint has passed. Its evidence names a stored checkpoint and carries
+  the headers from that block up to it:
   `checkpoint_height u32 | header_count u16 | headers | proof`. `FinalChain`
   checks that each header links to the next and that the last one hashes to
   the stored value. The stored hash fixes every header below it, so no proof
@@ -474,9 +474,9 @@ probe's figures appear in the job's log for `main` at `b061e5d`.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48456144534/job/148844597848)
 Later changes made the vault's module larger: dropping checkpoint hashes,
 the delivery delay, refund replacement and the two-step advance add about
-23,000 gas to each call, including those on Core's blocks below. Storing the claim's Momentum adds
-about 58,000 gas to `claim_refund` and checking it about 50,000 to each
-delivery, while dropping the funding checks saves about 89,000 when a refund
+23,000 gas to each call, including those on Core's blocks below. Storing the
+claim's Momentum adds about 58,000 gas to `claim_refund` and checking it
+about 50,000 to each delivery, while dropping the funding checks saves about 89,000 when a refund
 is recorded. The probe's figures did not change, which shows that the
 harness patches leave metering alone. The vault's figures appear in the
 job's log for `d52deb8`.
@@ -714,14 +714,19 @@ before the evidence is read, at 11 and 9 percent.
   out, every call that writes new storage fails until someone buys more.
 - A witness proof carries the refund block's coinbase. Next to a 48-header
   final link, the payload leaves room for a coinbase of about 3.2 KB in a
-  13-level block and 3,128 bytes in a 14-level one. A pool that pays many
-  miners from its coinbase can exceed that. A refund in such a block must
-  then be recorded before the checkpoint passes it. Smaller advances do not
-  help: fork choice makes an advance present at least the best tip that any
-  call has shown, and a finalization drops the previous checkpoint's hash
-  unless it is a multiple of 48, so a final link can always need 48 headers. Hashing the coinbase from a
-  SHA-256 midstate would carry only its end, but the proof must still show
-  that the commitment is one of its outputs.
+  13-level block and 3,128 bytes in a 14-level one. A replacement also
+  carries the anchor revision, so its limit is eight bytes lower. A test in
+  [`final_chain.rs`](vault-spv/tests/final_chain.rs) mines a 14-level block
+  of 8,193 transactions whose coinbase pays 90 outputs and takes 3,128
+  bytes, and proves its refund through a 48-header link in exactly 8,192
+  bytes. A pool that pays many miners from its coinbase can exceed that. A
+  refund in such a block must then be recorded before the checkpoint passes
+  it. Smaller advances do not help: fork choice makes an advance present at
+  least the best tip that any call has shown, and a finalization drops the
+  previous checkpoint's hash unless it is a multiple of 48, so a final link
+  can always need 48 headers. Hashing the coinbase from a SHA-256 midstate
+  would carry only its end, but the proof must still show that the
+  commitment is one of its outputs.
 
   [`sample.py`](coinbase-sample/sample.py) measured the coinbases on
   mainnet. It read every fourth block of the 2,016 up to height 979,560 from

@@ -209,3 +209,98 @@ fn final_evidence_names_its_stored_checkpoint_first() {
         Error::Malformed
     );
 }
+
+/// The SDK's cap on a call payload.
+const MAX_PAYLOAD: usize = 8192;
+/// `record_final_bitcoin_refund`'s payload besides its evidence: the
+/// selector, the funding txid and vout, and the evidence's length.
+const RECORD_OVERHEAD: usize = 4 + 32 + 4 + 4;
+/// `replace_final_bitcoin_refund` also carries the expected revision.
+const REPLACE_OVERHEAD: usize = RECORD_OVERHEAD + 8;
+/// The SPV-checked vault's `MAX_ADVANCE`: a final link reaches a stored
+/// checkpoint within this many headers of its block.
+const MAX_ADVANCE: u32 = 48;
+
+/// Coinbase payouts to `count` P2WPKH outputs and one output whose script
+/// has `padding` bytes, which sets the coinbase's size.
+fn payouts(count: u8, padding: usize) -> Vec<bitcoin::TxOut> {
+    let mut outputs: Vec<_> = (0..count)
+        .map(|miner| bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(1_000_000),
+            script_pubkey: bitcoin::ScriptBuf::from_bytes(
+                [&[0x00, 0x14][..], &[miner; 20]].concat(),
+            ),
+        })
+        .collect();
+    outputs.push(bitcoin::TxOut {
+        value: bitcoin::Amount::ZERO,
+        script_pubkey: bitcoin::ScriptBuf::from_bytes(vec![0x6a; padding]),
+    });
+    outputs
+}
+
+#[test]
+fn a_full_final_link_carries_a_refund_from_a_fourteen_level_block() {
+    // The deepest blocks in the mainnet coinbase sample have 14 levels. With
+    // the vault's 233-byte refund, a 48-header link leaves room for a
+    // stripped coinbase of 3,128 bytes; the largest sampled one had 1,878.
+    const COINBASE: usize = 3_128;
+    let vault = Vault::new();
+    let funding = vault.funding(COMMITMENT);
+    let refund = vault.refund(&funding);
+    assert_eq!(serialize(&refund).len(), 233);
+    let mut base = Chain::new();
+    base.mine_empty(3, 0);
+    base.mine(vec![funding.clone()], 0);
+    base.mine_empty(5, 0);
+    // 8,191 fillers, the refund and the coinbase: 8,193 leaves, 14 levels.
+    let mut transactions = fillers(100, 8_191);
+    transactions.push(refund.clone());
+    let mut padding = 0;
+    let chain = loop {
+        let mut chain = base.clone();
+        chain.mine_with_payouts(transactions.clone(), 0, &payouts(90, padding));
+        let size = serialize(&strip(&chain.tip().txdata[0])).len();
+        if size == COINBASE {
+            break chain;
+        }
+        assert!(size < COINBASE && padding == 0, "coinbase of {size} bytes");
+        padding = COINBASE - size;
+    };
+    let mut chain = chain;
+    assert_eq!(chain.tip().txdata.len(), 8_193);
+    // The checkpoint stored next above the refund block, as far as a
+    // finalization can leave it.
+    chain.mine_empty(MAX_ADVANCE - 1, 0);
+    let top = 10 + MAX_ADVANCE - 1;
+
+    let proof = encode_witness_proof(&chain, refund.compute_txid());
+    assert_eq!(proof[8], 14);
+    let linked = headers(&chain, 10, top);
+    let mut final_evidence = top.to_be_bytes().to_vec();
+    final_evidence.extend(evidence(&linked, &proof));
+    // Exactly the payload cap. A replacement carries eight bytes more, so
+    // its coinbase limit is 3,120 bytes, and a 64-header link would need
+    // 1,280 bytes more.
+    assert_eq!(final_evidence.len() + RECORD_OVERHEAD, MAX_PAYLOAD);
+    assert_eq!(final_evidence.len() + REPLACE_OVERHEAD, MAX_PAYLOAD + 8);
+
+    let (height, headers, rest) = split_final_evidence(&final_evidence).unwrap();
+    assert_eq!((height, headers.len()), (top, 80 * MAX_ADVANCE as usize));
+    let final_chain = FinalChain::verify(headers, height, &hash(&chain, top)).unwrap();
+    let inclusion = final_chain
+        .verify_witness(&WitnessProof::decode(rest).unwrap())
+        .unwrap();
+    assert_eq!(inclusion.block_hash, hash(&chain, 10));
+    check_csv_refund(
+        &inclusion.tx,
+        &RefundTerms {
+            funding_txid: funding.compute_txid().to_byte_array(),
+            funding_vout: 0,
+            funded_value: VAULT_SATS,
+            refund_key: vault.refund_key(),
+            csv_delay: CSV_DELAY,
+        },
+    )
+    .unwrap();
+}
