@@ -261,11 +261,12 @@ pub fn fillers(seed: u32, count: u32) -> Vec<Transaction> {
         .collect()
 }
 
-fn coinbase(height: u32, witness_commitment: Option<[u8; 32]>) -> Transaction {
+fn coinbase(height: u32, witness_commitment: Option<[u8; 32]>, payouts: &[TxOut]) -> Transaction {
     let mut output = vec![TxOut {
         value: Amount::from_sat(50 * 100_000_000),
         script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
     }];
+    output.extend_from_slice(payouts);
     let mut witness = Witness::new();
     if let Some(commitment) = witness_commitment {
         output.push(TxOut {
@@ -323,8 +324,19 @@ impl Chain {
     /// Mines a block with the given transactions after the coinbase.
     /// `salt` separates blocks with equal contents on competing branches.
     pub fn mine(&mut self, transactions: Vec<Transaction>, salt: u32) -> &Block {
+        self.mine_with_payouts(transactions, salt, &[])
+    }
+
+    /// Mines a block whose coinbase also pays `payouts`, before its witness
+    /// commitment, as a pool that pays its miners from the coinbase does.
+    pub fn mine_with_payouts(
+        &mut self,
+        transactions: Vec<Transaction>,
+        salt: u32,
+        payouts: &[TxOut],
+    ) -> &Block {
         let height = self.height() + 1;
-        let mut txdata = vec![coinbase(height, None)];
+        let mut txdata = vec![coinbase(height, None, payouts)];
         txdata.extend(transactions);
         if txdata
             .iter()
@@ -337,7 +349,7 @@ impl Chain {
             };
             let root = block.witness_root().unwrap();
             let commitment = Block::compute_witness_commitment(&root, &[0; 32]);
-            txdata[0] = coinbase(height, Some(commitment.to_byte_array()));
+            txdata[0] = coinbase(height, Some(commitment.to_byte_array()), payouts);
         }
         let mut block = Block {
             header: Header {
