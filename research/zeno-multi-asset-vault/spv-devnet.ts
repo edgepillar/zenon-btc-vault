@@ -4,8 +4,8 @@
 // refund one block later. `vault_evidence.spv_evidence` builds each call's
 // evidence from the node, for the checkpoint that the flow reads from the
 // vault's proven state. The delivery's withdrawal is relayed, released and
-// received on L1. Two more advances, the second by one block, then show
-// which checkpoint hashes the vault keeps.
+// received on L1, after the vault's delivery delay. Two more advances, the
+// second by one block, then show which checkpoint hashes the vault keeps.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -33,6 +33,9 @@ const BITCOIN_EVIDENCE = 1
 const STALE_CHAIN = "04"
 const FUNDING_MISMATCH = "0c"
 const REFUND_DELIVERY_EXISTS = 24
+const DELIVERY_TOO_EARLY = 26
+// The vault's DELIVERY_DELAY: Momentums between a claim and its delivery.
+const DELIVERY_DELAY = 60n
 // The first advance stops this many blocks above the genesis checkpoint, and
 // the vault keeps the checkpoint hashes at its multiples.
 const MAX_ADVANCE = 64
@@ -319,6 +322,21 @@ async function spvVault(ctx: Ctx) {
     const delivering = await prove("approve_refund_delivery", "--txid", main.refundTxidRpc)
     assert.equal(delivering.method, "approve_refund_delivery")
     const delivery: Args = [...outpoint, BigInt(claim.globalInputIndex), Buffer.from(delivering.evidence, "hex")]
+    // The vault records the claim's Momentum, and delivery waits
+    // DELIVERY_DELAY Momentums after it.
+    const claimRead = await leaf("refund_claim_momentums", outpoint)
+    assert.ok(claimRead.result.value !== null, "The claim's Momentum is not stored")
+    const claimMomentum = BigInt(`0x${claimRead.result.value}`)
+    await call(relayer, "approve_refund_delivery", delivery, {
+      evidence: delivering.evidence, abortCode: DELIVERY_TOO_EARLY, returnData: "",
+    })
+    const deliverableAt = claimMomentum + DELIVERY_DELAY
+    await waitFor(`Momentum ${deliverableAt}`, Number(DELIVERY_DELAY) * 20_000 + 120_000, async () =>
+      BigInt((await ctx.zenon.ledger.getFrontierMomentum()).height) >= deliverableAt ? true : undefined,
+    )
+    console.log("SPV_VAULT_DELIVERY_DELAY", JSON.stringify({
+      claimMomentum: claimMomentum.toString(), deliverableAt: deliverableAt.toString(),
+    }))
     const approved = await call(relayer, "approve_refund_delivery", delivery, { evidence: delivering.evidence, outbox: 1 })
     const item = approved.outbox[0]
     assert.equal(item.kind, "L1_WITHDRAWAL")
@@ -372,6 +390,7 @@ async function spvVault(ctx: Ctx) {
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
       bitcoin: { core: bitcoin.version, depositor, main, fork }, checkpoints, calls,
       delivery: {
+        claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
         sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
       },

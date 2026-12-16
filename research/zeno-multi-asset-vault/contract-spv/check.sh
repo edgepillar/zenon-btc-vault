@@ -24,6 +24,15 @@ fetch_source() {
 fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
 fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
 fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
+# The executor's harness runs every call at Momentum zero, and zeno-testing
+# cannot choose one (Zeno-L2/zeno-executor#3). These patches add an optional
+# momentum to call and deposit commands and TestDomain::set_momentum. They
+# leave execution and metering unchanged.
+git -C "$work/zeno/zeno-executor" reset --quiet --hard
+git -C "$work/zeno/zeno-executor" clean -fdq
+git -C "$work/zeno/zeno-executor" apply "$research/contract-spv/harness/zeno-executor-momentum.patch"
+git -C "$work/sdk" checkout --quiet -- crates/zeno-testing
+git -C "$work/sdk" apply "$research/contract-spv/harness/zeno-testing-momentum.patch"
 (
   cd "$work/zeno/zeno-executor"
   GOTOOLCHAIN=local GOWORK=off timeout 5m go build \

@@ -1,0 +1,63 @@
+diff --git a/crates/zeno-testing/src/lib.rs b/crates/zeno-testing/src/lib.rs
+index d13b4e4..781a6a1 100644
+--- a/crates/zeno-testing/src/lib.rs
++++ b/crates/zeno-testing/src/lib.rs
+@@ -185,6 +185,9 @@ pub struct TestDomain {
+     stderr: Option<std::thread::JoinHandle<Vec<String>>>,
+     dir: PathBuf,
+     interfaces: HashMap<[u8; 32], Interface>,
++    /// The Momentum that later calls and deposits execute in, as height,
++    /// time and hash; `None` keeps the executor's zero Momentum.
++    momentum: Option<(u64, u64, [u8; 32])>,
+ }
+ 
+ impl Default for TestDomain {
+@@ -242,9 +245,24 @@ impl TestDomain {
+             stderr,
+             dir: PathBuf::from(dir.unwrap_or_else(|| ".".into())),
+             interfaces: HashMap::new(),
++            momentum: None,
+         }
+     }
+ 
++    /// Runs later calls and deposits in the Momentum with this height,
++    /// time and hash, which the contract reads through `Ctx::momentum`.
++    /// The executor refuses a height below one that an earlier call named.
++    pub fn set_momentum(&mut self, height: u64, time: u64, hash: [u8; 32]) {
++        self.momentum = Some((height, time, hash));
++    }
++
++    fn with_momentum(&self, mut cmd: Value) -> Value {
++        if let Some((height, time, hash)) = self.momentum {
++            cmd["momentum"] = json!({ "height": height, "time": time, "hash": hex(&hash) });
++        }
++        cmd
++    }
++
+     /// The account with address 0x00 followed by 19 bytes of `n`.
+     pub fn account(&self, n: u8) -> Account {
+         let mut a = [n; 20];
+@@ -311,6 +329,7 @@ impl TestDomain {
+         if let Some((asset, amount)) = deposit {
+             cmd["deposit"] = json!({ "asset": hex(&asset.to_bytes()), "amount": decimal(amount) });
+         }
++        let cmd = self.with_momentum(cmd);
+         let res = self.send(cmd);
+         Receipt::from_json(&res["receipt"])
+     }
+@@ -322,13 +341,14 @@ impl TestDomain {
+         asset: AssetId,
+         amount: U256,
+     ) -> Receipt {
+-        let res = self.send(json!({
++        let cmd = self.with_momentum(json!({
+             "op": "deposit",
+             "sender": address_hex(from),
+             "contractId": hex(&c.id.to_bytes()),
+             "asset": hex(&asset.to_bytes()),
+             "amount": decimal(amount),
+         }));
++        let res = self.send(cmd);
+         Receipt::from_json(&res["receipt"])
+     }
+ 

@@ -1,0 +1,208 @@
+diff --git a/plugins/wasm/zenoexec/commands.go b/plugins/wasm/zenoexec/commands.go
+index ac6760b..0477f72 100644
+--- a/plugins/wasm/zenoexec/commands.go
++++ b/plugins/wasm/zenoexec/commands.go
+@@ -325,8 +325,8 @@ var opMembers = map[string][]string{
+ 	"upgrade":           {"sender", "contractId", "module", "metadata"},
+ 	"transferOwnership": {"sender", "contractId", "newOwner"},
+ 	"buyStorage":        {"sender", "contractId", "bytes"},
+-	"call":              {"sender", "contractId", "payload", "deposit", "plasmaLimit"},
+-	"deposit":           {"sender", "contractId", "asset", "amount", "plasmaLimit"},
++	"call":              {"sender", "contractId", "payload", "deposit", "plasmaLimit", "momentum"},
++	"deposit":           {"sender", "contractId", "asset", "amount", "plasmaLimit", "momentum"},
+ 	"setStorage":        {"contractId", "localKey", "value"},
+ 	"getStorage":        {"contractId", "localKey"},
+ }
+@@ -352,6 +352,39 @@ type command struct {
+ 	localKey    []byte
+ 	value       []byte
+ 	valueNull   bool
++	// momentum is the Momentum a call or deposit executes in; nil keeps
++	// the zero Momentum.
++	momentum *inputMomentum
++}
++
++// inputMomentum is the optional momentum member of a call or deposit.
++type inputMomentum struct {
++	height, time uint64
++	hash         types.Hash
++}
++
++// momentumOf reads the optional momentum member: an object with height,
++// time and hash.
++func (f *fields) momentumOf() *inputMomentum {
++	raw, ok := f.get("momentum", false)
++	if !ok {
++		return nil
++	}
++	var d map[string]json.RawMessage
++	if json.Unmarshal(raw, &d) != nil || len(d) != 3 {
++		f.fail("momentum", "must be an object with members height, time, hash")
++		return nil
++	}
++	sub := &fields{op: f.op, m: d}
++	var m inputMomentum
++	m.height, _ = sub.uint64Of("height", true)
++	m.time, _ = sub.uint64Of("time", true)
++	m.hash = sub.hash("hash")
++	if sub.err != nil {
++		f.fail("momentum", "%v", strings.TrimPrefix(sub.err.Error(), f.op+": "))
++		return nil
++	}
++	return &m
+ }
+ 
+ // fields reads the members of one command, keeping the first error.
+@@ -576,6 +609,7 @@ func decodeCommand(line []byte) (command, error) {
+ 		if n, ok := f.uint64Of("plasmaLimit", false); ok {
+ 			c.plasmaLimit = n
+ 		}
++		c.momentum = f.momentumOf()
+ 	case "deposit":
+ 		c.sender = f.address("sender")
+ 		c.contractID = f.hash("contractId")
+@@ -585,6 +619,7 @@ func decodeCommand(line []byte) (command, error) {
+ 		if n, ok := f.uint64Of("plasmaLimit", false); ok {
+ 			c.plasmaLimit = n
+ 		}
++		c.momentum = f.momentumOf()
+ 	case "setStorage":
+ 		c.contractID = f.hash("contractId")
+ 		c.localKey, _ = f.hexOf("localKey", true, -1)
+diff --git a/plugins/wasm/zenoexec/momentum_test.go b/plugins/wasm/zenoexec/momentum_test.go
+new file mode 100644
+index 0000000..1f9a55d
+--- /dev/null
++++ b/plugins/wasm/zenoexec/momentum_test.go
+@@ -0,0 +1,52 @@
++package zenoexec
++
++import (
++	"fmt"
++	"strings"
++	"testing"
++)
++
++func TestDecodeCommandMomentum(t *testing.T) {
++	id := strings.Repeat("07", 32)
++	hash := strings.Repeat("ab", 32)
++	line := fmt.Sprintf(`{"op":"call","sender":%q,"contractId":%q,"payload":"00","momentum":{"height":42,"time":1765400000,"hash":%q}}`,
++		senderHex, id, hash)
++	c, err := decodeCommand([]byte(line))
++	if err != nil {
++		t.Fatalf("decodeCommand: %v", err)
++	}
++	if c.momentum == nil || c.momentum.height != 42 || c.momentum.time != 1765400000 || fmt.Sprintf("%x", c.momentum.hash[:]) != hash {
++		t.Fatalf("momentum = %+v", c.momentum)
++	}
++	plain, err := decodeCommand([]byte(fmt.Sprintf(`{"op":"call","sender":%q,"contractId":%q,"payload":"00"}`, senderHex, id)))
++	if err != nil || plain.momentum != nil {
++		t.Fatalf("a call without momentum = %+v, %v", plain.momentum, err)
++	}
++}
++
++func TestSessionBadMomentum(t *testing.T) {
++	s := newSession(t)
++	id := strings.Repeat("07", 32)
++	deposit := func(momentum string) string {
++		return fmt.Sprintf(`{"op":"deposit","sender":%q,"contractId":%q,"asset":%q,"amount":"1","momentum":%s}`,
++			senderHex, id, zeroHash, momentum)
++	}
++	hash := strings.Repeat("ab", 32)
++	for name, momentum := range map[string]string{
++		"NotAnObject": `7`,
++		"MissingHash": `{"height":1,"time":1}`,
++		"ExtraMember": fmt.Sprintf(`{"height":1,"time":1,"hash":%q,"x":1}`, hash),
++		"ShortHash":   fmt.Sprintf(`{"height":1,"time":1,"hash":%q}`, hash[:62]),
++	} {
++		t.Run(name, func(t *testing.T) {
++			if got := exec(t, s, deposit(momentum)); errKind(t, got) != "bad_command" {
++				t.Fatalf("%s = %s, want bad_command", momentum, got)
++			}
++		})
++	}
++	// A later command may not name a lower height than an earlier one.
++	exec(t, s, deposit(fmt.Sprintf(`{"height":10,"time":1,"hash":%q}`, hash)))
++	if got := exec(t, s, deposit(fmt.Sprintf(`{"height":9,"time":1,"hash":%q}`, hash))); errKind(t, got) != "bad_command" {
++		t.Fatalf("a lower height = %s, want bad_command", got)
++	}
++}
+diff --git a/plugins/wasm/zenoexec/session.go b/plugins/wasm/zenoexec/session.go
+index 50b0f35..8836448 100644
+--- a/plugins/wasm/zenoexec/session.go
++++ b/plugins/wasm/zenoexec/session.go
+@@ -54,6 +54,8 @@ type Session struct {
+ 	// gasLeft, which finished inputs draw down by their gas used.
+ 	budgeted bool
+ 	gasLeft  uint64
++	// momentumHeight is the height of the last Momentum a command named.
++	momentumHeight uint64
+ }
+ 
+ // NewSession opens a plugin for network over an empty state. The input
+@@ -101,11 +103,24 @@ func (e *execError) Error() string { return e.msg }
+ // apply encodes, decodes and applies one input, checks its effects, and
+ // then applies its StateDiff to the state.
+ func (s *Session) apply(args codec.InputArgs, sender types.Address, sourceData []byte) (domain.Effects, *execError) {
++	return s.applyAt(args, sender, sourceData, nil)
++}
++
++// applyAt is apply in the Momentum that a call or deposit names. A
++// Momentum may not go below the height of the last one a command named.
++func (s *Session) applyAt(args codec.InputArgs, sender types.Address, sourceData []byte, m *inputMomentum) (domain.Effects, *execError) {
+ 	payload, err := codec.Input{Args: args}.Encode()
+ 	if err != nil {
+ 		return domain.Effects{}, &execError{"bad_command", err.Error()}
+ 	}
+ 	ctx := domain.InputContext{GlobalInputIndex: s.index, L1Sender: sender, SourceData: sourceData, Caps: s.caps}
++	if m != nil {
++		if m.height < s.momentumHeight {
++			return domain.Effects{}, &execError{"bad_command", fmt.Sprintf("momentum: height %d is below the previous %d", m.height, s.momentumHeight)}
++		}
++		s.momentumHeight = m.height
++		ctx.MomentumHeight, ctx.MomentumTime, ctx.MomentumHash = m.height, m.time, m.hash
++	}
+ 	s.index++
+ 	in, err := s.p.DecodeInput(ctx, payload)
+ 	if err != nil {
+@@ -219,23 +234,23 @@ func (s *Session) run(c command) (any, *execError) {
+ 		if e := s.reserveGas(c.plasmaLimit); e != nil {
+ 			return nil, e
+ 		}
+-		return s.applyReceipt(codec.CallL2Args{
++		return s.applyReceiptAt(codec.CallL2Args{
+ 			TargetContract: c.contractID,
+ 			PlasmaLimit:    c.plasmaLimit,
+ 			DepositAsset:   c.asset,
+ 			DepositAmount:  c.amount,
+ 			Payload:        c.payload,
+-		}, c.sender)
++		}, c.sender, c.momentum)
+ 	case "deposit":
+ 		if e := s.reserveGas(c.plasmaLimit); e != nil {
+ 			return nil, e
+ 		}
+-		return s.applyReceipt(codec.DepositArgs{
++		return s.applyReceiptAt(codec.DepositArgs{
+ 			TargetContract: c.contractID,
+ 			PlasmaLimit:    c.plasmaLimit,
+ 			DepositAsset:   c.asset,
+ 			DepositAmount:  c.amount,
+-		}, c.sender)
++		}, c.sender, c.momentum)
+ 	case "setStorage":
+ 		return s.setStorage(c)
+ 	default: // getStorage
+@@ -253,7 +268,11 @@ func (s *Session) run(c command) (any, *execError) {
+ }
+ 
+ func (s *Session) applyReceipt(args codec.InputArgs, sender types.Address) (any, *execError) {
+-	eff, e := s.apply(args, sender, nil)
++	return s.applyReceiptAt(args, sender, nil)
++}
++
++func (s *Session) applyReceiptAt(args codec.InputArgs, sender types.Address, m *inputMomentum) (any, *execError) {
++	eff, e := s.applyAt(args, sender, nil, m)
+ 	if e != nil {
+ 		return nil, e
+ 	}
