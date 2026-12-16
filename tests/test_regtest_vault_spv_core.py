@@ -170,6 +170,65 @@ class GeneratorTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "at least one block"):
             generator.extend(rpc, 0)
 
+    def test_mines_a_private_branch_and_restores_the_public_one(self):
+        class Node:
+            """One active chain of named blocks. An invalidated block takes its
+            descendants with it; once reconsidered, they return when the
+            active chain ends at their parent again, as Core picks them."""
+
+            def __init__(self, tip):
+                self.active = [f"public-{height}" for height in range(1, tip + 1)]
+                self.removed = {}
+                self.valid_again = []
+                self.mocktime = None
+
+            def call(self, method, *params):
+                if method == "getblockcount":
+                    return len(self.active)
+                if method == "getblockhash":
+                    return self.active[params[0] - 1]
+                if method == "getbestblockhash":
+                    return self.active[-1]
+                if method == "decodescript":
+                    return {"address": "miner"}
+                if method == "setmocktime":
+                    self.mocktime = params[0]
+                    return None
+                if method == "generateblock":
+                    height = len(self.active) + 1
+                    branch = ("main", "public", "private")[self.mocktime - generator.GENESIS_TIME - 600 * height]
+                    self.active.append(f"{branch}-{height}")
+                    return {"hash": self.active[-1]}
+                if method == "getblockheader":
+                    return {"height": int(params[0].split("-")[1])}
+                if method == "invalidateblock":
+                    index = self.active.index(params[0])
+                    self.removed[params[0]] = self.active[index:]
+                    self.active = self.active[:index]
+                    for segment in self.valid_again:
+                        if int(segment[0].split("-")[1]) == len(self.active) + 1:
+                            self.active += segment
+                    return None
+                if method == "reconsiderblock":
+                    self.valid_again.append(self.removed.pop(params[0]))
+                    return None
+                raise AssertionError(method)
+
+        tip = generator.FORK_TIP + 1
+        base = tip - 7
+        node = Node(tip)
+        with self.assertRaisesRegex(RegtestError, "outgrows the active chain"):
+            generator.mine_private(node, base, 7)
+        with self.assertRaisesRegex(RegtestError, "above the fork point"):
+            generator.mine_private(node, generator.REFUND_HEIGHT, 20)
+        result = generator.mine_private(node, base, 8)
+        self.assertEqual(result, {"tip": tip + 1, "public": f"public-{base + 1}", "private": f"private-{base + 1}"})
+        self.assertEqual(node.active[base:], [f"private-{height}" for height in range(base + 1, tip + 2)])
+        self.assertEqual(generator.restore_public(node, result["public"], result["private"], 2), {"tip": tip + 2})
+        self.assertEqual(node.active[base:], [f"public-{height}" for height in range(base + 1, tip + 3)])
+        with self.assertRaisesRegex(RegtestError, "at least one block"):
+            generator.restore_public(node, result["public"], result["private"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -602,7 +602,7 @@ proposed block, it returns `finalize_checkpoint` evidence for use once the
 delay has passed. Otherwise it returns `advance_checkpoint` evidence from
 the node's chain, which replaces the proposal if that chain is heavier than
 the vault's best tip. The tests answer a proposal on Core's fork from a node
-on each branch.
+on each branch, and the devnet run below answers every proposal with it.
 
 ```bash
 python3 -B -m vault_evidence.spv_evidence --rpc-port 18443 --cookie <datadir>/regtest/.cookie --checkpoint 113 approve_refund_delivery --txid <refund txid>
@@ -632,7 +632,9 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    node. The first advance proposes block 48. A second proposal on the same
    chain and a finalization right away revert; the flow reads the
    proposal's Momentum from the vault's proven state, waits 30 Momentums
-   past it and finalizes block 48. The relayer admits the funding, the
+   past it and finalizes block 48. Each finalization reads the proposal's
+   height and hash from the vault's proven state, and `answer_proposal`
+   checks that the node's chain holds it. The relayer admits the funding, the
    depositor registers the ZNN deposit and authorizes the payout, and the
    relayer records the refund.
 4. The `fork` stage makes Core's heavier branch active. The relayer holds the
@@ -647,8 +649,17 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    the fork's tip stores block 113. The `extend` stage mines block 121, and
    a one-block advance stores block 114 and drops block 113. Proven reads of
    `checkpoint_hashes` check each step.
+7. The `private` stage invalidates block 115 and mines eight blocks above
+   block 114 on a third branch, one more than the public chain holds. The
+   depositor's account, standing in for the miner, proposes its block 115.
+   The `public` stage then makes the public chain active and mines two more
+   blocks on it, to 123. `answer_proposal` finds that the node's chain does
+   not hold the proposed block, so the relayer presents that chain, which
+   replaces the proposal with public block 116 and restarts the delay. After
+   the delay, a finalization with the private branch reverts, and the
+   relayer finalizes block 116, which drops block 114.
 
-Six calls must revert:
+Seven calls must revert:
 
 - a second proposal on the chain that holds the first (abort 27,
   `CheckpointPending`);
@@ -656,6 +667,8 @@ Six calls must revert:
   `CheckpointTooEarly`);
 - an admission for another account (abort 1, `FundingMismatch`);
 - a re-anchor with evidence from the lighter branch (abort 1, `StaleChain`);
+- a finalization with the private branch after the public chain replaced
+  its proposal (abort 1, `StaleChain`);
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
@@ -767,12 +780,11 @@ before the evidence is read, at 11 and 9 percent.
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
 - A standing relayer that keeps the checkpoint and best tip current and pays
-  its gas. The devnet run reads the checkpoint from the vault's proven state
-  and submits the evidence that `spv_evidence.py` builds, but only for the
-  calls of one vault. Moving the checkpoint in 48-block steps costs about 22
-  million gas a day, and the relayer must also answer, within the checkpoint
-  delay, any proposal that the public chain does not hold;
-  `spv_evidence.py answer_proposal` builds that answer, but nothing yet
-  watches the vault for proposals.
+  its gas. The devnet run reads the checkpoint and the pending proposal from
+  the vault's proven state, submits the evidence that `spv_evidence.py`
+  builds and answers a proposal on a private branch, but only within its own
+  flow and for one vault. Moving the checkpoint in 48-block steps costs
+  about 22 million gas a day, and a standing relayer must also answer, within
+  the checkpoint delay, any proposal that the public chain does not hold.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.
