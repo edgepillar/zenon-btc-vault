@@ -82,9 +82,23 @@ interface CheckpointRecord {
   kept: Record<string, boolean>
 }
 
+interface Answer {
+  method: string
+  evidence: string
+  held: boolean
+  checkpoint: number
+}
+
+interface PrivateBranch {
+  tip: number
+  public: string
+  private: string
+}
+
 interface Proposal {
   label: string
   checkpoint: number
+  hash: string
   proposed: string
   finalizableAt: string
 }
@@ -267,20 +281,51 @@ async function spvVault(ctx: Ctx) {
     return python<Evidence>(["vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), method, ...flags])
   }
   const momentum = async () => BigInt((await ctx.zenon.ledger.getFrontierMomentum()).height)
+  // The vault's pending checkpoint, from its proven state.
+  const pending = async () => {
+    const fields = await leaf("pending_fields")
+    const hash = await leaf("pending_hash")
+    const proposed = await leaf("pending_momentum")
+    assert.ok(fields.result.value !== null && hash.result.value !== null && proposed.result.value !== null,
+      "No checkpoint is pending")
+    return {
+      height: Buffer.from(fields.result.value, "hex").readUInt32BE(0), hash: hash.result.value,
+      momentum: BigInt(`0x${proposed.result.value}`),
+    }
+  }
+  // What the relayer submits about the pending checkpoint: spv_evidence.py
+  // compares the proposal with the node's chain.
+  const answer = async () => {
+    const proposal = await pending()
+    const { height } = await checkpoint()
+    const built = await python<Answer>([
+      "vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), "answer_proposal",
+      "--pending-height", String(proposal.height), "--pending-hash", proposal.hash,
+    ])
+    return { ...built, pending: proposal }
+  }
   // An advance proposes a checkpoint. The vault stores the proposal's
   // Momentum and finalizes it CHECKPOINT_DELAY Momentums later, while the
   // presented chain still holds it.
   const proposals: Proposal[] = []
+  const submitProposal = async (label: string, caller: KeyPair, built: { evidence: string; checkpoint?: number }) => {
+    await call(caller, "advance_checkpoint", [Buffer.from(built.evidence, "hex")], { evidence: built.evidence })
+    const stored = await pending()
+    assert.equal(stored.height, built.checkpoint)
+    const proposal: Proposal = {
+      label, checkpoint: stored.height, hash: stored.hash, proposed: stored.momentum.toString(),
+      finalizableAt: (stored.momentum + CHECKPOINT_DELAY).toString(),
+    }
+    proposals.push(proposal)
+    console.log("SPV_VAULT_PROPOSAL", JSON.stringify(proposal))
+    return proposal
+  }
   const propose = async (label: string, { checkEarly = false } = {}): Promise<Proposal> => {
     const built = await prove("advance_checkpoint")
-    const args = [Buffer.from(built.evidence, "hex")]
-    await call(relayer, "advance_checkpoint", args, { evidence: built.evidence })
-    assert.ok(built.checkpoint !== undefined)
-    const read = await leaf("pending_momentum")
-    assert.ok(read.result.value !== null, "The proposal's Momentum is not stored")
-    const proposed = BigInt(`0x${read.result.value}`)
+    const proposal = await submitProposal(label, relayer, built)
     if (checkEarly) {
       // The proposal stands, and cannot be finalized before the delay.
+      const args = [Buffer.from(built.evidence, "hex")]
       await call(relayer, "advance_checkpoint", args, {
         evidence: built.evidence, abortCode: CHECKPOINT_PENDING, returnData: "",
       })
@@ -288,20 +333,21 @@ async function spvVault(ctx: Ctx) {
         evidence: built.evidence, abortCode: CHECKPOINT_TOO_EARLY, returnData: "",
       })
     }
-    const proposal = {
-      label, checkpoint: built.checkpoint, proposed: proposed.toString(),
-      finalizableAt: (proposed + CHECKPOINT_DELAY).toString(),
-    }
-    proposals.push(proposal)
-    console.log("SPV_VAULT_PROPOSAL", JSON.stringify(proposal))
     return proposal
   }
-  const finalize = async (proposal: Proposal) => {
+  const waitToFinalize = async (proposal: Proposal) => {
     const at = BigInt(proposal.finalizableAt)
     await waitFor(`Momentum ${at}`, Number(CHECKPOINT_DELAY) * 20_000 + 120_000, async () =>
       await momentum() >= at ? true : undefined,
     )
-    const built = await prove("finalize_checkpoint")
+  }
+  const finalize = async (proposal: Proposal) => {
+    await waitToFinalize(proposal)
+    const built = await answer()
+    assert.equal(built.method, "finalize_checkpoint")
+    assert.ok(built.held)
+    assert.equal(built.checkpoint, proposal.checkpoint)
+    assert.equal(built.pending.hash, proposal.hash)
     await call(relayer, "finalize_checkpoint", [Buffer.from(built.evidence, "hex")], { evidence: built.evidence })
     console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
     return proposal.checkpoint
@@ -445,10 +491,47 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: false, 114: true,
     })
 
+    // A miner mines eight blocks above the checkpoint on a private branch,
+    // one more than the public chain that the vault knows, and proposes its
+    // own block 115.
+    const hidden = await python<PrivateBranch>([
+      "tests.regtest_vault_spv_core", "private", ...node, "--base", "114", "--blocks", "8",
+    ])
+    assert.equal(hidden.tip, 122)
+    const capture = await prove("advance_checkpoint")
+    const captured = await submitProposal("on a private branch", user, capture)
+    assert.equal(captured.checkpoint, 115)
+    assert.equal(captured.hash, Buffer.from(hidden.private, "hex").reverse().toString("hex"))
+    // The rest of the network extends the public chain past the private one,
+    // and the relayer's node follows it. That chain does not hold the
+    // proposed block, so the relayer answers with an advance, which
+    // replaces the proposal and restarts the delay.
+    const restored = await python<{ tip: number }>([
+      "tests.regtest_vault_spv_core", "public", ...node, "--public", hidden.public, "--private", hidden.private,
+      "--blocks", "2",
+    ])
+    assert.equal(restored.tip, 123)
+    const reply = await answer()
+    assert.equal(reply.method, "advance_checkpoint")
+    assert.equal(reply.held, false)
+    const replaced = await submitProposal("the public chain's answer", relayer, reply)
+    assert.equal(replaced.checkpoint, 116)
+    assert.notEqual(replaced.hash, captured.hash)
+    // After the delay the private branch is lighter than the vault's best
+    // tip, so it cannot finalize anything.
+    await waitToFinalize(replaced)
+    await call(user, "finalize_checkpoint", [Buffer.from(capture.evidence, "hex")], {
+      evidence: capture.evidence, abortCode: BITCOIN_EVIDENCE, returnData: STALE_CHAIN,
+    })
+    assert.equal(await finalize(replaced), 116)
+    await expectKept("the public chain's answer", 116, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 114: false, 116: true,
+    })
+
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
-      bitcoin: { core: bitcoin.version, depositor, main, fork }, checkpointDelay: CHECKPOINT_DELAY.toString(),
+      bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls,
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
