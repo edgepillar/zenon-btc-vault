@@ -633,7 +633,11 @@ the headers are checked, so it cost 86 and 80 percent of the valid call.
   confirmation depths, a delivery delay and the minimum work per call. The
   capture of the checkpoint by `D + 1` private blocks is the binding case; a
   two-step advance that a heavier chain can cancel would raise its cost.
-- A freshness bound or a delivery delay against a stale view.
+- A freshness bound or a delivery delay against a stale view. A delay
+  counted in Momentums cannot be tested in the SDK's harness yet:
+  `zeno-exec serve` runs every call at Momentum zero, and `zeno-testing` has
+  no way to set it. The request to add one is filed as
+  [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3).
 - A standing relayer that keeps the checkpoint and best tip current and pays
   its gas. The devnet run reads the checkpoint from the vault's proven state
   and submits the evidence that `spv_evidence.py` builds, but only for the
