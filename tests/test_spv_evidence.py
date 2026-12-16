@@ -103,25 +103,25 @@ class RelayerTests(unittest.TestCase):
     tests in `contract-spv/src/tests/core_chain.rs` pass to the vault."""
 
     def test_recent_evidence_above_the_checkpoint(self):
-        stored = [0, 64]
+        stored = [0, 48]
         funding = argument("funding_txid")
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
         self.assertEqual(
             prove(main_chain(103), "admit_funding", stored, txid=funding),
-            ("admit_funding", evidence(heights("main_headers", 65, 103), argument("funding_proof"))))
+            ("admit_funding", evidence(heights("main_headers", 49, 103), argument("funding_proof"))))
         self.assertEqual(
             prove(main_chain(), "record_bitcoin_refund", stored, txid=refund),
-            ("record_bitcoin_refund", evidence(heights("main_headers", 65, 114), argument("refund_witness"))))
+            ("record_bitcoin_refund", evidence(heights("main_headers", 49, 114), argument("refund_witness"))))
         fork = fork_chain(115)
         self.assertEqual(
             prove(fork, "hold_bitcoin_refund", stored, height=FORK_HEIGHT),
-            ("hold_bitcoin_refund", evidence(heights("fork_headers", 65, 115))))
-        reanchor = evidence(heights("fork_headers", 65, 115), argument("reconfirmed_proof"))
+            ("hold_bitcoin_refund", evidence(heights("fork_headers", 49, 115))))
+        reanchor = evidence(heights("fork_headers", 49, 115), argument("reconfirmed_proof"))
         for call in ("reanchor_bitcoin_refund", "approve_refund_delivery"):
             self.assertEqual(prove(fork, call, stored, txid=refund), (call, reanchor))
 
     def test_final_evidence_at_or_below_the_checkpoint(self):
-        stored = [0, 64, 113]
+        stored = [0, 48, 96, 113]
         fork = fork_chain()
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
         self.assertEqual(
@@ -138,7 +138,7 @@ class RelayerTests(unittest.TestCase):
              final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof"))))
         # A stored checkpoint closer above the block gives a shorter link.
         self.assertEqual(
-            prove(fork, "hold_bitcoin_refund", [0, 64, 110, 113], height=FORK_HEIGHT),
+            prove(fork, "hold_bitcoin_refund", [0, 48, 96, 110, 113], height=FORK_HEIGHT),
             ("hold_final_bitcoin_refund", final_evidence(110, heights("fork_headers", 108, 110))))
 
     def test_replacement_reads_the_witness(self):
@@ -146,22 +146,23 @@ class RelayerTests(unittest.TestCase):
         # record does; here the fork reconfirms the same signed refund.
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid
         self.assertEqual(
-            prove(fork_chain(115), "replace_bitcoin_refund", [0, 64], txid=refund),
+            prove(fork_chain(115), "replace_bitcoin_refund", [0, 48], txid=refund),
             ("replace_bitcoin_refund",
-             evidence(heights("fork_headers", 65, 115), argument("reconfirmed_witness"))))
+             evidence(heights("fork_headers", 49, 115), argument("reconfirmed_witness"))))
         self.assertEqual(
-            prove(fork_chain(), "replace_bitcoin_refund", [0, 64, 113], txid=refund),
+            prove(fork_chain(), "replace_bitcoin_refund", [0, 48, 96, 113], txid=refund),
             ("replace_final_bitcoin_refund",
              final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_witness"))))
 
     def test_advances_within_one_payload(self):
-        # The contract tests' first advance: 100 headers, capped at block 64.
-        self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 64))
+        # The contract tests' first advance: 100 headers, capped at block 48.
+        self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 48))
         # Past 102 headers the payload is full; the rest waits for the next advance.
-        self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 102)), 64))
+        self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 102)), 48))
         self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
-        # The second advance along the fork stores block 113.
-        self.assertEqual(advance(fork_chain(), 64), (evidence(heights("fork_headers", 65, 120)), 113))
+        # Two more advances along the fork propose blocks 96 and 113.
+        self.assertEqual(advance(fork_chain(), 48), (evidence(heights("fork_headers", 49, 120)), 96))
+        self.assertEqual(advance(fork_chain(), 96), (evidence(heights("fork_headers", 97, 120)), 113))
         with self.assertRaisesRegex(RegtestError, "too close"):
             advance(main_chain(103), 96)
 
@@ -170,18 +171,18 @@ class RelayerTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
             prove(main_chain(103), "admit_funding", [0], txid=argument("funding_txid"))
         with self.assertRaisesRegex(RegtestError, "hold takes the anchor height"):
-            prove(main_chain(), "hold_bitcoin_refund", [0, 64], txid=argument("funding_txid"))
+            prove(main_chain(), "hold_bitcoin_refund", [0, 48], txid=argument("funding_txid"))
         with self.assertRaisesRegex(LookupError, "not in the loaded blocks"):
-            prove(main_chain(101), "admit_funding", [0, 64], txid=argument("funding_txid"))
+            prove(main_chain(101), "admit_funding", [0, 48], txid=argument("funding_txid"))
 
     def test_derives_the_stored_heights_from_the_checkpoint(self):
         stored = spv_evidence.stored_checkpoints
         self.assertEqual(stored(0), [0])
-        self.assertEqual(stored(64), [0, 64])
-        self.assertEqual(stored(113), [0, 64, 113])
-        self.assertEqual(stored(200), [0, 64, 128, 192, 200])
+        self.assertEqual(stored(48), [0, 48])
+        self.assertEqual(stored(113), [0, 48, 96, 113])
+        self.assertEqual(stored(200), [0, 48, 96, 144, 192, 200])
         # A first checkpoint off the multiples stays stored below them.
-        self.assertEqual(stored(150, first=100), [100, 128, 150])
+        self.assertEqual(stored(150, first=100), [100, 144, 150])
         with self.assertRaisesRegex(RegtestError, "below the first checkpoint"):
             stored(99, first=100)
 
@@ -195,7 +196,7 @@ class RelayerTests(unittest.TestCase):
             "method": "approve_final_refund_delivery",
             "evidence": final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof")).hex(),
         }
-        for heights_flag in (["--stored", "0,64,113"], ["--checkpoint", "113"]):
+        for heights_flag in (["--stored", "0,48,96,113"], ["--checkpoint", "113"]):
             argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", *heights_flag,
                     "approve_refund_delivery", "--txid", refund]
             output = io.StringIO()

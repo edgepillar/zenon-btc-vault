@@ -12,7 +12,7 @@ use zeno_contract::{AssetId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
-use crate::{DELIVERY_DELAY, QSR, ZNN};
+use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, QSR, ZNN};
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
@@ -71,6 +71,25 @@ fn report(label: &str, evidence: usize, receipt: &Receipt) {
 /// the tests' claims execute.
 fn at_momentum(domain: &mut TestDomain, momentums: u64) {
     domain.set_momentum(momentums, 0, [0; 32]);
+}
+
+/// Proposes the checkpoint that `evidence` allows at Momentum `from`, then
+/// finalizes it with the same evidence `CHECKPOINT_DELAY` Momentums later.
+/// Later calls run at `from + CHECKPOINT_DELAY`.
+fn advance(
+    domain: &mut TestDomain,
+    contract: &Contract,
+    evidence: &[u8],
+    from: u64,
+) -> (Receipt, Receipt) {
+    let relayer = domain.account(0xC3);
+    at_momentum(domain, from);
+    let proposal = domain.call(contract, &relayer, "advance_checkpoint", (evidence,));
+    proposal.assert_success();
+    at_momentum(domain, from + CHECKPOINT_DELAY);
+    let finalization = domain.call(contract, &relayer, "finalize_checkpoint", (evidence,));
+    finalization.assert_success();
+    (proposal, finalization)
 }
 
 /// The leaf of an outpoint map at `namespace`, for output 0.
@@ -431,6 +450,40 @@ fn spv_evidence_replaces_each_registrar_attestation() {
         (hold.as_slice(),),
     );
     report("advance_checkpoint", hold.len(), &receipt);
+    // The proposal stands until it is finalized, and only after the delay.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (hold.as_slice(),),
+        )
+        .assert_error(&VaultError::CheckpointPending);
+    at_momentum(&mut domain, DELIVERY_DELAY + CHECKPOINT_DELAY - 1);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "finalize_checkpoint",
+            (hold.as_slice(),),
+        )
+        .assert_error(&VaultError::CheckpointTooEarly);
+    at_momentum(&mut domain, DELIVERY_DELAY + CHECKPOINT_DELAY);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "finalize_checkpoint",
+        (hold.as_slice(),),
+    );
+    report("finalize_checkpoint", hold.len(), &receipt);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "finalize_checkpoint",
+            (hold.as_slice(),),
+        )
+        .assert_error(&VaultError::NoPendingCheckpoint);
     // Evidence must now start at the new checkpoint.
     domain
         .call(
@@ -440,6 +493,58 @@ fn spv_evidence_replaces_each_registrar_attestation() {
             (hold.as_slice(),),
         )
         .assert_error(&bitcoin(DISCONNECTED));
+}
+
+#[test]
+fn a_heavier_chain_replaces_a_checkpoint_proposed_on_a_private_branch() {
+    let mut domain = TestDomain::new();
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    // A miner's private branch to 16 proposes its own block 9.
+    let private = fork(&shared, 8);
+    let public = extend(&shared, 9);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        domain.call(
+            &contract,
+            account,
+            method,
+            (evidence(headers, &[]).as_slice(),),
+        )
+    };
+    call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
+    // The public chain to 17 does not hold it and replaces the proposal
+    // with its own block 10, which restarts the delay.
+    at_momentum(&mut domain, 10);
+    call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    call(&mut domain, &miner, "finalize_checkpoint", &private)
+        .assert_error(&VaultError::CheckpointTooEarly);
+    at_momentum(&mut domain, 10 + CHECKPOINT_DELAY);
+    call(&mut domain, &miner, "finalize_checkpoint", &private).assert_error(&bitcoin(STALE_CHAIN));
+    // A heavier private branch passes fork choice but no longer holds the
+    // proposal; it would first have to replace it and wait again.
+    let heavier = fork(&shared, 10);
+    call(&mut domain, &miner, "finalize_checkpoint", &heavier)
+        .assert_error(&VaultError::PendingCheckpointDropped);
+    call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
+    // Evidence now starts above the public block 10.
+    call(
+        &mut domain,
+        &relayer,
+        "advance_checkpoint",
+        &heights(&public, 11, 17),
+    )
+    .assert_error(&VaultError::Checkpoint);
+    call(
+        &mut domain,
+        &relayer,
+        "advance_checkpoint",
+        &heights(&private, 11, 16),
+    )
+    .assert_error(&bitcoin(DISCONNECTED));
 }
 
 fn seed_admission(
@@ -559,12 +664,21 @@ fn evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
 /// Mines `count` regtest headers on top of the last of `headers`. Header-only
 /// calls never open these blocks, so their Merkle roots are arbitrary.
 fn extend(headers: &[u8], count: u32) -> Vec<u8> {
+    mine(headers, count, 0)
+}
+
+/// Mines `count` headers that differ from `extend`'s, for a competing branch.
+fn fork(headers: &[u8], count: u32) -> Vec<u8> {
+    mine(headers, count, 1_000)
+}
+
+fn mine(headers: &[u8], count: u32, first_salt: u32) -> Vec<u8> {
     use sha2::{Digest, Sha256};
     let last = &headers[headers.len() - 80..];
     let mut prev: [u8; 32] = Sha256::digest(Sha256::digest(last)).into();
     let mut time = u32::from_le_bytes(last[68..72].try_into().unwrap());
     let mut all = headers.to_vec();
-    for salt in 0..count {
+    for salt in first_salt..first_salt + count {
         time += 600;
         let mut header = Vec::with_capacity(80);
         header.extend(0x2000_0000u32.to_le_bytes());
@@ -660,14 +774,7 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
     // Nobody records the refund before an advance moves the checkpoint onto
     // its block: a tip at 17 puts the checkpoint at 10.
     let longer = extend(&branch, 1);
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence(&longer, &[]).as_slice(),),
-        )
-        .assert_success();
+    advance(&mut domain, &contract, &evidence(&longer, &[]), 0);
     let recent = evidence(&heights(&longer, 11, 17), &witness);
     domain
         .call(
@@ -731,7 +838,7 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
             (txid, 0u32, claim_input, final_proof.as_slice()),
         )
         .assert_error(&VaultError::DeliveryTooEarly);
-    at_momentum(&mut domain, DELIVERY_DELAY);
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -773,14 +880,7 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
     // refund at 11. An advance along it puts the checkpoint on its block 10
     // before anyone holds the anchor.
     let (branch, reconfirmed) = parts("reanchor");
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence(&branch, &[]).as_slice(),),
-        )
-        .assert_success();
+    advance(&mut domain, &contract, &evidence(&branch, &[]), 0);
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     let recent = evidence(&heights(&branch, 11, 17), &[]);
     domain
@@ -806,14 +906,8 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
 
     // A later advance also passes the block that reconfirmed the refund.
     let longer = extend(&branch, 1);
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence(&heights(&longer, 11, 18), &[]).as_slice(),),
-        )
-        .assert_success();
+    let recent_advance = evidence(&heights(&longer, 11, 18), &[]);
+    advance(&mut domain, &contract, &recent_advance, CHECKPOINT_DELAY);
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     // The advance dropped the hash of block 10, which is not a multiple of
     // `MAX_ADVANCE`, so links now end at block 11.
@@ -861,7 +955,7 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     // The link from block 10 reaches the stored checkpoint at 11 as well.
     let linked = final_evidence(11, &heights(&branch, 10, 11), &reconfirmed);
-    at_momentum(&mut domain, DELIVERY_DELAY);
+    at_momentum(&mut domain, 2 * CHECKPOINT_DELAY + DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -888,14 +982,7 @@ fn a_funding_proven_below_the_checkpoint_is_admitted() {
     let (_, funding) = parts("admit");
     // An advance to a tip at 16 puts the checkpoint at 9, past the funding
     // block at 4, before anyone admits it.
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence(&branch, &[]).as_slice(),),
-        )
-        .assert_success();
+    advance(&mut domain, &contract, &evidence(&branch, &[]), 0);
     let recent = evidence(&heights(&branch, 10, 16), &funding);
     domain
         .call(
@@ -1071,14 +1158,7 @@ fn a_held_refund_is_replaced_below_the_checkpoint() {
     // An advance along the branch to 24 puts the checkpoint at 17, past the
     // fee-bumped refund at 11.
     let headers = bytes("replacement_headers");
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence(&headers, &[]).as_slice(),),
-        )
-        .assert_success();
+    advance(&mut domain, &contract, &evidence(&headers, &[]), 0);
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     let linked = final_evidence(17, &heights(&headers, 11, 17), &bytes("replace_witness"));
     let receipt = domain.call(
@@ -1104,7 +1184,7 @@ fn a_held_refund_is_replaced_below_the_checkpoint() {
         )
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
-    at_momentum(&mut domain, DELIVERY_DELAY);
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
     let delivery = final_evidence(17, &heights(&headers, 11, 17), &bytes("replace_proof"));
     let receipt = domain.call(
         &contract,
