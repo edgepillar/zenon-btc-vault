@@ -7,7 +7,7 @@ use std::vec::Vec;
 use std::{format, println};
 
 use sha2::{Digest, Sha256};
-use zeno_contract::{AssetId, Hash32, L1Address};
+use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Contract, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::probe::ProbeError;
@@ -62,9 +62,33 @@ fn outpoint_u64(domain: &mut TestDomain, contract: &Contract, namespace: u8, txi
     u64::from_be_bytes(value.try_into().unwrap())
 }
 
+/// The probe finalizes its deployment at the input where the vault's
+/// tests finalize theirs, so both get the contract ID that the fixture's
+/// admission commitment binds: a start, up to 18 chunks of 15 KiB and the
+/// finalize fit below it, and calls to a missing contract fill the rest.
+const DEPLOY_INPUT: usize = 20;
+const CHUNK_BYTES: usize = 15 * 1024;
+
 fn probe(domain: &mut TestDomain) -> Contract {
     let alice = domain.account(0xA1);
+    let path = format!(
+        "{}/artifacts/vault_spv_probe.wasm",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let chunks = std::fs::read(path).unwrap().len().div_ceil(CHUNK_BYTES);
+    let missing = domain.contract_at(ContractId::new([0; 32]));
+    for _ in 0..DEPLOY_INPUT - 2 - chunks {
+        assert_eq!(
+            domain.call_raw(&missing, &alice, &[], None).status,
+            Status::ValidationFailed
+        );
+    }
     let contract = domain.deploy_immutable("vault_spv_probe", &alice);
+    assert_eq!(
+        contract.id().to_bytes(),
+        hash("contract_id").to_bytes(),
+        "the deployment did not finalize at input {DEPLOY_INPUT}"
+    );
     let chain_id = domain
         .call(&contract, &alice, "context", ())
         .decode_return::<Hash32>();

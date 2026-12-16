@@ -34,6 +34,10 @@ pub const COMMITMENT: [u8; 32] = [0xc5; 32];
 /// The SDK harness's chain ID, which the contracts' admission commitment
 /// binds. The probe and contract tests check it.
 pub const CHAIN_ID: &str = "2ec4956003e8ee66d5b7776357eedc548c1410231e64cf072db91a46aa667ab9";
+/// The input at which the probe and contract tests finalize every
+/// deployment: past the largest one, a start, 18 chunks and the finalize.
+/// Calls to a missing contract fill the inputs before it.
+pub const DEPLOY_INPUT: u64 = 20;
 pub const RECIPIENT: [u8; 32] = [0x42; 32];
 
 pub fn unhex(text: &str) -> Vec<u8> {
@@ -61,11 +65,23 @@ pub fn znn() -> [u8; 32] {
     asset
 }
 
+/// The ID that the harness gives a contract which account 0xA1 deploys at
+/// `DEPLOY_INPUT`: the executor hashes the deployer, the finalize's input
+/// index and the chain ID.
+pub fn contract_id() -> [u8; 32] {
+    let mut hash = Sha3_256::new();
+    hash.update(depositor());
+    hash.update(DEPLOY_INPUT.to_be_bytes());
+    hash.update(unhex(CHAIN_ID));
+    hash.finalize().into()
+}
+
 /// The contracts' `admission_commitment` for vout 0, with account 0xA1 as
 /// the depositor, ZNN, the vault amount and `RECIPIENT`.
 pub fn admission_commitment(refund_key: [u8; 32]) -> [u8; 32] {
-    let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v1\0");
+    let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v2\0");
     hash.update(unhex(CHAIN_ID));
+    hash.update(contract_id());
     hash.update(0u32.to_be_bytes());
     hash.update(depositor());
     hash.update(znn());

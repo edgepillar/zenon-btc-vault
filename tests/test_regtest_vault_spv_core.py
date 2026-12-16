@@ -118,24 +118,31 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(fork, {"reanchorHeight": generator.REFUND_HEIGHT + 1,
                                 "reanchorBlock": ARGUMENTS["reanchor_block"], "tip": generator.FORK_TIP})
 
-    def test_the_commitment_binds_the_chain_and_depositor(self):
+    def test_the_commitment_binds_the_chain_contract_and_depositor(self):
         chain_id, depositor = bytes(range(32)), b"\x00" + bytes(range(1, 20))
-        vault = generator.Vault(chain_id, depositor)
+        contract_id = bytes(range(32, 64))
+        vault = generator.Vault(chain_id, depositor, contract_id)
         expected = hashlib.sha3_256(
-            b"zenon-btc-vault/spv-admission/v1\0" + chain_id + bytes(4) + depositor + generator.ZNN
+            b"zenon-btc-vault/spv-admission/v2\0" + chain_id + contract_id + bytes(4) + depositor + generator.ZNN
             + generator.VAULT_SATS.to_bytes(8, "big") + generator.RECIPIENT + vault.refund_key
             + generator.CSV_DELAY.to_bytes(2, "big")
         ).digest()
         self.assertEqual(vault.commitment(), expected)
         self.assertNotEqual(vault.commitment(), generator.Vault().commitment())
+        # Another contract alone changes the commitment.
+        self.assertNotEqual(generator.Vault(contract_id=contract_id).commitment(), generator.Vault().commitment())
+        # The contract tests' ID: account 0xA1 deploys at input 20.
+        self.assertEqual(generator.CONTRACT_ID.hex(), ARGUMENTS["contract_id"])
         # Another chain ID changes the funding, so the committed blocks no
         # longer match from the funding block on.
         rpc = ReplayRPC()
         with self.assertRaisesRegex(RegtestError, "transactions differ"):
             quietly(generator.mine_live, rpc, vault, "main")
         self.assertEqual(rpc.call("getblockcount"), generator.FUNDING_HEIGHT - 1)
-        with self.assertRaisesRegex(RegtestError, "32-byte chain ID"):
+        with self.assertRaisesRegex(RegtestError, "32-byte chain ID and contract ID"):
             generator.Vault(chain_id[:20], depositor)
+        with self.assertRaisesRegex(RegtestError, "32-byte chain ID and contract ID"):
+            generator.Vault(chain_id, depositor, contract_id[:20])
 
     def test_stages_refuse_a_node_at_another_height(self):
         rpc = ReplayRPC()

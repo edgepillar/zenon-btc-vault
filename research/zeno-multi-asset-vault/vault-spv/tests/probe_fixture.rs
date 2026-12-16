@@ -83,6 +83,7 @@ fn generate() -> String {
 
     let lines = [
         ("chain_id", CHAIN_ID.to_owned()),
+        ("contract_id", hex(&contract_id())),
         (
             "checkpoint",
             hex(&ChainPoint::genesis(Network::Regtest).to_bytes()),

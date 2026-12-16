@@ -244,11 +244,10 @@ mod probe {
     }
 
     /// The commitment that a zero-value OP_RETURN output of the funding
-    /// transaction carries. It binds the outpoint's Zeno assignment, so
-    /// anyone may relay the admission. A release also binds
-    /// `ctx.contract_id()`; the probe cannot, because its fixture is mined
-    /// before the harness assigns the ID, which depends on the number of
-    /// deployment chunks.
+    /// transaction carries. It binds the outpoint's Zeno assignment,
+    /// including the chain and this contract, so anyone may relay the
+    /// admission. The tests deploy every contract at the same input, so
+    /// the probe and the vault share one contract ID and one fixture.
     #[allow(clippy::too_many_arguments)]
     fn admission_commitment(
         ctx: &Ctx,
@@ -259,8 +258,9 @@ mod probe {
         recipient_program: Hash32,
         refund_key: Hash32,
     ) -> [u8; 32] {
-        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v1\0");
+        let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-admission/v2\0");
         hash.update(ctx.chain_id().to_bytes());
+        hash.update(ctx.contract_id().to_bytes());
         hash.update(funding_vout.to_be_bytes());
         hash.update(depositor.to_bytes());
         hash.update(asset.to_bytes());
