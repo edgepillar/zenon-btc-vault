@@ -243,7 +243,14 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipien
             "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
 
 
-def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario):
+def allow_payout(state, script):
+    """Each signer accepts only a spend that pays the agreed recipient."""
+    path = state / "payout-script"
+    path.write_text(script + "\n", encoding="ascii")
+    path.chmod(0o600)
+
+
+def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_state, point, lock, scenario):
     with adaptor_cli(executable, "depositor", depositor_state) as initializer:
         depositor_key = initializer("public_key")["pubkey"]
         initializer("new_secret", error="wrong_party")
@@ -252,6 +259,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         rpc, depositor_key, counterparty_key, backup_relayer=scenario == "reorg_after_disclosure",
     )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
+    for state in (depositor_state, counterparty_state):
+        allow_payout(state, recipient_script)
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
@@ -267,9 +276,13 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
             different_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
             different_output = unsigned_spend(rpc, outpoint, different_address, funding)
             different_anchor = unsigned_spend(rpc, outpoint, recipient, funding, anchor=different_address)
-            for changed in (different_amount, different_output):
-                refuse_crossed_partials(depositor_proc, counterparty, depositor_request,
-                                        {**counterparty_request, "spend": changed})
+            refuse_crossed_partials(depositor_proc, counterparty, depositor_request,
+                                    {**counterparty_request, "spend": different_amount})
+            # Each signer's payout policy refuses a spend to another address before any nonce.
+            depositor_proc("begin", **{**depositor_request, "spend": different_output},
+                           error="payout_not_allowed")
+            counterparty("begin", **{**counterparty_request, "spend": different_output},
+                         error="payout_not_allowed")
             depositor_proc("begin", **{**depositor_request, "spend": different_anchor},
                            error="unexpected_release_profile")
             counterparty("begin", **{**counterparty_request, "spend": different_anchor},
@@ -373,7 +386,8 @@ def serve(executable, bitcoind, datadir, scenario):
         lock = ZenonLockObservation(**request)
         require(lock.chain_id == 1777 and lock.expiry is not None, "Expected an open isolated Zenon lock")
         with start_regtest(bitcoind, bitcoin_data) as rpc:
-            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario)
+            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_state,
+                                  point, lock, scenario)
         print(json.dumps(outcome), flush=True)
 
 
