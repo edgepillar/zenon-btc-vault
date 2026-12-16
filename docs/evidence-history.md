@@ -135,6 +135,14 @@ matches the repository's copy byte for byte.
 [2026-12-16 delay manifest](evidence-archive-manifest-2026-12-16-spv-delay.json) ·
 [2026-12-16 delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-delay)
 
+An eighth supplement on the same day added the fourth devnet run, which
+tests the two-step checkpoint advance, with its receipt artifact, and the
+two Zeno checks runs whose jobs pin the vault's gas figures after the
+refund replacement and after the two-step advance. The receipt matches the
+repository's copy byte for byte.
+[2026-12-16 two-step manifest](evidence-archive-manifest-2026-12-16-spv-two-step.json) ·
+[2026-12-16 two-step checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-two-step)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
