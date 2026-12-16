@@ -128,6 +128,13 @@ were already archived.
 [2026-12-10 brief manifest](evidence-archive-manifest-2026-12-10-brief.json) ·
 [2026-12-10 brief checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-brief)
 
+On 2026-12-16 a seventh supplement added the third devnet run of the
+SPV-checked vault, which tests its delivery delay, with its receipt artifact,
+and the Zeno checks run whose job pins the vault's gas figures. The receipt
+matches the repository's copy byte for byte.
+[2026-12-16 delay manifest](evidence-archive-manifest-2026-12-16-spv-delay.json) ·
+[2026-12-16 delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-delay)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

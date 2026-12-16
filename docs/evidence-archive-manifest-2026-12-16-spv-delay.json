@@ -1,0 +1,67 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-16",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [
+  {
+   "artifact_id": 16998023239,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "16998023239-spv-vault-devnet-receipt.zip",
+   "bytes": 2446,
+   "sha256": "bd7fcc64c65c4809e6618d64690492faba444481635ff8d4bea327abcf900105",
+   "created_at": "2026-12-16T12:28:44Z",
+   "original_expires_at": "2027-03-16T11:25:14Z",
+   "workflow_run_id": 49785444624,
+   "workflow_run_head_sha": "5a4ba611c638754cf77a86052e5dbabe28ba7ae8",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/artifacts/16998023239",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/registrar-spv.md",
+    "research/zeno-multi-asset-vault/spv-devnet-receipt.json"
+   ],
+   "sha256_pinned_in": []
+  }
+ ],
+ "logs": [
+  {
+   "run": 49785444624,
+   "attempt": 1,
+   "asset": "49785444624-attempt-1-logs.zip",
+   "bytes": 23498,
+   "sha256": "aa15d61b755b4d1144f0ddc7de13bb2af427109b30c70f255a07964448b8254d",
+   "files": 2,
+   "unpacked_bytes": 95657,
+   "workflow": "zeno-release-e2e.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "5a4ba611c638754cf77a86052e5dbabe28ba7ae8",
+   "created_at": "2026-12-16T11:25:13Z",
+   "conclusion": "success",
+   "reasons": [
+    "produced an artifact that the repository keeps a copy of",
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624"
+  },
+  {
+   "run": 49785502678,
+   "attempt": 1,
+   "asset": "49785502678-attempt-1-logs.zip",
+   "bytes": 49573,
+   "sha256": "c2800ddccc1cd21a7298f4619971f1a6d9159aeef76316bd75c3b2f7a7b2d510",
+   "files": 10,
+   "unpacked_bytes": 203771,
+   "workflow": "zeno-checks.yml",
+   "event": "pull_request",
+   "head_sha": "5a4ba611c638754cf77a86052e5dbabe28ba7ae8",
+   "created_at": "2026-12-16T11:25:32Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785502678"
+  }
+ ]
+}
