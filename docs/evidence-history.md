@@ -149,6 +149,15 @@ receipt artifact. The receipt matches the repository's copy byte for byte.
 [2026-12-16 private-branch manifest](evidence-archive-manifest-2026-12-16-spv-private-branch.json) ·
 [2026-12-16 private-branch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-private-branch)
 
+A tenth supplement added the sixth devnet run, the first with the contract
+ID bound in the admission commitment, with its receipt artifact, and the
+Zeno checks and Bitcoin regtest runs of the same revision. Their jobs pin
+the vault's and the probe's gas figures and show Bitcoin Core on x86_64
+mining the same chain as the arm64 build that produced the committed copy.
+The receipt matches the repository's copy byte for byte.
+[2026-12-16 contract ID manifest](evidence-archive-manifest-2026-12-16-spv-contract-id.json) ·
+[2026-12-16 contract ID checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-contract-id)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
