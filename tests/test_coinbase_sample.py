@@ -26,10 +26,10 @@ class CoinbaseSampleTests(unittest.TestCase):
 
     def test_depth_and_room(self):
         self.assertEqual([sample.depth(n) for n in (1, 2, 3, 4, 5, 4096, 4097, 5742)], [0, 1, 2, 2, 3, 12, 13, 13])
-        # The largest coinbase that fits next to a 64-header final link in a
-        # 13-level block, which the open item quotes as about 1.9 KB.
+        # The largest coinbase that fits next to a 48-header final link in a
+        # 13-level block, which the open item quotes as about 3.2 KB.
         largest = max(size for size in range(4000) if sample.header_room(5742, size, True) >= sample.FINAL_LINK)
-        self.assertEqual(largest, 1912)
+        self.assertEqual(largest, 3192)
 
     def test_the_committed_sample_gives_the_documented_figures(self):
         data = json.loads((SPV / "coinbase-sample" / "sample.json").read_text(encoding="ascii"))
@@ -43,6 +43,6 @@ class CoinbaseSampleTests(unittest.TestCase):
             "below_final_link_pools": [], "large_coinbases": 6, "large_coinbase_pools": ["OCEAN"],
             "deepest_blocks": 11,
         })
-        # At 14 levels a 64-header link leaves room for 1,848 bytes of coinbase.
+        # At 14 levels a 48-header link leaves room for 3,128 bytes of coinbase.
         largest = max(size for size in range(4000) if sample.header_room(8193, size, True) >= sample.FINAL_LINK)
-        self.assertEqual(largest, 1848)
+        self.assertEqual(largest, 3128)

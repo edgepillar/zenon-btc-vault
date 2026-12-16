@@ -8,10 +8,13 @@
 //! assignment, so a relayer cannot redirect an admission.
 //!
 //! The contract keeps the hash of the current checkpoint and of every height
-//! that is a multiple of `MAX_ADVANCE` it has passed. Every evidence-carrying
-//! call except the advance also accepts a block that the checkpoint has
-//! passed, through header links from that block to a stored checkpoint, so
-//! an advance cannot strand an admission or a refund.
+//! that is a multiple of `MAX_ADVANCE` it has passed. An advance proposes a
+//! checkpoint, which `finalize_checkpoint` stores `CHECKPOINT_DELAY`
+//! Momentums later unless a heavier chain without it replaced the proposal.
+//! Every evidence-carrying call except the advance and its finalization also
+//! accepts a block that the checkpoint has passed, through header links from
+//! that block to a stored checkpoint, so an advance cannot strand an
+//! admission or a refund.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
@@ -62,17 +65,25 @@ const REFUND_DEPTH: Depth = Depth {
 const CHECKPOINT_DEPTH: u32 = 7;
 /// The most blocks one advance moves the checkpoint. A final proof carries
 /// the headers from its block up to the next stored checkpoint, so the gap
-/// between stored checkpoints bounds it. 64 headers take 5,120 bytes and
-/// leave about 3 KB of the 8,192-byte payload for a witness proof from a
-/// full mainnet block. Without the bound, one permissionless advance over a
-/// full payload would move the checkpoint 95 blocks, past what a final
-/// witness proof can link, and strand refunds in the blocks it skipped.
+/// between stored checkpoints bounds it. 48 headers take 3,840 bytes, which
+/// leaves room for a witness proof with a coinbase of about 3.1 KB in a
+/// 14-level block, above the largest that a mainnet sample found. Without
+/// the bound, one permissionless advance over a full payload would move the
+/// checkpoint 95 blocks, past what a final witness proof can link, and
+/// strand refunds in the blocks it skipped.
 ///
 /// Checkpoint hashes stay stored at its multiples, so a final link stays
-/// within 64 headers when an advance drops the previous checkpoint's hash.
-/// Stored hashes then grow by one per 64 blocks, however often anyone
+/// within 48 headers when an advance drops the previous checkpoint's hash.
+/// Stored hashes then grow by one per 48 blocks, however often anyone
 /// advances.
-const MAX_ADVANCE: u32 = 64;
+const MAX_ADVANCE: u32 = 48;
+/// Momentums between a checkpoint's proposal and its finalization. A miner
+/// that mines `CHECKPOINT_DEPTH + 1` blocks on a private branch can propose
+/// a checkpoint on it, but it is finalized only if a chain that holds it is
+/// still the best presented tip after the delay. Until then any relayer can
+/// present the heavier public chain. The regtest fixture uses about five
+/// minutes of Momentums.
+pub const CHECKPOINT_DELAY: u64 = 30;
 /// Momentums that must pass between a refund's claim and its delivery. A
 /// forged refund on a private branch can be delivered only while no relayer
 /// presents the heavier public chain, and the depositor chooses when to
@@ -180,6 +191,20 @@ mod vault {
     #[storage(0x1b, key(funding_txid, funding_vout))]
     const REFUND_CLAIM_MOMENTUMS: Map<(Hash32, u32), u64> = Map::new();
 
+    // The proposed checkpoint, laid out as the current one, and the
+    // Momentum of its proposal.
+    #[storage(0x1c)]
+    const PENDING_HASH: Item<Hash32> = Item::new();
+
+    #[storage(0x1d)]
+    const PENDING_WORK: Item<U256> = Item::new();
+
+    #[storage(0x1e)]
+    const PENDING_FIELDS: Item<[u8; 16]> = Item::new();
+
+    #[storage(0x1f)]
+    const PENDING_MOMENTUM: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -235,6 +260,14 @@ mod vault {
         UnknownCheckpoint = 25,
         /// `DELIVERY_DELAY` Momentums have not passed since the claim.
         DeliveryTooEarly = 26,
+        /// A proposed checkpoint on the presented chain awaits finalization.
+        CheckpointPending = 27,
+        /// `CHECKPOINT_DELAY` Momentums have not passed since the proposal.
+        CheckpointTooEarly = 28,
+        /// No checkpoint is proposed.
+        NoPendingCheckpoint = 29,
+        /// The presented chain does not hold the proposed checkpoint.
+        PendingCheckpointDropped = 30,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -250,13 +283,28 @@ mod vault {
     }
 
     fn checkpoint(ctx: &Ctx) -> ChainPoint {
-        let (Some(hash), Some(chain_work), Some(fields)) = (
+        load_point(
             CHECKPOINT_HASH.may_load(ctx),
             CHECKPOINT_WORK.may_load(ctx),
             CHECKPOINT_FIELDS.may_load(ctx),
-        ) else {
-            return ChainPoint::from_bytes(&CHECKPOINT);
-        };
+        )
+        .unwrap_or_else(|| ChainPoint::from_bytes(&CHECKPOINT))
+    }
+
+    fn pending_checkpoint(ctx: &Ctx) -> Option<ChainPoint> {
+        load_point(
+            PENDING_HASH.may_load(ctx),
+            PENDING_WORK.may_load(ctx),
+            PENDING_FIELDS.may_load(ctx),
+        )
+    }
+
+    fn load_point(
+        hash: Option<Hash32>,
+        chain_work: Option<U256>,
+        fields: Option<[u8; 16]>,
+    ) -> Option<ChainPoint> {
+        let (hash, chain_work, fields) = (hash?, chain_work?, fields?);
         let word = |offset: usize| {
             u32::from_be_bytes([
                 fields[offset],
@@ -265,26 +313,45 @@ mod vault {
                 fields[offset + 3],
             ])
         };
-        ChainPoint {
+        Some(ChainPoint {
             hash: hash.to_bytes(),
             height: word(0),
             bits: word(4),
             time: word(8),
             period_start_time: word(12),
             chain_work: Work::from_be_bytes(chain_work.to_be_bytes()),
-        }
+        })
     }
 
-    fn save_checkpoint(ctx: &mut Ctx, point: &ChainPoint) {
+    /// Height, bits, time and period start time, big-endian.
+    fn point_fields(point: &ChainPoint) -> [u8; 16] {
         let mut fields = [0; 16];
         fields[..4].copy_from_slice(&point.height.to_be_bytes());
         fields[4..8].copy_from_slice(&point.bits.to_be_bytes());
         fields[8..12].copy_from_slice(&point.time.to_be_bytes());
         fields[12..].copy_from_slice(&point.period_start_time.to_be_bytes());
+        fields
+    }
+
+    fn save_checkpoint(ctx: &mut Ctx, point: &ChainPoint) {
         CHECKPOINT_HASH.save(ctx, &Hash32::new(point.hash));
         CHECKPOINT_WORK.save(ctx, &work(point.chain_work));
-        CHECKPOINT_FIELDS.save(ctx, &fields);
+        CHECKPOINT_FIELDS.save(ctx, &point_fields(point));
         CHECKPOINT_HASHES.save(ctx, &point.height, &Hash32::new(point.hash));
+    }
+
+    fn save_pending(ctx: &mut Ctx, point: &ChainPoint) {
+        PENDING_HASH.save(ctx, &Hash32::new(point.hash));
+        PENDING_WORK.save(ctx, &work(point.chain_work));
+        PENDING_FIELDS.save(ctx, &point_fields(point));
+        PENDING_MOMENTUM.save(ctx, &ctx.momentum().height);
+    }
+
+    fn clear_pending(ctx: &mut Ctx) {
+        PENDING_HASH.remove(ctx);
+        PENDING_WORK.remove(ctx);
+        PENDING_FIELDS.remove(ctx);
+        PENDING_MOMENTUM.remove(ctx);
     }
 
     /// Checks a final proof: the height of a stored checkpoint, then headers
@@ -427,15 +494,19 @@ mod vault {
         ctx.chain_id()
     }
 
-    /// Moves the checkpoint to a block `CHECKPOINT_DEPTH` below the
-    /// presented tip, or `MAX_ADVANCE` blocks above the current one if that
-    /// is lower. Reorganizations below it can no longer be followed.
-    ///
-    /// The advance keeps the hash of a multiple of `MAX_ADVANCE` that it
-    /// passes and drops the previous checkpoint's hash unless it is at one.
+    /// Proposes a checkpoint `CHECKPOINT_DEPTH` blocks below the presented
+    /// tip, or `MAX_ADVANCE` blocks above the current one if that is lower.
+    /// A proposal on the presented chain stays until it is finalized; a
+    /// chain that does not hold it, which fork choice makes at least as
+    /// heavy, replaces it.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let (chain, _) = presented(ctx, evidence)?;
+        if let Some(pending) = pending_checkpoint(ctx) {
+            if chain.hash_at(pending.height) == Some(pending.hash) {
+                return Err(VaultError::CheckpointPending);
+            }
+        }
         let base = chain.base().height;
         let height = chain
             .tip()
@@ -446,12 +517,37 @@ mod vault {
             return Err(VaultError::Checkpoint);
         }
         let point = chain.point_at(height).ok_or(VaultError::Checkpoint)?;
-        // An advance moves at most `MAX_ADVANCE` blocks, so it passes at
+        save_pending(ctx, &point);
+        accept(ctx, &chain);
+        Ok(())
+    }
+
+    /// Moves the checkpoint to the proposed one, `CHECKPOINT_DELAY`
+    /// Momentums after its proposal, if the presented chain holds it and
+    /// passes fork choice. Reorganizations below it can no longer be
+    /// followed. The finalization keeps the hash of a multiple of
+    /// `MAX_ADVANCE` that the checkpoint passes and drops the previous
+    /// checkpoint's hash unless it is at one.
+    #[method]
+    pub fn finalize_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
+        let point = pending_checkpoint(ctx).ok_or(VaultError::NoPendingCheckpoint)?;
+        let proposed = PENDING_MOMENTUM
+            .may_load(ctx)
+            .ok_or(VaultError::NoPendingCheckpoint)?;
+        if ctx.momentum().height < proposed.saturating_add(CHECKPOINT_DELAY) {
+            return Err(VaultError::CheckpointTooEarly);
+        }
+        let (chain, _) = presented(ctx, evidence)?;
+        if chain.hash_at(point.height) != Some(point.hash) {
+            return Err(VaultError::PendingCheckpointDropped);
+        }
+        let base = chain.base().height;
+        // A checkpoint moves at most `MAX_ADVANCE` blocks, so it passes at
         // most one multiple; the new checkpoint stores its own hash.
         let multiple = (base / MAX_ADVANCE)
             .saturating_add(1)
             .saturating_mul(MAX_ADVANCE);
-        if multiple < height {
+        if multiple < point.height {
             let hash = chain.hash_at(multiple).ok_or(VaultError::Checkpoint)?;
             CHECKPOINT_HASHES.save(ctx, &multiple, &Hash32::new(hash));
         }
@@ -459,6 +555,7 @@ mod vault {
             CHECKPOINT_HASHES.remove(ctx, &base);
         }
         save_checkpoint(ctx, &point);
+        clear_pending(ctx);
         accept(ctx, &chain);
         Ok(())
     }

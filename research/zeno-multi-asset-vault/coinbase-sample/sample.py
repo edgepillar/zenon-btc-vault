@@ -35,9 +35,9 @@ API = "https://mempool.space/api"
 # The vault's CSV refund with its script-path witness, as Bitcoin Core
 # mined it in `vault-spv/tests/core-regtest.txt`.
 REFUND_BYTES = 233
-# The largest final link: an advance keeps a checkpoint hash at every
-# multiple of 64, so a block is never more than 64 headers below one.
-FINAL_LINK = 64
+# The largest final link: a finalization keeps a checkpoint hash at every
+# multiple of 48, so a block is never more than 48 headers below one.
+FINAL_LINK = 48
 # The fewest headers recent evidence carries: the refund block and its six
 # descendants.
 RECENT_LINK = 7
