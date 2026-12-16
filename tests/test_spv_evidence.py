@@ -8,7 +8,8 @@ from unittest import mock
 
 from regtest import RegtestError
 from vault_evidence import spv_evidence
-from vault_evidence.spv_evidence import Block, Chain, advance, evidence, final_evidence, prove, tx_proof, witness_proof
+from vault_evidence.spv_evidence import (Block, Chain, advance, answer_proposal, evidence, final_evidence, prove,
+                                         tx_proof, witness_proof)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -166,6 +167,30 @@ class RelayerTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "too close"):
             advance(main_chain(103), 96)
 
+    def test_answers_a_pending_checkpoint(self):
+        # A proposal on the fork at 113, from the checkpoint at 96.
+        fork_113 = FORK[112].hash
+        # A node on the fork holds it, so the relayer finalizes it with the
+        # same evidence as the proposal.
+        self.assertEqual(
+            answer_proposal(fork_chain(), 96, 113, fork_113),
+            ("finalize_checkpoint", evidence(heights("fork_headers", 97, 120)), True, 113))
+        # A node on the main chain does not, so it presents its own chain,
+        # which replaces the proposal when it is the heavier one.
+        self.assertEqual(
+            answer_proposal(main_chain(), 96, 113, fork_113),
+            ("advance_checkpoint", evidence(heights("main_headers", 97, 114)), False, 107))
+        # Both branches hold block 107, below the fork point.
+        for chain in (main_chain(), fork_chain()):
+            self.assertTrue(answer_proposal(chain, 96, 107, FORK[106].hash)[2])
+        # A proposal above the node's tip, or with another hash, is not held.
+        self.assertFalse(answer_proposal(main_chain(105), 96, 106, MAIN[105].hash)[2])
+        self.assertFalse(answer_proposal(main_chain(), 96, 103, bytes(32))[2])
+        with self.assertRaisesRegex(RegtestError, "within one advance"):
+            answer_proposal(fork_chain(), 48, 97, fork_113)
+        with self.assertRaisesRegex(RegtestError, "32-byte"):
+            answer_proposal(fork_chain(), 96, 113, fork_113[:31])
+
     def test_refuses_evidence_beyond_one_payload(self):
         # From the genesis checkpoint the funding proof needs 103 headers.
         with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
@@ -204,6 +229,20 @@ class RelayerTests(unittest.TestCase):
                     mock.patch.object(sys, "argv", argv), redirect_stdout(output):
                 spv_evidence.main()
             self.assertEqual(json.loads(output.getvalue()), expected)
+
+    def test_answers_a_proposal_over_rpc(self):
+        argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--checkpoint", "96",
+                "answer_proposal", "--pending-height", "113", "--pending-hash", FORK[112].hash.hex()]
+        output = io.StringIO()
+        with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=FakeRPC(FORK)), \
+                mock.patch.object(sys, "argv", argv), redirect_stdout(output):
+            spv_evidence.main()
+        self.assertEqual(json.loads(output.getvalue()), {
+            "method": "finalize_checkpoint", "evidence": evidence(heights("fork_headers", 97, 120)).hex(),
+            "held": True, "checkpoint": 113,
+        })
+        with mock.patch.object(sys, "argv", argv[:-2]), self.assertRaisesRegex(RegtestError, "--pending-hash"):
+            spv_evidence.main()
 
 
 if __name__ == "__main__":
