@@ -36,16 +36,17 @@ from regtest import BitcoinRPC, require
 HEADER_SIZE = 80
 MAX_PAYLOAD = 8192
 MAX_BRANCH_DEPTH = 20
-# The contract stores a checkpoint this many blocks below a presented tip,
-# and one advance moves it at most MAX_ADVANCE blocks.
+# The contract proposes a checkpoint this many blocks below a presented
+# tip, and one advance moves it at most MAX_ADVANCE blocks.
 CHECKPOINT_DEPTH = 7
-MAX_ADVANCE = 64
+MAX_ADVANCE = 48
 WITNESS_COMMITMENT = bytes.fromhex("6a24aa21a9ed")
 
 # Payload bytes besides the evidence: the 4-byte selector, the call's other
 # arguments, and the evidence's 4-byte length.
 OVERHEAD = {
     "advance_checkpoint": 4 + 4,
+    "finalize_checkpoint": 4 + 4,
     # vout, depositor, asset, payout, recipient, output key, refund key
     "admit_funding": 4 + 4 + 20 + 32 + 8 + 32 + 32 + 32 + 4,
     # funding txid and vout
@@ -267,8 +268,9 @@ def _fit(call, argument):
 
 def advance(chain, checkpoint_height):
     """`advance_checkpoint` evidence, with the height the contract will
-    store: the headers above the checkpoint up to the tip, or as many as one
-    payload holds."""
+    propose: the headers above the checkpoint up to the tip, or as many as
+    one payload holds. `finalize_checkpoint` takes the same evidence once
+    the proposal's delay has passed, while the chain still holds it."""
     room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
     last = min(chain.tip_height, checkpoint_height + room)
     require(last - CHECKPOINT_DEPTH > checkpoint_height,
@@ -321,7 +323,7 @@ def main():
     stored.add_argument("--stored", help="the contract's stored checkpoint heights, comma-separated")
     parser.add_argument("--first-checkpoint", type=int, default=0,
                         help="the height of the contract's constant first checkpoint")
-    parser.add_argument("call", choices=["advance_checkpoint", *FINAL])
+    parser.add_argument("call", choices=["advance_checkpoint", "finalize_checkpoint", *FINAL])
     parser.add_argument("--txid", help="the transaction to prove, in Bitcoin Core's byte order")
     parser.add_argument("--anchor-height", type=int, help="the anchor's height, for a hold")
     args = parser.parse_args()
@@ -331,7 +333,7 @@ def main():
         stored = sorted({int(height) for height in args.stored.split(",")})
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     chain = Chain.from_rpc(rpc, stored[0] + 1)
-    if args.call == "advance_checkpoint":
+    if args.call in ("advance_checkpoint", "finalize_checkpoint"):
         argument, checkpoint = advance(chain, stored[-1])
         print(json.dumps({"method": args.call, "evidence": argument.hex(), "checkpoint": checkpoint}))
         return

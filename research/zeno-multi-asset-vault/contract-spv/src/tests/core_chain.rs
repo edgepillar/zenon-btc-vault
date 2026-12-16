@@ -9,7 +9,7 @@ const CORE: &str = include_str!("../../core-fixture.txt");
 const FUNDING_HEIGHT: usize = 102;
 const REFUND_HEIGHT: usize = 108;
 /// The first advance stops `MAX_ADVANCE` blocks above the genesis checkpoint.
-const FIRST_CHECKPOINT: usize = 64;
+const FIRST_CHECKPOINT: usize = 48;
 
 fn core(name: &str) -> Vec<u8> {
     unhex(value(CORE, name))
@@ -59,17 +59,13 @@ fn register(domain: &mut TestDomain, contract: &Contract) -> U256 {
 /// Core's maturity blocks put the funding far above the genesis checkpoint,
 /// so an advance over the first 100 headers comes first. It would put the
 /// checkpoint at 93, seven blocks below the presented tip, but one advance
-/// moves it at most 64 blocks, so it stores block 64.
+/// moves it at most 48 blocks, so it stores block 48. Later calls run at the
+/// finalization's Momentum, `CHECKPOINT_DELAY`.
 fn advance_past_maturity(domain: &mut TestDomain, contract: &Contract) {
-    let relayer = domain.account(0xC3);
     let headers = evidence(&heights(&core("main_headers"), 1, 100), &[]);
-    let receipt = domain.call(
-        contract,
-        &relayer,
-        "advance_checkpoint",
-        (headers.as_slice(),),
-    );
-    report("core advance_checkpoint", headers.len(), &receipt);
+    let (proposal, finalization) = advance(domain, contract, &headers, 0);
+    report("core advance_checkpoint", headers.len(), &proposal);
+    report("core finalize_checkpoint", headers.len(), &finalization);
 }
 
 #[test]
@@ -103,7 +99,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
             admission(alice.address(), &above_93),
         )
         .assert_error(&bitcoin(DISCONNECTED));
-    // The funding block and one descendant, above the checkpoint at 64.
+    // The funding block and one descendant, above the checkpoint at 48.
     let admit = evidence(
         &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
         &funding_proof,
@@ -196,7 +192,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
         )
         .assert_success();
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
-    at_momentum(&mut domain, DELIVERY_DELAY);
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -220,18 +216,14 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     let txid = core_hash("funding_txid");
     let funding_proof = core("funding_proof");
 
-    // A second advance to the fork's tip at 120 stores block 113, past the
-    // funding and the reconfirmed refund, before anyone proves either.
+    // Two more advances to the fork's tip at 120 store blocks 96 and 113,
+    // past the funding and the reconfirmed refund, before anyone proves
+    // either.
     advance_past_maturity(&mut domain, &contract);
     let headers = evidence(&heights(&fork, FIRST_CHECKPOINT + 1, 120), &[]);
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (headers.as_slice(),),
-        )
-        .assert_success();
+    advance(&mut domain, &contract, &headers, CHECKPOINT_DELAY);
+    let headers = evidence(&heights(&fork, 97, 120), &[]);
+    advance(&mut domain, &contract, &headers, 2 * CHECKPOINT_DELAY);
     let recent = evidence(&heights(&fork, 114, 120), &funding_proof);
     domain
         .call(
@@ -299,7 +291,7 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
         &heights(&fork, REFUND_HEIGHT + 1, 113),
         &core("reconfirmed_proof"),
     );
-    at_momentum(&mut domain, DELIVERY_DELAY);
+    at_momentum(&mut domain, 3 * CHECKPOINT_DELAY + DELIVERY_DELAY);
     let receipt = domain.call(
         &contract,
         &relayer,
@@ -324,7 +316,7 @@ fn stored_checkpoint(domain: &mut TestDomain, contract: &Contract, height: u32) 
 }
 
 #[test]
-fn advances_keep_one_checkpoint_hash_per_64_blocks() {
+fn advances_keep_one_checkpoint_hash_per_48_blocks() {
     let mut domain = TestDomain::new();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
@@ -332,60 +324,61 @@ fn advances_keep_one_checkpoint_hash_per_64_blocks() {
     let main = core("main_headers");
     let fork = core("fork_headers");
     let funding_proof = core("funding_proof");
-    let advance = |domain: &mut TestDomain, headers: &[u8]| {
+    let mut now = 0;
+    let mut step = |domain: &mut TestDomain, headers: &[u8]| {
         let evidence = evidence(headers, &[]);
-        let receipt = domain.call(
-            &contract,
-            &relayer,
-            "advance_checkpoint",
-            (evidence.as_slice(),),
-        );
-        (receipt, evidence.len())
+        let receipts = advance(domain, &contract, &evidence, now);
+        now += CHECKPOINT_DELAY;
+        (receipts, evidence.len())
     };
 
-    // Tips at 57, 58 and 59 move the checkpoint to 50, 51 and 52. Each
-    // advance drops the hash before it, so one-block advances do not
+    // Tips at 41, 42 and 43 move the checkpoint to 34, 35 and 36. Each
+    // finalization drops the hash before it, so one-block advances do not
     // accumulate storage.
-    advance(&mut domain, &heights(&main, 1, 57))
-        .0
-        .assert_success();
-    let (receipt, size) = advance(&mut domain, &heights(&main, 51, 58));
-    report("core advance_checkpoint, 1 block", size, &receipt);
-    advance(&mut domain, &heights(&main, 52, 59))
-        .0
-        .assert_success();
-    for height in [50, 51] {
+    step(&mut domain, &heights(&main, 1, 41));
+    let ((proposal, finalization), size) = step(&mut domain, &heights(&main, 35, 42));
+    report("core advance_checkpoint, 1 block", size, &proposal);
+    report("core finalize_checkpoint, 1 block", size, &finalization);
+    step(&mut domain, &heights(&main, 36, 43));
+    for height in [34, 35] {
         assert_eq!(stored_checkpoint(&mut domain, &contract, height), None);
     }
-    assert!(stored_checkpoint(&mut domain, &contract, 52).is_some());
+    assert!(stored_checkpoint(&mut domain, &contract, 36).is_some());
 
-    // The fork's tip at 120 moves the checkpoint to 113. The advance keeps
-    // the hash of block 64, the multiple of `MAX_ADVANCE` it passes, and
-    // drops block 52's.
-    let (receipt, size) = advance(&mut domain, &heights(&fork, 53, 120));
-    report("core advance_checkpoint past 64", size, &receipt);
-    assert_eq!(stored_checkpoint(&mut domain, &contract, 52), None);
-    for height in [64, 113] {
+    // A tip at 90 moves the checkpoint to 83. The finalization keeps the
+    // hash of block 48, the multiple of `MAX_ADVANCE` it passes, and drops
+    // block 36's.
+    let ((proposal, finalization), size) = step(&mut domain, &heights(&main, 37, 90));
+    report("core advance_checkpoint past 48", size, &proposal);
+    report("core finalize_checkpoint past 48", size, &finalization);
+    assert_eq!(stored_checkpoint(&mut domain, &contract, 36), None);
+    for height in [48, 83] {
         assert!(stored_checkpoint(&mut domain, &contract, height).is_some());
     }
-    let to_52 = final_evidence(52, &heights(&main, 50, 52), &funding_proof);
+    // The fork's tip at 120 then moves it to 113, past block 96.
+    step(&mut domain, &heights(&fork, 84, 120));
+    assert_eq!(stored_checkpoint(&mut domain, &contract, 83), None);
+    for height in [48, 96, 113] {
+        assert!(stored_checkpoint(&mut domain, &contract, height).is_some());
+    }
+    let to_36 = final_evidence(36, &heights(&main, 34, 36), &funding_proof);
     domain
         .call(
             &contract,
             &relayer,
             "admit_final_funding",
-            admission(alice.address(), &to_52),
+            admission(alice.address(), &to_36),
         )
         .assert_error(&VaultError::UnknownCheckpoint);
-    // A link to block 64 reaches its kept hash; the call then fails only
+    // A link to block 96 reaches its kept hash; the call then fails only
     // because the funding is in block 102, outside the link.
-    let to_64 = final_evidence(64, &heights(&main, 60, 64), &funding_proof);
+    let to_96 = final_evidence(96, &heights(&main, 92, 96), &funding_proof);
     domain
         .call(
             &contract,
             &relayer,
             "admit_final_funding",
-            admission(alice.address(), &to_64),
+            admission(alice.address(), &to_96),
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
     let linked = final_evidence(113, &heights(&fork, FUNDING_HEIGHT, 113), &funding_proof);

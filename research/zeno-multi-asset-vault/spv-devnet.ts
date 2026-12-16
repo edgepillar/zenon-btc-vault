@@ -34,11 +34,16 @@ const STALE_CHAIN = "04"
 const FUNDING_MISMATCH = "0c"
 const REFUND_DELIVERY_EXISTS = 24
 const DELIVERY_TOO_EARLY = 26
+const CHECKPOINT_PENDING = 27
+const CHECKPOINT_TOO_EARLY = 28
 // The vault's DELIVERY_DELAY: Momentums between a claim and its delivery.
 const DELIVERY_DELAY = 60n
+// The vault's CHECKPOINT_DELAY: Momentums between a checkpoint's proposal
+// and its finalization.
+const CHECKPOINT_DELAY = 30n
 // The first advance stops this many blocks above the genesis checkpoint, and
 // the vault keeps the checkpoint hashes at its multiples.
-const MAX_ADVANCE = 64
+const MAX_ADVANCE = 48
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -75,6 +80,13 @@ interface CheckpointRecord {
   height: number
   batch: number
   kept: Record<string, boolean>
+}
+
+interface Proposal {
+  label: string
+  checkpoint: number
+  proposed: string
+  finalizableAt: string
 }
 
 interface CallRecord {
@@ -254,19 +266,52 @@ async function spvVault(ctx: Ctx) {
     const { height } = await checkpoint()
     return python<Evidence>(["vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), method, ...flags])
   }
-  const advance = async (label: string, ...flags: string[]) => {
-    const built = await prove("advance_checkpoint", ...flags)
-    await call(relayer, "advance_checkpoint", [Buffer.from(built.evidence, "hex")], { evidence: built.evidence })
+  const momentum = async () => BigInt((await ctx.zenon.ledger.getFrontierMomentum()).height)
+  // An advance proposes a checkpoint. The vault stores the proposal's
+  // Momentum and finalizes it CHECKPOINT_DELAY Momentums later, while the
+  // presented chain still holds it.
+  const proposals: Proposal[] = []
+  const propose = async (label: string, { checkEarly = false } = {}): Promise<Proposal> => {
+    const built = await prove("advance_checkpoint")
+    const args = [Buffer.from(built.evidence, "hex")]
+    await call(relayer, "advance_checkpoint", args, { evidence: built.evidence })
     assert.ok(built.checkpoint !== undefined)
-    console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label, checkpoint: built.checkpoint }))
-    return built.checkpoint
+    const read = await leaf("pending_momentum")
+    assert.ok(read.result.value !== null, "The proposal's Momentum is not stored")
+    const proposed = BigInt(`0x${read.result.value}`)
+    if (checkEarly) {
+      // The proposal stands, and cannot be finalized before the delay.
+      await call(relayer, "advance_checkpoint", args, {
+        evidence: built.evidence, abortCode: CHECKPOINT_PENDING, returnData: "",
+      })
+      await call(relayer, "finalize_checkpoint", args, {
+        evidence: built.evidence, abortCode: CHECKPOINT_TOO_EARLY, returnData: "",
+      })
+    }
+    const proposal = {
+      label, checkpoint: built.checkpoint, proposed: proposed.toString(),
+      finalizableAt: (proposed + CHECKPOINT_DELAY).toString(),
+    }
+    proposals.push(proposal)
+    console.log("SPV_VAULT_PROPOSAL", JSON.stringify(proposal))
+    return proposal
+  }
+  const finalize = async (proposal: Proposal) => {
+    const at = BigInt(proposal.finalizableAt)
+    await waitFor(`Momentum ${at}`, Number(CHECKPOINT_DELAY) * 20_000 + 120_000, async () =>
+      await momentum() >= at ? true : undefined,
+    )
+    const built = await prove("finalize_checkpoint")
+    await call(relayer, "finalize_checkpoint", [Buffer.from(built.evidence, "hex")], { evidence: built.evidence })
+    console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
+    return proposal.checkpoint
   }
   try {
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
 
     // One advance over a full payload moves the checkpoint MAX_ADVANCE blocks.
-    assert.equal(await advance("first"), MAX_ADVANCE)
+    assert.equal(await finalize(await propose("first", { checkEarly: true })), MAX_ADVANCE)
     await expectKept("the first advance", MAX_ADVANCE, { [MAX_ADVANCE]: true })
 
     const admission = await prove("admit_funding", "--txid", main.fundingTxidRpc)
@@ -330,9 +375,15 @@ async function spvVault(ctx: Ctx) {
     await call(relayer, "approve_refund_delivery", delivery, {
       evidence: delivering.evidence, abortCode: DELIVERY_TOO_EARLY, returnData: "",
     })
+    // The fork's tip at 120 lets the checkpoint move MAX_ADVANCE blocks
+    // again. The proposal's delay runs during the delivery's; until its
+    // finalization, the delivery evidence still starts at the current
+    // checkpoint.
+    const toTheFork = await propose("to the fork's tip")
+    assert.equal(toTheFork.checkpoint, 2 * MAX_ADVANCE)
     const deliverableAt = claimMomentum + DELIVERY_DELAY
     await waitFor(`Momentum ${deliverableAt}`, Number(DELIVERY_DELAY) * 20_000 + 120_000, async () =>
-      BigInt((await ctx.zenon.ledger.getFrontierMomentum()).height) >= deliverableAt ? true : undefined,
+      await momentum() >= deliverableAt ? true : undefined,
     )
     console.log("SPV_VAULT_DELIVERY_DELAY", JSON.stringify({
       claimMomentum: claimMomentum.toString(), deliverableAt: deliverableAt.toString(),
@@ -375,20 +426,30 @@ async function spvVault(ctx: Ctx) {
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
 
-    // The fork's tip at 120 moves the checkpoint to 113. One more block lets
-    // an advance move it one block, which drops block 113's hash: only the
-    // multiples of MAX_ADVANCE and the current checkpoint stay stored.
-    assert.equal(await advance("to the fork's tip"), 113)
-    await expectKept("the advance to the fork's tip", 113, { [MAX_ADVANCE]: true, 113: true })
+    assert.equal(await finalize(toTheFork), 2 * MAX_ADVANCE)
+    await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true,
+    })
+    // A second advance to the fork's tip moves the checkpoint to 113. One
+    // more block lets an advance move it one block, which drops block 113's
+    // hash: only the multiples of MAX_ADVANCE and the current checkpoint stay
+    // stored.
+    assert.equal(await finalize(await propose("again to the fork's tip")), 113)
+    await expectKept("the second advance to the fork's tip", 113, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: true,
+    })
     const extended = await python<{ tip: number }>(["tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "1"])
     assert.equal(extended.tip, 121)
-    assert.equal(await advance("one block"), 114)
-    await expectKept("the one-block advance", 114, { [MAX_ADVANCE]: true, 113: false, 114: true })
+    assert.equal(await finalize(await propose("one block")), 114)
+    await expectKept("the one-block advance", 114, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: false, 114: true,
+    })
 
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
-      bitcoin: { core: bitcoin.version, depositor, main, fork }, checkpoints, calls,
+      bitcoin: { core: bitcoin.version, depositor, main, fork }, checkpointDelay: CHECKPOINT_DELAY.toString(),
+      proposals, checkpoints, calls,
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
