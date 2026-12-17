@@ -479,8 +479,15 @@ authorization rules to two vaults. The `spv-vault` job of the
 [Zeno checks](../../.github/workflows/zeno-checks.yml) runs this script and
 `measure.sh` on every pull request and prints each call's gas. Both scripts
 give the same figures on that hosted Linux runner and on a local arm64 macOS
-build, because the module bytes do not depend on the build host. The
-probe's figures appear in the job's log for `7a6f504`.
+build, because the module bytes do not depend on the build host. They did
+depend on the work directory. Cargo hashed the absolute path of the
+verifier, a path dependency outside the SDK's directory, into its symbols,
+so two devnet runs deployed `9dfa7d45…` and `26f840b0…` from the same
+source, with the same gas. Both scripts now copy the verifier into the SDK's
+directory and exclude it from the workspace. `check.sh` then requires the
+hash that [`code-hash.txt`](contract-spv/code-hash.txt) records, so the
+vault's code hash changes only when its code or a pin does. The probe's
+figures appear in the job's log for `7a6f504`.
 [Pinned run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908710895/job/153815621990)
 Later changes made the vault's module larger: dropping checkpoint hashes,
 the delivery delay, refund replacement and the two-step advance add about

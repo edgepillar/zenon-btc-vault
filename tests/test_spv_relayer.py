@@ -65,7 +65,12 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(decide(chain, state(96), refresh=12).action, "idle")
         action = decide(chain, state(96, best=tip(MAIN, 114)), refresh=11)
         self.assertEqual((action.action, action.checkpoint), ("advance", 107))
+        self.assertEqual(action.reason, "The checkpoint can move 11 blocks")
         self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 114)))
+        self.assertEqual(decide(node(MAIN, 106, 114), state(106, best=tip(MAIN, 113)), refresh=1).reason,
+                         "The checkpoint can move 1 block")
+        self.assertEqual(decide(chain, state(96), refresh=12).reason,
+                         "The checkpoint can move 11 blocks, fewer than 12")
         # A vault that has seen the fork's heavier tip refuses the main chain.
         self.assertEqual(decide(chain, state(96, best=tip(FORK, 120)), refresh=11).action, "behind")
         # Equal work counts only for the same tip.
