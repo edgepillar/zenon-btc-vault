@@ -4,8 +4,10 @@
 // refund one block later. `vault_evidence.spv_evidence` builds each call's
 // evidence from the node, for the checkpoint that the flow reads from the
 // vault's proven state. The delivery's withdrawal is relayed, released and
-// received on L1, after the vault's delivery delay. Two more advances, the
-// second by one block, then show which checkpoint hashes the vault keeps.
+// received on L1, after the vault's delivery delay. A standing relayer then
+// takes over the checkpoint: it finalizes the pending proposal, advances twice,
+// the second time by one block, and answers a proposal on a private branch
+// with the public chain.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -20,6 +22,7 @@ import { CHAIN_ID, DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import {
   PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
 } from "./lib.js"
+import { relay as runRelayer, type Decision, type RelayerIO, type Round, type VaultView } from "./spv-relayer.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -44,6 +47,8 @@ const CHECKPOINT_DELAY = 30n
 // The first advance stops this many blocks above the genesis checkpoint, and
 // the vault keeps the checkpoint hashes at its multiples.
 const MAX_ADVANCE = 48
+// The standing relayer polls this often while it has nothing to submit.
+const RELAYER_INTERVAL_MS = 10_000
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -357,6 +362,61 @@ async function spvVault(ctx: Ctx) {
     console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
     return proposal.checkpoint
   }
+  // The standing relayer reads the vault's checkpoint, best tip and pending
+  // checkpoint from its proven state, and spv_relayer.py decides from the
+  // node what to submit. Each stage runs rounds until its condition holds.
+  const relayerView = async (): Promise<VaultView> => {
+    const { height } = await checkpoint()
+    const values: (string | null)[] = []
+    for (const name of ["checkpoint_hash", "best_hash", "best_work", "pending_fields", "pending_hash", "pending_momentum"]) {
+      values.push((await leaf(name)).result.value)
+    }
+    const [stored, bestHash, bestWork, fields, hash, proposed] = values
+    const parts = [fields, hash, proposed]
+    assert.ok(parts.every((part) => part === null) || parts.every((part) => part !== null),
+      "A partial pending checkpoint")
+    return {
+      checkpoint: height, checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
+      pending: fields === null || hash === null || proposed === null ? null : {
+        height: Buffer.from(fields, "hex").readUInt32BE(0), hash, momentum: BigInt(`0x${proposed}`),
+      },
+    }
+  }
+  const relayerRounds: Round[] = []
+  let stage = ""
+  const relayerIO: RelayerIO = {
+    view: relayerView,
+    decide: (args) => python<Decision>(["vault_evidence.spv_relayer", ...node, ...args]),
+    submit: async (decision) => {
+      assert.ok(decision.evidence !== null && decision.checkpoint !== null)
+      if (decision.action !== "finalize") {
+        await submitProposal(stage, relayer, { evidence: decision.evidence, checkpoint: decision.checkpoint })
+        return
+      }
+      const proposal = [...proposals].reverse().find((entry) => entry.checkpoint === decision.checkpoint)
+      assert.ok(proposal, `No proposal of block ${decision.checkpoint}`)
+      await call(relayer, "finalize_checkpoint", [Buffer.from(decision.evidence, "hex")], { evidence: decision.evidence })
+      assert.equal((await checkpoint()).height, decision.checkpoint)
+      console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
+    },
+    waitForMomentum: async (at, timeoutMs) => {
+      await waitFor(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
+    },
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log: (round) => console.log("SPV_RELAYER_ROUND", JSON.stringify(round)),
+  }
+  // Runs the relayer with a one-block refresh interval and returns the
+  // calls it submitted, as action and height.
+  const relayStage = async (label: string, until: (decision: Decision) => boolean) => {
+    stage = label
+    const rounds = await runRelayer(relayerIO, {
+      refresh: 1, intervalMs: RELAYER_INTERVAL_MS, timeoutMs: 20 * 60 * 1000, until,
+    })
+    relayerRounds.push(...rounds)
+    return rounds.filter((round) => ["advance", "replace", "finalize"].includes(round.action))
+      .map((round) => `${round.action} ${round.target}`)
+  }
+  const finalized = (decision: Decision) => decision.action === "finalize"
   try {
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
@@ -477,21 +537,24 @@ async function spvVault(ctx: Ctx) {
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
 
-    assert.equal(await finalize(toTheFork), 2 * MAX_ADVANCE)
+    // From here a standing relayer keeps the checkpoint current. Its first
+    // round finalizes the proposal of block 96, whose delay ran during the
+    // delivery's.
+    assert.deepEqual(await relayStage(toTheFork.label, finalized), [`finalize ${2 * MAX_ADVANCE}`])
     await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true,
     })
-    // A second advance to the fork's tip moves the checkpoint to 113. One
-    // more block lets an advance move it one block, which drops block 113's
-    // hash: only the multiples of MAX_ADVANCE and the current checkpoint stay
-    // stored.
-    assert.equal(await finalize(await propose("again to the fork's tip")), 113)
+    // With a one-block refresh interval it advances again to the fork's tip,
+    // waits out the delay and finalizes block 113. One more block lets it
+    // move the checkpoint one block, which drops block 113's hash: only the
+    // multiples of MAX_ADVANCE and the current checkpoint stay stored.
+    assert.deepEqual(await relayStage("again to the fork's tip", finalized), ["advance 113", "finalize 113"])
     await expectKept("the second advance to the fork's tip", 113, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: true,
     })
     const extended = await python<{ tip: number }>(["tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "1"])
     assert.equal(extended.tip, 121)
-    assert.equal(await finalize(await propose("one block")), 114)
+    assert.deepEqual(await relayStage("one block", finalized), ["advance 114", "finalize 114"])
     await expectKept("the one-block advance", 114, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: false, 114: true,
     })
@@ -509,17 +572,17 @@ async function spvVault(ctx: Ctx) {
     assert.equal(captured.hash, Buffer.from(hidden.private, "hex").reverse().toString("hex"))
     // The rest of the network extends the public chain past the private one,
     // and the relayer's node follows it. That chain does not hold the
-    // proposed block, so the relayer answers with an advance, which
-    // replaces the proposal and restarts the delay.
+    // proposed block and is heavier than the private tip that the vault saw,
+    // so the standing relayer answers with an advance, which replaces the
+    // proposal and restarts the delay.
     const restored = await python<{ tip: number }>([
       "tests.regtest_vault_spv_core", "public", ...node, "--public", hidden.public, "--private", hidden.private,
       "--blocks", "2",
     ])
     assert.equal(restored.tip, 123)
-    const reply = await answer()
-    assert.equal(reply.method, "advance_checkpoint")
-    assert.equal(reply.held, false)
-    const replaced = await submitProposal("the public chain's answer", relayer, reply)
+    assert.deepEqual(await relayStage("the public chain's answer", (decision) => decision.action === "replace"),
+      ["replace 116"])
+    const replaced = proposals[proposals.length - 1]
     assert.equal(replaced.checkpoint, 116)
     assert.notEqual(replaced.hash, captured.hash)
     // After the delay the private branch is lighter than the vault's best
@@ -528,16 +591,19 @@ async function spvVault(ctx: Ctx) {
     await call(user, "finalize_checkpoint", [Buffer.from(capture.evidence, "hex")], {
       evidence: capture.evidence, abortCode: BITCOIN_EVIDENCE, returnData: STALE_CHAIN,
     })
-    assert.equal(await finalize(replaced), 116)
+    assert.deepEqual(await relayStage("the public chain's answer", finalized), ["finalize 116"])
     await expectKept("the public chain's answer", 116, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 114: false, 116: true,
     })
+    // With the checkpoint as close to the tip as an advance allows, the
+    // relayer has nothing to submit.
+    assert.deepEqual(await relayStage("", (decision) => decision.action === "idle"), [])
 
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
-      proposals, checkpoints, calls,
+      proposals, checkpoints, calls, relayer: relayerRounds,
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,

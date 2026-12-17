@@ -737,11 +737,14 @@ jobs:
           cd "$MULTI_ASSET_WORK/devnet"
           cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/capture.ts" flows/multi-asset-capture.ts
           cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/spv-devnet.ts" flows/spv-vault-devnet.ts
+          cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/spv-relayer.ts" flows/spv-relayer.ts
+          cp "$GITHUB_WORKSPACE/research/zeno-multi-asset-vault/spv-relayer.test.ts" flows/spv-relayer.test.ts
           cp "$GITHUB_WORKSPACE/research/zeno-withdrawal/batch-proof.ts" flows/
           cp "$GITHUB_WORKSPACE/research/zeno-validity-devnet/submit.ts" flows/validity-submit.ts
           chmod 0644 config/gateway.json
           timeout 8m npm ci --no-audit --no-fund
           timeout 2m npm run typecheck
+          timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts
       - name: Verify the isolated Settlement to Bitcoin handoff
         if: inputs.mode == 'multi-asset-handoff' || inputs.mode == 'multi-asset-payable-capture' || inputs.mode == 'spv-vault-devnet'
         shell: bash
