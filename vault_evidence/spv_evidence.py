@@ -266,13 +266,19 @@ def _fit(call, argument):
     return argument
 
 
+def advance_tip(chain, checkpoint_height):
+    """The tip that an advance presents: the node's tip, or the highest
+    block that one payload of headers above the checkpoint reaches."""
+    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
+    return min(chain.tip_height, checkpoint_height + room)
+
+
 def advance(chain, checkpoint_height):
     """`advance_checkpoint` evidence, with the height the contract will
     propose: the headers above the checkpoint up to the tip, or as many as
     one payload holds. `finalize_checkpoint` takes the same evidence once
     the proposal's delay has passed, while the chain still holds it."""
-    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
-    last = min(chain.tip_height, checkpoint_height + room)
+    last = advance_tip(chain, checkpoint_height)
     require(last - CHECKPOINT_DEPTH > checkpoint_height,
             "The tip is too close to the checkpoint to advance it")
     stored = min(last - CHECKPOINT_DEPTH, checkpoint_height + MAX_ADVANCE)
