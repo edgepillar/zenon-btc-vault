@@ -727,40 +727,47 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `7a6f504`; the flow took 77 minutes once the devnet was
-up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
+The run passed at `002b349`; the flow took 77 minutes once the devnet was
+up. It deployed the module with code hash `26f840b0…`, the artifact that the
 executor tests in the same job had run. The first proposal executed at
-Momentum 131 and was finalized after Momentum 161. The claim executed at
-Momentum 252 and the proposal of block 96 at 272, so the two delays ran
-together, and the delivery succeeded after Momentum 312. The second advance
-to the fork's tip was proposed at Momentum 365 and the one-block advance at
-406. The private branch's proposal executed at Momentum 447. The public
-chain's answer at 458 replaced it and restarted the delay, so block 116 was
-finalized after Momentum 488. `register`, `authorize`, and the one-block
-proposal and finalization used exactly the gas that the contract tests
-measured. `claim_refund` used 28 gas less: in those tests the re-anchored
-block's hash begins with a zero byte, so the check that the refund is not on
-hold compares one more byte. The first proposal and the delivery cost
-exactly 49,680 gas per header more than those tests on Core's chain, which
-present 100 and 67 headers, and the first finalization 49,060 gas per header
-more. The admission cost 49,680 gas per header more than the test with 55
-headers, less 28 gas.
+Momentum 113 and was finalized after Momentum 143. The claim executed at
+Momentum 236 and the proposal of block 96 at 256, so the two delays ran
+together, and the delivery succeeded after Momentum 296. The relayer's first
+round, at Momentum 337, finalized block 96. It proposed block 113 at 348 and
+block 114 at 389. Each time it waited until the delay ended, at 378 and
+419, and finalized in that round. The private branch's proposal
+executed at Momentum 430. The relayer's answer at 440 replaced it and
+restarted the delay. Block 116 could be finalized after Momentum 470, and the
+relayer finalized it in its round at 480. Its round at 490 found nothing to
+submit. Every call used the same gas, with the same evidence, as in the
+previous run at `7a6f504`, where the flow made each checkpoint call itself.
+`register`, `authorize`, and the one-block proposal and finalization used
+exactly the gas that the contract tests measured. `claim_refund` used 28 gas
+less: in those tests the re-anchored block's hash begins with a zero byte,
+so the check that the refund is not on hold compares one more byte. The
+first proposal and the delivery cost exactly 49,680 gas per header more than
+those tests on Core's chain, which present 100 and 67 headers, and the first
+finalization 49,060 gas per header more. The admission cost 49,680 gas per
+header more than the test with 55 headers, less 28 gas.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
-Momentum, and the L1 send and receive of the refund.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908629972/job/153815340196)
+Momentum, the L1 send and receive of the refund, and each relayer round's
+Momentum, state, action and reason.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50150383361/job/154646210772)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
 at `d52deb8` passed steps 1 to 6 with the two-step advance, and a fifth at
 `141783e` passed all seven steps before the admission commitment bound the
-contract ID.
+contract ID. The sixth, at `7a6f504`, passed them before the standing
+relayer took over steps 6 and 7.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
 · [Fourth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49855593969/job/153626331725)
 · [Fifth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
+· [Sixth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908629972/job/153815340196)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
