@@ -113,7 +113,7 @@ supplement in their Verify, Archives and Run logs sections.
 The second devnet run of the SPV-checked vault, which reads its checkpoint
 from the vault's proven state, followed with its run log and receipt
 artifact in a fifth supplement of the same form. The receipt matches the
-copy in the repository byte for byte.
+copy at `2650d4b` byte for byte.
 [2026-12-10 SPV devnet manifest](evidence-archive-manifest-2026-12-10-spv-devnet.json) ·
 [2026-12-10 SPV devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv-devnet)
 
@@ -131,7 +131,7 @@ were already archived.
 On 2026-12-16 a seventh supplement added the third devnet run of the
 SPV-checked vault, which tests its delivery delay, with its receipt artifact,
 and the Zeno checks run whose job pins the vault's gas figures. The receipt
-matches the repository's copy byte for byte.
+matches the copy at `bc84a8c` byte for byte.
 [2026-12-16 delay manifest](evidence-archive-manifest-2026-12-16-spv-delay.json) ·
 [2026-12-16 delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-delay)
 
@@ -139,13 +139,13 @@ An eighth supplement on the same day added the fourth devnet run, which
 tests the two-step checkpoint advance, with its receipt artifact, and the
 two Zeno checks runs whose jobs pin the vault's gas figures after the
 refund replacement and after the two-step advance. The receipt matches the
-repository's copy byte for byte.
+copy at `192d9e5` byte for byte.
 [2026-12-16 two-step manifest](evidence-archive-manifest-2026-12-16-spv-two-step.json) ·
 [2026-12-16 two-step checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-two-step)
 
 A ninth supplement added the fifth devnet run, in which the public chain
 replaces a checkpoint that a miner proposed on a private branch, with its
-receipt artifact. The receipt matches the repository's copy byte for byte.
+receipt artifact. The receipt matches the copy at `817a3e0` byte for byte.
 [2026-12-16 private-branch manifest](evidence-archive-manifest-2026-12-16-spv-private-branch.json) ·
 [2026-12-16 private-branch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-private-branch)
 
@@ -154,7 +154,7 @@ ID bound in the admission commitment, with its receipt artifact, and the
 Zeno checks and Bitcoin regtest runs of the same revision. Their jobs pin
 the vault's and the probe's gas figures and show Bitcoin Core on x86_64
 mining the same chain as the arm64 build that produced the committed copy.
-The receipt matches the repository's copy byte for byte.
+The receipt matches the copy at `b8835ab` byte for byte.
 [2026-12-16 contract ID manifest](evidence-archive-manifest-2026-12-16-spv-contract-id.json) ·
 [2026-12-16 contract ID checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-contract-id)
 
@@ -162,8 +162,8 @@ On 2026-12-18 an eleventh supplement added the seventh and eighth devnet
 runs, each with its receipt artifact. The seventh is the first with the
 standing relayer. Its module's code hash, `26f840b0…`, depended on the work
 directory. The eighth is the first whose build requires the code hash that
-`code-hash.txt` records, `9dfa7d45…`. Its receipt matches the repository's
-copy byte for byte, and the seventh's matches the copy at `2dda5ce`.
+`code-hash.txt` records, `9dfa7d45…`. Its receipt matches the copy at
+`7366de6` byte for byte, and the seventh's matches the copy at `2dda5ce`.
 [2026-12-18 code hash manifest](evidence-archive-manifest-2026-12-18-spv-code-hash.json) ·
 [2026-12-18 code hash checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-code-hash)
 
@@ -173,10 +173,21 @@ nodes, keeps a gas budget and can alert, still inside the flow. The tenth is
 the first that runs it as its own process, from its own account, in three
 runs with a node that is down. In both, every call used the same gas, with
 the same evidence, as in the eighth. The tenth's receipt matches the
-repository's copy byte for byte, and the ninth's matches the copy at
+copy at `bdc115e` byte for byte, and the ninth's matches the copy at
 `bcbf73f`.
 [2026-12-18 relayer service manifest](evidence-archive-manifest-2026-12-18-spv-relayer-service.json) ·
 [2026-12-18 relayer service checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-service)
+
+On 2026-12-18 a thirteenth supplement added the eleventh devnet run with its
+receipt artifact. Its relayer opens its key from an encrypted key file, and
+the flow kills it while a proposal waits. A second run starts with the calls
+of the first and finalizes that proposal. Every call used the same gas, with
+the same evidence, as in the tenth. The receipt matches the copy at
+`b616ec2` byte for byte. Each receipt in this section is compared with the
+copy at the commit that added it, since each later devnet run replaced the
+repository's copy.
+[2026-12-18 relayer key file manifest](evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json) ·
+[2026-12-18 relayer key file checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-keyfile)
 
 ## Multi-asset and payable evidence
 
