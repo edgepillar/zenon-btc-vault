@@ -760,22 +760,23 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `eb8bfdd`; the flow took 78 minutes once the devnet was
+The run passed at `041580f`; the flow took 78 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 124 and was finalized
-after Momentum 154. The claim executed at Momentum 248 and the proposal of
-block 96 at 268, so the two delays ran together, and the delivery succeeded
-after Momentum 308. The relayer's first round, at Momentum 349, finalized
-block 96. It proposed block 113 at 360 and block 114 at 401. Each time it
-waited until the delay ended, at 390 and 431, and finalized in that round.
-The private branch's proposal executed at Momentum 442. The relayer's answer
-at 453 replaced it and restarted the delay. Block 116 could be finalized
-after Momentum 483, and the relayer finalized it in its round at 493. Its
-round at 504 found nothing to submit. Every call used the same gas, with the
-same evidence, as in the run at `002b349`, whose module hashed to
-`26f840b0…`, and in the run at `7a6f504`, where the flow made each
-checkpoint call itself.
+records. The first proposal executed at Momentum 116 and was finalized
+after Momentum 146. The claim executed at Momentum 241 and the proposal of
+block 96 at 261, so the two delays ran together, and the delivery succeeded
+after Momentum 301. The relayer's first round, at Momentum 342, finalized
+block 96. It proposed block 113 at 353 and block 114 at 394. Each time it
+waited until the delay ended, at 383 and 424, and finalized in that round.
+The private branch's proposal executed at Momentum 435. The relayer's answer
+at 445 replaced it and restarted the delay. Block 116 could be finalized
+after Momentum 475, and the relayer finalized it in its round at 486. Its
+round at 496 found nothing to submit. The relayer's seven calls used
+14,158,591 gas of its budget, and no round raised an alert. Every call used
+the same gas, with the same evidence, as in the runs at `eb8bfdd` and
+`002b349`, and in the run at `7a6f504`, where the flow made each checkpoint
+call itself.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -787,9 +788,9 @@ header more than the test with 55 headers, less 28 gas.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
-Momentum, the L1 send and receive of the refund, and each relayer round's
-Momentum, state, action and reason.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50169857164/job/154714697765)
+Momentum, the L1 send and receive of the refund, each relayer round's
+Momentum, state, action, reason, gas and alerts, and the relayer's budget.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50191692001/job/154790398732)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -798,7 +799,8 @@ at `d52deb8` passed steps 1 to 6 with the two-step advance, and a fifth at
 contract ID. The sixth, at `7a6f504`, passed them before the standing
 relayer took over steps 6 and 7. The seventh, at `002b349`, deployed
 `26f840b0…`, built while the vault's code hash still depended on the work
-directory.
+directory. The eighth, at `eb8bfdd`, ran the relayer before it kept a gas
+budget.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -806,6 +808,7 @@ directory.
 · [Fifth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49877943384/job/153705474468)
 · [Sixth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49908629972/job/153815340196)
 · [Seventh devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50150383361/job/154646210772)
+· [Eighth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50169857164/job/154714697765)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
