@@ -413,7 +413,17 @@ async function spvVault(ctx: Ctx) {
     }
     await writeFile(relayerConfig, JSON.stringify(config), { mode: 0o600 })
   }
-  const sudo = (...args: string[]) => run("sudo", args, { maxBuffer: 1024 * 1024 })
+  // A failed command's error also carries its standard output, where the
+  // service reports why it could not start.
+  const sudo = async (...args: string[]) => {
+    try {
+      return await run("sudo", args, { maxBuffer: 1024 * 1024 })
+    } catch (error) {
+      const stdout = String((error as { stdout?: unknown }).stdout ?? "").trim()
+      if (error instanceof Error && stdout !== "") error.message += `\nstdout: ${stdout.slice(-4000)}`
+      throw error
+    }
+  }
   // Runs a command with `input` on its standard input.
   const withInput = (input: string, command: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
     const child = spawn(command, args, { stdio: ["pipe", "ignore", "inherit"] })

@@ -135,13 +135,16 @@ export function passwordPath(key: ServiceConfig["key"], env: NodeJS.ProcessEnv =
   return join(directory, key.passwordCredential ?? "")
 }
 
-// The relayer's key, decrypted from its key file. The password's file must
-// not be readable by its group or others, and the key file must use at least
-// the SDK's default key derivation.
+// The relayer's key, decrypted from its key file. A password file must not
+// be readable by its group or others, and a credential not by others:
+// systemd lets the service's user read its credential through an ACL, whose
+// mask shows as the group's bits. The key file must use at least the SDK's
+// default key derivation.
 export async function loadKey(key: ServiceConfig["key"], env: NodeJS.ProcessEnv = process.env): Promise<KeyPair> {
   const passwordFile = passwordPath(key, env)
   const info = await stat(passwordFile)
-  if ((info.mode & 0o077) !== 0) throw new ConfigError(`The password file ${passwordFile} is readable by others`)
+  const shared = key.passwordFile !== undefined ? 0o077 : 0o007
+  if ((info.mode & shared) !== 0) throw new ConfigError(`The password file ${passwordFile} is readable by others`)
   const password = (await readFile(passwordFile, "utf8")).replace(/\r?\n$/, "")
   if (password.length === 0) throw new ConfigError(`The password file ${passwordFile} is empty`)
   const data = JSON.parse(await readFile(key.file, "utf8")) as KeyFileEncryptedData

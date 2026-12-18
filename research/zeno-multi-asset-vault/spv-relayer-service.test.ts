@@ -85,14 +85,21 @@ test("reads the password from the credential that systemd places for the service
   const store = KeyStore.fromMnemonic(MNEMONIC)
   const address = store.getKeyPair(11).address.toString()
   const credentials = join(dir, "credentials")
-  // systemd gives the directory mode 0500 and each credential mode 0400.
+  // systemd gives the directory mode 0500 and each credential mode 0400,
+  // and lets the service's user read it through an ACL, whose mask shows as
+  // the group's bits: 0440.
+  const credential = join(credentials, "relayer-password")
   await mkdir(credentials, { mode: 0o700 })
-  await writeFile(join(credentials, "relayer-password"), "correct horse", { mode: 0o400 })
+  await writeFile(credential, "correct horse", { mode: 0o400 })
+  await chmod(credential, 0o440)
   await chmod(credentials, 0o500)
   const key = { file: join(dir, "relayer.key.json"), passwordCredential: "relayer-password", index: 11, address }
   await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
   const env = { CREDENTIALS_DIRECTORY: credentials }
   assert.equal((await loadKey(key, env)).address.toString(), address)
+  await chmod(credential, 0o444)
+  await assert.rejects(loadKey(key, env), configError(/readable by others/))
+  await chmod(credential, 0o440)
   await assert.rejects(loadKey(key, {}), configError(/needs CREDENTIALS_DIRECTORY, which systemd sets/))
   await assert.rejects(loadKey({ ...key, passwordCredential: "other" }, env), /ENOENT/)
 })

@@ -707,8 +707,10 @@ own process. Its configuration file names:
 - and the operator's alert command.
 
 The service refuses a password file that its group or other users can read,
-a key file with weaker key derivation than the SDK's default, a password
-that does not open it, and an account with another address. A
+a credential that other users can read, a key file with weaker key
+derivation than the SDK's default, a password that does not open it, and
+an account with another address. (systemd lets the service's user read its
+credential through an ACL, whose mask shows as the group's bits.) A
 configuration, key, interface or budget state that it cannot start with
 ends it with exit status 78. With `--check` it checks them and opens the
 key, without connecting to any node. Each round reads the seven storage
