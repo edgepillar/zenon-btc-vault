@@ -15,7 +15,9 @@
 // proposal waits out the delay; systemd restarts the service, and the second
 // run finalizes that proposal. A second node that is down raises an alert in
 // each of the first three runs. Meanwhile spv-relayer@second.service relays
-// a second vault, deployed from the same module, from another account.
+// a second vault, deployed from the same module, from another account. That
+// vault starts with less storage quota than the instances' alert asks for, so
+// the second instance alerts until the flow buys more.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -73,6 +75,14 @@ const RELAYER_ACCOUNT = 11
 const SECOND_ACCOUNT = 12
 // The second instance polls less often: it only waits for the tip.
 const SECOND_INTERVAL_MS = 60_000
+// The storage quota that the flow buys for each vault, and the less that the
+// second vault starts with.
+const VAULT_STORAGE = 16_384n
+const SECOND_STORAGE = 4_096n
+// Each instance alerts while its vault has less storage quota left: 30 days
+// of the checkpoint hashes that a vault keeps, one of 96 bytes for every 48
+// blocks.
+const STORAGE_ALERT = 8_640
 // The relayer's systemd template units, the credential that each instance
 // loads from its own encrypted file, and the webhook's token, which the
 // instances share.
@@ -211,7 +221,7 @@ async function python<T>(args: string[]): Promise<T> {
   return JSON.parse(lines[lines.length - 1]) as T
 }
 
-async function deploy(ctx: Ctx): Promise<Vault> {
+async function deploy(ctx: Ctx, storage = VAULT_STORAGE): Promise<Vault> {
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
   prepareDeploy(wasm, iface, { interfaceEncodings: ctx.contracts.interfaceEncodings })
@@ -229,7 +239,7 @@ async function deploy(ctx: Ctx): Promise<Vault> {
     contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash: hex(sha3(wasm)), deployFee: plan.fee,
     wasmBytes: wasm.length, chunks: plan.chunkCount, deployInput: deployed.globalInputIndex,
   }
-  await (await buyStorage(ctx, vault, 16_384n)).at("latest")
+  await (await buyStorage(ctx, vault, storage)).at("latest")
   return vault
 }
 
@@ -292,6 +302,14 @@ async function spvVault(ctx: Ctx) {
     return read
   }
   const leaf = (name: string, keys: Args = []) => leafOf(contract, name, keys)
+  // A vault's storage quota, proven through the leaves of its contract view.
+  assert.ok(ctx.contracts.features.storageQuota, "The devnet keeps no storage quotas")
+  const quotaOf = async (target: string) => {
+    const read = await ctx.contracts.contract(target, "latest")
+    verified(read, 5)
+    assert.ok(read.result.quota !== null, `No contract holds code at ${target}`)
+    return read.result.quota
+  }
   const checkpoint = async () => {
     const read = await leaf("checkpoint_fields")
     // Until the first advance the vault starts at its constant regtest genesis.
@@ -497,7 +515,7 @@ async function spvVault(ctx: Ctx) {
       repository: repo, bitcoin: nodes, refresh: service.refresh,
       intervalMs: service.intervalMs, lagAlert: 3, plasmaLimit: PLASMA_LIMIT.toString(),
       budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(service.files, "budget.json") },
-      alert: ["python3", "-I", "-B", alertCommand, service.webhook],
+      alert: ["python3", "-I", "-B", alertCommand, service.webhook], storageAlert: STORAGE_ALERT,
     }
     await writeFile(service.config, JSON.stringify(config), { mode: 0o600 })
   }
@@ -914,9 +932,10 @@ async function spvVault(ctx: Ctx) {
     const toTheFork = await propose("to the fork's tip")
     assert.equal(toTheFork.checkpoint, 2 * MAX_ADVANCE)
     // While the delivery waits out its delay, the same module is deployed as
-    // a second vault, and the second instance starts relaying it, with Core
-    // alone, from the second vault's genesis checkpoint.
-    const secondVault = await deploy(ctx)
+    // a second vault, with less storage quota than the alert asks for, and
+    // the second instance starts relaying it, with Core alone, from the
+    // second vault's genesis checkpoint.
+    const secondVault = await deploy(ctx, SECOND_STORAGE)
     secondRelayer.contract = secondVault.contractId.toString()
     assert.notEqual(secondRelayer.contract, contract)
     assert.equal(secondVault.codeHash, vault.codeHash)
@@ -1012,10 +1031,21 @@ async function spvVault(ctx: Ctx) {
     // Meanwhile the second instance moved the second vault's checkpoint from
     // its genesis to block 48 and then to block 96, each after the delay.
     // Further moves would be shorter than its refresh interval of MAX_ADVANCE
-    // blocks, so it finds nothing to submit, and the flow stops it before the
-    // private branch. Both vaults hold the same blocks 48 and 96.
+    // blocks, so it finds nothing to submit. Its vault has had less storage
+    // quota left than its alert asks for since its first round; the flow buys
+    // more, the alert clears, and the flow stops it before the private branch.
+    // Both vaults hold the same blocks 48 and 96.
     await secondRun.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
-    await secondRun.next("find nothing to submit", idle)
+    const lastShort = await secondRun.next("find nothing to submit", idle)
+    const short = await quotaOf(secondRelayer.contract)
+    assert.equal(short.purchased, Number(SECOND_STORAGE))
+    assert.equal(lastShort.storageLeft, short.purchased - short.used)
+    await (await buyStorage(ctx, secondVault, VAULT_STORAGE)).at("latest")
+    const bought = await quotaOf(secondRelayer.contract)
+    assert.deepEqual(bought, { purchased: Number(SECOND_STORAGE + VAULT_STORAGE), used: short.used })
+    const cleared = await secondRun.next("clear the storage alert", (round) => !round.alerts.includes("storage"))
+    assert.equal(cleared.action, "idle")
+    assert.equal(cleared.storageLeft, bought.purchased - bought.used)
     assert.deepEqual(await secondRun.stop(), ["advance 48", "finalize 48", "advance 96", "finalize 96"])
     const secondFields = await leafOf(secondRelayer.contract, "checkpoint_fields")
     assert.ok(secondFields.result.value !== null)
@@ -1112,7 +1142,8 @@ async function spvVault(ctx: Ctx) {
       "success exited 0",
     ])
     // The second instance's account made its four calls for the second
-    // vault, in one run that the flow stopped, without an alert.
+    // vault, in one run that the flow stopped. It raised the storage alert in
+    // its first round and cleared it once the flow had bought more quota.
     const secondCalls = secondRelayer.calls
     assert.deepEqual(secondCalls.map((record) => `${record.method} ${record.status}`), [
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
@@ -1126,8 +1157,19 @@ async function spvVault(ctx: Ctx) {
     assert.equal(secondRelayer.automaticRestarts, 0)
     const secondEnds = await unitEnds(secondRelayer)
     assert.deepEqual(secondEnds, ["success exited 0"])
-    assert.deepEqual(secondRelayer.alerts, [])
-    assert.ok(secondRelayer.rounds.every((round) => round.alerts.length === 0))
+    const storageShort = `The vault has fewer than ${STORAGE_ALERT} bytes of storage quota left`
+    assert.deepEqual(secondRelayer.alerts, [
+      { key: "storage", state: "raised", message: storageShort }, { key: "storage", state: "cleared", message: storageShort },
+    ])
+    const clearedAt = secondRelayer.rounds.findIndex((round) => round.alerts.length === 0)
+    assert.ok(clearedAt > 0)
+    assert.ok(secondRelayer.rounds.slice(0, clearedAt).every((round) =>
+      round.alerts.join() === "storage" && round.storageLeft !== undefined && round.storageLeft < STORAGE_ALERT))
+    assert.ok(secondRelayer.rounds.slice(clearedAt).every((round) =>
+      round.alerts.length === 0 && round.storageLeft !== undefined && round.storageLeft >= STORAGE_ALERT))
+    // The first vault kept more quota than the alert asks for in every round.
+    const firstQuota = await quotaOf(contract)
+    assert.ok(firstRelayer.rounds.every((round) => round.storageLeft !== undefined && round.storageLeft >= STORAGE_ALERT))
     // No file of either instance holds a password or the webhook's token.
     for (const directory of [relayerFiles, ...instances.map((service) => service.files)]) {
       for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -1138,17 +1180,21 @@ async function spvVault(ctx: Ctx) {
       }
     }
     // The down node raised one alert in each of the first three runs of the
-    // first instance, and the operator's webhook received all three, each on
-    // its first attempt, with the token and the first instance's source.
+    // first instance. The operator's webhook received those three and the
+    // second instance's two, each on its first attempt, with the token and
+    // the instance's own source.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
     assert.deepEqual(firstRelayer.alerts, [down, down, down])
     const delivered = deliveries.slice(1)
-    assert.deepEqual(delivered.map(({ alert }) => ({ key: alert.key, state: alert.state, message: alert.message })),
-      firstRelayer.alerts)
-    for (const { authorization, alert } of delivered) {
-      assert.equal(authorization, `Bearer ${alertToken}`)
-      assert.equal(alert.source, firstRelayer.source)
-      assert.equal(alert.text, `${firstRelayer.source}: ${alert.key} ${alert.state}: ${alert.message}`)
+    assert.equal(delivered.length, firstRelayer.alerts.length + secondRelayer.alerts.length)
+    for (const service of instances) {
+      const theirs = delivered.filter(({ alert }) => alert.source === service.source)
+      assert.deepEqual(theirs.map(({ alert }) => ({ key: alert.key, state: alert.state, message: alert.message })),
+        service.alerts)
+      for (const { authorization, alert } of theirs) {
+        assert.equal(authorization, `Bearer ${alertToken}`)
+        assert.equal(alert.text, `${service.source}: ${alert.key} ${alert.state}: ${alert.message}`)
+      }
     }
     assert.equal(webhookRequests, deliveries.length + 1)
     assert.equal(firstRelayer.undelivered + secondRelayer.undelivered, 0)
@@ -1173,15 +1219,16 @@ async function spvVault(ctx: Ctx) {
           webhook: "loopback", credential: ALERT_CREDENTIAL, failureUnit: firstRelayer.failureUnit,
           unitFailed: unitFailed.message, requests: webhookRequests, delivered: deliveries.length,
         },
+        storage: { alert: STORAGE_ALERT, quota: firstQuota },
       },
       secondVault: {
         contract: secondRelayer.contract, deployInput: secondVault.deployInput, checkpoint: 2 * MAX_ADVANCE,
-        kept: secondKept,
+        kept: secondKept, storage: { bought: [Number(SECOND_STORAGE), Number(VAULT_STORAGE)], short, quota: bought },
         relayer: {
           unit: secondRelayer.unit, account: secondRelayer.key.address.toString(), refresh: secondRelayer.refresh,
           intervalMs: secondRelayer.intervalMs, starts: secondRelayer.starts, exits: secondRelayer.exits,
           ends: secondEnds, budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent: secondSpent },
-          calls: secondCalls, rounds: secondRelayer.rounds,
+          alerts: secondRelayer.alerts, calls: secondCalls, rounds: secondRelayer.rounds,
         },
       },
       delivery: {
