@@ -882,40 +882,46 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `a24d9ed`; the flow took 79 minutes once the devnet was
+The run passed at `4a6b175`; the flow took 76 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 130 and was finalized
-after Momentum 160. The claim executed at Momentum 261 and the proposal of
-block 96 at 282, so the two delays ran together, and the delivery succeeded
-after Momentum 321. Before step 2 the transient check and the unit with
+records. The first proposal executed at Momentum 126 and was finalized
+after Momentum 156. The claim executed at Momentum 248 and the proposal of
+block 96 at 268, so the two delays ran together, and the delivery succeeded
+after Momentum 308. Before step 2 the transient check and the unit with
 `--check` each printed the relayer's address, the contract, one node and no
 spent calls, and the unit with another account's address ended with 78 and
-stayed `failed/failed` with no restart. The relayer's first round, at
-Momentum 365, finalized block 96, and it proposed block 113 at 376. Its
-round at 386 found that proposal waiting, and the flow killed it then, with
-both calls in the budget's file. systemd started the second run about 30
-seconds later, with those two calls. Its first round, at 389, found the
-proposal in the vault's state and waited, and its round at 406, when the
-delay ended, finalized block 113. Its round at 417, before the `extend`
-stage mined block 121, found nothing to submit. It proposed block 114 at 420
-and finalized it at 450, when that delay ended, and its round at 461 found
-nothing to submit. The private branch's proposal executed at Momentum 462.
-The third run's answer at 472 replaced it and restarted the delay. Block 116
-could be finalized after Momentum 502, and the fourth run finalized it in
-its first round, at 512. Its round at 523 found nothing to submit. The
+stayed `failed/failed` with no restart. The failure unit then posted
+`spv-relayer.service failed with exit-code, exited 78`, and the webhook took
+it on the second attempt. The relayer's first round, at Momentum 349,
+finalized block 96, and it proposed block 113 at 360. Its round at 369
+found that proposal waiting, and the flow killed it then, with both calls
+in the budget's file. systemd started the second run about 30 seconds
+later, with those two calls. Its first round, at 372, found the proposal in
+the vault's state and waited, and its round at 390, when the delay ended,
+finalized block 113. Its round at 400, before the `extend` stage mined
+block 121, found nothing to submit. It proposed block 114 at 402 and
+finalized it at 432, when that delay ended, and its round at 442 found
+nothing to submit. The private branch's proposal executed at Momentum 443.
+The third run's answer at 453 replaced it and restarted the delay. Block
+116 could be finalized after Momentum 483, and the fourth run finalized it
+in its first round, at 493. Its round at 503 found nothing to submit. The
 relayer's seven calls used 14,158,591 gas of its budget, and the four runs
 started with 0, 2, 5 and 6 calls spent. The down node raised its alert in
 the first round of each of the first three runs, and the fourth run raised
-none. The unit's `ExecStopPost` recorded six ends: `success exited 0` for
-the check, `exit-code exited 78` for the refused start, `signal killed KILL`
-for the first run, and `success exited 0` for each of the three stops.
-Every call used the same gas, with the same evidence, as in the run at
-`64722b6`, where the relayer ran with an encrypted key file and a password
-file and the flow started it again after the crash, in the run at
-`4815f4a`, where it ran as its own process without a crash, in the runs at
-`041580f`, `eb8bfdd` and `002b349`, where it ran inside the flow, and in
-the run at `7a6f504`, where the flow made each checkpoint call itself.
+none. The webhook received five requests, each with the token, and took
+four alerts: the failure unit's and the relayer's three, each of the three
+on its first attempt. No run left an alert in its outbox. The unit's
+`ExecStopPost` recorded six ends: `success exited 0` for the check,
+`exit-code exited 78` for the refused start, `signal killed KILL` for the
+first run, and `success exited 0` for each of the three stops. Every call
+used the same gas, with the same evidence, as in the run at `a24d9ed`,
+where systemd ran the relayer without a webhook, in the run at `64722b6`,
+where it ran with an encrypted key file and a password file and the flow
+started it again after the crash, in the run at `4815f4a`, where it ran as
+its own process without a crash, in the runs at `041580f`, `eb8bfdd` and
+`002b349`, where it ran inside the flow, and in the run at `7a6f504`, where
+the flow made each checkpoint call itself.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -933,7 +939,7 @@ starts, exits, alerts, budget and supervisor: its unit, its credential, the
 checks before the first run, the automatic restarts and each end of the
 unit, and its alert channel: the webhook's requests, its deliveries and the
 failure unit's alert.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50271758447/job/155055641306)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -948,10 +954,11 @@ the flow's account and with one node. The tenth, at `4815f4a`, ran it as its
 own process in three runs, with a plaintext key file and no crash. The
 eleventh, at `64722b6`, ran it with an encrypted key file and a password
 file, and started it again by hand after the crash. Two attempts under
-systemd stopped before this run. At `5eb14c9` the service refused its
-credential, whose group bits show the ACL that lets the service's user read
-it. At `15e85ff` the flow could not read how the stopped second run ended,
-because systemd had unloaded the inactive unit.
+systemd stopped after it. At `5eb14c9` the service refused its credential,
+whose group bits show the ACL that lets the service's user read it. At
+`15e85ff` the flow could not read how the stopped second run ended, because
+systemd had unloaded the inactive unit. The twelfth, at `a24d9ed`, ran the
+relayer under systemd before its alerts reached a webhook.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -965,6 +972,7 @@ because systemd had unloaded the inactive unit.
 · [Eleventh devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50211333778/job/154856350540)
 · [Stopped attempt at `5eb14c9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50227168170/job/154908331475)
 · [Stopped attempt at `15e85ff`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50240268725/job/154950953990)
+· [Twelfth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
