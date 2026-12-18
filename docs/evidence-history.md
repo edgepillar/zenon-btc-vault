@@ -267,6 +267,26 @@ receipt matches the copy at `38290b9` byte for byte.
 [2026-12-18 header time manifest](evidence-archive-manifest-2026-12-18-spv-header-time.json) ·
 [2026-12-18 header time checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-header-time)
 
+On 2026-12-18 a nineteenth supplement added the seventeenth devnet run with
+its receipt artifact, and the Zeno checks run whose `spv-vault` job printed
+the executor tests' gas at the same revision. Each admission and refund
+depth must now also carry the work of its blocks at the checkpoint's
+difficulty, and the verifier keeps the block work of each period instead of
+dividing again. The module grew by 1,321 bytes to code hash `1ad926fc…` and
+took five deployment chunks instead of four, so every call ran one batch
+and one input later than in the sixteenth, and two later from the second
+vault's deployment on. The contract IDs follow from those inputs, so the
+funding, the refund, the Bitcoin blocks from 102 up and the proposals from
+block 113 up have other hashes; every height stayed the same. Calls that
+checked a depth used 162,502 to 162,510 gas less and proposals 165,114 to
+165,208 less. Calls without evidence used 7,359 or 7,360 gas more, and the
+finalizations, the hold and the repeated proposal 10,288 to 10,382 more.
+Both relayer instances took the same action in each round, with the same
+alerts and storage quota, and the Momentums came up to seven later. The
+receipt matches the copy at `a4e6cbd` byte for byte.
+[2026-12-18 checkpoint work manifest](evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json) ·
+[2026-12-18 checkpoint work checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-checkpoint-work)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
