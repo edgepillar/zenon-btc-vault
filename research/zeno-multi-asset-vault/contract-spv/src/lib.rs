@@ -25,9 +25,9 @@
 
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    BestTip, ChainPoint, FinalChain, FundingTerms, HeaderChain, Inclusion, Network, RefundTerms,
-    TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding, split_evidence,
-    split_final_evidence,
+    BestTip, ChainHashes, ChainPoint, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
+    RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding,
+    split_evidence, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -384,6 +384,7 @@ mod vault {
     fn presented<'a>(
         ctx: &Ctx,
         evidence: &'a [u8],
+        hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
         let (headers, proof) = split_evidence(evidence)?;
         let base = checkpoint(ctx);
@@ -397,7 +398,7 @@ mod vault {
                 chain_work: base.chain_work,
             },
         };
-        let chain = HeaderChain::verify(NETWORK, base, headers)?;
+        let chain = HeaderChain::verify(NETWORK, base, headers, hashes)?;
         chain.check_time(ctx.momentum().time)?;
         chain.check_fork_choice(&best)?;
         Ok((chain, proof))
@@ -502,7 +503,8 @@ mod vault {
     /// heavy, replaces it.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
-        let (chain, _) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         if let Some(pending) = pending_checkpoint(ctx) {
             if chain.hash_at(pending.height) == Some(pending.hash) {
                 return Err(VaultError::CheckpointPending);
@@ -538,7 +540,8 @@ mod vault {
         if ctx.momentum().height < proposed.saturating_add(CHECKPOINT_DELAY) {
             return Err(VaultError::CheckpointTooEarly);
         }
-        let (chain, _) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         if chain.hash_at(point.height) != Some(point.hash) {
             return Err(VaultError::PendingCheckpointDropped);
         }
@@ -643,7 +646,8 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
-        let (chain, proof) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(FUNDING_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,
@@ -949,7 +953,8 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let terms = unrecorded_refund_terms(ctx, &outpoint)?;
-        let (chain, proof) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_witness(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &WitnessProof::decode(proof)?,
@@ -989,7 +994,8 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let (anchor, height, recorded) = holdable_anchor(ctx, &outpoint, expected_revision)?;
-        let (chain, _) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         chain.check_reorganized(
             Work::from_be_bytes(recorded.to_be_bytes()),
             &anchor.to_bytes(),
@@ -1035,7 +1041,8 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = held_refund(ctx, &outpoint, expected_revision)?;
-        let (chain, proof) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,
@@ -1085,7 +1092,8 @@ mod vault {
         let outpoint = (funding_txid, funding_vout);
         held_refund(ctx, &outpoint, expected_revision)?;
         let terms = refund_terms(ctx, &outpoint)?;
-        let (chain, proof) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_witness(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &WitnessProof::decode(proof)?,
@@ -1162,7 +1170,8 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
-        let (chain, proof) = presented(ctx, evidence)?;
+        let mut hashes = ChainHashes::new();
+        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,

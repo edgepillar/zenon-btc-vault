@@ -3,7 +3,12 @@
 //! difficulty fell by 27.9 percent.
 
 use bitcoin::hashes::Hash;
-use vault_spv::{ChainPoint, Depth, Error, HeaderChain, Network, U256};
+use vault_spv::{ChainHashes, ChainPoint, Depth, Error, HeaderChain, Network, U256};
+
+/// Room for a chain's hashes that lives as long as the test.
+fn hashes() -> &'static mut ChainHashes {
+    Box::leak(Box::default())
+}
 
 const RETARGET_HEIGHT: u32 = 689_472;
 
@@ -45,8 +50,12 @@ fn checkpoint(period_start: &Block, last: &Block) -> ChainPoint {
     }
 }
 
+/// The blocks' compact records, as a call's evidence carries them.
 fn headers(blocks: &[Block]) -> Vec<u8> {
-    blocks.iter().flat_map(|block| block.header).collect()
+    blocks
+        .iter()
+        .flat_map(|block| vault_spv::compact_header(&block.header))
+        .collect()
 }
 
 #[test]
@@ -60,7 +69,7 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
     // The verifier derives the eased bits from the ending period, as
     // Bitcoin Core does.
     let all = headers(above);
-    let chain = HeaderChain::verify(Network::Bitcoin, base, &all).unwrap();
+    let chain = HeaderChain::verify(Network::Bitcoin, base, &all, hashes()).unwrap();
     let before = chain.header_at(RETARGET_HEIGHT - 1);
     assert!(before.is_none(), "the checkpoint is not among the headers");
     assert_eq!(base.bits, 0x170e_1ef9);
@@ -68,6 +77,21 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
         chain.header_at(RETARGET_HEIGHT).unwrap().bits(),
         0x1713_98ce
     );
+    // The records carry no bits, so each block hashes to its mainnet hash
+    // only with the bits that the verifier derived.
+    for block in above {
+        let hash = bitcoin::hashes::sha256d::Hash::hash(&block.header).to_byte_array();
+        assert_eq!(
+            chain.hash_at(block.height),
+            Some(hash),
+            "height {}",
+            block.height
+        );
+        assert_eq!(
+            chain.header_at(block.height).unwrap().to_bytes(),
+            block.header
+        );
+    }
 
     // The depth asks for seven blocks' work at the checkpoint's bits, as
     // rust-bitcoin computes a header's work.
@@ -89,7 +113,7 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
         (10, Ok(())),
     ] {
         let presented = headers(&above[..count]);
-        let chain = HeaderChain::verify(Network::Bitcoin, base, &presented).unwrap();
+        let chain = HeaderChain::verify(Network::Bitcoin, base, &presented, hashes()).unwrap();
         let depth = chain.depth_at_checkpoint(7).unwrap();
         assert_eq!(
             chain.buried(RETARGET_HEIGHT, &depth).map(|_| ()),
@@ -107,7 +131,7 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
     // A funding admission's two confirmations need three blocks.
     for (count, expected) in [(2, Err(Error::InsufficientWork)), (3, Ok(()))] {
         let presented = headers(&above[..count]);
-        let chain = HeaderChain::verify(Network::Bitcoin, base, &presented).unwrap();
+        let chain = HeaderChain::verify(Network::Bitcoin, base, &presented, hashes()).unwrap();
         let depth = chain.depth_at_checkpoint(2).unwrap();
         assert_eq!(
             chain.buried(RETARGET_HEIGHT, &depth).map(|_| ()),
@@ -119,7 +143,7 @@ fn a_difficulty_drop_above_the_checkpoint_asks_for_more_blocks() {
     // Once the checkpoint passes the retarget, seven blocks suffice again.
     let passed = chain.point_at(RETARGET_HEIGHT).unwrap();
     let presented = headers(&above[1..8]);
-    let chain = HeaderChain::verify(Network::Bitcoin, passed, &presented).unwrap();
+    let chain = HeaderChain::verify(Network::Bitcoin, passed, &presented, hashes()).unwrap();
     let depth = chain.depth_at_checkpoint(7).unwrap();
     chain.buried(RETARGET_HEIGHT + 1, &depth).unwrap();
 }

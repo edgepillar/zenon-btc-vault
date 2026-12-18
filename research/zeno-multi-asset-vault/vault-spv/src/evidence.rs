@@ -1,4 +1,4 @@
-use crate::chain::{Depth, Header, HeaderChain};
+use crate::chain::{Depth, HeaderChain, COMPACT_HEADER_SIZE, HEADER_SIZE};
 use crate::hash::sha256d_parts;
 use crate::merkle::branch_root;
 use crate::transaction::Transaction;
@@ -128,22 +128,30 @@ impl<'a> WitnessProof<'a> {
     }
 }
 
-/// Splits one call argument into headers and a proof:
-/// `header_count u16 | header_count * 80 bytes | proof`.
-pub fn split_evidence(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+/// Takes `header_count u16 | header_count * size bytes` and returns the
+/// headers and the rest.
+fn split_headers(bytes: &[u8], size: usize) -> Result<(&[u8], &[u8]), Error> {
     let mut cursor = Cursor(bytes);
     let count = u16::from_be_bytes(cursor.take(2)?.try_into().expect("2 bytes"));
-    let headers = cursor.take(usize::from(count) * crate::HEADER_SIZE)?;
+    let headers = cursor.take(usize::from(count) * size)?;
     Ok((headers, cursor.0))
 }
 
+/// Splits one call argument into compact headers above the checkpoint and
+/// a proof: `header_count u16 | header_count * 44 bytes | proof`.
+pub fn split_evidence(bytes: &[u8]) -> Result<(&[u8], &[u8]), Error> {
+    split_headers(bytes, COMPACT_HEADER_SIZE)
+}
+
 /// Splits a final proof's argument into the stored checkpoint's height, the
-/// headers that link up to it and a proof:
+/// full headers that link up to it and a proof:
 /// `checkpoint_height u32 | header_count u16 | header_count * 80 bytes | proof`.
+/// A link's lowest header carries the hash below it, which no stored
+/// checkpoint fixes, so final links keep whole headers.
 pub fn split_final_evidence(bytes: &[u8]) -> Result<(u32, &[u8], &[u8]), Error> {
     let mut cursor = Cursor(bytes);
     let height = cursor.u32()?;
-    let (headers, proof) = split_evidence(cursor.0)?;
+    let (headers, proof) = split_headers(cursor.0, HEADER_SIZE)?;
     Ok((height, headers, proof))
 }
 
@@ -165,7 +173,7 @@ impl<'a> HeaderChain<'a> {
         proof: &TxProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
         let header = self.buried(proof.height, depth)?;
-        let (tx, txid) = prove_txid(&header, proof)?;
+        let (tx, txid) = prove_txid(header.merkle_root(), proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 
@@ -177,7 +185,7 @@ impl<'a> HeaderChain<'a> {
         proof: &WitnessProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
         let header = self.buried(proof.height, depth)?;
-        let (tx, txid) = prove_wtxid(&header, proof)?;
+        let (tx, txid) = prove_wtxid(header.merkle_root(), proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 
@@ -194,12 +202,12 @@ impl<'a> HeaderChain<'a> {
 
 /// Proves a transaction's txid against a block header's Merkle root.
 pub(crate) fn prove_txid<'a>(
-    header: &Header<'_>,
+    merkle_root: &[u8; 32],
     proof: &TxProof<'a>,
 ) -> Result<(Transaction<'a>, [u8; 32]), Error> {
     let tx = parse_leaf(proof.tx)?;
     let txid = tx.txid();
-    if branch_root(txid, proof.index, proof.branch)? != *header.merkle_root() {
+    if branch_root(txid, proof.index, proof.branch)? != *merkle_root {
         return Err(Error::MerkleMismatch);
     }
     Ok((tx, txid))
@@ -208,7 +216,7 @@ pub(crate) fn prove_txid<'a>(
 /// Proves a transaction with its witnesses through the BIP141 commitment
 /// of a block, and returns it with its txid.
 pub(crate) fn prove_wtxid<'a>(
-    header: &Header<'_>,
+    merkle_root: &[u8; 32],
     proof: &WitnessProof<'a>,
 ) -> Result<(Transaction<'a>, [u8; 32]), Error> {
     // Equal depths bind both branches to one tree, and position 0 is
@@ -221,7 +229,7 @@ pub(crate) fn prove_wtxid<'a>(
     if coinbase.input_count() != 1 || input.prev_txid != &[0; 32] || input.prev_vout != u32::MAX {
         return Err(Error::WitnessCommitment);
     }
-    if branch_root(coinbase.txid(), 0, proof.coinbase_branch)? != *header.merkle_root() {
+    if branch_root(coinbase.txid(), 0, proof.coinbase_branch)? != *merkle_root {
         return Err(Error::MerkleMismatch);
     }
     // BIP141: the commitment is the last output that carries the prefix.

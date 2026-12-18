@@ -7,7 +7,10 @@ extern crate std;
 use std::println;
 use std::vec::Vec;
 
-use vault_spv::{ChainPoint, MAX_FUTURE_BLOCK_TIME, Network};
+use vault_spv::{
+    COMPACT_HEADER_SIZE, ChainHashes, ChainPoint, HeaderChain, MAX_FUTURE_BLOCK_TIME, Network,
+    compact_header,
+};
 use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
@@ -17,7 +20,7 @@ use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, QSR, ZNN};
 const FIXTURE: &str = include_str!("../fixture.txt");
 
 // vault-spv error indexes that `VaultError::Bitcoin` carries.
-const DISCONNECTED: u8 = 1;
+const INSUFFICIENT_PROOF_OF_WORK: u8 = 3;
 const STALE_CHAIN: u8 = 4;
 const BLOCK_NOT_IN_CHAIN: u8 = 6;
 const FUNDING_MISMATCH: u8 = 12;
@@ -386,7 +389,8 @@ fn spv_evidence_replaces_each_registrar_attestation() {
 
     // The chain that recorded the anchor cannot put it on hold.
     let stale = bytes("stale");
-    let stale_headers = &stale[..2 + 80 * usize::from(u16::from_be_bytes([stale[0], stale[1]]))];
+    let stale_headers =
+        &stale[..2 + COMPACT_HEADER_SIZE * usize::from(u16::from_be_bytes([stale[0], stale[1]]))];
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     domain
         .call(
@@ -570,7 +574,9 @@ fn spv_evidence_replaces_each_registrar_attestation() {
             (hold.as_slice(),),
         )
         .assert_error(&VaultError::NoPendingCheckpoint);
-    // Evidence must now start at the new checkpoint.
+    // Evidence must now start at the new checkpoint. The verifier hashes
+    // each compact record onto the hash below it, so records that start
+    // elsewhere stand for other blocks, which miss the target here.
     domain
         .call(
             &contract,
@@ -578,7 +584,7 @@ fn spv_evidence_replaces_each_registrar_attestation() {
             "advance_checkpoint",
             (hold.as_slice(),),
         )
-        .assert_error(&bitcoin(DISCONNECTED));
+        .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
 }
 
 #[test]
@@ -624,13 +630,15 @@ fn a_heavier_chain_replaces_a_checkpoint_proposed_on_a_private_branch() {
         &heights(&public, 11, 17),
     )
     .assert_error(&VaultError::Checkpoint);
+    // The private branch's records are hashed onto the public block 10, so
+    // they stand for other blocks, which miss the target.
     call(
         &mut domain,
         &relayer,
         "advance_checkpoint",
         &heights(&private, 11, 16),
     )
-    .assert_error(&bitcoin(DISCONNECTED));
+    .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
 }
 
 #[test]
@@ -740,13 +748,22 @@ fn two_vaults_authorize_only_their_recorded_terms_once() {
     }
 }
 
-/// The headers and proof of a fixture evidence argument. The headers run
-/// from height 1.
+/// The whole headers and the proof of a fixture evidence argument. The
+/// headers run from height 1. The fixture carries their compact records,
+/// so the whole headers come from the chain that the verifier rebuilds
+/// from the regtest genesis block.
 fn parts(name: &str) -> (Vec<u8>, Vec<u8>) {
     let evidence = bytes(name);
     let count = usize::from(u16::from_be_bytes([evidence[0], evidence[1]]));
-    let end = 2 + 80 * count;
-    (evidence[2..end].to_vec(), evidence[end..].to_vec())
+    let end = 2 + COMPACT_HEADER_SIZE * count;
+    let genesis = ChainPoint::genesis(Network::Regtest);
+    let mut hashes = std::boxed::Box::<ChainHashes>::default();
+    let chain =
+        HeaderChain::verify(Network::Regtest, genesis, &evidence[2..end], &mut hashes).unwrap();
+    let headers = (1..=chain.tip().height)
+        .flat_map(|height| chain.header_at(height).unwrap().to_bytes())
+        .collect();
+    (headers, evidence[end..].to_vec())
 }
 
 /// The headers of heights `from..=to` from headers that start at height 1.
@@ -754,19 +771,26 @@ fn heights(headers: &[u8], from: usize, to: usize) -> Vec<u8> {
     headers[80 * (from - 1)..80 * to].to_vec()
 }
 
-/// A final proof: the stored checkpoint's height, then the evidence.
+/// A final proof: the stored checkpoint's height, then the whole headers
+/// that link up to it and the proof.
 fn final_evidence(checkpoint_height: u32, headers: &[u8], proof: &[u8]) -> Vec<u8> {
     let mut bytes = checkpoint_height.to_be_bytes().to_vec();
-    bytes.extend(evidence(headers, proof));
+    bytes.extend(u16::try_from(headers.len() / 80).unwrap().to_be_bytes());
+    bytes.extend(headers);
+    bytes.extend(proof);
     bytes
 }
 
+/// Evidence above the checkpoint from whole headers: their count, their
+/// compact records and the proof.
 fn evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
     let mut bytes = u16::try_from(headers.len() / 80)
         .unwrap()
         .to_be_bytes()
         .to_vec();
-    bytes.extend(headers);
+    for header in headers.as_chunks::<80>().0 {
+        bytes.extend(compact_header(header));
+    }
     bytes.extend(proof);
     bytes
 }
