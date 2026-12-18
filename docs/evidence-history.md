@@ -287,6 +287,31 @@ receipt matches the copy at `a4e6cbd` byte for byte.
 [2026-12-18 checkpoint work manifest](evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json) ·
 [2026-12-18 checkpoint work checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-checkpoint-work)
 
+On 2026-12-19 a twentieth supplement added the eighteenth devnet run with
+its receipt artifact, attempt 1 of the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas, and the regtest run that verified the
+pinned mainnet headers with compact records. In that attempt the
+`execution` job timed out while building and passed on the rerun, which
+the supplement leaves out; the `spv-vault` job ran only in attempt 1. Above
+the checkpoint, evidence now carries each header as a 44-byte record, which
+the verifier rebuilds with the parent's hash and the bits it derives, and a
+payload holds 185 headers instead of 102. The module grew by 1,182 bytes to
+code hash `0250b007…` and still took five deployment chunks, so every call
+ran in the same batch and at the same input as in the seventeenth, and the
+contract IDs, the Bitcoin blocks and the proposals kept their hashes. The
+first proposals presented each chain up to its tip, 114 and 120 headers
+instead of 102, and the calls that presented as many headers as before
+carried 41 to 45 percent less evidence. Every header now costs 50,494 gas
+more than in the matching test on Core's blocks. Calls without evidence
+used 5,865 gas more, and the finalizations and the hold 1,413 gas more for
+each header and about 38,930 more besides. Both relayer instances took the
+same action in each round, with the same alerts and storage quota, though
+the flow killed the first run before it found its proposal waiting, so the
+first instance had one round fewer. The Momentums came up to one later. The
+receipt matches the copy at `c37bb52` byte for byte.
+[2026-12-19 compact headers manifest](evidence-archive-manifest-2026-12-19-spv-compact-headers.json) ·
+[2026-12-19 compact headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-compact-headers)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
