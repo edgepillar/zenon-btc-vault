@@ -70,7 +70,7 @@ fn advance_past_maturity(domain: &mut TestDomain, contract: &Contract) {
 
 #[test]
 fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -208,7 +208,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
 
 #[test]
 fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -317,7 +317,7 @@ fn stored_checkpoint(domain: &mut TestDomain, contract: &Contract, height: u32) 
 
 #[test]
 fn advances_keep_one_checkpoint_hash_per_48_blocks() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);

@@ -21,7 +21,9 @@ mod transaction;
 mod u256;
 mod vault;
 
-pub use chain::{BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE};
+pub use chain::{
+    BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME,
+};
 pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;
 pub use merkle::MAX_BRANCH_DEPTH;
@@ -66,4 +68,6 @@ pub enum Error {
     BlockStillInChain,
     /// The headers do not end at the stored checkpoint they name.
     UnknownCheckpoint,
+    /// A header's time is more than two hours after the caller's clock.
+    TimeTooNew,
 }

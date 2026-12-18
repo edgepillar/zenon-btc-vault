@@ -7,6 +7,9 @@ use crate::{Error, U256};
 pub const HEADER_SIZE: usize = 80;
 const RETARGET_INTERVAL: u32 = 2016;
 const TARGET_TIMESPAN: u64 = 14 * 24 * 60 * 60;
+/// How far a header's time may run ahead of the clock that checks it, in
+/// seconds: Bitcoin Core's `MAX_FUTURE_BLOCK_TIME`.
+pub const MAX_FUTURE_BLOCK_TIME: u64 = 2 * 60 * 60;
 
 /// The consensus profile whose difficulty rules a chain must follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -262,6 +265,22 @@ impl<'a> HeaderChain<'a> {
         // A successor's link field is the hash its check already compared.
         self.header_at(height.checked_add(1)?)
             .map(|header| *header.prev_hash())
+    }
+
+    /// Refuses a header whose time is more than `MAX_FUTURE_BLOCK_TIME`
+    /// after `now`, as Bitcoin Core refuses a block that far ahead of its
+    /// clock. The time of a period's last block sets the next period's
+    /// difficulty, so without this bound a private branch across a retarget
+    /// could forge that time and mine the next blocks at up to a quarter of
+    /// the difficulty. With it, the period can end at most two hours late.
+    pub fn check_time(&self, now: u64) -> Result<(), Error> {
+        let latest = now.saturating_add(MAX_FUTURE_BLOCK_TIME);
+        for raw in self.headers.as_chunks::<HEADER_SIZE>().0 {
+            if u64::from(Header(raw).time()) > latest {
+                return Err(Error::TimeTooNew);
+            }
+        }
+        Ok(())
     }
 
     /// Work of the block at `height` and its descendants up to the tip.
