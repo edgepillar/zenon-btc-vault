@@ -60,6 +60,10 @@ LoadCredentialEncrypted=alert-token:/etc/spv-relayer/alert-token.cred
 Restart=on-failure
 RestartSec=30s
 RestartPreventExitStatus=78
+# An automatic restart goes straight back to activating, so OnFailure= runs
+# only when systemd will not restart the service. Before systemd 254, which
+# added RestartMode=, it also runs on a failure that systemd restarts.
+RestartMode=direct
 # SIGTERM, to the service alone, lets the round in progress finish with its
 # own child processes. A round can wait ten minutes for its call's receipt,
 # and the service then gives the alert command up to a minute.

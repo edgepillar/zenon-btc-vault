@@ -92,6 +92,9 @@ class FailureUnitTest(unittest.TestCase):
 
     def test_is_started_when_the_relayer_fails(self):
         self.assertEqual(self.relayer["Unit"]["OnFailure"], "spv-relayer-failure.service")
+        # Only when systemd will not restart the relayer: an automatic restart
+        # skips OnFailure=.
+        self.assertEqual(self.relayer["Service"]["RestartMode"], "direct")
         self.assertEqual(self.failure["Type"], "oneshot")
         self.assertEqual(self.failure["User"], self.relayer["Service"]["User"])
 
