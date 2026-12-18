@@ -206,6 +206,21 @@ ended, because systemd had unloaded it.
 [2026-12-18 relayer systemd manifest](evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json) ·
 [2026-12-18 relayer systemd checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-systemd)
 
+On 2026-12-18 a fifteenth supplement added the thirteenth devnet run with
+its receipt artifact. Its relayer delivers each alert to the operator's
+webhook through `spv_alert.py`, with a token that is an encrypted
+credential too, and keeps undelivered alerts in an outbox. The flow serves
+the webhook on the loopback interface and answers its first request with
+503. When the unit refuses another account's address with exit status 78,
+`spv-relayer-failure.service` posts that the unit failed, and the webhook
+takes it on the second attempt. systemd restarts the killed first run
+without starting the failure unit. The webhook received five requests,
+each with the token, and took that alert and the relayer's three. Every
+call used the same gas, with the same evidence, as in the twelfth. The
+receipt matches the copy at `e84d6de` byte for byte.
+[2026-12-18 relayer alerts manifest](evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json) ·
+[2026-12-18 relayer alerts checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-alerts)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
