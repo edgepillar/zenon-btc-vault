@@ -61,19 +61,20 @@ SHORTEST_DELAY = 30
 # checkpoint to the tip. A relayer that moves the checkpoint MAX_ADVANCE
 # blocks at a time leaves the depth, the cap and the delay's blocks there.
 # One that proposes again after every finalization leaves the depth and two
-# delays' blocks. 95 headers leave about 590 bytes of the 8,192-byte payload
-# for the call's other arguments and its transaction proof, enough on the
-# regtest chains. An advance alone holds 102 headers.
-PROOF_HEADERS = 95
-ADVANCE_HEADERS = 102
-DEPTHS = (7, 15, 23, 31, 39, 47)
+# delays' blocks. Above the checkpoint a call carries 44-byte compact
+# headers, and 172 of them leave 624 bytes of the 8,192-byte payload for the
+# call's other arguments and its transaction proof, enough on the regtest
+# chains. An advance alone holds 185 headers.
+PROOF_HEADERS = 172
+ADVANCE_HEADERS = 185
+DEPTHS = (7, 31, 55, 79, 103, 123)
 # Delays for a relayer that proposes after every finalization. An hour or
 # more leaves relayers time to answer a proposal.
 CADENCE_DELAYS = (360, 720, 1080, 1440)
 # The gas of a proposal and of a finalization on Core's blocks over 8 and
 # 54 headers, from the contract tests that `registrar-spv.md` quotes.
-ADVANCE_GAS = ((8, 1_246_041), (54, 3_503_767))
-FINALIZE_GAS = ((8, 1_315_205), (54, 3_607_896))
+ADVANCE_GAS = ((8, 1_294_602), (54, 3_617_326))
+FINALIZE_GAS = ((8, 1_365_439), (54, 3_722_994))
 
 
 def expected_blocks(momentums):
