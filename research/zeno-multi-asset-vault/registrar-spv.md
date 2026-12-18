@@ -884,12 +884,20 @@ caller sets a limit, a vault with less storage quota left than the limit.
 Each round reports the quota left when the view carries it. A budget
 counts each call's gas over a window, such as a day. It withholds calls
 while the calls in the window have used its limit, so the last call can
-overrun the limit by its own gas. A relayer set to keep running alerts on
-`disconnected` and on a failed round, such as a read that failed, and tries
-again after its interval. Otherwise either one stops it.
+overrun the limit by its own gas. It never withholds an answer to a
+proposal that the node's chain does not hold: that proposal could be
+finalized once its delay passed, so the relayer answers it and keeps the
+budget's alert raised. Each answer needs new blocks, because the node's
+chain must carry more work than the vault's best tip, so answers can
+overrun a budget by at most one call per block. A relayer set to keep
+running alerts on `disconnected` and on a failed round, such as a read that
+failed, and tries again after its interval. Otherwise either one stops it.
 A caller can also stop the loop between rounds.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
-rounds, and the release workflow runs it before the devnet flow.
+rounds. The release workflow runs it before the devnet flow, and
+[`check-relayer.sh`](check-relayer.sh) runs it with the same type check on
+the pinned devnet's packages in the `spv-relayer` job of every pull
+request's checks.
 
 [`spv-relayer-service.ts`](spv-relayer-service.ts) runs the relayer as its
 own process. Its configuration file names:
@@ -936,7 +944,7 @@ delivered, as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
 configuration, the key file with its password file or credential, `--check`
 and exit status 78, the budget's file, the alert command with its timeout,
-and the outbox.
+and the outbox; the same two runs check it.
 
 [`spv_alert.py`](../../vault_evidence/spv_alert.py) is an alert command that
 posts each alert to the operator's webhook as JSON. It adds the
@@ -1419,4 +1427,4 @@ before the evidence is read, at 11 and 8 percent.
   at any hour and a run on a public network. Moving each vault's checkpoint
   in 48-block steps costs about 22 million gas a day, and the relayer must
   answer, within the checkpoint delay, any proposal that the public chain
-  does not hold.
+  does not hold. It answers even once its budget is spent.
