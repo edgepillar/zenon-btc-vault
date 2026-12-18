@@ -67,6 +67,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-storage.json":
         ("5118faa18bae52138748042f5a67ee1900a8fe6ef228a6601d0d44f190cb8cb1",
          "manifest-2026-12-18-spv-relayer-storage.json", "SHA256SUMS-2026-12-18-spv-relayer-storage"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-header-time.json":
+        ("5cb836705499b5ed95963ade6fd4ad9e0fc8a09fa2ac1e56d0f6245e9e12bce1",
+         "manifest-2026-12-18-spv-header-time.json", "SHA256SUMS-2026-12-18-spv-header-time"),
 }
 
 

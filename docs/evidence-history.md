@@ -251,6 +251,22 @@ matches the copy at `213c2c3` byte for byte.
 [2026-12-18 relayer storage manifest](evidence-archive-manifest-2026-12-18-spv-relayer-storage.json) ·
 [2026-12-18 relayer storage checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-storage)
 
+On 2026-12-18 an eighteenth supplement added the sixteenth devnet run with
+its receipt artifact, and the Zeno checks run whose `spv-vault` job printed
+the executor tests' gas at the same revision. The vault now refuses a
+header above its checkpoint whose time runs more than two hours past the
+Momentum's time, and the module grew by 141 bytes to code hash
+`aa8cb903…`. Every call ran in the same batch and at the same input as in
+the fifteenth and used 900 gas more with the same evidence. A call that
+presented headers used 22 gas more for each header and 31 or 33 gas more
+besides. Both relayer instances took the same action in each round, with
+the same alerts and storage quota, and every proposal and checkpoint had
+the same hash. Apart from the code hash, the module's size, gas and
+transaction hashes, only the Momentums changed, each by at most two. The
+receipt matches the copy at `38290b9` byte for byte.
+[2026-12-18 header time manifest](evidence-archive-manifest-2026-12-18-spv-header-time.json) ·
+[2026-12-18 header time checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-header-time)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
