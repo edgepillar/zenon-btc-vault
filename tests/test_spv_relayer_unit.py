@@ -1,4 +1,4 @@
-"""The systemd units for the standing relayer agree with the commands they run."""
+"""The systemd template units for the standing relayer agree with the commands they run."""
 import re
 import unittest
 from pathlib import Path
@@ -21,7 +21,11 @@ class Section(dict):
         return super().get(key, [])
 
 
-def unit(name="spv-relayer.service"):
+RELAYER = "spv-relayer@.service"
+FAILURE = "spv-relayer-failure@.service"
+
+
+def unit(name=RELAYER):
     sections, current = {}, None
     for line in (VAULT / name).read_text().splitlines():
         if not line.strip() or line.startswith("#"):
@@ -74,24 +78,39 @@ class RelayerUnitTest(unittest.TestCase):
     def test_reads_the_password_and_the_alert_token_from_encrypted_credentials(self):
         credentials = dict(entry.split(":", 1) for entry in self.service.all("LoadCredentialEncrypted"))
         self.assertEqual(sorted(credentials), ["alert-token", "relayer-password"])
-        text = (VAULT / "spv-relayer.service").read_text()
+        text = (VAULT / RELAYER).read_text()
         for name, path in credentials.items():
             self.assertTrue(path.endswith(".cred"))
-            self.assertIn(f"systemd-creds encrypt --name={name} - {path}", text)
+            self.assertIn(f"systemd-creds encrypt --name={name} - {path.replace('%i', 'NAME')}", text)
         self.assertIn('"passwordCredential": "relayer-password"', text)
-        self.assertIn('"tokenCredential":\n# "alert-token"', text)
+        self.assertIn('"tokenCredential": "alert-token"', text)
         self.assertIn("env.CREDENTIALS_DIRECTORY", self.source)
+
+    def test_keeps_each_instances_files_apart(self):
+        # The configuration, the key's password and the budget's state are the
+        # instance's own; the webhook's token is shared.
+        self.assertEqual(self.service["ExecStart"].split()[-1], "/etc/spv-relayer/%i/relayer.json")
+        credentials = dict(entry.split(":", 1) for entry in self.service.all("LoadCredentialEncrypted"))
+        self.assertEqual(credentials["relayer-password"], "/etc/spv-relayer/%i/password.cred")
+        self.assertEqual(credentials["alert-token"], "/etc/spv-relayer/alert-token.cred")
+        self.assertEqual(self.service["StateDirectory"], "spv-relayer/%i")
+        self.assertEqual(self.service["ProtectSystem"], "strict")
+        text = (VAULT / RELAYER).read_text()
+        self.assertIn("/usr/bin/node --import tsx flows/spv-relayer-service.ts --check /etc/spv-relayer/NAME/relayer.json",
+                      text)
+        self.assertIn("an account of its own", text)
 
 
 class FailureUnitTest(unittest.TestCase):
-    """spv-relayer-failure.service alerts when the relayer's unit fails."""
+    """spv-relayer-failure@.service alerts when an instance of the relayer's unit fails."""
 
     def setUp(self):
         self.relayer = unit()
-        self.failure = unit("spv-relayer-failure.service")["Service"]
+        self.failure = unit(FAILURE)["Service"]
 
     def test_is_started_when_the_relayer_fails(self):
-        self.assertEqual(self.relayer["Unit"]["OnFailure"], "spv-relayer-failure.service")
+        # Each instance has its own, so two that fail together both alert.
+        self.assertEqual(self.relayer["Unit"]["OnFailure"], "spv-relayer-failure@%i.service")
         # Only when systemd will not restart the relayer: an automatic restart
         # skips OnFailure=.
         self.assertEqual(self.relayer["Service"]["RestartMode"], "direct")
@@ -102,10 +121,10 @@ class FailureUnitTest(unittest.TestCase):
         command = self.failure["ExecStart"].split()
         self.assertEqual(command[:3], ["/usr/bin/python3", "-I", "-B"])
         self.assertTrue(command[3].endswith("/vault_evidence/spv_alert.py"))
-        self.assertEqual(command[4:], ["--unit-failed", "/etc/spv-relayer/webhook.json"])
+        self.assertEqual(command[4:], ["--unit-failed", "/etc/spv-relayer/%i/webhook.json"])
         self.assertTrue((ROOT / "vault_evidence" / "spv_alert.py").is_file())
-        relayer_text = (VAULT / "spv-relayer.service").read_text()
-        self.assertIn(f'"{command[3]}",\n#    "{command[5]}"]', relayer_text)
+        relayer_text = (VAULT / RELAYER).read_text()
+        self.assertIn(f'"{command[3]}",\n#    "{command[5].replace("%i", "NAME")}"]', relayer_text)
         self.assertIn(self.failure["LoadCredentialEncrypted"], self.relayer["Service"].all("LoadCredentialEncrypted"))
         # Three attempts, one and two seconds apart, of at most ten seconds each.
         alert = (ROOT / "vault_evidence" / "spv_alert.py").read_text()

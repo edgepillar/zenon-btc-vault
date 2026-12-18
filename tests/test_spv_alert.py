@@ -132,11 +132,11 @@ class AlertTest(unittest.TestCase):
                 spv_alert.parse_alert(text)
 
     def test_builds_the_failed_unit_alert_from_systemds_variables(self):
-        env = {"MONITOR_UNIT": "spv-relayer.service", "MONITOR_SERVICE_RESULT": "exit-code",
+        env = {"MONITOR_UNIT": "spv-relayer@first.service", "MONITOR_SERVICE_RESULT": "exit-code",
                "MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": "78"}
         self.assertEqual(spv_alert.unit_failed_alert(env), {
             "key": "unit-failed", "state": "raised",
-            "message": "spv-relayer.service failed with exit-code, exited 78"})
+            "message": "spv-relayer@first.service failed with exit-code, exited 78"})
         self.assertEqual(spv_alert.unit_failed_alert({})["message"], "The relayer's unit failed with unknown")
 
     def test_body_adds_the_source_and_a_line_of_text(self):
@@ -237,7 +237,7 @@ class MainTest(unittest.TestCase):
 
     def test_reports_a_failed_unit_when_run_as_a_script(self):
         # As the failure unit runs it: in isolated mode, from any directory.
-        env = {**self.env, "PATH": os.environ.get("PATH", ""), "MONITOR_UNIT": "spv-relayer.service",
+        env = {**self.env, "PATH": os.environ.get("PATH", ""), "MONITOR_UNIT": "spv-relayer@first.service",
                "MONITOR_SERVICE_RESULT": "exit-code", "MONITOR_EXIT_CODE": "exited", "MONITOR_EXIT_STATUS": "78"}
         with Webhook([200]) as webhook:
             done = subprocess.run(
@@ -246,7 +246,7 @@ class MainTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=60)
         self.assertEqual((done.returncode, done.stderr), (0, ""))
         (request,) = webhook.requests
-        self.assertEqual(json.loads(request["body"])["message"], "spv-relayer.service failed with exit-code, exited 78")
+        self.assertEqual(json.loads(request["body"])["message"], "spv-relayer@first.service failed with exit-code, exited 78")
 
 
 if __name__ == "__main__":
