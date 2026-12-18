@@ -8,7 +8,7 @@ use bitcoin::hashes::Hash;
 use common::*;
 use vault_spv::{
     check_csv_refund, check_funding, BestTip, ChainPoint, Depth, Error, FundingTerms, HeaderChain,
-    Network, RefundTerms, Transaction, TxProof, WitnessProof, U256,
+    Network, RefundTerms, Transaction, TxProof, WitnessProof, MAX_FUTURE_BLOCK_TIME, U256,
 };
 
 /// Phase A admits funding with one descendant block.
@@ -181,6 +181,22 @@ fn refuses_a_wrong_merkle_branch() {
             reason
         );
     }
+}
+
+#[test]
+fn refuses_a_header_more_than_two_hours_ahead_of_the_clock() {
+    let mut chain = Chain::new();
+    chain.mine_empty(3, 0);
+    let (headers, _) = verify(&chain);
+    let verified = HeaderChain::verify(Network::Regtest, genesis(), &headers).unwrap();
+    let latest = (1..=chain.height())
+        .map(|height| chain.blocks[height as usize].header.time)
+        .max()
+        .unwrap();
+    let clock = u64::from(latest) - MAX_FUTURE_BLOCK_TIME;
+    assert_eq!(verified.check_time(clock), Ok(()));
+    assert_eq!(verified.check_time(clock - 1), Err(Error::TimeTooNew));
+    assert_eq!(verified.check_time(u64::MAX), Ok(()));
 }
 
 #[test]

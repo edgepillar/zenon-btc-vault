@@ -7,7 +7,7 @@ extern crate std;
 use std::println;
 use std::vec::Vec;
 
-use vault_spv::{ChainPoint, Network};
+use vault_spv::{ChainPoint, MAX_FUTURE_BLOCK_TIME, Network};
 use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
@@ -24,6 +24,12 @@ const FUNDING_MISMATCH: u8 = 12;
 const BELOW_CHECKPOINT: u8 = 14;
 const BLOCK_STILL_IN_CHAIN: u8 = 15;
 const UNKNOWN_CHECKPOINT: u8 = 16;
+const TIME_TOO_NEW: u8 = 17;
+
+/// The time of the zero Momentum, 1 January 2026; each later Momentum
+/// follows ten seconds after the one before. The fixtures' regtest blocks
+/// carry times from 2011, so the clock leaves them all in the past.
+const CLOCK: u64 = 1_767_225_600;
 
 mod core_chain;
 
@@ -67,10 +73,17 @@ fn report(label: &str, evidence: usize, receipt: &Receipt) {
     );
 }
 
+/// A domain whose calls run in the zero Momentum.
+fn domain() -> TestDomain {
+    let mut domain = TestDomain::new();
+    domain.set_momentum(0, CLOCK, [0; 32]);
+    domain
+}
+
 /// Runs later calls `momentums` Momentums after the zero Momentum in which
 /// the tests' claims execute.
 fn at_momentum(domain: &mut TestDomain, momentums: u64) {
-    domain.set_momentum(momentums, 0, [0; 32]);
+    domain.set_momentum(momentums, CLOCK + 10 * momentums, [0; 32]);
 }
 
 /// Proposes the checkpoint that `evidence` allows at Momentum `from`, then
@@ -155,7 +168,7 @@ fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
     let genesis = ChainPoint::genesis(Network::Regtest).to_bytes();
     assert_eq!(crate::CHECKPOINT, genesis);
     assert_eq!(bytes("checkpoint"), genesis);
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let chain_id = domain
@@ -166,7 +179,7 @@ fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
 
 #[test]
 fn spv_evidence_replaces_each_registrar_attestation() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let bob = domain.account(0xB2);
@@ -528,7 +541,7 @@ fn spv_evidence_replaces_each_registrar_attestation() {
 
 #[test]
 fn a_heavier_chain_replaces_a_checkpoint_proposed_on_a_private_branch() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let miner = domain.account(0xD4);
     let relayer = domain.account(0xC3);
@@ -578,6 +591,30 @@ fn a_heavier_chain_replaces_a_checkpoint_proposed_on_a_private_branch() {
     .assert_error(&bitcoin(DISCONNECTED));
 }
 
+#[test]
+fn a_header_more_than_two_hours_ahead_of_the_momentum_is_refused() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    let limit = u32::try_from(CLOCK + MAX_FUTURE_BLOCK_TIME).unwrap();
+    let mut advance = |headers: &[u8]| {
+        domain.call(
+            &contract,
+            &relayer,
+            "advance_checkpoint",
+            (evidence(headers, &[]).as_slice(),),
+        )
+    };
+    // One second past the limit is too far ahead, even below a tip that is
+    // within it. Such a time at the end of a mainnet retarget period would
+    // make the next period's blocks easier.
+    let late = mine_at(&mine_at(&shared, limit + 1, 0), limit, 1);
+    advance(&late).assert_error(&bitcoin(TIME_TOO_NEW));
+    advance(&mine_at(&shared, limit, 0)).assert_success();
+}
+
 fn seed_admission(
     domain: &mut TestDomain,
     contract: &Contract,
@@ -611,7 +648,7 @@ fn seed_admission(
 
 #[test]
 fn two_vaults_authorize_only_their_recorded_terms_once() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let bob = domain.account(0xB2);
@@ -704,32 +741,34 @@ fn fork(headers: &[u8], count: u32) -> Vec<u8> {
 }
 
 fn mine(headers: &[u8], count: u32, first_salt: u32) -> Vec<u8> {
-    use sha2::{Digest, Sha256};
-    let last = &headers[headers.len() - 80..];
-    let mut prev: [u8; 32] = Sha256::digest(Sha256::digest(last)).into();
-    let mut time = u32::from_le_bytes(last[68..72].try_into().unwrap());
     let mut all = headers.to_vec();
     for salt in first_salt..first_salt + count {
-        time += 600;
-        let mut header = Vec::with_capacity(80);
-        header.extend(0x2000_0000u32.to_le_bytes());
-        header.extend(prev);
-        header.extend(Sha256::digest(salt.to_le_bytes()));
-        header.extend(time.to_le_bytes());
-        header.extend(0x207f_ffffu32.to_le_bytes());
-        header.extend(0u32.to_le_bytes());
-        loop {
-            let hash: [u8; 32] = Sha256::digest(Sha256::digest(&header)).into();
-            // Below the regtest target 0x7fffff << 232.
-            if hash[31] < 0x7f {
-                prev = hash;
-                break;
-            }
-            let nonce = u32::from_le_bytes(header[76..].try_into().unwrap()) + 1;
-            header[76..].copy_from_slice(&nonce.to_le_bytes());
-        }
-        all.extend(header);
+        let last = &all[all.len() - 80..];
+        let time = u32::from_le_bytes(last[68..72].try_into().unwrap()) + 600;
+        all = mine_at(&all, time, salt);
     }
+    all
+}
+
+/// Mines one regtest header with the given time on top of the last of
+/// `headers`.
+fn mine_at(headers: &[u8], time: u32, salt: u32) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let prev: [u8; 32] = Sha256::digest(Sha256::digest(&headers[headers.len() - 80..])).into();
+    let mut header = Vec::with_capacity(80);
+    header.extend(0x2000_0000u32.to_le_bytes());
+    header.extend(prev);
+    header.extend(Sha256::digest(salt.to_le_bytes()));
+    header.extend(time.to_le_bytes());
+    header.extend(0x207f_ffffu32.to_le_bytes());
+    header.extend(0u32.to_le_bytes());
+    // Below the regtest target 0x7fffff << 232.
+    while Sha256::digest(Sha256::digest(&header))[31] >= 0x7f {
+        let nonce = u32::from_le_bytes(header[76..].try_into().unwrap()) + 1;
+        header[76..].copy_from_slice(&nonce.to_le_bytes());
+    }
+    let mut all = headers.to_vec();
+    all.extend(header);
     all
 }
 
@@ -792,7 +831,7 @@ fn admitted_and_registered(domain: &mut TestDomain, contract: &Contract) -> (Has
 
 #[test]
 fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -892,7 +931,7 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
 
 #[test]
 fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -1004,7 +1043,7 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
 
 #[test]
 fn a_funding_proven_below_the_checkpoint_is_admitted() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -1062,7 +1101,7 @@ fn a_funding_proven_below_the_checkpoint_is_admitted() {
 
 #[test]
 fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);
@@ -1161,7 +1200,7 @@ fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
 
 #[test]
 fn a_held_refund_is_replaced_below_the_checkpoint() {
-    let mut domain = TestDomain::new();
+    let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
     let relayer = domain.account(0xC3);

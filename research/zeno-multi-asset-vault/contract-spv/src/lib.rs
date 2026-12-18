@@ -14,7 +14,9 @@
 //! Every evidence-carrying call except the advance and its finalization also
 //! accepts a block that the checkpoint has passed, through header links from
 //! that block to a stored checkpoint, so an advance cannot strand an
-//! admission or a refund.
+//! admission or a refund. Headers above the checkpoint may not run more than
+//! two hours ahead of the Momentum's time, the limit that Bitcoin Core sets
+//! against its own clock.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
@@ -379,7 +381,8 @@ mod vault {
         U256::from_be_bytes([0xff; 32])
     }
 
-    /// Checks the evidence's headers from the checkpoint and applies fork
+    /// Checks the evidence's headers from the checkpoint, refuses a header
+    /// more than two hours after the Momentum's time, and applies fork
     /// choice against the best tip any earlier call presented. Returns the
     /// chain and the rest of the evidence.
     fn presented<'a>(
@@ -399,6 +402,7 @@ mod vault {
             },
         };
         let chain = HeaderChain::verify(NETWORK, base, headers)?;
+        chain.check_time(ctx.momentum().time)?;
         chain.check_fork_choice(&best)?;
         Ok((chain, proof))
     }
