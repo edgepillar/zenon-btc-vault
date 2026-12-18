@@ -1,16 +1,16 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { KeyStore } from "znn-typescript-sdk"
+import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import { loadKey, loadSpent, parseConfig, saveSpent, sendAlert, type ServiceConfig } from "./spv-relayer-service.js"
 
 const CONFIG: ServiceConfig = {
   zenon: { node: "http://127.0.0.1:35997", gateway: "http://127.0.0.1:35999", chainId: 69, domainId: 1 },
   vault: { contract: "ab".repeat(32), interface: "vault.interface.json" },
-  key: "relayer-key.json",
+  key: { file: "relayer.key.json", passwordFile: "relayer.password", index: 11, address: `z1${"q".repeat(38)}` },
   repository: ".",
   bitcoin: [{ rpcPort: 18443, cookie: ".cookie" }],
   refresh: 48,
@@ -28,6 +28,9 @@ test("accepts a complete configuration and refuses a broken one", () => {
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
+    [{ key: { ...CONFIG.key, passwordFile: "" } }, /password file/],
+    [{ key: { ...CONFIG.key, address: "z1short" } }, /its address/],
+    [{ key: "relayer-key.json" }, /key file/],
     [{ bitcoin: [] }, /at least one Bitcoin node/],
     [{ bitcoin: [{ rpcPort: 70_000, cookie: ".cookie" }] }, /RPC port and cookie/],
     [{ refresh: 49 }, /1 to 48 blocks/],
@@ -41,16 +44,27 @@ test("accepts a complete configuration and refuses a broken one", () => {
   }
 })
 
-test("loads the key only from a file its owner alone can read", async () => {
-  const path = join(await directory(), "relayer-key.json")
-  await writeFile(path, JSON.stringify({ mnemonic: MNEMONIC, index: 11 }), { mode: 0o644 })
-  await assert.rejects(loadKey(path), /readable by others/)
-  await writeFile(join(path, "..", "other.json"), "{}", { mode: 0o600 })
-  await assert.rejects(loadKey(join(path, "..", "other.json")), /needs a mnemonic and an index/)
-  const own = join(path, "..", "own.json")
-  await writeFile(own, JSON.stringify({ mnemonic: MNEMONIC, index: 11 }), { mode: 0o600 })
-  const key = await loadKey(own)
-  assert.equal(key.address.toString(), KeyStore.fromMnemonic(MNEMONIC).getKeyPair(11).address.toString())
+test("opens the key file only with a password file its owner alone can read", async () => {
+  const dir = await directory()
+  const store = KeyStore.fromMnemonic(MNEMONIC)
+  const address = store.getKeyPair(11).address.toString()
+  const key = { file: join(dir, "relayer.key.json"), passwordFile: join(dir, "relayer.password"), index: 11, address }
+  await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
+  await writeFile(key.passwordFile, "correct horse\n", { mode: 0o644 })
+  await assert.rejects(loadKey(key), /readable by others/)
+  await chmod(key.passwordFile, 0o600)
+  assert.equal((await loadKey(key)).address.toString(), address)
+  await assert.rejects(loadKey({ ...key, index: 12 }), /Account 12 of the key file is z1/)
+  await writeFile(key.passwordFile, "wrong horse\n")
+  await assert.rejects(loadKey(key), /does not open with the password/)
+  await writeFile(key.passwordFile, "\n")
+  await assert.rejects(loadKey(key), /is empty/)
+  // A key file with less memory for its key derivation than the SDK's default.
+  await writeFile(key.passwordFile, "correct horse")
+  await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store, { memoryCost: 8 * 1024 })))
+  await assert.rejects(loadKey(key), /weaker key derivation/)
+  await writeFile(key.file, JSON.stringify({ mnemonic: MNEMONIC, index: 11 }))
+  await assert.rejects(loadKey(key), /not an encrypted key file/)
 })
 
 test("keeps the budget's spent gas across restarts", async () => {
