@@ -158,6 +158,15 @@ The receipt matches the repository's copy byte for byte.
 [2026-12-16 contract ID manifest](evidence-archive-manifest-2026-12-16-spv-contract-id.json) ·
 [2026-12-16 contract ID checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-contract-id)
 
+On 2026-12-18 an eleventh supplement added the seventh and eighth devnet
+runs, each with its receipt artifact. The seventh is the first with the
+standing relayer. Its module's code hash, `26f840b0…`, depended on the work
+directory. The eighth is the first whose build requires the code hash that
+`code-hash.txt` records, `9dfa7d45…`. Its receipt matches the repository's
+copy byte for byte, and the seventh's matches the copy at `2dda5ce`.
+[2026-12-18 code hash manifest](evidence-archive-manifest-2026-12-18-spv-code-hash.json) ·
+[2026-12-18 code hash checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-code-hash)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
