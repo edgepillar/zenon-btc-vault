@@ -70,7 +70,7 @@ class DelayRaceTests(unittest.TestCase):
     def test_the_design_quotes_the_report(self):
         design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
         rows = [line for line in race.report().splitlines() if line.startswith("|")]
-        self.assertEqual(len(rows), 2 + 5 + 2 + 6 + 2 + 4)
+        self.assertEqual(len(rows), 2 + 5 + 2 + 6 + 2 + 4 + 2 + 4)
         for row in rows:
             self.assertIn(row + "\n", design)
 
@@ -80,6 +80,20 @@ class DelayRaceTests(unittest.TestCase):
             self.assertLessEqual(momentums, race.LONGEST_DELAY)
             self.assertLessEqual(depth + race.MAX_ADVANCE + race.expected_blocks(momentums), race.PROOF_HEADERS + 0.5)
         self.assertEqual([race.deepest_delay(depth) for depth in race.DEPTHS], [2160, 1920, 1440, 960, 480, 30])
+        for momentums in race.CADENCE_DELAYS:
+            depth = race.cadence_depth(momentums)
+            blocks = race.expected_blocks(momentums)
+            self.assertLessEqual(depth + 2 * blocks, race.PROOF_HEADERS)
+            # One advance must move the checkpoint faster than Bitcoin mines,
+            # with a quarter to spare.
+            self.assertGreaterEqual(min(race.MAX_ADVANCE, race.ADVANCE_HEADERS - depth), blocks / 0.75)
+        self.assertEqual([race.cadence_depth(momentums) for momentums in race.CADENCE_DELAYS], [83, 71, 59, 47])
+
+    def test_the_relaying_gas_matches_the_design(self):
+        # Moving the checkpoint 48 blocks every eight hours at the fixture's
+        # depth and delay takes about 22 million gas a day.
+        self.assertEqual(race.gas(race.stepped_gas(7, 30)), "22 million")
+        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_503_767)
 
 
 if __name__ == "__main__":

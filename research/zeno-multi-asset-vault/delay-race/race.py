@@ -57,13 +57,23 @@ DELIVERY_DELAYS = (60, 360, 2160, 8640)
 MAX_ADVANCE = 48
 LONGEST_DELAY = 2160
 SHORTEST_DELAY = 30
-# Before a finalization a recent proof can need the headers from the
-# checkpoint to the tip: the depth, the cap and the blocks mined during the
-# delay. 95 headers leave about 590 bytes of the 8,192-byte payload for the
-# call's other arguments and its transaction proof, enough on the regtest
-# chains.
+# Before a finalization a recent proof can need every header from the
+# checkpoint to the tip. A relayer that moves the checkpoint MAX_ADVANCE
+# blocks at a time leaves the depth, the cap and the delay's blocks there.
+# One that proposes again after every finalization leaves the depth and two
+# delays' blocks. 95 headers leave about 590 bytes of the 8,192-byte payload
+# for the call's other arguments and its transaction proof, enough on the
+# regtest chains. An advance alone holds 102 headers.
 PROOF_HEADERS = 95
+ADVANCE_HEADERS = 102
 DEPTHS = (7, 15, 23, 31, 39, 47)
+# Delays for a relayer that proposes after every finalization. An hour or
+# more leaves relayers time to answer a proposal.
+CADENCE_DELAYS = (360, 720, 1080, 1440)
+# The gas of a proposal and of a finalization on Core's blocks over 8 and
+# 54 headers, from the contract tests that `registrar-spv.md` quotes.
+ADVANCE_GAS = ((8, 1_246_041), (54, 3_503_767))
+FINALIZE_GAS = ((8, 1_315_205), (54, 3_607_896))
 
 
 def expected_blocks(momentums):
@@ -214,9 +224,46 @@ def cell(q, needed, momentums):
 
 def deepest_delay(depth):
     """The longest checkpoint delay, within the bounds above, that keeps a
-    recent proof within `PROOF_HEADERS` at `depth`."""
+    recent proof within `PROOF_HEADERS` at `depth` when the checkpoint moves
+    `MAX_ADVANCE` blocks at a time."""
     room = (PROOF_HEADERS - MAX_ADVANCE - depth) * BLOCK_SECONDS // MOMENTUM_SECONDS
     return max(SHORTEST_DELAY, min(LONGEST_DELAY, room))
+
+
+def cadence_depth(momentums):
+    """The deepest checkpoint that keeps a recent proof within
+    `PROOF_HEADERS` when relayers propose after every finalization."""
+    return int(PROOF_HEADERS - 2 * expected_blocks(momentums))
+
+
+def call_gas(measured, headers):
+    """A call's gas over `headers` headers, on the line through two
+    measured calls."""
+    (low, low_gas), (high, high_gas) = measured
+    return low_gas + (high_gas - low_gas) * (headers - low) / (high - low)
+
+
+def stepped_gas(depth, momentums):
+    """Relaying gas a day when the checkpoint moves `MAX_ADVANCE` blocks at
+    a time: each proposal presents the cap and the depth, and each
+    finalization also the blocks mined during the delay."""
+    moves = 86400 / BLOCK_SECONDS / MAX_ADVANCE
+    headers = depth + MAX_ADVANCE
+    return moves * (call_gas(ADVANCE_GAS, headers)
+                    + call_gas(FINALIZE_GAS, headers + expected_blocks(momentums)))
+
+
+def cadence_gas(depth, momentums):
+    """Relaying gas a day when relayers propose after every finalization:
+    each proposal presents the depth and one delay's blocks, and each
+    finalization two delays' blocks."""
+    blocks = expected_blocks(momentums)
+    moves = 86400 / BLOCK_SECONDS / blocks
+    return moves * (call_gas(ADVANCE_GAS, depth + blocks) + call_gas(FINALIZE_GAS, depth + 2 * blocks))
+
+
+def gas(value):
+    return f"{significant(value / 1e6)} million"
 
 
 def duration(momentums):
@@ -244,13 +291,22 @@ def report():
     for momentums in CHECKPOINT_DELAYS:
         cells = [cell(q, FIXTURE_DEPTH + 1, momentums) for q in SHARES]
         lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
-    lines += ["", f"Checkpoint by depth, with the longest delay up to {duration(LONGEST_DELAY)} that keeps a "
-              f"recent proof within {PROOF_HEADERS} headers", ""]
-    lines += header("Checkpoint depth", "Checkpoint delay")
+    lines += ["", f"Checkpoint moved {MAX_ADVANCE} blocks at a time, by depth, with the longest delay up to "
+              f"{duration(LONGEST_DELAY)} that keeps a recent proof within {PROOF_HEADERS} headers", ""]
+    lines += header("Checkpoint depth", "Checkpoint delay", "Relaying gas a day")
     for depth in DEPTHS:
         momentums = deepest_delay(depth)
         cells = [cell(q, depth + 1, momentums) for q in SHARES]
-        lines.append(f"| {depth} | {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
+        lines.append(f"| {depth} | {duration(momentums)} ({momentums:,} Momentums) | "
+                     f"{gas(stepped_gas(depth, momentums))} | " + " | ".join(cells) + " |")
+    lines += ["", "Checkpoint moved after every delay, at the deepest checkpoint that keeps a recent proof "
+              f"within {PROOF_HEADERS} headers", ""]
+    lines += header("Checkpoint delay", "Checkpoint depth", "Relaying gas a day")
+    for momentums in CADENCE_DELAYS:
+        depth = cadence_depth(momentums)
+        cells = [cell(q, depth + 1, momentums) for q in SHARES]
+        lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | {depth} | "
+                     f"{gas(cadence_gas(depth, momentums))} | " + " | ".join(cells) + " |")
     lines += ["", f"Forged refund of {REFUND_BLOCKS} private blocks, by delivery delay", ""]
     lines += header("Delivery delay")
     for momentums in DELIVERY_DELAYS:
