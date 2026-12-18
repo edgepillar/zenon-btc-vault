@@ -21,7 +21,9 @@ import {
   contractId, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1, type ReceiptResult,
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
-import { CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, keyPair, waitFor } from "../src/devnet.js"
+import {
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, keyPair, sendAndWait, waitFor,
+} from "../src/devnet.js"
 import {
   PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
 } from "./lib.js"
@@ -482,7 +484,11 @@ async function spvVault(ctx: Ctx) {
     await writeFile(join(relayerFiles, "key.json"), JSON.stringify({ mnemonic: MNEMONIC, index: RELAYER_ACCOUNT }), {
       flag: "wx", mode: 0o600,
     })
-    await send(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayerKey.address, FUSE_QSR))
+    // As the devnet's own configuration fuses for its accounts, the fused
+    // amount shows the result.
+    await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayerKey.address, FUSE_QSR))
+    assert.ok((await ctx.zenon.embedded.plasma.get(relayerKey.address)).qsrAmount >= FUSE_QSR,
+      "The relayer's account has no fused plasma")
 
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
