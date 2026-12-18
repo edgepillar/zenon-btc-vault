@@ -284,7 +284,7 @@ heavier public chain, which makes the forged chain stale for the approval.
 | Contract inputs | Headers and branches: 1 to 2.5 KB per call in the probe's fixture, up to 8 KB for a full advance | A proof and its public statement |
 | Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
 | Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
-| Per-call cost | 0.8 to 6.0 million gas measured for evidence-carrying calls, at most 6% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
+| Per-call cost | 0.8 to 5.9 million gas measured for evidence-carrying calls, at most 6% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
 | Checkpoint | Needed, because a payload holds at most 102 headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
@@ -324,7 +324,7 @@ and requires the committed copy.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Gas | 1,060,299 | 1,452,123 | 2,235,771 | 3,803,067 | 5,566,275 |
 
-Each header adds 48,978 gas in the probe and 49,702 in the SPV-checked
+Each header adds 48,978 gas in the probe and 49,701 in the SPV-checked
 vault: three SHA-256 compressions and the checks. A
 12-level txid branch with its transaction costs about 0.68 million gas, the
 difference between a re-anchor and a hold over the same 17 headers. A witness
@@ -544,7 +544,9 @@ numbers again, which saves about 170,000 gas in every call that checks a
 depth or proposes a checkpoint, in the probe as in the vault. The larger
 modules add 7,359 gas to every call in the vault and 2,400 in the probe.
 The probe's figures under [Measured cost](#measured-cost), the figures
-below and those on Core's blocks include both.
+below and those on Core's blocks include both. They appear in the job's
+log for `ede64f9`.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50357081130/job/155349148173)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
@@ -979,46 +981,46 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `a6d2442`; the flow took 82 minutes once the devnet was
-up. It deployed the module with code hash `aa8cb903…`, the artifact that the
+The run passed at `ede64f9`; the flow took 83 minutes once the devnet was
+up. It deployed the module with code hash `1ad926fc…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 122 and was finalized
-after Momentum 152. The claim executed at Momentum 245 and the proposal of
-block 96 at 265, so the two delays ran together, and the delivery succeeded
-after Momentum 305. Before step 2 the transient check and the first instance
+records. The first proposal executed at Momentum 124 and was finalized
+after Momentum 154. The claim executed at Momentum 247 and the proposal of
+block 96 at 268, so the two delays ran together, and the delivery succeeded
+after Momentum 307. Before step 2 the transient check and the first instance
 with `--check` each printed the relayer's address, the contract, one node
 and no spent calls, and the first instance with the second instance's
 address ended with 78 and stayed `failed/failed` with no restart. Its
 failure unit then posted
 `spv-relayer@first.service failed with exit-code, exited 78`, and the webhook
 took it on the second attempt. During the delivery's wait the flow deployed
-the second vault, at input 28, bought it 4,096 bytes of quota and started
-the second instance. Its first round, at Momentum 321, found 4,096 bytes
-left, raised `storage` and proposed block 48, and its round at 352, when the
-delay ended, finalized it. Its round at 362 proposed block 96, and its round
-at 393 finalized it. Its eleven rounds from 405 to 465 found that the
+the second vault, at input 30, bought it 4,096 bytes of quota and started
+the second instance. Its first round, at Momentum 328, found 4,096 bytes
+left, raised `storage` and proposed block 48, and its round at 359, when the
+delay ended, finalized it. Its round at 369 proposed block 96, and its round
+at 400 finalized it. Its eleven rounds from 410 to 470 found that the
 checkpoint could move only 17 or 18 blocks and 3,440 bytes were left, and
-submitted nothing. The first instance's first round, also at Momentum 362,
-finalized block 96 for the first vault, and it proposed block 113 at 372.
-Its round at 382 found that proposal waiting, and the flow killed it then,
+submitted nothing. The first instance's first round, also at Momentum 369,
+finalized block 96 for the first vault, and it proposed block 113 at 379.
+Its round at 389 found that proposal waiting, and the flow killed it then,
 with both calls in the budget's file. systemd started the second run about
-30 seconds later, with those two calls. Its first round, at 385, found the
-proposal in the vault's state and waited, and its round at 403, when the
-delay ended, finalized block 113. Its round at 414, before the `extend`
-stage mined block 121, found nothing to submit. It proposed block 114 at 415
-and finalized it at 446, when that delay ended, and its round at 456 found
+30 seconds later, with those two calls. Its first round, at 392, found the
+proposal in the vault's state and waited, and its round at 410, when the
+delay ended, finalized block 113. Its round at 421, before the `extend`
+stage mined block 121, found nothing to submit. It proposed block 114 at 422
+and finalized it at 453, when that delay ended, and its round at 463 found
 nothing to submit. The flow then read the second vault's quota with a proof,
 656 of 4,096 bytes used, bought it 16,384 bytes more and read 656 of 20,480.
-The second instance's round at 471 found 19,824 bytes left and cleared the
+The second instance's round at 476 found 19,824 bytes left and cleared the
 alert. The flow stopped the second instance, and proven reads showed that
 the second vault's checkpoint was block 96, with the same hashes at 48 and
 96 as the first vault. The private branch's proposal executed at Momentum
-472. The third run's answer at 482 replaced it and restarted the delay.
-Block 116 could be finalized after Momentum 512, and the fourth run
-finalized it in its first round, at 522. Its round at 533 found nothing to
-submit. The first instance's seven calls used 14,168,500 gas of its budget,
+477. The third run's answer at 487 replaced it and restarted the delay.
+Block 116 could be finalized after Momentum 517, and the fourth run
+finalized it in its first round, at 528. Its round at 538 found nothing to
+submit. The first instance's seven calls used 13,714,588 gas of its budget,
 and its four runs started with 0, 2, 5 and 6 calls spent. The second
-instance's four calls used 20,909,573 gas of its own budget. The down node
+instance's four calls used 20,599,793 gas of its own budget. The down node
 raised its alert in the opening round of each of the first instance's first
 three runs, and the fourth run raised none. The webhook received seven
 requests, each with the token, and took six alerts: the failure unit's, the
@@ -1032,23 +1034,38 @@ was final, 904 with block 96 pending and 656 once that was final.
 for the check, `exit-code exited 78` for the refused start,
 `signal killed KILL` for the first run, and `success exited 0` for each of
 the three stops. It recorded one for the second instance:
-`success exited 0` when the flow stopped it. Every call ran in the same
-batch and at the same input as at `c49a226`, and used 900 gas more with the
-same evidence. A call that presented headers used 22 gas more for each
-header and 31 or 33 gas more besides. Calls without evidence, and the three
-that reverted before their evidence was read, used only the 900 more. At
-`c49a226` every call to the first vault had used the same gas as in the run
-at `616cdc8`, where the second vault was bought as much quota as the first,
+`success exited 0` when the flow stopped it. The module is 1,321 bytes
+larger than at `a6d2442` and took five deployment chunks instead of four, so
+the vault was deployed at input 6 instead of 5 and the second vault at 30
+instead of 28. Every call ran one batch and one input later than at
+`a6d2442`, and two later from the second vault's deployment on, and the
+Momentums came up to seven later. The contract IDs follow from those
+inputs, so the commitment, the funding, the refund and the blocks from 102
+up are other bytes, and so are the hashes of the proposals from block 113
+up. Every height, action, alert and storage figure is as at `a6d2442`. The calls
+without evidence, and the three that reverted before their evidence was
+read, used 7,359 or 7,360 gas more, the charge for the larger module. The
+calls that checked a depth, the reverted admission included, used 162,502
+to 162,510 gas less, and the proposals 165,114 to 165,208 less, because
+neither the depth nor the proposal's work divides 256-bit numbers any more.
+The finalizations, the hold and the repeated proposal, which check headers
+but no depth, used 10,288 to 10,382 gas more. The re-anchor from the
+lighter branch and the finalization with the private branch, which reverted
+at fork choice, used 9,098 and 9,156 more. At
+`a6d2442` every call had used 900 gas more than at `c49a226`, and a call
+that presented headers 22 more for each header and 31 or 33 more besides.
+At `c49a226` every call to the first vault had used the same gas as in the
+run at `616cdc8`, where the second vault was bought as much quota as the first,
 in the run at `4a6b175`, where one instance relayed one vault, in the run at
 `a24d9ed`, where systemd ran the relayer without a webhook, in the run at
 `64722b6`, where it ran with an encrypted key file and a password file and
 the flow started it again after the crash, in the run at `4815f4a`, where it
 ran as its own process without a crash, in the runs at `041580f`, `eb8bfdd`
 and `002b349`, where it ran inside the flow, and in the run at `7a6f504`,
-where the flow made each checkpoint call itself. The second vault's four
-calls used as much more gas than at `c49a226` as the first vault's calls
-with as many headers, and at `c49a226` they had used the same gas as at
-`616cdc8`, so the quota it had left did not change their cost. Its proposal
+where the flow made each checkpoint call itself. Since `a6d2442`, as since
+`c49a226`, the second vault's four calls changed by as much as the first
+vault's calls with as many headers, and at `c49a226` they had used the same
+gas as at `616cdc8`, so the quota it had left did not change their cost. Its proposal
 and finalization of block 48 used the same gas as the first vault's, and its
 finalization of block 96 the same as the first instance's. Its proposal of
 block 96 presented the same 72 headers as the first vault's but used 21,598
@@ -1060,10 +1077,12 @@ proposal, so its proposal wrote the new one.
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
 so the check that the refund is not on hold compares one more byte. The
-first proposal and the delivery cost exactly 49,702 gas per header more than
-those tests on Core's chain, which present 100 and 67 headers, and the first
-finalization 49,082 gas per header more. The admission cost 49,702 gas per
-header more than the test with 55 headers, less 28 gas.
+first proposal cost exactly 49,701 gas per header more than the test on
+Core's chain, which presents 100 headers, and the first finalization 49,081
+gas per header more. The admission and the delivery cost 49,701 gas per
+header more than the tests with 55 and 67 headers, less 31 and 3 gas. At
+`a6d2442` the first proposal and the delivery had cost exactly 49,702 gas
+per header more, and the admission 28 gas less than that.
 [`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
@@ -1079,7 +1098,7 @@ deployment's input index, its checkpoint and kept hashes, the quota it was
 bought, its quota before and after the purchase, and the second instance's
 unit, account, refresh and polling intervals, start, exit, end, budget,
 alerts, calls and rounds.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50332372288/job/155263145620)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50356992289/job/155348850135)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -1102,7 +1121,8 @@ relayer under systemd before its alerts reached a webhook. The thirteenth,
 at `4a6b175`, ran one instance of the relayer for one vault. The
 fourteenth, at `616cdc8`, ran a second instance for a second vault, before
 the relayer read the vault's storage quota. The fifteenth, at `c49a226`,
-ran before the vault limited header times.
+ran before the vault limited header times. The sixteenth, at `a6d2442`, ran
+before the vault asked each depth for work at the checkpoint's difficulty.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -1120,44 +1140,45 @@ ran before the vault limited header times.
 · [Thirteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50271758447/job/155055641306)
 · [Fourteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50291412580/job/155122234909)
 · [Fifteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50309872548/job/155185104134)
+· [Sixteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50332372288/job/155263145620)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
-| `context` | 0 B | 407,176 |
-| `advance_checkpoint`, 102 headers | 8,162 B | 6,046,668 |
-| `advance_checkpoint` again on the same chain, reverted | 8,162 B | 5,736,341 |
-| `finalize_checkpoint` before the delay, reverted | 8,162 B | 533,574 |
-| `finalize_checkpoint`, 102 headers | 8,162 B | 5,884,430 |
-| `admit_funding` for another account, reverted | 5,510 B | 4,289,597 |
-| `admit_funding`, 66 headers | 5,510 B | 4,873,497 |
-| `register`, with the ZNN deposit | 0 B | 727,110 |
-| `authorize` | 0 B | 818,479 |
-| `record_bitcoin_refund`, 66 headers | 5,767 B | 5,060,572 |
-| `hold_bitcoin_refund`, 72 headers | 5,762 B | 4,574,082 |
-| `reanchor_bitcoin_refund` from the lighter branch, reverted | 5,558 B | 4,116,110 |
-| `reanchor_bitcoin_refund`, 72 headers | 6,038 B | 4,916,857 |
-| `claim_refund` | 0 B | 822,028 |
-| `approve_refund_delivery` before the delay, reverted | 6,038 B | 592,178 |
-| `advance_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,541,345 |
-| `approve_refund_delivery`, 72 headers | 6,038 B | 5,170,467 |
-| A second `approve_refund_delivery`, reverted | 6,038 B | 494,508 |
-| `finalize_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,415,532 |
-| `advance_checkpoint` again to the fork's tip, 24 headers | 1,922 B | 2,174,869 |
-| `finalize_checkpoint`, 24 headers | 1,922 B | 2,059,596 |
-| `advance_checkpoint` by one block, 8 headers | 642 B | 1,411,155 |
-| `finalize_checkpoint` by one block, 8 headers | 642 B | 1,304,823 |
-| `advance_checkpoint` on the private branch, 8 headers | 642 B | 1,411,155 |
-| `advance_checkpoint` with the public chain, replacing it, 9 headers | 722 B | 1,448,620 |
-| `finalize_checkpoint` with the private branch, reverted | 642 B | 1,143,059 |
-| `finalize_checkpoint` of public block 116, 9 headers | 722 B | 1,353,905 |
-| `advance_checkpoint` of block 96 for the second vault, 72 headers, with a new best tip | 5,762 B | 4,562,943 |
+| `context` | 0 B | 414,535 |
+| `advance_checkpoint`, 102 headers | 8,162 B | 5,881,460 |
+| `advance_checkpoint` again on the same chain, reverted | 8,162 B | 5,746,629 |
+| `finalize_checkpoint` before the delay, reverted | 8,162 B | 540,933 |
+| `finalize_checkpoint`, 102 headers | 8,162 B | 5,894,718 |
+| `admit_funding` for another account, reverted | 5,510 B | 4,127,093 |
+| `admit_funding`, 66 headers | 5,510 B | 4,710,993 |
+| `register`, with the ZNN deposit | 0 B | 734,469 |
+| `authorize` | 0 B | 825,838 |
+| `record_bitcoin_refund`, 66 headers | 5,767 B | 4,898,070 |
+| `hold_bitcoin_refund`, 72 headers | 5,762 B | 4,584,400 |
+| `reanchor_bitcoin_refund` from the lighter branch, reverted | 5,558 B | 4,125,208 |
+| `reanchor_bitcoin_refund`, 72 headers | 6,038 B | 4,754,347 |
+| `claim_refund` | 0 B | 829,387 |
+| `approve_refund_delivery` before the delay, reverted | 6,038 B | 599,538 |
+| `advance_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,376,167 |
+| `approve_refund_delivery`, 72 headers | 6,038 B | 5,007,958 |
+| A second `approve_refund_delivery`, reverted | 6,038 B | 501,868 |
+| `finalize_checkpoint` to the fork's tip, 72 headers | 5,762 B | 4,425,850 |
+| `advance_checkpoint` again to the fork's tip, 24 headers | 1,922 B | 2,009,739 |
+| `finalize_checkpoint`, 24 headers | 1,922 B | 2,069,962 |
+| `advance_checkpoint` by one block, 8 headers | 642 B | 1,246,041 |
+| `finalize_checkpoint` by one block, 8 headers | 642 B | 1,315,205 |
+| `advance_checkpoint` on the private branch, 8 headers | 642 B | 1,246,041 |
+| `advance_checkpoint` with the public chain, replacing it, 9 headers | 722 B | 1,283,505 |
+| `finalize_checkpoint` with the private branch, reverted | 642 B | 1,152,215 |
+| `finalize_checkpoint` of public block 116, 9 headers | 722 B | 1,364,286 |
+| `advance_checkpoint` of block 96 for the second vault, 72 headers, with a new best tip | 5,762 B | 4,397,765 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
-the headers are checked, so it cost 88 and 84 percent of the valid call, and
-a repeated proposal 95 percent. A finalization with the private branch fails
+the headers are checked, so it cost 88 and 87 percent of the valid call, and
+a repeated proposal 98 percent. A finalization with the private branch fails
 at fork choice, after its headers, at 84 percent of the public one. An early delivery or finalization fails
-before the evidence is read, at 11 and 9 percent.
+before the evidence is read, at 12 and 9 percent.
 
 ## Open items
 
