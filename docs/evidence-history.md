@@ -189,6 +189,23 @@ repository's copy.
 [2026-12-18 relayer key file manifest](evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json) ·
 [2026-12-18 relayer key file checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-keyfile)
 
+On 2026-12-18 a fourteenth supplement added the twelfth devnet run with its
+receipt artifact, and the logs of the two attempts before it. Its relayer
+runs under systemd as `spv-relayer.service`, with its key's password in a
+credential that `systemd-creds` encrypted with the host's key. Before the
+relayer takes over, the flow checks the key with `--check`, and the unit
+refuses another account's address with exit status 78 and no restart. The
+flow kills the first run while a proposal waits, and systemd starts the
+second about 30 seconds later, which finalizes that proposal. Every call
+used the same gas, with the same evidence, as in the eleventh. The receipt
+matches the copy at `c95da24` byte for byte. The first attempt, at
+`5eb14c9`, stopped when the service refused its credential, whose group
+bits show the ACL that lets the service's user read it. The second, at
+`15e85ff`, stopped when the flow could not read how the stopped unit
+ended, because systemd had unloaded it.
+[2026-12-18 relayer systemd manifest](evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json) ·
+[2026-12-18 relayer systemd checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-systemd)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
