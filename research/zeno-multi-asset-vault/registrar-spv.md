@@ -807,25 +807,30 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `4815f4a`; the flow took 79 minutes once the devnet was
+The run passed at `64722b6`; the flow took 76 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 141 and was finalized
-after Momentum 171. The claim executed at Momentum 269 and the proposal of
-block 96 at 292, so the two delays ran together, and the delivery succeeded
-after Momentum 329. The relayer's first round, at Momentum 372, finalized
-block 96. It proposed block 113 at 385 and block 114 at 427. Each time it
-waited until the delay ended, at 415 and 457, and finalized in that round.
-Its round at 468 found nothing to submit. The private branch's proposal
-executed at Momentum 472. The second run's answer at 483 replaced it and
-restarted the delay. Block 116 could be finalized after Momentum 513, and
-the third run finalized it in its first round, at 525. Its round at 535
+records. The first proposal executed at Momentum 121 and was finalized
+after Momentum 151. The claim executed at Momentum 244 and the proposal of
+block 96 at 264, so the two delays ran together, and the delivery succeeded
+after Momentum 304. The relayer's first round, at Momentum 345, finalized
+block 96, and it proposed block 113 at 356. The flow killed it then, with
+both calls in the budget's file. The second run started with those two
+calls. Its first round, at 366, found the proposal in the vault's state and
+waited, and its round at 386, when the delay ended, finalized block 113. It
+proposed block 114 at 398 and finalized it at 428, when that delay ended.
+Its round at 438 found nothing to submit. The private branch's proposal
+executed at Momentum 439. The third run's answer at 449 replaced it and
+restarted the delay. Block 116 could be finalized after Momentum 479, and
+the fourth run finalized it in its first round, at 489. Its round at 499
 found nothing to submit. The relayer's seven calls used 14,158,591 gas of
-its budget. The down node raised its alert in the first round of each of
-the first two runs, and the third run raised none. Every call used the same
-gas, with the same evidence, as in the runs at `041580f`, `eb8bfdd` and
-`002b349`, where the relayer ran inside the flow, and in the run at
-`7a6f504`, where the flow made each checkpoint call itself.
+its budget, and the four runs started with 0, 2, 5 and 6 calls spent. The
+down node raised its alert in the first round of each of the first three
+runs, and the fourth run raised none. Every call used the same gas, with the
+same evidence, as in the run at `4815f4a`, where the relayer ran as its own
+process without a crash, in the runs at `041580f`, `eb8bfdd` and
+`002b349`, where it ran inside the flow, and in the run at `7a6f504`, where
+the flow made each checkpoint call itself.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -840,7 +845,7 @@ proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, the L1 send and receive of the refund, each relayer round's
 Momentum, state, action, reason, gas and alerts, and the relayer's account,
 starts, exits, alerts and budget.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50193969212/job/154798127727)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50211333778/job/154856350540)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
