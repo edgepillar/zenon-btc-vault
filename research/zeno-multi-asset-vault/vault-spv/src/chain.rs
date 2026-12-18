@@ -174,6 +174,10 @@ pub struct HeaderChain<'a> {
     base: ChainPoint,
     headers: &'a [u8],
     tip: ChainPoint,
+    /// The bits and block work of the first and the last period that the
+    /// headers reach, as `verify` derived them, so that later checks need
+    /// not divide 256-bit numbers again. Zero bits mark an empty slot.
+    works: [(u32, U256); 2],
 }
 
 impl<'a> HeaderChain<'a> {
@@ -186,6 +190,7 @@ impl<'a> HeaderChain<'a> {
         // The target and work only change with the bits, so each period
         // decodes them once: (bits, target, work).
         let mut cached = (0, U256::ZERO, U256::ZERO);
+        let mut first = (0, U256::ZERO);
         for raw in headers.as_chunks::<HEADER_SIZE>().0 {
             let header = Header(raw);
             if header.prev_hash() != &tip.hash {
@@ -206,6 +211,9 @@ impl<'a> HeaderChain<'a> {
                     .filter(|target| *target <= pow_limit)
                     .ok_or(Error::UnexpectedDifficulty)?;
                 cached = (expected, target, U256::block_work(target));
+                if first.0 == 0 {
+                    first = (cached.0, cached.2);
+                }
             }
             let hash = header.hash();
             if U256::from_le_bytes(hash) > cached.1 {
@@ -232,7 +240,21 @@ impl<'a> HeaderChain<'a> {
             base,
             headers,
             tip,
+            works: [first, (cached.0, cached.2)],
         })
+    }
+
+    /// The work of one block with these bits, from the periods that
+    /// `verify` derived when it can.
+    fn block_work(&self, bits: u32) -> Option<U256> {
+        match self
+            .works
+            .iter()
+            .find(|(known, _)| *known == bits && bits != 0)
+        {
+            Some((_, work)) => Some(*work),
+            None => U256::from_compact(bits).map(U256::block_work),
+        }
     }
 
     pub fn network(&self) -> Network {
@@ -290,8 +312,8 @@ impl<'a> HeaderChain<'a> {
         let mut current = height.max(self.base.height + 1);
         while let Some(header) = self.header_at(current) {
             if cached.0 != header.bits() {
-                let target = U256::from_compact(header.bits()).expect("checked target");
-                cached = (header.bits(), U256::block_work(target));
+                let work = self.block_work(header.bits()).expect("checked target");
+                cached = (header.bits(), work);
             }
             work = work.checked_add(cached.1).expect("checked chain work");
             current += 1;
@@ -338,6 +360,28 @@ impl<'a> HeaderChain<'a> {
             hash: self.tip.hash,
             chain_work: self.tip.chain_work,
         }
+    }
+
+    /// The depth of `confirmations` blocks at the checkpoint's difficulty.
+    /// The block and its descendants must also carry the work of that many
+    /// blocks at the target of the checkpoint that the chain extends.
+    ///
+    /// A retarget above the checkpoint can ease the target, honestly when
+    /// hashrate falls and on a private branch when its miner sets the time
+    /// that ends a period. Counting blocks alone would then let easier
+    /// blocks confirm a call. With this depth a branch must carry as much
+    /// work as at the checkpoint's difficulty, and after a real drop a call
+    /// waits for more blocks until the checkpoint passes the retarget.
+    pub fn depth_at_checkpoint(&self, confirmations: u32) -> Result<Depth, Error> {
+        let minimum_work = self
+            .block_work(self.base.bits)
+            .ok_or(Error::UnexpectedDifficulty)?
+            .checked_mul_u64(u64::from(confirmations))
+            .ok_or(Error::UnexpectedDifficulty)?;
+        Ok(Depth {
+            confirmations,
+            minimum_work,
+        })
     }
 
     /// The header of a block above the checkpoint that satisfies `depth`.

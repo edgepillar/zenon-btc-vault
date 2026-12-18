@@ -25,9 +25,9 @@
 
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    BestTip, ChainPoint, Depth, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
-    RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding,
-    split_evidence, split_final_evidence,
+    BestTip, ChainPoint, FinalChain, FundingTerms, HeaderChain, Inclusion, Network, RefundTerms,
+    TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding, split_evidence,
+    split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -50,16 +50,12 @@ const CHECKPOINT: [u8; 80] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
 ];
 const CSV_DELAY: u16 = 6;
-/// The Phase A funding check: the block and one descendant.
-const FUNDING_DEPTH: Depth = Depth {
-    confirmations: 2,
-    minimum_work: Work::ZERO,
-};
-/// The Phase A refund check: the block and six descendants.
-const REFUND_DEPTH: Depth = Depth {
-    confirmations: 7,
-    minimum_work: Work::ZERO,
-};
+/// The Phase A funding check: the block and one descendant. Together they
+/// must also carry the work of two blocks at the checkpoint's difficulty.
+const FUNDING_CONFIRMATIONS: u32 = 2;
+/// The Phase A refund check: the block and six descendants, with the work
+/// of seven blocks at the checkpoint's difficulty.
+const REFUND_CONFIRMATIONS: u32 = 7;
 /// An advanced checkpoint trails the presented tip by this many blocks. The
 /// design requires at least the deepest call's depth, the refund's seven
 /// blocks. With the probe's six, the advance that a refund's seventh
@@ -648,7 +644,10 @@ mod vault {
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
         let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
+        let inclusion = chain.verify_transaction(
+            &chain.depth_at_checkpoint(FUNDING_CONFIRMATIONS)?,
+            &TxProof::decode(proof)?,
+        )?;
         admit(
             ctx,
             funding_vout,
@@ -951,7 +950,10 @@ mod vault {
         let outpoint = (funding_txid, funding_vout);
         let terms = unrecorded_refund_terms(ctx, &outpoint)?;
         let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_witness(&REFUND_DEPTH, &WitnessProof::decode(proof)?)?;
+        let inclusion = chain.verify_witness(
+            &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
+            &WitnessProof::decode(proof)?,
+        )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
         accept(ctx, &chain);
@@ -1034,7 +1036,10 @@ mod vault {
         let outpoint = (funding_txid, funding_vout);
         let refund = held_refund(ctx, &outpoint, expected_revision)?;
         let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
+        let inclusion = chain.verify_transaction(
+            &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
+            &TxProof::decode(proof)?,
+        )?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
         }
@@ -1081,7 +1086,10 @@ mod vault {
         held_refund(ctx, &outpoint, expected_revision)?;
         let terms = refund_terms(ctx, &outpoint)?;
         let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_witness(&REFUND_DEPTH, &WitnessProof::decode(proof)?)?;
+        let inclusion = chain.verify_witness(
+            &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
+            &WitnessProof::decode(proof)?,
+        )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
         accept(ctx, &chain);
@@ -1155,7 +1163,10 @@ mod vault {
         let outpoint = (funding_txid, funding_vout);
         let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
         let (chain, proof) = presented(ctx, evidence)?;
-        let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
+        let inclusion = chain.verify_transaction(
+            &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
+            &TxProof::decode(proof)?,
+        )?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
         }

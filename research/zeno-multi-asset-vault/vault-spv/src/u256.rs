@@ -144,7 +144,7 @@ impl U256 {
         Self(limbs)
     }
 
-    fn checked_mul_u64(self, factor: u64) -> Option<Self> {
+    pub(crate) fn checked_mul_u64(self, factor: u64) -> Option<Self> {
         let mut limbs = [0; 4];
         let mut carry = 0u128;
         for (index, limb) in limbs.iter_mut().enumerate() {

@@ -253,6 +253,8 @@ fn refuses_a_low_work_chain() {
         minimum_work: U256::from_u64(14),
     };
     chain.verify_witness(&enough, &proof).unwrap();
+    // At the checkpoint's difficulty, seven confirmations ask for that work.
+    assert_eq!(chain.depth_at_checkpoint(7), Ok(enough));
     let more = Depth {
         minimum_work: U256::from_u64(15),
         ..enough
