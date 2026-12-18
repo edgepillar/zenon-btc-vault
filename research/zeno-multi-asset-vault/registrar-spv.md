@@ -494,8 +494,10 @@ verification, and the price of gas or storage quota.
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
 Run the verifier tests from `vault-spv` with `cargo test --locked`. The
-mainnet test needs `MAINNET_HEADERS` and `-- --ignored`. Run the probe with
-`vault-spv-probe/measure.sh <work-dir>`.
+mainnet test needs `MAINNET_HEADERS` and `-- --ignored`; the regtest
+workflow with `verify_mainnet_retarget` passed it with compact records at
+`d860a33`. Run the probe with `vault-spv-probe/measure.sh <work-dir>`.
+[Mainnet header run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50388197035/job/155458785858)
 
 ## SPV-checked vault
 
