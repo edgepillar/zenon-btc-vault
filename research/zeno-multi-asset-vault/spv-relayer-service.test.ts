@@ -52,6 +52,7 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ bitcoin: [{ rpcPort: 70_000, cookie: ".cookie" }] }, /RPC port and cookie/],
     [{ refresh: 49 }, /1 to 48 blocks/],
     [{ lagAlert: 0 }, /interval and a lag alert/],
+    [{ intervalMs: 120_001 }, /interval of at most 120000 ms/],
     [{ plasmaLimit: "0" }, /positive plasma limit/],
     [{ budget: { gasPerDay: 0, state: "budget.json" } }, /daily gas budget/],
     [{ alert: [] }, /alert command/],

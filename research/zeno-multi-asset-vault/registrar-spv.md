@@ -313,7 +313,10 @@ miner mines during the campaign is forfeited: the blocks of the branches it
 abandons, and those of the winning branch, which the vault then follows but
 the public chain orphans. Blocks arrive every ten minutes on average, all
 with the same work, and relayers answer as soon as the public chain is
-heavier. Within that model the figures are exact.
+heavier. The standing relayer reads the vault at least once per interval,
+at most two minutes, even while it waits out a delay, and its answer then
+takes a call to land, so a delay protects only for what is left of it after
+that. Within that model the figures are exact.
 [`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
 a simulation and requires the committed [`report.txt`](delay-race/report.txt).
 Another strategy may do better, so each entry bounds from above the
@@ -874,7 +877,11 @@ that fixes the checkpoint's hash before the first finalization.
 [`spv-relayer.ts`](spv-relayer.ts) runs the rounds. Each round reads the
 vault's state, runs the decision and submits the call that it names. Then
 it waits for the Momentum at which a pending checkpoint's delay ends, or
-sleeps. The caller supplies the reads, the decision and the submission, so
+sleeps. While it waits, it reads the vault again after each interval. A
+heavier branch can replace the proposal during its delay, and the answer
+must land before the new proposal's delay ends, which can come right after
+the old one's. A changed proposal therefore starts the next round at
+once. The caller supplies the reads, the decision and the submission, so
 the loop holds no keys or clients of its own.
 
 The loop raises an alert when a condition that needs the operator begins,
@@ -907,8 +914,8 @@ own process. Its configuration file names:
   password in a file or a systemd credential, the account index and the
   address that the index must derive;
 - each Bitcoin node's RPC port and cookie file;
-- the refresh interval, the pause between rounds and the lag that raises an
-  alert;
+- the refresh interval, the pause between reads of the vault, at most two
+  minutes, and the lag that raises an alert;
 - the daily gas budget and the file that keeps it;
 - the operator's alert command;
 - and, optionally, the storage quota left, in bytes, below which it raises

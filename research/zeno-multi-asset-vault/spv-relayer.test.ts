@@ -43,7 +43,10 @@ function scripted(views: (VaultView | null)[], decisions: Decision[], gas?: numb
       events.push(`submit ${d.method} ${d.checkpoint}`)
       return gas
     },
-    waitForMomentum: async (at) => { events.push(`wait ${at}`) },
+    waitForMomentum: async (at) => {
+      events.push(`wait ${at}`)
+      return true
+    },
     sleep: async (ms) => { events.push(`sleep ${ms}`) },
     alert: async (a) => { events.push(`${a.state} ${a.key}: ${a.message}`) },
   }
@@ -76,6 +79,28 @@ test("proposes, waits out the delay and finalizes", async () => {
   assert.deepEqual(rounds.map((r) => [r.action, r.pending, r.target, r.gasUsed, r.alerts]), [
     ["advance", null, 113, null, []], ["wait", 113, 113, null, []], ["finalize", 113, 113, null, []],
   ])
+})
+
+test("reads the vault after each interval of a delay and answers a replaced proposal", async () => {
+  // A heavier private branch replaces the relayer's proposal soon after it.
+  // The new proposal's delay ends soon after the old one's, so the relayer
+  // cannot sleep until the old delay ends before it answers.
+  const proposed = { height: 113, hash: HASH, momentum: 310n }
+  const replaced = { height: 115, hash: "22".repeat(32), momentum: 312n }
+  const { io, events } = scripted(
+    [view({ pending: proposed, momentum: 311n }), view({ pending: proposed }), view({ pending: replaced }),
+      view({ pending: replaced, momentum: 320n })],
+    [decision("wait", { checkpoint: 113, wakeAt: "340" }), decision("replace", { checkpoint: 116 })],
+  )
+  io.waitForMomentum = async (at, ms) => {
+    events.push(`wait ${at} for ${ms} ms`)
+    return false
+  }
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "replace",
+  })
+  assert.deepEqual(events, ["wait 340 for 5000 ms", "wait 340 for 5000 ms", "submit advance_checkpoint 116"])
+  assert.deepEqual(rounds.map((r) => [r.action, r.pending]), [["wait", 113], ["replace", 115]])
 })
 
 test("sleeps while idle or behind and stops when the node loses the checkpoint", async () => {
