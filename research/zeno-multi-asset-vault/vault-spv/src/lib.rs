@@ -22,7 +22,8 @@ mod u256;
 mod vault;
 
 pub use chain::{
-    BestTip, ChainPoint, Depth, Header, HeaderChain, Network, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME,
+    compact_header, BestTip, ChainHashes, ChainHeader, ChainPoint, Depth, Header, HeaderChain,
+    Network, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, MAX_HEADERS,
 };
 pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;
@@ -36,9 +37,10 @@ pub use vault::{check_csv_refund, check_funding, csv_leaf, FundingTerms, RefundT
 pub enum Error {
     /// Evidence bytes are truncated, trailing or non-canonical.
     Malformed,
-    /// A header does not commit to the hash of its predecessor.
+    /// A linked header does not commit to the hash of its predecessor. A
+    /// chain above the checkpoint takes each hash from the header before.
     Disconnected,
-    /// A header's bits differ from the network's difficulty rule.
+    /// The difficulty rule gives no target within the network's limit.
     UnexpectedDifficulty,
     /// A header's hash is above its target.
     InsufficientProofOfWork,

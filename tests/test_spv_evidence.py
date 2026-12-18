@@ -44,6 +44,18 @@ def fork_chain(tip=120):
     return Chain(1, FORK[:tip])
 
 
+def extended(blocks, count):
+    """`blocks` and `count` linked blocks above them, each holding the last
+    block's coinbase. Chain checks the links and the Merkle roots only."""
+    blocks = list(blocks)
+    coinbase = blocks[-1].transactions[0]
+    for index in range(count):
+        header = (blocks[-1].header[:4] + blocks[-1].hash + coinbase.txid
+                  + (1_296_700_000 + index).to_bytes(4, "little") + blocks[-1].header[72:80])
+        blocks.append(Block(header + b"\x01" + coinbase.raw))
+    return blocks
+
+
 def argument(name):
     return bytes.fromhex(ARGUMENTS[name])
 
@@ -158,8 +170,13 @@ class RelayerTests(unittest.TestCase):
     def test_advances_within_one_payload(self):
         # The contract tests' first advance: 100 headers, capped at block 48.
         self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 48))
-        # Past 102 headers the payload is full; the rest waits for the next advance.
-        self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 102)), 48))
+        # Compact records leave room for the whole main chain.
+        self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 114)), 48))
+        # Past 185 records the payload is full; the rest waits for the next advance.
+        longer = Chain(1, extended(MAIN, 100))
+        argument_185, stored = advance(longer, 0)
+        self.assertEqual((argument_185, stored), (evidence(longer.headers(1, 185)), 48))
+        self.assertEqual(len(argument_185), 2 + 185 * 44)
         self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
         # Two more advances along the fork propose blocks 96 and 113.
         self.assertEqual(advance(fork_chain(), 48), (evidence(heights("fork_headers", 49, 120)), 96))
@@ -192,9 +209,11 @@ class RelayerTests(unittest.TestCase):
             answer_proposal(fork_chain(), 96, 113, fork_113[:31])
 
     def test_refuses_evidence_beyond_one_payload(self):
-        # From the genesis checkpoint the funding proof needs 103 headers.
+        # From the genesis checkpoint, past 185 records and the proof no
+        # longer fit one payload.
+        prove(main_chain(103), "admit_funding", [0], txid=argument("funding_txid"))
         with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
-            prove(main_chain(103), "admit_funding", [0], txid=argument("funding_txid"))
+            prove(Chain(1, extended(MAIN, 80)), "admit_funding", [0], txid=argument("funding_txid"))
         with self.assertRaisesRegex(RegtestError, "hold takes the anchor height"):
             prove(main_chain(), "hold_bitcoin_refund", [0, 48], txid=argument("funding_txid"))
         with self.assertRaisesRegex(LookupError, "not in the loaded blocks"):

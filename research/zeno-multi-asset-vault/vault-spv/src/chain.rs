@@ -5,6 +5,13 @@ use crate::{Error, U256};
 
 /// The size of a serialized Bitcoin block header.
 pub const HEADER_SIZE: usize = 80;
+/// The size of a header above the checkpoint in a call's evidence: its
+/// version, Merkle root, time and nonce. The verifier takes the previous
+/// block's hash from the header before it and the bits from the difficulty
+/// rule, so the evidence carries neither.
+pub const COMPACT_HEADER_SIZE: usize = 44;
+/// The most headers that one chain holds: more than a call payload carries.
+pub const MAX_HEADERS: usize = 186;
 const RETARGET_INTERVAL: u32 = 2016;
 const TARGET_TIMESPAN: u64 = 14 * 24 * 60 * 60;
 /// How far a header's time may run ahead of the clock that checks it, in
@@ -76,6 +83,69 @@ impl<'a> Header<'a> {
     /// The block hash in internal byte order.
     pub fn hash(&self) -> [u8; 32] {
         sha256d(self.0)
+    }
+}
+
+/// The compact record of an 80-byte header, as a call's evidence carries
+/// it above the checkpoint.
+pub fn compact_header(header: &[u8; HEADER_SIZE]) -> [u8; COMPACT_HEADER_SIZE] {
+    let mut record = [0; COMPACT_HEADER_SIZE];
+    record[..4].copy_from_slice(&header[..4]);
+    record[4..40].copy_from_slice(&header[36..72]);
+    record[40..].copy_from_slice(&header[76..]);
+    record
+}
+
+/// The 80-byte header that a compact record stands for, with the previous
+/// block's hash and the bits that the chain derives.
+fn assemble(record: &[u8], prev_hash: &[u8; 32], bits: u32) -> [u8; HEADER_SIZE] {
+    let mut header = [0; HEADER_SIZE];
+    fill(&mut header, record, prev_hash, bits);
+    header
+}
+
+/// Writes the header that a compact record stands for into `header`.
+fn fill(header: &mut [u8; HEADER_SIZE], record: &[u8], prev_hash: &[u8; 32], bits: u32) {
+    header[..4].copy_from_slice(&record[..4]);
+    header[4..36].copy_from_slice(prev_hash);
+    header[36..72].copy_from_slice(&record[4..40]);
+    header[72..76].copy_from_slice(&bits.to_le_bytes());
+    header[76..].copy_from_slice(&record[40..44]);
+}
+
+fn record_time(record: &[u8]) -> u32 {
+    u32::from_le_bytes(record[36..40].try_into().expect("4-byte field"))
+}
+
+/// A header above the checkpoint: its compact record, with the previous
+/// block's hash and the bits that the chain derived for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChainHeader<'a> {
+    record: &'a [u8],
+    prev_hash: [u8; 32],
+    bits: u32,
+}
+
+impl<'a> ChainHeader<'a> {
+    pub fn prev_hash(&self) -> &[u8; 32] {
+        &self.prev_hash
+    }
+
+    pub fn merkle_root(&self) -> &'a [u8; 32] {
+        self.record[4..36].try_into().expect("32-byte field")
+    }
+
+    pub fn time(&self) -> u32 {
+        record_time(self.record)
+    }
+
+    pub fn bits(&self) -> u32 {
+        self.bits
+    }
+
+    /// The 80-byte header that the block hash commits to.
+    pub fn to_bytes(&self) -> [u8; HEADER_SIZE] {
+        assemble(self.record, &self.prev_hash, self.bits)
     }
 }
 
@@ -166,13 +236,34 @@ pub struct Depth {
     pub minimum_work: U256,
 }
 
-/// Headers that extend a checkpoint. Construction checks each header's
-/// link to its parent, its difficulty bits and its proof of work.
+/// Room for the hashes of a chain's headers, which `HeaderChain::verify`
+/// fills. A contract keeps it on its stack for the call. The chain only
+/// borrows it, so moving the chain does not copy the hashes.
+pub struct ChainHashes([[u8; 32]; MAX_HEADERS]);
+
+impl ChainHashes {
+    pub const fn new() -> Self {
+        Self([[0; 32]; MAX_HEADERS])
+    }
+}
+
+impl Default for ChainHashes {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Headers that extend a checkpoint, from their compact records.
+/// Construction links each header to its parent, gives it the bits of the
+/// difficulty rule and checks its proof of work.
 #[derive(Clone, Copy, Debug)]
 pub struct HeaderChain<'a> {
     network: Network,
     base: ChainPoint,
+    /// The headers' compact records, from the checkpoint's child upwards.
     headers: &'a [u8],
+    /// The hash of each header, as `verify` derived it.
+    hashes: &'a [[u8; 32]],
     tip: ChainPoint,
     /// The bits and block work of the first and the last period that the
     /// headers reach, as `verify` derived them, so that later checks need
@@ -181,8 +272,17 @@ pub struct HeaderChain<'a> {
 }
 
 impl<'a> HeaderChain<'a> {
-    pub fn verify(network: Network, base: ChainPoint, headers: &'a [u8]) -> Result<Self, Error> {
-        if !headers.len().is_multiple_of(HEADER_SIZE) {
+    /// Checks compact records, `COMPACT_HEADER_SIZE` bytes each, from the
+    /// child of `base` upwards, and keeps their hashes in `hashes`.
+    pub fn verify(
+        network: Network,
+        base: ChainPoint,
+        headers: &'a [u8],
+        hashes: &'a mut ChainHashes,
+    ) -> Result<Self, Error> {
+        if !headers.len().is_multiple_of(COMPACT_HEADER_SIZE)
+            || headers.len() / COMPACT_HEADER_SIZE > MAX_HEADERS
+        {
             return Err(Error::Malformed);
         }
         let pow_limit = network.pow_limit();
@@ -191,11 +291,10 @@ impl<'a> HeaderChain<'a> {
         // decodes them once: (bits, target, work).
         let mut cached = (0, U256::ZERO, U256::ZERO);
         let mut first = (0, U256::ZERO);
-        for raw in headers.as_chunks::<HEADER_SIZE>().0 {
-            let header = Header(raw);
-            if header.prev_hash() != &tip.hash {
-                return Err(Error::Disconnected);
-            }
+        let records = headers.as_chunks::<COMPACT_HEADER_SIZE>().0;
+        // Each record overwrites every field of the header it stands for.
+        let mut header = [0; HEADER_SIZE];
+        for (record, slot) in records.iter().zip(hashes.0.iter_mut()) {
             let height = tip.height.checked_add(1).ok_or(Error::Malformed)?;
             let starts_period = height % RETARGET_INTERVAL == 0;
             let expected = if starts_period {
@@ -203,9 +302,6 @@ impl<'a> HeaderChain<'a> {
             } else {
                 tip.bits
             };
-            if header.bits() != expected {
-                return Err(Error::UnexpectedDifficulty);
-            }
             if cached.0 != expected || cached.1.is_zero() {
                 let target = U256::from_compact(expected)
                     .filter(|target| *target <= pow_limit)
@@ -215,17 +311,20 @@ impl<'a> HeaderChain<'a> {
                     first = (cached.0, cached.2);
                 }
             }
-            let hash = header.hash();
+            fill(&mut header, record, &tip.hash, expected);
+            let hash = sha256d(&header);
             if U256::from_le_bytes(hash) > cached.1 {
                 return Err(Error::InsufficientProofOfWork);
             }
+            *slot = hash;
+            let time = record_time(record);
             tip = ChainPoint {
                 hash,
                 height,
                 bits: expected,
-                time: header.time(),
+                time,
                 period_start_time: if starts_period {
-                    header.time()
+                    time
                 } else {
                     tip.period_start_time
                 },
@@ -235,13 +334,38 @@ impl<'a> HeaderChain<'a> {
                     .ok_or(Error::Malformed)?,
             };
         }
+        let hashes: &'a ChainHashes = hashes;
         Ok(Self {
             network,
             base,
             headers,
+            hashes: &hashes.0[..records.len()],
             tip,
             works: [first, (cached.0, cached.2)],
         })
+    }
+
+    /// The first height above the checkpoint that starts a period. Fewer
+    /// than `RETARGET_INTERVAL` headers fit in a chain, so the headers below
+    /// it carry the first period's bits and those from it the last's.
+    fn boundary(&self) -> u32 {
+        (self.base.height + 1).next_multiple_of(RETARGET_INTERVAL)
+    }
+
+    /// The bits of the header at `height`, as `verify` derived them.
+    fn bits_at(&self, height: u32) -> u32 {
+        if height >= self.boundary() {
+            self.works[1].0
+        } else {
+            self.works[0].0
+        }
+    }
+
+    /// The compact record of the header at `height` above the checkpoint.
+    fn record_at(&self, height: u32) -> Option<&'a [u8]> {
+        let offset = height.checked_sub(self.base.height)?.checked_sub(1)? as usize;
+        let start = offset.checked_mul(COMPACT_HEADER_SIZE)?;
+        self.headers.get(start..start + COMPACT_HEADER_SIZE)
     }
 
     /// The work of one block with these bits, from the periods that
@@ -270,23 +394,22 @@ impl<'a> HeaderChain<'a> {
     }
 
     /// The header at `height`, which must be above the checkpoint.
-    pub fn header_at(&self, height: u32) -> Option<Header<'a>> {
-        let offset = height.checked_sub(self.base.height)?.checked_sub(1)? as usize;
-        let start = offset.checked_mul(HEADER_SIZE)?;
-        self.headers.get(start..start + HEADER_SIZE).map(Header)
+    pub fn header_at(&self, height: u32) -> Option<ChainHeader<'a>> {
+        let record = self.record_at(height)?;
+        Some(ChainHeader {
+            record,
+            prev_hash: self.hash_at(height - 1)?,
+            bits: self.bits_at(height),
+        })
     }
 
     /// The hash of the block at `height`, from the checkpoint to the tip.
     pub fn hash_at(&self, height: u32) -> Option<[u8; 32]> {
-        if height == self.tip.height {
-            return Some(self.tip.hash);
-        }
         if height == self.base.height {
             return Some(self.base.hash);
         }
-        // A successor's link field is the hash its check already compared.
-        self.header_at(height.checked_add(1)?)
-            .map(|header| *header.prev_hash())
+        let offset = height.checked_sub(self.base.height)?.checked_sub(1)?;
+        self.hashes.get(offset as usize).copied()
     }
 
     /// Refuses a header whose time is more than `MAX_FUTURE_BLOCK_TIME`
@@ -297,8 +420,8 @@ impl<'a> HeaderChain<'a> {
     /// the difficulty. With it, the period can end at most two hours late.
     pub fn check_time(&self, now: u64) -> Result<(), Error> {
         let latest = now.saturating_add(MAX_FUTURE_BLOCK_TIME);
-        for raw in self.headers.as_chunks::<HEADER_SIZE>().0 {
-            if u64::from(Header(raw).time()) > latest {
+        for record in self.headers.as_chunks::<COMPACT_HEADER_SIZE>().0 {
+            if u64::from(record_time(record)) > latest {
                 return Err(Error::TimeTooNew);
             }
         }
@@ -307,18 +430,20 @@ impl<'a> HeaderChain<'a> {
 
     /// Work of the block at `height` and its descendants up to the tip.
     pub fn work_from(&self, height: u32) -> U256 {
-        let mut work = U256::ZERO;
-        let mut cached = (0, U256::ZERO);
-        let mut current = height.max(self.base.height + 1);
-        while let Some(header) = self.header_at(current) {
-            if cached.0 != header.bits() {
-                let work = self.block_work(header.bits()).expect("checked target");
-                cached = (header.bits(), work);
-            }
-            work = work.checked_add(cached.1).expect("checked chain work");
-            current += 1;
-        }
-        work
+        let first = height.max(self.base.height + 1);
+        let end = self.tip.height + 1;
+        let boundary = self.boundary();
+        // The blocks below the boundary carry the first period's work and
+        // those from it the last period's.
+        let early = boundary.min(end).saturating_sub(first);
+        let late = end.saturating_sub(first.max(boundary));
+        let part = |blocks: u32, work: U256| {
+            work.checked_mul_u64(u64::from(blocks))
+                .expect("checked chain work")
+        };
+        part(early, self.works[0].1)
+            .checked_add(part(late, self.works[1].1))
+            .expect("checked chain work")
     }
 
     /// The checked block at `height`, as a checkpoint record.
@@ -326,10 +451,10 @@ impl<'a> HeaderChain<'a> {
         if height == self.base.height {
             return Some(self.base);
         }
-        let header = self.header_at(height)?;
+        let record = self.record_at(height)?;
         let period_start = height - height % RETARGET_INTERVAL;
         let period_start_time = if period_start > self.base.height {
-            self.header_at(period_start)?.time()
+            record_time(self.record_at(period_start)?)
         } else {
             self.base.period_start_time
         };
@@ -337,8 +462,8 @@ impl<'a> HeaderChain<'a> {
         Some(ChainPoint {
             hash: self.hash_at(height)?,
             height,
-            bits: header.bits(),
-            time: header.time(),
+            bits: self.bits_at(height),
+            time: record_time(record),
             period_start_time,
             chain_work: self.tip.chain_work.checked_sub(above)?,
         })
@@ -385,7 +510,7 @@ impl<'a> HeaderChain<'a> {
     }
 
     /// The header of a block above the checkpoint that satisfies `depth`.
-    pub fn buried(&self, height: u32, depth: &Depth) -> Result<Header<'a>, Error> {
+    pub fn buried(&self, height: u32, depth: &Depth) -> Result<ChainHeader<'a>, Error> {
         let header = self.header_at(height).ok_or(Error::BlockNotInChain)?;
         if self.tip.height - height + 1 < depth.confirmations {
             return Err(Error::InsufficientConfirmations);

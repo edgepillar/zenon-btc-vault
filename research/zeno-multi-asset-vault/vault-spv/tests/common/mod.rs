@@ -92,8 +92,33 @@ pub fn admission_commitment(refund_key: [u8; 32]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// One call argument: header count, headers, then the proof.
+/// Room for a chain's hashes that lives as long as the test.
+pub fn hashes() -> &'static mut vault_spv::ChainHashes {
+    Box::leak(Box::default())
+}
+
+/// The compact records of whole 80-byte headers, as a chain above the
+/// checkpoint takes them.
+pub fn compact(headers: &[u8]) -> Vec<u8> {
+    assert!(headers.len().is_multiple_of(80), "whole headers");
+    headers
+        .chunks(80)
+        .flat_map(|header| vault_spv::compact_header(header.try_into().unwrap()))
+        .collect()
+}
+
+/// One call argument above the checkpoint: header count, the compact
+/// records of whole 80-byte headers, then the proof.
 pub fn evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
+    let mut bytes = ((headers.len() / 80) as u16).to_be_bytes().to_vec();
+    bytes.extend(compact(headers));
+    bytes.extend(proof);
+    bytes
+}
+
+/// One final link's headers and proof: header count, whole headers, then
+/// the proof. A final proof's argument puts the stored height first.
+pub fn linked_evidence(headers: &[u8], proof: &[u8]) -> Vec<u8> {
     let mut bytes = ((headers.len() / 80) as u16).to_be_bytes().to_vec();
     bytes.extend(headers);
     bytes.extend(proof);

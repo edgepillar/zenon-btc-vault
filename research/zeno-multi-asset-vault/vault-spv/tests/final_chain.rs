@@ -278,7 +278,7 @@ fn a_full_final_link_carries_a_refund_from_a_fourteen_level_block() {
     assert_eq!(proof[8], 14);
     let linked = headers(&chain, 10, top);
     let mut final_evidence = top.to_be_bytes().to_vec();
-    final_evidence.extend(evidence(&linked, &proof));
+    final_evidence.extend(linked_evidence(&linked, &proof));
     // Exactly the payload cap. A replacement carries eight bytes more, so
     // its coinbase limit is 3,120 bytes, and a 64-header link would need
     // 1,280 bytes more.

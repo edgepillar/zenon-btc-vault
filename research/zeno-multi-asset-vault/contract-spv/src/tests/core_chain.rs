@@ -81,6 +81,8 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
 
     advance_past_maturity(&mut domain, &contract);
     // Headers from the genesis checkpoint no longer connect.
+    // Records that start below the checkpoint are hashed onto it, so they
+    // stand for other blocks, which miss the target.
     let from_genesis = evidence(&heights(&main, 1, 10), &funding_proof);
     domain
         .call(
@@ -89,7 +91,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
             "admit_funding",
             admission(alice.address(), &from_genesis),
         )
-        .assert_error(&bitcoin(DISCONNECTED));
+        .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
     let above_93 = evidence(&heights(&main, 94, FUNDING_HEIGHT + 1), &funding_proof);
     domain
         .call(
@@ -98,7 +100,7 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
             "admit_funding",
             admission(alice.address(), &above_93),
         )
-        .assert_error(&bitcoin(DISCONNECTED));
+        .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
     // The funding block and one descendant, above the checkpoint at 48.
     let admit = evidence(
         &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),

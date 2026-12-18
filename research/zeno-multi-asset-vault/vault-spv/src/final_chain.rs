@@ -90,7 +90,7 @@ impl<'a> FinalChain<'a> {
     /// Confirmations count up to the stored checkpoint only.
     pub fn verify_transaction(&self, proof: &TxProof<'a>) -> Result<Inclusion<'a>, Error> {
         let header = self.header_at(proof.height).ok_or(Error::BlockNotInChain)?;
-        let (tx, txid) = prove_txid(&header, proof)?;
+        let (tx, txid) = prove_txid(header.merkle_root(), proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 
@@ -98,7 +98,7 @@ impl<'a> FinalChain<'a> {
     /// commitment of a linked block.
     pub fn verify_witness(&self, proof: &WitnessProof<'a>) -> Result<Inclusion<'a>, Error> {
         let header = self.header_at(proof.height).ok_or(Error::BlockNotInChain)?;
-        let (tx, txid) = prove_wtxid(&header, proof)?;
+        let (tx, txid) = prove_wtxid(header.merkle_root(), proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 

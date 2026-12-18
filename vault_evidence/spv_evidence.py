@@ -34,6 +34,9 @@ from regtest import BitcoinRPC, require
 
 
 HEADER_SIZE = 80
+# Above the checkpoint a call carries each header's version, Merkle root,
+# time and nonce. The contract derives the previous hash and the bits.
+COMPACT_HEADER_SIZE = 44
 MAX_PAYLOAD = 8192
 MAX_BRANCH_DEPTH = 20
 # The contract proposes a checkpoint this many blocks below a presented
@@ -250,14 +253,32 @@ def witness_proof(chain, txid):
             + reserved + _sized(coinbase.stripped) + _sized(block.transactions[index].raw))
 
 
-def evidence(headers, proof=b""):
+def compact(header):
+    """The record of an 80-byte header that evidence above the checkpoint
+    carries: all but the previous hash and the bits."""
+    require(len(header) == HEADER_SIZE, "Expected an 80-byte header")
+    return header[:4] + header[36:72] + header[76:]
+
+
+def _counted(headers):
     count = len(headers) // HEADER_SIZE
     require(len(headers) % HEADER_SIZE == 0 and 0 < count < 1 << 16, "Expected whole headers")
-    return pack(">H", count) + headers + proof
+    return count
+
+
+def evidence(headers, proof=b""):
+    """Evidence above the checkpoint from whole headers: their count, their
+    compact records and the proof."""
+    count = _counted(headers)
+    records = b"".join(compact(headers[offset:offset + HEADER_SIZE])
+                       for offset in range(0, len(headers), HEADER_SIZE))
+    return pack(">H", count) + records + proof
 
 
 def final_evidence(checkpoint_height, headers, proof=b""):
-    return pack(">I", checkpoint_height) + evidence(headers, proof)
+    """A final proof: the stored checkpoint's height, then the whole headers
+    that link up to it and the proof."""
+    return pack(">IH", checkpoint_height, _counted(headers)) + headers + proof
 
 
 def _fit(call, argument):
@@ -269,7 +290,7 @@ def _fit(call, argument):
 def advance_tip(chain, checkpoint_height):
     """The tip that an advance presents: the node's tip, or the highest
     block that one payload of headers above the checkpoint reaches."""
-    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // HEADER_SIZE
+    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // COMPACT_HEADER_SIZE
     return min(chain.tip_height, checkpoint_height + room)
 
 

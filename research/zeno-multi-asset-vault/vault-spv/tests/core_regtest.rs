@@ -109,10 +109,12 @@ fn the_verifier_accepts_the_bitcoin_core_chain() {
     let (main, fork) = chains();
     let vault = Vault::new();
     let genesis = ChainPoint::genesis(Network::Regtest);
-    let main_headers = main.headers_after(0);
-    let fork_headers = fork.headers_after(0);
-    let main_chain = HeaderChain::verify(Network::Regtest, genesis, &main_headers).unwrap();
-    let fork_chain = HeaderChain::verify(Network::Regtest, genesis, &fork_headers).unwrap();
+    let main_headers = compact(&main.headers_after(0));
+    let fork_headers = compact(&fork.headers_after(0));
+    let main_chain =
+        HeaderChain::verify(Network::Regtest, genesis, &main_headers, hashes()).unwrap();
+    let fork_chain =
+        HeaderChain::verify(Network::Regtest, genesis, &fork_headers, hashes()).unwrap();
     assert_eq!(main_chain.tip().hash, block_hash(&main, MAIN_TIP));
     assert_eq!(fork_chain.tip().hash, block_hash(&fork, FORK_TIP));
     assert_eq!(

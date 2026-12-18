@@ -15,7 +15,7 @@ use crate::probe::ProbeError;
 const FIXTURE: &str = include_str!("../fixture.txt");
 
 // vault-spv error indexes that `ProbeError::Bitcoin` carries.
-const DISCONNECTED: u8 = 1;
+const INSUFFICIENT_PROOF_OF_WORK: u8 = 3;
 const STALE_CHAIN: u8 = 4;
 const FUNDING_MISMATCH: u8 = 12;
 
@@ -159,7 +159,8 @@ fn replaces_each_registrar_call_with_spv_evidence() {
 
     // The chain that recorded the anchor cannot put it on hold.
     let stale = bytes("stale");
-    let stale_headers = &stale[..2 + 80 * usize::from(u16::from_be_bytes([stale[0], stale[1]]))];
+    let stale_headers = &stale[..2 + vault_spv::COMPACT_HEADER_SIZE
+        * usize::from(u16::from_be_bytes([stale[0], stale[1]]))];
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     domain
         .call(
@@ -252,7 +253,9 @@ fn replaces_each_registrar_call_with_spv_evidence() {
         (hold.as_slice(),),
     );
     report("advance_checkpoint", hold.len(), &receipt);
-    // Evidence must now start at the new checkpoint.
+    // Evidence must now start at the new checkpoint. The verifier hashes
+    // each compact record onto the hash below it, so records that start
+    // elsewhere stand for other blocks, which miss the target here.
     domain
         .call(
             &contract,
@@ -260,11 +263,12 @@ fn replaces_each_registrar_call_with_spv_evidence() {
             "advance_checkpoint",
             (hold.as_slice(),),
         )
-        .assert_error(&bitcoin(DISCONNECTED));
+        .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
 }
 
-/// Mines `count` regtest headers on the fixture checkpoint. Header-only
-/// calls never open a block, so the Merkle roots are arbitrary.
+/// Mines `count` regtest headers on the fixture checkpoint and returns
+/// their compact records. Header-only calls never open a block, so the
+/// Merkle roots are arbitrary.
 fn headers(count: usize) -> Vec<u8> {
     let checkpoint = bytes("checkpoint");
     let mut prev: [u8; 32] = checkpoint[..32].try_into().unwrap();
@@ -289,7 +293,9 @@ fn headers(count: usize) -> Vec<u8> {
             let nonce = u32::from_le_bytes(header[76..].try_into().unwrap()) + 1;
             header[76..].copy_from_slice(&nonce.to_le_bytes());
         }
-        all.extend(header);
+        all.extend(vault_spv::compact_header(
+            header.as_slice().try_into().unwrap(),
+        ));
     }
     all
 }

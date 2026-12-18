@@ -120,11 +120,12 @@ fn ours_funding(
     funding: &BitcoinTransaction,
     vault: &Vault,
 ) -> Result<u32, Error> {
-    let headers = chain.headers_after(0);
+    let headers = compact(&chain.headers_after(0));
     let verified = HeaderChain::verify(
         Network::Regtest,
         ChainPoint::genesis(Network::Regtest),
         &headers,
+        hashes(),
     )?;
     let encoded = tx_proof(proven, funding.compute_txid());
     let inclusion = verified.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded)?)?;
@@ -178,11 +179,12 @@ fn phase_a_refund(
 
 /// This crate's refund decision, with the same funding height rule.
 fn ours_refund(chain: &Chain, proven: &Chain, scenario: &Scenario) -> Result<String, Error> {
-    let headers = chain.headers_after(0);
+    let headers = compact(&chain.headers_after(0));
     let verified = HeaderChain::verify(
         Network::Regtest,
         ChainPoint::genesis(Network::Regtest),
         &headers,
+        hashes(),
     )?;
     let encoded = encode_witness_proof(proven, scenario.refund.compute_txid());
     let inclusion = verified.verify_witness(&REFUND_DEPTH, &WitnessProof::decode(&encoded)?)?;
@@ -300,10 +302,12 @@ fn both_follow_the_heavier_branch() {
         .unwrap();
     assert!(selected.starts_with(&branch.tip().block_hash().to_string()));
     let genesis = ChainPoint::genesis(Network::Regtest);
-    let original_headers = scenario.chain.headers_after(0);
-    let branch_headers = branch.headers_after(0);
-    let ours_original = HeaderChain::verify(Network::Regtest, genesis, &original_headers).unwrap();
-    let ours_branch = HeaderChain::verify(Network::Regtest, genesis, &branch_headers).unwrap();
+    let original_headers = compact(&scenario.chain.headers_after(0));
+    let branch_headers = compact(&branch.headers_after(0));
+    let ours_original =
+        HeaderChain::verify(Network::Regtest, genesis, &original_headers, hashes()).unwrap();
+    let ours_branch =
+        HeaderChain::verify(Network::Regtest, genesis, &branch_headers, hashes()).unwrap();
     ours_branch
         .check_fork_choice(&ours_original.best_tip())
         .unwrap();
@@ -325,8 +329,9 @@ fn both_follow_the_heavier_branch() {
         ])
         .unwrap_err()
         .contains("equal accumulated work"));
-    let rival_headers = rival.headers_after(0);
-    let ours_rival = HeaderChain::verify(Network::Regtest, genesis, &rival_headers).unwrap();
+    let rival_headers = compact(&rival.headers_after(0));
+    let ours_rival =
+        HeaderChain::verify(Network::Regtest, genesis, &rival_headers, hashes()).unwrap();
     assert_eq!(
         ours_rival.check_fork_choice(&ours_original.best_tip()),
         Err(Error::EqualWorkFork)
@@ -378,11 +383,12 @@ fn both_refuse_a_sixty_four_byte_transaction_and_a_wrong_branch() {
     let mut branch = txid_branch(block, 3);
     branch[0] ^= 1;
     let encoded = encode_tx_proof(4, 3, &branch, &serialize(&scenario.funding));
-    let headers = scenario.chain.headers_after(0);
+    let headers = compact(&scenario.chain.headers_after(0));
     let verified = HeaderChain::verify(
         Network::Regtest,
         ChainPoint::genesis(Network::Regtest),
         &headers,
+        hashes(),
     )
     .unwrap();
     assert_eq!(
