@@ -167,6 +167,17 @@ copy byte for byte, and the seventh's matches the copy at `2dda5ce`.
 [2026-12-18 code hash manifest](evidence-archive-manifest-2026-12-18-spv-code-hash.json) ·
 [2026-12-18 code hash checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-code-hash)
 
+On 2026-12-18 a twelfth supplement added the ninth and tenth devnet runs,
+each with its receipt artifact. In the ninth the standing relayer compares
+nodes, keeps a gas budget and can alert, still inside the flow. The tenth is
+the first that runs it as its own process, from its own account, in three
+runs with a node that is down. In both, every call used the same gas, with
+the same evidence, as in the eighth. The tenth's receipt matches the
+repository's copy byte for byte, and the ninth's matches the copy at
+`bcbf73f`.
+[2026-12-18 relayer service manifest](evidence-archive-manifest-2026-12-18-spv-relayer-service.json) ·
+[2026-12-18 relayer service checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-service)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
