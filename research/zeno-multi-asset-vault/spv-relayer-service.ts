@@ -10,8 +10,9 @@
 // It prints each round, call and alert as one line of JSON after a marker.
 // A configuration, key, interface or budget state that it cannot start with
 // ends it with exit status 78, so that a supervisor does not restart it
-// unchanged; spv-relayer.service is a systemd unit for it. With --check it
-// only checks them and opens the key, without connecting to any node.
+// unchanged; spv-relayer@.service is a systemd template unit for it, with
+// one instance, and one account, for each vault. With --check it only checks
+// them and opens the key, without connecting to any node.
 //
 //   tsx spv-relayer-service.ts relayer.json
 //   tsx spv-relayer-service.ts --check relayer.json

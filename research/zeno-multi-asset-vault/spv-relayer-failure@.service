@@ -1,0 +1,47 @@
+# Alerts the operator when an instance of spv-relayer@.service fails and
+# systemd will not restart it: after exit status 78, or after five starts in
+# ten minutes. The relayer's own alerts stop with its service, so this unit,
+# which spv-relayer@NAME.service starts with OnFailure= as
+# spv-relayer-failure@NAME.service, posts the alert instead. It runs
+# vault_evidence/spv_alert.py --unit-failed, which builds the alert from the
+# variables that systemd sets for it and posts it to the webhook in
+# /etc/spv-relayer/NAME/webhook.json, with the token from the alert-token
+# credential, as the instance's alert command does. Each failed instance
+# starts its own, so one that is still posting does not swallow another's
+# alert.
+#
+# Install it as /etc/systemd/system/spv-relayer-failure@.service. Keep the
+# deployment's own values in a drop-in,
+# /etc/systemd/system/spv-relayer-failure@.service.d/local.conf, that sets
+# User= and ExecStart= (empty first) with the repository's path.
+
+[Unit]
+Description=Alert for a failed standing relayer of the SPV-checked vault %i
+
+[Service]
+Type=oneshot
+User=spv-relayer
+ExecStart=/usr/bin/python3 -I -B /opt/zenon-btc-vault/vault_evidence/spv_alert.py --unit-failed /etc/spv-relayer/%i/webhook.json
+LoadCredentialEncrypted=alert-token:/etc/spv-relayer/alert-token.cred
+# Three attempts take about 33 seconds.
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM

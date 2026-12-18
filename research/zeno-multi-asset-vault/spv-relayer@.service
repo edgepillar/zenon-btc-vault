@@ -1,58 +1,68 @@
-# A systemd unit for the standing relayer, spv-relayer-service.ts.
+# A systemd template unit for the standing relayer, spv-relayer-service.ts.
+# Each instance relays one vault. spv-relayer@NAME.service reads
+# /etc/spv-relayer/NAME/relayer.json, loads its key's password from
+# /etc/spv-relayer/NAME/password.cred and keeps the budget's state in
+# /var/lib/spv-relayer/NAME, which no other instance can write. Give each
+# instance an account of its own: two instances that sign from one account
+# would race for its account chain.
 #
-# Install it as /etc/systemd/system/spv-relayer.service. Keep the
-# deployment's own values in a drop-in,
-# /etc/systemd/system/spv-relayer.service.d/local.conf, that sets User=,
+# Install it as /etc/systemd/system/spv-relayer@.service. Keep the
+# deployment's own values in a drop-in for every instance,
+# /etc/systemd/system/spv-relayer@.service.d/local.conf, that sets User=,
 # WorkingDirectory= (the checkout of the devnet tools with node_modules),
-# ExecStart= (empty first, to clear the one below) and ReadWritePaths= for
-# the budget's state and anything the alert command writes.
+# ExecStart= (empty first, to clear the one below; %i is the instance's
+# name) and ReadWritePaths= for anything the alert command writes.
 #
 # The key's password is on disk only encrypted, as a systemd credential:
 #
-#   systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/password.cred
+#   systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/NAME/password.cred
 #
 # where the machine has a TPM it is bound to the TPM as well as to the host's
 # key. For each start systemd decrypts it into a directory in memory that
-# only the service can read, and the service reads it from there when its
+# only the instance can read, and the service reads it from there when its
 # configuration's key has "passwordCredential": "relayer-password".
 #
 # Alerts go to the operator's webhook. The configuration's alert command is
 #
 #   ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py",
-#    "/etc/spv-relayer/webhook.json"]
+#    "/etc/spv-relayer/NAME/webhook.json"]
 #
-# and webhook.json names the URL, a source and "tokenCredential":
-# "alert-token", the webhook's token, encrypted the same way:
+# and webhook.json names the URL, a source that names the vault, and
+# "tokenCredential": "alert-token", the webhook's token, which every
+# instance loads from the same file, encrypted the same way:
 #
 #   systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
 #
-# When the service fails and systemd will not restart it, after exit status
+# When an instance fails and systemd will not restart it, after exit status
 # 78 or after five starts in ten minutes, OnFailure= starts
-# spv-relayer-failure.service, which posts one alert to the same webhook.
+# spv-relayer-failure@NAME.service, which posts one alert to the same
+# webhook. Each instance has its own, so two that fail together both alert.
 #
-# Check the configuration, the credential and the key before enabling the
-# unit, as a transient unit with the same user, directory and credential:
+# Check the configuration, the credential and the key before enabling an
+# instance, as a transient unit with the same user, directory and credential:
 #
 #   systemd-run --pipe --wait --collect -p User=spv-relayer \
 #     -p WorkingDirectory=/opt/spv-relayer \
-#     -p LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/password.cred \
-#     /usr/bin/node --import tsx flows/spv-relayer-service.ts --check /etc/spv-relayer/relayer.json
+#     -p LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/NAME/password.cred \
+#     /usr/bin/node --import tsx flows/spv-relayer-service.ts --check /etc/spv-relayer/NAME/relayer.json
+#
+# then start it with systemctl enable --now spv-relayer@NAME.service.
 
 [Unit]
-Description=Standing relayer of the SPV-checked vault
+Description=Standing relayer of the SPV-checked vault %i
 Wants=network-online.target
 After=network-online.target
 # Five starts in ten minutes are the most; then the unit stays failed.
 StartLimitIntervalSec=10min
 StartLimitBurst=5
-OnFailure=spv-relayer-failure.service
+OnFailure=spv-relayer-failure@%i.service
 
 [Service]
 Type=exec
 User=spv-relayer
 WorkingDirectory=/opt/spv-relayer
-ExecStart=/usr/bin/node --import tsx flows/spv-relayer-service.ts /etc/spv-relayer/relayer.json
-LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/password.cred
+ExecStart=/usr/bin/node --import tsx flows/spv-relayer-service.ts /etc/spv-relayer/%i/relayer.json
+LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/%i/password.cred
 LoadCredentialEncrypted=alert-token:/etc/spv-relayer/alert-token.cred
 # A crash, or a node that cannot be reached at start, restarts the service.
 # A configuration, key, interface or budget state that it cannot start with
@@ -70,7 +80,7 @@ RestartMode=direct
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=15min
-StateDirectory=spv-relayer
+StateDirectory=spv-relayer/%i
 UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
