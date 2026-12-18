@@ -207,6 +207,27 @@ test("withholds calls while the budget's window has used its limit", async () =>
   assert.equal(spentGas(budget, 1_600), 0)
 })
 
+test("answers a proposal that the node's chain does not hold while the budget is spent", async () => {
+  // Withholding the answer would let the proposal be finalized once its delay
+  // passes, so a spent budget withholds every other call but not this one.
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
+  const pending = { height: 113, hash: "22".repeat(32), momentum: 290n }
+  const { io, events } = scripted(
+    [view(), view({ pending }), view({ pending })],
+    [decision("advance"), decision("finalize"), decision("replace", { checkpoint: 116 })], 6)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "replace",
+  })
+  assert.deepEqual(events, [
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
+    "sleep 100", "submit advance_checkpoint 116",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
+    ["advance", null, ["budget"]], ["finalize", null, ["budget"]], ["replace", 6, ["budget"]],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
+})
+
 test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {
   const malformed = scripted([view()], [decision("advance", { evidence: null })])
   await assert.rejects(

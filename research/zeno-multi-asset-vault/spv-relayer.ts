@@ -11,7 +11,9 @@
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
 // several nodes, a spent gas budget, a vault that is running out of storage
 // quota, or, for a relayer that keeps running, a failed round. A gas budget
-// withholds calls while the calls in its window have used its limit.
+// withholds calls while the calls in its window have used its limit, except
+// an answer to a proposal that the node's chain does not hold: withheld, that
+// proposal could be finalized once its delay passes.
 
 export interface Pending {
   height: number
@@ -219,7 +221,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
-          submitted = false
+          submitted = decision.action === "replace"
         }
       }
       let gasUsed: number | null = null
