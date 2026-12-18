@@ -697,26 +697,30 @@ rounds, and the release workflow runs it before the devnet flow.
 own process. Its configuration file names:
 
 - the Zenon node and gateway, and the vault's contract ID and interface;
-- a key file with the relayer's mnemonic and account index, which the
-  service refuses if its group or other users can read it;
+- the relayer's key: a key file in the Zenon wallet's encrypted format, a
+  file with its password, the account index and the address that the index
+  must derive;
 - each Bitcoin node's RPC port and cookie file;
 - the refresh interval, the pause between rounds and the lag that raises an
   alert;
 - the daily gas budget and the file that keeps it;
 - and the operator's alert command.
 
-Each round reads the seven storage values that the decision takes, each
+The service refuses a password file that its group or other users can read,
+a key file with weaker key derivation than the SDK's default, a password
+that does not open it, and an account with another address. Each round reads the seven storage values that the decision takes, each
 proven against the batch root that Settlement records. A call counts once
 Settlement accepts it and the gateway verifies its receipt for the vault,
-and the budget also counts a call that reverts. After each round the service
-replaces the budget's file in one rename, so a restart keeps the day's
-calls. It hands each alert to the alert command as one line of JSON on
+and the budget also counts a call that reverts. After each round, before it
+reports the round, the service replaces the budget's file in one rename. A
+restart, even after a crash, therefore keeps every call that a reported
+round made. It hands each alert to the alert command as one line of JSON on
 standard input. It keeps running through failed rounds, finishes a call it
 has sent, and stops between rounds on SIGTERM or SIGINT. It prints each
 round, call and alert as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
-configuration, the key file's permissions, the budget's file and the alert
-command. In the devnet run below the service takes over the checkpoint from
+configuration, the key file and its password file, the budget's file and the
+alert command. In the devnet run below the service takes over the checkpoint from
 step 6, from its own account, with a one-block refresh interval and a budget
 of 25 million gas a day.
 
@@ -756,35 +760,39 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
 5. The flow relays and releases the withdrawal, then receives it on L1.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as
    its own process, from a devnet account of its own with fused plasma. Its
-   nodes are the flow's Bitcoin Core and a port with nothing behind it,
-   which stands for a node that is down. Its first round finalizes block 96
-   and keeps block 48. It then advances to the fork's tip again and, after
-   the delay, finalizes block 113. The `extend` stage mines block 121, and
-   the relayer advances one block and finalizes block 114, which drops block
-   113. Its next round finds nothing to submit, and the flow stops it.
-   Proven reads of `checkpoint_hashes` check each step.
+   key is in an encrypted key file, with a random password. Its nodes are
+   the flow's Bitcoin Core and a port with nothing behind it, which stands
+   for a node that is down. Its first round finalizes block 96 and keeps
+   block 48. It then advances to the fork's tip again. While that proposal
+   waits out its delay, the flow kills the process. A second run, with the
+   same nodes, finds the proposal in the vault's state and, after the delay,
+   finalizes block 113. The `extend` stage mines block 121, and the relayer
+   advances one block and finalizes block 114, which drops block 113. Its
+   next round finds nothing to submit, and the flow stops it. Proven reads
+   of `checkpoint_hashes` check each step.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
    The `public` stage then makes the public chain active and mines two more
-   blocks on it, to 123. The flow starts the relayer again with the same
-   nodes. Its first round finds that Core's chain does not hold the proposed
+   blocks on it, to 123. A third run, with the same nodes, starts. Its first
+   round finds that Core's chain does not hold the proposed
    block and is heavier than the private tip that the vault saw, so it
    presents that chain. It replaces the proposal with public block 116 and
    restarts the delay, and the flow stops it. After the delay, a
-   finalization with the private branch reverts. A third run, with Core
+   finalization with the private branch reverts. A fourth run, with Core
    alone, finalizes block 116, which drops block 114, and its next round
    finds nothing to submit.
 
 The flow then requires that:
 
 - the relayer's account made seven calls, and each succeeded;
-- the budget's file, kept across the three runs, holds each call's gas
-  once, and the total is below the budget;
+- the killed run left both of its calls in the budget's file;
+- the budget's file, kept across the four runs and the crash, holds each
+  call's gas once, and the total is below the budget;
 - each run started with the calls of the runs before it;
-- the down node raised one alert in each of the first two runs, and the
-  alert command received both;
-- and no round of the third run raised an alert.
+- the down node raised one alert in each of the first three runs, and the
+  alert command received all three;
+- and no round of the fourth run raised an alert.
 
 Seven calls must revert:
 
@@ -831,7 +839,7 @@ holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, the L1 send and receive of the refund, each relayer round's
 Momentum, state, action, reason, gas and alerts, and the relayer's account,
-starts, alerts and budget.
+starts, exits, alerts and budget.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50193969212/job/154798127727)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
@@ -843,7 +851,8 @@ relayer took over steps 6 and 7. The seventh, at `002b349`, deployed
 `26f840b0…`, built while the vault's code hash still depended on the work
 directory. The eighth, at `eb8bfdd`, ran the relayer before it kept a gas
 budget. The ninth, at `041580f`, ran it with a budget inside the flow, from
-the flow's account and with one node.
+the flow's account and with one node. The tenth, at `4815f4a`, ran it as its
+own process in three runs, with a plaintext key file and no crash.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -853,6 +862,7 @@ the flow's account and with one node.
 · [Seventh devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50150383361/job/154646210772)
 · [Eighth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50169857164/job/154714697765)
 · [Ninth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50191692001/job/154790398732)
+· [Tenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50193969212/job/154798127727)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -936,11 +946,12 @@ before the evidence is read, at 11 and 9 percent.
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
 - Running the [standing relayer](#standing-relayer) in production. On the
-  devnet it runs as its own process, from its own account, with a budget
-  kept across restarts and alerts handed to a command. Production also needs
-  a key store in place of a plaintext key file, a channel that brings the
-  alerts to the operator, a supervisor that restarts the process, more than
-  one vault and a run on a public network. Moving the checkpoint in
+  devnet it runs as its own process, from its own account, with its key in
+  an encrypted key file, a budget kept across restarts and a crash, and
+  alerts handed to a command. Production also needs a key store that keeps
+  the password off the relayer's disk, a channel that brings the alerts to
+  the operator, a supervisor that restarts the process, more than one vault
+  and a run on a public network. Moving the checkpoint in
   48-block steps costs about 22 million gas a day, and the relayer must
   answer, within the checkpoint delay, any proposal that the public chain
   does not hold.
