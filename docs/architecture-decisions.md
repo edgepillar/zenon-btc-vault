@@ -65,8 +65,8 @@ the proposal. A miner that mines `D + 1` private blocks must therefore keep
 its branch heavier than every chain relayers present during that delay; the
 design note prices this with the other parameters. On the devnet, a
 standing relayer, running as its own process under systemd with its own
-account and gas budget, replaced such a proposal on a private branch of Bitcoin Core's
-blocks with the heavier public chain. A claimed refund waits
+account, gas budget and webhook alerts, replaced such a proposal on a
+private branch of Bitcoin Core's blocks with the heavier public chain. A claimed refund waits
 60 Momentums before delivery, so relayers can present the public chain
 before a forged refund pays out. A held refund can be replaced by a fee-bumped refund of the same
 output. Like the release, its admission commitment binds the chain and

@@ -18,7 +18,8 @@ import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { mkdir, open, readFile, readdir, writeFile } from "node:fs/promises"
-import { createServer } from "node:net"
+import { createServer as createHttpServer } from "node:http"
+import { createServer, type AddressInfo } from "node:net"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { StringDecoder } from "node:string_decoder"
@@ -71,6 +72,10 @@ const RELAYER_ACCOUNT = 11
 const RELAYER_UNIT = "spv-relayer.service"
 const RELAYER_CREDENTIAL = "relayer-password"
 const RELAYER_CREDENTIAL_FILE = "/etc/spv-relayer/password.cred"
+const ALERT_CREDENTIAL = "alert-token"
+const ALERT_CREDENTIAL_FILE = "/etc/spv-relayer/alert-token.cred"
+const FAILURE_UNIT = "spv-relayer-failure.service"
+const ALERT_SOURCE = "spv-devnet"
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -398,6 +403,33 @@ async function spvVault(ctx: Ctx) {
   const relayerLog = join(relayerFiles, "service.log")
   const relayerErrors = join(relayerFiles, "service.err")
   const relayerEnds = join(relayerFiles, "ends.log")
+  const webhookConfig = join(relayerFiles, "webhook.json")
+  const alertCommand = join(repo, "vault_evidence", "spv_alert.py")
+  // The operator's webhook: a loopback endpoint that records each alert it
+  // receives. It answers the first request with 503, so the first alert
+  // takes a second attempt.
+  interface Delivery { authorization: string | undefined; alert: Record<string, unknown> }
+  const deliveries: Delivery[] = []
+  let webhookRequests = 0
+  const webhook = createHttpServer((request, response) => {
+    const chunks: Buffer[] = []
+    request.on("data", (chunk: Buffer) => chunks.push(chunk))
+    request.on("end", () => {
+      webhookRequests += 1
+      if (request.method !== "POST" || request.url !== "/hooks/relayer") {
+        response.writeHead(404).end()
+      } else if (webhookRequests === 1) {
+        response.writeHead(503).end()
+      } else {
+        deliveries.push({
+          authorization: request.headers.authorization,
+          alert: JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>,
+        })
+        response.writeHead(204).end()
+      }
+    })
+  })
+  let undeliveredAlerts = 0
   const relayerRounds: Round[] = []
   const relayerAlerts: Alert[] = []
   const relayerStarts: { run: number; spent: number }[] = []
@@ -410,7 +442,7 @@ async function spvVault(ctx: Ctx) {
       repository: repo, bitcoin: nodes, refresh: 1,
       intervalMs: RELAYER_INTERVAL_MS, lagAlert: 3, plasmaLimit: PLASMA_LIMIT.toString(),
       budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(relayerFiles, "budget.json") },
-      alert: ["sh", "-c", 'cat >> "$0"', join(relayerFiles, "alerts.jsonl")],
+      alert: ["python3", "-I", "-B", alertCommand, webhookConfig],
     }
     await writeFile(relayerConfig, JSON.stringify(config), { mode: 0o600 })
   }
@@ -522,6 +554,8 @@ async function spvVault(ctx: Ctx) {
         calls.push(JSON.parse(body) as CallRecord)
       } else if (marker === "SPV_RELAYER_ALERT") {
         relayerAlerts.push(JSON.parse(body) as Alert)
+      } else if (marker === "SPV_RELAYER_ALERT_UNDELIVERED") {
+        undeliveredAlerts += 1
       }
     }
     return lines
@@ -650,8 +684,36 @@ async function spvVault(ctx: Ctx) {
     await withInput(password, "sudo", "systemd-creds", "encrypt", `--name=${RELAYER_CREDENTIAL}`, "--with-key=host", "-",
       RELAYER_CREDENTIAL_FILE)
     assert.ok(!(await sudo("cat", RELAYER_CREDENTIAL_FILE)).stdout.includes(password), "The credential holds the password")
+    // The webhook's token is a credential too, which both units load. The
+    // relayer's alert command and the failure unit post to the webhook with
+    // it.
+    const alertToken = randomBytes(24).toString("hex")
+    await withInput(alertToken, "sudo", "systemd-creds", "encrypt", `--name=${ALERT_CREDENTIAL}`, "--with-key=host", "-",
+      ALERT_CREDENTIAL_FILE)
+    assert.ok(!(await sudo("cat", ALERT_CREDENTIAL_FILE)).stdout.includes(alertToken), "The credential holds the token")
+    await new Promise<void>((resolve, reject) => {
+      webhook.once("error", reject)
+      webhook.listen(0, "127.0.0.1", resolve)
+    })
+    const webhookUrl = `http://127.0.0.1:${(webhook.address() as AddressInfo).port}/hooks/relayer`
+    await writeFile(webhookConfig, JSON.stringify({ url: webhookUrl, source: ALERT_SOURCE, tokenCredential: ALERT_CREDENTIAL }),
+      { flag: "wx", mode: 0o600 })
     await sudo("install", "-D", "-m", "0644", join(repo, "research", "zeno-multi-asset-vault", RELAYER_UNIT),
       `/run/systemd/system/${RELAYER_UNIT}`)
+    await sudo("install", "-D", "-m", "0644", join(repo, "research", "zeno-multi-asset-vault", FAILURE_UNIT),
+      `/run/systemd/system/${FAILURE_UNIT}`)
+    // The failure unit's drop-in: the flow's user, and the alert command from
+    // the repository's checkout.
+    const failureDropIn = join(relayerFiles, "failure.conf")
+    await writeFile(failureDropIn, [
+      "[Service]",
+      `User=${userInfo().username}`,
+      "ExecStart=",
+      `ExecStart=/usr/bin/python3 -I -B ${alertCommand} --unit-failed ${webhookConfig}`,
+      "ProtectHome=read-only",
+      "",
+    ].join("\n"), { mode: 0o600 })
+    await sudo("install", "-D", "-m", "0644", failureDropIn, `/run/systemd/system/${FAILURE_UNIT}.d/devnet.conf`)
     await writeFile(relayerLog, "", { flag: "wx", mode: 0o600 })
     await writeFile(relayerErrors, "", { flag: "wx", mode: 0o600 })
     // First the check that the unit's comment gives, as a transient unit with
@@ -686,6 +748,22 @@ async function spvVault(ctx: Ctx) {
     assert.deepEqual(await pump(), [
       `SPV_RELAYER_FAILED Account ${RELAYER_ACCOUNT} of the key file is ${relayerKey.address}, not ${other}`,
     ])
+    // systemd will not restart it, so OnFailure= started the failure unit,
+    // which posted its alert to the webhook on the second attempt.
+    const deadline = Date.now() + 2 * 60 * 1000
+    while (deliveries.length === 0) {
+      if (Date.now() >= deadline) {
+        const journal = await sudo("journalctl", "-u", FAILURE_UNIT, "--no-pager", "-o", "cat").catch(() => ({ stdout: "" }))
+        throw new Error(`The failure unit posted no alert: ${journal.stdout.trim().slice(-2000)}`)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    const unitFailed = { key: "unit-failed", state: "raised", message: `${RELAYER_UNIT} failed with exit-code, exited 78` }
+    assert.deepEqual(deliveries, [{
+      authorization: `Bearer ${alertToken}`,
+      alert: { source: ALERT_SOURCE, ...unitFailed, text: `${ALERT_SOURCE}: unit-failed raised: ${unitFailed.message}` },
+    }])
+    assert.equal(webhookRequests, 2)
     await dropIn([])
     // As the devnet's own configuration fuses for its accounts, the fused
     // amount shows the result.
@@ -927,16 +1005,26 @@ async function spvVault(ctx: Ctx) {
       "success exited 0", "exit-code exited 78", "signal killed KILL", "success exited 0", "success exited 0",
       "success exited 0",
     ])
-    // No file of the relayer's holds the password.
+    // No file of the relayer's holds the password or the webhook's token.
     for (const name of await readdir(relayerFiles)) {
-      assert.ok(!(await readFile(join(relayerFiles, name), "utf8")).includes(password), `${name} holds the password`)
+      const text = await readFile(join(relayerFiles, name), "utf8")
+      assert.ok(!text.includes(password) && !text.includes(alertToken), `${name} holds the password or the token`)
     }
     // The down node raised one alert in each of the first three runs, and the
-    // operator's command received all three.
+    // operator's webhook received all three, each on its first attempt, with
+    // the token.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
     assert.deepEqual(relayerAlerts, [down, down, down])
-    const delivered = (await readFile(join(relayerFiles, "alerts.jsonl"), "utf8")).trim().split("\n")
-    assert.deepEqual(delivered.map((line) => JSON.parse(line) as Alert), relayerAlerts)
+    const delivered = deliveries.slice(1)
+    assert.deepEqual(delivered.map(({ alert }) => ({ key: alert.key, state: alert.state, message: alert.message })),
+      relayerAlerts)
+    for (const { authorization, alert } of delivered) {
+      assert.equal(authorization, `Bearer ${alertToken}`)
+      assert.equal(alert.source, ALERT_SOURCE)
+      assert.equal(alert.text, `${ALERT_SOURCE}: ${alert.key} ${alert.state}: ${alert.message}`)
+    }
+    assert.equal(webhookRequests, deliveries.length + 1)
+    assert.equal(undeliveredAlerts, 0)
     const lastRun = relayerRounds.length - relayerRounds.slice().reverse().findIndex((round) => round.alerts.length > 0)
     assert.ok(relayerRounds.slice(0, lastRun).every((round) => round.alerts.join() === "node-2-failed"))
     assert.ok(relayerRounds.slice(lastRun).every((round) => round.alerts.length === 0))
@@ -950,6 +1038,10 @@ async function spvVault(ctx: Ctx) {
         account: relayerKey.address.toString(), starts: relayerStarts, exits: relayerExits, alerts: relayerAlerts,
         budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent },
         supervisor: { unit: RELAYER_UNIT, credential: RELAYER_CREDENTIAL, checked, refused, automaticRestarts, ends },
+        alertChannel: {
+          webhook: "loopback", credential: ALERT_CREDENTIAL, failureUnit: FAILURE_UNIT, unitFailed: unitFailed.message,
+          requests: webhookRequests, delivered: deliveries.length,
+        },
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
@@ -965,6 +1057,8 @@ async function spvVault(ctx: Ctx) {
     await sudo("systemctl", "stop", RELAYER_UNIT).catch(() => undefined)
     const errors = await serviceErrors()
     if (errors !== "") console.log("SPV_RELAYER_STDERR", JSON.stringify(errors))
+    webhook.closeAllConnections()
+    webhook.close()
     bitcoin.stop()
   }
 }

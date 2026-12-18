@@ -16,6 +16,20 @@
 # only the service can read, and the service reads it from there when its
 # configuration's key has "passwordCredential": "relayer-password".
 #
+# Alerts go to the operator's webhook. The configuration's alert command is
+#
+#   ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py",
+#    "/etc/spv-relayer/webhook.json"]
+#
+# and webhook.json names the URL, a source and "tokenCredential":
+# "alert-token", the webhook's token, encrypted the same way:
+#
+#   systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
+#
+# When the service fails and systemd will not restart it, after exit status
+# 78 or after five starts in ten minutes, OnFailure= starts
+# spv-relayer-failure.service, which posts one alert to the same webhook.
+#
 # Check the configuration, the credential and the key before enabling the
 # unit, as a transient unit with the same user, directory and credential:
 #
@@ -31,6 +45,7 @@ After=network-online.target
 # Five starts in ten minutes are the most; then the unit stays failed.
 StartLimitIntervalSec=10min
 StartLimitBurst=5
+OnFailure=spv-relayer-failure.service
 
 [Service]
 Type=exec
@@ -38,14 +53,20 @@ User=spv-relayer
 WorkingDirectory=/opt/spv-relayer
 ExecStart=/usr/bin/node --import tsx flows/spv-relayer-service.ts /etc/spv-relayer/relayer.json
 LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/password.cred
+LoadCredentialEncrypted=alert-token:/etc/spv-relayer/alert-token.cred
 # A crash, or a node that cannot be reached at start, restarts the service.
 # A configuration, key, interface or budget state that it cannot start with
 # ends it with 78, which does not.
 Restart=on-failure
 RestartSec=30s
 RestartPreventExitStatus=78
+# An automatic restart goes straight back to activating, so OnFailure= runs
+# only when systemd will not restart the service. Before systemd 254, which
+# added RestartMode=, it also runs on a failure that systemd restarts.
+RestartMode=direct
 # SIGTERM, to the service alone, lets the round in progress finish with its
-# own child processes. A round can wait ten minutes for its call's receipt.
+# own child processes. A round can wait ten minutes for its call's receipt,
+# and the service then gives the alert command up to a minute.
 KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=15min

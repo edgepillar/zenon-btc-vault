@@ -8,8 +8,10 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  ConfigError, EXIT_CONFIG, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
+  AlertOutbox, ConfigError, EXIT_CONFIG, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert,
+  type ServiceConfig,
 } from "./spv-relayer-service.js"
+import type { Alert } from "./spv-relayer.js"
 
 const CONFIG: ServiceConfig = {
   zenon: { node: "http://127.0.0.1:35997", gateway: "http://127.0.0.1:35999", chainId: 69, domainId: 1 },
@@ -172,4 +174,35 @@ test("hands each alert to the operator's command", async () => {
   ])
   await assert.rejects(sendAlert(["sh", "-c", "exit 3"], { key: "x", state: "raised", message: "x" }), /exited with 3/)
   await assert.rejects(sendAlert(["/nonexistent/notify"], { key: "x", state: "raised", message: "x" }))
+  const started = Date.now()
+  await assert.rejects(sendAlert(["sleep", "30"], { key: "x", state: "raised", message: "x" }, 300),
+    /did not finish in 300 ms/)
+  assert.ok(Date.now() - started < 10_000)
+})
+
+test("keeps the alerts that the command does not take, in order, and tries them again", async () => {
+  const alerts = ["a", "b", "c"].map((key): Alert => ({ key, state: "raised", message: key }))
+  const delivered: string[] = []
+  let refusals = 2
+  const outbox = new AlertOutbox(async (alert) => {
+    if (refusals > 0) {
+      refusals -= 1
+      throw new Error(`refused ${alert.key}`)
+    }
+    delivered.push(alert.key)
+  })
+  outbox.add(alerts[0])
+  assert.equal(await outbox.flush(), "refused a")
+  outbox.add(alerts[1])
+  assert.equal(await outbox.flush(), "refused a")
+  assert.deepEqual(outbox.pending.map((alert) => alert.key), ["a", "b"])
+  outbox.add(alerts[2])
+  assert.equal(await outbox.flush(), undefined)
+  assert.deepEqual(delivered, ["a", "b", "c"])
+  assert.deepEqual(outbox.pending, [])
+  // Past its backlog the oldest alerts go.
+  const small = new AlertOutbox(async () => { throw new Error("down") }, 2)
+  for (const alert of alerts) small.add(alert)
+  assert.deepEqual(small.pending.map((alert) => alert.key), ["b", "c"])
+  assert.equal(small.dropped, 1)
 })

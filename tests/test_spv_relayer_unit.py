@@ -1,5 +1,4 @@
-"""The systemd unit for the standing relayer agrees with the service it runs."""
-import configparser
+"""The systemd units for the standing relayer agree with the commands they run."""
 import re
 import unittest
 from pathlib import Path
@@ -8,11 +7,31 @@ ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research" / "zeno-multi-asset-vault"
 
 
-def unit():
-    parser = configparser.ConfigParser(interpolation=None, strict=True, empty_lines_in_values=False)
-    parser.optionxform = str
-    parser.read_string((VAULT / "spv-relayer.service").read_text())
-    return parser
+class Section(dict):
+    """A unit file's section: each key's values in order. `section[key]` is
+    the one value of a key that appears once."""
+
+    def __getitem__(self, key):
+        values = super().__getitem__(key)
+        if len(values) != 1:
+            raise KeyError(f"{key} appears {len(values)} times")
+        return values[0]
+
+    def all(self, key):
+        return super().get(key, [])
+
+
+def unit(name="spv-relayer.service"):
+    sections, current = {}, None
+    for line in (VAULT / name).read_text().splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line.startswith("["):
+            current = sections.setdefault(line.strip("[]"), Section())
+            continue
+        key, value = line.split("=", 1)
+        dict.setdefault(current, key, []).append(value)
+    return sections
 
 
 def seconds(value):
@@ -46,14 +65,62 @@ class RelayerUnitTest(unittest.TestCase):
         self.assertIsNotNone(timeout)
         self.assertGreater(seconds(self.service["TimeoutStopSec"]), int(timeout[1]) * 60)
 
-    def test_reads_the_password_from_an_encrypted_credential(self):
-        name, path = self.service["LoadCredentialEncrypted"].split(":", 1)
-        self.assertEqual(name, "relayer-password")
-        self.assertTrue(path.endswith(".cred"))
+    def test_waits_for_the_round_and_the_alert_command_when_stopped(self):
+        receipt = re.search(r"^const RECEIPT_TIMEOUT_MS = (\d+) \* 60 \* 1000$", self.source, re.M)
+        alert = re.search(r"^export const ALERT_TIMEOUT_MS = (\d+)_000$", self.source, re.M)
+        self.assertIsNotNone(alert)
+        self.assertGreater(seconds(self.service["TimeoutStopSec"]), int(receipt[1]) * 60 + int(alert[1]))
+
+    def test_reads_the_password_and_the_alert_token_from_encrypted_credentials(self):
+        credentials = dict(entry.split(":", 1) for entry in self.service.all("LoadCredentialEncrypted"))
+        self.assertEqual(sorted(credentials), ["alert-token", "relayer-password"])
         text = (VAULT / "spv-relayer.service").read_text()
-        self.assertIn(f"systemd-creds encrypt --name={name} - {path}", text)
-        self.assertIn(f'"passwordCredential": "{name}"', text)
+        for name, path in credentials.items():
+            self.assertTrue(path.endswith(".cred"))
+            self.assertIn(f"systemd-creds encrypt --name={name} - {path}", text)
+        self.assertIn('"passwordCredential": "relayer-password"', text)
+        self.assertIn('"tokenCredential":\n# "alert-token"', text)
         self.assertIn("env.CREDENTIALS_DIRECTORY", self.source)
+
+
+class FailureUnitTest(unittest.TestCase):
+    """spv-relayer-failure.service alerts when the relayer's unit fails."""
+
+    def setUp(self):
+        self.relayer = unit()
+        self.failure = unit("spv-relayer-failure.service")["Service"]
+
+    def test_is_started_when_the_relayer_fails(self):
+        self.assertEqual(self.relayer["Unit"]["OnFailure"], "spv-relayer-failure.service")
+        # Only when systemd will not restart the relayer: an automatic restart
+        # skips OnFailure=.
+        self.assertEqual(self.relayer["Service"]["RestartMode"], "direct")
+        self.assertEqual(self.failure["Type"], "oneshot")
+        self.assertEqual(self.failure["User"], self.relayer["Service"]["User"])
+
+    def test_posts_the_alert_with_the_relayers_webhook_and_token(self):
+        command = self.failure["ExecStart"].split()
+        self.assertEqual(command[:3], ["/usr/bin/python3", "-I", "-B"])
+        self.assertTrue(command[3].endswith("/vault_evidence/spv_alert.py"))
+        self.assertEqual(command[4:], ["--unit-failed", "/etc/spv-relayer/webhook.json"])
+        self.assertTrue((ROOT / "vault_evidence" / "spv_alert.py").is_file())
+        relayer_text = (VAULT / "spv-relayer.service").read_text()
+        self.assertIn(f'"{command[3]}",\n#    "{command[5]}"]', relayer_text)
+        self.assertIn(self.failure["LoadCredentialEncrypted"], self.relayer["Service"].all("LoadCredentialEncrypted"))
+        # Three attempts, one and two seconds apart, of at most ten seconds each.
+        alert = (ROOT / "vault_evidence" / "spv_alert.py").read_text()
+        self.assertIn("ATTEMPTS = 3\nTIMEOUT_SECONDS = 10\n", alert)
+        self.assertGreater(seconds(self.failure["TimeoutStartSec"]), 3 * 10 + 1 + 2)
+
+    def test_shares_the_relayers_sandbox(self):
+        relayer = self.relayer["Service"]
+        for key in ("NoNewPrivileges", "CapabilityBoundingSet", "PrivateTmp", "PrivateDevices", "ProtectSystem",
+                    "ProtectHome", "ProtectKernelTunables", "ProtectKernelModules", "ProtectKernelLogs",
+                    "ProtectControlGroups", "ProtectClock", "ProtectHostname", "RestrictNamespaces",
+                    "RestrictRealtime", "RestrictSUIDSGID", "LockPersonality", "SystemCallArchitectures",
+                    "SystemCallFilter", "SystemCallErrorNumber", "UMask"):
+            with self.subTest(key=key):
+                self.assertEqual(self.failure[key], relayer[key])
 
 
 if __name__ == "__main__":
