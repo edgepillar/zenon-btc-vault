@@ -1,11 +1,15 @@
 import assert from "node:assert/strict"
-import { chmod, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { execFile } from "node:child_process"
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
-import { loadKey, loadSpent, parseConfig, saveSpent, sendAlert, type ServiceConfig } from "./spv-relayer-service.js"
+import {
+  ConfigError, EXIT_CONFIG, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
+} from "./spv-relayer-service.js"
 
 const CONFIG: ServiceConfig = {
   zenon: { node: "http://127.0.0.1:35997", gateway: "http://127.0.0.1:35999", chainId: 69, domainId: 1 },
@@ -22,13 +26,22 @@ const CONFIG: ServiceConfig = {
 }
 
 const directory = () => mkdtemp(join(tmpdir(), "spv-relayer-service-"))
+// A ConfigError whose message matches.
+const configError = (message: RegExp) => (error: unknown) => error instanceof ConfigError && message.test(error.message)
 
 test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(CONFIG)), CONFIG)
+  const { passwordFile: _, ...withoutPassword } = CONFIG.key
+  const credential = { ...CONFIG, key: { ...withoutPassword, passwordCredential: "relayer-password" } }
+  assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
     [{ key: { ...CONFIG.key, passwordFile: "" } }, /password file/],
+    [{ key: { ...CONFIG.key, passwordCredential: "relayer-password" } }, /either a password file or a password credential/],
+    [{ key: withoutPassword }, /either a password file or a password credential/],
+    [{ key: { ...withoutPassword, passwordCredential: "../password" } }, /credential's name/],
+    [{ key: { ...withoutPassword, passwordCredential: ".." } }, /credential's name/],
     [{ key: { ...CONFIG.key, address: "z1short" } }, /its address/],
     [{ key: "relayer-key.json" }, /key file/],
     [{ bitcoin: [] }, /at least one Bitcoin node/],
@@ -40,7 +53,7 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ alert: [] }, /alert command/],
   ]
   for (const [change, message] of broken) {
-    assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), message)
+    assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), configError(message))
   }
 })
 
@@ -51,20 +64,85 @@ test("opens the key file only with a password file its owner alone can read", as
   const key = { file: join(dir, "relayer.key.json"), passwordFile: join(dir, "relayer.password"), index: 11, address }
   await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
   await writeFile(key.passwordFile, "correct horse\n", { mode: 0o644 })
-  await assert.rejects(loadKey(key), /readable by others/)
+  await assert.rejects(loadKey(key), configError(/readable by others/))
   await chmod(key.passwordFile, 0o600)
   assert.equal((await loadKey(key)).address.toString(), address)
-  await assert.rejects(loadKey({ ...key, index: 12 }), /Account 12 of the key file is z1/)
+  await assert.rejects(loadKey({ ...key, index: 12 }), configError(/Account 12 of the key file is z1/))
   await writeFile(key.passwordFile, "wrong horse\n")
-  await assert.rejects(loadKey(key), /does not open with the password/)
+  await assert.rejects(loadKey(key), configError(/does not open with the password/))
   await writeFile(key.passwordFile, "\n")
-  await assert.rejects(loadKey(key), /is empty/)
+  await assert.rejects(loadKey(key), configError(/is empty/))
   // A key file with less memory for its key derivation than the SDK's default.
   await writeFile(key.passwordFile, "correct horse")
   await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store, { memoryCost: 8 * 1024 })))
-  await assert.rejects(loadKey(key), /weaker key derivation/)
+  await assert.rejects(loadKey(key), configError(/weaker key derivation/))
   await writeFile(key.file, JSON.stringify({ mnemonic: MNEMONIC, index: 11 }))
-  await assert.rejects(loadKey(key), /not an encrypted key file/)
+  await assert.rejects(loadKey(key), configError(/not an encrypted key file/))
+})
+
+test("reads the password from the credential that systemd places for the service", async () => {
+  const dir = await directory()
+  const store = KeyStore.fromMnemonic(MNEMONIC)
+  const address = store.getKeyPair(11).address.toString()
+  const credentials = join(dir, "credentials")
+  // systemd gives the directory mode 0500 and each credential mode 0400.
+  await mkdir(credentials, { mode: 0o700 })
+  await writeFile(join(credentials, "relayer-password"), "correct horse", { mode: 0o400 })
+  await chmod(credentials, 0o500)
+  const key = { file: join(dir, "relayer.key.json"), passwordCredential: "relayer-password", index: 11, address }
+  await writeFile(key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
+  const env = { CREDENTIALS_DIRECTORY: credentials }
+  assert.equal((await loadKey(key, env)).address.toString(), address)
+  await assert.rejects(loadKey(key, {}), configError(/needs CREDENTIALS_DIRECTORY, which systemd sets/))
+  await assert.rejects(loadKey({ ...key, passwordCredential: "other" }, env), /ENOENT/)
+})
+
+test("checks what it starts with, and ends with exit status 78 when it cannot start", async () => {
+  const dir = await directory()
+  const store = KeyStore.fromMnemonic(MNEMONIC)
+  const config: ServiceConfig = {
+    ...CONFIG,
+    vault: { ...CONFIG.vault, interface: join(dir, "vault.interface.json") },
+    key: {
+      file: join(dir, "relayer.key.json"), passwordFile: join(dir, "relayer.password"), index: 11,
+      address: store.getKeyPair(11).address.toString(),
+    },
+    budget: { ...CONFIG.budget, state: join(dir, "budget.json") },
+  }
+  await writeFile(config.key.file, JSON.stringify(await new KeyFile("correct horse").encrypt(store)))
+  await writeFile(config.key.passwordFile ?? "", "correct horse\n", { mode: 0o600 })
+  await writeFile(config.vault.interface, JSON.stringify({
+    interface_version: 1, encoding: "zeno-v1", code_hash: "00".repeat(32), methods: [], events: [], errors: [],
+    storage: [], on_deposit: null,
+  }))
+  saveSpent(config.budget.state, [{ at: 1, gas: 4_413_017 }])
+  const path = join(dir, "relayer.json")
+  await writeFile(path, JSON.stringify(config), { mode: 0o600 })
+  const prepared = await prepare(path)
+  assert.equal(prepared.key.address.toString(), config.key.address)
+  assert.deepEqual(prepared.spent, [{ at: 1, gas: 4_413_017 }])
+
+  const service = fileURLToPath(new URL("./spv-relayer-service.ts", import.meta.url))
+  const start = (...args: string[]) => new Promise<{ code: number | null; stdout: string }>((resolve) => {
+    execFile(process.execPath, ["--import", "tsx", service, ...args], (error, stdout) => {
+      resolve({ code: error === null ? 0 : typeof error.code === "number" ? error.code : null, stdout })
+    })
+  })
+  assert.deepEqual(await start("--check", path), {
+    code: 0,
+    stdout: `SPV_RELAYER_CHECKED ${JSON.stringify({ caller: config.key.address, contract: config.vault.contract, nodes: 1, spent: 1 })}\n`,
+  })
+  // An address that the key's account does not derive, a missing interface
+  // and a missing configuration each end it with 78, with or without --check.
+  const other = join(dir, "other.json")
+  await writeFile(other, JSON.stringify({ ...config, key: { ...config.key, address: store.getKeyPair(12).address.toString() } }))
+  for (const args of [["--check", other], [other], ["--check", join(dir, "missing.json")]]) {
+    const { code, stdout } = await start(...args)
+    assert.equal(code, EXIT_CONFIG)
+    assert.match(stdout, /^SPV_RELAYER_FAILED /)
+  }
+  await writeFile(path, JSON.stringify({ ...config, vault: { ...config.vault, interface: join(dir, "missing.json") } }))
+  await assert.rejects(prepare(path), configError(/ENOENT/))
 })
 
 test("keeps the budget's spent gas across restarts", async () => {

@@ -7,18 +7,21 @@
 // received on L1, after the vault's delivery delay. A standing relayer then
 // takes over the checkpoint: it finalizes the pending proposal, advances twice,
 // the second time by one block, and answers a proposal on a private branch
-// with the public chain. It runs as its own process, in four runs, from an
-// account of its own whose key it decrypts from an encrypted key file, under
-// a gas budget kept across the runs. The first run is killed while its
-// proposal waits out the delay, and the second finalizes that proposal. A
-// second node that is down raises an alert in each of the first three runs.
+// with the public chain. It runs as its own process under systemd, as
+// spv-relayer.service, in four runs, from an account of its own whose key it
+// decrypts from an encrypted key file. The key's password is on disk only as
+// an encrypted systemd credential. Its gas budget is kept across the runs.
+// The first run is killed while its proposal waits out the delay; systemd
+// restarts the service, and the second run finalizes that proposal. A second
+// node that is down raises an alert in each of the first three runs.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdir, readFile, writeFile } from "node:fs/promises"
+import { mkdir, open, readFile, readdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { createInterface } from "node:readline"
-import { join } from "node:path"
+import { constants as osConstants, userInfo } from "node:os"
+import { dirname, join } from "node:path"
+import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import {
   contractId, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1, type ReceiptResult,
@@ -63,6 +66,11 @@ const RELAYER_GAS_PER_DAY = 25_000_000
 const DAY_MS = 24 * 60 * 60 * 1000
 // The relayer's own account, from the devnet's mnemonic.
 const RELAYER_ACCOUNT = 11
+// The relayer's systemd unit, and the credential and its encrypted file that
+// the unit loads.
+const RELAYER_UNIT = "spv-relayer.service"
+const RELAYER_CREDENTIAL = "relayer-password"
+const RELAYER_CREDENTIAL_FILE = "/etc/spv-relayer/password.cred"
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -377,107 +385,216 @@ async function spvVault(ctx: Ctx) {
     return proposal.checkpoint
   }
   // From step 6 the standing relayer runs as its own process, the service in
-  // spv-relayer-service.ts, with its own account, encrypted key file and
-  // password file, gas budget state and alert command. The flow follows what
-  // the service prints and the vault's proven state, and stops or kills the
-  // service between stages.
+  // spv-relayer-service.ts, under systemd: spv-relayer.service is this
+  // repository's unit with a drop-in for the devnet. It signs from an
+  // account of its own, with an encrypted key file whose password is on
+  // disk only as an encrypted systemd credential, keeps its gas budget's
+  // state and hands alerts to a command. The flow follows what the service
+  // appends to its log and the vault's proven state, and starts, stops or
+  // kills the unit between stages.
   const relayerKey = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT)
   const relayerFiles = join(work, "spv-relayer")
+  const relayerConfig = join(relayerFiles, "relayer.json")
+  const relayerLog = join(relayerFiles, "service.log")
+  const relayerErrors = join(relayerFiles, "service.err")
   const relayerRounds: Round[] = []
   const relayerAlerts: Alert[] = []
   const relayerStarts: { run: number; spent: number }[] = []
   const relayerExits: { run: number; code: number | null; signal: string | null }[] = []
-  const running = new Set<() => void>()
-  const startRelayer = async (run: number, nodes: { rpcPort: number; cookie: string }[]) => {
+  const writeConfig = async (nodes: { rpcPort: number; cookie: string }[], address = relayerKey.address.toString()) => {
     const config = {
       zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
       vault: { contract, interface: `${artifact}.interface.json` },
-      key: {
-        file: join(relayerFiles, "key.json"), passwordFile: join(relayerFiles, "password"), index: RELAYER_ACCOUNT,
-        address: relayerKey.address.toString(),
-      },
+      key: { file: join(relayerFiles, "key.json"), passwordCredential: RELAYER_CREDENTIAL, index: RELAYER_ACCOUNT, address },
       repository: repo, bitcoin: nodes, refresh: 1,
       intervalMs: RELAYER_INTERVAL_MS, lagAlert: 3, plasmaLimit: PLASMA_LIMIT.toString(),
       budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(relayerFiles, "budget.json") },
       alert: ["sh", "-c", 'cat >> "$0"', join(relayerFiles, "alerts.jsonl")],
     }
-    const path = join(relayerFiles, `config-${run}.json`)
-    await writeFile(path, JSON.stringify(config), { flag: "wx", mode: 0o600 })
-    const child = spawn(process.execPath, ["--import", "tsx", "flows/spv-relayer-service.ts", path], {
-      stdio: ["ignore", "pipe", "inherit"],
-    })
-    const kill = () => child.kill("SIGKILL")
-    running.add(kill)
-    const seen: Round[] = []
-    let cursor = 0
-    let last = ""
-    let ended: string | undefined
-    let wake = () => {}
-    createInterface({ input: child.stdout }).on("line", (line) => {
+    await writeFile(relayerConfig, JSON.stringify(config), { mode: 0o600 })
+  }
+  const sudo = (...args: string[]) => run("sudo", args, { maxBuffer: 1024 * 1024 })
+  // Runs a command with `input` on its standard input.
+  const withInput = (input: string, command: string, ...args: string[]) => new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, { stdio: ["pipe", "ignore", "inherit"] })
+    child.once("error", reject)
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`${command} ${args[0]} exited with ${code}`)))
+    child.stdin.end(input)
+  })
+  // The drop-in that runs the unit as the flow's user from the devnet's
+  // checkout, with its files in the flow's work directory.
+  const dropIn = async (flags: string[]) => {
+    const path = join(relayerFiles, "devnet.conf")
+    await writeFile(path, [
+      "[Service]",
+      `User=${userInfo().username}`,
+      `WorkingDirectory=${process.cwd()}`,
+      "ExecStart=",
+      `ExecStart=${[process.execPath, "--import", "tsx", "flows/spv-relayer-service.ts", ...flags, relayerConfig].join(" ")}`,
+      `Environment="PATH=${process.env.PATH ?? ""}"`,
+      "ProtectHome=read-only",
+      `ReadWritePaths=${relayerFiles}`,
+      `StandardOutput=append:${relayerLog}`,
+      `StandardError=append:${relayerErrors}`,
+      "",
+    ].join("\n"), { mode: 0o600 })
+    await sudo("install", "-D", "-m", "0644", path, `/run/systemd/system/${RELAYER_UNIT}.d/devnet.conf`)
+    await sudo("systemctl", "daemon-reload")
+  }
+  const unitState = async () => {
+    const { stdout } = await run("systemctl", [
+      "show", RELAYER_UNIT, "--property=ActiveState,SubState,Result,ExecMainCode,ExecMainStatus,NRestarts",
+    ])
+    return Object.fromEntries(stdout.trim().split("\n").map((line) => {
+      const at = line.indexOf("=")
+      return [line.slice(0, at), line.slice(at + 1)]
+    })) as Record<string, string>
+  }
+  // How the unit's last main process ended: CLD_EXITED (1) with its status,
+  // or CLD_KILLED (2) or CLD_DUMPED (3) with its signal.
+  const lastExit = (state: Record<string, string>) => {
+    const status = Number(state.ExecMainStatus)
+    if (state.ExecMainCode === "1") return { code: status, signal: null }
+    if (state.ExecMainCode === "2" || state.ExecMainCode === "3") {
+      const name = Object.entries(osConstants.signals).find(([, number]) => number === status)?.[0]
+      return { code: null, signal: name ?? String(status) }
+    }
+    throw new Error(`The relayer's unit has no exit: ${JSON.stringify(state)}`)
+  }
+  const serviceErrors = async () => (await readFile(relayerErrors, "utf8").catch(() => "")).trim().slice(-4000)
+
+  // The lines that the service appended to its log since the last read.
+  // Each run begins with SPV_RELAYER_STARTED.
+  interface RelayerRun { run: number; seen: Round[]; cursor: number; last: string }
+  const runs: RelayerRun[] = []
+  const decoder = new StringDecoder("utf8")
+  let logOffset = 0
+  let logPartial = ""
+  const pump = async (): Promise<string[]> => {
+    const handle = await open(relayerLog, "r")
+    try {
+      const buffer = Buffer.alloc(64 * 1024)
+      for (;;) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, logOffset)
+        if (bytesRead === 0) break
+        logOffset += bytesRead
+        logPartial += decoder.write(buffer.subarray(0, bytesRead))
+      }
+    } finally {
+      await handle.close()
+    }
+    const lines = logPartial.split("\n")
+    logPartial = lines.pop() ?? ""
+    for (const line of lines) {
       console.log(line)
-      last = line
       const space = line.indexOf(" ")
       const marker = space < 0 ? line : line.slice(0, space)
       const body = line.slice(space + 1)
+      if (marker === "SPV_RELAYER_STARTED") {
+        const started: RelayerRun = { run: runs.length + 1, seen: [], cursor: 0, last: line }
+        runs.push(started)
+        relayerStarts.push({ run: started.run, spent: (JSON.parse(body) as { spent: number }).spent })
+        continue
+      }
+      const current = runs.at(-1)
+      if (current === undefined) continue
+      current.last = line
       if (marker === "SPV_RELAYER_ROUND") {
         const round = JSON.parse(body) as Round
-        seen.push(round)
+        current.seen.push(round)
         relayerRounds.push(round)
       } else if (marker === "SPV_RELAYER_CALL") {
         calls.push(JSON.parse(body) as CallRecord)
       } else if (marker === "SPV_RELAYER_ALERT") {
         relayerAlerts.push(JSON.parse(body) as Alert)
-      } else if (marker === "SPV_RELAYER_STARTED") {
-        relayerStarts.push({ run, spent: (JSON.parse(body) as { spent: number }).spent })
       }
-      wake()
-    })
-    // `close` follows the last line of output.
-    const closed = new Promise<void>((resolve) => child.once("close", (code, signal) => {
-      running.delete(kill)
-      relayerExits.push({ run, code, signal })
-      ended = `The relayer exited with ${code ?? signal}`
-      wake()
-      resolve()
-    }))
-    // The first round after the last one matched that matches.
-    const next = async (what: string, match: (round: Round) => boolean) => {
-      const deadline = Date.now() + 20 * 60 * 1000
-      for (;;) {
-        const index = seen.findIndex((round, at) => at >= cursor && match(round))
-        if (index >= 0) {
-          cursor = index + 1
-          return seen[index]
+    }
+    return lines
+  }
+  // Follows the log until `found` gives a value. The unit must stay active,
+  // or be restarting.
+  const until = async <T>(what: string, found: () => T | undefined, ms = 20 * 60 * 1000): Promise<T> => {
+    const deadline = Date.now() + ms
+    let checked = Date.now()
+    for (;;) {
+      await pump()
+      const value = found()
+      if (value !== undefined) return value
+      if (Date.now() - checked >= 5_000) {
+        checked = Date.now()
+        const state = await unitState()
+        if (state.ActiveState !== "active" && state.ActiveState !== "activating") {
+          throw new Error(`The relayer's unit is ${state.ActiveState} before it could ${what}: ${await serviceErrors()}`)
         }
-        if (ended !== undefined) throw new Error(`${ended} before it could ${what}`)
-        const left = deadline - Date.now()
-        if (left <= 0) throw new Error(`The relayer did not ${what} in time`)
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, left)
-          wake = () => {
-            clearTimeout(timer)
-            resolve()
-          }
-        })
       }
+      if (Date.now() >= deadline) throw new Error(`The relayer did not ${what} in time`)
+      await new Promise((resolve) => setTimeout(resolve, 500))
     }
-    const submittedActions = () => seen.filter((round) => ["advance", "replace", "finalize"].includes(round.action))
+  }
+  let automaticRestarts = 0
+  const handle = (current: RelayerRun) => {
+    // The first round after the last one matched that matches.
+    const next = (what: string, match: (round: Round) => boolean) => until(what, () => {
+      const index = current.seen.findIndex((round, at) => at >= current.cursor && match(round))
+      if (index >= 0) {
+        current.cursor = index + 1
+        return current.seen[index]
+      }
+      if (runs.length > current.run) throw new Error(`Run ${current.run} of the relayer ended before it could ${what}`)
+      return undefined
+    })
+    const submittedActions = () => current.seen
+      .filter((round) => ["advance", "replace", "finalize"].includes(round.action))
       .map((round) => `${round.action} ${round.target}`)
+    // systemctl stop sends SIGTERM and waits until the service has exited.
     const stop = async () => {
-      child.kill("SIGTERM")
-      await closed
-      assert.deepEqual(relayerExits.at(-1), { run, code: 0, signal: null }, "The relayer did not stop cleanly")
-      assert.match(last, /^SPV_RELAYER_STOPPED /)
+      await sudo("systemctl", "stop", RELAYER_UNIT)
+      const state = await unitState()
+      assert.equal(state.ActiveState, "inactive")
+      assert.equal(state.Result, "success")
+      relayerExits.push({ run: current.run, ...lastExit(state) })
+      assert.deepEqual(relayerExits.at(-1), { run: current.run, code: 0, signal: null }, "The relayer did not stop cleanly")
+      await pump()
+      assert.equal(runs.length, current.run)
+      assert.match(current.last, /^SPV_RELAYER_STOPPED /)
       return submittedActions()
     }
-    // Ends the process at once, as a crash or a lost machine would.
+    // Ends the service at once, as a crash would. systemd sees it fail and
+    // schedules its restart.
+    let restartsBefore: number | undefined
     const crash = async () => {
-      child.kill("SIGKILL")
-      await closed
-      assert.deepEqual(relayerExits.at(-1), { run, code: null, signal: "SIGKILL" })
+      restartsBefore = Number((await unitState()).NRestarts)
+      await sudo("systemctl", "kill", "--signal=SIGKILL", RELAYER_UNIT)
+      const deadline = Date.now() + 20_000
+      let state = await unitState()
+      while (state.SubState !== "auto-restart") {
+        assert.ok(Date.now() < deadline, `systemd did not schedule a restart: ${JSON.stringify(state)}`)
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        state = await unitState()
+      }
+      relayerExits.push({ run: current.run, ...lastExit(state) })
+      assert.deepEqual(relayerExits.at(-1), { run: current.run, code: null, signal: "SIGKILL" })
+      await pump()
       return submittedActions()
     }
-    return { next, stop, crash }
+    // The run that systemd's restart began.
+    const restarted = async () => {
+      assert.ok(restartsBefore !== undefined, "The relayer was not killed")
+      const resumedRun = await until("restart", () => runs[current.run], 2 * 60 * 1000)
+      const state = await unitState()
+      assert.equal(state.ActiveState, "active")
+      assert.equal(Number(state.NRestarts), restartsBefore + 1)
+      automaticRestarts += 1
+      return handle(resumedRun)
+    }
+    return { next, stop, crash, restarted }
+  }
+  const startRelayer = async (nodes: { rpcPort: number; cookie: string }[]) => {
+    await writeConfig(nodes)
+    await sudo("systemctl", "reset-failed", RELAYER_UNIT)
+    const before = runs.length
+    await sudo("systemctl", "start", RELAYER_UNIT)
+    return handle(await until("start", () => runs.length > before ? runs.at(-1) : undefined, 5 * 60 * 1000))
   }
   const submitted = (action: string, target: number) => (round: Round) =>
     round.action === action && round.target === target
@@ -501,11 +618,51 @@ async function spvVault(ctx: Ctx) {
     // up to 8 KiB of evidence, above what PoW plasma covers.
     await mkdir(relayerFiles, { mode: 0o700 })
     // The key file is in the Zenon wallet's encrypted format, with a random
-    // password in a file that only the flow's user can read.
+    // password. systemd-creds reads the password on its standard input and
+    // writes it, encrypted with the host's key, where the unit loads it; the
+    // flow writes it nowhere else.
     const password = randomBytes(24).toString("hex")
-    await writeFile(join(relayerFiles, "password"), `${password}\n`, { flag: "wx", mode: 0o600 })
     const encrypted = await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC))
     await writeFile(join(relayerFiles, "key.json"), JSON.stringify(encrypted), { flag: "wx", mode: 0o600 })
+    await sudo("install", "-d", "-m", "0700", dirname(RELAYER_CREDENTIAL_FILE))
+    await withInput(password, "sudo", "systemd-creds", "encrypt", `--name=${RELAYER_CREDENTIAL}`, "--with-key=host", "-",
+      RELAYER_CREDENTIAL_FILE)
+    assert.ok(!(await sudo("cat", RELAYER_CREDENTIAL_FILE)).stdout.includes(password), "The credential holds the password")
+    await sudo("install", "-D", "-m", "0644", join(repo, "research", "zeno-multi-asset-vault", RELAYER_UNIT),
+      `/run/systemd/system/${RELAYER_UNIT}`)
+    await writeFile(relayerLog, "", { flag: "wx", mode: 0o600 })
+    await writeFile(relayerErrors, "", { flag: "wx", mode: 0o600 })
+    // First the check that the unit's comment gives, as a transient unit with
+    // the same user, directory and credential: it opens the key without
+    // connecting to any node.
+    const mainNode = { rpcPort: bitcoin.port, cookie: bitcoin.cookie }
+    await writeConfig([mainNode])
+    const checked = { caller: relayerKey.address.toString(), contract, nodes: 1, spent: 0 }
+    const transient = await sudo("systemd-run", "--pipe", "--wait", "--collect", "--quiet",
+      "-p", `User=${userInfo().username}`, "-p", `WorkingDirectory=${process.cwd()}`,
+      "-p", `LoadCredentialEncrypted=${RELAYER_CREDENTIAL}:${RELAYER_CREDENTIAL_FILE}`,
+      process.execPath, "--import", "tsx", "flows/spv-relayer-service.ts", "--check", relayerConfig)
+    console.log(transient.stdout.trim())
+    assert.equal(transient.stdout, `SPV_RELAYER_CHECKED ${JSON.stringify(checked)}\n`)
+    // Then the unit itself with --check: with that configuration, and with
+    // another account's address, which ends it with 78. systemd leaves it
+    // failed and does not restart it.
+    await dropIn(["--check"])
+    await sudo("systemctl", "start", "--wait", RELAYER_UNIT)
+    assert.deepEqual(await pump(), [`SPV_RELAYER_CHECKED ${JSON.stringify(checked)}`])
+    const other = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT + 1).address.toString()
+    await writeConfig([mainNode], other)
+    await assert.rejects(sudo("systemctl", "start", "--wait", RELAYER_UNIT))
+    const failed = await unitState()
+    const refused = {
+      state: `${failed.ActiveState}/${failed.SubState}`, result: failed.Result, ...lastExit(failed),
+      restarts: Number(failed.NRestarts),
+    }
+    assert.deepEqual(refused, { state: "failed/failed", result: "exit-code", code: 78, signal: null, restarts: 0 })
+    assert.deepEqual(await pump(), [
+      `SPV_RELAYER_FAILED Account ${RELAYER_ACCOUNT} of the key file is ${relayerKey.address}, not ${other}`,
+    ])
+    await dropIn([])
     // As the devnet's own configuration fuses for its accounts, the fused
     // amount shows the result.
     await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayerKey.address, FUSE_QSR))
@@ -635,27 +792,26 @@ async function spvVault(ctx: Ctx) {
     // is the flow's Bitcoin Core; a port with nothing behind it stands for a
     // second node that is down. The first round finalizes the proposal of
     // block 96, whose delay ran during the delivery's.
-    const mainNode = { rpcPort: bitcoin.port, cookie: bitcoin.cookie }
     const downNode = { rpcPort: await freePort(), cookie: bitcoin.cookie }
-    const first = await startRelayer(1, [mainNode, downNode])
+    const first = await startRelayer([mainNode, downNode])
     await first.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
     advanced(toTheFork.label, 2 * MAX_ADVANCE)
     await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true,
     })
     // With a one-block refresh interval it advances again to the fork's tip.
-    // While that proposal waits out its delay the process is killed. The
+    // While that proposal waits out its delay the service is killed. The
     // budget's file already holds both calls, since the service saves it
-    // before it reports a round. The second run, with the same nodes, finds
-    // the proposal in the vault's state and finalizes block 113 after the
-    // delay. One more block lets it move the checkpoint one block, which drops
+    // before it reports a round. systemd restarts it after RestartSec, with
+    // the same configuration, and the second run finds the proposal in the
+    // vault's state and finalizes block 113 after the delay. One more block lets it move the checkpoint one block, which drops
     // block 113's hash: only the multiples of MAX_ADVANCE and the current
     // checkpoint stay stored.
     await recordProposal("again to the fork's tip", await first.next("advance to block 113", submitted("advance", 113)))
     assert.deepEqual(await first.crash(), ["finalize 96", "advance 113"])
     const saved = JSON.parse(await readFile(join(relayerFiles, "budget.json"), "utf8")) as { spent: unknown[] }
     assert.equal(saved.spent.length, 2)
-    const resumed = await startRelayer(2, [mainNode, downNode])
+    const resumed = await first.restarted()
     await resumed.next("finalize block 113", submitted("finalize", 113))
     advanced("again to the fork's tip", 113)
     await expectKept("the second advance to the fork's tip", 113, {
@@ -686,14 +842,14 @@ async function spvVault(ctx: Ctx) {
     // The rest of the network extends the public chain past the private one,
     // and the relayer's node follows it. That chain does not hold the
     // proposed block and is heavier than the private tip that the vault saw,
-    // so the relayer, started a third time, answers with an advance, which
-    // replaces the proposal and restarts the delay.
+    // so the relayer, started again for its third run, answers with an
+    // advance, which replaces the proposal and restarts the delay.
     const restored = await python<{ tip: number }>([
       "tests.regtest_vault_spv_core", "public", ...node, "--public", hidden.public, "--private", hidden.private,
       "--blocks", "2",
     ])
     assert.equal(restored.tip, 123)
-    const third = await startRelayer(3, [mainNode, downNode])
+    const third = await startRelayer([mainNode, downNode])
     const replaced = await recordProposal("the public chain's answer",
       await third.next("answer the private proposal", (round) => round.action === "replace"))
     assert.deepEqual(await third.stop(), ["replace 116"])
@@ -708,7 +864,7 @@ async function spvVault(ctx: Ctx) {
     // The fourth run, with the one node, finalizes block 116. With the
     // checkpoint as close to the tip as an advance allows, its next round
     // finds nothing to submit.
-    const fourth = await startRelayer(4, [mainNode])
+    const fourth = await startRelayer([mainNode])
     await fourth.next("finalize block 116", submitted("finalize", 116))
     advanced("the public chain's answer", 116)
     await fourth.next("find nothing to submit", idle)
@@ -739,6 +895,11 @@ async function spvVault(ctx: Ctx) {
       { run: 1, code: null, signal: "SIGKILL" }, { run: 2, code: 0, signal: null }, { run: 3, code: 0, signal: null },
       { run: 4, code: 0, signal: null },
     ])
+    assert.equal(automaticRestarts, 1)
+    // No file of the relayer's holds the password.
+    for (const name of await readdir(relayerFiles)) {
+      assert.ok(!(await readFile(join(relayerFiles, name), "utf8")).includes(password), `${name} holds the password`)
+    }
     // The down node raised one alert in each of the first three runs, and the
     // operator's command received all three.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
@@ -757,6 +918,7 @@ async function spvVault(ctx: Ctx) {
       relayerService: {
         account: relayerKey.address.toString(), starts: relayerStarts, exits: relayerExits, alerts: relayerAlerts,
         budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent },
+        supervisor: { unit: RELAYER_UNIT, credential: RELAYER_CREDENTIAL, checked, refused, automaticRestarts },
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
@@ -767,7 +929,11 @@ async function spvVault(ctx: Ctx) {
     assert.ok(Buffer.byteLength(receipt) <= 64 * 1024, "The receipt exceeded its byte limit")
     await writeFile(join(work, "spv-vault-devnet.json"), receipt, { flag: "wx", mode: 0o600 })
   } finally {
-    for (const kill of running) kill()
+    // A run that is still going ends at once, and systemd does not restart it.
+    await sudo("systemctl", "kill", "--signal=SIGKILL", RELAYER_UNIT).catch(() => undefined)
+    await sudo("systemctl", "stop", RELAYER_UNIT).catch(() => undefined)
+    const errors = await serviceErrors()
+    if (errors !== "") console.log("SPV_RELAYER_STDERR", JSON.stringify(errors))
     bitcoin.stop()
   }
 }
