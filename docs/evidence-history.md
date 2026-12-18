@@ -221,6 +221,21 @@ receipt matches the copy at `e84d6de` byte for byte.
 [2026-12-18 relayer alerts manifest](evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json) ·
 [2026-12-18 relayer alerts checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-alerts)
 
+On 2026-12-18 a sixteenth supplement added the fourteenth devnet run with
+its receipt artifact. The relayer's units are now systemd templates, so
+each vault has an instance of its own, with its own account, key file,
+credential, configuration and budget. The flow deploys a second vault and
+relays it from `spv-relayer@second.service` while
+`spv-relayer@first.service` relays the first. The second instance proposes
+and finalizes blocks 48 and 96 in four calls, ends once with exit status 0
+and raises no alert, and the second vault holds the same hashes at 48 and
+96 as the first. Every call to the first vault used the same gas, with the
+same evidence, as in the thirteenth, and the failure unit's alert names
+`spv-relayer@first.service`. The receipt matches the copy at `cb724e3`
+byte for byte.
+[2026-12-18 relayer instances manifest](evidence-archive-manifest-2026-12-18-spv-relayer-instances.json) ·
+[2026-12-18 relayer instances checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-instances)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
