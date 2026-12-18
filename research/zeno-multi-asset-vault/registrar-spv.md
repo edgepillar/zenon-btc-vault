@@ -934,67 +934,80 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `616cdc8`; the flow took 79 minutes once the devnet was
+The run passed at `c49a226`; the flow took 82 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 117 and was finalized
-after Momentum 147. The claim executed at Momentum 238 and the proposal of
-block 96 at 258, so the two delays ran together, and the delivery succeeded
-after Momentum 298. Before step 2 the transient check and the first instance
+records. The first proposal executed at Momentum 123 and was finalized
+after Momentum 153. The claim executed at Momentum 247 and the proposal of
+block 96 at 267, so the two delays ran together, and the delivery succeeded
+after Momentum 307. Before step 2 the transient check and the first instance
 with `--check` each printed the relayer's address, the contract, one node
 and no spent calls, and the first instance with the second instance's
 address ended with 78 and stayed `failed/failed` with no restart. Its
 failure unit then posted
 `spv-relayer@first.service failed with exit-code, exited 78`, and the webhook
 took it on the second attempt. During the delivery's wait the flow deployed
-the second vault, at input 28, and started the second instance. Its first
-round, at Momentum 314, proposed block 48, and its round at 345, when the
-delay ended, finalized it. Its round at 355 proposed block 96, and its round
-at 386 finalized it. Its nine rounds from 397 to 445 found that the
-checkpoint could move only 17 or 18 blocks and submitted nothing. The first
-instance's first round, also at Momentum 355, finalized block 96 for the
-first vault, and it proposed block 113 at 366. Its round at 376 found that
-proposal waiting, and the flow killed it then, with both calls in the
-budget's file. systemd started the second run about 30 seconds later, with
-those two calls. Its first round, at 379, found the proposal in the vault's
-state and waited, and its round at 396, when the delay ended, finalized
-block 113. Its round at 406, before the `extend` stage mined block 121,
-found nothing to submit. It proposed block 114 at 408 and finalized it at
-438, when that delay ended, and its round at 448 found nothing to submit.
-The flow then stopped the second instance, and proven reads showed that the
-second vault's checkpoint was block 96, with the same hashes at 48 and 96
-as the first vault. The private branch's proposal executed at Momentum 449.
-The third run's answer at 459 replaced it and restarted the delay. Block
-116 could be finalized after Momentum 489, and the fourth run finalized it
-in its first round, at 499. Its round at 509 found nothing to submit. The
-first instance's seven calls used 14,158,591 gas of its budget, and its four
-runs started with 0, 2, 5 and 6 calls spent. The second instance's four
-calls used 20,898,189 gas of its own budget. The down node raised its alert
-in the opening round of each of the first instance's first three runs, and
-the fourth run raised none. The webhook received five requests, each with
-the token, and took four alerts: the failure unit's and the first
-instance's three, each of the three on its first attempt. The second
-instance raised none, and no run left an alert in its outbox.
+the second vault, at input 28, bought it 4,096 bytes of quota and started
+the second instance. Its first round, at Momentum 322, found 4,096 bytes
+left, raised `storage` and proposed block 48, and its round at 353, when the
+delay ended, finalized it. Its round at 363 proposed block 96, and its round
+at 394 finalized it. Its eleven rounds from 404 to 464 found that the
+checkpoint could move only 17 or 18 blocks and 3,440 bytes were left, and
+submitted nothing. The first instance's first round, also at Momentum 363,
+finalized block 96 for the first vault, and it proposed block 113 at 373.
+Its round at 383 found that proposal waiting, and the flow killed it then,
+with both calls in the budget's file. systemd started the second run about
+30 seconds later, with those two calls. Its first round, at 386, found the
+proposal in the vault's state and waited, and its round at 404, when the
+delay ended, finalized block 113. Its round at 415, before the `extend`
+stage mined block 121, found nothing to submit. It proposed block 114 at 416
+and finalized it at 447, when that delay ended, and its round at 458 found
+nothing to submit. The flow then read the second vault's quota with a proof,
+656 of 4,096 bytes used, bought it 16,384 bytes more and read 656 of 20,480.
+The second instance's round at 470 found 19,824 bytes left and cleared the
+alert. The flow stopped the second instance, and proven reads showed that
+the second vault's checkpoint was block 96, with the same hashes at 48 and
+96 as the first vault. The private branch's proposal executed at Momentum
+471. The third run's answer at 483 replaced it and restarted the delay.
+Block 116 could be finalized after Momentum 513, and the fourth run
+finalized it in its first round, at 523. Its round at 533 found nothing to
+submit. The first instance's seven calls used 14,158,591 gas of its budget,
+and its four runs started with 0, 2, 5 and 6 calls spent. The second
+instance's four calls used 20,898,189 gas of its own budget. The down node
+raised its alert in the opening round of each of the first instance's first
+three runs, and the fourth run raised none. The webhook received seven
+requests, each with the token, and took six alerts: the failure unit's, the
+first instance's three and the second instance's raised and cleared
+`storage`, each of the five on its first attempt. No run left an alert in
+its outbox. The first instance's rounds found between 13,676 and 14,116 of
+the first vault's 16,384 bytes left, and the vault had used 2,364 at the
+end. The second vault had used 536 bytes with block 48 pending, 560 once it
+was final, 904 with block 96 pending and 656 once that was final.
 `ExecStopPost` recorded six ends for the first instance: `success exited 0`
 for the check, `exit-code exited 78` for the refused start,
 `signal killed KILL` for the first run, and `success exited 0` for each of
 the three stops. It recorded one for the second instance:
-`success exited 0` when the flow stopped it. Every call to the first vault
-used the same gas, with the same evidence, as in the run at `4a6b175`,
-where one instance relayed one vault, in the run at `a24d9ed`, where
-systemd ran the relayer without a webhook, in the run at `64722b6`, where
-it ran with an encrypted key file and a password file and the flow started
-it again after the crash, in the run at `4815f4a`, where it ran as its own
-process without a crash, in the runs at `041580f`, `eb8bfdd` and `002b349`,
-where it ran inside the flow, and in the run at `7a6f504`, where the flow
-made each checkpoint call itself. The second vault's proposal and
-finalization of block 48 used the same gas as the first vault's, and its
-finalization of block 96 the same as the first instance's. Its proposal of
-block 96 presented the same 72 headers as the first vault's but used 21,596
-gas more. The first vault had already taken the fork's tip as its best tip
-when the relayer held the refund's anchor, so its proposal left the best
-tip as it was. The second vault's best tip was still block 102 from its first
-proposal, so its proposal wrote the new one.
+`success exited 0` when the flow stopped it. The purchase took batch 39, so
+the four calls after it ran one batch and one input later than at
+`616cdc8`. Every call to the first vault used the same gas, with the same
+evidence, as in the run at `616cdc8`, where the second vault was bought as
+much quota as the first, in the run at `4a6b175`, where one instance
+relayed one vault, in the run at `a24d9ed`, where systemd ran the relayer
+without a webhook, in the run at `64722b6`, where it ran with an encrypted
+key file and a password file and the flow started it again after the crash,
+in the run at `4815f4a`, where it ran as its own process without a crash,
+in the runs at `041580f`, `eb8bfdd` and `002b349`, where it ran inside the
+flow, and in the run at `7a6f504`, where the flow made each checkpoint call
+itself. The second
+vault's four calls used the same gas as at `616cdc8`, so the quota it had
+left did not change their cost. Its proposal and finalization of block 48
+used the same gas as the first vault's, and its finalization of block 96
+the same as the first instance's. Its proposal of block 96 presented the
+same 72 headers as the first vault's but used 21,596 gas more. The first
+vault had already taken the fork's tip as its best tip when the relayer
+held the refund's anchor, so its proposal left the best tip as it was. The
+second vault's best tip was still block 102 from its first proposal, so its
+proposal wrote the new one.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -1018,7 +1031,7 @@ deployment's input index, its checkpoint and kept hashes, the quota it was
 bought, its quota before and after the purchase, and the second instance's
 unit, account, refresh and polling intervals, start, exit, end, budget,
 alerts, calls and rounds.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50291412580/job/155122234909)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50309872548/job/155185104134)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -1038,7 +1051,9 @@ whose group bits show the ACL that lets the service's user read it. At
 `15e85ff` the flow could not read how the stopped second run ended, because
 systemd had unloaded the inactive unit. The twelfth, at `a24d9ed`, ran the
 relayer under systemd before its alerts reached a webhook. The thirteenth,
-at `4a6b175`, ran one instance of the relayer for one vault.
+at `4a6b175`, ran one instance of the relayer for one vault. The
+fourteenth, at `616cdc8`, ran a second instance for a second vault, before
+the relayer read the vault's storage quota.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -1054,6 +1069,7 @@ at `4a6b175`, ran one instance of the relayer for one vault.
 · [Stopped attempt at `15e85ff`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50240268725/job/154950953990)
 · [Twelfth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
 · [Thirteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50271758447/job/155055641306)
+· [Fourteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50291412580/job/155122234909)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
