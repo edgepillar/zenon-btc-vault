@@ -178,6 +178,48 @@ fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
 }
 
 #[test]
+fn another_deployment_refuses_the_funding() {
+    // The funding commits to the contract ID, which the executor derives
+    // from the deployer, the finalize's input and the chain ID. The same
+    // module deployed again by the same account on the same chain finalizes
+    // at a later input, so it gets another ID and refuses the admission
+    // that the first deployment accepts, before and after that admission.
+    let mut domain = domain();
+    let first = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let second = domain.deploy_immutable("multi_asset_vault_spv", &alice);
+    assert_ne!(second.id(), first.id());
+    for contract in [&first, &second] {
+        let chain_id = domain
+            .call(contract, &alice, "context", ())
+            .decode_return::<Hash32>();
+        assert_eq!(chain_id, hash("chain_id"));
+    }
+    domain.buy_storage(&second, &alice, 16_384).assert_success();
+    let admit = bytes("admit");
+    let admission = (
+        0u32,
+        alice.address(),
+        ZNN,
+        field("payout_sats").parse::<u64>().unwrap(),
+        hash("recipient"),
+        hash("output_key"),
+        hash("refund_key"),
+        admit.as_slice(),
+    );
+    domain
+        .call(&second, &relayer, "admit_funding", admission)
+        .assert_error(&bitcoin(FUNDING_MISMATCH));
+    domain
+        .call(&first, &relayer, "admit_funding", admission)
+        .assert_success();
+    domain
+        .call(&second, &relayer, "admit_funding", admission)
+        .assert_error(&bitcoin(FUNDING_MISMATCH));
+}
+
+#[test]
 fn spv_evidence_replaces_each_registrar_attestation() {
     let mut domain = domain();
     let contract = deploy(&mut domain);
