@@ -1,6 +1,7 @@
 // The standing relayer as its own process. It reads a JSON configuration,
-// signs with its own key, decides with `vault_evidence.spv_relayer` from one
-// or more Bitcoin nodes, and runs the relayer loop until SIGTERM or SIGINT.
+// signs with its own key from an encrypted Zenon key file, decides with
+// `vault_evidence.spv_relayer` from one or more Bitcoin nodes, and runs the
+// relayer loop until SIGTERM or SIGINT.
 // It keeps its gas budget in a state file across restarts and hands each
 // alert, as one line of JSON on standard input, to its operator's command.
 // It prints each round, call and alert as one line of JSON after a marker.
@@ -14,7 +15,7 @@ import { promisify } from "node:util"
 import {
   GatewayClient, NotFoundError, parseInterface, prepareCall, zenoSelectorV1, type ContractsProfile, type ReceiptResult,
 } from "zeno-client"
-import { Hash, KeyStore, Zenon, type KeyPair } from "znn-typescript-sdk"
+import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
   relay, type Alert, type Decision, type GasBudget, type RelayerIO, type Round, type VaultView,
 } from "./spv-relayer.js"
@@ -27,9 +28,10 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 export interface ServiceConfig {
   zenon: { node: string; gateway: string; chainId: number; domainId: number }
   vault: { contract: string; interface: string }
-  // A JSON file with the relayer's `mnemonic` and account `index`, readable
-  // by its owner alone.
-  key: string
+  // The relayer's key: an encrypted key file in the Zenon wallet's format, a
+  // file with its password that only its owner can read, the account index
+  // and the address that index must derive.
+  key: { file: string; passwordFile: string; index: number; address: string }
   // The checkout whose `vault_evidence` decides each round.
   repository: string
   bitcoin: { rpcPort: number; cookie: string }[]
@@ -78,7 +80,11 @@ export function parseConfig(text: string): ServiceConfig {
   if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
     fail("needs the vault's contract ID in hex and its interface file")
   }
-  if (!isText(config.key) || !isText(config.repository)) fail("needs a key file and the repository")
+  const { key } = config
+  if (!key || !isText(key.file) || !isText(key.passwordFile) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
+    fail("needs the key file, its password file, an account index and its address")
+  }
+  if (!isText(config.repository)) fail("needs the repository")
   if (!Array.isArray(bitcoin) || bitcoin.length === 0) fail("needs at least one Bitcoin node")
   for (const node of bitcoin) {
     if (!isInteger(node?.rpcPort, 1) || node.rpcPort > 65_535 || !isText(node.cookie)) {
@@ -95,13 +101,29 @@ export function parseConfig(text: string): ServiceConfig {
   return config
 }
 
-// The relayer's key. The file must not be readable by its group or others.
-export async function loadKey(path: string): Promise<KeyPair> {
-  const info = await stat(path)
-  if ((info.mode & 0o077) !== 0) throw new Error(`The key file ${path} is readable by others`)
-  const { mnemonic, index } = JSON.parse(await readFile(path, "utf8")) as { mnemonic: unknown; index: unknown }
-  if (!isText(mnemonic) || !isInteger(index, 0)) throw new Error(`The key file ${path} needs a mnemonic and an index`)
-  return KeyStore.fromMnemonic(mnemonic).getKeyPair(index)
+// The relayer's key, decrypted from its key file. The password file must not
+// be readable by its group or others, and the key file must use at least the
+// SDK's default key derivation.
+export async function loadKey(key: ServiceConfig["key"]): Promise<KeyPair> {
+  const info = await stat(key.passwordFile)
+  if ((info.mode & 0o077) !== 0) throw new Error(`The password file ${key.passwordFile} is readable by others`)
+  const password = (await readFile(key.passwordFile, "utf8")).replace(/\r?\n$/, "")
+  if (password.length === 0) throw new Error(`The password file ${key.passwordFile} is empty`)
+  const data = JSON.parse(await readFile(key.file, "utf8")) as KeyFileEncryptedData
+  if (typeof data?.crypto?.argon2Params !== "object" || data.crypto.argon2Params === null) {
+    throw new Error(`The key file ${key.file} is not an encrypted key file`)
+  }
+  if (KeyFile.needsUpgrade(data)) throw new Error(`The key file ${key.file} uses weaker key derivation than the SDK's default`)
+  let pair: KeyPair
+  try {
+    pair = (await new KeyFile(password).decrypt(data)).getKeyPair(key.index)
+  } catch {
+    throw new Error(`The key file ${key.file} does not open with the password in ${key.passwordFile}`)
+  }
+  if (pair.address.toString() !== key.address) {
+    throw new Error(`Account ${key.index} of the key file is ${pair.address}, not ${key.address}`)
+  }
+  return pair
 }
 
 // The gas that the budget spent, from the state file, or none yet.
@@ -290,10 +312,11 @@ async function service(configPath: string): Promise<void> {
       await until(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
     },
     sleep: pause,
-    // The budget's state is saved after each round, so a restart keeps it.
+    // The budget's state is saved after each round, before the round is
+    // reported, so a restart keeps every call that a reported round made.
     log: (round: Round) => {
-      console.log("SPV_RELAYER_ROUND", JSON.stringify(round))
       saveSpent(config.budget.state, budget.spent)
+      console.log("SPV_RELAYER_ROUND", JSON.stringify(round))
     },
     alert: async (alert) => {
       console.log("SPV_RELAYER_ALERT", JSON.stringify(alert))
