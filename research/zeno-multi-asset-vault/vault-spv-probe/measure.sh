@@ -33,18 +33,32 @@ cd "$work/sdk"
 # Drop crates that earlier runs copied into the SDK, so the workspace
 # holds only its own members and the one under test.
 git clean -fdq -- examples
-rm -rf "$work/vault-spv"
-git checkout --quiet -- Cargo.lock
+rm -rf vault-spv
+git checkout --quiet -- Cargo.lock Cargo.toml
 rustc --version
 cargo fetch --locked
-# The verifier stays outside the SDK workspace; only the probe joins it.
-cp -R "$research/vault-spv" "$work/vault-spv"
-rm -rf "$work/vault-spv/target"
+# The verifier's dev-dependencies are not in the SDK lock, so it stays out of
+# the SDK workspace; only the probe joins it. It still sits inside the SDK's
+# directory: Cargo hashes the absolute path of a path dependency outside that
+# directory into the crate's symbols, and the module built from a different
+# work directory would hash differently.
+cp -R "$research/vault-spv" vault-spv
+rm -rf vault-spv/target
+python3 -B - <<'PY'
+from pathlib import Path
+
+path = Path("Cargo.toml")
+text = path.read_text(encoding="utf-8")
+members = 'members = ["crates/*", "examples/*", "tests/*"]\n'
+if text.count(members) != 1:
+    raise SystemExit("The SDK's workspace members changed")
+path.write_text(text.replace(members, members + 'exclude = ["vault-spv"]\n'), encoding="utf-8")
+PY
 cp -R "$research/vault-spv-probe" examples/vault_spv_probe
 # The registrar-backed contract, for its per-call floor.
 cp -R "$research/contract" examples/multi_asset_vault
 manifest=examples/vault_spv_probe/Cargo.toml
-sed 's#path = "../vault-spv"#path = "../../../vault-spv"#' "$manifest" > "$manifest.new"
+sed 's#path = "../vault-spv"#path = "../../vault-spv"#' "$manifest" > "$manifest.new"
 mv "$manifest.new" "$manifest"
 cargo update --workspace --offline
 python3 -B - <<'PY'

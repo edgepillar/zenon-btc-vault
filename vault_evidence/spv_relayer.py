@@ -146,13 +146,17 @@ def decide(chain, state, refresh=MAX_ADVANCE):
                       "the vault's best tip", "advance_checkpoint", argument, checkpoint)
 
     if proposed - state.checkpoint < refresh:
-        return Action("idle", f"The checkpoint can move {max(proposed - state.checkpoint, 0)} blocks, "
+        return Action("idle", f"The checkpoint can move {_blocks(max(proposed - state.checkpoint, 0))}, "
                       f"fewer than {refresh}")
     if not heavier:
         return Action("behind", "The vault has seen a chain at least as heavy as the node's")
     argument, checkpoint = advance(chain, state.checkpoint)
-    return Action("advance", f"The checkpoint can move {checkpoint - state.checkpoint} blocks",
+    return Action("advance", f"The checkpoint can move {_blocks(checkpoint - state.checkpoint)}",
                   "advance_checkpoint", argument, checkpoint)
+
+
+def _blocks(count):
+    return f"{count} block" if count == 1 else f"{count} blocks"
 
 
 def _hash(value, name):
