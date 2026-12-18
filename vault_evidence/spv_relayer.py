@@ -27,22 +27,30 @@ delay passes unless a heavier chain reaches the vault first.
 
 Fork choice in the vault compares chain work, so the decision computes the
 work of the headers an advance would present, from the checkpoint's work.
+
+A relayer can read several nodes. `decide_nodes` decides from the heaviest
+chain among those that hold the vault's checkpoint, and raises an alert for
+each other node that failed, is below the checkpoint, does not hold it,
+follows a lighter branch, or lags the chosen node by `lag_alert` blocks or
+more. A single node raises no alerts of its own: its action says it all.
 """
 
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 
-from regtest import BitcoinRPC, require
+from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import CHECKPOINT_DEPTH, MAX_ADVANCE, Chain, advance, advance_tip
 
 
 # The vault's CHECKPOINT_DELAY: Momentums between a proposal and its
 # finalization.
 CHECKPOINT_DELAY = 30
+# A node this many blocks behind the chosen node's tip raises an alert.
+LAG_ALERT = 3
 
 
 def block_work(header):
@@ -68,7 +76,9 @@ class Pending:
 @dataclass(frozen=True)
 class VaultState:
     """The vault's proven state. Hashes are in the header's own byte order.
-    `best_hash` and `best_work` are None until a call presents a chain."""
+    `best_hash` and `best_work` are None until a call presents a chain.
+    `decide_nodes` takes the checkpoint's hash and work from the node it
+    chooses."""
     checkpoint: int
     checkpoint_hash: bytes
     checkpoint_work: int
@@ -159,6 +169,117 @@ def _blocks(count):
     return f"{count} block" if count == 1 else f"{count} blocks"
 
 
+@dataclass(frozen=True)
+class NodeView:
+    """What one node shows at and above the vault's checkpoint. `status` is
+    `connected`; `below` when its tip is below the checkpoint; `disconnected`
+    when its block at the checkpoint's height is another; or `failed` when its
+    RPC failed. Only a connected node carries the checkpoint's hash and work
+    and its chain above the checkpoint, which is None at the checkpoint."""
+    status: str
+    tip: int | None = None
+    checkpoint_hash: bytes | None = None
+    checkpoint_work: int | None = None
+    chain: Chain | None = None
+
+    @property
+    def work(self):
+        above = () if self.chain is None else self.chain.blocks
+        return self.checkpoint_work + sum(block_work(block.header) for block in above)
+
+    def tip_hash(self):
+        return self.checkpoint_hash if self.chain is None else self.chain.block(self.tip).hash
+
+
+@dataclass(frozen=True)
+class Alert:
+    key: str
+    message: str
+
+
+@dataclass(frozen=True)
+class Report:
+    action: Action
+    nodes: tuple
+    alerts: tuple
+
+    def to_json(self):
+        return {**self.action.to_json(), "nodes": list(self.nodes),
+                "alerts": [{"key": alert.key, "message": alert.message} for alert in self.alerts]}
+
+
+def read_node(rpc, checkpoint, checkpoint_hash=None):
+    """One node's view. Without a stored hash, the node's own block at the
+    checkpoint's height stands for the checkpoint."""
+    try:
+        tip = rpc.call("getblockcount")
+        if tip < checkpoint:
+            return NodeView("below", tip)
+        node_hash = bytes.fromhex(rpc.call("getblockhash", checkpoint))[::-1]
+        if checkpoint_hash is not None and node_hash != checkpoint_hash:
+            return NodeView("disconnected", tip)
+        work = int(rpc.call("getblockheader", node_hash[::-1].hex())["chainwork"], 16)
+        chain = Chain.from_rpc(rpc, checkpoint + 1, tip) if tip > checkpoint else None
+    except (RegtestError, OSError, ValueError, KeyError, TypeError):
+        return NodeView("failed")
+    return NodeView("connected", tip, node_hash, work, chain)
+
+
+def read_nodes(rpcs, checkpoint, checkpoint_hash=None):
+    """Each node's view. Without a stored hash, the first node that reaches
+    the checkpoint fixes it for the others."""
+    views = []
+    for rpc in rpcs:
+        view = read_node(rpc, checkpoint, checkpoint_hash)
+        if checkpoint_hash is None and view.status == "connected":
+            checkpoint_hash = view.checkpoint_hash
+        views.append(view)
+    return views
+
+
+def decide_nodes(views, state, refresh=MAX_ADVANCE, lag_alert=LAG_ALERT):
+    """Decides from the heaviest connected node, the first of equals. The
+    checkpoint's hash and work in `state` are taken from that node."""
+    require(lag_alert >= 1, "The lag alert must be at least 1 block")
+    connected = [(number, view) for number, view in enumerate(views, 1) if view.status == "connected"]
+    chosen = None
+    if connected:
+        chosen, view = max(connected, key=lambda item: (item[1].work, -item[0]))
+        state = replace(state, checkpoint_hash=view.checkpoint_hash, checkpoint_work=view.checkpoint_work)
+        action = decide(view.chain, state, refresh)
+    elif any(view.status == "disconnected" for view in views):
+        action = Action("disconnected", "No node's chain holds the vault's checkpoint")
+    elif any(view.status == "below" for view in views):
+        action = Action("behind", "No node reaches the vault's checkpoint")
+    else:
+        raise RegtestError("No node answered")
+    nodes = tuple({"node": number, "status": view.status, "tip": view.tip, "chosen": number == chosen}
+                  for number, view in enumerate(views, 1))
+    alerts = []
+    if len(views) > 1:
+        for number, view in enumerate(views, 1):
+            if number == chosen:
+                continue
+            if view.status == "failed":
+                alerts.append(Alert(f"node-{number}-failed", f"Node {number}'s RPC failed"))
+            elif view.status == "below":
+                alerts.append(Alert(f"node-{number}-below", f"Node {number}'s tip is below the vault's checkpoint"))
+            elif view.status == "disconnected":
+                alerts.append(Alert(f"node-{number}-disconnected",
+                                    f"Node {number}'s chain does not hold the vault's checkpoint"))
+            elif chosen is not None:
+                best = views[chosen - 1]
+                on_branch = view.tip <= best.tip and (
+                    view.tip == state.checkpoint or best.chain.block(view.tip).hash == view.tip_hash())
+                if not on_branch:
+                    alerts.append(Alert(f"node-{number}-branch",
+                                        f"Node {number} follows a branch no heavier than node {chosen}'s"))
+                elif best.tip - view.tip >= lag_alert:
+                    alerts.append(Alert(f"node-{number}-lagging",
+                                        f"Node {number} is {_blocks(best.tip - view.tip)} behind node {chosen}"))
+    return Report(action, nodes, tuple(alerts))
+
+
 def _hash(value, name):
     data = bytes.fromhex(value)
     require(len(data) == 32, f"Expected a 32-byte {name}")
@@ -167,8 +288,9 @@ def _hash(value, name):
 
 def main():
     parser = argparse.ArgumentParser(description="Decide a standing relayer's next call to the SPV-checked vault.")
-    parser.add_argument("--rpc-port", type=int, required=True)
-    parser.add_argument("--cookie", type=Path, required=True)
+    parser.add_argument("--rpc-port", type=int, action="append", required=True,
+                        help="a node's RPC port; repeat with --cookie for each node")
+    parser.add_argument("--cookie", type=Path, action="append", required=True)
     parser.add_argument("--checkpoint", type=int, required=True, help="the vault's checkpoint height")
     parser.add_argument("--checkpoint-hash", help="the vault's stored checkpoint hash in hex; "
                         "absent before the first finalization")
@@ -180,32 +302,27 @@ def main():
     parser.add_argument("--pending-momentum", type=int)
     parser.add_argument("--refresh", type=int, default=MAX_ADVANCE,
                         help="the fewest blocks an advance must move the checkpoint")
+    parser.add_argument("--lag-alert", type=int, default=LAG_ALERT,
+                        help="the blocks behind the chosen node at which another node raises an alert")
     args = parser.parse_args()
+    require(len(args.rpc_port) == len(args.cookie), "Each node takes one --rpc-port and one --cookie")
     pending_flags = (args.pending_height, args.pending_hash, args.pending_momentum)
     require(all(flag is None for flag in pending_flags) or all(flag is not None for flag in pending_flags),
             "A pending checkpoint takes --pending-height, --pending-hash and --pending-momentum")
     require((args.best_hash is None) == (args.best_work is None), "The best tip takes --best-hash and --best-work")
     require(args.checkpoint >= 0 and args.momentum >= 0, "Expected a checkpoint and a Momentum height")
 
-    rpc = BitcoinRPC(args.rpc_port, args.cookie)
-    tip = rpc.call("getblockcount")
-    require(args.checkpoint <= tip, "The node's chain is below the vault's checkpoint")
-    node_hash = bytes.fromhex(rpc.call("getblockhash", args.checkpoint))[::-1]
-    checkpoint_hash = node_hash if args.checkpoint_hash is None else _hash(args.checkpoint_hash, "checkpoint hash")
-    if checkpoint_hash != node_hash:
-        print(json.dumps(Action("disconnected", "The node's chain does not hold the vault's checkpoint").to_json()))
-        return
-    checkpoint_work = int(rpc.call("getblockheader", node_hash[::-1].hex())["chainwork"], 16)
+    stored = None if args.checkpoint_hash is None else _hash(args.checkpoint_hash, "checkpoint hash")
+    rpcs = [BitcoinRPC(port, cookie) for port, cookie in zip(args.rpc_port, args.cookie)]
     state = VaultState(
-        checkpoint=args.checkpoint, checkpoint_hash=checkpoint_hash, checkpoint_work=checkpoint_work,
-        momentum=args.momentum,
+        checkpoint=args.checkpoint, checkpoint_hash=stored, checkpoint_work=None, momentum=args.momentum,
         best_hash=None if args.best_hash is None else _hash(args.best_hash, "best tip hash"),
         best_work=None if args.best_work is None else int.from_bytes(_hash(args.best_work, "chain work"), "big"),
         pending=None if args.pending_height is None else Pending(
             args.pending_height, _hash(args.pending_hash, "pending hash"), args.pending_momentum),
     )
-    chain = Chain.from_rpc(rpc, args.checkpoint + 1, tip) if tip > args.checkpoint else None
-    print(json.dumps(decide(chain, state, args.refresh).to_json()))
+    report = decide_nodes(read_nodes(rpcs, args.checkpoint, stored), state, args.refresh, args.lag_alert)
+    print(json.dumps(report.to_json()))
 
 
 if __name__ == "__main__":

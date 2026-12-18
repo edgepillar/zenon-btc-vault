@@ -6,6 +6,12 @@
 // rounds it waits for the Momentum at which a pending checkpoint's delay ends,
 // or sleeps. The caller supplies the reads, the decision and the submission,
 // so the loop holds no keys and no network clients of its own.
+//
+// The loop raises an alert when a condition that needs the operator begins
+// and clears it when it ends: `behind`, `disconnected`, an alert about one of
+// several nodes, a spent gas budget, or, for a relayer that keeps running, a
+// failed round. A gas budget withholds calls while the calls in its window
+// have used its limit.
 
 export interface Pending {
   height: number
@@ -29,6 +35,18 @@ export interface VaultView {
 
 export type ActionKind = "advance" | "replace" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
 
+export interface NodeReport {
+  node: number
+  status: "connected" | "below" | "disconnected" | "failed"
+  tip: number | null
+  chosen: boolean
+}
+
+export interface NodeAlert {
+  key: string
+  message: string
+}
+
 export interface Decision {
   action: ActionKind
   method: string | null
@@ -37,6 +55,10 @@ export interface Decision {
   checkpoint: number | null
   wakeAt: string | null
   reason: string
+  // Each node's status, and alerts about the nodes that the decision did
+  // not use.
+  nodes?: NodeReport[]
+  alerts?: NodeAlert[]
 }
 
 export interface Round {
@@ -46,15 +68,37 @@ export interface Round {
   action: ActionKind
   target: number | null
   reason: string
+  // The gas of the call that the round submitted.
+  gasUsed: number | null
+  // The alerts active after the round.
+  alerts: string[]
+}
+
+export interface Alert {
+  key: string
+  state: "raised" | "cleared"
+  message: string
 }
 
 export interface RelayerIO {
   view(): Promise<VaultView>
   decide(args: string[]): Promise<Decision>
-  submit(decision: Decision): Promise<void>
+  // Returns the gas that the call used; a budget needs it.
+  submit(decision: Decision): Promise<number | void>
   waitForMomentum(at: bigint, timeoutMs: number): Promise<void>
   sleep(ms: number): Promise<void>
   log?(round: Round): void
+  alert?(alert: Alert): Promise<void>
+}
+
+// The gas that the relayer's calls used, with the time of each. A call
+// starts only while the calls in the last `windowMs` used less than `limit`,
+// so the last call can overrun the limit by its own gas. The loop drops the
+// entries that leave the window; the caller may keep `spent` across runs.
+export interface GasBudget {
+  limit: number
+  windowMs: number
+  spent: { at: number; gas: number }[]
 }
 
 export interface RelayOptions {
@@ -65,6 +109,11 @@ export interface RelayOptions {
   // Ends the run after the round that satisfies it, once its call is in.
   until: (decision: Decision, view: VaultView) => boolean
   now?: () => number
+  budget?: GasBudget
+  // A relayer that keeps running alerts on `disconnected` and on a failed
+  // round, and tries again after `intervalMs`, where one that does not
+  // stops.
+  keepRunning?: boolean
 }
 
 const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "finalize"])
@@ -98,35 +147,95 @@ function check(decision: Decision): Decision {
   return decision
 }
 
-// Runs rounds until `until` holds. A node that no longer holds the vault's
-// checkpoint stops the relayer, since no evidence from it can pass.
+// The gas of the budget's calls inside its window at `at`.
+export function spentGas(budget: GasBudget, at: number): number {
+  return budget.spent.filter((entry) => entry.at > at - budget.windowMs).reduce((sum, entry) => sum + entry.gas, 0)
+}
+
+// Runs rounds until `until` holds. Unless it keeps running, a node that no
+// longer holds the vault's checkpoint stops the relayer, since no evidence
+// from it can pass.
 export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round[]> {
   if (!Number.isInteger(options.refresh) || options.refresh < 1 || options.refresh > 48) {
     throw new Error("The refresh interval must be 1 to 48 blocks")
   }
+  const budget = options.budget
+  if (budget !== undefined && !(budget.limit > 0 && budget.windowMs > 0)) {
+    throw new Error("A gas budget needs a positive limit and window")
+  }
   const now = options.now ?? Date.now
   const deadline = now() + options.timeoutMs
   const rounds: Round[] = []
+  let attempts = 0
+  let active = new Map<string, string>()
+  // Raises the alerts that began and clears those that ended.
+  const alert = async (current: Map<string, string>) => {
+    const previous = active
+    active = current
+    if (io.alert === undefined) return
+    for (const [key, message] of current) {
+      if (!previous.has(key)) await io.alert({ key, state: "raised", message })
+    }
+    for (const [key, message] of previous) {
+      if (!current.has(key)) await io.alert({ key, state: "cleared", message })
+    }
+  }
   for (;;) {
-    if (rounds.length > 0 && now() >= deadline) {
+    if (attempts > 0 && now() >= deadline) {
       throw new Error(`The relayer timed out after ${rounds.length} rounds`)
     }
-    const view = await io.view()
-    const decision = check(await io.decide(decisionArgs(view, options.refresh)))
-    const round: Round = {
-      momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
-      action: decision.action, target: decision.checkpoint, reason: decision.reason,
-    }
-    rounds.push(round)
-    io.log?.(round)
-    if (decision.action === "disconnected") throw new Error(`The relayer stopped: ${decision.reason}`)
-    if (submits(decision)) await io.submit(decision)
-    if (options.until(decision, view)) return rounds
-    const left = Math.max(deadline - now(), 0)
-    if (decision.action === "wait" && decision.wakeAt !== null) {
-      await io.waitForMomentum(BigInt(decision.wakeAt), left)
-    } else if (!submits(decision)) {
-      await io.sleep(Math.min(options.intervalMs, left))
+    attempts += 1
+    try {
+      const view = await io.view()
+      const decision = check(await io.decide(decisionArgs(view, options.refresh)))
+      const current = new Map((decision.alerts ?? []).map((entry): [string, string] => [entry.key, entry.message]))
+      if (decision.action === "behind" || decision.action === "disconnected") {
+        current.set(decision.action, decision.reason)
+      }
+      let submitted = submits(decision)
+      if (submitted && budget !== undefined) {
+        budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
+        const spent = spentGas(budget, now())
+        if (spent >= budget.limit) {
+          current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
+          submitted = false
+        }
+      }
+      let gasUsed: number | null = null
+      if (submitted) {
+        const gas = await io.submit(decision)
+        if (typeof gas === "number") gasUsed = gas
+        if (budget !== undefined) {
+          if (gasUsed === null) throw new Error("The submission did not report its gas")
+          budget.spent.push({ at: now(), gas: gasUsed })
+        }
+      }
+      await alert(current)
+      const round: Round = {
+        momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
+        action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
+        alerts: [...current.keys()],
+      }
+      rounds.push(round)
+      io.log?.(round)
+      if (decision.action === "disconnected" && !options.keepRunning) {
+        throw new Error(`The relayer stopped: ${decision.reason}`)
+      }
+      if (submitted === submits(decision) && options.until(decision, view)) return rounds
+      const left = Math.max(deadline - now(), 0)
+      if (decision.action === "wait" && decision.wakeAt !== null) {
+        await io.waitForMomentum(BigInt(decision.wakeAt), left)
+      } else if (!submitted) {
+        await io.sleep(Math.min(options.intervalMs, left))
+      }
+    } catch (error) {
+      if (!options.keepRunning) throw error
+      // The failed round's alert joins those already active. An alert that
+      // cannot be sent is not sent again.
+      const failed = new Map(active)
+      failed.set("round-failed", error instanceof Error ? error.message : String(error))
+      await alert(failed).catch(() => undefined)
+      await io.sleep(Math.min(options.intervalMs, Math.max(deadline - now(), 0)))
     }
   }
 }

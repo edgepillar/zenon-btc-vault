@@ -7,7 +7,8 @@
 // received on L1, after the vault's delivery delay. A standing relayer then
 // takes over the checkpoint: it finalizes the pending proposal, advances twice,
 // the second time by one block, and answers a proposal on a private branch
-// with the public chain.
+// with the public chain. It runs under a gas budget, and none of its rounds
+// may raise an alert.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
@@ -22,7 +23,10 @@ import { CHAIN_ID, DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
 import {
   PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
 } from "./lib.js"
-import { relay as runRelayer, type Decision, type RelayerIO, type Round, type VaultView } from "./spv-relayer.js"
+import {
+  relay as runRelayer, spentGas, type Alert, type Decision, type GasBudget, type RelayerIO, type Round,
+  type VaultView,
+} from "./spv-relayer.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -49,6 +53,10 @@ const CHECKPOINT_DELAY = 30n
 const MAX_ADVANCE = 48
 // The standing relayer polls this often while it has nothing to submit.
 const RELAYER_INTERVAL_MS = 10_000
+// The relayer's gas budget for a day, a little above the 22 million gas a day
+// that 48-block advances cost.
+const RELAYER_GAS_PER_DAY = 25_000_000
+const DAY_MS = 24 * 60 * 60 * 1000
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -383,6 +391,15 @@ async function spvVault(ctx: Ctx) {
     }
   }
   const relayerRounds: Round[] = []
+  const relayerAlerts: Alert[] = []
+  const relayerBudget: GasBudget = { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent: [] }
+  // The gas of the call that the relayer just made, from its record.
+  const lastGas = (method: string) => {
+    const last = calls[calls.length - 1]
+    assert.equal(last.method, method)
+    assert.equal(last.caller, relayer.address.toString())
+    return last.gasUsed
+  }
   let stage = ""
   const relayerIO: RelayerIO = {
     view: relayerView,
@@ -391,26 +408,32 @@ async function spvVault(ctx: Ctx) {
       assert.ok(decision.evidence !== null && decision.checkpoint !== null)
       if (decision.action !== "finalize") {
         await submitProposal(stage, relayer, { evidence: decision.evidence, checkpoint: decision.checkpoint })
-        return
+        return lastGas("advance_checkpoint")
       }
       const proposal = [...proposals].reverse().find((entry) => entry.checkpoint === decision.checkpoint)
       assert.ok(proposal, `No proposal of block ${decision.checkpoint}`)
       await call(relayer, "finalize_checkpoint", [Buffer.from(decision.evidence, "hex")], { evidence: decision.evidence })
+      const gas = lastGas("finalize_checkpoint")
       assert.equal((await checkpoint()).height, decision.checkpoint)
       console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
+      return gas
     },
     waitForMomentum: async (at, timeoutMs) => {
       await waitFor(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
     },
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: (round) => console.log("SPV_RELAYER_ROUND", JSON.stringify(round)),
+    alert: async (alert) => {
+      relayerAlerts.push(alert)
+      console.log("SPV_RELAYER_ALERT", JSON.stringify(alert))
+    },
   }
   // Runs the relayer with a one-block refresh interval and returns the
   // calls it submitted, as action and height.
   const relayStage = async (label: string, until: (decision: Decision) => boolean) => {
     stage = label
     const rounds = await runRelayer(relayerIO, {
-      refresh: 1, intervalMs: RELAYER_INTERVAL_MS, timeoutMs: 20 * 60 * 1000, until,
+      refresh: 1, intervalMs: RELAYER_INTERVAL_MS, timeoutMs: 20 * 60 * 1000, until, budget: relayerBudget,
     })
     relayerRounds.push(...rounds)
     return rounds.filter((round) => ["advance", "replace", "finalize"].includes(round.action))
@@ -598,12 +621,23 @@ async function spvVault(ctx: Ctx) {
     // With the checkpoint as close to the tip as an advance allows, the
     // relayer has nothing to submit.
     assert.deepEqual(await relayStage("", (decision) => decision.action === "idle"), [])
+    // The budget counted each of the relayer's calls once, and no round
+    // raised an alert.
+    const relayerGas = relayerRounds.flatMap((round) => round.gasUsed === null ? [] : [round.gasUsed])
+    assert.equal(relayerGas.length, 7)
+    assert.deepEqual(relayerBudget.spent.map((entry) => entry.gas), relayerGas)
+    const spent = spentGas(relayerBudget, Date.now())
+    assert.equal(spent, relayerGas.reduce((sum, gas) => sum + gas, 0))
+    assert.ok(spent < RELAYER_GAS_PER_DAY)
+    assert.deepEqual(relayerAlerts, [])
+    assert.ok(relayerRounds.every((round) => round.alerts.length === 0))
 
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls, relayer: relayerRounds,
+      relayerBudget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent }, relayerAlerts,
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
