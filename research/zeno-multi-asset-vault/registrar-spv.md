@@ -911,46 +911,67 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `4a6b175`; the flow took 76 minutes once the devnet was
+The run passed at `616cdc8`; the flow took 79 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 126 and was finalized
-after Momentum 156. The claim executed at Momentum 248 and the proposal of
-block 96 at 268, so the two delays ran together, and the delivery succeeded
-after Momentum 308. Before step 2 the transient check and the unit with
-`--check` each printed the relayer's address, the contract, one node and no
-spent calls, and the unit with another account's address ended with 78 and
-stayed `failed/failed` with no restart. The failure unit then posted
-`spv-relayer.service failed with exit-code, exited 78`, and the webhook took
-it on the second attempt. The relayer's first round, at Momentum 349,
-finalized block 96, and it proposed block 113 at 360. Its round at 369
-found that proposal waiting, and the flow killed it then, with both calls
-in the budget's file. systemd started the second run about 30 seconds
-later, with those two calls. Its first round, at 372, found the proposal in
-the vault's state and waited, and its round at 390, when the delay ended,
-finalized block 113. Its round at 400, before the `extend` stage mined
-block 121, found nothing to submit. It proposed block 114 at 402 and
-finalized it at 432, when that delay ended, and its round at 442 found
-nothing to submit. The private branch's proposal executed at Momentum 443.
-The third run's answer at 453 replaced it and restarted the delay. Block
-116 could be finalized after Momentum 483, and the fourth run finalized it
-in its first round, at 493. Its round at 503 found nothing to submit. The
-relayer's seven calls used 14,158,591 gas of its budget, and the four runs
-started with 0, 2, 5 and 6 calls spent. The down node raised its alert in
-the first round of each of the first three runs, and the fourth run raised
-none. The webhook received five requests, each with the token, and took
-four alerts: the failure unit's and the relayer's three, each of the three
-on its first attempt. No run left an alert in its outbox. The unit's
-`ExecStopPost` recorded six ends: `success exited 0` for the check,
-`exit-code exited 78` for the refused start, `signal killed KILL` for the
-first run, and `success exited 0` for each of the three stops. Every call
-used the same gas, with the same evidence, as in the run at `a24d9ed`,
-where systemd ran the relayer without a webhook, in the run at `64722b6`,
-where it ran with an encrypted key file and a password file and the flow
-started it again after the crash, in the run at `4815f4a`, where it ran as
-its own process without a crash, in the runs at `041580f`, `eb8bfdd` and
-`002b349`, where it ran inside the flow, and in the run at `7a6f504`, where
-the flow made each checkpoint call itself.
+records. The first proposal executed at Momentum 117 and was finalized
+after Momentum 147. The claim executed at Momentum 238 and the proposal of
+block 96 at 258, so the two delays ran together, and the delivery succeeded
+after Momentum 298. Before step 2 the transient check and the first instance
+with `--check` each printed the relayer's address, the contract, one node
+and no spent calls, and the first instance with the second instance's
+address ended with 78 and stayed `failed/failed` with no restart. Its
+failure unit then posted
+`spv-relayer@first.service failed with exit-code, exited 78`, and the webhook
+took it on the second attempt. During the delivery's wait the flow deployed
+the second vault, at input 28, and started the second instance. Its first
+round, at Momentum 314, proposed block 48, and its round at 345, when the
+delay ended, finalized it. Its round at 355 proposed block 96, and its round
+at 386 finalized it. Its nine rounds from 397 to 445 found that the
+checkpoint could move only 17 or 18 blocks and submitted nothing. The first
+instance's first round, also at Momentum 355, finalized block 96 for the
+first vault, and it proposed block 113 at 366. Its round at 376 found that
+proposal waiting, and the flow killed it then, with both calls in the
+budget's file. systemd started the second run about 30 seconds later, with
+those two calls. Its first round, at 379, found the proposal in the vault's
+state and waited, and its round at 396, when the delay ended, finalized
+block 113. Its round at 406, before the `extend` stage mined block 121,
+found nothing to submit. It proposed block 114 at 408 and finalized it at
+438, when that delay ended, and its round at 448 found nothing to submit.
+The flow then stopped the second instance, and proven reads showed that the
+second vault's checkpoint was block 96, with the same hashes at 48 and 96
+as the first vault. The private branch's proposal executed at Momentum 449.
+The third run's answer at 459 replaced it and restarted the delay. Block
+116 could be finalized after Momentum 489, and the fourth run finalized it
+in its first round, at 499. Its round at 509 found nothing to submit. The
+first instance's seven calls used 14,158,591 gas of its budget, and its four
+runs started with 0, 2, 5 and 6 calls spent. The second instance's four
+calls used 20,898,189 gas of its own budget. The down node raised its alert
+in the opening round of each of the first instance's first three runs, and
+the fourth run raised none. The webhook received five requests, each with
+the token, and took four alerts: the failure unit's and the first
+instance's three, each of the three on its first attempt. The second
+instance raised none, and no run left an alert in its outbox.
+`ExecStopPost` recorded six ends for the first instance: `success exited 0`
+for the check, `exit-code exited 78` for the refused start,
+`signal killed KILL` for the first run, and `success exited 0` for each of
+the three stops. It recorded one for the second instance:
+`success exited 0` when the flow stopped it. Every call to the first vault
+used the same gas, with the same evidence, as in the run at `4a6b175`,
+where one instance relayed one vault, in the run at `a24d9ed`, where
+systemd ran the relayer without a webhook, in the run at `64722b6`, where
+it ran with an encrypted key file and a password file and the flow started
+it again after the crash, in the run at `4815f4a`, where it ran as its own
+process without a crash, in the runs at `041580f`, `eb8bfdd` and `002b349`,
+where it ran inside the flow, and in the run at `7a6f504`, where the flow
+made each checkpoint call itself. The second vault's proposal and
+finalization of block 48 used the same gas as the first vault's, and its
+finalization of block 96 the same as the first instance's. Its proposal of
+block 96 presented the same 72 headers as the first vault's but used 21,596
+gas more. The first vault had already taken the fork's tip as its best tip
+when the relayer held the refund's anchor, so its proposal left the best
+tip as it was. The second vault's best tip was still block 102 from its first
+proposal, so its proposal wrote the new one.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -971,7 +992,7 @@ failure unit's alert. For the second vault it holds the contract, its
 deployment's input index, its checkpoint and kept hashes, and the second
 instance's unit, account, refresh and polling intervals, start, exit, end,
 budget, calls and rounds.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50271758447/job/155055641306)
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50291412580/job/155122234909)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -990,7 +1011,8 @@ systemd stopped after it. At `5eb14c9` the service refused its credential,
 whose group bits show the ACL that lets the service's user read it. At
 `15e85ff` the flow could not read how the stopped second run ended, because
 systemd had unloaded the inactive unit. The twelfth, at `a24d9ed`, ran the
-relayer under systemd before its alerts reached a webhook.
+relayer under systemd before its alerts reached a webhook. The thirteenth,
+at `4a6b175`, ran one instance of the relayer for one vault.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -1005,6 +1027,7 @@ relayer under systemd before its alerts reached a webhook.
 · [Stopped attempt at `5eb14c9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50227168170/job/154908331475)
 · [Stopped attempt at `15e85ff`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50240268725/job/154950953990)
 · [Twelfth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
+· [Thirteenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50271758447/job/155055641306)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -1035,6 +1058,7 @@ relayer under systemd before its alerts reached a webhook.
 | `advance_checkpoint` with the public chain, replacing it, 9 headers | 722 B | 1,447,489 |
 | `finalize_checkpoint` with the private branch, reverted | 642 B | 1,141,950 |
 | `finalize_checkpoint` of public block 116, 9 headers | 722 B | 1,352,776 |
+| `advance_checkpoint` of block 96 for the second vault, 72 headers, with a new best tip | 5,762 B | 4,560,426 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
