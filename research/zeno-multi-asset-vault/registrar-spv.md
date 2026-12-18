@@ -786,18 +786,20 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    fused plasma. Before step 2 the flow set it up. It installed
    `spv-relayer.service` with a drop-in that runs the service as the flow's
    user from the devnet's checkout, with its files in the flow's work
-   directory. The key is in an encrypted key file with a random password,
-   which `systemd-creds` encrypted with the host's key; the flow wrote the
-   password nowhere else. The transient check from the unit's comment and
-   the unit itself with `--check` both opened the key. With another
-   account's address the unit ended with 78 and stayed failed, without a
-   restart. The relayer's nodes are the flow's Bitcoin Core and a port with
-   nothing behind it, which stands for a node that is down. Its first round
-   finalizes block 96 and keeps block 48. It then advances to the fork's tip
-   again. While that proposal waits out its delay, the flow kills the
-   service with SIGKILL. systemd restarts it 30 seconds later with the same
-   configuration, and the second run finds the proposal in the vault's
-   state and, after the delay, finalizes block 113. The `extend` stage mines block 121, and the relayer
+   directory. The drop-in's `ExecStopPost` records how each run ended:
+   systemd unloads an inactive unit, and with it its last exit. The key is
+   in an encrypted key file with a random password, which `systemd-creds`
+   encrypted with the host's key; the flow wrote the password nowhere else.
+   The transient check from the unit's comment and the unit itself with
+   `--check` both opened the key. With another account's address the unit
+   ended with 78 and stayed failed, without a restart. The relayer's nodes
+   are the flow's Bitcoin Core and a port with nothing behind it, which
+   stands for a node that is down. Its first round finalizes block 96 and
+   keeps block 48. It then advances to the fork's tip again. While that
+   proposal waits out its delay, the flow kills the service with SIGKILL.
+   systemd restarts it 30 seconds later with the same configuration, and the
+   second run finds the proposal in the vault's state and, after the delay,
+   finalizes block 113. The `extend` stage mines block 121, and the relayer
    advances one block and finalizes block 114, which drops block 113. Its
    next round finds nothing to submit, and the flow stops it. Proven reads
    of `checkpoint_hashes` check each step.
@@ -808,18 +810,20 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    blocks on it, to 123. The flow starts the unit again for a third run,
    with the same nodes. Its first round finds that Core's chain does not
    hold the proposed block and is heavier than the private tip that the
-   vault saw, so it presents that chain. It replaces the proposal with public block 116 and
-   restarts the delay, and the flow stops it. After the delay, a
-   finalization with the private branch reverts. A fourth run, with Core
-   alone, finalizes block 116, which drops block 114, and its next round
-   finds nothing to submit.
+   vault saw, so it presents that chain. It replaces the proposal with
+   public block 116 and restarts the delay, and the flow stops it. After the
+   delay, a finalization with the private branch reverts. A fourth run, with
+   Core alone, finalizes block 116, which drops block 114, and its next
+   round finds nothing to submit.
 
 The flow then requires that:
 
 - the relayer's account made seven calls, and each succeeded;
 - the killed run left both of its calls in the budget's file;
-- systemd restarted the service once, after the kill, and every other run
-  ended with exit status 0 when the flow stopped it;
+- systemd restarted the service once, after the kill;
+- the unit ended six times, as `ExecStopPost` recorded: the check with exit
+  status 0, the refused start with 78, the killed run with SIGKILL, and
+  three runs that the flow stopped, each with exit status 0;
 - the budget's file, kept across the four runs and the crash, holds each
   call's gas once, and the total is below the budget;
 - each run started with the calls of the runs before it;
@@ -879,7 +883,8 @@ proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, the L1 send and receive of the refund, each relayer round's
 Momentum, state, action, reason, gas and alerts, and the relayer's account,
 starts, exits, alerts, budget and supervisor: its unit, its credential, the
-checks before the first run and the automatic restarts.
+checks before the first run, the automatic restarts and each end of the
+unit.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50211333778/job/154856350540)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept

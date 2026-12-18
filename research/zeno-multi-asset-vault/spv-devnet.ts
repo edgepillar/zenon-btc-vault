@@ -19,7 +19,7 @@ import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import { mkdir, open, readFile, readdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
-import { constants as osConstants, userInfo } from "node:os"
+import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
@@ -397,6 +397,7 @@ async function spvVault(ctx: Ctx) {
   const relayerConfig = join(relayerFiles, "relayer.json")
   const relayerLog = join(relayerFiles, "service.log")
   const relayerErrors = join(relayerFiles, "service.err")
+  const relayerEnds = join(relayerFiles, "ends.log")
   const relayerRounds: Round[] = []
   const relayerAlerts: Alert[] = []
   const relayerStarts: { run: number; spent: number }[] = []
@@ -446,6 +447,9 @@ async function spvVault(ctx: Ctx) {
       `ReadWritePaths=${relayerFiles}`,
       `StandardOutput=append:${relayerLog}`,
       `StandardError=append:${relayerErrors}`,
+      // systemd unloads an inactive unit that nothing references, and with it
+      // how its last run ended, so the drop-in records each end itself.
+      `ExecStopPost=/bin/sh -c 'echo "$$SERVICE_RESULT $$EXIT_CODE $$EXIT_STATUS" >> "$$0"' ${relayerEnds}`,
       "",
     ].join("\n"), { mode: 0o600 })
     await sudo("install", "-D", "-m", "0644", path, `/run/systemd/system/${RELAYER_UNIT}.d/devnet.conf`)
@@ -460,16 +464,17 @@ async function spvVault(ctx: Ctx) {
       return [line.slice(0, at), line.slice(at + 1)]
     })) as Record<string, string>
   }
-  // How the unit's last main process ended: CLD_EXITED (1) with its status,
-  // or CLD_KILLED (2) or CLD_DUMPED (3) with its signal.
-  const lastExit = (state: Record<string, string>) => {
-    const status = Number(state.ExecMainStatus)
-    if (state.ExecMainCode === "1") return { code: status, signal: null }
-    if (state.ExecMainCode === "2" || state.ExecMainCode === "3") {
-      const name = Object.entries(osConstants.signals).find(([, number]) => number === status)?.[0]
-      return { code: null, signal: name ?? String(status) }
-    }
-    throw new Error(`The relayer's unit has no exit: ${JSON.stringify(state)}`)
+  // Each end of the unit's main process, as its ExecStopPost recorded it:
+  // systemd's result, then "exited" with the status, or "killed" or "dumped"
+  // with the signal.
+  const unitEnds = async () => (await readFile(relayerEnds, "utf8").catch(() => "")).split("\n").filter((line) => line !== "")
+  const lastEnd = async (count: number) => {
+    const ends = await unitEnds()
+    assert.equal(ends.length, count, `The relayer's unit recorded ${ends.length} ends, not ${count}`)
+    const [result, how, status] = ends[count - 1].split(" ")
+    if (how === "exited") return { result, code: Number(status), signal: null }
+    if (how === "killed" || how === "dumped") return { result, code: null, signal: `SIG${status}` }
+    throw new Error(`The relayer's unit recorded no exit: ${ends[count - 1]}`)
   }
   const serviceErrors = async () => (await readFile(relayerErrors, "utf8").catch(() => "")).trim().slice(-4000)
 
@@ -556,13 +561,15 @@ async function spvVault(ctx: Ctx) {
     const submittedActions = () => current.seen
       .filter((round) => ["advance", "replace", "finalize"].includes(round.action))
       .map((round) => `${round.action} ${round.target}`)
-    // systemctl stop sends SIGTERM and waits until the service has exited.
+    // systemctl stop sends SIGTERM and waits until the service has exited
+    // and its ExecStopPost has run.
     const stop = async () => {
+      const ends = (await unitEnds()).length
       await sudo("systemctl", "stop", RELAYER_UNIT)
-      const state = await unitState()
-      assert.equal(state.ActiveState, "inactive")
-      assert.equal(state.Result, "success")
-      relayerExits.push({ run: current.run, ...lastExit(state) })
+      assert.equal((await unitState()).ActiveState, "inactive")
+      const { result, ...exit } = await lastEnd(ends + 1)
+      assert.equal(result, "success")
+      relayerExits.push({ run: current.run, ...exit })
       assert.deepEqual(relayerExits.at(-1), { run: current.run, code: 0, signal: null }, "The relayer did not stop cleanly")
       await pump()
       assert.equal(runs.length, current.run)
@@ -574,6 +581,7 @@ async function spvVault(ctx: Ctx) {
     let restartsBefore: number | undefined
     const crash = async () => {
       restartsBefore = Number((await unitState()).NRestarts)
+      const ends = (await unitEnds()).length
       await sudo("systemctl", "kill", "--signal=SIGKILL", RELAYER_UNIT)
       const deadline = Date.now() + 20_000
       let state = await unitState()
@@ -582,7 +590,9 @@ async function spvVault(ctx: Ctx) {
         await new Promise((resolve) => setTimeout(resolve, 100))
         state = await unitState()
       }
-      relayerExits.push({ run: current.run, ...lastExit(state) })
+      const { result, ...exit } = await lastEnd(ends + 1)
+      assert.equal(result, "signal")
+      relayerExits.push({ run: current.run, ...exit })
       assert.deepEqual(relayerExits.at(-1), { run: current.run, code: null, signal: "SIGKILL" })
       await pump()
       return submittedActions()
@@ -601,7 +611,9 @@ async function spvVault(ctx: Ctx) {
   }
   const startRelayer = async (nodes: { rpcPort: number; cookie: string }[]) => {
     await writeConfig(nodes)
-    await sudo("systemctl", "reset-failed", RELAYER_UNIT)
+    // Only a failed unit has a state to reset; systemd may have unloaded an
+    // inactive one.
+    if ((await unitState()).ActiveState === "failed") await sudo("systemctl", "reset-failed", RELAYER_UNIT)
     const before = runs.length
     await sudo("systemctl", "start", RELAYER_UNIT)
     return handle(await until("start", () => runs.length > before ? runs.at(-1) : undefined, 5 * 60 * 1000))
@@ -664,8 +676,10 @@ async function spvVault(ctx: Ctx) {
     await writeConfig([mainNode], other)
     await assert.rejects(sudo("systemctl", "start", "--wait", RELAYER_UNIT))
     const failed = await unitState()
+    const { result: refusedResult, ...refusedExit } = await lastEnd(2)
+    assert.equal(refusedResult, "exit-code")
     const refused = {
-      state: `${failed.ActiveState}/${failed.SubState}`, result: failed.Result, ...lastExit(failed),
+      state: `${failed.ActiveState}/${failed.SubState}`, result: failed.Result, ...refusedExit,
       restarts: Number(failed.NRestarts),
     }
     assert.deepEqual(refused, { state: "failed/failed", result: "exit-code", code: 78, signal: null, restarts: 0 })
@@ -906,6 +920,13 @@ async function spvVault(ctx: Ctx) {
       { run: 4, code: 0, signal: null },
     ])
     assert.equal(automaticRestarts, 1)
+    // How every run of the unit ended: the check, the refused start, the
+    // killed run and the three that were stopped.
+    const ends = await unitEnds()
+    assert.deepEqual(ends, [
+      "success exited 0", "exit-code exited 78", "signal killed KILL", "success exited 0", "success exited 0",
+      "success exited 0",
+    ])
     // No file of the relayer's holds the password.
     for (const name of await readdir(relayerFiles)) {
       assert.ok(!(await readFile(join(relayerFiles, name), "utf8")).includes(password), `${name} holds the password`)
@@ -928,7 +949,7 @@ async function spvVault(ctx: Ctx) {
       relayerService: {
         account: relayerKey.address.toString(), starts: relayerStarts, exits: relayerExits, alerts: relayerAlerts,
         budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent },
-        supervisor: { unit: RELAYER_UNIT, credential: RELAYER_CREDENTIAL, checked, refused, automaticRestarts },
+        supervisor: { unit: RELAYER_UNIT, credential: RELAYER_CREDENTIAL, checked, refused, automaticRestarts, ends },
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
