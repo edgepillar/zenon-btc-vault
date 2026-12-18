@@ -70,6 +70,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-header-time.json":
         ("5cb836705499b5ed95963ade6fd4ad9e0fc8a09fa2ac1e56d0f6245e9e12bce1",
          "manifest-2026-12-18-spv-header-time.json", "SHA256SUMS-2026-12-18-spv-header-time"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json":
+        ("d70db9c512c6616846998cfe82fb3cf0fb406a29471f8fff05d36835f916f896",
+         "manifest-2026-12-18-spv-checkpoint-work.json", "SHA256SUMS-2026-12-18-spv-checkpoint-work"),
 }
 
 
