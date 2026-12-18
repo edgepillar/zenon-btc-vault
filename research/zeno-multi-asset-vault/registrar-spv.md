@@ -313,10 +313,14 @@ miner mines during the campaign is forfeited: the blocks of the branches it
 abandons, and those of the winning branch, which the vault then follows but
 the public chain orphans. Blocks arrive every ten minutes on average, all
 with the same work, and relayers answer as soon as the public chain is
-heavier. The standing relayer reads the vault at least once per interval,
-at most two minutes, even while it waits out a delay, and its answer then
-takes a call to land, so a delay protects only for what is left of it after
-that. Within that model the figures are exact.
+heavier. Within that model the figures are exact. The standing relayer
+reads the vault at least once per interval, at most two minutes, even while
+it waits out a delay, and its answer then takes a call to land, so a delay
+protects only for what is left of it after that. The five-minute row barely
+depends on its delay: with none, a 10 percent pool still needs about 3
+years and 49,000 BTC, because the `D + 1` private blocks set it. A reaction
+of three minutes turns the hour's 12 years and 190,000 BTC for that pool
+into 11 years and 170,000 BTC.
 [`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
 a simulation and requires the committed [`report.txt`](delay-race/report.txt).
 Another strategy may do better, so each entry bounds from above the
