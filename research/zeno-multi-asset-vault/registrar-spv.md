@@ -659,16 +659,42 @@ delay unless a heavier chain reaches the vault first.
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.
 
+A relayer can read several nodes, with one `--rpc-port` and one `--cookie`
+for each. It decides from the heaviest chain among the nodes that hold the
+vault's checkpoint, the first of equals, and reports each node's status.
+With several nodes it raises an alert for each other node:
+
+- whose RPC failed;
+- whose tip is below the checkpoint;
+- whose chain does not hold the checkpoint;
+- that follows a branch no heavier than the chosen node's;
+- or that lags the chosen node by three blocks or more.
+
+If no node holds the checkpoint, the action is `disconnected`, or `behind`
+when every node that answered is below it. The tests give the nodes Core's
+main and fork chains in both orders, lagging and failing nodes, and a node
+that fixes the checkpoint's hash before the first finalization.
+
 [`spv-relayer.ts`](spv-relayer.ts) runs the rounds. Each round reads the
 vault's state, runs the decision and submits the call that it names. Then
 it waits for the Momentum at which a pending checkpoint's delay ends, or
-sleeps. It stops when the node no longer holds the vault's checkpoint. The
-caller supplies the reads, the decision and the submission, so the loop
-holds no keys or clients of its own.
+sleeps. The caller supplies the reads, the decision and the submission, so
+the loop holds no keys or clients of its own.
+
+The loop raises an alert when a condition that needs the operator begins,
+and clears it when the condition ends. The conditions are `behind`,
+`disconnected`, an alert about a node, and a spent gas budget. A budget
+counts each call's gas over a window, such as a day. It withholds calls
+while the calls in the window have used its limit, so the last call can
+overrun the limit by its own gas. A relayer set to keep running alerts on
+`disconnected` and on a failed round, such as a read that failed, and tries
+again after its interval. Otherwise either one stops it.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
 rounds, and the release workflow runs it before the devnet flow. In the
 devnet run below the relayer takes over the checkpoint from step 6, with a
-one-block refresh interval.
+one-block refresh interval and a budget of 25 million gas a day. The flow
+requires that the budget counted each of the relayer's calls once and that
+no round raised an alert.
 
 ### Devnet run
 
@@ -862,12 +888,13 @@ before the evidence is read, at 11 and 9 percent.
   but its tests need the harness patches until
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
-- Running the [standing relayer](#standing-relayer) as a service. On the
-  devnet it runs inside the flow, for one vault and from the flow's account.
-  A service needs its own process, key and gas budget, several nodes to
-  compare, and an alert to its operator on `behind` and `disconnected`.
-  Moving the checkpoint in 48-block steps costs about 22 million gas a day,
-  and the relayer must answer, within the checkpoint delay, any proposal
-  that the public chain does not hold.
+- Running the [standing relayer](#standing-relayer) as a service. It can
+  compare several nodes, keep a gas budget, alert its operator and keep
+  running through failed rounds. On the devnet it still runs inside the
+  flow, for one vault, from the flow's account and with one node. A service
+  also needs its own process and key, and a channel that delivers its
+  alerts. Moving the checkpoint in 48-block steps costs about 22 million gas
+  a day, and the relayer must answer, within the checkpoint delay, any
+  proposal that the public chain does not hold.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.

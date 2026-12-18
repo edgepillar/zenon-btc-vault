@@ -9,7 +9,7 @@ from regtest import RegtestError
 from test_spv_evidence import FORK, MAIN, FakeRPC, heights
 from vault_evidence import spv_relayer
 from vault_evidence.spv_evidence import Chain, advance, evidence
-from vault_evidence.spv_relayer import Pending, VaultState, block_work, decide
+from vault_evidence.spv_relayer import Pending, VaultState, block_work, decide, decide_nodes, read_node, read_nodes
 
 
 def node(blocks, checkpoint, tip):
@@ -42,6 +42,11 @@ class WorkRPC(FakeRPC):
         if method == "getblockheader":
             return {"chainwork": format(work(self.hashes.index(params[0]) + 1), "064x")}
         return super().call(method, *params)
+
+
+class FailingRPC:
+    def call(self, method, *params):
+        raise OSError("Connection refused")
 
 
 class DecisionTests(unittest.TestCase):
@@ -134,11 +139,98 @@ class DecisionTests(unittest.TestCase):
             decide(node(MAIN, 95, 114), state(96))
 
 
+class NodeTests(unittest.TestCase):
+    def views(self, *chains, checkpoint=96, stored=None):
+        stored = MAIN[checkpoint - 1].hash if stored is None else stored
+        return read_nodes([WorkRPC(blocks) if blocks is not None else FailingRPC() for blocks in chains],
+                          checkpoint, stored)
+
+    def test_reads_what_each_node_shows(self):
+        view = read_node(WorkRPC(MAIN[:114]), 96, MAIN[95].hash)
+        self.assertEqual((view.status, view.tip, view.checkpoint_hash, view.checkpoint_work),
+                         ("connected", 114, MAIN[95].hash, work(96)))
+        self.assertEqual((view.work, view.tip_hash()), (work(114), MAIN[113].hash))
+        at = read_node(WorkRPC(MAIN[:96]), 96, MAIN[95].hash)
+        self.assertEqual((at.status, at.chain, at.work, at.tip_hash()), ("connected", None, work(96), MAIN[95].hash))
+        self.assertEqual(read_node(WorkRPC(MAIN[:90]), 96, MAIN[95].hash).status, "below")
+        self.assertEqual(read_node(WorkRPC(FORK[:120]), 110, MAIN[109].hash).status, "disconnected")
+        self.assertEqual(read_node(FailingRPC(), 96).status, "failed")
+
+    def test_decides_from_the_heaviest_node(self):
+        pending = Pending(110, MAIN[109].hash, 100)
+        vault = state(96, momentum=101, best=tip(MAIN, 114), pending=pending)
+        for order, chosen, other in (((MAIN[:114], FORK[:120]), 2, 1), ((FORK[:120], MAIN[:114]), 1, 2)):
+            report = decide_nodes(self.views(*order), vault)
+            self.assertEqual((report.action.action, report.action.checkpoint), ("replace", 113))
+            self.assertEqual(report.action.evidence, advance(node(FORK, 96, 120), 96)[0])
+            self.assertEqual([entry["chosen"] for entry in report.nodes], [n == chosen for n in (1, 2)])
+            self.assertEqual([(alert.key, alert.message) for alert in report.alerts], [
+                (f"node-{other}-branch", f"Node {other} follows a branch no heavier than node {chosen}'s")])
+        # Equal work on two branches: the first node decides.
+        report = decide_nodes(self.views(MAIN[:114], FORK[:114]), state(96))
+        self.assertEqual([alert.key for alert in report.alerts], ["node-2-branch"])
+        self.assertTrue(report.nodes[0]["chosen"])
+        # Two nodes on the same tip raise nothing.
+        self.assertEqual(decide_nodes(self.views(MAIN[:114], MAIN[:114]), state(96)).alerts, ())
+
+    def test_alerts_on_a_lagging_node(self):
+        report = decide_nodes(self.views(MAIN[:110], MAIN[:114], MAIN[:112]), state(96, best=tip(MAIN, 114)),
+                              refresh=11)
+        self.assertEqual((report.action.action, report.action.checkpoint), ("advance", 107))
+        self.assertEqual(report.nodes, (
+            {"node": 1, "status": "connected", "tip": 110, "chosen": False},
+            {"node": 2, "status": "connected", "tip": 114, "chosen": True},
+            {"node": 3, "status": "connected", "tip": 112, "chosen": False},
+        ))
+        self.assertEqual([(alert.key, alert.message) for alert in report.alerts],
+                         [("node-1-lagging", "Node 1 is 4 blocks behind node 2")])
+        self.assertEqual(decide_nodes(self.views(MAIN[:110], MAIN[:114]), state(96), lag_alert=5).alerts, ())
+        # A node at the checkpoint itself is on the chosen branch.
+        report = decide_nodes(self.views(MAIN[:96], MAIN[:114]), state(96))
+        self.assertEqual([alert.message for alert in report.alerts], ["Node 1 is 18 blocks behind node 2"])
+
+    def test_alerts_on_nodes_that_cannot_help(self):
+        report = decide_nodes(self.views(None, MAIN[:90], FORK[:120], MAIN[:114], checkpoint=110), state(110))
+        self.assertEqual(report.action.action, "idle")
+        self.assertEqual([entry["status"] for entry in report.nodes], ["failed", "below", "disconnected", "connected"])
+        self.assertEqual([(alert.key, alert.message) for alert in report.alerts], [
+            ("node-1-failed", "Node 1's RPC failed"),
+            ("node-2-below", "Node 2's tip is below the vault's checkpoint"),
+            ("node-3-disconnected", "Node 3's chain does not hold the vault's checkpoint"),
+        ])
+        # Without a connected node the action names the problem.
+        report = decide_nodes(self.views(None, FORK[:120], MAIN[:100], checkpoint=110), state(110))
+        self.assertEqual((report.action.action, report.action.reason),
+                         ("disconnected", "No node's chain holds the vault's checkpoint"))
+        report = decide_nodes(self.views(None, MAIN[:100], checkpoint=110), state(110))
+        self.assertEqual((report.action.action, report.action.reason),
+                         ("behind", "No node reaches the vault's checkpoint"))
+        with self.assertRaisesRegex(RegtestError, "No node answered"):
+            decide_nodes(self.views(None, None), state(110))
+        with self.assertRaisesRegex(RegtestError, "lag alert"):
+            decide_nodes(self.views(MAIN[:114]), state(96), lag_alert=0)
+
+    def test_one_node_raises_no_alerts(self):
+        for chains in ((MAIN[:90],), (FORK[:120],)):
+            report = decide_nodes(self.views(*chains, checkpoint=110), state(110))
+            self.assertEqual(report.alerts, ())
+        self.assertEqual(decide_nodes(self.views(MAIN[:90], checkpoint=110), state(110)).action.action, "behind")
+
+    def test_first_connected_node_fixes_a_missing_checkpoint_hash(self):
+        views = read_nodes([FailingRPC(), WorkRPC(MAIN[:114]), WorkRPC(FORK[:120])], 110)
+        self.assertEqual([view.status for view in views], ["failed", "connected", "disconnected"])
+        self.assertEqual(views[1].checkpoint_hash, MAIN[109].hash)
+
+
 class CommandTests(unittest.TestCase):
-    def run_main(self, *flags):
-        argv = ["spv_relayer", "--rpc-port", "1", "--cookie", "cookie", *flags]
+    def run_main(self, *flags, nodes=(FORK[:120],)):
+        argv = ["spv_relayer"]
+        for port in range(1, len(nodes) + 1):
+            argv += ["--rpc-port", str(port), "--cookie", "cookie"]
+        argv += flags
+        rpcs = {port: WorkRPC(blocks) for port, blocks in enumerate(nodes, 1)}
         output = io.StringIO()
-        with mock.patch.object(spv_relayer, "BitcoinRPC", return_value=WorkRPC(FORK[:120])), \
+        with mock.patch.object(spv_relayer, "BitcoinRPC", side_effect=lambda port, cookie: rpcs[port]), \
                 mock.patch.object(sys, "argv", argv), redirect_stdout(output):
             spv_relayer.main()
         return json.loads(output.getvalue())
@@ -151,6 +243,7 @@ class CommandTests(unittest.TestCase):
             "action": "finalize", "method": "finalize_checkpoint",
             "evidence": evidence(heights("fork_headers", 97, 120)).hex(), "checkpoint": 113, "wakeAt": None,
             "reason": "The node's chain holds the pending checkpoint and its delay has passed",
+            "nodes": [{"node": 1, "status": "connected", "tip": 120, "chosen": True}], "alerts": [],
         })
         waiting = self.run_main(*checkpoint, "--momentum", "120", *best, *pending)
         self.assertEqual((waiting["action"], waiting["wakeAt"]), ("wait", "130"))
@@ -160,14 +253,25 @@ class CommandTests(unittest.TestCase):
         moved = self.run_main("--checkpoint", "108", "--checkpoint-hash", MAIN[107].hash.hex(), "--momentum", "0")
         self.assertEqual(moved["action"], "disconnected")
         self.assertEqual(self.run_main("--checkpoint", "120", "--momentum", "0")["action"], "idle")
+        self.assertEqual(self.run_main("--checkpoint", "121", "--momentum", "0")["action"], "behind")
+
+    def test_decides_from_several_nodes(self):
+        report = self.run_main("--checkpoint", "96", "--momentum", "0", "--refresh", "11", "--lag-alert", "4",
+                               nodes=(MAIN[:110], MAIN[:114], FORK[:120]))
+        self.assertEqual((report["action"], report["checkpoint"]), ("advance", 113))
+        self.assertEqual([entry["chosen"] for entry in report["nodes"]], [False, False, True])
+        self.assertEqual(report["alerts"], [
+            {"key": "node-1-branch", "message": "Node 1 follows a branch no heavier than node 3's"},
+            {"key": "node-2-branch", "message": "Node 2 follows a branch no heavier than node 3's"},
+        ])
 
     def test_refuses_partial_flags(self):
         with self.assertRaisesRegex(RegtestError, "--pending-momentum"):
             self.run_main("--checkpoint", "96", "--momentum", "0", "--pending-height", "113")
         with self.assertRaisesRegex(RegtestError, "--best-work"):
             self.run_main("--checkpoint", "96", "--momentum", "0", "--best-hash", FORK[119].hash.hex())
-        with self.assertRaisesRegex(RegtestError, "below the vault's checkpoint"):
-            self.run_main("--checkpoint", "121", "--momentum", "0")
+        with self.assertRaisesRegex(RegtestError, "one --rpc-port and one --cookie"):
+            self.run_main("--checkpoint", "96", "--momentum", "0", "--cookie", "cookie")
 
 
 if __name__ == "__main__":

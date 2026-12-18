@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { decisionArgs, relay, type Decision, type RelayerIO, type VaultView } from "./spv-relayer.js"
+import {
+  decisionArgs, relay, spentGas, type Decision, type GasBudget, type RelayerIO, type VaultView,
+} from "./spv-relayer.js"
 
 const HASH = "11".repeat(32)
 const WORK = "00".repeat(31) + "f2"
@@ -20,14 +22,15 @@ function decision(action: Decision["action"], overrides: Partial<Decision> = {})
 }
 
 // Serves the scripted views and decisions in order and records what the
-// loop does with them.
-function scripted(views: VaultView[], decisions: Decision[]) {
+// loop does with them. A view of null makes the read fail.
+function scripted(views: (VaultView | null)[], decisions: Decision[], gas?: number) {
   const events: string[] = []
   const argsSeen: string[][] = []
   const io: RelayerIO = {
     view: async () => {
       const next = views.shift()
-      assert.ok(next, "the loop read more views than scripted")
+      assert.ok(next !== undefined, "the loop read more views than scripted")
+      if (next === null) throw new Error("The read failed")
       return next
     },
     decide: async (args) => {
@@ -36,9 +39,13 @@ function scripted(views: VaultView[], decisions: Decision[]) {
       assert.ok(next, "the loop asked for more decisions than scripted")
       return next
     },
-    submit: async (d) => { events.push(`submit ${d.method} ${d.checkpoint}`) },
+    submit: async (d) => {
+      events.push(`submit ${d.method} ${d.checkpoint}`)
+      return gas
+    },
     waitForMomentum: async (at) => { events.push(`wait ${at}`) },
     sleep: async (ms) => { events.push(`sleep ${ms}`) },
+    alert: async (a) => { events.push(`${a.state} ${a.key}: ${a.message}`) },
   }
   return { io, events, argsSeen }
 }
@@ -66,28 +73,108 @@ test("proposes, waits out the delay and finalizes", async () => {
     refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "finalize",
   })
   assert.deepEqual(events, ["submit advance_checkpoint 113", "wait 340", "submit finalize_checkpoint 113"])
-  assert.deepEqual(rounds.map((r) => [r.action, r.pending, r.target]), [
-    ["advance", null, 113], ["wait", 113, 113], ["finalize", 113, 113],
+  assert.deepEqual(rounds.map((r) => [r.action, r.pending, r.target, r.gasUsed, r.alerts]), [
+    ["advance", null, 113, null, []], ["wait", 113, 113, null, []], ["finalize", 113, 113, null, []],
   ])
 })
 
 test("sleeps while idle or behind and stops when the node loses the checkpoint", async () => {
   const quiet = scripted([view(), view(), view()], [decision("idle"), decision("behind"), decision("replace")])
   await relay(quiet.io, { refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "replace" })
-  assert.deepEqual(quiet.events, ["sleep 5000", "sleep 5000", "submit advance_checkpoint 113"])
+  assert.deepEqual(quiet.events, [
+    "sleep 5000", "raised behind: behind", "sleep 5000", "submit advance_checkpoint 113", "cleared behind: behind",
+  ])
 
   const lost = scripted([view()], [decision("disconnected", { reason: "gone" })])
   await assert.rejects(
     relay(lost.io, { refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: () => false }), /stopped: gone/)
-  assert.deepEqual(lost.events, [])
+  assert.deepEqual(lost.events, ["raised disconnected: gone"])
 })
 
-test("refuses malformed decisions, a bad refresh and an overrun", async () => {
+test("raises each alert once and clears it when it ends", async () => {
+  const lagging = { key: "node-2-lagging", message: "Node 2 is 4 blocks behind node 1" }
+  const { io, events } = scripted([view(), view(), view(), view(), view()], [
+    decision("behind", { reason: "lighter" }), decision("behind", { reason: "lighter" }),
+    decision("idle", { alerts: [lagging] }),
+    decision("idle", { alerts: [{ ...lagging, message: "Node 2 is 5 blocks behind node 1" }] }),
+    decision("idle", { alerts: [] }),
+  ])
+  let seen = 0
+  const rounds = await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 5 })
+  assert.deepEqual(events, [
+    "raised behind: lighter", "sleep 5", "sleep 5",
+    "raised node-2-lagging: Node 2 is 4 blocks behind node 1", "cleared behind: lighter", "sleep 5", "sleep 5",
+    "cleared node-2-lagging: Node 2 is 5 blocks behind node 1",
+  ])
+  assert.deepEqual(rounds.map((r) => r.alerts), [["behind"], ["behind"], ["node-2-lagging"], ["node-2-lagging"], []])
+})
+
+test("keeps running through failed rounds and a lost checkpoint when asked", async () => {
+  const { io, events } = scripted([null, view(), view(), view()], [
+    decision("disconnected", { reason: "gone" }), decision("idle"), decision("advance"),
+  ], 1_000)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 5, timeoutMs: 60_000, keepRunning: true, until: (d) => d.action === "advance",
+  })
+  assert.deepEqual(events, [
+    "raised round-failed: The read failed", "sleep 5",
+    "raised disconnected: gone", "cleared round-failed: The read failed", "sleep 5",
+    "cleared disconnected: gone", "sleep 5", "submit advance_checkpoint 113",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["disconnected", null], ["idle", null], ["advance", 1_000]])
+  // A failure while an alert is active keeps it active.
+  const again = scripted([view(), null, view()], [decision("behind", { reason: "lighter" }), decision("finalize")], 7)
+  await relay(again.io, {
+    refresh: 48, intervalMs: 5, timeoutMs: 60_000, keepRunning: true, until: (d) => d.action === "finalize",
+  })
+  assert.deepEqual(again.events, [
+    "raised behind: lighter", "sleep 5", "raised round-failed: The read failed", "sleep 5",
+    "submit finalize_checkpoint 113", "cleared behind: lighter", "cleared round-failed: The read failed",
+  ])
+})
+
+test("withholds calls while the budget's window has used its limit", async () => {
+  let clock = 0
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: -2_000, gas: 50 }] }
+  const { io, events } = scripted(
+    [view(), view(), view(), view(), view()],
+    [decision("advance"), decision("finalize"), decision("advance"), decision("advance"), decision("finalize")], 6)
+  io.sleep = async (ms) => {
+    clock += ms
+    events.push(`sleep ${ms}`)
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 600, timeoutMs: 60_000, budget, now: () => clock,
+    until: (d) => d.action === "finalize" && clock > 0,
+  })
+  assert.deepEqual(events, [
+    "submit advance_checkpoint 113", "submit finalize_checkpoint 113",
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 600",
+    "submit advance_checkpoint 113",
+    "cleared budget: The relayer's calls used 12 gas in the budget's window; its limit is 10",
+    "submit finalize_checkpoint 113",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
+    ["advance", 6, []], ["finalize", 6, []], ["advance", null, ["budget"]], ["advance", 6, []], ["finalize", 6, []],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 600, gas: 6 }, { at: 600, gas: 6 }])
+  assert.equal(spentGas(budget, 600), 12)
+  assert.equal(spentGas(budget, 1_600), 0)
+})
+
+test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {
   const malformed = scripted([view()], [decision("advance", { evidence: null })])
   await assert.rejects(
     relay(malformed.io, { refresh: 48, intervalMs: 1, timeoutMs: 1_000, until: () => true }), /Malformed advance/)
   await assert.rejects(
     relay(scripted([], []).io, { refresh: 49, intervalMs: 1, timeoutMs: 1_000, until: () => true }), /1 to 48/)
+  await assert.rejects(relay(scripted([], []).io, {
+    refresh: 48, intervalMs: 1, timeoutMs: 1_000, until: () => true, budget: { limit: 0, windowMs: 1, spent: [] },
+  }), /positive limit/)
+  const silent = scripted([view()], [decision("advance")])
+  await assert.rejects(relay(silent.io, {
+    refresh: 48, intervalMs: 1, timeoutMs: 1_000, until: () => true, budget: { limit: 10, windowMs: 1, spent: [] },
+  }), /did not report its gas/)
   let clock = 0
   const slow = scripted([view(), view()], [decision("idle"), decision("idle")])
   slow.io.sleep = async (ms) => { clock += ms }
