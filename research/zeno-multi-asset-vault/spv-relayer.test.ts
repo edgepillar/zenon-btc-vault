@@ -133,6 +133,20 @@ test("keeps running through failed rounds and a lost checkpoint when asked", asy
   ])
 })
 
+test("stops between rounds once told to", async () => {
+  let stop = false
+  const { io, events } = scripted([view(), view()], [decision("idle"), decision("idle")])
+  io.sleep = async (ms) => {
+    events.push(`sleep ${ms}`)
+    stop = true
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 5, timeoutMs: 60_000, keepRunning: true, until: () => false, stopped: () => stop,
+  })
+  assert.deepEqual(events, ["sleep 5"])
+  assert.equal(rounds.length, 1)
+})
+
 test("withholds calls while the budget's window has used its limit", async () => {
   let clock = 0
   const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: -2_000, gas: 50 }] }

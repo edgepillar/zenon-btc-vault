@@ -7,26 +7,27 @@
 // received on L1, after the vault's delivery delay. A standing relayer then
 // takes over the checkpoint: it finalizes the pending proposal, advances twice,
 // the second time by one block, and answers a proposal on a private branch
-// with the public chain. It runs under a gas budget, and none of its rounds
-// may raise an alert.
+// with the public chain. It runs as its own process, in three runs, from an
+// account of its own, under a gas budget kept across the runs. A second node
+// that is down raises an alert in the first two runs.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
+import { createInterface } from "node:readline"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import {
   contractId, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1, type ReceiptResult,
 } from "zeno-client"
-import { AccountBlockTemplate, Hash, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
-import { CHAIN_ID, DOMAIN_ID, keyPair, waitFor } from "../src/devnet.js"
+import { AccountBlockTemplate, Hash, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
+import {
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, keyPair, sendAndWait, waitFor,
+} from "../src/devnet.js"
 import {
   PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
 } from "./lib.js"
-import {
-  relay as runRelayer, spentGas, type Alert, type Decision, type GasBudget, type RelayerIO, type Round,
-  type VaultView,
-} from "./spv-relayer.js"
+import type { Alert, Round } from "./spv-relayer.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
@@ -57,6 +58,8 @@ const RELAYER_INTERVAL_MS = 10_000
 // that 48-block advances cost.
 const RELAYER_GAS_PER_DAY = 25_000_000
 const DAY_MS = 24 * 60 * 60 * 1000
+// The relayer's own account, from the devnet's mnemonic.
+const RELAYER_ACCOUNT = 11
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -370,77 +373,123 @@ async function spvVault(ctx: Ctx) {
     console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
     return proposal.checkpoint
   }
-  // The standing relayer reads the vault's checkpoint, best tip and pending
-  // checkpoint from its proven state, and spv_relayer.py decides from the
-  // node what to submit. Each stage runs rounds until its condition holds.
-  const relayerView = async (): Promise<VaultView> => {
-    const { height } = await checkpoint()
-    const values: (string | null)[] = []
-    for (const name of ["checkpoint_hash", "best_hash", "best_work", "pending_fields", "pending_hash", "pending_momentum"]) {
-      values.push((await leaf(name)).result.value)
-    }
-    const [stored, bestHash, bestWork, fields, hash, proposed] = values
-    const parts = [fields, hash, proposed]
-    assert.ok(parts.every((part) => part === null) || parts.every((part) => part !== null),
-      "A partial pending checkpoint")
-    return {
-      checkpoint: height, checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
-      pending: fields === null || hash === null || proposed === null ? null : {
-        height: Buffer.from(fields, "hex").readUInt32BE(0), hash, momentum: BigInt(`0x${proposed}`),
-      },
-    }
-  }
+  // From step 6 the standing relayer runs as its own process, the service in
+  // spv-relayer-service.ts, with its own account, key file, gas budget state
+  // and alert command. The flow follows what the service prints and the
+  // vault's proven state, and stops the service between stages.
+  const relayerKey = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT)
+  const relayerFiles = join(work, "spv-relayer")
   const relayerRounds: Round[] = []
   const relayerAlerts: Alert[] = []
-  const relayerBudget: GasBudget = { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent: [] }
-  // The gas of the call that the relayer just made, from its record.
-  const lastGas = (method: string) => {
-    const last = calls[calls.length - 1]
-    assert.equal(last.method, method)
-    assert.equal(last.caller, relayer.address.toString())
-    return last.gasUsed
-  }
-  let stage = ""
-  const relayerIO: RelayerIO = {
-    view: relayerView,
-    decide: (args) => python<Decision>(["vault_evidence.spv_relayer", ...node, ...args]),
-    submit: async (decision) => {
-      assert.ok(decision.evidence !== null && decision.checkpoint !== null)
-      if (decision.action !== "finalize") {
-        await submitProposal(stage, relayer, { evidence: decision.evidence, checkpoint: decision.checkpoint })
-        return lastGas("advance_checkpoint")
-      }
-      const proposal = [...proposals].reverse().find((entry) => entry.checkpoint === decision.checkpoint)
-      assert.ok(proposal, `No proposal of block ${decision.checkpoint}`)
-      await call(relayer, "finalize_checkpoint", [Buffer.from(decision.evidence, "hex")], { evidence: decision.evidence })
-      const gas = lastGas("finalize_checkpoint")
-      assert.equal((await checkpoint()).height, decision.checkpoint)
-      console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label: proposal.label, checkpoint: proposal.checkpoint }))
-      return gas
-    },
-    waitForMomentum: async (at, timeoutMs) => {
-      await waitFor(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
-    },
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    log: (round) => console.log("SPV_RELAYER_ROUND", JSON.stringify(round)),
-    alert: async (alert) => {
-      relayerAlerts.push(alert)
-      console.log("SPV_RELAYER_ALERT", JSON.stringify(alert))
-    },
-  }
-  // Runs the relayer with a one-block refresh interval and returns the
-  // calls it submitted, as action and height.
-  const relayStage = async (label: string, until: (decision: Decision) => boolean) => {
-    stage = label
-    const rounds = await runRelayer(relayerIO, {
-      refresh: 1, intervalMs: RELAYER_INTERVAL_MS, timeoutMs: 20 * 60 * 1000, until, budget: relayerBudget,
+  const relayerStarts: { run: number; spent: number }[] = []
+  const running = new Set<() => void>()
+  const startRelayer = async (run: number, nodes: { rpcPort: number; cookie: string }[]) => {
+    const config = {
+      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+      vault: { contract, interface: `${artifact}.interface.json` },
+      key: join(relayerFiles, "key.json"), repository: repo, bitcoin: nodes, refresh: 1,
+      intervalMs: RELAYER_INTERVAL_MS, lagAlert: 3, plasmaLimit: PLASMA_LIMIT.toString(),
+      budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(relayerFiles, "budget.json") },
+      alert: ["sh", "-c", 'cat >> "$0"', join(relayerFiles, "alerts.jsonl")],
+    }
+    const path = join(relayerFiles, `config-${run}.json`)
+    await writeFile(path, JSON.stringify(config), { flag: "wx", mode: 0o600 })
+    const child = spawn(process.execPath, ["--import", "tsx", "flows/spv-relayer-service.ts", path], {
+      stdio: ["ignore", "pipe", "inherit"],
     })
-    relayerRounds.push(...rounds)
-    return rounds.filter((round) => ["advance", "replace", "finalize"].includes(round.action))
-      .map((round) => `${round.action} ${round.target}`)
+    const kill = () => child.kill("SIGKILL")
+    running.add(kill)
+    const seen: Round[] = []
+    let cursor = 0
+    let last = ""
+    let ended: string | undefined
+    let wake = () => {}
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      console.log(line)
+      last = line
+      const space = line.indexOf(" ")
+      const marker = space < 0 ? line : line.slice(0, space)
+      const body = line.slice(space + 1)
+      if (marker === "SPV_RELAYER_ROUND") {
+        const round = JSON.parse(body) as Round
+        seen.push(round)
+        relayerRounds.push(round)
+      } else if (marker === "SPV_RELAYER_CALL") {
+        calls.push(JSON.parse(body) as CallRecord)
+      } else if (marker === "SPV_RELAYER_ALERT") {
+        relayerAlerts.push(JSON.parse(body) as Alert)
+      } else if (marker === "SPV_RELAYER_STARTED") {
+        relayerStarts.push({ run, spent: (JSON.parse(body) as { spent: number }).spent })
+      }
+      wake()
+    })
+    // `close` follows the last line of output.
+    const closed = new Promise<number | null>((resolve) => child.once("close", (code) => {
+      running.delete(kill)
+      ended = `The relayer exited with ${code}`
+      wake()
+      resolve(code)
+    }))
+    // The first round after the last one matched that matches.
+    const next = async (what: string, match: (round: Round) => boolean) => {
+      const deadline = Date.now() + 20 * 60 * 1000
+      for (;;) {
+        const index = seen.findIndex((round, at) => at >= cursor && match(round))
+        if (index >= 0) {
+          cursor = index + 1
+          return seen[index]
+        }
+        if (ended !== undefined) throw new Error(`${ended} before it could ${what}`)
+        const left = deadline - Date.now()
+        if (left <= 0) throw new Error(`The relayer did not ${what} in time`)
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, left)
+          wake = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
+      }
+    }
+    const stop = async () => {
+      child.kill("SIGTERM")
+      assert.equal(await closed, 0, "The relayer did not stop cleanly")
+      assert.match(last, /^SPV_RELAYER_STOPPED /)
+      return seen.filter((round) => ["advance", "replace", "finalize"].includes(round.action))
+        .map((round) => `${round.action} ${round.target}`)
+    }
+    return { next, stop }
   }
-  const finalized = (decision: Decision) => decision.action === "finalize"
+  const submitted = (action: string, target: number) => (round: Round) =>
+    round.action === action && round.target === target
+  const idle = (round: Round) => round.action === "idle"
+  // The proposal that the relayer's advance made, from the vault's state.
+  const recordProposal = async (label: string, round: Round) => {
+    const stored = await pending()
+    assert.equal(stored.height, round.target)
+    const proposal: Proposal = {
+      label, checkpoint: stored.height, hash: stored.hash, proposed: stored.momentum.toString(),
+      finalizableAt: (stored.momentum + CHECKPOINT_DELAY).toString(),
+    }
+    proposals.push(proposal)
+    console.log("SPV_VAULT_PROPOSAL", JSON.stringify(proposal))
+    return proposal
+  }
+  const advanced = (label: string, checkpoint: number) =>
+    console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label, checkpoint }))
   try {
+    // The relayer's account gets a key file and fused plasma: its calls carry
+    // up to 8 KiB of evidence, above what PoW plasma covers.
+    await mkdir(relayerFiles, { mode: 0o700 })
+    await writeFile(join(relayerFiles, "key.json"), JSON.stringify({ mnemonic: MNEMONIC, index: RELAYER_ACCOUNT }), {
+      flag: "wx", mode: 0o600,
+    })
+    // As the devnet's own configuration fuses for its accounts, the fused
+    // amount shows the result.
+    await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(relayerKey.address, FUSE_QSR))
+    assert.ok((await ctx.zenon.embedded.plasma.get(relayerKey.address)).qsrAmount >= FUSE_QSR,
+      "The relayer's account has no fused plasma")
+
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
 
@@ -560,10 +609,15 @@ async function spvVault(ctx: Ctx) {
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
 
-    // From here a standing relayer keeps the checkpoint current. Its first
-    // round finalizes the proposal of block 96, whose delay ran during the
-    // delivery's.
-    assert.deepEqual(await relayStage(toTheFork.label, finalized), [`finalize ${2 * MAX_ADVANCE}`])
+    // From here the standing relayer keeps the checkpoint current. Its node
+    // is the flow's Bitcoin Core; a port with nothing behind it stands for a
+    // second node that is down. The first round finalizes the proposal of
+    // block 96, whose delay ran during the delivery's.
+    const mainNode = { rpcPort: bitcoin.port, cookie: bitcoin.cookie }
+    const downNode = { rpcPort: await freePort(), cookie: bitcoin.cookie }
+    const first = await startRelayer(1, [mainNode, downNode])
+    await first.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
+    advanced(toTheFork.label, 2 * MAX_ADVANCE)
     await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true,
     })
@@ -571,13 +625,19 @@ async function spvVault(ctx: Ctx) {
     // waits out the delay and finalizes block 113. One more block lets it
     // move the checkpoint one block, which drops block 113's hash: only the
     // multiples of MAX_ADVANCE and the current checkpoint stay stored.
-    assert.deepEqual(await relayStage("again to the fork's tip", finalized), ["advance 113", "finalize 113"])
+    await recordProposal("again to the fork's tip", await first.next("advance to block 113", submitted("advance", 113)))
+    await first.next("finalize block 113", submitted("finalize", 113))
+    advanced("again to the fork's tip", 113)
     await expectKept("the second advance to the fork's tip", 113, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: true,
     })
     const extended = await python<{ tip: number }>(["tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "1"])
     assert.equal(extended.tip, 121)
-    assert.deepEqual(await relayStage("one block", finalized), ["advance 114", "finalize 114"])
+    await recordProposal("one block", await first.next("advance one block", submitted("advance", 114)))
+    await first.next("finalize block 114", submitted("finalize", 114))
+    advanced("one block", 114)
+    await first.next("find nothing to submit", idle)
+    assert.deepEqual(await first.stop(), ["finalize 96", "advance 113", "finalize 113", "advance 114", "finalize 114"])
     await expectKept("the one-block advance", 114, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 113: false, 114: true,
     })
@@ -596,16 +656,17 @@ async function spvVault(ctx: Ctx) {
     // The rest of the network extends the public chain past the private one,
     // and the relayer's node follows it. That chain does not hold the
     // proposed block and is heavier than the private tip that the vault saw,
-    // so the standing relayer answers with an advance, which replaces the
-    // proposal and restarts the delay.
+    // so the relayer, started again, answers with an advance, which replaces
+    // the proposal and restarts the delay.
     const restored = await python<{ tip: number }>([
       "tests.regtest_vault_spv_core", "public", ...node, "--public", hidden.public, "--private", hidden.private,
       "--blocks", "2",
     ])
     assert.equal(restored.tip, 123)
-    assert.deepEqual(await relayStage("the public chain's answer", (decision) => decision.action === "replace"),
-      ["replace 116"])
-    const replaced = proposals[proposals.length - 1]
+    const second = await startRelayer(2, [mainNode, downNode])
+    const replaced = await recordProposal("the public chain's answer",
+      await second.next("answer the private proposal", (round) => round.action === "replace"))
+    assert.deepEqual(await second.stop(), ["replace 116"])
     assert.equal(replaced.checkpoint, 116)
     assert.notEqual(replaced.hash, captured.hash)
     // After the delay the private branch is lighter than the vault's best
@@ -614,30 +675,52 @@ async function spvVault(ctx: Ctx) {
     await call(user, "finalize_checkpoint", [Buffer.from(capture.evidence, "hex")], {
       evidence: capture.evidence, abortCode: BITCOIN_EVIDENCE, returnData: STALE_CHAIN,
     })
-    assert.deepEqual(await relayStage("the public chain's answer", finalized), ["finalize 116"])
+    // The third run, with the one node, finalizes block 116. With the
+    // checkpoint as close to the tip as an advance allows, its next round
+    // finds nothing to submit.
+    const third = await startRelayer(3, [mainNode])
+    await third.next("finalize block 116", submitted("finalize", 116))
+    advanced("the public chain's answer", 116)
+    await third.next("find nothing to submit", idle)
+    assert.deepEqual(await third.stop(), ["finalize 116"])
     await expectKept("the public chain's answer", 116, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 114: false, 116: true,
     })
-    // With the checkpoint as close to the tip as an advance allows, the
-    // relayer has nothing to submit.
-    assert.deepEqual(await relayStage("", (decision) => decision.action === "idle"), [])
-    // The budget counted each of the relayer's calls once, and no round
-    // raised an alert.
-    const relayerGas = relayerRounds.flatMap((round) => round.gasUsed === null ? [] : [round.gasUsed])
-    assert.equal(relayerGas.length, 7)
-    assert.deepEqual(relayerBudget.spent.map((entry) => entry.gas), relayerGas)
-    const spent = spentGas(relayerBudget, Date.now())
-    assert.equal(spent, relayerGas.reduce((sum, gas) => sum + gas, 0))
+
+    // The relayer's account made its seven calls. Its budget, kept across
+    // the three runs, counted each once at the gas of its receipt.
+    const relayerCalls = calls.filter((record) => record.caller === relayerKey.address.toString())
+    assert.deepEqual(relayerCalls.map((record) => `${record.method} ${record.status}`), [
+      "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
+      "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
+      "finalize_checkpoint SUCCESS",
+    ])
+    const budget = JSON.parse(await readFile(join(relayerFiles, "budget.json"), "utf8")) as {
+      spent: { at: number; gas: number }[]
+    }
+    assert.deepEqual(budget.spent.map((entry) => entry.gas), relayerCalls.map((record) => record.gasUsed))
+    const spent = budget.spent.reduce((sum, entry) => sum + entry.gas, 0)
     assert.ok(spent < RELAYER_GAS_PER_DAY)
-    assert.deepEqual(relayerAlerts, [])
-    assert.ok(relayerRounds.every((round) => round.alerts.length === 0))
+    assert.deepEqual(relayerStarts, [{ run: 1, spent: 0 }, { run: 2, spent: 5 }, { run: 3, spent: 6 }])
+    // The down node raised one alert in each of the first two runs, and the
+    // operator's command received both.
+    const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
+    assert.deepEqual(relayerAlerts, [down, down])
+    const delivered = (await readFile(join(relayerFiles, "alerts.jsonl"), "utf8")).trim().split("\n")
+    assert.deepEqual(delivered.map((line) => JSON.parse(line) as Alert), relayerAlerts)
+    const lastRun = relayerRounds.length - relayerRounds.slice().reverse().findIndex((round) => round.alerts.length > 0)
+    assert.ok(relayerRounds.slice(0, lastRun).every((round) => round.alerts.join() === "node-2-failed"))
+    assert.ok(relayerRounds.slice(lastRun).every((round) => round.alerts.length === 0))
 
     const receipt = JSON.stringify({
       schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls, relayer: relayerRounds,
-      relayerBudget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent }, relayerAlerts,
+      relayerService: {
+        account: relayerKey.address.toString(), starts: relayerStarts, alerts: relayerAlerts,
+        budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent },
+      },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
         outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
@@ -647,6 +730,7 @@ async function spvVault(ctx: Ctx) {
     assert.ok(Buffer.byteLength(receipt) <= 64 * 1024, "The receipt exceeded its byte limit")
     await writeFile(join(work, "spv-vault-devnet.json"), receipt, { flag: "wx", mode: 0o600 })
   } finally {
+    for (const kill of running) kill()
     bitcoin.stop()
   }
 }

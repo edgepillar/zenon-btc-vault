@@ -114,6 +114,9 @@ export interface RelayOptions {
   // round, and tries again after `intervalMs`, where one that does not
   // stops.
   keepRunning?: boolean
+  // Ends the run before the next round once it holds, for a relayer told to
+  // stop. Its sleep and wait should end early then.
+  stopped?: () => boolean
 }
 
 const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "finalize"])
@@ -181,6 +184,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
     }
   }
   for (;;) {
+    if (options.stopped?.()) return rounds
     if (attempts > 0 && now() >= deadline) {
       throw new Error(`The relayer timed out after ${rounds.length} rounds`)
     }

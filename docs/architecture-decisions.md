@@ -64,14 +64,15 @@ becomes final 30 Momentums later unless a heavier chain without it replaces
 the proposal. A miner that mines `D + 1` private blocks must therefore keep
 its branch heavier than every chain relayers present during that delay; the
 design note prices this with the other parameters. On the devnet, a
-standing relayer loop replaced such a proposal on a private branch of
-Bitcoin Core's blocks with the heavier public chain. A claimed refund waits
+standing relayer, running as its own process with its own account and gas
+budget, replaced such a proposal on a private branch of Bitcoin Core's
+blocks with the heavier public chain. A claimed refund waits
 60 Momentums before delivery, so relayers can present the public chain
 before a forged refund pays out. A held refund can be replaced by a fee-bumped refund of the same
 output. Like the release, its admission commitment binds the chain and
 contract IDs, so no other deployment accepts the same funding. Open items
 include mainnet parameters, a freshness bound, the outpoint policy and
-running the relayer as a service.
+running the relayer in production.
 [Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
 
 ## Fixed-recipient Bitcoin vault
