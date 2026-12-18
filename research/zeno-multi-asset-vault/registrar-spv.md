@@ -721,12 +721,31 @@ and the budget also counts a call that reverts. After each round, before it
 reports the round, the service replaces the budget's file in one rename. A
 restart, even after a crash, therefore keeps every call that a reported
 round made. It hands each alert to the alert command as one line of JSON on
-standard input. It keeps running through failed rounds, finishes a call it
-has sent, and stops between rounds on SIGTERM or SIGINT. It prints each
-round, call and alert as a line of JSON after a marker.
+standard input, and kills a command that takes more than a minute. An alert
+that the command does not take stays in an outbox, in order, and the
+service tries it again before each round and before it stops. A webhook that
+is down therefore delays the alerts but does not fail the round, and the
+outbox keeps the last 100. The service keeps running through failed rounds,
+finishes a call it has sent, and stops between rounds on SIGTERM or SIGINT.
+It prints each round, call and alert, and each alert that could not be
+delivered, as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
 configuration, the key file with its password file or credential, `--check`
-and exit status 78, the budget's file and the alert command.
+and exit status 78, the budget's file, the alert command with its timeout,
+and the outbox.
+
+[`spv_alert.py`](../../vault_evidence/spv_alert.py) is an alert command that
+posts each alert to the operator's webhook as JSON. It adds the
+configuration's source and a one-line `text`, which a chat webhook can show
+as it is. Its token comes from a systemd credential or a file and goes in a
+bearer header. The URL must use HTTPS except on the loopback interface, and
+the command follows no redirect and uses no proxy, so the token goes to the
+configured host alone. It tries three times, one and then two seconds
+apart, after a network error, a timeout, 429 or 5xx, and gives up at once on
+any other answer. A configuration, token or input that it cannot use ends it
+with 78. [`test_spv_alert.py`](../../tests/test_spv_alert.py) checks it
+against a loopback HTTP server, with a redirect that urllib's own handler
+would follow with the token.
 
 [`spv-relayer.service`](spv-relayer.service) is a systemd unit for the
 service. systemd restarts it 30 seconds after a crash, or after a start that
@@ -737,12 +756,22 @@ waits up to 15 minutes for it. The key's password is on disk only as a
 credential that `systemd-creds` encrypted with the host's key and, where the
 machine has one, its TPM. For each start systemd decrypts it into a
 directory in memory that only the service can read, and the service reads
-it there when its key names `passwordCredential`. The unit runs the service
-as its own user, with the file system read-only apart from its state, no
-capabilities and a system call filter.
+it there when its key names `passwordCredential`. The webhook's token is a
+credential too, `alert-token`, which the alert command reads from the same
+directory. The unit runs the service as its own user, with the file system
+read-only apart from its state, no capabilities and a system call filter.
+The relayer's own alerts stop with its service. When the service fails and
+systemd will not restart it, after exit status 78 or after five starts in
+ten minutes, `OnFailure=` starts
+[`spv-relayer-failure.service`](spv-relayer-failure.service). It runs
+`spv_alert.py --unit-failed`, which builds the alert from the variables that
+systemd sets for it and posts it to the same webhook with the same token.
+With systemd's default `RestartMode=normal`, a failure that systemd restarts
+also starts it, so the unit sets `RestartMode=direct`.
 [`tests/test_spv_relayer_unit.py`](../../tests/test_spv_relayer_unit.py)
-checks the unit against the service: the exit status that it does not
-restart, the stop signal, kill mode and timeout, and the credential. In the
+checks the units against the service and the alert command: the exit status
+that systemd does not restart, the stop signal, kill mode and timeout, the
+credentials, and the failure unit's trigger, command, timeout and sandbox. In the
 devnet run below the service takes over the checkpoint from step 6 under
 this unit, from its own account, with a one-block refresh interval and a
 budget of 25 million gas a day.
@@ -790,19 +819,24 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    systemd unloads an inactive unit, and with it its last exit. The key is
    in an encrypted key file with a random password, which `systemd-creds`
    encrypted with the host's key; the flow wrote the password nowhere else.
-   The transient check from the unit's comment and the unit itself with
-   `--check` both opened the key. With another account's address the unit
-   ended with 78 and stayed failed, without a restart. The relayer's nodes
-   are the flow's Bitcoin Core and a port with nothing behind it, which
-   stands for a node that is down. Its first round finalizes block 96 and
-   keeps block 48. It then advances to the fork's tip again. While that
+   The flow serves the operator's webhook on the loopback interface. It
+   checks the token, which is a credential too, and answers its first
+   request with 503. The relayer's alert command and the failure unit post
+   to it. The transient check from the unit's comment and the unit itself
+   with `--check` both opened the key. With another account's address the
+   unit ended with 78 and stayed failed, without a restart, and the failure
+   unit's alert reached the webhook on its second attempt. The relayer's
+   nodes are the flow's Bitcoin Core and a port with nothing behind it,
+   which stands for a node that is down. Its first round finalizes block 96
+   and keeps block 48. It then advances to the fork's tip again. While that
    proposal waits out its delay, the flow kills the service with SIGKILL.
-   systemd restarts it 30 seconds later with the same configuration, and the
-   second run finds the proposal in the vault's state and, after the delay,
-   finalizes block 113. The `extend` stage mines block 121, and the relayer
-   advances one block and finalizes block 114, which drops block 113. Its
-   next round finds nothing to submit, and the flow stops it. Proven reads
-   of `checkpoint_hashes` check each step.
+   systemd restarts it 30 seconds later with the same configuration, and
+   does not start the failure unit. The second run finds the proposal in the
+   vault's state and, after the delay, finalizes block 113. The `extend`
+   stage mines block 121, and the relayer advances one block and finalizes
+   block 114, which drops block 113. Its next round finds nothing to submit,
+   and the flow stops it. Proven reads of `checkpoint_hashes` check each
+   step.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -828,9 +862,12 @@ The flow then requires that:
   call's gas once, and the total is below the budget;
 - each run started with the calls of the runs before it;
 - the down node raised one alert in each of the first three runs, and the
-  alert command received all three;
+  webhook received all three on their first attempt;
+- every request to the webhook carried the token, the failure unit's alert
+  was the only one after the refused start, and no alert waited in the
+  outbox;
 - no round of the fourth run raised an alert;
-- and no file in the relayer's directory holds the password.
+- and no file in the relayer's directory holds the password or the token.
 
 Seven calls must revert:
 
@@ -894,7 +931,8 @@ Momentum, the L1 send and receive of the refund, each relayer round's
 Momentum, state, action, reason, gas and alerts, and the relayer's account,
 starts, exits, alerts, budget and supervisor: its unit, its credential, the
 checks before the first run, the automatic restarts and each end of the
-unit.
+unit, and its alert channel: the webhook's requests, its deliveries and the
+failure unit's alert.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
@@ -1013,13 +1051,13 @@ before the evidence is read, at 11 and 9 percent.
   devnet it runs as its own process under systemd, which restarted it after
   a crash, from its own account. Its key is in an encrypted key file whose
   password is on disk only as an encrypted credential. It keeps a budget
-  across restarts and hands alerts to a command. The credential protects the
-  password on disk and in copies of the relayer's files; root on the running
-  machine can still decrypt it. Production also needs a channel that brings
-  the alerts to the operator, more than one vault and a run on a public
-  network. Moving the checkpoint in
-  48-block steps costs about 22 million gas a day, and the relayer must
-  answer, within the checkpoint delay, any proposal that the public chain
-  does not hold.
+  across restarts and posts its alerts, and the failure unit's, to a
+  webhook. The credentials protect the password and the webhook's token on
+  disk and in copies of the relayer's files; root on the running machine can
+  still decrypt them. Production also needs a webhook that reaches a person
+  at any hour, more than one vault and a run on a public network. Moving
+  the checkpoint in 48-block steps costs about 22 million gas a day, and the
+  relayer must answer, within the checkpoint delay, any proposal that the
+  public chain does not hold.
 - The outpoint policy across contract deployments, as the handoff README
   notes for production.
