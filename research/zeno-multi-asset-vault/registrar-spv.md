@@ -683,7 +683,9 @@ the loop holds no keys or clients of its own.
 
 The loop raises an alert when a condition that needs the operator begins,
 and clears it when the condition ends. The conditions are `behind`,
-`disconnected`, an alert about a node, and a spent gas budget. A budget
+`disconnected`, an alert about a node, a spent gas budget and, where the
+caller sets a limit, a vault with less storage quota left than the limit.
+Each round reports the quota left when the view carries it. A budget
 counts each call's gas over a window, such as a day. It withholds calls
 while the calls in the window have used its limit, so the last call can
 overrun the limit by its own gas. A relayer set to keep running alerts on
@@ -704,7 +706,9 @@ own process. Its configuration file names:
 - the refresh interval, the pause between rounds and the lag that raises an
   alert;
 - the daily gas budget and the file that keeps it;
-- and the operator's alert command.
+- the operator's alert command;
+- and, optionally, the storage quota left, in bytes, below which it raises
+  `storage`.
 
 The service refuses a password file that its group or other users can read,
 a credential that other users can read, a key file with weaker key
@@ -715,7 +719,11 @@ configuration, key, interface or budget state that it cannot start with
 ends it with exit status 78. With `--check` it checks them and opens the
 key, without connecting to any node. Each round reads the seven storage
 values that the decision takes, each proven against the batch root that
-Settlement records. A call counts once
+Settlement records. Where the domain keeps storage quotas, the round also
+reads the vault's quota, bought and used, proven through the five leaves of
+its contract view; a storage alert on a domain without quotas ends the
+service with 78. A call that writes new storage past the quota fails, and
+the alert gives the operator time to buy more first. A call counts once
 Settlement accepts it and the gateway verifies its receipt for the vault,
 and the budget also counts a call that reverts. After each round, before it
 reports the round, the service replaces the budget's file in one rename. A
@@ -817,7 +825,8 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    the fork. The flow waits until the Zenon chain is 60 Momentums past the
    claim, which also covers the proposal's delay, and the relayer approves
    the delivery with evidence from block 48. During that wait the flow
-   deploys the same module as a second vault and starts the second instance
+   deploys the same module as a second vault, buys it 4,096 bytes of storage
+   quota instead of the first vault's 16,384, and starts the second instance
    of the relayer's unit for it, as step 6 describes.
 5. The flow relays and releases the withdrawal, then receives it on L1.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as
@@ -835,7 +844,9 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    serves the operator's webhook on the loopback interface. It checks the
    token, a credential that both instances share, and answers its first
    request with 503. Each instance's alert command and failure unit post to
-   it with a source of their own. The transient check from the unit's
+   it with a source of their own. Each instance alerts while its vault has
+   fewer than 8,640 bytes of storage quota left, 30 days of the checkpoint
+   hashes that a vault keeps. The transient check from the unit's
    comment and the first instance with `--check` both opened the key. With
    the second instance's address the first instance ended with 78 and
    stayed failed, without a restart, and its failure unit's alert reached
@@ -845,7 +856,9 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    48 blocks at a time. From the second vault's genesis checkpoint it
    proposes block 48 and finalizes it after the delay, then does the same
    with block 96. A further move would be shorter than 48 blocks, so it
-   finds nothing to submit while the first instance runs. The first
+   finds nothing to submit while the first instance runs. Its vault has
+   less quota left than its alert asks for, so it raises `storage` in its
+   first round. The first
    instance's nodes are the flow's Bitcoin Core and a port with nothing
    behind it, which stands for a node that is down. Its first round
    finalizes block 96 and keeps block 48. It then advances to the fork's tip
@@ -855,10 +868,14 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    the proposal in the vault's state and, after the delay, finalizes block
    113. The `extend` stage mines block 121, and the relayer advances one
    block and finalizes block 114, which drops block 113. Its next round
-   finds nothing to submit, and the flow stops it. The flow then stops the
-   second instance and reads from the second vault's proven state that its
+   finds nothing to submit, and the flow stops it. The flow then buys
+   16,384 more bytes of quota for the second vault, and the second
+   instance's next round clears its alert. The flow stops the second
+   instance and reads from the second vault's proven state that its
    checkpoint is block 96 and that it holds the same blocks 48 and 96 as the
-   first vault. Proven reads of `checkpoint_hashes` check each step.
+   first vault. Proven reads of `checkpoint_hashes` check each step, and
+   proven reads of each vault's contract view check the quota that the
+   rounds report.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -892,8 +909,14 @@ The flow then requires that:
 - the second instance's account made four calls for the second vault, an
   advance and a finalization of block 48 and then of block 96, each
   succeeded, and its budget's file holds their gas;
-- the second instance ran once, ended once with exit status 0 when the flow
-  stopped it, and raised no alert;
+- the second instance ran once and ended once with exit status 0 when the
+  flow stopped it;
+- the second instance raised `storage` in its first round and cleared it in
+  the first round after the purchase, the webhook received both on their
+  first attempt with the second instance's source, every round before the
+  purchase reported less quota left than the alert's limit, and every round
+  after it more;
+- every round of the first instance reported at least the alert's limit;
 - the second vault's checkpoint is block 96, and it holds the same hashes
   at 48 and 96 as the first vault;
 - and no file in either instance's directory holds a password or the token.
@@ -984,14 +1007,17 @@ header more than the test with 55 headers, less 28 gas.
 holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, the L1 send and receive of the refund, each relayer round's
-Momentum, state, action, reason, gas and alerts, and the relayer's account,
+Momentum, state, action, reason, gas, alerts and storage quota left, and the
+relayer's account,
 starts, exits, alerts, budget and supervisor: its unit, its credential, the
 checks before the first run, the automatic restarts and each end of the
-unit, and its alert channel: the webhook's requests, its deliveries and the
-failure unit's alert. For the second vault it holds the contract, its
-deployment's input index, its checkpoint and kept hashes, and the second
-instance's unit, account, refresh and polling intervals, start, exit, end,
-budget, calls and rounds.
+unit, its alert channel: the webhook's requests, its deliveries and the
+failure unit's alert, and the storage alert's limit with the first vault's
+quota at the end. For the second vault it holds the contract, its
+deployment's input index, its checkpoint and kept hashes, the quota it was
+bought, its quota before and after the purchase, and the second instance's
+unit, account, refresh and polling intervals, start, exit, end, budget,
+alerts, calls and rounds.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50291412580/job/155122234909)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
@@ -1073,6 +1099,9 @@ before the evidence is read, at 11 and 9 percent.
   storage quota a year, since the executor counts 64 bytes per leaf plus its
   value, and every vault adds its own leaves. Once the purchased quota runs
   out, every call that writes new storage fails until someone buys more.
+  The standing relayer reads each vault's proven quota in every round and
+  alerts its operator below a limit of their choice, but someone must still
+  buy the quota.
 - A witness proof carries the refund block's coinbase. Next to a 48-header
   final link, the payload leaves room for a coinbase of about 3.2 KB in a
   13-level block and 3,128 bytes in a 14-level one. A replacement also
