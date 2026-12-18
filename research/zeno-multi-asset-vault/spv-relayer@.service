@@ -33,6 +33,10 @@
 #
 #   systemd-creds encrypt --name=alert-token - /etc/spv-relayer/alert-token.cred
 #
+# Set "storageAlert" in relayer.json to the storage quota left, in bytes,
+# below which the instance alerts, so that the vault's quota is topped up
+# before a call fails for want of it.
+#
 # When an instance fails and systemd will not restart it, after exit status
 # 78 or after five starts in ten minutes, OnFailure= starts
 # spv-relayer-failure@NAME.service, which posts one alert to the same

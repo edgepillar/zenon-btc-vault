@@ -9,9 +9,9 @@
 //
 // The loop raises an alert when a condition that needs the operator begins
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
-// several nodes, a spent gas budget, or, for a relayer that keeps running, a
-// failed round. A gas budget withholds calls while the calls in its window
-// have used its limit.
+// several nodes, a spent gas budget, a vault that is running out of storage
+// quota, or, for a relayer that keeps running, a failed round. A gas budget
+// withholds calls while the calls in its window have used its limit.
 
 export interface Pending {
   height: number
@@ -31,6 +31,10 @@ export interface VaultView {
   pending: Pending | null
   // The frontier Momentum when the state was read.
   momentum: bigint
+  // The vault's storage quota in bytes, where the domain keeps one: what was
+  // bought for it and what its storage uses. A call that writes new storage
+  // past the quota fails.
+  quota?: { purchased: number; used: number }
 }
 
 export type ActionKind = "advance" | "replace" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
@@ -72,6 +76,9 @@ export interface Round {
   gasUsed: number | null
   // The alerts active after the round.
   alerts: string[]
+  // The vault's storage quota left when the round read the vault, where the
+  // domain keeps one.
+  storageLeft?: number
 }
 
 export interface Alert {
@@ -117,6 +124,8 @@ export interface RelayOptions {
   // Ends the run before the next round once it holds, for a relayer told to
   // stop. Its sleep and wait should end early then.
   stopped?: () => boolean
+  // Raises `storage` while the vault has fewer bytes of storage quota left.
+  storageAlert?: number
 }
 
 const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "finalize"])
@@ -166,6 +175,10 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   if (budget !== undefined && !(budget.limit > 0 && budget.windowMs > 0)) {
     throw new Error("A gas budget needs a positive limit and window")
   }
+  const { storageAlert } = options
+  if (storageAlert !== undefined && !(Number.isSafeInteger(storageAlert) && storageAlert > 0)) {
+    throw new Error("A storage alert needs a positive number of bytes")
+  }
   const now = options.now ?? Date.now
   const deadline = now() + options.timeoutMs
   const rounds: Round[] = []
@@ -196,6 +209,10 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (decision.action === "behind" || decision.action === "disconnected") {
         current.set(decision.action, decision.reason)
       }
+      const storageLeft = view.quota === undefined ? undefined : view.quota.purchased - view.quota.used
+      if (storageLeft !== undefined && storageAlert !== undefined && storageLeft < storageAlert) {
+        current.set("storage", `The vault has fewer than ${storageAlert} bytes of storage quota left`)
+      }
       let submitted = submits(decision)
       if (submitted && budget !== undefined) {
         budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
@@ -218,7 +235,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       const round: Round = {
         momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
         action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
-        alerts: [...current.keys()],
+        alerts: [...current.keys()], ...(storageLeft === undefined ? {} : { storageLeft }),
       }
       rounds.push(round)
       io.log?.(round)

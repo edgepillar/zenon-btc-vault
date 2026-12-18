@@ -2,11 +2,11 @@
 // signs with its own key from an encrypted Zenon key file, decides with
 // `vault_evidence.spv_relayer` from one or more Bitcoin nodes, and runs the
 // relayer loop until SIGTERM or SIGINT.
-// It keeps its gas budget in a state file across restarts and hands each
-// alert, as one line of JSON on standard input, to its operator's command,
-// such as vault_evidence/spv_alert.py, which posts it to a webhook. An alert
-// that the command does not take waits for the next round; it does not fail
-// the round.
+// It keeps its gas budget in a state file across restarts, reads the vault's
+// storage quota in each round, and hands each alert, as one line of JSON on
+// standard input, to its operator's command, such as
+// vault_evidence/spv_alert.py, which posts it to a webhook. An alert that the
+// command does not take waits for the next round; it does not fail the round.
 // It prints each round, call and alert as one line of JSON after a marker.
 // A configuration, key, interface or budget state that it cannot start with
 // ends it with exit status 78, so that a supervisor does not restart it
@@ -67,6 +67,10 @@ export interface ServiceConfig {
   // The operator's command and its arguments; each alert arrives on its
   // standard input.
   alert: string[]
+  // Raises `storage` while the vault has fewer bytes of storage quota left,
+  // so that the operator buys more before a call fails for want of it. Only
+  // for a domain that keeps storage quotas.
+  storageAlert?: number
 }
 
 // What the service prints about each call it makes, in the devnet flow's
@@ -128,6 +132,9 @@ export function parseConfig(text: string): ServiceConfig {
   if (!budget || !isInteger(budget.gasPerDay, 1) || !isText(budget.state)) fail("needs a daily gas budget and its state file")
   if (!Array.isArray(config.alert) || config.alert.length === 0 || !config.alert.every(isText)) {
     fail("needs the alert command")
+  }
+  if (config.storageAlert !== undefined && !isInteger(config.storageAlert, 1)) {
+    fail("needs a positive number of bytes for its storage alert")
   }
   return config
 }
@@ -297,6 +304,9 @@ async function service(configPath: string): Promise<void> {
     sends: (hash) => zenon.ledger.getAccountBlockByHash(hash),
   })
   const contracts: ContractsProfile = await gateway.contracts(config.zenon.domainId)
+  if (config.storageAlert !== undefined && !contracts.features.storageQuota) {
+    throw new ConfigError(`Domain ${config.zenon.domainId} keeps no storage quotas, so the storage alert cannot apply`)
+  }
 
   let stopping = false
   const wakers = new Set<() => void>()
@@ -325,6 +335,17 @@ async function service(configPath: string): Promise<void> {
     if (!(check.proofs === 1 && check.pathsChecked && check.rootChecked)) throw new Error(`The read of ${name} is not verified`)
     return read.result.value
   }
+  // The vault's storage quota, proven against the batch root that
+  // Settlement records through five leaves: the contract's code hash, source
+  // code hash, upgrade policy, owner and quota.
+  const quota = async (): Promise<VaultView["quota"]> => {
+    if (!contracts.features.storageQuota) return undefined
+    const read = await contracts.contract(contract, "latest")
+    const { check } = read
+    if (!(check.proofs === 5 && check.pathsChecked && check.rootChecked)) throw new Error("The read of the quota is not verified")
+    if (read.result.quota === null) throw new Error(`No contract holds code at ${contract}`)
+    return read.result.quota
+  }
   const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
   const view = async (): Promise<VaultView> => {
     const values: (string | null)[] = []
@@ -339,7 +360,9 @@ async function service(configPath: string): Promise<void> {
     if (!(parts.every((part) => part === null) || parts.every((part) => part !== null))) {
       throw new Error("A partial pending checkpoint")
     }
+    const bought = await quota()
     return {
+      ...(bought === undefined ? {} : { quota: bought }),
       // Until the first advance the vault starts at its constant genesis.
       checkpoint: fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0),
       checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
@@ -460,7 +483,7 @@ async function service(configPath: string): Promise<void> {
   }))
   await relay(io, {
     refresh: config.refresh, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
-    keepRunning: true, until: () => false, stopped: () => stopping,
+    keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
   })
   saveSpent(config.budget.state, budget.spent)
   gateway.close()

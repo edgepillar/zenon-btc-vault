@@ -109,6 +109,37 @@ test("raises each alert once and clears it when it ends", async () => {
   assert.deepEqual(rounds.map((r) => r.alerts), [["behind"], ["behind"], ["node-2-lagging"], ["node-2-lagging"], []])
 })
 
+test("raises storage while the vault's quota left is below the alert", async () => {
+  const quota = (purchased: number, used: number) => view({ quota: { purchased, used } })
+  const { io, events } = scripted([quota(4_096, 0), quota(4_096, 560), quota(20_480, 656), quota(20_480, 656)], [
+    decision("advance"), decision("idle"), decision("idle"), decision("idle"),
+  ], 1_000)
+  let seen = 0
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 5, timeoutMs: 60_000, storageAlert: 8_640, until: () => ++seen === 4,
+  })
+  assert.deepEqual(events, [
+    "submit advance_checkpoint 113", "raised storage: The vault has fewer than 8640 bytes of storage quota left",
+    "sleep 5", "cleared storage: The vault has fewer than 8640 bytes of storage quota left", "sleep 5",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.alerts, r.storageLeft]), [
+    [["storage"], 4_096], [["storage"], 3_536], [[], 19_824], [[], 19_824],
+  ])
+  // Without an alert the rounds still report the quota left; a view without
+  // a quota reports none.
+  const plain = scripted([quota(4_096, 0), view()], [decision("idle"), decision("idle")])
+  let plainSeen = 0
+  const plainRounds = await relay(plain.io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++plainSeen === 2 })
+  assert.deepEqual(plainRounds.map((r) => [r.alerts, r.storageLeft]), [[[], 4_096], [[], undefined]])
+  assert.ok(!("storageLeft" in plainRounds[1]))
+  for (const storageAlert of [0, -1, 1.5]) {
+    await assert.rejects(
+      relay(scripted([], []).io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, storageAlert, until: () => true }),
+      /storage alert needs a positive number of bytes/,
+    )
+  }
+})
+
 test("keeps running through failed rounds and a lost checkpoint when asked", async () => {
   const { io, events } = scripted([null, view(), view(), view()], [
     decision("disconnected", { reason: "gone" }), decision("idle"), decision("advance"),
