@@ -236,6 +236,21 @@ byte for byte.
 [2026-12-18 relayer instances manifest](evidence-archive-manifest-2026-12-18-spv-relayer-instances.json) ·
 [2026-12-18 relayer instances checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-instances)
 
+On 2026-12-18 a seventeenth supplement added the fifteenth devnet run with
+its receipt artifact. Each round of the relayer now reads its vault's
+storage quota through the gateway's proven contract view and raises
+`storage` while fewer than 8,640 bytes are left. The flow buys the second
+vault 4,096 bytes, so the second instance raises `storage` in its first
+round with 4,096 bytes left and keeps it while it proposes and finalizes
+blocks 48 and 96. Once the flow buys 16,384 bytes more, its next round finds
+19,824 bytes left and clears the alert, and the webhook takes both on the
+first attempt. The first vault used at most 2,708 of its 16,384 bytes, so
+the first instance raised no storage alert. Every call to both vaults used
+the same gas, with the same evidence, as in the fourteenth. The receipt
+matches the copy at `213c2c3` byte for byte.
+[2026-12-18 relayer storage manifest](evidence-archive-manifest-2026-12-18-spv-relayer-storage.json) ·
+[2026-12-18 relayer storage checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-storage)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
