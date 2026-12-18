@@ -697,9 +697,9 @@ rounds, and the release workflow runs it before the devnet flow.
 own process. Its configuration file names:
 
 - the Zenon node and gateway, and the vault's contract ID and interface;
-- the relayer's key: a key file in the Zenon wallet's encrypted format, a
-  file with its password, the account index and the address that the index
-  must derive;
+- the relayer's key: a key file in the Zenon wallet's encrypted format, its
+  password in a file or a systemd credential, the account index and the
+  address that the index must derive;
 - each Bitcoin node's RPC port and cookie file;
 - the refresh interval, the pause between rounds and the lag that raises an
   alert;
@@ -707,9 +707,15 @@ own process. Its configuration file names:
 - and the operator's alert command.
 
 The service refuses a password file that its group or other users can read,
-a key file with weaker key derivation than the SDK's default, a password
-that does not open it, and an account with another address. Each round reads the seven storage values that the decision takes, each
-proven against the batch root that Settlement records. A call counts once
+a credential that other users can read, a key file with weaker key
+derivation than the SDK's default, a password that does not open it, and
+an account with another address. (systemd lets the service's user read its
+credential through an ACL, whose mask shows as the group's bits.) A
+configuration, key, interface or budget state that it cannot start with
+ends it with exit status 78. With `--check` it checks them and opens the
+key, without connecting to any node. Each round reads the seven storage
+values that the decision takes, each proven against the batch root that
+Settlement records. A call counts once
 Settlement accepts it and the gateway verifies its receipt for the vault,
 and the budget also counts a call that reverts. After each round, before it
 reports the round, the service replaces the budget's file in one rename. A
@@ -719,10 +725,27 @@ standard input. It keeps running through failed rounds, finishes a call it
 has sent, and stops between rounds on SIGTERM or SIGINT. It prints each
 round, call and alert as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
-configuration, the key file and its password file, the budget's file and the
-alert command. In the devnet run below the service takes over the checkpoint from
-step 6, from its own account, with a one-block refresh interval and a budget
-of 25 million gas a day.
+configuration, the key file with its password file or credential, `--check`
+and exit status 78, the budget's file and the alert command.
+
+[`spv-relayer.service`](spv-relayer.service) is a systemd unit for the
+service. systemd restarts it 30 seconds after a crash, or after a start that
+could not reach its nodes, but not after exit status 78, and gives up after
+five starts in ten minutes. A stop sends SIGTERM to the service alone, which
+lets the round in progress finish with its own child processes; the unit
+waits up to 15 minutes for it. The key's password is on disk only as a
+credential that `systemd-creds` encrypted with the host's key and, where the
+machine has one, its TPM. For each start systemd decrypts it into a
+directory in memory that only the service can read, and the service reads
+it there when its key names `passwordCredential`. The unit runs the service
+as its own user, with the file system read-only apart from its state, no
+capabilities and a system call filter.
+[`tests/test_spv_relayer_unit.py`](../../tests/test_spv_relayer_unit.py)
+checks the unit against the service: the exit status that it does not
+restart, the stop signal, kill mode and timeout, and the credential. In the
+devnet run below the service takes over the checkpoint from step 6 under
+this unit, from its own account, with a one-block refresh interval and a
+budget of 25 million gas a day.
 
 ### Devnet run
 
@@ -759,13 +782,23 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    the delivery with evidence from block 48.
 5. The flow relays and releases the withdrawal, then receives it on L1.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as
-   its own process, from a devnet account of its own with fused plasma. Its
-   key is in an encrypted key file, with a random password. Its nodes are
-   the flow's Bitcoin Core and a port with nothing behind it, which stands
-   for a node that is down. Its first round finalizes block 96 and keeps
-   block 48. It then advances to the fork's tip again. While that proposal
-   waits out its delay, the flow kills the process. A second run, with the
-   same nodes, finds the proposal in the vault's state and, after the delay,
+   its own process under systemd, from a devnet account of its own with
+   fused plasma. Before step 2 the flow set it up. It installed
+   `spv-relayer.service` with a drop-in that runs the service as the flow's
+   user from the devnet's checkout, with its files in the flow's work
+   directory. The drop-in's `ExecStopPost` records how each run ended:
+   systemd unloads an inactive unit, and with it its last exit. The key is
+   in an encrypted key file with a random password, which `systemd-creds`
+   encrypted with the host's key; the flow wrote the password nowhere else.
+   The transient check from the unit's comment and the unit itself with
+   `--check` both opened the key. With another account's address the unit
+   ended with 78 and stayed failed, without a restart. The relayer's nodes
+   are the flow's Bitcoin Core and a port with nothing behind it, which
+   stands for a node that is down. Its first round finalizes block 96 and
+   keeps block 48. It then advances to the fork's tip again. While that
+   proposal waits out its delay, the flow kills the service with SIGKILL.
+   systemd restarts it 30 seconds later with the same configuration, and the
+   second run finds the proposal in the vault's state and, after the delay,
    finalizes block 113. The `extend` stage mines block 121, and the relayer
    advances one block and finalizes block 114, which drops block 113. Its
    next round finds nothing to submit, and the flow stops it. Proven reads
@@ -774,25 +807,30 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
    The `public` stage then makes the public chain active and mines two more
-   blocks on it, to 123. A third run, with the same nodes, starts. Its first
-   round finds that Core's chain does not hold the proposed
-   block and is heavier than the private tip that the vault saw, so it
-   presents that chain. It replaces the proposal with public block 116 and
-   restarts the delay, and the flow stops it. After the delay, a
-   finalization with the private branch reverts. A fourth run, with Core
-   alone, finalizes block 116, which drops block 114, and its next round
-   finds nothing to submit.
+   blocks on it, to 123. The flow starts the unit again for a third run,
+   with the same nodes. Its first round finds that Core's chain does not
+   hold the proposed block and is heavier than the private tip that the
+   vault saw, so it presents that chain. It replaces the proposal with
+   public block 116 and restarts the delay, and the flow stops it. After the
+   delay, a finalization with the private branch reverts. A fourth run, with
+   Core alone, finalizes block 116, which drops block 114, and its next
+   round finds nothing to submit.
 
 The flow then requires that:
 
 - the relayer's account made seven calls, and each succeeded;
 - the killed run left both of its calls in the budget's file;
+- systemd restarted the service once, after the kill;
+- the unit ended six times, as `ExecStopPost` recorded: the check with exit
+  status 0, the refused start with 78, the killed run with SIGKILL, and
+  three runs that the flow stopped, each with exit status 0;
 - the budget's file, kept across the four runs and the crash, holds each
   call's gas once, and the total is below the budget;
 - each run started with the calls of the runs before it;
 - the down node raised one alert in each of the first three runs, and the
   alert command received all three;
-- and no round of the fourth run raised an alert.
+- no round of the fourth run raised an alert;
+- and no file in the relayer's directory holds the password.
 
 Seven calls must revert:
 
@@ -807,30 +845,40 @@ Seven calls must revert:
 - a delivery before the delay has passed (abort 26, `DeliveryTooEarly`);
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
-The run passed at `64722b6`; the flow took 76 minutes once the devnet was
+The run passed at `a24d9ed`; the flow took 79 minutes once the devnet was
 up. It deployed the module with code hash `9dfa7d45…`, the artifact that the
 executor tests in the same job had run and the hash that `code-hash.txt`
-records. The first proposal executed at Momentum 121 and was finalized
-after Momentum 151. The claim executed at Momentum 244 and the proposal of
-block 96 at 264, so the two delays ran together, and the delivery succeeded
-after Momentum 304. The relayer's first round, at Momentum 345, finalized
-block 96, and it proposed block 113 at 356. The flow killed it then, with
-both calls in the budget's file. The second run started with those two
-calls. Its first round, at 366, found the proposal in the vault's state and
-waited, and its round at 386, when the delay ended, finalized block 113. It
-proposed block 114 at 398 and finalized it at 428, when that delay ended.
-Its round at 438 found nothing to submit. The private branch's proposal
-executed at Momentum 439. The third run's answer at 449 replaced it and
-restarted the delay. Block 116 could be finalized after Momentum 479, and
-the fourth run finalized it in its first round, at 489. Its round at 499
-found nothing to submit. The relayer's seven calls used 14,158,591 gas of
-its budget, and the four runs started with 0, 2, 5 and 6 calls spent. The
-down node raised its alert in the first round of each of the first three
-runs, and the fourth run raised none. Every call used the same gas, with the
-same evidence, as in the run at `4815f4a`, where the relayer ran as its own
-process without a crash, in the runs at `041580f`, `eb8bfdd` and
-`002b349`, where it ran inside the flow, and in the run at `7a6f504`, where
-the flow made each checkpoint call itself.
+records. The first proposal executed at Momentum 130 and was finalized
+after Momentum 160. The claim executed at Momentum 261 and the proposal of
+block 96 at 282, so the two delays ran together, and the delivery succeeded
+after Momentum 321. Before step 2 the transient check and the unit with
+`--check` each printed the relayer's address, the contract, one node and no
+spent calls, and the unit with another account's address ended with 78 and
+stayed `failed/failed` with no restart. The relayer's first round, at
+Momentum 365, finalized block 96, and it proposed block 113 at 376. Its
+round at 386 found that proposal waiting, and the flow killed it then, with
+both calls in the budget's file. systemd started the second run about 30
+seconds later, with those two calls. Its first round, at 389, found the
+proposal in the vault's state and waited, and its round at 406, when the
+delay ended, finalized block 113. Its round at 417, before the `extend`
+stage mined block 121, found nothing to submit. It proposed block 114 at 420
+and finalized it at 450, when that delay ended, and its round at 461 found
+nothing to submit. The private branch's proposal executed at Momentum 462.
+The third run's answer at 472 replaced it and restarted the delay. Block 116
+could be finalized after Momentum 502, and the fourth run finalized it in
+its first round, at 512. Its round at 523 found nothing to submit. The
+relayer's seven calls used 14,158,591 gas of its budget, and the four runs
+started with 0, 2, 5 and 6 calls spent. The down node raised its alert in
+the first round of each of the first three runs, and the fourth run raised
+none. The unit's `ExecStopPost` recorded six ends: `success exited 0` for
+the check, `exit-code exited 78` for the refused start, `signal killed KILL`
+for the first run, and `success exited 0` for each of the three stops.
+Every call used the same gas, with the same evidence, as in the run at
+`64722b6`, where the relayer ran with an encrypted key file and a password
+file and the flow started it again after the crash, in the run at
+`4815f4a`, where it ran as its own process without a crash, in the runs at
+`041580f`, `eb8bfdd` and `002b349`, where it ran inside the flow, and in
+the run at `7a6f504`, where the flow made each checkpoint call itself.
 `register`, `authorize`, and the one-block proposal and finalization used
 exactly the gas that the contract tests measured. `claim_refund` used 28 gas
 less: in those tests the re-anchored block's hash begins with a zero byte,
@@ -844,8 +892,10 @@ holds each call's send hash, input index, batch, gas and evidence size, the
 proposals and their Momentums, the proven checkpoint reads, the claim's
 Momentum, the L1 send and receive of the refund, each relayer round's
 Momentum, state, action, reason, gas and alerts, and the relayer's account,
-starts, exits, alerts and budget.
-[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50211333778/job/154856350540)
+starts, exits, alerts, budget and supervisor: its unit, its credential, the
+checks before the first run, the automatic restarts and each end of the
+unit.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50252697614/job/154991718059)
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -857,7 +907,13 @@ relayer took over steps 6 and 7. The seventh, at `002b349`, deployed
 directory. The eighth, at `eb8bfdd`, ran the relayer before it kept a gas
 budget. The ninth, at `041580f`, ran it with a budget inside the flow, from
 the flow's account and with one node. The tenth, at `4815f4a`, ran it as its
-own process in three runs, with a plaintext key file and no crash.
+own process in three runs, with a plaintext key file and no crash. The
+eleventh, at `64722b6`, ran it with an encrypted key file and a password
+file, and started it again by hand after the crash. Two attempts under
+systemd stopped before this run. At `5eb14c9` the service refused its
+credential, whose group bits show the ACL that lets the service's user read
+it. At `15e85ff` the flow could not read how the stopped second run ended,
+because systemd had unloaded the inactive unit.
 [First devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48533989689/job/149108390489)
 · [Second devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/48568215493/job/149228759346)
 · [Third devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/49785444624/job/153379172064)
@@ -868,6 +924,9 @@ own process in three runs, with a plaintext key file and no crash.
 · [Eighth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50169857164/job/154714697765)
 · [Ninth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50191692001/job/154790398732)
 · [Tenth devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50193969212/job/154798127727)
+· [Eleventh devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50211333778/job/154856350540)
+· [Stopped attempt at `5eb14c9`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50227168170/job/154908331475)
+· [Stopped attempt at `15e85ff`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50240268725/job/154950953990)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -951,12 +1010,14 @@ before the evidence is read, at 11 and 9 percent.
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
 - Running the [standing relayer](#standing-relayer) in production. On the
-  devnet it runs as its own process, from its own account, with its key in
-  an encrypted key file, a budget kept across restarts and a crash, and
-  alerts handed to a command. Production also needs a key store that keeps
-  the password off the relayer's disk, a channel that brings the alerts to
-  the operator, a supervisor that restarts the process, more than one vault
-  and a run on a public network. Moving the checkpoint in
+  devnet it runs as its own process under systemd, which restarted it after
+  a crash, from its own account. Its key is in an encrypted key file whose
+  password is on disk only as an encrypted credential. It keeps a budget
+  across restarts and hands alerts to a command. The credential protects the
+  password on disk and in copies of the relayer's files; root on the running
+  machine can still decrypt it. Production also needs a channel that brings
+  the alerts to the operator, more than one vault and a run on a public
+  network. Moving the checkpoint in
   48-block steps costs about 22 million gas a day, and the relayer must
   answer, within the checkpoint delay, any proposal that the public chain
   does not hold.

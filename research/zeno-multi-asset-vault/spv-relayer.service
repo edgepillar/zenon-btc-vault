@@ -1,0 +1,75 @@
+# A systemd unit for the standing relayer, spv-relayer-service.ts.
+#
+# Install it as /etc/systemd/system/spv-relayer.service. Keep the
+# deployment's own values in a drop-in,
+# /etc/systemd/system/spv-relayer.service.d/local.conf, that sets User=,
+# WorkingDirectory= (the checkout of the devnet tools with node_modules),
+# ExecStart= (empty first, to clear the one below) and ReadWritePaths= for
+# the budget's state and anything the alert command writes.
+#
+# The key's password is on disk only encrypted, as a systemd credential:
+#
+#   systemd-creds encrypt --name=relayer-password - /etc/spv-relayer/password.cred
+#
+# where the machine has a TPM it is bound to the TPM as well as to the host's
+# key. For each start systemd decrypts it into a directory in memory that
+# only the service can read, and the service reads it from there when its
+# configuration's key has "passwordCredential": "relayer-password".
+#
+# Check the configuration, the credential and the key before enabling the
+# unit, as a transient unit with the same user, directory and credential:
+#
+#   systemd-run --pipe --wait --collect -p User=spv-relayer \
+#     -p WorkingDirectory=/opt/spv-relayer \
+#     -p LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/password.cred \
+#     /usr/bin/node --import tsx flows/spv-relayer-service.ts --check /etc/spv-relayer/relayer.json
+
+[Unit]
+Description=Standing relayer of the SPV-checked vault
+Wants=network-online.target
+After=network-online.target
+# Five starts in ten minutes are the most; then the unit stays failed.
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=spv-relayer
+WorkingDirectory=/opt/spv-relayer
+ExecStart=/usr/bin/node --import tsx flows/spv-relayer-service.ts /etc/spv-relayer/relayer.json
+LoadCredentialEncrypted=relayer-password:/etc/spv-relayer/password.cred
+# A crash, or a node that cannot be reached at start, restarts the service.
+# A configuration, key, interface or budget state that it cannot start with
+# ends it with 78, which does not.
+Restart=on-failure
+RestartSec=30s
+RestartPreventExitStatus=78
+# SIGTERM, to the service alone, lets the round in progress finish with its
+# own child processes. A round can wait ten minutes for its call's receipt.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=15min
+StateDirectory=spv-relayer
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -5,11 +5,17 @@
 // It keeps its gas budget in a state file across restarts and hands each
 // alert, as one line of JSON on standard input, to its operator's command.
 // It prints each round, call and alert as one line of JSON after a marker.
+// A configuration, key, interface or budget state that it cannot start with
+// ends it with exit status 78, so that a supervisor does not restart it
+// unchanged; spv-relayer.service is a systemd unit for it. With --check it
+// only checks them and opens the key, without connecting to any node.
 //
 //   tsx spv-relayer-service.ts relayer.json
+//   tsx spv-relayer-service.ts --check relayer.json
 import { execFile, spawn } from "node:child_process"
 import { realpathSync, renameSync, writeFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
+import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import {
@@ -24,14 +30,22 @@ const run = promisify(execFile)
 const DAY_MS = 24 * 60 * 60 * 1000
 const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// The exit status for what the service cannot start with, sysexits.h's
+// EX_CONFIG.
+export const EXIT_CONFIG = 78
+
+// A configuration, key, interface or budget state that the service cannot
+// start with.
+export class ConfigError extends Error {}
 
 export interface ServiceConfig {
   zenon: { node: string; gateway: string; chainId: number; domainId: number }
   vault: { contract: string; interface: string }
-  // The relayer's key: an encrypted key file in the Zenon wallet's format, a
-  // file with its password that only its owner can read, the account index
-  // and the address that index must derive.
-  key: { file: string; passwordFile: string; index: number; address: string }
+  // The relayer's key: an encrypted key file in the Zenon wallet's format,
+  // its password, the account index and the address that index must derive.
+  // The password is in a file that only its owner can read, or in the
+  // systemd credential that passwordCredential names.
+  key: { file: string; passwordFile?: string; passwordCredential?: string; index: number; address: string }
   // The checkout whose `vault_evidence` decides each round.
   repository: string
   bitcoin: { rpcPort: number; cookie: string }[]
@@ -63,7 +77,7 @@ export interface CallRecord {
 }
 
 function fail(message: string): never {
-  throw new Error(`The relayer's configuration ${message}`)
+  throw new ConfigError(`The relayer's configuration ${message}`)
 }
 
 const isInteger = (value: unknown, least: number): value is number =>
@@ -81,8 +95,16 @@ export function parseConfig(text: string): ServiceConfig {
     fail("needs the vault's contract ID in hex and its interface file")
   }
   const { key } = config
-  if (!key || !isText(key.file) || !isText(key.passwordFile) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
-    fail("needs the key file, its password file, an account index and its address")
+  if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
+    fail("needs the key file, an account index and its address")
+  }
+  if ((key.passwordFile === undefined) === (key.passwordCredential === undefined)) {
+    fail("needs either a password file or a password credential")
+  }
+  if (key.passwordFile !== undefined && !isText(key.passwordFile)) fail("needs the password file's path")
+  if (key.passwordCredential !== undefined && !(typeof key.passwordCredential === "string" &&
+    /^[A-Za-z0-9_.@-]{1,255}$/.test(key.passwordCredential) && !/^\.\.?$/.test(key.passwordCredential))) {
+    fail("needs a password credential's name, which cannot hold a slash")
   }
   if (!isText(config.repository)) fail("needs the repository")
   if (!Array.isArray(bitcoin) || bitcoin.length === 0) fail("needs at least one Bitcoin node")
@@ -101,27 +123,45 @@ export function parseConfig(text: string): ServiceConfig {
   return config
 }
 
-// The relayer's key, decrypted from its key file. The password file must not
-// be readable by its group or others, and the key file must use at least the
-// SDK's default key derivation.
-export async function loadKey(key: ServiceConfig["key"]): Promise<KeyPair> {
-  const info = await stat(key.passwordFile)
-  if ((info.mode & 0o077) !== 0) throw new Error(`The password file ${key.passwordFile} is readable by others`)
-  const password = (await readFile(key.passwordFile, "utf8")).replace(/\r?\n$/, "")
-  if (password.length === 0) throw new Error(`The password file ${key.passwordFile} is empty`)
+// The file that holds the key's password: its password file, or its
+// credential in the directory where systemd places the service's
+// credentials.
+export function passwordPath(key: ServiceConfig["key"], env: NodeJS.ProcessEnv = process.env): string {
+  if (key.passwordFile !== undefined) return key.passwordFile
+  const directory = env.CREDENTIALS_DIRECTORY
+  if (!directory) {
+    throw new ConfigError(`The password credential ${key.passwordCredential} needs CREDENTIALS_DIRECTORY, which systemd sets`)
+  }
+  return join(directory, key.passwordCredential ?? "")
+}
+
+// The relayer's key, decrypted from its key file. A password file must not
+// be readable by its group or others, and a credential not by others:
+// systemd lets the service's user read its credential through an ACL, whose
+// mask shows as the group's bits. The key file must use at least the SDK's
+// default key derivation.
+export async function loadKey(key: ServiceConfig["key"], env: NodeJS.ProcessEnv = process.env): Promise<KeyPair> {
+  const passwordFile = passwordPath(key, env)
+  const info = await stat(passwordFile)
+  const shared = key.passwordFile !== undefined ? 0o077 : 0o007
+  if ((info.mode & shared) !== 0) throw new ConfigError(`The password file ${passwordFile} is readable by others`)
+  const password = (await readFile(passwordFile, "utf8")).replace(/\r?\n$/, "")
+  if (password.length === 0) throw new ConfigError(`The password file ${passwordFile} is empty`)
   const data = JSON.parse(await readFile(key.file, "utf8")) as KeyFileEncryptedData
   if (typeof data?.crypto?.argon2Params !== "object" || data.crypto.argon2Params === null) {
-    throw new Error(`The key file ${key.file} is not an encrypted key file`)
+    throw new ConfigError(`The key file ${key.file} is not an encrypted key file`)
   }
-  if (KeyFile.needsUpgrade(data)) throw new Error(`The key file ${key.file} uses weaker key derivation than the SDK's default`)
+  if (KeyFile.needsUpgrade(data)) {
+    throw new ConfigError(`The key file ${key.file} uses weaker key derivation than the SDK's default`)
+  }
   let pair: KeyPair
   try {
     pair = (await new KeyFile(password).decrypt(data)).getKeyPair(key.index)
   } catch {
-    throw new Error(`The key file ${key.file} does not open with the password in ${key.passwordFile}`)
+    throw new ConfigError(`The key file ${key.file} does not open with the password in ${passwordFile}`)
   }
   if (pair.address.toString() !== key.address) {
-    throw new Error(`Account ${key.index} of the key file is ${pair.address}, not ${key.address}`)
+    throw new ConfigError(`Account ${key.index} of the key file is ${pair.address}, not ${key.address}`)
   }
   return pair
 }
@@ -137,7 +177,7 @@ export async function loadSpent(path: string): Promise<GasBudget["spent"]> {
   }
   const { spent } = JSON.parse(text) as { spent: unknown }
   if (!Array.isArray(spent) || !spent.every((entry) => isInteger(entry?.at, 0) && isInteger(entry?.gas, 0))) {
-    throw new Error(`The budget state ${path} is malformed`)
+    throw new ConfigError(`The budget state ${path} is malformed`)
   }
   return spent as GasBudget["spent"]
 }
@@ -164,14 +204,35 @@ export async function sendAlert(command: string[], alert: Alert): Promise<void> 
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
+// What the service starts with: its configuration, key, the vault's
+// interface and the budget's spent gas. Any failure here is a ConfigError.
+export async function prepare(configPath: string, env: NodeJS.ProcessEnv = process.env) {
+  try {
+    const config = parseConfig(await readFile(configPath, "utf8"))
+    const key = await loadKey(config.key, env)
+    const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
+    const spent = await loadSpent(config.budget.state)
+    return { config, key, iface, spent }
+  } catch (error) {
+    if (error instanceof ConfigError) throw error
+    throw new ConfigError(error instanceof Error ? error.message : String(error))
+  }
+}
+
+// Checks what the service starts with, without connecting to any node.
+async function check(configPath: string): Promise<void> {
+  const { config, key, spent } = await prepare(configPath)
+  console.log("SPV_RELAYER_CHECKED", JSON.stringify({
+    caller: key.address.toString(), contract: config.vault.contract, nodes: config.bitcoin.length, spent: spent.length,
+  }))
+}
+
 async function service(configPath: string): Promise<void> {
-  const config = parseConfig(await readFile(configPath, "utf8"))
-  const key = await loadKey(config.key)
-  const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
+  const { config, key, iface, spent } = await prepare(configPath)
   const contract = config.vault.contract
   const contractId = Hash.parse(contract)
   const plasmaLimit = BigInt(config.plasmaLimit)
-  const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent: await loadSpent(config.budget.state) }
+  const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
 
   Zenon.setChainID(config.zenon.chainId)
   Zenon.setNetworkID(config.zenon.chainId)
@@ -337,11 +398,13 @@ async function service(configPath: string): Promise<void> {
 
 const invoked = process.argv[1]
 if (invoked !== undefined && realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))) {
-  service(process.argv[2] ?? "").then(
+  const checking = process.argv[2] === "--check"
+  const main = checking ? check : service
+  main(process.argv[checking ? 3 : 2] ?? "").then(
     () => process.exit(0),
     (error) => {
       console.log("SPV_RELAYER_FAILED", error instanceof Error ? error.message : String(error))
-      process.exit(1)
+      process.exit(error instanceof ConfigError ? EXIT_CONFIG : 1)
     },
   )
 }
