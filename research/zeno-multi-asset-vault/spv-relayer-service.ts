@@ -1,0 +1,324 @@
+// The standing relayer as its own process. It reads a JSON configuration,
+// signs with its own key, decides with `vault_evidence.spv_relayer` from one
+// or more Bitcoin nodes, and runs the relayer loop until SIGTERM or SIGINT.
+// It keeps its gas budget in a state file across restarts and hands each
+// alert, as one line of JSON on standard input, to its operator's command.
+// It prints each round, call and alert as one line of JSON after a marker.
+//
+//   tsx spv-relayer-service.ts relayer.json
+import { execFile, spawn } from "node:child_process"
+import { realpathSync, renameSync, writeFileSync } from "node:fs"
+import { readFile, stat } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { promisify } from "node:util"
+import {
+  GatewayClient, NotFoundError, parseInterface, prepareCall, zenoSelectorV1, type ContractsProfile, type ReceiptResult,
+} from "zeno-client"
+import { Hash, KeyStore, Zenon, type KeyPair } from "znn-typescript-sdk"
+import {
+  relay, type Alert, type Decision, type GasBudget, type RelayerIO, type Round, type VaultView,
+} from "./spv-relayer.js"
+
+const run = promisify(execFile)
+const DAY_MS = 24 * 60 * 60 * 1000
+const POLL_MS = 2_000
+const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+
+export interface ServiceConfig {
+  zenon: { node: string; gateway: string; chainId: number; domainId: number }
+  vault: { contract: string; interface: string }
+  // A JSON file with the relayer's `mnemonic` and account `index`, readable
+  // by its owner alone.
+  key: string
+  // The checkout whose `vault_evidence` decides each round.
+  repository: string
+  bitcoin: { rpcPort: number; cookie: string }[]
+  refresh: number
+  intervalMs: number
+  lagAlert: number
+  // The input gas budget of each call, as Settlement's CallL2 takes it.
+  plasmaLimit: string
+  budget: { gasPerDay: number; state: string }
+  // The operator's command and its arguments; each alert arrives on its
+  // standard input.
+  alert: string[]
+}
+
+// What the service prints about each call it makes, in the devnet flow's
+// record format.
+export interface CallRecord {
+  method: string
+  caller: string
+  evidenceBytes: number
+  payloadBytes: number
+  status: string
+  abortCode: number
+  returnData: string
+  gasUsed: number
+  globalInputIndex: number
+  batchId: number
+  sendHash: string
+}
+
+function fail(message: string): never {
+  throw new Error(`The relayer's configuration ${message}`)
+}
+
+const isInteger = (value: unknown, least: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= least
+const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0
+
+// Checks the configuration's shape and ranges.
+export function parseConfig(text: string): ServiceConfig {
+  const config = JSON.parse(text) as ServiceConfig
+  if (typeof config !== "object" || config === null) fail("is not an object")
+  const { zenon, vault, bitcoin, budget } = config
+  if (!zenon || !isText(zenon.node) || !isText(zenon.gateway)) fail("needs the Zenon node and gateway URLs")
+  if (!isInteger(zenon.chainId, 1) || !isInteger(zenon.domainId, 0)) fail("needs a chain ID and a domain ID")
+  if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
+    fail("needs the vault's contract ID in hex and its interface file")
+  }
+  if (!isText(config.key) || !isText(config.repository)) fail("needs a key file and the repository")
+  if (!Array.isArray(bitcoin) || bitcoin.length === 0) fail("needs at least one Bitcoin node")
+  for (const node of bitcoin) {
+    if (!isInteger(node?.rpcPort, 1) || node.rpcPort > 65_535 || !isText(node.cookie)) {
+      fail("needs each Bitcoin node's RPC port and cookie file")
+    }
+  }
+  if (!isInteger(config.refresh, 1) || config.refresh > 48) fail("needs a refresh interval of 1 to 48 blocks")
+  if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a positive plasma limit")
+  if (!budget || !isInteger(budget.gasPerDay, 1) || !isText(budget.state)) fail("needs a daily gas budget and its state file")
+  if (!Array.isArray(config.alert) || config.alert.length === 0 || !config.alert.every(isText)) {
+    fail("needs the alert command")
+  }
+  return config
+}
+
+// The relayer's key. The file must not be readable by its group or others.
+export async function loadKey(path: string): Promise<KeyPair> {
+  const info = await stat(path)
+  if ((info.mode & 0o077) !== 0) throw new Error(`The key file ${path} is readable by others`)
+  const { mnemonic, index } = JSON.parse(await readFile(path, "utf8")) as { mnemonic: unknown; index: unknown }
+  if (!isText(mnemonic) || !isInteger(index, 0)) throw new Error(`The key file ${path} needs a mnemonic and an index`)
+  return KeyStore.fromMnemonic(mnemonic).getKeyPair(index)
+}
+
+// The gas that the budget spent, from the state file, or none yet.
+export async function loadSpent(path: string): Promise<GasBudget["spent"]> {
+  let text: string
+  try {
+    text = await readFile(path, "utf8")
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return []
+    throw error
+  }
+  const { spent } = JSON.parse(text) as { spent: unknown }
+  if (!Array.isArray(spent) || !spent.every((entry) => isInteger(entry?.at, 0) && isInteger(entry?.gas, 0))) {
+    throw new Error(`The budget state ${path} is malformed`)
+  }
+  return spent as GasBudget["spent"]
+}
+
+// Replaces the state file in one rename, so a crash leaves the old or the
+// new state.
+export function saveSpent(path: string, spent: GasBudget["spent"]): void {
+  writeFileSync(`${path}.next`, JSON.stringify({ spent }) + "\n", { mode: 0o600 })
+  renameSync(`${path}.next`, path)
+}
+
+// Hands one alert to the operator's command, which must exit with 0.
+export async function sendAlert(command: string[], alert: Alert): Promise<void> {
+  const [program, ...args] = command
+  const child = spawn(program, args, { stdio: ["pipe", "ignore", "inherit"] })
+  const exited = new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject)
+    child.once("close", resolve)
+  })
+  child.stdin.end(JSON.stringify(alert) + "\n")
+  const code = await exited
+  if (code !== 0) throw new Error(`The alert command exited with ${code}`)
+}
+
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+
+async function service(configPath: string): Promise<void> {
+  const config = parseConfig(await readFile(configPath, "utf8"))
+  const key = await loadKey(config.key)
+  const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
+  const contract = config.vault.contract
+  const contractId = Hash.parse(contract)
+  const plasmaLimit = BigInt(config.plasmaLimit)
+  const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent: await loadSpent(config.budget.state) }
+
+  Zenon.setChainID(config.zenon.chainId)
+  Zenon.setNetworkID(config.zenon.chainId)
+  const zenon = Zenon.getInstance()
+  await zenon.initialize(config.zenon.node)
+  const gateway = await GatewayClient.connect(config.zenon.gateway, {
+    batches: (domain, batch) => zenon.embedded.settlement.getBatch(domain, batch),
+    sends: (hash) => zenon.ledger.getAccountBlockByHash(hash),
+  })
+  const contracts: ContractsProfile = await gateway.contracts(config.zenon.domainId)
+
+  let stopping = false
+  const wakers = new Set<() => void>()
+  const pause = (ms: number) => new Promise<void>((resolve) => {
+    if (stopping) return resolve()
+    const wake = () => {
+      clearTimeout(timer)
+      wakers.delete(wake)
+      resolve()
+    }
+    const timer = setTimeout(wake, ms)
+    wakers.add(wake)
+  })
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      stopping = true
+      for (const wake of [...wakers]) wake()
+    })
+  }
+
+  // A storage leaf of the vault, proven against the batch root Settlement
+  // records.
+  const leaf = async (name: string): Promise<string | null> => {
+    const read = await contracts.storage(contract, hex(zenoSelectorV1.storageKey(iface, name, [])), "latest")
+    const { check } = read
+    if (!(check.proofs === 1 && check.pathsChecked && check.rootChecked)) throw new Error(`The read of ${name} is not verified`)
+    return read.result.value
+  }
+  const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
+  const view = async (): Promise<VaultView> => {
+    const values: (string | null)[] = []
+    for (const name of [
+      "checkpoint_fields", "checkpoint_hash", "best_hash", "best_work", "pending_fields", "pending_hash",
+      "pending_momentum",
+    ]) {
+      values.push(await leaf(name))
+    }
+    const [fields, stored, bestHash, bestWork, pendingFields, pendingHash, proposed] = values
+    const parts = [pendingFields, pendingHash, proposed]
+    if (!(parts.every((part) => part === null) || parts.every((part) => part !== null))) {
+      throw new Error("A partial pending checkpoint")
+    }
+    return {
+      // Until the first advance the vault starts at its constant genesis.
+      checkpoint: fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0),
+      checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
+      pending: pendingFields === null || pendingHash === null || proposed === null ? null : {
+        height: Buffer.from(pendingFields, "hex").readUInt32BE(0), hash: pendingHash, momentum: BigInt(`0x${proposed}`),
+      },
+    }
+  }
+  const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])
+  const decide = async (args: string[]): Promise<Decision> => {
+    const { stdout } = await run("python3", [
+      "-B", "-m", "vault_evidence.spv_relayer", ...nodes, ...args, "--lag-alert", String(config.lagAlert),
+    ], { cwd: config.repository, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024 })
+    const lines = stdout.trim().split("\n")
+    return JSON.parse(lines[lines.length - 1]) as Decision
+  }
+  // Waits for a condition, polling, until it holds or the service stops.
+  const until = async <T>(what: string, timeoutMs: number, poll: () => Promise<T | undefined>): Promise<T | undefined> => {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const value = await poll()
+      if (value !== undefined || stopping) return value
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+      await pause(POLL_MS)
+    }
+  }
+  // Sends the call, requires Settlement to accept it, and returns its receipt
+  // once the executor has included it.
+  const submit = async (decision: Decision): Promise<number> => {
+    if (decision.method === null || decision.evidence === null) throw new Error(`No call for ${decision.action}`)
+    const data = prepareCall(iface, decision.method, [Buffer.from(decision.evidence, "hex")])
+    const tx = zenon.embedded.settlement.callL2(config.zenon.domainId, contractId, plasmaLimit, data)
+    const prepared = await zenon.prepareBlock(tx, key)
+    await zenon.ledger.publishRawTransaction(prepared)
+    const hash = prepared.hash
+    // Once published, the call is waited for even when the service is told
+    // to stop, so its record is complete.
+    const settle = async <T>(what: string, poll: () => Promise<T | undefined>): Promise<T> => {
+      const deadline = Date.now() + RECEIPT_TIMEOUT_MS
+      for (;;) {
+        const value = await poll()
+        if (value !== undefined) return value
+        if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+      }
+    }
+    const receive = await settle(`the receive of ${hash}`, async () =>
+      (await zenon.ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined)
+    const confirmed = await settle(`the confirmation of ${receive.hash}`, async () => {
+      const block = await zenon.ledger.getAccountBlockByHash(receive.hash)
+      return block?.confirmationDetail ? block : undefined
+    })
+    // Settlement writes 1 as the receive block's data when it accepts a call.
+    const accepted = Buffer.from(confirmed.data)
+    if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
+    const receipt = await settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
+      try {
+        const r = await gateway.getReceipt(hash.toString())
+        return r.tag === "pending" ? undefined : r
+      } catch (error) {
+        if (error instanceof NotFoundError) return undefined
+        throw error
+      }
+    })
+    await gateway.verifyReceipt(hash.toString(), receipt)
+    if (!receipt.verified || receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} does not check`)
+    const record: CallRecord = {
+      method: decision.method, caller: key.address.toString(), evidenceBytes: decision.evidence.length / 2,
+      payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
+      returnData: receipt.returnData, gasUsed: receipt.receipt.gasUsed, globalInputIndex: receipt.globalInputIndex,
+      batchId: receipt.batchId, sendHash: hash.toString(),
+    }
+    console.log("SPV_RELAYER_CALL", JSON.stringify(record))
+    if (record.status !== "SUCCESS") {
+      // A reverted call still spent its gas.
+      budget.spent.push({ at: Date.now(), gas: record.gasUsed })
+      throw new Error(`${decision.method} ended with ${record.status}, abort code ${record.abortCode}`)
+    }
+    return record.gasUsed
+  }
+
+  const io: RelayerIO = {
+    view, decide, submit,
+    waitForMomentum: async (at, timeoutMs) => {
+      await until(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
+    },
+    sleep: pause,
+    // The budget's state is saved after each round, so a restart keeps it.
+    log: (round: Round) => {
+      console.log("SPV_RELAYER_ROUND", JSON.stringify(round))
+      saveSpent(config.budget.state, budget.spent)
+    },
+    alert: async (alert) => {
+      console.log("SPV_RELAYER_ALERT", JSON.stringify(alert))
+      await sendAlert(config.alert, alert)
+    },
+  }
+  console.log("SPV_RELAYER_STARTED", JSON.stringify({
+    caller: key.address.toString(), contract, nodes: config.bitcoin.length, spent: budget.spent.length,
+  }))
+  await relay(io, {
+    refresh: config.refresh, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
+    keepRunning: true, until: () => false, stopped: () => stopping,
+  })
+  saveSpent(config.budget.state, budget.spent)
+  gateway.close()
+  console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length }))
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))) {
+  service(process.argv[2] ?? "").then(
+    () => process.exit(0),
+    (error) => {
+      console.log("SPV_RELAYER_FAILED", error instanceof Error ? error.message : String(error))
+      process.exit(1)
+    },
+  )
+}
