@@ -36,6 +36,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
   const { passwordFile: _, ...withoutPassword } = CONFIG.key
   const credential = { ...CONFIG, key: { ...withoutPassword, passwordCredential: "relayer-password" } }
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
+  const watched = { ...CONFIG, storageAlert: 8_640 }
+  assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
@@ -53,6 +55,9 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ plasmaLimit: "0" }, /positive plasma limit/],
     [{ budget: { gasPerDay: 0, state: "budget.json" } }, /daily gas budget/],
     [{ alert: [] }, /alert command/],
+    [{ storageAlert: 0 }, /storage alert/],
+    [{ storageAlert: 1.5 }, /storage alert/],
+    [{ storageAlert: "8640" }, /storage alert/],
   ]
   for (const [change, message] of broken) {
     assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), configError(message))
