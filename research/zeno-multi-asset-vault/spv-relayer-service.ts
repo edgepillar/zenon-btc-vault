@@ -3,7 +3,10 @@
 // `vault_evidence.spv_relayer` from one or more Bitcoin nodes, and runs the
 // relayer loop until SIGTERM or SIGINT.
 // It keeps its gas budget in a state file across restarts and hands each
-// alert, as one line of JSON on standard input, to its operator's command.
+// alert, as one line of JSON on standard input, to its operator's command,
+// such as vault_evidence/spv_alert.py, which posts it to a webhook. An alert
+// that the command does not take waits for the next round; it does not fail
+// the round.
 // It prints each round, call and alert as one line of JSON after a marker.
 // A configuration, key, interface or budget state that it cannot start with
 // ends it with exit status 78, so that a supervisor does not restart it
@@ -30,6 +33,11 @@ const run = promisify(execFile)
 const DAY_MS = 24 * 60 * 60 * 1000
 const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// The longest that the alert command may take for one alert. The webhook
+// command gives up within about 33 seconds.
+export const ALERT_TIMEOUT_MS = 60_000
+// The most alerts that wait for the alert command; past it the oldest go.
+export const ALERT_BACKLOG = 100
 // The exit status for what the service cannot start with, sysexits.h's
 // EX_CONFIG.
 export const EXIT_CONFIG = 78
@@ -189,17 +197,62 @@ export function saveSpent(path: string, spent: GasBudget["spent"]): void {
   renameSync(`${path}.next`, path)
 }
 
-// Hands one alert to the operator's command, which must exit with 0.
-export async function sendAlert(command: string[], alert: Alert): Promise<void> {
+// Hands one alert to the operator's command, which must exit with 0 within
+// `timeoutMs`. A command still running then is killed.
+export async function sendAlert(command: string[], alert: Alert, timeoutMs = ALERT_TIMEOUT_MS): Promise<void> {
   const [program, ...args] = command
   const child = spawn(program, args, { stdio: ["pipe", "ignore", "inherit"] })
-  const exited = new Promise<number | null>((resolve, reject) => {
-    child.once("error", reject)
-    child.once("close", resolve)
-  })
-  child.stdin.end(JSON.stringify(alert) + "\n")
-  const code = await exited
-  if (code !== 0) throw new Error(`The alert command exited with ${code}`)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    child.kill("SIGKILL")
+  }, timeoutMs)
+  try {
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", resolve)
+      // A command that exits without reading its input closes the pipe.
+      child.stdin.on("error", () => undefined)
+      child.stdin.end(JSON.stringify(alert) + "\n")
+    })
+    if (timedOut) throw new Error(`The alert command did not finish in ${timeoutMs} ms`)
+    if (code !== 0) throw new Error(`The alert command exited with ${code}`)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// The alerts on their way to the operator's command, in order. One that the
+// command does not take stays first and is tried again later, so a webhook
+// that is down delays the alerts behind it but loses none of the last
+// ALERT_BACKLOG.
+export class AlertOutbox {
+  readonly pending: Alert[] = []
+  dropped = 0
+  constructor(private readonly send: (alert: Alert) => Promise<void>, private readonly backlog = ALERT_BACKLOG) {}
+
+  add(alert: Alert): void {
+    this.pending.push(alert)
+    const over = this.pending.length - this.backlog
+    if (over > 0) {
+      this.pending.splice(0, over)
+      this.dropped += over
+    }
+  }
+
+  // Delivers the pending alerts in order, and stops at the first that the
+  // command does not take; returns its error.
+  async flush(): Promise<string | undefined> {
+    while (this.pending.length > 0) {
+      try {
+        await this.send(this.pending[0])
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+      this.pending.shift()
+    }
+    return undefined
+  }
 }
 
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
@@ -367,8 +420,24 @@ async function service(configPath: string): Promise<void> {
     return record.gasUsed
   }
 
+  const outbox = new AlertOutbox((alert) => sendAlert(config.alert, alert))
+  // Delivers the pending alerts. A failure is reported, not thrown, so that
+  // it does not fail the round.
+  const deliver = async () => {
+    const error = await outbox.flush()
+    if (error !== undefined) {
+      console.log("SPV_RELAYER_ALERT_UNDELIVERED", JSON.stringify({
+        pending: outbox.pending.length, dropped: outbox.dropped, error,
+      }))
+    }
+  }
   const io: RelayerIO = {
-    view, decide, submit,
+    // Each round first tries the alerts that are still pending.
+    view: async () => {
+      if (outbox.pending.length > 0) await deliver()
+      return await view()
+    },
+    decide, submit,
     waitForMomentum: async (at, timeoutMs) => {
       await until(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
     },
@@ -381,7 +450,8 @@ async function service(configPath: string): Promise<void> {
     },
     alert: async (alert) => {
       console.log("SPV_RELAYER_ALERT", JSON.stringify(alert))
-      await sendAlert(config.alert, alert)
+      outbox.add(alert)
+      await deliver()
     },
   }
   console.log("SPV_RELAYER_STARTED", JSON.stringify({
@@ -393,7 +463,8 @@ async function service(configPath: string): Promise<void> {
   })
   saveSpent(config.budget.state, budget.spent)
   gateway.close()
-  console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length }))
+  if (outbox.pending.length > 0) await deliver()
+  console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
 }
 
 const invoked = process.argv[1]
