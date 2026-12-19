@@ -1319,6 +1319,16 @@ took 87 minutes. The second instance's rounds that finalized blocks 48 and
 blocks 113 and 114, at 434 and 476, came when their delays ended, as there.
 [Devnet run at `979501b`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50409891530/job/155533376567)
 
+A run at `c20fcd5`, where the relayer also overtakes a best tip that its
+node's chain does not hold, found no such tip while nothing was pending. It
+made the same calls at the same inputs with the same gas as at `979501b`.
+From the first instance's finalization of block 96 on, the calls ran one
+batch later. The first instance's first run found its proposal waiting
+before the flow killed it, as at `ede64f9`, so that instance had one round
+more, and one round of the second instance came before the `extend` stage
+mined block 121. The flow took 85 minutes.
+[Devnet run at `c20fcd5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50425230133/job/155585044667)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
