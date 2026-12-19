@@ -404,12 +404,25 @@ mod vault {
         Ok((chain, proof))
     }
 
-    /// Records a heavier presented tip as the best tip.
+    /// Records a heavier presented tip as the best tip. A pending proposal
+    /// that the heavier chain does not hold is dropped, whichever call
+    /// presents that chain, so the proposal's branch can only move the
+    /// checkpoint after a new proposal's full delay.
     fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) {
         let tip = chain.tip();
         if BEST_HASH.may_load(ctx) != Some(Hash32::new(tip.hash)) {
             BEST_HASH.save(ctx, &Hash32::new(tip.hash));
             BEST_WORK.save(ctx, &work(tip.chain_work));
+            // Read the proposal's hash first, and its height, the first of
+            // its fields, only when one is pending.
+            if let Some(pending) = PENDING_HASH.may_load(ctx) {
+                let height = PENDING_FIELDS
+                    .may_load(ctx)
+                    .map(|fields| u32::from_be_bytes([fields[0], fields[1], fields[2], fields[3]]));
+                if height.and_then(|height| chain.hash_at(height)) != Some(pending.to_bytes()) {
+                    clear_pending(ctx);
+                }
+            }
         }
     }
 
@@ -838,14 +851,15 @@ mod vault {
         REFUND_ANCHOR_WORK.save(ctx, outpoint, &anchor_work);
     }
 
-    /// The active anchor, its height and recorded work, for a hold.
+    /// The active anchor, its height and recorded work, for a hold. A
+    /// claim does not stop a hold, which cancels it; a delivery does.
     fn holdable_anchor(
         ctx: &Ctx,
         outpoint: &(Hash32, u32),
         expected_revision: u64,
     ) -> Result<(Hash32, u32, U256), VaultError> {
-        if REFUND_CLAIMS.may_load(ctx, outpoint).is_some() {
-            return Err(VaultError::RefundAlreadyClaimed);
+        if REFUND_DELIVERIES.may_load(ctx, outpoint).is_some() {
+            return Err(VaultError::RefundDeliveryExists);
         }
         let anchor = REFUND_ANCHORS
             .may_load(ctx, outpoint)
@@ -865,20 +879,25 @@ mod vault {
         Ok((anchor, height, recorded))
     }
 
+    /// Puts the anchor on hold and cancels a claim against it. The owner
+    /// claims again once the refund is re-anchored or replaced, and the
+    /// delivery delay starts again, so it also covers the new record.
     fn put_on_hold(ctx: &mut Ctx, outpoint: &(Hash32, u32)) {
         REFUND_ANCHORS.save(ctx, outpoint, &Hash32::default());
         REFUND_ANCHOR_REVISIONS.save(ctx, outpoint, &ctx.input_index());
+        if REFUND_CLAIMS.may_load(ctx, outpoint).is_some() {
+            REFUND_CLAIMS.remove(ctx, outpoint);
+            REFUND_CLAIM_MOMENTUMS.remove(ctx, outpoint);
+        }
     }
 
-    /// The recorded refund of a held anchor, for a re-anchor.
+    /// The recorded refund of a held anchor, for a re-anchor. A hold
+    /// cancelled any claim, and no anchor goes on hold after a delivery.
     fn held_refund(
         ctx: &Ctx,
         outpoint: &(Hash32, u32),
         expected_revision: u64,
     ) -> Result<Hash32, VaultError> {
-        if REFUND_CLAIMS.may_load(ctx, outpoint).is_some() {
-            return Err(VaultError::RefundAlreadyClaimed);
-        }
         let anchor = REFUND_ANCHORS
             .may_load(ctx, outpoint)
             .ok_or(VaultError::RefundNotRecorded)?;
@@ -1124,7 +1143,7 @@ mod vault {
 
     /// Record the original owner's claim against the active anchor while
     /// the source deposit remains in custody. The claim's Momentum starts
-    /// the delivery delay.
+    /// the delivery delay. A hold cancels the claim.
     #[method]
     pub fn claim_refund(
         ctx: &mut Ctx,

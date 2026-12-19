@@ -479,15 +479,6 @@ fn spv_evidence_replaces_each_registrar_attestation() {
             (txid, 0u32, block, revision),
         )
         .assert_error(&VaultError::RefundAlreadyClaimed);
-    // A claim fixes the anchor that it used.
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "hold_bitcoin_refund",
-            (txid, 0u32, revision, hold.as_slice()),
-        )
-        .assert_error(&VaultError::RefundAlreadyClaimed);
 
     let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     domain
@@ -1262,6 +1253,173 @@ fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
     assert_eq!(receipt.outbox.len(), 1);
     assert_eq!(receipt.outbox[0].recipient, alice.address());
     assert_eq!(receipt.outbox[0].amount, amount);
+}
+
+#[test]
+fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let (txid, amount) = admitted_and_registered(&mut domain, &contract);
+    let record = bytes("record");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, hash("refund_block"), revision),
+        )
+        .assert_success();
+    let cancelled = outpoint_u64(&mut domain, &contract, 0x09, txid);
+
+    // After the claim, a heavier branch drops block 10 and confirms a
+    // fee-bumped refund at 11. Its hold cancels the claim.
+    let hold = bytes("replace_hold");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_success();
+    assert_eq!(outpoint_leaf(&mut domain, &contract, 0x09, txid), None);
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let replace = bytes("replace");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "replace_bitcoin_refund",
+            (txid, 0u32, revision, replace.as_slice()),
+        )
+        .assert_success();
+
+    // The cancelled claim delivers nothing, even after its delay.
+    at_momentum(&mut domain, DELIVERY_DELAY);
+    let delivery = bytes("replace_delivery");
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_refund_delivery",
+            (txid, 0u32, cancelled, delivery.as_slice()),
+        )
+        .assert_error(&VaultError::RefundClaimMismatch);
+    // The owner claims the replacement, whose delivery waits a full delay.
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, hash("replacement_block"), revision),
+        )
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, delivery.as_slice()),
+        )
+        .assert_error(&VaultError::DeliveryTooEarly);
+    at_momentum(&mut domain, 2 * DELIVERY_DELAY);
+    let receipt = domain.call(
+        &contract,
+        &relayer,
+        "approve_refund_delivery",
+        (txid, 0u32, claim_input, delivery.as_slice()),
+    );
+    receipt.assert_success();
+    assert_eq!(receipt.outbox.len(), 1);
+    assert_eq!(receipt.outbox[0].recipient, alice.address());
+    assert_eq!(receipt.outbox[0].amount, amount);
+    // No anchor goes on hold after the delivery.
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "hold_bitcoin_refund",
+            (txid, 0u32, revision, hold.as_slice()),
+        )
+        .assert_error(&VaultError::RefundDeliveryExists);
+}
+
+#[test]
+fn a_heavier_chain_from_any_call_drops_a_proposal_it_does_not_hold() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let alice = domain.account(0xA1);
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    // The private branch's tip is at 16, so it proposes its block 9.
+    let private = fork(&shared, 8);
+    let public = extend(&shared, 9);
+    domain
+        .call(
+            &contract,
+            &miner,
+            "advance_checkpoint",
+            (evidence(&private, &[]).as_slice(),),
+        )
+        .assert_success();
+    // An admission over the heavier public chain makes it the best tip,
+    // and the proposal that chain does not hold is gone.
+    let (admit_headers, admit_proof) = parts("admit");
+    assert_eq!(admit_headers, heights(&branch, 1, admit_headers.len() / 80));
+    at_momentum(&mut domain, 5);
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    let admit = evidence(&public, &admit_proof);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), payout, &admit),
+        )
+        .assert_success();
+    // A longer private branch cannot finalize it once the delay has passed.
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    let longer = mine(&private, 2, 5_000);
+    domain
+        .call(
+            &contract,
+            &miner,
+            "finalize_checkpoint",
+            (evidence(&longer, &[]).as_slice(),),
+        )
+        .assert_error(&VaultError::NoPendingCheckpoint);
+    // It must propose again and wait a full delay.
+    domain
+        .call(
+            &contract,
+            &miner,
+            "advance_checkpoint",
+            (evidence(&longer, &[]).as_slice(),),
+        )
+        .assert_success();
+    domain
+        .call(
+            &contract,
+            &miner,
+            "finalize_checkpoint",
+            (evidence(&longer, &[]).as_slice(),),
+        )
+        .assert_error(&VaultError::CheckpointTooEarly);
 }
 
 #[test]
