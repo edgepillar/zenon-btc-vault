@@ -887,7 +887,13 @@ Each round the relayer reads every block above the checkpoint from its
 node, but only by its 80-byte header, with `getblockheader`: the checkpoint
 calls present headers alone, and a whole mainnet block can take megabytes.
 [`spv_evidence.py`](../../vault_evidence/spv_evidence.py) reads headers
-alone for those calls as well.
+alone for those calls too, from just above the checkpoint, and for a hold.
+For a transaction proof it reads only the block that holds the transaction
+whole. A node with a transaction index names that block; otherwise the
+builder reads each block's list of transaction IDs, down from the tip, until
+it finds the transaction. The RPC client accepts up to 8 MB for that block,
+the hex of the largest block that Bitcoin allows, and 2 MiB for any other
+result.
 
 A relayer can read several nodes, with one `--rpc-port` and one `--cookie`
 for each. It decides from the heaviest chain among the nodes that hold the

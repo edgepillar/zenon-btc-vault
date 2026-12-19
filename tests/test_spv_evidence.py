@@ -66,24 +66,57 @@ def heights(name, first, last):
 
 
 class FakeRPC:
-    """Serves blocks from height 1 as Bitcoin Core's RPC does."""
+    """Serves blocks from height 1 as Bitcoin Core's RPC does, with a
+    transaction index if `index`."""
 
-    def __init__(self, chain_blocks):
+    def __init__(self, chain_blocks, index=False):
         self.hashes = [block.hash[::-1].hex() for block in chain_blocks]
         self.raw = {block.hash[::-1].hex(): block.raw.hex() for block in chain_blocks}
+        self.txids = {block.hash[::-1].hex(): [tx.txid[::-1].hex() for tx in block.transactions]
+                      for block in chain_blocks}
+        self.index = index
         self.methods = []
+        self.calls = []
 
-    def call(self, method, *params):
+    def call(self, method, *params, limit=None):
         self.methods.append(method)
+        self.calls.append((method, *params))
+        if method == "getblock" and params[1] == 0:
+            # A whole block may take more than the default limit.
+            assert limit == spv_evidence.BLOCK_RPC_LIMIT, limit
         if method == "getblockcount":
             return len(self.hashes)
         if method == "getblockhash":
             return self.hashes[params[0] - 1]
         if method == "getblock" and params[1] == 0:
             return self.raw[params[0]]
+        if method == "getblock" and params[1] == 1:
+            return {"tx": self.txids[params[0]]}
         if method == "getblockheader" and params[1:] == (False,):
             return self.raw[params[0]][:160]
+        if method == "getblockheader" and len(params) == 1:
+            height = self.hashes.index(params[0]) + 1
+            return {"height": height, "confirmations": len(self.hashes) - height + 1}
+        if method == "getrawtransaction" and params[1:] == (True,):
+            found = [block for block, txids in self.txids.items() if params[0] in txids]
+            if not (self.index and found):
+                raise RegtestError("getrawtransaction: RPC error -5")
+            return {"txid": params[0], "blockhash": found[0]}
         raise AssertionError(method)
+
+    def read(self, verbosity):
+        """The heights of the blocks read with `getblock` at `verbosity`."""
+        return [self.hashes.index(call[1]) + 1 for call in self.calls if call[0] == "getblock" and call[2] == verbosity]
+
+
+def run(rpc, *flags):
+    """The evidence CLI's output against `rpc`."""
+    argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", *flags]
+    output = io.StringIO()
+    with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \
+            mock.patch.object(sys, "argv", argv), redirect_stdout(output):
+        spv_evidence.main()
+    return json.loads(output.getvalue())
 
 
 class EncodingTests(unittest.TestCase):
@@ -178,9 +211,9 @@ class RelayerTests(unittest.TestCase):
         self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 114)), 48))
         # Past 185 records the payload is full; the rest waits for the next advance.
         longer = Chain(1, extended(MAIN, 100))
-        argument_185, stored = advance(longer, 0)
-        self.assertEqual((argument_185, stored), (evidence(longer.headers(1, 185)), 48))
-        self.assertEqual(len(argument_185), 2 + 185 * 44)
+        built185, stored = advance(longer, 0)
+        self.assertEqual((built185, stored), (evidence(longer.headers(1, 185)), 48))
+        self.assertEqual(len(built185), 2 + 185 * 44)
         self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
         # Two more advances along the fork propose blocks 96 and 113.
         self.assertEqual(advance(fork_chain(), 48), (evidence(heights("fork_headers", 49, 120)), 96))
@@ -251,14 +284,47 @@ class RelayerTests(unittest.TestCase):
             "method": "approve_final_refund_delivery",
             "evidence": final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_proof")).hex(),
         }
-        for heights_flag in (["--stored", "0,48,96,113"], ["--checkpoint", "113"]):
-            argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", *heights_flag,
-                    "approve_refund_delivery", "--txid", refund]
-            output = io.StringIO()
-            with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \
-                    mock.patch.object(sys, "argv", argv), redirect_stdout(output):
-                spv_evidence.main()
-            self.assertEqual(json.loads(output.getvalue()), expected)
+        for index in (False, True):
+            for heights_flag in (["--stored", "0,48,96,113"], ["--checkpoint", "113"]):
+                rpc = FakeRPC(FORK, index)
+                self.assertEqual(run(rpc, *heights_flag, "approve_refund_delivery", "--txid", refund), expected)
+                # Only the block that holds the refund, at 109, is read whole.
+                # Without an index, the transaction lists are read down to it.
+                self.assertEqual(rpc.read(0), [109])
+                self.assertEqual(rpc.read(1), [] if index else list(range(120, 108, -1)))
+                self.assertEqual(min(call[1] for call in rpc.calls if call[0] == "getblockhash"), 109)
+
+    def test_reads_one_block_whole_for_a_proof(self):
+        funding = argument("funding_txid")
+        stored = [0, 48, 96]
+        whole = Chain(1, MAIN)
+        for index in (False, True):
+            # A block above the checkpoint takes headers from just above it.
+            rpc = FakeRPC(MAIN, index)
+            method, built = prove(whole, "admit_funding", stored, txid=funding)
+            self.assertEqual(run(rpc, "--checkpoint", "96", "admit_funding", "--txid", funding[::-1].hex()),
+                             {"method": method, "evidence": built.hex()})
+            height = whole.locate(funding)[0]
+            self.assertEqual(rpc.read(0), [height])
+            self.assertEqual(min(call[1] for call in rpc.calls if call[0] == "getblockhash"), 97)
+            # A transaction below the first checkpoint cannot be proven.
+            rpc = FakeRPC(MAIN, index)
+            with self.assertRaisesRegex(LookupError, "below" if index else "not in the loaded blocks"):
+                run(rpc, "--checkpoint", "113", "--first-checkpoint", str(height), "admit_funding",
+                    "--txid", funding[::-1].hex())
+            self.assertEqual(rpc.read(0), [])
+        # A hold proves only that the chain moved on, so it reads headers.
+        for checkpoint, anchor in ((113, 100), (96, 100)):
+            rpc = FakeRPC(MAIN)
+            stored = spv_evidence.stored_checkpoints(checkpoint)
+            method, built = prove(whole, "hold_bitcoin_refund", stored, height=anchor)
+            self.assertEqual(run(rpc, "--checkpoint", str(checkpoint), "hold_bitcoin_refund",
+                                 "--anchor-height", str(anchor)), {"method": method, "evidence": built.hex()})
+            self.assertNotIn("getblock", rpc.methods)
+            self.assertEqual(min(call[1] for call in rpc.calls if call[0] == "getblockhash"),
+                             min(anchor, checkpoint + 1))
+        with self.assertRaisesRegex(RegtestError, "hold takes the anchor height"):
+            run(FakeRPC(MAIN), "--checkpoint", "96", "hold_bitcoin_refund", "--txid", funding[::-1].hex())
 
     def test_answers_a_proposal_over_rpc(self):
         argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--checkpoint", "96",
@@ -273,6 +339,8 @@ class RelayerTests(unittest.TestCase):
             "held": True, "checkpoint": 113,
         })
         self.assertNotIn("getblock", rpc.methods)
+        # The checkpoint calls read from just above the checkpoint.
+        self.assertEqual(min(call[1] for call in rpc.calls if call[0] == "getblockhash"), 97)
         with mock.patch.object(sys, "argv", argv[:-2]), self.assertRaisesRegex(RegtestError, "--pending-hash"):
             spv_evidence.main()
 
