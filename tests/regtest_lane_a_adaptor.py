@@ -6,6 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 
@@ -32,6 +33,7 @@ from regtest_taproot import (
     vault_descriptor,
 )
 from tests.regtest_lane_a_timing import require_refusal
+from vault_evidence.lane_a_peer import PEER_REQUESTS
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
@@ -40,37 +42,85 @@ SPONSOR_CONFLICT_FEE_SATS = 20_000
 BACKUP_SPONSOR_FEE_SATS = 12_000
 
 
+def channel(stream):
+    """A request function over one line-delimited JSON stream to a signer."""
+    def invoke(op, *, error=None, **fields):
+        request = json.dumps({"op": op, **fields}, separators=(",", ":"))
+        require(len(request) < 8_192, "Oversize adaptor request")
+        stream.write(request + "\n")
+        stream.flush()
+        response = stream.readline(8_193)
+        require(0 < len(response) <= 8_192 and response.endswith("\n"), "Invalid adaptor response")
+        response = json.loads(response)
+        if error:
+            require(response == {"error": error}, f"Expected adaptor refusal: {error}")
+        else:
+            require(set(response) == {"result"}, f"Adaptor operation failed: {response.get('error', op)}")
+            return response["result"]
+    return invoke
+
+
+class ProcessStream:
+    def __init__(self, process):
+        self.process = process
+
+    def write(self, line):
+        self.process.stdin.write(line)
+
+    def flush(self):
+        self.process.stdin.flush()
+
+    def readline(self, limit):
+        return self.process.stdout.readline(limit)
+
+
+def stop(process, name, expected=0):
+    process.stdin.close()
+    try:
+        status = process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise RegtestError(f"{name} did not stop")
+    require(status == expected, f"{name} exited unexpectedly")
+
+
 @contextmanager
 def adaptor_cli(executable, *arguments, crash_on_exit=False):
     with subprocess.Popen([str(executable), *map(str, arguments)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True) as process:
-        def invoke(op, *, error=None, **fields):
-            request = json.dumps({"op": op, **fields}, separators=(",", ":"))
-            require(len(request) < 8_192, "Oversize adaptor request")
-            process.stdin.write(request + "\n")
-            process.stdin.flush()
-            response = process.stdout.readline(8_193)
-            require(0 < len(response) <= 8_192 and response.endswith("\n"), "Invalid adaptor response")
-            response = json.loads(response)
-            if error:
-                require(response == {"error": error}, f"Expected adaptor refusal: {error}")
-            else:
-                require(set(response) == {"result"}, f"Adaptor operation failed: {response.get('error', op)}")
-                return response["result"]
-
         try:
-            yield invoke
+            yield channel(ProcessStream(process))
         finally:
             if crash_on_exit:
                 process.kill()
-            process.stdin.close()
-            try:
-                status = process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-                raise RegtestError("Adaptor CLI did not stop")
-            require(status == (-signal.SIGKILL if crash_on_exit else 0), "Adaptor CLI exited unexpectedly")
+            stop(process, "Adaptor CLI", -signal.SIGKILL if crash_on_exit else 0)
+
+
+@contextmanager
+def counterparty_party(executable, state):
+    """The counterparty in a process of its own, which the depositor reaches only over TCP.
+
+    The depositor's requests of the signing round go over the connection. The counterparty's own requests, to
+    create the secret, adapt and abort, go to the process as its operator's.
+    """
+    command = [sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(executable), "counterparty", str(state)]
+    with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+        try:
+            announcement = process.stdout.readline(8_193)
+            require(announcement.endswith("\n"), "The counterparty did not announce its port")
+            port = json.loads(announcement)["port"]
+            with socket.create_connection(("127.0.0.1", port), timeout=30) as connection, \
+                    connection.makefile("rw", encoding="ascii", newline="\n") as stream:
+                peer, operator = channel(stream), channel(ProcessStream(process))
+
+                def invoke(op, **fields):
+                    return (peer if op in PEER_REQUESTS else operator)(op, **fields)
+                invoke.peer = peer
+                yield invoke
+        finally:
+            stop(process, "Counterparty party")
 
 
 def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
@@ -376,8 +426,11 @@ def serve(executable, bitcoind, datadir, scenario):
     bitcoin_data = datadir / "bitcoin"
     for directory in (depositor_state, counterparty_state, bitcoin_data):
         directory.mkdir(mode=0o700)
-    with adaptor_cli(executable, "counterparty", counterparty_state) as counterparty:
+    with counterparty_party(executable, counterparty_state) as counterparty:
         point = counterparty("new_secret")["point"]
+        # The depositor's connection cannot make the requests that only the counterparty may make.
+        for op in ("new_secret", "adapt", "abort"):
+            counterparty.peer(op, error="not_offered_to_peer")
         print(json.dumps({"point": point}), flush=True)
         line = sys.stdin.readline(8_193)
         require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon lock observation")
