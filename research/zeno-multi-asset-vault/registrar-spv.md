@@ -887,7 +887,13 @@ Each round the relayer reads every block above the checkpoint from its
 node, but only by its 80-byte header, with `getblockheader`: the checkpoint
 calls present headers alone, and a whole mainnet block can take megabytes.
 [`spv_evidence.py`](../../vault_evidence/spv_evidence.py) reads headers
-alone for those calls as well.
+alone for those calls too, from just above the checkpoint, and for a hold.
+For a transaction proof it reads only the block that holds the transaction
+whole. A node with a transaction index names that block; otherwise the
+builder reads each block's list of transaction IDs, down from the tip, until
+it finds the transaction. The RPC client accepts up to 8 MB for that block,
+the hex of the largest block that Bitcoin allows, and 2 MiB for any other
+result.
 
 A relayer can read several nodes, with one `--rpc-port` and one `--cookie`
 for each. It decides from the heaviest chain among the nodes that hold the
@@ -1365,6 +1371,17 @@ instance had one round fewer. Every other round's action, target and
 alerts were as there, its Momentums came 9 or 10 later, and the flow took
 84 minutes.
 [Devnet run at `1e708e4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50488206038/job/155784845019)
+
+A run at `231ce93`, where the evidence builder reads the blocks above the
+checkpoint by their headers and only the proven block whole, made the same
+calls at the same inputs with the same evidence sizes and gas as at
+`1e708e4`, in the same batches, and its proposals and checkpoints held the
+same blocks. The first instance's first run again found its proposal
+waiting before the flow killed it, as at `be3c9f5`, so that instance had
+one round more than at `1e708e4`. Every other round's action, target and
+alerts were as there, its Momentums came 4 to 7 later, and the flow took
+84 minutes.
+[Devnet run at `231ce93`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50500131926/job/155821431274)
 
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept

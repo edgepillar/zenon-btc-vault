@@ -19,6 +19,12 @@ proven with final evidence: headers from the block up to the lowest stored
 checkpoint at or above it. The pinned SDK caps a call payload at 8,192
 bytes, so the builder refuses evidence that the call cannot carry.
 
+A proof draws on the transactions of one block, and evidence otherwise
+carries headers alone, so the builder reads the blocks it presents by their
+80-byte headers and only the block that holds the proven transaction whole.
+It finds that block through the node's transaction index, if the node keeps
+one, or else by reading each block's transaction list down from the tip.
+
 The contract keeps the hashes of its first checkpoint, of every multiple of
 MAX_ADVANCE that the checkpoint has passed, and of the current checkpoint,
 so the current height alone gives the stored heights.
@@ -30,7 +36,7 @@ from hashlib import sha256
 from pathlib import Path
 from struct import pack
 
-from regtest import BitcoinRPC, require
+from regtest import BitcoinRPC, RegtestError, require
 
 
 HEADER_SIZE = 80
@@ -165,6 +171,11 @@ def merkle_branch(leaves, index):
     return branch
 
 
+# Bitcoin Core sends a whole block as hex: up to twice the 4,000,000 bytes
+# that a block may take, with room for the JSON around it.
+BLOCK_RPC_LIMIT = 2 * 4_000_000 + 1024
+
+
 class Block:
     def __init__(self, raw):
         require(len(raw) > HEADER_SIZE, "Truncated Bitcoin block")
@@ -206,19 +217,20 @@ class Chain:
         self.blocks = blocks
 
     @classmethod
-    def from_rpc(cls, rpc, start, end=None, headers=False):
+    def from_rpc(cls, rpc, start, end=None, headers=False, whole=()):
         """The node's active chain from `start` to `end` or its tip. With
         `headers`, it reads each block's 80-byte header and not the whole
-        block, which on mainnet can take megabytes."""
+        block, which on mainnet can take megabytes, except at the heights in
+        `whole`."""
         end = rpc.call("getblockcount") if end is None else end
         require(0 <= start <= end, "Expected a block range on the node's chain")
-        if headers:
-            blocks = [Header(bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False)))
-                      for height in range(start, end + 1)]
-        else:
-            blocks = [Block(bytes.fromhex(rpc.call("getblock", rpc.call("getblockhash", height), 0)))
-                      for height in range(start, end + 1)]
-        return cls(start, blocks)
+
+        def read(height):
+            block_hash = rpc.call("getblockhash", height)
+            if headers and height not in whole:
+                return Header(bytes.fromhex(rpc.call("getblockheader", block_hash, False)))
+            return Block(bytes.fromhex(rpc.call("getblock", block_hash, 0, limit=BLOCK_RPC_LIMIT)))
+        return cls(start, [read(height) for height in range(start, end + 1)])
 
     @property
     def tip_height(self):
@@ -233,13 +245,37 @@ class Chain:
         return b"".join(self.block(height).header for height in range(first, last + 1))
 
     def locate(self, txid):
-        require(all(block.transactions is not None for block in self.blocks),
-                "The chain was read by its headers alone")
-        for offset, block in enumerate(self.blocks):
+        """The height and index of `txid` among the blocks read whole."""
+        whole = [(offset, block) for offset, block in enumerate(self.blocks) if block.transactions is not None]
+        require(whole, "The chain was read by its headers alone")
+        for offset, block in whole:
             for index, transaction in enumerate(block.transactions):
                 if transaction.txid == txid:
                     return self.start + offset, index
         raise LookupError("The transaction is not in the loaded blocks")
+
+
+def find_transaction(rpc, txid, low, end):
+    """The height of the block from `low` to `end` on the node's active chain
+    that holds `txid`. A node with a transaction index names the block;
+    otherwise each block's transaction list is read, down from `end`, which
+    finds a recent transaction within a few blocks."""
+    shown = txid[::-1].hex()
+    try:
+        block_hash = rpc.call("getrawtransaction", shown, True).get("blockhash")
+    except RegtestError:
+        block_hash = None
+    if block_hash is not None:
+        header = rpc.call("getblockheader", block_hash)
+        if header["confirmations"] > 0:
+            if low <= header["height"] <= end:
+                return header["height"]
+            if header["height"] < low:
+                raise LookupError("The transaction is below the loaded blocks")
+    for height in range(end, low - 1, -1):
+        if shown in rpc.call("getblock", rpc.call("getblockhash", height), 1)["tx"]:
+            return height
+    raise LookupError("The transaction is not in the loaded blocks")
 
 
 def _sized(data):
@@ -408,7 +444,20 @@ def main():
     else:
         stored = sorted({int(height) for height in args.stored.split(",")})
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
-    chain = Chain.from_rpc(rpc, stored[0] + 1, headers=args.call in CHECKPOINT_CALLS)
+    txid = bytes.fromhex(args.txid)[::-1] if args.txid else None
+    # Evidence presents headers from the block it proves, or from just above
+    # the checkpoint when that block is higher, so only the block that holds
+    # the transaction is read whole.
+    low, above = stored[0] + 1, stored[-1] + 1
+    if args.call in CHECKPOINT_CALLS:
+        chain = Chain.from_rpc(rpc, above, headers=True)
+    elif txid is None or args.call == "hold_bitcoin_refund":
+        start = low if args.anchor_height is None else max(low, min(args.anchor_height, above))
+        chain = Chain.from_rpc(rpc, start, headers=True)
+    else:
+        end = rpc.call("getblockcount")
+        height = find_transaction(rpc, txid, low, end)
+        chain = Chain.from_rpc(rpc, min(height, above), end, headers=True, whole={height})
     if args.call == "answer_proposal":
         method, argument, held, checkpoint = answer_proposal(
             chain, stored[-1], args.pending_height, bytes.fromhex(args.pending_hash))
@@ -418,7 +467,6 @@ def main():
         argument, checkpoint = advance(chain, stored[-1])
         print(json.dumps({"method": args.call, "evidence": argument.hex(), "checkpoint": checkpoint}))
         return
-    txid = bytes.fromhex(args.txid)[::-1] if args.txid else None
     method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height)
     print(json.dumps({"method": method, "evidence": argument.hex()}))
 
