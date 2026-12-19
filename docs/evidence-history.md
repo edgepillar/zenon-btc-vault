@@ -391,6 +391,18 @@ this receipt; `registrar-spv.md` cites the run from `848cde0` on.
 [2026-12-19 txid depth manifest](evidence-archive-manifest-2026-12-19-spv-txid-depth.json) ·
 [2026-12-19 txid depth checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-txid-depth)
 
+On 2026-12-19 a twenty-seventh supplement added the twenty-fifth devnet run
+with its receipt artifact. It is the first run in which a hold cancels a
+refund claim instead of being refused by it, and every call that presents a
+heavier chain drops a proposal that chain does not hold. The run made the
+same calls at the same inputs with the same evidence sizes as the
+twenty-fourth, and its proposals and checkpoints held the same blocks. The
+hold cost 70,071 gas more and the two re-anchors about 46,580 less. The
+repository keeps no copy of this receipt; `registrar-spv.md` cites the run
+from `b2d36b5` on.
+[2026-12-19 claim and proposal manifest](evidence-archive-manifest-2026-12-19-spv-claim-proposal.json) ·
+[2026-12-19 claim and proposal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-claim-proposal)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
