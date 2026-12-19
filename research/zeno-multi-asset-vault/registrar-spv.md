@@ -923,12 +923,14 @@ holds the proposal, so the finalization presents the chain once the delay
 ends, as an `overtake`.
 
 A proposal that moves the checkpoint fewer blocks than the refresh interval
-is not one the relayer makes. It may come from a caller who cut the chain
-to hold the checkpoint back, so the relayer does not wait out its delay
-with one read: it reads its node again after each interval and answers
-with `raise` once its chain reaches the full move, which the vault lets
-replace a shorter proposal on the same chain. A spent budget withholds a
-`raise`, since the short proposal still moves the checkpoint.
+is not one that the relayer's `advance` makes. It may come from a caller who
+cut the chain to hold the checkpoint back, or from a `replace` or
+`overtake`, so the relayer does not wait out its delay with one read: it
+reads its node again after each interval and answers with `raise` once its
+chain reaches the full move, which the vault lets replace a shorter
+proposal on the same chain. The raise restarts the delay but moves the
+checkpoint 48 blocks. A spent budget withholds it, since the short proposal
+still moves the checkpoint.
 [`test_spv_relayer.py`](../../tests/test_spv_relayer.py) checks each action
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.

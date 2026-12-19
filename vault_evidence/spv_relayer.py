@@ -46,11 +46,11 @@ relayer's own proposal waits out its delay, no advance can present a chain
 that holds it, so its finalization presents the chain once the delay ends,
 as an `overtake`, which a spent gas budget does not withhold.
 
-A pending checkpoint that moves fewer than `refresh` blocks is not one the
-relayer proposes. A caller may have cut the chain just above the checkpoint
-to hold it back one block per delay, so the relayer raises it to the full
-move once its node's chain reaches it, which the vault allows on the same
-chain.
+A pending checkpoint that moves fewer than `refresh` blocks is not one that
+an `advance` proposes. A caller may have cut the chain just above the
+checkpoint to hold it back one block per delay, or a `replace` or
+`overtake` proposed it, so the relayer raises it to the full move once its
+node's chain reaches it, which the vault allows on the same chain.
 
 Fork choice in the vault compares chain work, so the decision computes the
 work of the headers an advance would present, from the checkpoint's work.
@@ -172,7 +172,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
             due = pending.momentum + CHECKPOINT_DELAY
             if state.momentum < due:
                 # A proposal shorter than the refresh interval is not one
-                # this relayer makes; a caller may have cut the chain to
+                # that an advance makes; a caller may have cut the chain to
                 # hold the checkpoint back. The vault lets the full move
                 # replace it on the same chain, so the relayer reads its node
                 # again until it can.
