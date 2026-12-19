@@ -366,6 +366,19 @@ from `ee49500` on.
 [2026-12-19 relayer headers manifest](evidence-archive-manifest-2026-12-19-spv-relayer-headers.json) ·
 [2026-12-19 relayer headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-headers)
 
+On 2026-12-19 a twenty-fifth supplement added the twenty-third devnet run
+with its receipt artifact. It is the first run in which the evidence
+builder reads the blocks above the checkpoint by their headers and only the
+block that holds the proven transaction whole. The run made the same calls
+at the same inputs with the same evidence sizes and gas as the
+twenty-second, in the same batches, and its proposals and checkpoints held
+the same blocks. The first instance's first run found its proposal waiting
+before the flow killed it, so that instance had one round more. The
+repository keeps no copy of this receipt; `registrar-spv.md` cites the run
+from `d2b5268` on.
+[2026-12-19 evidence one block manifest](evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json) ·
+[2026-12-19 evidence one block checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-evidence-one-block)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
