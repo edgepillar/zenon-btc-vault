@@ -379,6 +379,18 @@ from `d2b5268` on.
 [2026-12-19 evidence one block manifest](evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json) ·
 [2026-12-19 evidence one block checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-evidence-one-block)
 
+On 2026-12-19 a twenty-sixth supplement added the twenty-fourth devnet run
+with its receipt artifact. It is the first run in which every txid proof
+also proves the block's coinbase through a branch of the same depth, so a
+64-byte transaction cannot pass as an inner node of the block's Merkle
+tree. The run made the same calls at the same inputs as the twenty-third,
+and its proposals and checkpoints held the same blocks. Each admission
+carried 172 bytes more and each re-anchor and delivery 38 more, and those
+calls cost about 0.11 million gas more. The repository keeps no copy of
+this receipt; `registrar-spv.md` cites the run from `848cde0` on.
+[2026-12-19 txid depth manifest](evidence-archive-manifest-2026-12-19-spv-txid-depth.json) ·
+[2026-12-19 txid depth checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-txid-depth)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
