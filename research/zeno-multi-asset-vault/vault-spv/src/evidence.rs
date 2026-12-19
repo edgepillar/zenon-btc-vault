@@ -8,13 +8,19 @@ use crate::Error;
 /// commitment header.
 const WITNESS_COMMITMENT: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
 
-/// A transaction and its txid branch in a block of the presented chain.
+/// A transaction and its txid branch in a block of the presented chain,
+/// with the block's coinbase and its txid branch, which fix the tree's
+/// depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TxProof<'a> {
     /// Height of the block, which must lie in the presented headers.
     pub height: u32,
     /// Position of the transaction in the block.
     pub index: u32,
+    /// The coinbase transaction, with or without its witness.
+    pub coinbase: &'a [u8],
+    /// The coinbase's txid branch, as deep as the transaction's.
+    pub coinbase_branch: &'a [u8],
     /// Sibling hashes from the leaf level upwards.
     pub branch: &'a [u8],
     /// The transaction, with or without its witnesses.
@@ -83,19 +89,24 @@ impl<'a> Cursor<'a> {
 }
 
 impl<'a> TxProof<'a> {
-    /// Reads `height u32 | index u32 | depth u8 | branch | tx_len u16 | tx`,
-    /// integers big-endian as in Zeno call arguments.
+    /// Reads `height u32 | index u32 | depth u8 | coinbase_branch | branch |
+    /// coinbase_len u16 | coinbase | tx_len u16 | tx`, integers big-endian
+    /// as in Zeno call arguments.
     pub fn decode(bytes: &'a [u8]) -> Result<Self, Error> {
         let mut cursor = Cursor(bytes);
         let height = cursor.u32()?;
         let index = cursor.u32()?;
         let depth = usize::from(cursor.take(1)?[0]);
+        let coinbase_branch = cursor.take(32 * depth)?;
         let branch = cursor.take(32 * depth)?;
+        let coinbase = cursor.sized()?;
         let tx = cursor.sized()?;
         cursor.finish()?;
         Ok(Self {
             height,
             index,
+            coinbase,
+            coinbase_branch,
             branch,
             tx,
         })
@@ -200,12 +211,52 @@ impl<'a> HeaderChain<'a> {
     }
 }
 
+/// Proves the block's coinbase at position 0 through a branch of
+/// `branch_len` bytes, as long as the other branch that the proof carries.
+///
+/// A branch alone does not show how deep the tree is. Below a real 64-byte
+/// transaction, a branch one level deeper reaches a leaf that no block
+/// holds (CVE-2017-12842). A coinbase's first 32 bytes are fixed, its
+/// version followed by one input and 27 zero bytes of the null outpoint, so
+/// no transaction can sit below it, and the 64-byte check keeps an inner
+/// node from posing as one. Its branch therefore has the tree's depth, and
+/// so must the other.
+fn prove_coinbase<'a>(
+    merkle_root: &[u8; 32],
+    coinbase: &'a [u8],
+    coinbase_branch: &[u8],
+    branch_len: usize,
+) -> Result<Transaction<'a>, Error> {
+    if coinbase_branch.len() != branch_len {
+        return Err(Error::MerkleMismatch);
+    }
+    let coinbase = parse_leaf(coinbase)?;
+    let input = coinbase.input(0).ok_or(Error::Malformed)?;
+    if coinbase.input_count() != 1 || input.prev_txid != &[0; 32] || input.prev_vout != u32::MAX {
+        return Err(Error::NotCoinbase);
+    }
+    if branch_root(coinbase.txid(), 0, coinbase_branch)? != *merkle_root {
+        return Err(Error::MerkleMismatch);
+    }
+    Ok(coinbase)
+}
+
 /// Proves a transaction's txid against a block header's Merkle root.
 pub(crate) fn prove_txid<'a>(
     merkle_root: &[u8; 32],
     proof: &TxProof<'a>,
 ) -> Result<(Transaction<'a>, [u8; 32]), Error> {
     let tx = parse_leaf(proof.tx)?;
+    // Position 0 is the coinbase, which no call proves.
+    if proof.index == 0 {
+        return Err(Error::MerkleMismatch);
+    }
+    prove_coinbase(
+        merkle_root,
+        proof.coinbase,
+        proof.coinbase_branch,
+        proof.branch.len(),
+    )?;
     let txid = tx.txid();
     if branch_root(txid, proof.index, proof.branch)? != *merkle_root {
         return Err(Error::MerkleMismatch);
@@ -221,17 +272,15 @@ pub(crate) fn prove_wtxid<'a>(
 ) -> Result<(Transaction<'a>, [u8; 32]), Error> {
     // Equal depths bind both branches to one tree, and position 0 is
     // the coinbase, whose wtxid is defined as zero.
-    if proof.index == 0 || proof.branch.len() != proof.coinbase_branch.len() {
+    if proof.index == 0 {
         return Err(Error::MerkleMismatch);
     }
-    let coinbase = parse_leaf(proof.coinbase)?;
-    let input = coinbase.input(0).ok_or(Error::Malformed)?;
-    if coinbase.input_count() != 1 || input.prev_txid != &[0; 32] || input.prev_vout != u32::MAX {
-        return Err(Error::WitnessCommitment);
-    }
-    if branch_root(coinbase.txid(), 0, proof.coinbase_branch)? != *merkle_root {
-        return Err(Error::MerkleMismatch);
-    }
+    let coinbase = prove_coinbase(
+        merkle_root,
+        proof.coinbase,
+        proof.coinbase_branch,
+        proof.branch.len(),
+    )?;
     // BIP141: the commitment is the last output that carries the prefix.
     let commitment = coinbase
         .outputs()

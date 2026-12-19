@@ -172,7 +172,13 @@ fn final_proofs_keep_the_sixty_four_byte_guard() {
     let chain = &scenario.chain;
     let linked = headers(chain, 4, 12);
     let final_chain = FinalChain::verify(&linked, 12, &hash(chain, 12)).unwrap();
-    let encoded = encode_tx_proof(4, 1, &[0; 32], &serialize(&sixty_four_byte_transaction()));
+    let encoded = encode_tx_proof(
+        &chain.blocks[4],
+        4,
+        1,
+        &txid_branch(&chain.blocks[4], 1),
+        &serialize(&sixty_four_byte_transaction()),
+    );
     assert_eq!(
         final_chain
             .verify_transaction(&TxProof::decode(&encoded).unwrap())
@@ -303,4 +309,20 @@ fn a_full_final_link_carries_a_refund_from_a_fourteen_level_block() {
         },
     )
     .unwrap();
+
+    // A final re-anchor or delivery proves the refund by its txid and also
+    // carries an eight-byte argument. Its proof has no reserved value and
+    // carries the refund without its witness.
+    let txid_proof = tx_proof(&chain, refund.compute_txid());
+    let witness = serialize(&refund).len() - serialize(&strip(&refund)).len();
+    assert_eq!(proof.len() - txid_proof.len(), 32 + witness);
+    let mut txid_evidence = top.to_be_bytes().to_vec();
+    txid_evidence.extend(linked_evidence(&linked, &txid_proof));
+    let room = MAX_PAYLOAD - (txid_evidence.len() + REPLACE_OVERHEAD);
+    assert_eq!((witness, room), (139, 163));
+    let (_, _, rest) = split_final_evidence(&txid_evidence).unwrap();
+    let inclusion = final_chain
+        .verify_transaction(&TxProof::decode(rest).unwrap())
+        .unwrap();
+    assert_eq!(inclusion.txid, refund.compute_txid().to_byte_array());
 }
