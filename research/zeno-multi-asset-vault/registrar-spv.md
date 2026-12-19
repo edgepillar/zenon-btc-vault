@@ -328,9 +328,10 @@ of three minutes turns the hour's 12 years and 190,000 BTC for that pool
 into 11 years and 170,000 BTC. While the relayer's own proposal waits out
 its delay, no advance can present a chain that holds the proposal, so
 against a forged refund it may present its chain only at the finalization,
-up to 30 Momentums after the claim. The ten-minute delivery row barely
-depends on its delay either: with none, a 10 percent pool still needs about
-330 days and 15,000 BTC instead of 360 days and 16,000 BTC.
+up to 30 Momentums after the claim. A spent gas budget does not withhold
+that finalization. The ten-minute delivery row barely depends on its delay
+either: with none, a 10 percent pool still needs about 330 days and 15,000
+BTC instead of 360 days and 16,000 BTC.
 [`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
 a simulation and requires the committed [`report.txt`](delay-race/report.txt).
 Another strategy may do better, so each entry bounds from above the
@@ -855,9 +856,9 @@ vault's fork choice does, and returns one action:
 
 | Action | When | Call |
 | --- | --- | --- |
-| `finalize` | The node's chain holds the pending checkpoint, and its delay has passed | `finalize_checkpoint` |
+| `finalize` | The node's chain holds the pending checkpoint and the vault's best tip, and the delay has passed | `finalize_checkpoint` |
 | `replace` | The node's chain does not hold the pending checkpoint and is heavier than the vault's best tip | `advance_checkpoint` |
-| `overtake` | Nothing is pending, and the node's chain does not hold the vault's best tip and is heavier | `advance_checkpoint` |
+| `overtake` | The node's chain does not hold the vault's best tip and is heavier, and either nothing is pending or the node's chain holds the pending checkpoint and its delay has passed | `advance_checkpoint`, or `finalize_checkpoint` with a pending checkpoint |
 | `advance` | Nothing is pending, and the checkpoint can move at least the refresh interval | `advance_checkpoint` |
 | `wait` | The pending checkpoint's delay has not passed, and the action names the Momentum at which it ends; or the node's chain does not hold the pending checkpoint or the best tip but is too short to advance | None |
 | `behind` | The vault has seen a chain at least as heavy as the node's, or the node has no block above the checkpoint while a pending checkpoint or the best tip is above it | None |
@@ -877,7 +878,7 @@ vault, so an `overtake` presents the node's chain once it is heavier,
 however few blocks the checkpoint then moves. While the relayer's own
 proposal waits out its delay, `advance_checkpoint` refuses a chain that
 holds the proposal, so the finalization presents the chain once the delay
-ends.
+ends, as an `overtake`.
 [`test_spv_relayer.py`](../../tests/test_spv_relayer.py) checks each action
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.

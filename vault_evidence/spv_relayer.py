@@ -10,10 +10,12 @@ Bitcoin node and returns one action:
 - `replace`: the node's chain does not hold the pending checkpoint and is
   heavier than the vault's best tip, so `advance_checkpoint` with that chain
   replaces the proposal and restarts its delay;
-- `overtake`: nothing is pending, the node's chain does not hold the vault's
-  best tip and is heavier, so `advance_checkpoint` with that chain makes it
-  the best tip, however few blocks the checkpoint moves, and a chain that
-  someone else presented can no longer pass fork choice;
+- `overtake`: the node's chain does not hold the vault's best tip and is
+  heavier, so that chain becomes the best tip and a chain that someone else
+  presented can no longer pass fork choice. With nothing pending,
+  `advance_checkpoint` presents it, however few blocks the checkpoint moves.
+  With a pending checkpoint that the node's chain holds, whose delay has
+  passed, `finalize_checkpoint` presents it;
 - `advance`: nothing is pending and the node's chain lets the checkpoint move
   at least `refresh` blocks, so `advance_checkpoint` proposes a checkpoint;
 - `wait`: the node's chain holds the pending checkpoint but the delay has not
@@ -35,7 +37,8 @@ someone presented in another call, such as a refund's record on a private
 branch. That chain passes fork choice until a heavier one reaches the vault,
 and the delivery delay counts on relayers to present one in time. While the
 relayer's own proposal waits out its delay, no advance can present a chain
-that holds it, so its finalization presents the chain once the delay ends.
+that holds it, so its finalization presents the chain once the delay ends,
+as an `overtake`, which a spent gas budget does not withhold.
 
 Fork choice in the vault compares chain work, so the decision computes the
 work of the headers an advance would present, from the checkpoint's work.
@@ -146,6 +149,10 @@ def decide(chain, state, refresh=MAX_ADVANCE):
     best_work = state.checkpoint_work if state.best_work is None else state.best_work
     heavier = tip_work > best_work or (tip_work == best_work and tip_hash == best_hash)
     proposed = min(last - CHECKPOINT_DEPTH, state.checkpoint + MAX_ADVANCE)
+    # A best tip that the node's chain does not hold came from a chain that
+    # another call presented, such as a refund's record on a private branch.
+    off_chain = state.best_hash not in (None, state.checkpoint_hash) and all(
+        block.hash != state.best_hash for block in chain.blocks)
 
     if pending is not None:
         held = pending.height <= chain.tip_height and chain.block(pending.height).hash == pending.hash
@@ -157,6 +164,12 @@ def decide(chain, state, refresh=MAX_ADVANCE):
             if not heavier:
                 return Action("behind", "The vault has seen a chain at least as heavy as the node's")
             argument, _ = advance(chain, state.checkpoint)
+            if off_chain:
+                # While the proposal waited, no advance could present a chain
+                # that holds it, so the finalization is the overtake.
+                return Action("overtake", "The node's chain holds the pending checkpoint, whose delay has passed, "
+                              "but not the vault's best tip, and is heavier", "finalize_checkpoint", argument,
+                              pending.height)
             return Action("finalize", "The node's chain holds the pending checkpoint and its delay has passed",
                           "finalize_checkpoint", argument, pending.height)
         if not heavier:
@@ -169,8 +182,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
         return Action("replace", "The node's chain does not hold the pending checkpoint and is heavier than "
                       "the vault's best tip", "advance_checkpoint", argument, checkpoint)
 
-    if state.best_hash not in (None, state.checkpoint_hash) and all(
-            block.hash != state.best_hash for block in chain.blocks):
+    if off_chain:
         if not heavier:
             return Action("behind", "The node's chain does not hold the vault's best tip and is not heavier")
         if proposed <= state.checkpoint:
