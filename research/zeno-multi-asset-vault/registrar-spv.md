@@ -1372,6 +1372,17 @@ alerts were as there, its Momentums came 9 or 10 later, and the flow took
 84 minutes.
 [Devnet run at `1e708e4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50488206038/job/155784845019)
 
+A run at `231ce93`, where the evidence builder reads the blocks above the
+checkpoint by their headers and only the proven block whole, made the same
+calls at the same inputs with the same evidence sizes and gas as at
+`1e708e4`, in the same batches, and its proposals and checkpoints held the
+same blocks. The first instance's first run again found its proposal
+waiting before the flow killed it, as at `be3c9f5`, so that instance had
+one round more than at `1e708e4`. Every other round's action, target and
+alerts were as there, its Momentums came 4 to 7 later, and the flow took
+84 minutes.
+[Devnet run at `231ce93`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50500131926/job/155821431274)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
