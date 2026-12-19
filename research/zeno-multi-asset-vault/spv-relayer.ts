@@ -4,7 +4,8 @@
 // checkpoint, an advance that replaces a proposal the node's chain does not
 // hold, or the finalization of a proposal whose delay has passed. Between
 // rounds it waits for the Momentum at which a pending checkpoint's delay ends,
-// or sleeps. The caller supplies the reads, the decision and the submission,
+// reading the vault again after each interval in case a heavier branch
+// replaced the proposal, or sleeps. The caller supplies the reads, the decision and the submission,
 // so the loop holds no keys and no network clients of its own.
 //
 // The loop raises an alert when a condition that needs the operator begins
@@ -94,7 +95,8 @@ export interface RelayerIO {
   decide(args: string[]): Promise<Decision>
   // Returns the gas that the call used; a budget needs it.
   submit(decision: Decision): Promise<number | void>
-  waitForMomentum(at: bigint, timeoutMs: number): Promise<void>
+  // Resolves true once the Momentum reaches `at`, or false after `timeoutMs`.
+  waitForMomentum(at: bigint, timeoutMs: number): Promise<boolean>
   sleep(ms: number): Promise<void>
   log?(round: Round): void
   alert?(alert: Alert): Promise<void>
@@ -159,6 +161,11 @@ function check(decision: Decision): Decision {
     throw new Error(`Malformed ${decision.action} decision`)
   }
   return decision
+}
+
+function samePending(a: Pending | null, b: Pending | null): boolean {
+  if (a === null || b === null) return a === b
+  return a.height === b.height && a.hash === b.hash && a.momentum === b.momentum
 }
 
 // The gas of the budget's calls inside its window at `at`.
@@ -247,7 +254,16 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (submitted === submits(decision) && options.until(decision, view)) return rounds
       const left = Math.max(deadline - now(), 0)
       if (decision.action === "wait" && decision.wakeAt !== null) {
-        await io.waitForMomentum(BigInt(decision.wakeAt), left)
+        // A heavier branch can replace the proposal during its delay, and
+        // the answer must land before the new proposal's delay ends, which
+        // can be soon after this one's. So the vault is read again after
+        // each interval, and a changed proposal starts the next round.
+        const wakeAt = BigInt(decision.wakeAt)
+        for (;;) {
+          const wait = Math.min(options.intervalMs, Math.max(deadline - now(), 0))
+          if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
+          if (!samePending((await io.view()).pending, view.pending)) break
+        }
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
       }

@@ -34,6 +34,10 @@ const run = promisify(execFile)
 const DAY_MS = 24 * 60 * 60 * 1000
 const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// The longest pause between reads of the vault. The vault's checkpoint delay
+// is 30 Momentums, about five minutes at ten seconds each, and an answer to a
+// replaced proposal must land within it, so a read must leave most of it.
+export const MAX_INTERVAL_MS = 120_000
 // The longest that the alert command may take for one alert. The webhook
 // command gives up within about 33 seconds.
 export const ALERT_TIMEOUT_MS = 60_000
@@ -128,6 +132,7 @@ export function parseConfig(text: string): ServiceConfig {
   }
   if (!isInteger(config.refresh, 1) || config.refresh > 48) fail("needs a refresh interval of 1 to 48 blocks")
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
+  if (config.intervalMs > MAX_INTERVAL_MS) fail(`needs an interval of at most ${MAX_INTERVAL_MS} ms`)
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a positive plasma limit")
   if (!budget || !isInteger(budget.gasPerDay, 1) || !isText(budget.state)) fail("needs a daily gas budget and its state file")
   if (!Array.isArray(config.alert) || config.alert.length === 0 || !config.alert.every(isText)) {
@@ -379,16 +384,6 @@ async function service(configPath: string): Promise<void> {
     const lines = stdout.trim().split("\n")
     return JSON.parse(lines[lines.length - 1]) as Decision
   }
-  // Waits for a condition, polling, until it holds or the service stops.
-  const until = async <T>(what: string, timeoutMs: number, poll: () => Promise<T | undefined>): Promise<T | undefined> => {
-    const deadline = Date.now() + timeoutMs
-    for (;;) {
-      const value = await poll()
-      if (value !== undefined || stopping) return value
-      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
-      await pause(POLL_MS)
-    }
-  }
   // Sends the call, requires Settlement to accept it, and returns its receipt
   // once the executor has included it.
   const submit = async (decision: Decision): Promise<number> => {
@@ -463,7 +458,13 @@ async function service(configPath: string): Promise<void> {
     },
     decide, submit,
     waitForMomentum: async (at, timeoutMs) => {
-      await until(`Momentum ${at}`, timeoutMs, async () => await momentum() >= at ? true : undefined)
+      const deadline = Date.now() + timeoutMs
+      for (;;) {
+        if (await momentum() >= at) return true
+        const left = deadline - Date.now()
+        if (left <= 0 || stopping) return false
+        await pause(Math.min(POLL_MS, left))
+      }
     },
     sleep: pause,
     // The budget's state is saved after each round, before the round is
