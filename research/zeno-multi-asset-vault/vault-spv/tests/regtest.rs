@@ -107,7 +107,7 @@ fn accepts_a_buried_funding_output() {
     // The same transaction without its witnesses proves the same txid.
     let stripped = serialize(&strip(&scenario.funding));
     let block = &scenario.chain.blocks[4];
-    let encoded = encode_tx_proof(4, 3, &txid_branch(block, 3), &stripped);
+    let encoded = encode_tx_proof(block, 4, 3, &txid_branch(block, 3), &stripped);
     let inclusion = chain
         .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
         .unwrap();
@@ -145,8 +145,12 @@ fn refuses_a_wrong_merkle_branch() {
     let chain = HeaderChain::verify(Network::Regtest, genesis(), &headers, hashes()).unwrap();
     let funding = serialize(&scenario.funding);
     let block = &scenario.chain.blocks[4];
+    let coinbase = serialize(&strip(&block.txdata[0]));
     let refuse = |index: u32, branch: &[u8]| {
-        let encoded = encode_tx_proof(4, index, branch, &funding);
+        // Both branches have one depth, so a shorter branch comes with a
+        // shorter coinbase branch.
+        let coinbase_branch = &txid_branch(block, 0)[..branch.len()];
+        let encoded = encode_tx_proof_parts(4, index, coinbase_branch, branch, &coinbase, &funding);
         chain
             .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
             .unwrap_err()
@@ -162,6 +166,35 @@ fn refuses_a_wrong_merkle_branch() {
         Error::MerkleMismatch
     );
     assert_eq!(refuse(8, &txid_branch(block, 3)), Error::Malformed);
+    // Position 0 is the coinbase, which no call proves.
+    assert_eq!(refuse(0, &txid_branch(block, 3)), Error::MerkleMismatch);
+
+    // A changed coinbase branch, or another transaction in the coinbase's
+    // place, fails as well.
+    let mut changed = txid_branch(block, 0);
+    changed[0] ^= 1;
+    let encoded =
+        encode_tx_proof_parts(4, 3, &changed, &txid_branch(block, 3), &coinbase, &funding);
+    assert_eq!(
+        chain
+            .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+            .unwrap_err(),
+        Error::MerkleMismatch
+    );
+    let encoded = encode_tx_proof_parts(
+        4,
+        3,
+        &txid_branch(block, 0),
+        &txid_branch(block, 3),
+        &funding,
+        &funding,
+    );
+    assert_eq!(
+        chain
+            .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+            .unwrap_err(),
+        Error::NotCoinbase
+    );
 
     // The witness path refuses a changed wtxid branch, coinbase branch or
     // reserved value.
@@ -350,10 +383,61 @@ fn refuses_a_sixty_four_byte_transaction() {
         .collect();
     let inner = [leaves[0], leaves[1]].concat();
     let upper = txid_branch(block, 0)[32..].to_vec();
-    let encoded = encode_tx_proof(1, 0, &upper, &inner);
+    let coinbase = serialize(&strip(&block.txdata[0]));
+    let encoded = encode_tx_proof_parts(1, 0, &upper, &upper, &coinbase, &inner);
     assert!(verified
         .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
         .is_err());
+}
+
+#[test]
+fn refuses_a_transaction_below_a_sixty_four_byte_leaf() {
+    // CVE-2017-12842: a block holds a 64-byte transaction whose second half
+    // is the txid of a funding that no block holds. A txid branch one level
+    // deeper than the tree, through that leaf, reaches the header's root.
+    let vault = Vault::new();
+    let fake = vault.funding(COMMITMENT);
+    let mut leaf = [0x77; 64];
+    leaf[32..].copy_from_slice(&fake.compute_txid().to_byte_array());
+    let sha256d = |bytes: &[u8]| bitcoin::hashes::sha256d::Hash::hash(bytes).to_byte_array();
+    let first = coinbase(1, None, &[]);
+    let first_txid = first.compute_txid().to_byte_array();
+    let leaf_hash = sha256d(&leaf);
+    let root = sha256d(&[first_txid, leaf_hash].concat());
+    let mut chain = Chain::new();
+    chain.mine_with_root(vec![first.clone()], root);
+    chain.mine_empty(6, 0);
+    let (headers, _) = verify(&chain);
+    let verified = HeaderChain::verify(Network::Regtest, genesis(), &headers, hashes()).unwrap();
+
+    // F sits below the leaf at position 3, under its first half and the
+    // coinbase's txid.
+    let deep = [&leaf[..32], &first_txid[..]].concat();
+    assert_eq!(
+        sha256d(&[&leaf[..32], &fake.compute_txid().to_byte_array()[..]].concat()),
+        leaf_hash
+    );
+    assert_eq!(sha256d(&[first_txid, leaf_hash].concat()), root);
+
+    // F's two-level branch needs a two-level coinbase branch, which would
+    // need a node whose hash is the coinbase's txid.
+    let coinbase = serialize(&first);
+    let fake = serialize(&fake);
+    let refuse = |index: u32, coinbase_branch: &[u8], branch: &[u8]| {
+        let encoded = encode_tx_proof_parts(1, index, coinbase_branch, branch, &coinbase, &fake);
+        verified
+            .verify_transaction(&FUNDING_DEPTH, &TxProof::decode(&encoded).unwrap())
+            .unwrap_err()
+    };
+    for coinbase_branch in [
+        [[0; 32], leaf_hash].concat(),
+        [leaf_hash, leaf_hash].concat(),
+    ] {
+        assert_eq!(refuse(3, &coinbase_branch, &deep), Error::MerkleMismatch);
+    }
+    // With the coinbase's real one-level branch, F's branch has one level
+    // too, and it misses the root.
+    assert_eq!(refuse(1, &leaf_hash, &first_txid), Error::MerkleMismatch);
 }
 
 #[test]

@@ -382,7 +382,7 @@ fn both_refuse_a_sixty_four_byte_transaction_and_a_wrong_branch() {
     let block = &scenario.chain.blocks[4];
     let mut branch = txid_branch(block, 3);
     branch[0] ^= 1;
-    let encoded = encode_tx_proof(4, 3, &branch, &serialize(&scenario.funding));
+    let encoded = encode_tx_proof(block, 4, 3, &branch, &serialize(&scenario.funding));
     let headers = compact(&scenario.chain.headers_after(0));
     let verified = HeaderChain::verify(
         Network::Regtest,

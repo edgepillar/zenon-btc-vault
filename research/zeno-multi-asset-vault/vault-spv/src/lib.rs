@@ -72,4 +72,6 @@ pub enum Error {
     UnknownCheckpoint,
     /// A header's time is more than two hours after the caller's clock.
     TimeTooNew,
+    /// The transaction at position 0 does not spend the null outpoint.
+    NotCoinbase,
 }

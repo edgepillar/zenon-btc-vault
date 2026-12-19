@@ -284,11 +284,17 @@ def _sized(data):
 
 
 def tx_proof(chain, txid):
+    """A txid proof with the block's coinbase and its branch, which fix the
+    tree's depth (CVE-2017-12842). It carries both transactions without
+    their witnesses, which no txid proof needs."""
     height, index = chain.locate(txid)
+    require(index > 0, "A txid proof cannot prove the coinbase")
     block = chain.block(height)
-    branch = merkle_branch([tx.txid for tx in block.transactions], index)
-    return (pack(">IIB", height, index, len(branch)) + b"".join(branch)
-            + _sized(block.transactions[index].raw))
+    txids = [tx.txid for tx in block.transactions]
+    coinbase_branch = merkle_branch(txids, 0)
+    branch = merkle_branch(txids, index)
+    return (pack(">IIB", height, index, len(branch)) + b"".join(coinbase_branch) + b"".join(branch)
+            + _sized(block.transactions[0].stripped) + _sized(block.transactions[index].stripped))
 
 
 def witness_proof(chain, txid):

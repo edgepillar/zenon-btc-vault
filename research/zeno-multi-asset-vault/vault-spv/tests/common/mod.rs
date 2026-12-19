@@ -302,7 +302,11 @@ pub fn fillers(seed: u32, count: u32) -> Vec<Transaction> {
         .collect()
 }
 
-fn coinbase(height: u32, witness_commitment: Option<[u8; 32]>, payouts: &[TxOut]) -> Transaction {
+pub fn coinbase(
+    height: u32,
+    witness_commitment: Option<[u8; 32]>,
+    payouts: &[TxOut],
+) -> Transaction {
     let mut output = vec![TxOut {
         value: Amount::from_sat(50 * 100_000_000),
         script_pubkey: ScriptBuf::from_bytes(vec![0x51]),
@@ -412,6 +416,24 @@ impl Chain {
         self.tip()
     }
 
+    /// Mines a block whose header commits to `merkle_root` rather than to
+    /// its transactions, for leaves that are not transactions.
+    pub fn mine_with_root(&mut self, txdata: Vec<Transaction>, merkle_root: [u8; 32]) -> &Block {
+        let mut header = Header {
+            version: BlockVersion::from_consensus(0x2000_0000),
+            prev_blockhash: self.tip().block_hash(),
+            merkle_root: TxMerkleNode::from_byte_array(merkle_root),
+            time: self.tip().header.time + 600,
+            bits: CompactTarget::from_consensus(REGTEST_BITS),
+            nonce: 0,
+        };
+        while header.validate_pow(header.target()).is_err() {
+            header.nonce += 1;
+        }
+        self.blocks.push(Block { header, txdata });
+        self.tip()
+    }
+
     pub fn mine_empty(&mut self, count: u32, salt: u32) {
         for _ in 0..count {
             self.mine(Vec::new(), salt);
@@ -493,13 +515,36 @@ pub fn wtxid_branch(block: &Block, index: u32) -> Vec<u8> {
     branch(&leaves, index as usize).concat()
 }
 
-/// Encodes a txid proof in the contract argument layout.
-pub fn encode_tx_proof(height: u32, index: u32, branch: &[u8], tx: &[u8]) -> Vec<u8> {
+/// Encodes a txid proof in the contract argument layout, with the coinbase
+/// of `block` and its txid branch.
+pub fn encode_tx_proof(
+    block: &Block,
+    height: u32,
+    index: u32,
+    branch: &[u8],
+    tx: &[u8],
+) -> Vec<u8> {
+    let coinbase = serialize(&strip(&block.txdata[0]));
+    encode_tx_proof_parts(height, index, &txid_branch(block, 0), branch, &coinbase, tx)
+}
+
+/// Encodes a txid proof from its parts.
+pub fn encode_tx_proof_parts(
+    height: u32,
+    index: u32,
+    coinbase_branch: &[u8],
+    branch: &[u8],
+    coinbase: &[u8],
+    tx: &[u8],
+) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend(height.to_be_bytes());
     bytes.extend(index.to_be_bytes());
     bytes.push((branch.len() / 32) as u8);
+    bytes.extend(coinbase_branch);
     bytes.extend(branch);
+    bytes.extend((coinbase.len() as u16).to_be_bytes());
+    bytes.extend(coinbase);
     bytes.extend((tx.len() as u16).to_be_bytes());
     bytes.extend(tx);
     bytes
@@ -527,12 +572,13 @@ pub fn encode_witness_proof(chain: &Chain, txid: bitcoin::Txid) -> Vec<u8> {
     bytes
 }
 
-/// Encodes the txid proof of a transaction in this chain.
+/// Encodes the txid proof of a transaction in this chain, without its
+/// witnesses, which no txid proof needs.
 pub fn tx_proof(chain: &Chain, txid: bitcoin::Txid) -> Vec<u8> {
     let (height, index) = chain.locate(txid);
     let block = &chain.blocks[height as usize];
-    let tx = serialize(&block.txdata[index as usize]);
-    encode_tx_proof(height, index, &txid_branch(block, index), &tx)
+    let tx = serialize(&strip(&block.txdata[index as usize]));
+    encode_tx_proof(block, height, index, &txid_branch(block, index), &tx)
 }
 
 /// The transaction without witnesses.
