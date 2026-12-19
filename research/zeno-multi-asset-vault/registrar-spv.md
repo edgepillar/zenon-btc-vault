@@ -883,6 +883,12 @@ ends, as an `overtake`.
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.
 
+Each round the relayer reads every block above the checkpoint from its
+node, but only by its 80-byte header, with `getblockheader`: the checkpoint
+calls present headers alone, and a whole mainnet block can take megabytes.
+[`spv_evidence.py`](../../vault_evidence/spv_evidence.py) reads headers
+alone for those calls as well.
+
 A relayer can read several nodes, with one `--rpc-port` and one `--cookie`
 for each. It decides from the heaviest chain among the nodes that hold the
 vault's checkpoint, the first of equals, and reports each node's status.
@@ -1348,6 +1354,17 @@ its first run, and the second instance had one idle round fewer than at
 `c20fcd5`. Its first proposal came one Momentum later and the later
 Momentums 4 to 14 earlier, and the flow took 83 minutes.
 [Devnet run at `be3c9f5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50477651742/job/155752548818)
+
+A run at `1e708e4`, where the relayer and the checkpoint calls read the
+blocks above the checkpoint by their headers alone, made the same calls at
+the same inputs with the same evidence sizes and gas as at `be3c9f5`, in
+the same batches, and its proposals and checkpoints held the same blocks.
+The flow killed the first instance's first run before that run's next
+round, so only the restarted run found the proposal waiting, and that
+instance had one round fewer. Every other round's action, target and
+alerts were as there, its Momentums came 9 or 10 later, and the flow took
+84 minutes.
+[Devnet run at `1e708e4`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50488206038/job/155784845019)
 
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept

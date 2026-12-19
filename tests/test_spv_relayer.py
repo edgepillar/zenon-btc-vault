@@ -39,7 +39,8 @@ class WorkRPC(FakeRPC):
     """Also serves each block's chain work, as `getblockheader` does."""
 
     def call(self, method, *params):
-        if method == "getblockheader":
+        if method == "getblockheader" and len(params) == 1:
+            self.methods.append(method)
             return {"chainwork": format(work(self.hashes.index(params[0]) + 1), "064x")}
         return super().call(method, *params)
 
@@ -195,10 +196,14 @@ class NodeTests(unittest.TestCase):
                           checkpoint, stored)
 
     def test_reads_what_each_node_shows(self):
-        view = read_node(WorkRPC(MAIN[:114]), 96, MAIN[95].hash)
+        rpc = WorkRPC(MAIN[:114])
+        view = read_node(rpc, 96, MAIN[95].hash)
         self.assertEqual((view.status, view.tip, view.checkpoint_hash, view.checkpoint_work),
                          ("connected", 114, MAIN[95].hash, work(96)))
         self.assertEqual((view.work, view.tip_hash()), (work(114), MAIN[113].hash))
+        # The relayer reads each block's header, not the whole block.
+        self.assertEqual(view.chain.headers(97, 114), b"".join(block.header for block in MAIN[96:114]))
+        self.assertNotIn("getblock", rpc.methods)
         at = read_node(WorkRPC(MAIN[:96]), 96, MAIN[95].hash)
         self.assertEqual((at.status, at.chain, at.work, at.tip_hash()), ("connected", None, work(96), MAIN[95].hash))
         self.assertEqual(read_node(WorkRPC(MAIN[:90]), 96, MAIN[95].hash).status, "below")
