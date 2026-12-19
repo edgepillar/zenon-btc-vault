@@ -45,7 +45,9 @@ class BitcoinRPC:
         self.port = port
         self.cookie = cookie
 
-    def call(self, method, *params, wallet=False):
+    def call(self, method, *params, wallet=False, limit=RPC_LIMIT):
+        """The result of `method`, whose JSON response may take at most
+        `limit` bytes."""
         if wallet is True:
             wallet = "funding"
         endpoint = f"/wallet/{quote(wallet, safe='')}" if wallet else "/"
@@ -62,8 +64,8 @@ class BitcoinRPC:
             response = connection.getresponse()
             if response.status != 200:
                 raise RegtestError(f"{method}: HTTP {response.status}")
-            payload = response.read(RPC_LIMIT + 1)
-            require(len(payload) <= RPC_LIMIT, f"{method}: RPC result exceeded its byte limit")
+            payload = response.read(limit + 1)
+            require(len(payload) <= limit, f"{method}: RPC result exceeded its byte limit")
             result = json.loads(payload, parse_float=Decimal)
         finally:
             connection.close()
