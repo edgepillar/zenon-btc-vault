@@ -403,6 +403,18 @@ from `b2d36b5` on.
 [2026-12-19 claim and proposal manifest](evidence-archive-manifest-2026-12-19-spv-claim-proposal.json) ·
 [2026-12-19 claim and proposal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-claim-proposal)
 
+On 2026-12-19 a twenty-eighth supplement added the twenty-sixth devnet run
+with its receipt artifact. It is the first run in which the full move of 48
+blocks may replace a shorter checkpoint proposal on the same chain, so no
+caller can hold the checkpoint to one block per delay. The run made the
+same calls at the same inputs with the same evidence sizes as the
+twenty-fifth, in the same batches, and its proposals, checkpoints and
+relayer rounds were as there. The devnet relayer never raised a proposal,
+and every call cost 300 to 341 gas more. The repository keeps no copy of
+this receipt; `registrar-spv.md` cites the run from `99d832e` on.
+[2026-12-19 full move manifest](evidence-archive-manifest-2026-12-19-spv-full-move.json) ·
+[2026-12-19 full move checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-full-move)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
