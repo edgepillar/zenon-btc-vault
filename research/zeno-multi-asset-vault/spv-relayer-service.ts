@@ -27,7 +27,8 @@ import {
 } from "zeno-client"
 import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
-  relay, RevertedCall, type Alert, type Decision, type GasBudget, type RelayerIO, type Round, type VaultView,
+  relay, RevertedCall, type Alert, type Decision, type GasBudget, type Pending, type RelayerIO, type Round,
+  type VaultView,
 } from "./spv-relayer.js"
 
 const run = promisify(execFile)
@@ -356,24 +357,28 @@ async function service(configPath: string): Promise<void> {
     const values: (string | null)[] = []
     for (const name of [
       "checkpoint_fields", "checkpoint_hash", "best_hash", "best_work", "pending_fields", "pending_hash",
-      "pending_momentum",
+      "pending_momentum", "queued_fields", "queued_hash", "queued_momentum",
     ]) {
       values.push(await leaf(name))
     }
-    const [fields, stored, bestHash, bestWork, pendingFields, pendingHash, proposed] = values
-    const parts = [pendingFields, pendingHash, proposed]
-    if (!(parts.every((part) => part === null) || parts.every((part) => part !== null))) {
-      throw new Error("A partial pending checkpoint")
+    const [fields, stored, bestHash, bestWork, pendingFields, pendingHash, proposed, queuedFields, queuedHash, queuedAt] =
+      values
+    // A proposal's three leaves are there together or not at all.
+    const proposal = (what: string, parts: (string | null)[]): Pending | null => {
+      if (parts.every((part) => part === null)) return null
+      const [height, hash, at] = parts
+      if (height === null || hash === null || at === null) throw new Error(`A partial ${what} checkpoint`)
+      return { height: Buffer.from(height, "hex").readUInt32BE(0), hash, momentum: BigInt(`0x${at}`) }
     }
+    const pending = proposal("pending", [pendingFields, pendingHash, proposed])
+    const queued = proposal("queued", [queuedFields, queuedHash, queuedAt])
     const bought = await quota()
     return {
       ...(bought === undefined ? {} : { quota: bought }),
       // Until the first advance the vault starts at its constant genesis.
       checkpoint: fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0),
       checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
-      pending: pendingFields === null || pendingHash === null || proposed === null ? null : {
-        height: Buffer.from(pendingFields, "hex").readUInt32BE(0), hash: pendingHash, momentum: BigInt(`0x${proposed}`),
-      },
+      pending, queued,
     }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])

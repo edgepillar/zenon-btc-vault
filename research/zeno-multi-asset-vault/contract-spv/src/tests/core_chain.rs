@@ -395,39 +395,55 @@ fn advances_keep_one_checkpoint_hash_per_48_blocks() {
 }
 
 #[test]
-fn the_full_move_replaces_a_short_proposal_on_the_same_chain() {
+fn a_short_proposal_does_not_hold_back_a_longer_one() {
     let mut domain = domain();
     let contract = deploy(&mut domain);
     let griefer = domain.account(0xD5);
     let relayer = domain.account(0xC3);
     let main = core("main_headers");
-    let call = |domain: &mut TestDomain, account: &Account, method: &str, to: usize| {
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, from: usize, to: usize| {
         domain.call(
             &contract,
             account,
             method,
-            (evidence(&heights(&main, 1, to), &[]).as_slice(),),
+            (evidence(&heights(&main, from, to), &[]).as_slice(),),
         )
     };
     // A chain cut at block 8 proposes block 1, one block above the
     // checkpoint, however far the node's chain goes on.
-    call(&mut domain, &griefer, "advance_checkpoint", 8).assert_success();
-    // A longer chain that holds it cannot replace it with a move short of
-    // 48 blocks: its tip at 54 would propose block 47.
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 8).assert_success();
+    // A longer chain that holds it leaves it and queues its block 47.
     at_momentum(&mut domain, 5);
-    call(&mut domain, &relayer, "advance_checkpoint", 54).assert_error(&VaultError::CheckpointPending);
-    // A tip at 55 reaches the full move to block 48, which replaces the
-    // proposal and waits a full delay from here.
-    let full = evidence(&heights(&main, 1, 55), &[]);
-    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (full.as_slice(),));
-    report("core advance_checkpoint, full move over 1 block", full.len(), &receipt);
-    receipt.assert_success();
-    // The full move is not replaced again on its own chain.
-    call(&mut domain, &griefer, "advance_checkpoint", 60).assert_error(&VaultError::CheckpointPending);
+    let queue = evidence(&heights(&main, 1, 54), &[]);
+    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (queue.as_slice(),));
+    report("core advance_checkpoint, queued", queue.len(), &receipt);
+    // The same chain again queues nothing, and a shorter one no longer
+    // passes fork choice.
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 54)
+        .assert_error(&VaultError::CheckpointPending);
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 20)
+        .assert_error(&bitcoin(STALE_CHAIN));
+    // A higher one takes the queued one's place, with its own Momentum. The
+    // full move to block 48 is the highest that an advance can queue.
+    at_momentum(&mut domain, 10);
+    call(&mut domain, &relayer, "advance_checkpoint", 1, 55).assert_success();
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 60)
+        .assert_error(&VaultError::CheckpointPending);
+    // The one-block proposal's delay ends first. Its finalization stores
+    // block 1 and puts block 48 in its place, whose delay runs from its own
+    // proposal.
     at_momentum(&mut domain, CHECKPOINT_DELAY);
-    call(&mut domain, &griefer, "finalize_checkpoint", 55).assert_error(&VaultError::CheckpointTooEarly);
-    at_momentum(&mut domain, 5 + CHECKPOINT_DELAY);
-    call(&mut domain, &griefer, "finalize_checkpoint", 55).assert_success();
+    let promote = evidence(&heights(&main, 1, 55), &[]);
+    let receipt = domain.call(&contract, &relayer, "finalize_checkpoint", (promote.as_slice(),));
+    report("core finalize_checkpoint, queue moves up", promote.len(), &receipt);
+    assert!(stored_checkpoint(&mut domain, &contract, 1).is_some());
+    at_momentum(&mut domain, 10 + CHECKPOINT_DELAY - 1);
+    call(&mut domain, &griefer, "finalize_checkpoint", 2, 55)
+        .assert_error(&VaultError::CheckpointTooEarly);
+    at_momentum(&mut domain, 10 + CHECKPOINT_DELAY);
+    call(&mut domain, &griefer, "finalize_checkpoint", 2, 55).assert_success();
     assert_eq!(stored_checkpoint(&mut domain, &contract, 1), None);
     assert!(stored_checkpoint(&mut domain, &contract, 48).is_some());
+    call(&mut domain, &griefer, "finalize_checkpoint", 49, 55)
+        .assert_error(&VaultError::NoPendingCheckpoint);
 }

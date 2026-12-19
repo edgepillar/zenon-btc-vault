@@ -10,8 +10,10 @@
 //! The contract keeps the hash of the current checkpoint and of every height
 //! that is a multiple of `MAX_ADVANCE` it has passed. An advance proposes a
 //! checkpoint, which `finalize_checkpoint` stores `CHECKPOINT_DELAY`
-//! Momentums later unless a heavier chain without it, or the full move of
-//! `MAX_ADVANCE` blocks over a chain with it, replaced the proposal.
+//! Momentums later unless a heavier chain without it replaced the proposal.
+//! A higher block on a chain that holds the proposal queues behind it and
+//! waits out its own delay, so a short proposal never holds back a longer
+//! one.
 //! Every evidence-carrying call except the advance and its finalization also
 //! accepts a block that the checkpoint has passed, through header links from
 //! that block to a stored checkpoint, so an advance cannot strand an
@@ -204,6 +206,20 @@ mod vault {
     #[storage(0x1f)]
     const PENDING_MOMENTUM: Item<u64> = Item::new();
 
+    // A higher proposal on a chain that holds the pending one, laid out as
+    // that one, and the Momentum of its own proposal.
+    #[storage(0x20)]
+    const QUEUED_HASH: Item<Hash32> = Item::new();
+
+    #[storage(0x21)]
+    const QUEUED_WORK: Item<U256> = Item::new();
+
+    #[storage(0x22)]
+    const QUEUED_FIELDS: Item<[u8; 16]> = Item::new();
+
+    #[storage(0x23)]
+    const QUEUED_MOMENTUM: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -259,7 +275,8 @@ mod vault {
         UnknownCheckpoint = 25,
         /// `DELIVERY_DELAY` Momentums have not passed since the claim.
         DeliveryTooEarly = 26,
-        /// A proposed checkpoint on the presented chain awaits finalization.
+        /// The presented chain holds the proposed checkpoint and has no higher
+        /// block to propose than it or the queued proposal.
         CheckpointPending = 27,
         /// `CHECKPOINT_DELAY` Momentums have not passed since the proposal.
         CheckpointTooEarly = 28,
@@ -295,6 +312,17 @@ mod vault {
             PENDING_HASH.may_load(ctx),
             PENDING_WORK.may_load(ctx),
             PENDING_FIELDS.may_load(ctx),
+        )
+    }
+
+    /// The queued proposal, read only once its hash shows that one is
+    /// queued.
+    fn queued_checkpoint(ctx: &Ctx) -> Option<ChainPoint> {
+        let hash = QUEUED_HASH.may_load(ctx)?;
+        load_point(
+            Some(hash),
+            QUEUED_WORK.may_load(ctx),
+            QUEUED_FIELDS.may_load(ctx),
         )
     }
 
@@ -339,11 +367,12 @@ mod vault {
         CHECKPOINT_HASHES.save(ctx, &point.height, &Hash32::new(point.hash));
     }
 
-    fn save_pending(ctx: &mut Ctx, point: &ChainPoint) {
+    /// Proposes `point`, whose delay runs from `momentum`.
+    fn save_pending(ctx: &mut Ctx, point: &ChainPoint, momentum: u64) {
         PENDING_HASH.save(ctx, &Hash32::new(point.hash));
         PENDING_WORK.save(ctx, &work(point.chain_work));
         PENDING_FIELDS.save(ctx, &point_fields(point));
-        PENDING_MOMENTUM.save(ctx, &ctx.momentum().height);
+        PENDING_MOMENTUM.save(ctx, &momentum);
     }
 
     fn clear_pending(ctx: &mut Ctx) {
@@ -351,6 +380,28 @@ mod vault {
         PENDING_WORK.remove(ctx);
         PENDING_FIELDS.remove(ctx);
         PENDING_MOMENTUM.remove(ctx);
+    }
+
+    fn save_queued(ctx: &mut Ctx, point: &ChainPoint) {
+        QUEUED_HASH.save(ctx, &Hash32::new(point.hash));
+        QUEUED_WORK.save(ctx, &work(point.chain_work));
+        QUEUED_FIELDS.save(ctx, &point_fields(point));
+        QUEUED_MOMENTUM.save(ctx, &ctx.momentum().height);
+    }
+
+    fn clear_queued(ctx: &mut Ctx) {
+        QUEUED_HASH.remove(ctx);
+        QUEUED_WORK.remove(ctx);
+        QUEUED_FIELDS.remove(ctx);
+        QUEUED_MOMENTUM.remove(ctx);
+    }
+
+    /// Whether `chain` holds the block that `hash` and the height in the
+    /// first of `fields` name.
+    fn holds(chain: &HeaderChain<'_>, hash: Hash32, fields: Option<[u8; 16]>) -> bool {
+        let height =
+            fields.map(|fields| u32::from_be_bytes([fields[0], fields[1], fields[2], fields[3]]));
+        height.and_then(|height| chain.hash_at(height)) == Some(hash.to_bytes())
     }
 
     /// Checks a final proof: the height of a stored checkpoint, then headers
@@ -405,23 +456,27 @@ mod vault {
         Ok((chain, proof))
     }
 
-    /// Records a heavier presented tip as the best tip. A pending proposal
-    /// that the heavier chain does not hold is dropped, whichever call
-    /// presents that chain, so the proposal's branch can only move the
-    /// checkpoint after a new proposal's full delay.
+    /// Records a heavier presented tip as the best tip. A pending or queued
+    /// proposal that the heavier chain does not hold is dropped, whichever
+    /// call presents that chain, so the proposal's branch can only move the
+    /// checkpoint after a new proposal's full delay. A queued proposal sits
+    /// on a chain that holds the pending one, so it goes with it.
     fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) {
         let tip = chain.tip();
         if BEST_HASH.may_load(ctx) != Some(Hash32::new(tip.hash)) {
             BEST_HASH.save(ctx, &Hash32::new(tip.hash));
             BEST_WORK.save(ctx, &work(tip.chain_work));
-            // Read the proposal's hash first, and its height, the first of
-            // its fields, only when one is pending.
+            // Read each proposal's hash first, and its height, the first of
+            // its fields, only when one is there.
             if let Some(pending) = PENDING_HASH.may_load(ctx) {
-                let height = PENDING_FIELDS
-                    .may_load(ctx)
-                    .map(|fields| u32::from_be_bytes([fields[0], fields[1], fields[2], fields[3]]));
-                if height.and_then(|height| chain.hash_at(height)) != Some(pending.to_bytes()) {
+                let kept = holds(chain, pending, PENDING_FIELDS.may_load(ctx));
+                if !kept {
                     clear_pending(ctx);
+                }
+                if let Some(queued) = QUEUED_HASH.may_load(ctx) {
+                    if !kept || !holds(chain, queued, QUEUED_FIELDS.may_load(ctx)) {
+                        clear_queued(ctx);
+                    }
                 }
             }
         }
@@ -513,57 +568,84 @@ mod vault {
     /// Proposes a checkpoint `CHECKPOINT_DEPTH` blocks below the presented
     /// tip, or `MAX_ADVANCE` blocks above the current one if that is lower.
     /// A chain that does not hold a pending proposal, which fork choice
-    /// makes at least as heavy, replaces it. A chain that holds it replaces
-    /// it only with the full move of `MAX_ADVANCE` blocks, so a short
-    /// proposal over a chain cut below its tip holds the checkpoint back
-    /// until the chain is that long, not for every delay. The replacement
-    /// waits a full delay.
+    /// makes at least as heavy, replaces it and any queued one. A chain that
+    /// holds it leaves it, and a higher block on that chain queues behind
+    /// it, in place of a queued block that is lower or that the chain does
+    /// not hold. Each waits a full delay from its own proposal, so a caller
+    /// who cuts the chain just above the checkpoint holds back no longer
+    /// move.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         let base = chain.base().height;
-        let full = base.saturating_add(MAX_ADVANCE);
         let height = chain
             .tip()
             .height
             .saturating_sub(CHECKPOINT_DEPTH)
-            .min(full);
+            .min(base.saturating_add(MAX_ADVANCE));
         if let Some(pending) = pending_checkpoint(ctx) {
-            if chain.hash_at(pending.height) == Some(pending.hash)
-                && (height < full || pending.height == full)
-            {
-                return Err(VaultError::CheckpointPending);
+            if chain.hash_at(pending.height) == Some(pending.hash) {
+                let top = queued_checkpoint(ctx)
+                    .filter(|queued| chain.hash_at(queued.height) == Some(queued.hash))
+                    .map_or(pending.height, |queued| queued.height);
+                if height <= top {
+                    return Err(VaultError::CheckpointPending);
+                }
+                let point = chain.point_at(height).ok_or(VaultError::Checkpoint)?;
+                save_queued(ctx, &point);
+                accept(ctx, &chain);
+                return Ok(());
             }
         }
         if height <= base {
             return Err(VaultError::Checkpoint);
         }
         let point = chain.point_at(height).ok_or(VaultError::Checkpoint)?;
-        save_pending(ctx, &point);
+        let now = ctx.momentum().height;
+        save_pending(ctx, &point, now);
+        if QUEUED_HASH.may_load(ctx).is_some() {
+            clear_queued(ctx);
+        }
         accept(ctx, &chain);
         Ok(())
     }
 
     /// Moves the checkpoint to the proposed one, `CHECKPOINT_DELAY`
     /// Momentums after its proposal, if the presented chain holds it and
-    /// passes fork choice. Reorganizations below it can no longer be
-    /// followed. The finalization keeps the hash of a multiple of
-    /// `MAX_ADVANCE` that the checkpoint passes and drops the previous
-    /// checkpoint's hash unless it is at one.
+    /// passes fork choice. A queued proposal on that chain whose own delay
+    /// has passed is stored instead; one whose delay has not takes the
+    /// pending one's place, with its own Momentum. Reorganizations below the
+    /// new checkpoint can no longer be followed. The finalization keeps the
+    /// hash of a multiple of `MAX_ADVANCE` that the checkpoint passes and
+    /// drops the previous checkpoint's hash unless it is at one.
     #[method]
     pub fn finalize_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
-        let point = pending_checkpoint(ctx).ok_or(VaultError::NoPendingCheckpoint)?;
+        let pending = pending_checkpoint(ctx).ok_or(VaultError::NoPendingCheckpoint)?;
         let proposed = PENDING_MOMENTUM
             .may_load(ctx)
             .ok_or(VaultError::NoPendingCheckpoint)?;
-        if ctx.momentum().height < proposed.saturating_add(CHECKPOINT_DELAY) {
+        let now = ctx.momentum().height;
+        if now < proposed.saturating_add(CHECKPOINT_DELAY) {
             return Err(VaultError::CheckpointTooEarly);
         }
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        if chain.hash_at(point.height) != Some(point.hash) {
+        if chain.hash_at(pending.height) != Some(pending.hash) {
             return Err(VaultError::PendingCheckpointDropped);
+        }
+        let queued = queued_checkpoint(ctx);
+        let mut point = pending;
+        let mut next = None;
+        if let Some(queued) = queued {
+            if chain.hash_at(queued.height) == Some(queued.hash) {
+                let momentum = QUEUED_MOMENTUM.may_load(ctx).unwrap_or(now);
+                if now >= momentum.saturating_add(CHECKPOINT_DELAY) {
+                    point = queued;
+                } else {
+                    next = Some((queued, momentum));
+                }
+            }
         }
         let base = chain.base().height;
         // A checkpoint moves at most `MAX_ADVANCE` blocks, so it passes at
@@ -579,7 +661,13 @@ mod vault {
             CHECKPOINT_HASHES.remove(ctx, &base);
         }
         save_checkpoint(ctx, &point);
-        clear_pending(ctx);
+        match next {
+            Some((queued, momentum)) => save_pending(ctx, &queued, momentum),
+            None => clear_pending(ctx),
+        }
+        if queued.is_some() {
+            clear_queued(ctx);
+        }
         accept(ctx, &chain);
         Ok(())
     }

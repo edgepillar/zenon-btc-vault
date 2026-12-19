@@ -1,13 +1,15 @@
 // A standing relayer for the SPV-checked vault. Each round reads the vault's
 // proven state, asks `vault_evidence.spv_relayer` what the relayer's Bitcoin
 // node implies, and submits the call it names: an advance that proposes a
-// checkpoint, an advance that replaces a proposal the node's chain does not
-// hold, a call that overtakes a best tip the node's chain does not hold, or
-// the finalization of a proposal whose delay has passed. Between
-// rounds it waits for the Momentum at which a pending checkpoint's delay ends,
-// reading the vault again after each interval in case a heavier branch
-// replaced the proposal, or sleeps. The caller supplies the reads, the decision and the submission,
-// so the loop holds no keys and no network clients of its own.
+// checkpoint, an advance that queues a higher one behind a pending one, an
+// advance that replaces a proposal the node's chain does not hold, a call
+// that overtakes a best tip the node's chain does not hold, or the
+// finalization of a proposal whose delay has passed. Between rounds it
+// waits for the Momentum at which a pending checkpoint's delay ends, reading
+// the vault again after each interval in case a heavier branch replaced the
+// pending or queued proposal, or sleeps. The caller supplies the reads, the
+// decision and the submission, so the loop holds no keys and no network
+// clients of its own.
 //
 // The loop raises an alert when a condition that needs the operator begins
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
@@ -40,6 +42,9 @@ export interface VaultView {
   bestHash: string | null
   bestWork: string | null
   pending: Pending | null
+  // A higher proposal queued behind the pending one; absent or null when
+  // none is.
+  queued?: Pending | null
   // The frontier Momentum when the state was read.
   momentum: bigint
   // The vault's storage quota in bytes, where the domain keeps one: what was
@@ -49,7 +54,7 @@ export interface VaultView {
 }
 
 export type ActionKind =
-  "advance" | "replace" | "raise" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
+  "advance" | "replace" | "queue" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
 
 export interface NodeReport {
   node: number
@@ -81,6 +86,8 @@ export interface Round {
   momentum: string
   checkpoint: number
   pending: number | null
+  // The queued proposal's height, when one is queued.
+  queued?: number
   action: ActionKind
   target: number | null
   reason: string
@@ -162,7 +169,7 @@ export interface RelayOptions {
   storageAlert?: number
 }
 
-const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "raise", "overtake", "finalize"])
+const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "queue", "overtake", "finalize"])
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
@@ -185,6 +192,12 @@ export function decisionArgs(view: VaultView, refresh: number): string[] {
       "--pending-momentum", view.pending.momentum.toString(),
     )
   }
+  if (view.queued) {
+    args.push(
+      "--queued-height", String(view.queued.height), "--queued-hash", view.queued.hash,
+      "--queued-momentum", view.queued.momentum.toString(),
+    )
+  }
   args.push("--refresh", String(refresh))
   return args
 }
@@ -201,10 +214,15 @@ function samePending(a: Pending | null, b: Pending | null): boolean {
   return a.height === b.height && a.hash === b.hash && a.momentum === b.momentum
 }
 
-// Whether two reads show the same checkpoint, best tip and proposal.
+// Whether two reads show the same pending and queued proposals.
+function sameProposals(a: VaultView, b: VaultView): boolean {
+  return samePending(a.pending, b.pending) && samePending(a.queued ?? null, b.queued ?? null)
+}
+
+// Whether two reads show the same checkpoint, best tip and proposals.
 function sameState(a: VaultView, b: VaultView): boolean {
   return a.checkpoint === b.checkpoint && a.checkpointHash === b.checkpointHash && a.bestHash === b.bestHash
-    && a.bestWork === b.bestWork && samePending(a.pending, b.pending)
+    && a.bestWork === b.bestWork && sameProposals(a, b)
 }
 
 // The gas of the budget's calls inside its window at `at`.
@@ -292,7 +310,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       await alert(current)
       const round: Round = {
         momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
-        action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
+        ...(view.queued ? { queued: view.queued.height } : {}), action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
         alerts: [...current.keys()], ...(storageLeft === undefined ? {} : { storageLeft }),
         ...(lostRace === undefined ? {} : { lostRace }),
       }
@@ -305,15 +323,16 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (submitted === submits(decision) && options.until(decision, view)) return rounds
       const left = Math.max(deadline - now(), 0)
       if (decision.action === "wait" && decision.wakeAt !== null) {
-        // A heavier branch can replace the proposal during its delay, and
-        // the answer must land before the new proposal's delay ends, which
-        // can be soon after this one's. So the vault is read again after
-        // each interval, and a changed proposal starts the next round.
+        // A heavier branch can replace the pending or queued proposal during
+        // the delay, and the answer must land before the new proposal's
+        // delay ends, which can be soon after this one's. So the vault is
+        // read again after each interval, and a changed proposal starts the
+        // next round.
         const wakeAt = BigInt(decision.wakeAt)
         for (;;) {
           const wait = Math.min(options.intervalMs, Math.max(deadline - now(), 0))
           if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
-          if (!samePending((await io.view()).pending, view.pending)) break
+          if (!sameProposals(await io.view(), view)) break
         }
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
