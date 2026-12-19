@@ -393,3 +393,41 @@ fn advances_keep_one_checkpoint_hash_per_48_blocks() {
         )
         .assert_success();
 }
+
+#[test]
+fn the_full_move_replaces_a_short_proposal_on_the_same_chain() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let griefer = domain.account(0xD5);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, to: usize| {
+        domain.call(
+            &contract,
+            account,
+            method,
+            (evidence(&heights(&main, 1, to), &[]).as_slice(),),
+        )
+    };
+    // A chain cut at block 8 proposes block 1, one block above the
+    // checkpoint, however far the node's chain goes on.
+    call(&mut domain, &griefer, "advance_checkpoint", 8).assert_success();
+    // A longer chain that holds it cannot replace it with a move short of
+    // 48 blocks: its tip at 54 would propose block 47.
+    at_momentum(&mut domain, 5);
+    call(&mut domain, &relayer, "advance_checkpoint", 54).assert_error(&VaultError::CheckpointPending);
+    // A tip at 55 reaches the full move to block 48, which replaces the
+    // proposal and waits a full delay from here.
+    let full = evidence(&heights(&main, 1, 55), &[]);
+    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (full.as_slice(),));
+    report("core advance_checkpoint, full move over 1 block", full.len(), &receipt);
+    receipt.assert_success();
+    // The full move is not replaced again on its own chain.
+    call(&mut domain, &griefer, "advance_checkpoint", 60).assert_error(&VaultError::CheckpointPending);
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    call(&mut domain, &griefer, "finalize_checkpoint", 55).assert_error(&VaultError::CheckpointTooEarly);
+    at_momentum(&mut domain, 5 + CHECKPOINT_DELAY);
+    call(&mut domain, &griefer, "finalize_checkpoint", 55).assert_success();
+    assert_eq!(stored_checkpoint(&mut domain, &contract, 1), None);
+    assert!(stored_checkpoint(&mut domain, &contract, 48).is_some());
+}

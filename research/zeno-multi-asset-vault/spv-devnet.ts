@@ -664,7 +664,7 @@ async function spvVault(ctx: Ctx) {
       return undefined
     })
     const submittedActions = () => current.seen
-      .filter((round) => ["advance", "replace", "overtake", "finalize"].includes(round.action))
+      .filter((round) => ["advance", "replace", "raise", "overtake", "finalize"].includes(round.action))
       .map((round) => `${round.action} ${round.target}`)
     // systemctl stop sends SIGTERM and waits until the service has exited
     // and its ExecStopPost has run.

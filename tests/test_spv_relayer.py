@@ -85,7 +85,7 @@ class DecisionTests(unittest.TestCase):
     def test_waits_for_and_finalizes_a_proposal_on_the_nodes_chain(self):
         pending = Pending(113, FORK[112].hash, 100)
         chain = node(FORK, 96, 120)
-        action = decide(chain, state(96, momentum=129, best=tip(FORK, 120), pending=pending))
+        action = decide(chain, state(96, momentum=129, best=tip(FORK, 120), pending=pending), refresh=17)
         self.assertEqual((action.action, action.checkpoint, action.wake_at, action.evidence), ("wait", 113, 130, None))
         action = decide(chain, state(96, momentum=130, best=tip(FORK, 120), pending=pending))
         self.assertEqual((action.action, action.method, action.checkpoint),
@@ -99,6 +99,31 @@ class DecisionTests(unittest.TestCase):
         # A node behind the vault's best tip waits instead.
         action = decide(node(FORK, 96, 119), state(96, momentum=130, best=tip(FORK, 120), pending=pending))
         self.assertEqual(action.action, "behind")
+
+    def test_raises_a_short_proposal_to_the_full_move(self):
+        # A caller cut the main chain at 56 to propose block 49, one block
+        # above the checkpoint at 48. The node's chain to 114 reaches the
+        # full move to block 96, which replaces it before its delay ends.
+        pending = Pending(49, MAIN[48].hash, 0)
+        chain = node(MAIN, 48, 114)
+        action = decide(chain, state(48, momentum=10, best=tip(MAIN, 56), pending=pending))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("raise", "advance_checkpoint", 96))
+        self.assertEqual(action.evidence, advance(chain, 48)[0])
+        self.assertEqual(action.reason, "The node's chain holds a pending checkpoint that moves 1 block and "
+                         "reaches the full move")
+        # A shorter chain waits, and reads the node again instead of
+        # sleeping until the delay ends.
+        action = decide(node(MAIN, 48, 100), state(48, momentum=10, best=tip(MAIN, 56), pending=pending))
+        self.assertEqual((action.action, action.checkpoint, action.wake_at), ("wait", 49, None))
+        self.assertEqual(action.reason, "The node's chain holds a pending checkpoint that moves 1 block, fewer "
+                         "than 48; its delay has not passed")
+        # A move of at least the refresh interval is one the relayer makes
+        # itself, so it waits out the delay.
+        action = decide(chain, state(48, momentum=10, best=tip(MAIN, 56), pending=pending), refresh=1)
+        self.assertEqual((action.action, action.wake_at), ("wait", 30))
+        # Once the delay has passed, the short proposal is finalized.
+        action = decide(chain, state(48, momentum=30, best=tip(MAIN, 56), pending=pending))
+        self.assertEqual((action.action, action.checkpoint), ("finalize", 49))
 
     def test_replaces_a_proposal_off_the_nodes_chain(self):
         # The vault knows the main tip at 114 and holds a proposal of main
@@ -299,7 +324,7 @@ class CommandTests(unittest.TestCase):
             "reason": "The node's chain holds the pending checkpoint and its delay has passed",
             "nodes": [{"node": 1, "status": "connected", "tip": 120, "chosen": True}], "alerts": [],
         })
-        waiting = self.run_main(*checkpoint, "--momentum", "120", *best, *pending)
+        waiting = self.run_main(*checkpoint, "--momentum", "120", *best, *pending, "--refresh", "17")
         self.assertEqual((waiting["action"], waiting["wakeAt"]), ("wait", "130"))
         # Without a stored hash the node's block stands for the checkpoint.
         refreshed = self.run_main("--checkpoint", "96", "--momentum", "0", "--refresh", "17")

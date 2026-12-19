@@ -159,6 +159,21 @@ def decide(chain, state, refresh=MAX_ADVANCE):
         if held:
             due = pending.momentum + CHECKPOINT_DELAY
             if state.momentum < due:
+                # A proposal shorter than the refresh interval is not one
+                # this relayer makes; a caller may have cut the chain to
+                # hold the checkpoint back. The vault lets the full move
+                # replace it on the same chain, so the relayer reads its node
+                # again until it can.
+                if pending.height - state.checkpoint < refresh:
+                    full = state.checkpoint + MAX_ADVANCE
+                    if proposed == full and heavier:
+                        argument, checkpoint = advance(chain, state.checkpoint)
+                        return Action("raise", "The node's chain holds a pending checkpoint that moves "
+                                      f"{_blocks(pending.height - state.checkpoint)} and reaches the full move",
+                                      "advance_checkpoint", argument, checkpoint)
+                    return Action("wait", "The node's chain holds a pending checkpoint that moves "
+                                  f"{_blocks(pending.height - state.checkpoint)}, fewer than {refresh}; its delay "
+                                  "has not passed", checkpoint=pending.height)
                 return Action("wait", "The node's chain holds the pending checkpoint; its delay has not passed",
                               checkpoint=pending.height, wake_at=due)
             if not heavier:

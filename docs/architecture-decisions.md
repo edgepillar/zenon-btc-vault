@@ -63,8 +63,10 @@ It remains a regtest fixture. An advance only proposes a checkpoint, which
 becomes final 30 Momentums later unless a heavier chain without it replaces
 the proposal. A miner that mines `D + 1` private blocks must therefore keep
 its branch heavier than every chain relayers present during that delay; the
-design note prices this with the other parameters. On the devnet, a
-standing relayer, running as its own process under systemd with its own
+design note prices this with the other parameters. A short proposal over a
+chain cut above the checkpoint gives way to the full 48-block move on the
+same chain, so no caller can hold the checkpoint to one block per delay. On
+the devnet, a standing relayer, running as its own process under systemd with its own
 account, gas budget and webhook alerts, replaced such a proposal on a
 private branch of Bitcoin Core's blocks with the heavier public chain. A claimed refund waits
 60 Momentums before delivery, so relayers can present the public chain
