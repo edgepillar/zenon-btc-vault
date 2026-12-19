@@ -325,6 +325,21 @@ keeps no copy of this receipt; `registrar-spv.md` cites the run from
 [2026-12-19 relayer watch manifest](evidence-archive-manifest-2026-12-19-spv-relayer-watch.json) ·
 [2026-12-19 relayer watch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-watch)
 
+On 2026-12-19 a twenty-second supplement added the twentieth devnet run
+with its receipt artifact. It is the first run in which the standing
+relayer presents its chain as soon as that chain is heavier than a best tip
+that its node's chain does not hold, such as the private tip of a forged
+refund's record. No such tip came up while nothing was pending, so no
+round overtook, and the run made the same calls at the same inputs with the
+same gas as the nineteenth. From the first instance's finalization of
+block 96 on, the calls ran one batch later, and the first instance's first
+run found its proposal waiting before the flow killed it, so that instance
+had one round more. GitHub served the run's log archive with the job's
+combined log and no per-step files. The repository keeps no copy of this
+receipt; `registrar-spv.md` cites the run from `8b21f5b` on.
+[2026-12-19 relayer overtake manifest](evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json) ·
+[2026-12-19 relayer overtake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-overtake)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
