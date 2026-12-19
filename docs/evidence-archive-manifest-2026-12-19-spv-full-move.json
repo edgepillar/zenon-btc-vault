@@ -1,0 +1,47 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-19",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [
+  {
+   "artifact_id": 17334645985,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17334645985-spv-vault-devnet-receipt.zip",
+   "bytes": 5291,
+   "sha256": "1b498c6548c26a32bbe2c95cc856cccae81c7315d74c93e6ba8036cb77646e90",
+   "created_at": "2026-12-19T22:41:14Z",
+   "original_expires_at": "2027-03-19T21:04:25Z",
+   "workflow_run_id": 50539516947,
+   "workflow_run_head_sha": "458b49a2f22374b29b63810a679a30c72fa6d90f",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/50539516947/artifacts/17334645985",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/registrar-spv.md"
+   ],
+   "sha256_pinned_in": []
+  }
+ ],
+ "logs": [
+  {
+   "run": 50539516947,
+   "attempt": 1,
+   "asset": "50539516947-attempt-1-logs.zip",
+   "bytes": 64379,
+   "sha256": "e010d02e0c05c8f592994c682f2a1e48ffdf5a67e8c20596ce60dee631570f6b",
+   "files": 14,
+   "unpacked_bytes": 249318,
+   "workflow": "zeno-release-e2e.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "458b49a2f22374b29b63810a679a30c72fa6d90f",
+   "created_at": "2026-12-19T21:04:24Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/50539516947"
+  }
+ ]
+}
