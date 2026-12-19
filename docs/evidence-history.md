@@ -340,6 +340,19 @@ receipt; `registrar-spv.md` cites the run from `8b21f5b` on.
 [2026-12-19 relayer overtake manifest](evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json) ·
 [2026-12-19 relayer overtake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-overtake)
 
+On 2026-12-19 a twenty-third supplement added the twenty-first devnet run
+with its receipt artifact. It is the first run in which the standing
+relayer reads the vault again after a reverted call and goes on without an
+alert when another call changed the vault, as when several relayers serve
+one vault. No relayer call reverted, and the run made the same calls at the
+same inputs with the same gas as the twentieth, in the batches of the
+nineteenth. The first instance's first run again found its proposal
+waiting before the flow killed it, and the second instance had one idle
+round fewer. The repository keeps no copy of this receipt;
+`registrar-spv.md` cites the run from `abf0875` on.
+[2026-12-19 relayer lost race manifest](evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json) ·
+[2026-12-19 relayer lost race checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-lost-race)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

@@ -82,6 +82,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json":
         ("9cf6a38a10b5fc7252b5f051d05354fac0d81ede9c18cbfe44986da0a6cb19f7",
          "manifest-2026-12-19-spv-relayer-overtake.json", "SHA256SUMS-2026-12-19-spv-relayer-overtake"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json":
+        ("fbf46123223acee10ca8600c24da2035fc43b4f50dfca8dfb182c6646233e4d2",
+         "manifest-2026-12-19-spv-relayer-lost-race.json", "SHA256SUMS-2026-12-19-spv-relayer-lost-race"),
 }
 
 
