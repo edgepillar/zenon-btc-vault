@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  decisionArgs, relay, spentGas, type Decision, type GasBudget, type RelayerIO, type VaultView,
+  decisionArgs, relay, RevertedCall, spentGas, type Decision, type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
 
 const HASH = "11".repeat(32)
@@ -272,6 +272,52 @@ test("overtakes a best tip that the node's chain does not hold while the budget 
     ["advance", 113, null, ["budget"]], ["overtake", 107, 6, ["budget"]],
   ])
   assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
+})
+
+test("reads the vault again after a reverted call and goes on when another call changed it", async () => {
+  // Another relayer finalized the same proposal first, so this one's
+  // finalization reverted. The next round starts at once, with no alert.
+  const pending = { height: 113, hash: "22".repeat(32), momentum: 310n }
+  const budget: GasBudget = { limit: 100, windowMs: 500, spent: [] }
+  const { io, events } = scripted(
+    [view({ pending }), view({ checkpoint: 113, momentum: 341n }), view({ checkpoint: 113, momentum: 342n })],
+    [decision("finalize"), decision("idle")])
+  io.submit = async (d) => {
+    events.push(`submit ${d.method} ${d.checkpoint}`)
+    throw new RevertedCall("finalize_checkpoint", "REVERT", 29, 7)
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "idle",
+  })
+  assert.deepEqual(events, ["submit finalize_checkpoint 113"])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts, r.lostRace]), [
+    ["finalize", 7, [], "finalize_checkpoint ended with REVERT, abort code 29"], ["idle", null, [], undefined],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 7 }])
+})
+
+test("fails the round on a reverted call that the vault's state does not explain", async () => {
+  const budget: GasBudget = { limit: 100, windowMs: 500, spent: [] }
+  const revert = () => scripted([view(), view(), view(), view()], [decision("advance"), decision("idle")])
+  const throwing = (io: RelayerIO) => {
+    io.submit = async () => { throw new RevertedCall("advance_checkpoint", "REVERT", 2, 5) }
+  }
+  const stopping = revert()
+  throwing(stopping.io)
+  await assert.rejects(relay(stopping.io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: () => true,
+  }), /advance_checkpoint ended with REVERT, abort code 2/)
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 5 }])
+  const running = revert()
+  throwing(running.io)
+  const rounds = await relay(running.io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, keepRunning: true, until: (d) => d.action === "idle",
+  })
+  assert.deepEqual(running.events, [
+    "raised round-failed: advance_checkpoint ended with REVERT, abort code 2", "sleep 100",
+    "cleared round-failed: advance_checkpoint ended with REVERT, abort code 2",
+  ])
+  assert.deepEqual(rounds.map((r) => r.action), ["idle"])
 })
 
 test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {
