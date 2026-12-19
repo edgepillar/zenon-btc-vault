@@ -274,6 +274,28 @@ test("overtakes a best tip that the node's chain does not hold while the budget 
   assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
 })
 
+test("overtakes with the finalization of its own proposal while the budget is spent", async () => {
+  // While the relayer's own proposal waited, no advance could present a
+  // chain that holds it, so its finalization is the only call that presents
+  // the heavier chain against a best tip that the node's chain does not hold.
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
+  const pending = { height: 113, hash: "22".repeat(32), momentum: 310n }
+  const { io, events } = scripted(
+    [view({ pending }), view({ pending, bestHash: "33".repeat(32), momentum: 340n })],
+    [decision("finalize"), decision("overtake", { method: "finalize_checkpoint" })], 6)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "overtake",
+  })
+  assert.deepEqual(events, [
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
+    "submit finalize_checkpoint 113",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.target, r.gasUsed, r.alerts]), [
+    ["finalize", 113, null, ["budget"]], ["overtake", 113, 6, ["budget"]],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
+})
+
 test("reads the vault again after a reverted call and goes on when another call changed it", async () => {
   // Another relayer finalized the same proposal first, so this one's
   // finalization reverted. The next round starts at once, with no alert.

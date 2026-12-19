@@ -145,12 +145,24 @@ class DecisionTests(unittest.TestCase):
         action = decide(node(MAIN, 104, 110), state(104, best=tip(FORK, 108)))
         self.assertEqual((action.action, action.wake_at), ("wait", None))
         self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip but is too short to advance")
-        # A pending proposal comes first: the node's chain finalizes it once
-        # its delay has passed, which presents the chain as well.
+        # A pending proposal comes first: no advance can present a chain that
+        # holds it, so the node's chain waits out its delay and then
+        # overtakes with the finalization.
         pending = Pending(107, MAIN[106].hash, 100)
         self.assertEqual(decide(chain, state(96, momentum=129, best=tip(FORK, 110), pending=pending)).action, "wait")
-        self.assertEqual(decide(chain, state(96, momentum=130, best=tip(FORK, 110), pending=pending)).action,
-                         "finalize")
+        action = decide(chain, state(96, momentum=130, best=tip(FORK, 110), pending=pending))
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "finalize_checkpoint", 107))
+        self.assertEqual(action.evidence, advance(chain, 96)[0])
+        self.assertEqual(action.reason, "The node's chain holds the pending checkpoint, whose delay has passed, "
+                         "but not the vault's best tip, and is heavier")
+        # With the best tip on the node's chain, it is a plain finalization,
+        # and with a best tip at least as heavy the node is behind.
+        for height in (97, 114):
+            action = decide(chain, state(96, momentum=130, best=tip(MAIN, height), pending=pending))
+            self.assertEqual((action.action, action.method), ("finalize", "finalize_checkpoint"))
+        action = decide(chain, state(96, momentum=130, best=tip(FORK, 114), pending=pending))
+        self.assertEqual(action.action, "behind")
 
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.

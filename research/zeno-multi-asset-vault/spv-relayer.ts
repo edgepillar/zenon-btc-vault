@@ -2,8 +2,8 @@
 // proven state, asks `vault_evidence.spv_relayer` what the relayer's Bitcoin
 // node implies, and submits the call it names: an advance that proposes a
 // checkpoint, an advance that replaces a proposal the node's chain does not
-// hold, an advance that overtakes a best tip the node's chain does not hold,
-// or the finalization of a proposal whose delay has passed. Between
+// hold, a call that overtakes a best tip the node's chain does not hold, or
+// the finalization of a proposal whose delay has passed. Between
 // rounds it waits for the Momentum at which a pending checkpoint's delay ends,
 // reading the vault again after each interval in case a heavier branch
 // replaced the proposal, or sleeps. The caller supplies the reads, the decision and the submission,
