@@ -1287,6 +1287,17 @@ bought, its quota before and after the purchase, and the second instance's
 unit, account, refresh and polling intervals, start, exit, end, budget,
 alerts, calls and rounds.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50388182860/job/155458738894)
+
+A run at `979501b`, where the relayer reads the vault after each interval
+of a delay, made the same calls in the same batches and inputs with the
+same gas, and every height, action, alert and storage figure was as at
+`d860a33`, except that the second instance had one idle round more before
+the flow bought its quota. Its Momentums came 11 to 31 later, and the flow
+took 87 minutes. The second instance's rounds that finalized blocks 48 and
+96, at Momentums 380 and 422, and the first instance's that finalized
+blocks 113 and 114, at 434 and 476, came when their delays ended, as there.
+[Devnet run at `979501b`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50409891530/job/155533376567)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
