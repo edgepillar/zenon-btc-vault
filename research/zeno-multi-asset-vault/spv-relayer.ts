@@ -2,7 +2,8 @@
 // proven state, asks `vault_evidence.spv_relayer` what the relayer's Bitcoin
 // node implies, and submits the call it names: an advance that proposes a
 // checkpoint, an advance that replaces a proposal the node's chain does not
-// hold, or the finalization of a proposal whose delay has passed. Between
+// hold, an advance that overtakes a best tip the node's chain does not hold,
+// or the finalization of a proposal whose delay has passed. Between
 // rounds it waits for the Momentum at which a pending checkpoint's delay ends,
 // reading the vault again after each interval in case a heavier branch
 // replaced the proposal, or sleeps. The caller supplies the reads, the decision and the submission,
@@ -13,8 +14,9 @@
 // several nodes, a spent gas budget, a vault that is running out of storage
 // quota, or, for a relayer that keeps running, a failed round. A gas budget
 // withholds calls while the calls in its window have used its limit, except
-// an answer to a proposal that the node's chain does not hold: withheld, that
-// proposal could be finalized once its delay passes.
+// an answer to a proposal or a best tip that the node's chain does not hold:
+// withheld, that proposal could be finalized once its delay passes, and that
+// best tip could deliver a refund once the delivery delay passes.
 
 export interface Pending {
   height: number
@@ -40,7 +42,8 @@ export interface VaultView {
   quota?: { purchased: number; used: number }
 }
 
-export type ActionKind = "advance" | "replace" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
+export type ActionKind =
+  "advance" | "replace" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
 
 export interface NodeReport {
   node: number
@@ -132,7 +135,10 @@ export interface RelayOptions {
   storageAlert?: number
 }
 
-const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "finalize"])
+const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "overtake", "finalize"])
+// The answers to a chain that the node's chain does not hold, which a spent
+// budget does not withhold.
+const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
 
 export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
@@ -228,7 +234,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
-          submitted = decision.action === "replace"
+          submitted = ANSWERS.has(decision.action)
         }
       }
       let gasUsed: number | null = null

@@ -119,12 +119,49 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((action.action, action.wake_at), ("wait", None))
         self.assertEqual(decide(node(MAIN, 104, 110), state(104)).action, "idle")
 
+    def test_overtakes_a_best_tip_off_the_nodes_chain(self):
+        # A refund recorded with the fork up to block 110 made its tip the
+        # vault's best. The node's main chain to 114 is heavier and presents
+        # itself at once, though the checkpoint moves fewer blocks than the
+        # refresh interval.
+        chain = node(MAIN, 96, 114)
+        action = decide(chain, state(96, best=tip(FORK, 110)), refresh=48)
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "advance_checkpoint", 107))
+        self.assertEqual(action.evidence, advance(chain, 96)[0])
+        self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip and is heavier")
+        action = decide(node(FORK, 96, 120), state(96, best=tip(MAIN, 114)), refresh=48)
+        self.assertEqual((action.action, action.checkpoint), ("overtake", 113))
+        # A best tip on the node's chain, at its tip or below, needs nothing.
+        for height in (97, 110, 114):
+            self.assertEqual(decide(chain, state(96, best=tip(MAIN, height)), refresh=48).action, "idle")
+        # A best tip at least as heavy as the node's chain, on the fork or
+        # ahead of a lagging node, needs the operator.
+        for best, height in ((tip(FORK, 114), 114), (tip(FORK, 120), 114), (tip(MAIN, 114), 112)):
+            action = decide(node(MAIN, 96, height), state(96, best=best), refresh=48)
+            self.assertEqual(action.action, "behind")
+            self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip and is not heavier")
+        # A heavier chain too short to advance waits for more blocks.
+        action = decide(node(MAIN, 104, 110), state(104, best=tip(FORK, 108)))
+        self.assertEqual((action.action, action.wake_at), ("wait", None))
+        self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip but is too short to advance")
+        # A pending proposal comes first: the node's chain finalizes it once
+        # its delay has passed, which presents the chain as well.
+        pending = Pending(107, MAIN[106].hash, 100)
+        self.assertEqual(decide(chain, state(96, momentum=129, best=tip(FORK, 110), pending=pending)).action, "wait")
+        self.assertEqual(decide(chain, state(96, momentum=130, best=tip(FORK, 110), pending=pending)).action,
+                         "finalize")
+
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.
         action = decide(node(MAIN, 108, 114), state(108, blocks=FORK))
         self.assertEqual(action.action, "disconnected")
         self.assertEqual(decide(None, state(114)).action, "idle")
+        self.assertEqual(decide(None, state(114, best=tip(MAIN, 114))).action, "idle")
         self.assertEqual(decide(None, state(96, pending=Pending(97, bytes(32), 0))).action, "behind")
+        action = decide(None, state(110, best=tip(MAIN, 114)))
+        self.assertEqual(action.action, "behind")
+        self.assertEqual(action.reason, "The node has no block above the checkpoint, but the vault's best tip is above it")
 
     def test_refuses_inconsistent_input(self):
         chain = node(MAIN, 96, 114)
