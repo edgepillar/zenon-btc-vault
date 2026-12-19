@@ -27,7 +27,7 @@ import {
 } from "zeno-client"
 import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
-  relay, type Alert, type Decision, type GasBudget, type RelayerIO, type Round, type VaultView,
+  relay, RevertedCall, type Alert, type Decision, type GasBudget, type RelayerIO, type Round, type VaultView,
 } from "./spv-relayer.js"
 
 const run = promisify(execFile)
@@ -431,11 +431,8 @@ async function service(configPath: string): Promise<void> {
       batchId: receipt.batchId, sendHash: hash.toString(),
     }
     console.log("SPV_RELAYER_CALL", JSON.stringify(record))
-    if (record.status !== "SUCCESS") {
-      // A reverted call still spent its gas.
-      budget.spent.push({ at: Date.now(), gas: record.gasUsed })
-      throw new Error(`${decision.method} ended with ${record.status}, abort code ${record.abortCode}`)
-    }
+    // A reverted call still spent its gas, which the loop counts.
+    if (record.status !== "SUCCESS") throw new RevertedCall(decision.method, record.status, record.abortCode, record.gasUsed)
     return record.gasUsed
   }
 

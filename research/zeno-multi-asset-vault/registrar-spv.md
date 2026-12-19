@@ -925,6 +925,16 @@ can overrun a budget by at most one call per block. A relayer set to keep
 running alerts on `disconnected` and on a failed round, such as a read that
 failed, and tries again after its interval. Otherwise either one stops it.
 A caller can also stop the loop between rounds.
+
+Several relayers can serve one vault, and two of them can submit the same
+call, such as two finalizations of one proposal when its delay ends. The
+later call reverts, and the budget counts its gas: a later finalization
+fails before its evidence is read, but a later advance fails only after its
+headers are checked, at nearly the full call's gas. After a revert the loop
+reads the vault again. If the checkpoint, the best tip or the proposal has
+changed since the round read them, another call came first, so the round
+records the lost race and the next round starts at once, with no alert. A
+revert that the vault's state does not explain fails the round.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
 rounds. The release workflow runs it before the devnet flow, and
 [`check-relayer.sh`](check-relayer.sh) runs it with the same type check on
@@ -1328,6 +1338,15 @@ before the flow killed it, as at `ede64f9`, so that instance had one round
 more, and one round of the second instance came before the `extend` stage
 mined block 121. The flow took 85 minutes.
 [Devnet run at `c20fcd5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50425230133/job/155585044667)
+
+A run at `be3c9f5`, where the relayer reads the vault again after a
+reverted call, had no relayer call revert. It made the same calls at the
+same inputs with the same gas as at `c20fcd5`, in the batches of `979501b`.
+The first instance again found its proposal waiting before the flow killed
+its first run, and the second instance had one idle round fewer than at
+`c20fcd5`. Its first proposal came one Momentum later and the later
+Momentums 4 to 14 earlier, and the flow took 83 minutes.
+[Devnet run at `be3c9f5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50477651742/job/155752548818)
 
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept

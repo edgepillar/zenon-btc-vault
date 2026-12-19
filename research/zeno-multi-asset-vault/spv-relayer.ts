@@ -17,6 +17,12 @@
 // an answer to a proposal or a best tip that the node's chain does not hold:
 // withheld, that proposal could be finalized once its delay passes, and that
 // best tip could deliver a refund once the delivery delay passes.
+//
+// A call that the vault reverts still uses its gas, which the budget counts.
+// If the vault's state has changed since the round read it, another call
+// came first, such as another relayer's finalization of the same proposal:
+// the round records the lost race and the next round starts at once, with
+// no alert. A revert that the state does not explain fails the round.
 
 export interface Pending {
   height: number
@@ -85,6 +91,9 @@ export interface Round {
   // The vault's storage quota left when the round read the vault, where the
   // domain keeps one.
   storageLeft?: number
+  // Why the round's call reverted, when another call had changed the vault
+  // first.
+  lostRace?: string
 }
 
 export interface Alert {
@@ -96,13 +105,31 @@ export interface Alert {
 export interface RelayerIO {
   view(): Promise<VaultView>
   decide(args: string[]): Promise<Decision>
-  // Returns the gas that the call used; a budget needs it.
+  // Returns the gas that the call used; a budget needs it. Throws a
+  // RevertedCall for a call that the vault reverted.
   submit(decision: Decision): Promise<number | void>
   // Resolves true once the Momentum reaches `at`, or false after `timeoutMs`.
   waitForMomentum(at: bigint, timeoutMs: number): Promise<boolean>
   sleep(ms: number): Promise<void>
   log?(round: Round): void
   alert?(alert: Alert): Promise<void>
+}
+
+// A call that the vault reverted, with the gas that it used.
+export class RevertedCall extends Error {
+  readonly method: string
+  readonly status: string
+  readonly abortCode: number
+  readonly gasUsed: number
+
+  constructor(method: string, status: string, abortCode: number, gasUsed: number) {
+    super(`${method} ended with ${status}, abort code ${abortCode}`)
+    this.name = "RevertedCall"
+    this.method = method
+    this.status = status
+    this.abortCode = abortCode
+    this.gasUsed = gasUsed
+  }
 }
 
 // The gas that the relayer's calls used, with the time of each. A call
@@ -174,6 +201,12 @@ function samePending(a: Pending | null, b: Pending | null): boolean {
   return a.height === b.height && a.hash === b.hash && a.momentum === b.momentum
 }
 
+// Whether two reads show the same checkpoint, best tip and proposal.
+function sameState(a: VaultView, b: VaultView): boolean {
+  return a.checkpoint === b.checkpoint && a.checkpointHash === b.checkpointHash && a.bestHash === b.bestHash
+    && a.bestWork === b.bestWork && samePending(a.pending, b.pending)
+}
+
 // The gas of the budget's calls inside its window at `at`.
 export function spentGas(budget: GasBudget, at: number): number {
   return budget.spent.filter((entry) => entry.at > at - budget.windowMs).reduce((sum, entry) => sum + entry.gas, 0)
@@ -238,10 +271,20 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         }
       }
       let gasUsed: number | null = null
+      let lostRace: string | undefined
       if (submitted) {
-        const gas = await io.submit(decision)
+        let gas: number | void
+        try {
+          gas = await io.submit(decision)
+        } catch (error) {
+          if (!(error instanceof RevertedCall)) throw error
+          budget?.spent.push({ at: now(), gas: error.gasUsed })
+          if (sameState(await io.view(), view)) throw error
+          lostRace = error.message
+          gas = error.gasUsed
+        }
         if (typeof gas === "number") gasUsed = gas
-        if (budget !== undefined) {
+        if (budget !== undefined && lostRace === undefined) {
           if (gasUsed === null) throw new Error("The submission did not report its gas")
           budget.spent.push({ at: now(), gas: gasUsed })
         }
@@ -251,12 +294,14 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
         action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
         alerts: [...current.keys()], ...(storageLeft === undefined ? {} : { storageLeft }),
+        ...(lostRace === undefined ? {} : { lostRace }),
       }
       rounds.push(round)
       io.log?.(round)
       if (decision.action === "disconnected" && !options.keepRunning) {
         throw new Error(`The relayer stopped: ${decision.reason}`)
       }
+      if (lostRace !== undefined) continue
       if (submitted === submits(decision) && options.until(decision, view)) return rounds
       const left = Math.max(deadline - now(), 0)
       if (decision.action === "wait" && decision.wakeAt !== null) {
