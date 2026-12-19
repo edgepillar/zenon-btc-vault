@@ -91,6 +91,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json":
         ("9c19be0bdd13cf3a9c5f704835cb9367e96f7fefd7a01850d1c0228d036a10cd",
          "manifest-2026-12-19-spv-evidence-one-block.json", "SHA256SUMS-2026-12-19-spv-evidence-one-block"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-txid-depth.json":
+        ("571de1cb416824b737c7e65b0c35a2d14d1c6fc82275989bf5c115b1a7523627",
+         "manifest-2026-12-19-spv-txid-depth.json", "SHA256SUMS-2026-12-19-spv-txid-depth"),
 }
 
 
