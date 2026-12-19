@@ -76,6 +76,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-compact-headers.json":
         ("a7ebd4ced35d2ed26c9332ad8871f975127812003c576808981d232d7d2a4667",
          "manifest-2026-12-19-spv-compact-headers.json", "SHA256SUMS-2026-12-19-spv-compact-headers"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-watch.json":
+        ("aca4344829037ec275d713bfad369d97b07e763a1b55faac152913e6e14ed4d9",
+         "manifest-2026-12-19-spv-relayer-watch.json", "SHA256SUMS-2026-12-19-spv-relayer-watch"),
 }
 
 
