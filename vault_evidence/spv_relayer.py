@@ -10,6 +10,10 @@ Bitcoin node and returns one action:
 - `replace`: the node's chain does not hold the pending checkpoint and is
   heavier than the vault's best tip, so `advance_checkpoint` with that chain
   replaces the proposal and restarts its delay;
+- `raise`: the node's chain holds a pending checkpoint that moves fewer than
+  `refresh` blocks, reaches the full move of `MAX_ADVANCE` blocks and is
+  heavier than the vault's best tip, so `advance_checkpoint` replaces the
+  short proposal with the full move before its delay ends;
 - `overtake`: the node's chain does not hold the vault's best tip and is
   heavier, so that chain becomes the best tip and a chain that someone else
   presented can no longer pass fork choice. With nothing pending,
@@ -19,8 +23,10 @@ Bitcoin node and returns one action:
 - `advance`: nothing is pending and the node's chain lets the checkpoint move
   at least `refresh` blocks, so `advance_checkpoint` proposes a checkpoint;
 - `wait`: the node's chain holds the pending checkpoint but the delay has not
-  passed (`wake_at` names the Momentum), or the node's chain does not hold it,
-  or the vault's best tip, but is too short to advance;
+  passed (`wake_at` names the Momentum, unless the checkpoint moves fewer than
+  `refresh` blocks and the relayer should read its node again), or the node's
+  chain does not hold it, or the vault's best tip, but is too short to
+  advance;
 - `behind`: the vault has seen a chain at least as heavy as the node's, so
   any evidence from the node would fail fork choice, or the node has no block
   above the checkpoint while a checkpoint or the best tip is above it;
@@ -39,6 +45,12 @@ and the delivery delay counts on relayers to present one in time. While the
 relayer's own proposal waits out its delay, no advance can present a chain
 that holds it, so its finalization presents the chain once the delay ends,
 as an `overtake`, which a spent gas budget does not withhold.
+
+A pending checkpoint that moves fewer than `refresh` blocks is not one that
+an `advance` proposes. A caller may have cut the chain just above the
+checkpoint to hold it back one block per delay, or a `replace` or
+`overtake` proposed it, so the relayer raises it to the full move once its
+node's chain reaches it, which the vault allows on the same chain.
 
 Fork choice in the vault compares chain work, so the decision computes the
 work of the headers an advance would present, from the checkpoint's work.
@@ -159,6 +171,21 @@ def decide(chain, state, refresh=MAX_ADVANCE):
         if held:
             due = pending.momentum + CHECKPOINT_DELAY
             if state.momentum < due:
+                # A proposal shorter than the refresh interval is not one
+                # that an advance makes; a caller may have cut the chain to
+                # hold the checkpoint back. The vault lets the full move
+                # replace it on the same chain, so the relayer reads its node
+                # again until it can.
+                if pending.height - state.checkpoint < refresh:
+                    full = state.checkpoint + MAX_ADVANCE
+                    if proposed == full and heavier:
+                        argument, checkpoint = advance(chain, state.checkpoint)
+                        return Action("raise", "The node's chain holds a pending checkpoint that moves "
+                                      f"{_blocks(pending.height - state.checkpoint)} and reaches the full move",
+                                      "advance_checkpoint", argument, checkpoint)
+                    return Action("wait", "The node's chain holds a pending checkpoint that moves "
+                                  f"{_blocks(pending.height - state.checkpoint)}, fewer than {refresh}; its delay "
+                                  "has not passed", checkpoint=pending.height)
                 return Action("wait", "The node's chain holds the pending checkpoint; its delay has not passed",
                               checkpoint=pending.height, wake_at=due)
             if not heavier:

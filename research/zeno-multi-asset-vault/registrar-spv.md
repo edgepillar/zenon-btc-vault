@@ -281,8 +281,8 @@ proposal and present the public chain when it does not hold the proposed
 block.
 
 Each move of the checkpoint now takes two calls. On Core's chain a one-block
-proposal costs 1,305,017 gas and its finalization 1,369,077; a 48-block move
-over 54 headers costs 3,627,741 and 3,726,632. Moving the checkpoint 48
+proposal costs 1,305,319 gas and its finalization 1,369,377; a 48-block move
+over 54 headers costs 3,628,043 and 3,726,932. Moving the checkpoint 48
 blocks every eight hours therefore takes about 22 million gas a day. An
 answer to a proposal costs about as much as a proposal. Refreshing every
 block, which the probe would need against a 12.5 percent pool, would cost
@@ -580,8 +580,22 @@ It differs from the probe in thirteen ways:
   the checkpoint to it `CHECKPOINT_DELAY` Momentums later, 30 in the
   fixture, if the presented chain holds it and passes fork choice. While
   the presented chain holds the proposal, another proposal refuses with
-  `CheckpointPending`. A chain without it, which fork choice makes heavier
-  than the one that proposed it, replaces it and restarts the delay. Any
+  `CheckpointPending`, unless it is the full move of 48 blocks and the
+  pending one is shorter. Anyone may advance, and an advance proposes the
+  block `D` below the tip it presents, so a caller who cuts the public chain
+  just above the checkpoint proposes a one-block move. Without the
+  exception that proposal blocked every longer one on the same chain until
+  it was finalized, and the same caller could then propose the next block,
+  holding the checkpoint to one block per delay. With a delay longer than
+  ten minutes on mainnet the checkpoint would fall behind the chain until
+  no evidence from it fit a payload. A relayer replaces the short proposal
+  with the full move as soon as its chain is 48 blocks plus `D` above the
+  checkpoint, so a short proposal holds the checkpoint at most that far
+  behind, about as far as a relayer whose refresh interval is 48 blocks
+  lets it fall. The full move cannot be replaced on its own chain, and it
+  waits a full delay, so no proposal on a private branch finalizes sooner
+  than before. A chain without it, which fork choice makes heavier than the
+  one that proposed it, replaces it and restarts the delay. Any
   call that presents such a chain drops the proposal, not only an advance,
   so the branch cannot finalize it once it is heavier again; a new proposal
   waits a full delay. An early
@@ -613,7 +627,7 @@ It differs from the probe in thirteen ways:
   hash, advancing one block at a time could use about 5 MB of storage quota a
   year. The hashes now grow by one 96-byte leaf per 48 blocks, about 105 KB a
   year, however often anyone advances. A one-block move on Core's chain costs
-  1,305,017 gas to propose and 1,369,077 to finalize, and leaves the stored
+  1,305,319 gas to propose and 1,369,377 to finalize, and leaves the stored
   total unchanged. A relayer derives the stored heights from the current
   checkpoint.
 - A claim records its Momentum, and both delivery calls refuse with
@@ -738,23 +752,23 @@ the job's log for `7777a3c`.
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,302 B | 2,910,160 |
-| `admit_final_funding`, six linked headers | 1,566 B | 2,601,970 |
-| `register`, with the ZNN deposit | 0 B | 743,793 |
-| `authorize` | 0 B | 835,162 |
-| `record_bitcoin_refund` | 1,871 B | 3,572,386 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,472,170 |
-| `hold_bitcoin_refund` | 750 B | 2,016,842 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 879,343 |
-| `reanchor_bitcoin_refund` | 1,744 B | 3,198,424 |
-| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,091,031 |
-| `replace_bitcoin_refund`, 24 headers | 2,223 B | 3,985,922 |
-| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,806,846 |
-| `claim_refund`, no evidence | 0 B | 838,739 |
-| `approve_refund_delivery` | 1,744 B | 3,500,429 |
-| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,375,522 |
-| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,728,135 |
-| `finalize_checkpoint`, 17 headers | 750 B | 1,790,208 |
+| `admit_funding` | 1,302 B | 2,910,460 |
+| `admit_final_funding`, six linked headers | 1,566 B | 2,602,270 |
+| `register`, with the ZNN deposit | 0 B | 744,093 |
+| `authorize` | 0 B | 835,462 |
+| `record_bitcoin_refund` | 1,871 B | 3,572,686 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,472,470 |
+| `hold_bitcoin_refund` | 750 B | 2,017,142 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 879,643 |
+| `reanchor_bitcoin_refund` | 1,744 B | 3,198,724 |
+| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,091,331 |
+| `replace_bitcoin_refund`, 24 headers | 2,223 B | 3,986,222 |
+| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,807,146 |
+| `claim_refund`, no evidence | 0 B | 839,039 |
+| `approve_refund_delivery` | 1,744 B | 3,500,729 |
+| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,375,822 |
+| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,728,437 |
+| `finalize_checkpoint`, 17 headers | 750 B | 1,790,508 |
 
 Each figure includes the executor's charge for the larger module. A final
 proof hashes each linked header once and checks no work, so it costs less
@@ -805,7 +819,10 @@ branch, re-anchors at 109, claims and delivers. The second test advances
 twice along the fork to 120, which stores blocks 96 and 113, then admits
 the funding, records the refund and delivers it through final proofs. A
 third test advances one block at a time and then past blocks 48 and 96, and
-checks which checkpoint hashes remain. Each block holds only the coinbase
+checks which checkpoint hashes remain. A fourth proposes block 1 over a
+chain cut at block 8, refuses a longer chain that would move the checkpoint
+47 blocks, and replaces the proposal with the full move to block 48 over 55
+headers, which then waits its own delay. Each block holds only the coinbase
 and one transaction, so these branches are one level deep and cost less than
 the fixture's 12-level branches. The recent calls present 16 more headers
 than they did under a 64-block cap, because the first advance stops at
@@ -813,20 +830,21 @@ block 48.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 4,402 B | 5,943,916 |
-| `finalize_checkpoint`, 100 headers | 4,402 B | 5,981,210 |
-| `advance_checkpoint` one block, 8 headers | 354 B | 1,305,017 |
-| `finalize_checkpoint` one block, 8 headers | 354 B | 1,369,077 |
-| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,627,741 |
-| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,726,632 |
-| `admit_funding`, 55 headers | 2,822 B | 4,417,765 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,076,190 |
-| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,544,318 |
-| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,702,227 |
-| `approve_refund_delivery`, 67 headers | 3,264 B | 5,004,232 |
-| `admit_final_funding`, 12 linked headers | 1,366 B | 1,860,776 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,636,956 |
-| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,540,308 |
+| `advance_checkpoint`, 100 headers | 4,402 B | 5,944,218 |
+| `finalize_checkpoint`, 100 headers | 4,402 B | 5,981,510 |
+| `advance_checkpoint` one block, 8 headers | 354 B | 1,305,319 |
+| `finalize_checkpoint` one block, 8 headers | 354 B | 1,369,377 |
+| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,628,043 |
+| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,726,932 |
+| `advance_checkpoint`, the full move over a one-block proposal, 55 headers | 2,422 B | 3,664,900 |
+| `admit_funding`, 55 headers | 2,822 B | 4,418,065 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,076,490 |
+| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,544,618 |
+| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,702,527 |
+| `approve_refund_delivery`, 67 headers | 3,264 B | 5,004,532 |
+| `admit_final_funding`, 12 linked headers | 1,366 B | 1,861,076 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,637,256 |
+| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,540,608 |
 
 ### Relayer evidence
 
@@ -881,9 +899,10 @@ vault's fork choice does, and returns one action:
 | --- | --- | --- |
 | `finalize` | The node's chain holds the pending checkpoint and the vault's best tip, and the delay has passed | `finalize_checkpoint` |
 | `replace` | The node's chain does not hold the pending checkpoint and is heavier than the vault's best tip | `advance_checkpoint` |
+| `raise` | The node's chain holds a pending checkpoint that moves fewer blocks than the refresh interval, reaches the full move of 48 blocks, and is heavier than the vault's best tip, before the delay has passed | `advance_checkpoint` |
 | `overtake` | The node's chain does not hold the vault's best tip and is heavier, and either nothing is pending or the node's chain holds the pending checkpoint and its delay has passed | `advance_checkpoint`, or `finalize_checkpoint` with a pending checkpoint |
 | `advance` | Nothing is pending, and the checkpoint can move at least the refresh interval | `advance_checkpoint` |
-| `wait` | The pending checkpoint's delay has not passed, and the action names the Momentum at which it ends; or the node's chain does not hold the pending checkpoint or the best tip but is too short to advance | None |
+| `wait` | The pending checkpoint's delay has not passed, and the action names the Momentum at which it ends, unless the checkpoint moves fewer blocks than the refresh interval; or the node's chain does not hold the pending checkpoint or the best tip but is too short to advance | None |
 | `behind` | The vault has seen a chain at least as heavy as the node's, or the node has no block above the checkpoint while a pending checkpoint or the best tip is above it | None |
 | `disconnected` | The node's chain does not hold the vault's checkpoint | None |
 | `idle` | Nothing else applies | None |
@@ -902,6 +921,16 @@ however few blocks the checkpoint then moves. While the relayer's own
 proposal waits out its delay, `advance_checkpoint` refuses a chain that
 holds the proposal, so the finalization presents the chain once the delay
 ends, as an `overtake`.
+
+A proposal that moves the checkpoint fewer blocks than the refresh interval
+is not one that the relayer's `advance` makes. It may come from a caller who
+cut the chain to hold the checkpoint back, or from a `replace` or
+`overtake`, so the relayer does not wait out its delay with one read: it
+reads its node again after each interval and answers with `raise` once its
+chain reaches the full move, which the vault lets replace a shorter
+proposal on the same chain. The raise restarts the delay but moves the
+checkpoint 48 blocks. A spent budget withholds it, since the short proposal
+still moves the checkpoint.
 [`test_spv_relayer.py`](../../tests/test_spv_relayer.py) checks each action
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.
@@ -1442,6 +1471,17 @@ target and alerts were as there, the first instance's Momentums came up to
 minutes.
 [Devnet run at `c515da5`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50528802694/job/155910400299)
 
+A run at `458b49a`, where the full move of 48 blocks replaces a shorter
+proposal on the same chain, made the same calls at the same inputs with the
+same evidence sizes as at `c515da5`, in the same batches, and its proposals
+and checkpoints held the same blocks. The devnet relayer runs with a
+refresh of 1, and every proposal moves at least one block, so it never
+raised one. Every call cost 300 gas more, the advances 302 or 303 and the
+repeated proposal 341, as the vault's module grew by 23 bytes to 64,129.
+Every round's action, target and alerts in both instances were as there,
+its Momentums came 2 to 4 earlier, and the flow took 83 minutes.
+[Devnet run at `458b49a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50539516947/job/155943933413)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -1490,35 +1530,35 @@ above its checkpoint.
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
-| `context` | 0 B | 423,859 |
-| `advance_checkpoint`, 114 headers | 5,018 B | 6,650,832 |
-| `advance_checkpoint` again on the same chain, reverted | 5,018 B | 6,539,858 |
-| `finalize_checkpoint` before the delay, reverted | 5,018 B | 528,249 |
-| `finalize_checkpoint`, 114 headers | 5,018 B | 6,688,126 |
-| `admit_funding` for another account, reverted | 3,306 B | 4,369,191 |
-| `admit_funding`, 66 headers | 3,306 B | 4,928,316 |
-| `register`, with the ZNN deposit | 0 B | 743,793 |
-| `authorize` | 0 B | 835,162 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,033,606 |
-| `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,796,788 |
-| `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,212,773 |
-| `reanchor_bitcoin_refund`, 72 headers | 3,484 B | 4,954,694 |
-| `claim_refund` | 0 B | 838,711 |
-| `approve_refund_delivery` before the delay, reverted | 3,484 B | 590,940 |
-| `advance_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,508,081 |
-| `approve_refund_delivery`, 72 headers | 3,484 B | 5,256,699 |
-| A second `approve_refund_delivery`, reverted | 3,484 B | 493,270 |
-| `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,570,154 |
-| `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,084,369 |
-| `finalize_checkpoint`, 24 headers | 1,058 B | 2,146,442 |
-| `advance_checkpoint` by one block, 8 headers | 354 B | 1,305,017 |
-| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,369,077 |
-| `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,305,017 |
-| `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,343,760 |
-| `finalize_checkpoint` with the private branch, reverted | 354 B | 1,205,998 |
-| `finalize_checkpoint` of public block 116, 9 headers | 398 B | 1,419,571 |
-| `advance_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,953,796 |
-| `finalize_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,991,090 |
+| `context` | 0 B | 424,159 |
+| `advance_checkpoint`, 114 headers | 5,018 B | 6,651,134 |
+| `advance_checkpoint` again on the same chain, reverted | 5,018 B | 6,540,199 |
+| `finalize_checkpoint` before the delay, reverted | 5,018 B | 528,549 |
+| `finalize_checkpoint`, 114 headers | 5,018 B | 6,688,426 |
+| `admit_funding` for another account, reverted | 3,306 B | 4,369,491 |
+| `admit_funding`, 66 headers | 3,306 B | 4,928,616 |
+| `register`, with the ZNN deposit | 0 B | 744,093 |
+| `authorize` | 0 B | 835,462 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,033,906 |
+| `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,797,088 |
+| `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,213,073 |
+| `reanchor_bitcoin_refund`, 72 headers | 3,484 B | 4,954,994 |
+| `claim_refund` | 0 B | 839,011 |
+| `approve_refund_delivery` before the delay, reverted | 3,484 B | 591,240 |
+| `advance_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,508,383 |
+| `approve_refund_delivery`, 72 headers | 3,484 B | 5,256,999 |
+| A second `approve_refund_delivery`, reverted | 3,484 B | 493,570 |
+| `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,570,454 |
+| `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,084,671 |
+| `finalize_checkpoint`, 24 headers | 1,058 B | 2,146,742 |
+| `advance_checkpoint` by one block, 8 headers | 354 B | 1,305,319 |
+| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,369,377 |
+| `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,305,319 |
+| `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,344,063 |
+| `finalize_checkpoint` with the private branch, reverted | 354 B | 1,206,298 |
+| `finalize_checkpoint` of public block 116, 9 headers | 398 B | 1,419,871 |
+| `advance_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,954,098 |
+| `finalize_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,991,390 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after

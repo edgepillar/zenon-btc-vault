@@ -14,7 +14,8 @@ function view(overrides: Partial<VaultView> = {}): VaultView {
 }
 
 function decision(action: Decision["action"], overrides: Partial<Decision> = {}): Decision {
-  const call = action === "advance" || action === "replace" || action === "overtake" || action === "finalize"
+  const call = action === "advance" || action === "replace" || action === "raise" || action === "overtake" ||
+    action === "finalize"
   return {
     action, method: call ? (action === "finalize" ? "finalize_checkpoint" : "advance_checkpoint") : null,
     evidence: call ? "00" : null, checkpoint: call ? 113 : null, wakeAt: null, reason: action, ...overrides,
@@ -101,6 +102,20 @@ test("reads the vault after each interval of a delay and answers a replaced prop
   })
   assert.deepEqual(events, ["wait 340 for 5000 ms", "wait 340 for 5000 ms", "submit advance_checkpoint 116"])
   assert.deepEqual(rounds.map((r) => [r.action, r.pending]), [["wait", 113], ["replace", 115]])
+})
+
+test("reads the node again while a short proposal waits and raises it to the full move", async () => {
+  // A proposal shorter than the refresh interval comes with no wake-up, so
+  // the relayer decides again after each interval instead of sleeping until
+  // the delay ends, and raises the proposal once its chain allows.
+  const pending = { height: 97, hash: HASH, momentum: 299n }
+  const { io, events } = scripted(
+    [view({ pending }), view({ pending })],
+    [decision("wait", { checkpoint: 97 }), decision("raise", { checkpoint: 144 })],
+  )
+  const rounds = await relay(io, { refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "raise" })
+  assert.deepEqual(events, ["sleep 5000", "submit advance_checkpoint 144"])
+  assert.deepEqual(rounds.map((r) => [r.action, r.target]), [["wait", 97], ["raise", 144]])
 })
 
 test("sleeps while idle or behind and stops when the node loses the checkpoint", async () => {
@@ -251,6 +266,24 @@ test("answers a proposal that the node's chain does not hold while the budget is
     ["advance", null, ["budget"]], ["finalize", null, ["budget"]], ["replace", 6, ["budget"]],
   ])
   assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
+})
+
+test("withholds a raise while the budget is spent", async () => {
+  // The short proposal still moves the checkpoint, so a raise is not an
+  // answer that a spent budget lets through.
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
+  const pending = { height: 97, hash: HASH, momentum: 299n }
+  const { io, events } = scripted(
+    [view({ pending }), view({ pending: { height: 113, hash: "22".repeat(32), momentum: 299n } })],
+    [decision("raise", { checkpoint: 144 }), decision("replace", { checkpoint: 116 })], 6)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "replace",
+  })
+  assert.deepEqual(events, [
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
+    "submit advance_checkpoint 116",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["raise", null], ["replace", 6]])
 })
 
 test("overtakes a best tip that the node's chain does not hold while the budget is spent", async () => {

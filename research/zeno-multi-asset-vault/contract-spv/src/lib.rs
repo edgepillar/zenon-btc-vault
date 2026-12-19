@@ -10,7 +10,8 @@
 //! The contract keeps the hash of the current checkpoint and of every height
 //! that is a multiple of `MAX_ADVANCE` it has passed. An advance proposes a
 //! checkpoint, which `finalize_checkpoint` stores `CHECKPOINT_DELAY`
-//! Momentums later unless a heavier chain without it replaced the proposal.
+//! Momentums later unless a heavier chain without it, or the full move of
+//! `MAX_ADVANCE` blocks over a chain with it, replaced the proposal.
 //! Every evidence-carrying call except the advance and its finalization also
 //! accepts a block that the checkpoint has passed, through header links from
 //! that block to a stored checkpoint, so an advance cannot strand an
@@ -511,24 +512,30 @@ mod vault {
 
     /// Proposes a checkpoint `CHECKPOINT_DEPTH` blocks below the presented
     /// tip, or `MAX_ADVANCE` blocks above the current one if that is lower.
-    /// A proposal on the presented chain stays until it is finalized; a
-    /// chain that does not hold it, which fork choice makes at least as
-    /// heavy, replaces it.
+    /// A chain that does not hold a pending proposal, which fork choice
+    /// makes at least as heavy, replaces it. A chain that holds it replaces
+    /// it only with the full move of `MAX_ADVANCE` blocks, so a short
+    /// proposal over a chain cut below its tip holds the checkpoint back
+    /// until the chain is that long, not for every delay. The replacement
+    /// waits a full delay.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        if let Some(pending) = pending_checkpoint(ctx) {
-            if chain.hash_at(pending.height) == Some(pending.hash) {
-                return Err(VaultError::CheckpointPending);
-            }
-        }
         let base = chain.base().height;
+        let full = base.saturating_add(MAX_ADVANCE);
         let height = chain
             .tip()
             .height
             .saturating_sub(CHECKPOINT_DEPTH)
-            .min(base.saturating_add(MAX_ADVANCE));
+            .min(full);
+        if let Some(pending) = pending_checkpoint(ctx) {
+            if chain.hash_at(pending.height) == Some(pending.hash)
+                && (height < full || pending.height == full)
+            {
+                return Err(VaultError::CheckpointPending);
+            }
+        }
         if height <= base {
             return Err(VaultError::Checkpoint);
         }

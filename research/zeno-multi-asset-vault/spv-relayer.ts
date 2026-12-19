@@ -49,7 +49,7 @@ export interface VaultView {
 }
 
 export type ActionKind =
-  "advance" | "replace" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
+  "advance" | "replace" | "raise" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
 
 export interface NodeReport {
   node: number
@@ -162,7 +162,7 @@ export interface RelayOptions {
   storageAlert?: number
 }
 
-const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "overtake", "finalize"])
+const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "raise", "overtake", "finalize"])
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
