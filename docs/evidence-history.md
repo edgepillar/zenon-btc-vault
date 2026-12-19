@@ -353,6 +353,19 @@ round fewer. The repository keeps no copy of this receipt;
 [2026-12-19 relayer lost race manifest](evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json) ·
 [2026-12-19 relayer lost race checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-lost-race)
 
+On 2026-12-19 a twenty-fourth supplement added the twenty-second devnet run
+with its receipt artifact. It is the first run in which the standing
+relayer and the checkpoint calls read the blocks above the checkpoint by
+their 80-byte headers alone, with `getblockheader`. The run made the same
+calls at the same inputs with the same evidence sizes and gas as the
+twenty-first, in the same batches, and its proposals and checkpoints held
+the same blocks. The flow killed the first instance's first run before
+that run's next round, so that instance had one round fewer. The
+repository keeps no copy of this receipt; `registrar-spv.md` cites the run
+from `ee49500` on.
+[2026-12-19 relayer headers manifest](evidence-archive-manifest-2026-12-19-spv-relayer-headers.json) ·
+[2026-12-19 relayer headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-headers)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
