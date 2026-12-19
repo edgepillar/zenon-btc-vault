@@ -882,6 +882,12 @@ ends.
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.
 
+Each round the relayer reads every block above the checkpoint from its
+node, but only by its 80-byte header, with `getblockheader`: the checkpoint
+calls present headers alone, and a whole mainnet block can take megabytes.
+[`spv_evidence.py`](../../vault_evidence/spv_evidence.py) reads headers
+alone for those calls as well.
+
 A relayer can read several nodes, with one `--rpc-port` and one `--cookie`
 for each. It decides from the heaviest chain among the nodes that hold the
 vault's checkpoint, the first of equals, and reports each node's status.

@@ -71,14 +71,18 @@ class FakeRPC:
     def __init__(self, chain_blocks):
         self.hashes = [block.hash[::-1].hex() for block in chain_blocks]
         self.raw = {block.hash[::-1].hex(): block.raw.hex() for block in chain_blocks}
+        self.methods = []
 
     def call(self, method, *params):
+        self.methods.append(method)
         if method == "getblockcount":
             return len(self.hashes)
         if method == "getblockhash":
             return self.hashes[params[0] - 1]
         if method == "getblock" and params[1] == 0:
             return self.raw[params[0]]
+        if method == "getblockheader" and params[1:] == (False,):
+            return self.raw[params[0]][:160]
         raise AssertionError(method)
 
 
@@ -235,6 +239,13 @@ class RelayerTests(unittest.TestCase):
         chain = Chain.from_rpc(rpc, 65)
         self.assertEqual((chain.start, chain.tip_height), (65, 120))
         self.assertEqual(chain.headers(65, 120), heights("fork_headers", 65, 120))
+        # The checkpoint calls read headers alone, which hold no transactions.
+        headers = Chain.from_rpc(FakeRPC(FORK), 65, headers=True)
+        self.assertEqual((headers.start, headers.tip_height), (65, 120))
+        self.assertEqual(headers.headers(65, 120), heights("fork_headers", 65, 120))
+        self.assertEqual([block.hash for block in headers.blocks], [block.hash for block in chain.blocks])
+        with self.assertRaisesRegex(RegtestError, "headers alone"):
+            tx_proof(headers, MAIN[FORK_HEIGHT - 1].transactions[1].txid)
         refund = MAIN[FORK_HEIGHT - 1].transactions[1].txid[::-1].hex()
         expected = {
             "method": "approve_final_refund_delivery",
@@ -253,13 +264,15 @@ class RelayerTests(unittest.TestCase):
         argv = ["spv_evidence", "--rpc-port", "1", "--cookie", "cookie", "--checkpoint", "96",
                 "answer_proposal", "--pending-height", "113", "--pending-hash", FORK[112].hash.hex()]
         output = io.StringIO()
-        with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=FakeRPC(FORK)), \
+        rpc = FakeRPC(FORK)
+        with mock.patch.object(spv_evidence, "BitcoinRPC", return_value=rpc), \
                 mock.patch.object(sys, "argv", argv), redirect_stdout(output):
             spv_evidence.main()
         self.assertEqual(json.loads(output.getvalue()), {
             "method": "finalize_checkpoint", "evidence": evidence(heights("fork_headers", 97, 120)).hex(),
             "held": True, "checkpoint": 113,
         })
+        self.assertNotIn("getblock", rpc.methods)
         with mock.patch.object(sys, "argv", argv[:-2]), self.assertRaisesRegex(RegtestError, "--pending-hash"):
             spv_evidence.main()
 

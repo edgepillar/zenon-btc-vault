@@ -233,7 +233,9 @@ class Report:
 
 def read_node(rpc, checkpoint, checkpoint_hash=None):
     """One node's view. Without a stored hash, the node's own block at the
-    checkpoint's height stands for the checkpoint."""
+    checkpoint's height stands for the checkpoint. It reads the blocks above
+    the checkpoint by their headers alone, which is all that its calls
+    present."""
     try:
         tip = rpc.call("getblockcount")
         if tip < checkpoint:
@@ -242,7 +244,7 @@ def read_node(rpc, checkpoint, checkpoint_hash=None):
         if checkpoint_hash is not None and node_hash != checkpoint_hash:
             return NodeView("disconnected", tip)
         work = int(rpc.call("getblockheader", node_hash[::-1].hex())["chainwork"], 16)
-        chain = Chain.from_rpc(rpc, checkpoint + 1, tip) if tip > checkpoint else None
+        chain = Chain.from_rpc(rpc, checkpoint + 1, tip, headers=True) if tip > checkpoint else None
     except (RegtestError, OSError, ValueError, KeyError, TypeError):
         return NodeView("failed")
     return NodeView("connected", tip, node_hash, work, chain)

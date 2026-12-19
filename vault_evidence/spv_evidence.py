@@ -182,6 +182,19 @@ class Block:
         self.prev_hash = raw[4:36]
 
 
+class Header:
+    """A block read by its header alone, which is all that the checkpoint
+    calls present."""
+
+    transactions = None
+
+    def __init__(self, header):
+        require(len(header) == HEADER_SIZE, "Expected an 80-byte block header")
+        self.header = header
+        self.hash = hash256(header)
+        self.prev_hash = header[4:36]
+
+
 class Chain:
     """Consecutive blocks; `blocks[0]` is at height `start`."""
 
@@ -193,12 +206,18 @@ class Chain:
         self.blocks = blocks
 
     @classmethod
-    def from_rpc(cls, rpc, start, end=None):
-        """The node's active chain from `start` to `end` or its tip."""
+    def from_rpc(cls, rpc, start, end=None, headers=False):
+        """The node's active chain from `start` to `end` or its tip. With
+        `headers`, it reads each block's 80-byte header and not the whole
+        block, which on mainnet can take megabytes."""
         end = rpc.call("getblockcount") if end is None else end
         require(0 <= start <= end, "Expected a block range on the node's chain")
-        blocks = [Block(bytes.fromhex(rpc.call("getblock", rpc.call("getblockhash", height), 0)))
-                  for height in range(start, end + 1)]
+        if headers:
+            blocks = [Header(bytes.fromhex(rpc.call("getblockheader", rpc.call("getblockhash", height), False)))
+                      for height in range(start, end + 1)]
+        else:
+            blocks = [Block(bytes.fromhex(rpc.call("getblock", rpc.call("getblockhash", height), 0)))
+                      for height in range(start, end + 1)]
         return cls(start, blocks)
 
     @property
@@ -214,6 +233,8 @@ class Chain:
         return b"".join(self.block(height).header for height in range(first, last + 1))
 
     def locate(self, txid):
+        require(all(block.transactions is not None for block in self.blocks),
+                "The chain was read by its headers alone")
         for offset, block in enumerate(self.blocks):
             for index, transaction in enumerate(block.transactions):
                 if transaction.txid == txid:
@@ -360,6 +381,10 @@ def prove(chain, call, stored, *, txid=None, height=None):
     return FINAL[call], _fit(call, final_evidence(top, chain.headers(height, top), proof))
 
 
+# The calls whose evidence holds headers alone.
+CHECKPOINT_CALLS = ("advance_checkpoint", "finalize_checkpoint", "answer_proposal")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build an SPV-checked vault call argument from a Bitcoin Core node.")
     parser.add_argument("--rpc-port", type=int, required=True)
@@ -383,7 +408,7 @@ def main():
     else:
         stored = sorted({int(height) for height in args.stored.split(",")})
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
-    chain = Chain.from_rpc(rpc, stored[0] + 1)
+    chain = Chain.from_rpc(rpc, stored[0] + 1, headers=args.call in CHECKPOINT_CALLS)
     if args.call == "answer_proposal":
         method, argument, held, checkpoint = answer_proposal(
             chain, stored[-1], args.pending_height, bytes.fromhex(args.pending_hash))
