@@ -14,7 +14,7 @@ function view(overrides: Partial<VaultView> = {}): VaultView {
 }
 
 function decision(action: Decision["action"], overrides: Partial<Decision> = {}): Decision {
-  const call = action === "advance" || action === "replace" || action === "finalize"
+  const call = action === "advance" || action === "replace" || action === "overtake" || action === "finalize"
   return {
     action, method: call ? (action === "finalize" ? "finalize_checkpoint" : "advance_checkpoint") : null,
     evidence: call ? "00" : null, checkpoint: call ? 113 : null, wakeAt: null, reason: action, ...overrides,
@@ -249,6 +249,27 @@ test("answers a proposal that the node's chain does not hold while the budget is
   ])
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
     ["advance", null, ["budget"]], ["finalize", null, ["budget"]], ["replace", 6, ["budget"]],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
+})
+
+test("overtakes a best tip that the node's chain does not hold while the budget is spent", async () => {
+  // A chain that someone else presented, such as a refund's record on a
+  // private branch, could deliver that refund once the delivery delay passes,
+  // so a spent budget does not withhold the heavier chain either.
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
+  const { io, events } = scripted(
+    [view(), view({ bestHash: "22".repeat(32) })],
+    [decision("advance"), decision("overtake", { checkpoint: 107 })], 6)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "overtake",
+  })
+  assert.deepEqual(events, [
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
+    "submit advance_checkpoint 107",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.target, r.gasUsed, r.alerts]), [
+    ["advance", 113, null, ["budget"]], ["overtake", 107, 6, ["budget"]],
   ])
   assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
 })

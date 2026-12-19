@@ -284,6 +284,11 @@ when it records, claims and approves, and no call can hold an anchor after
 its claim. The vault therefore waits 60 Momentums, about ten minutes,
 between a claim and its delivery. That gives relayers time to present the
 heavier public chain, which makes the forged chain stale for the approval.
+The forged chain must pass fork choice, so its record makes its private tip
+the vault's best tip, which no honest node's chain holds. The standing
+relayer presents its chain as soon as that chain is heavier than such a
+tip. A relayer that waited for its next move of the checkpoint would leave
+the miner to outweigh only a best tip hours old, not the public chain.
 A miner that races that delay pays more than the seven blocks, as
 [Racing the delays](#racing-the-delays) shows.
 
@@ -291,7 +296,7 @@ A miner that races that delay pays more than the seven blocks, as
 | --- | ---: | --- |
 | Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the probe, so `D` prices that attack. In the SPV-checked vault a deeper `D` makes a racing miner build a longer branch: with a four-hour delay, a 30 percent pool needs about 1.3 years and 66,000 BTC at depth 23 instead of 15 days and 2,100 BTC at depth 7. A relayer that proposes after every delay leaves room for depth 160 with a one-hour delay, where a 40 percent pool needs about 21 years and 1.4 million BTC. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
 | Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. At six hours a 30 percent pool needs about 58 days and 7,900 BTC of forfeited rewards to capture the checkpoint, and a 40 percent pool about 2.4 days and 440 BTC. |
-| Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and before a delivery. |
+| Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and before a delivery once it is heavier than a best tip that it does not hold. The standing relayer does both. |
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
 | Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days and 15,000 BTC. |
@@ -320,7 +325,12 @@ protects only for what is left of it after that. The five-minute row barely
 depends on its delay: with none, a 10 percent pool still needs about 3
 years and 49,000 BTC, because the `D + 1` private blocks set it. A reaction
 of three minutes turns the hour's 12 years and 190,000 BTC for that pool
-into 11 years and 170,000 BTC.
+into 11 years and 170,000 BTC. While the relayer's own proposal waits out
+its delay, no advance can present a chain that holds the proposal, so
+against a forged refund it may present its chain only at the finalization,
+up to 30 Momentums after the claim. The ten-minute delivery row barely
+depends on its delay either: with none, a 10 percent pool still needs about
+330 days and 15,000 BTC instead of 360 days and 16,000 BTC.
 [`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
 a simulation and requires the committed [`report.txt`](delay-race/report.txt).
 Another strategy may do better, so each entry bounds from above the
@@ -847,9 +857,10 @@ vault's fork choice does, and returns one action:
 | --- | --- | --- |
 | `finalize` | The node's chain holds the pending checkpoint, and its delay has passed | `finalize_checkpoint` |
 | `replace` | The node's chain does not hold the pending checkpoint and is heavier than the vault's best tip | `advance_checkpoint` |
+| `overtake` | Nothing is pending, and the node's chain does not hold the vault's best tip and is heavier | `advance_checkpoint` |
 | `advance` | Nothing is pending, and the checkpoint can move at least the refresh interval | `advance_checkpoint` |
-| `wait` | The pending checkpoint's delay has not passed, and the action names the Momentum at which it ends; or the node's chain does not hold it but is too short to advance | None |
-| `behind` | The vault has seen a chain at least as heavy as the node's | None |
+| `wait` | The pending checkpoint's delay has not passed, and the action names the Momentum at which it ends; or the node's chain does not hold the pending checkpoint or the best tip but is too short to advance | None |
+| `behind` | The vault has seen a chain at least as heavy as the node's, or the node has no block above the checkpoint while a pending checkpoint or the best tip is above it | None |
 | `disconnected` | The node's chain does not hold the vault's checkpoint | None |
 | `idle` | Nothing else applies | None |
 
@@ -858,6 +869,15 @@ The relayer therefore never submits evidence that fork choice would refuse.
 checkpoint is on a branch that the node does not follow. A proposal that the
 node's chain does not hold, met by `behind`, becomes the checkpoint after its
 delay unless a heavier chain reaches the vault first.
+
+A best tip that the node's chain does not hold came from a chain that
+another call presented, such as the record of a forged refund on a private
+branch. That chain passes fork choice until a heavier one reaches the
+vault, so an `overtake` presents the node's chain once it is heavier,
+however few blocks the checkpoint then moves. While the relayer's own
+proposal waits out its delay, `advance_checkpoint` refuses a chain that
+holds the proposal, so the finalization presents the chain once the delay
+ends.
 [`test_spv_relayer.py`](../../tests/test_spv_relayer.py) checks each action
 on Bitcoin Core's main and fork chains, and the work it counts against
 Core's.
@@ -896,11 +916,12 @@ Each round reports the quota left when the view carries it. A budget
 counts each call's gas over a window, such as a day. It withholds calls
 while the calls in the window have used its limit, so the last call can
 overrun the limit by its own gas. It never withholds an answer to a
-proposal that the node's chain does not hold: that proposal could be
-finalized once its delay passed, so the relayer answers it and keeps the
-budget's alert raised. Each answer needs new blocks, because the node's
-chain must carry more work than the vault's best tip, so answers can
-overrun a budget by at most one call per block. A relayer set to keep
+proposal or a best tip that the node's chain does not hold: that proposal
+could be finalized once its delay passed, and that best tip could deliver
+a forged refund once the delivery delay passed, so the relayer answers it
+and keeps the budget's alert raised. Each answer needs new blocks, because
+the node's chain must carry more work than the vault's best tip, so answers
+can overrun a budget by at most one call per block. A relayer set to keep
 running alerts on `disconnected` and on a failed round, such as a read that
 failed, and tries again after its interval. Otherwise either one stops it.
 A caller can also stop the loop between rounds.

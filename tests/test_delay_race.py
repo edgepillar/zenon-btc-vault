@@ -76,6 +76,23 @@ class DelayRaceTests(unittest.TestCase):
         for row in rows:
             self.assertIn(row + "\n", design)
 
+    def test_the_design_quotes_the_reaction_figures(self):
+        # A relayer's reaction shortens a delay: three minutes off an hour's
+        # checkpoint delay, or a delay of none at all.
+        design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
+        design = " ".join(design.split())
+        checkpoint = race.FIXTURE_DEPTH + 1
+        quotes = (
+            (checkpoint, 0, "about 3 years and 49,000 BTC"),
+            (checkpoint, 360, "12 years and 190,000 BTC"),
+            (checkpoint, 342, "11 years and 170,000 BTC"),
+            (race.REFUND_BLOCKS, 0, "about 330 days and 15,000 BTC"),
+            (race.REFUND_BLOCKS, 60, "360 days and 16,000 BTC"),
+        )
+        for needed, momentums, quote in quotes:
+            self.assertEqual(race.cell(0.10, needed, momentums).replace(", ", " and "), quote.removeprefix("about "))
+            self.assertIn(quote, design)
+
     def test_the_depths_keep_a_recent_proof_within_the_bound(self):
         for depth in race.DEPTHS:
             momentums = race.deepest_delay(depth)

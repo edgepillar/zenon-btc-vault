@@ -10,13 +10,18 @@ Bitcoin node and returns one action:
 - `replace`: the node's chain does not hold the pending checkpoint and is
   heavier than the vault's best tip, so `advance_checkpoint` with that chain
   replaces the proposal and restarts its delay;
+- `overtake`: nothing is pending, the node's chain does not hold the vault's
+  best tip and is heavier, so `advance_checkpoint` with that chain makes it
+  the best tip, however few blocks the checkpoint moves, and a chain that
+  someone else presented can no longer pass fork choice;
 - `advance`: nothing is pending and the node's chain lets the checkpoint move
   at least `refresh` blocks, so `advance_checkpoint` proposes a checkpoint;
 - `wait`: the node's chain holds the pending checkpoint but the delay has not
-  passed (`wake_at` names the Momentum), or the node's chain does not hold it
-  but is too short to advance;
+  passed (`wake_at` names the Momentum), or the node's chain does not hold it,
+  or the vault's best tip, but is too short to advance;
 - `behind`: the vault has seen a chain at least as heavy as the node's, so
-  any evidence from the node would fail fork choice;
+  any evidence from the node would fail fork choice, or the node has no block
+  above the checkpoint while a checkpoint or the best tip is above it;
 - `disconnected`: the node's chain does not hold the vault's checkpoint;
 - `idle`: nothing needs a call.
 
@@ -24,6 +29,13 @@ Bitcoin node and returns one action:
 vault's checkpoint is on a branch the node does not follow. A proposal that
 the node does not hold, met by `behind`, becomes the checkpoint once its
 delay passes unless a heavier chain reaches the vault first.
+
+A best tip that the node's chain does not hold came from a chain that
+someone presented in another call, such as a refund's record on a private
+branch. That chain passes fork choice until a heavier one reaches the vault,
+and the delivery delay counts on relayers to present one in time. While the
+relayer's own proposal waits out its delay, no advance can present a chain
+that holds it, so its finalization presents the chain once the delay ends.
 
 Fork choice in the vault compares chain work, so the decision computes the
 work of the headers an advance would present, from the checkpoint's work.
@@ -117,9 +129,11 @@ def decide(chain, state, refresh=MAX_ADVANCE):
                 "The proposal is not within one advance of the checkpoint")
         require(len(pending.hash) == 32, "Expected a 32-byte block hash")
     if chain is None or chain.tip_height <= state.checkpoint:
-        if pending is None:
-            return Action("idle", "The node has no block above the checkpoint")
-        return Action("behind", "The node has no block above the checkpoint, but a checkpoint is pending")
+        if pending is not None:
+            return Action("behind", "The node has no block above the checkpoint, but a checkpoint is pending")
+        if state.best_hash not in (None, state.checkpoint_hash):
+            return Action("behind", "The node has no block above the checkpoint, but the vault's best tip is above it")
+        return Action("idle", "The node has no block above the checkpoint")
     require(chain.start == state.checkpoint + 1, "Expected the node's chain from just above the checkpoint")
     if chain.block(state.checkpoint + 1).prev_hash != state.checkpoint_hash:
         return Action("disconnected", "The node's chain does not hold the vault's checkpoint")
@@ -155,6 +169,15 @@ def decide(chain, state, refresh=MAX_ADVANCE):
         return Action("replace", "The node's chain does not hold the pending checkpoint and is heavier than "
                       "the vault's best tip", "advance_checkpoint", argument, checkpoint)
 
+    if state.best_hash not in (None, state.checkpoint_hash) and all(
+            block.hash != state.best_hash for block in chain.blocks):
+        if not heavier:
+            return Action("behind", "The node's chain does not hold the vault's best tip and is not heavier")
+        if proposed <= state.checkpoint:
+            return Action("wait", "The node's chain does not hold the vault's best tip but is too short to advance")
+        argument, checkpoint = advance(chain, state.checkpoint)
+        return Action("overtake", "The node's chain does not hold the vault's best tip and is heavier",
+                      "advance_checkpoint", argument, checkpoint)
     if proposed - state.checkpoint < refresh:
         return Action("idle", f"The checkpoint can move {_blocks(max(proposed - state.checkpoint, 0))}, "
                       f"fewer than {refresh}")
