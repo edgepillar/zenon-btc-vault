@@ -9,6 +9,7 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
+      - vault_evidence/lane_a_peer.py
       - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
@@ -24,6 +25,7 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
+      - vault_evidence/lane_a_peer.py
       - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py

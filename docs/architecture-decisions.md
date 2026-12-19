@@ -137,9 +137,17 @@ coordinator's payout. The Lane A regtest writes the file for both parties and
 checks that each refuses a spend to another address. The counterparty keeps the
 adaptor secret only in process memory. If it stops after the Zenon lock exists,
 the swap cannot complete, and both sides recover through the CSV refund and the
-PTLC reclaim after their timeouts. Each signer writes a durable marker for every
-public nonce it publishes or accepts, and the prototype never deletes them. A
-long-running signer must keep the markers for as long as it uses the signing key.
+PTLC reclaim after their timeouts. In the Lane A regtest the counterparty runs
+as its own [party process](../vault_evidence/lane_a_peer.py), which the
+depositor reaches only over a TCP connection. The connection offers only the
+signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
+the counterparty's operator can create the secret, adapt or abort, and the
+regtest checks that the connection refuses those requests. The connection has no
+authentication or encryption of its own, so between machines it needs a tunnel
+or TLS. A run on public networks remains open. Each signer writes a durable
+marker for every public nonce it publishes or accepts, and the prototype never
+deletes them. A long-running signer must keep the markers for as long as it uses
+the signing key.
 `libsecp256k1-zkp` has no tagged release and uses a different adaptor
 construction, so it cannot replace the prototype backend as a drop-in.
 [Lane A adaptor backend](#lane-a-adaptor-backend) records the evaluation.
