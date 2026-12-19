@@ -312,6 +312,19 @@ receipt matches the copy at `c37bb52` byte for byte.
 [2026-12-19 compact headers manifest](evidence-archive-manifest-2026-12-19-spv-compact-headers.json) ·
 [2026-12-19 compact headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-compact-headers)
 
+On 2026-12-19 a twenty-first supplement added the nineteenth devnet run with
+its receipt artifact. It is the first run in which the standing relayer
+reads the vault after each interval of a delay, so that a proposal that
+replaces its own during the delay starts its next round at once. The run
+made the same calls in the same batches and inputs with the same gas as the
+eighteenth, and every height, action, alert and storage figure was the
+same, except that the second instance had one idle round more before the
+flow bought its quota. Its Momentums came 11 to 31 later. The repository
+keeps no copy of this receipt; `registrar-spv.md` cites the run from
+`67206df` on.
+[2026-12-19 relayer watch manifest](evidence-archive-manifest-2026-12-19-spv-relayer-watch.json) ·
+[2026-12-19 relayer watch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-watch)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
