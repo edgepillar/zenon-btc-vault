@@ -378,6 +378,15 @@ def advance(chain, checkpoint_height):
     return presentation(chain, checkpoint_height), stored
 
 
+def finalization(chain, checkpoint_height, height):
+    """`finalize_checkpoint` evidence with the headers above the checkpoint
+    up to the proposal at `height` alone. The vault finalizes a waiting
+    proposal that a chain holds without fork choice, so a chain that is not
+    heavier than the vault's best tip needs no headers above it."""
+    require(checkpoint_height < height <= chain.tip_height, "The chain does not reach the proposal")
+    return _fit("finalize_checkpoint", evidence(chain.headers(checkpoint_height + 1, height)))
+
+
 def answer_proposal(chain, checkpoint_height, pending_height, pending_hash):
     """What a relayer submits about the vault's pending checkpoint, from the
     node's chain: `finalize_checkpoint` once the proposal's delay has passed

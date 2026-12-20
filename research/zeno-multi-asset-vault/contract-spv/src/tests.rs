@@ -1469,7 +1469,8 @@ fn a_heavier_chain_drops_only_the_proposals_it_does_not_hold() {
     at_momentum(&mut domain, 2);
     call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
     // Once both delays have passed, the private branch still holds block 1
-    // but is lighter than the best tip.
+    // but not block 11, the highest proposal whose delay has passed, and is
+    // lighter than the best tip.
     at_momentum(&mut domain, 2 + CHECKPOINT_DELAY);
     call(&mut domain, &miner, "finalize_checkpoint", &private)
         .assert_error(&bitcoin(STALE_CHAIN));
@@ -1648,14 +1649,17 @@ fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
         .assert_error(&VaultError::CheckpointTooEarly);
     // Once its delay has passed, a chain that holds the proposal finalizes
     // it without outweighing the miner's tip, and one that does not reach
-    // it cannot.
+    // it cannot. The headers up to the proposal suffice, and the best tip
+    // stays the miner's.
     at_momentum(&mut domain, CHECKPOINT_DELAY);
     call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 40))
         .0
         .assert_error(&bitcoin(STALE_CHAIN));
-    let (receipt, bytes) = call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185));
-    report("finalize_checkpoint, 185 headers, tying the best tip", bytes, &receipt);
+    let best = domain.storage(&contract, &[0x13]);
+    let (receipt, bytes) = call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 48));
+    report("finalize_checkpoint, 48 headers, without fork choice", bytes, &receipt);
     receipt.assert_success();
+    assert_eq!(domain.storage(&contract, &[0x13]), best);
     assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
     assert_eq!(proposed(&mut domain, &contract), 0);
     // The payload now reaches 233, and the public chain outweighs the tie.

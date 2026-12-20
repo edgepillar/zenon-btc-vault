@@ -150,20 +150,20 @@ rises. A chain as heavy as the best tip therefore always fits in one
 payload, but a heavier one may not: a block at the payload's edge, 185
 blocks above the checkpoint, is outweighed only by a longer chain. A miner
 who presents a block there first, even one mined beside the public block,
-leaves the public chain a tie. A finalization therefore takes no fork
+leaves the public chain a tie. A finalization therefore need not pass fork
 choice. Every call that records a best tip drops the proposals that its
 chain does not hold, so every proposal that waits lies on the best chain,
 and a chain that holds the highest one whose delay has passed finalizes it.
 The payload then reaches up to 48 blocks higher. A call that records a best
 tip at least 137 blocks above the checkpoint while no proposal waits also
-proposes the block that an advance over its chain would, so there is one to
-finalize: such a tip leaves a heavier chain less than a full move of the
-payload, and a branch of harder blocks could outweigh the public chain's
-part of it with fewer blocks. A call that presents many headers can still
-leave the next call no room for its proof. That call then advances the
-checkpoint first, which leaves at most 137 headers to the best tip. In the
-SPV-checked vault it waits for the finalization, about five minutes in the
-fixture.
+proposes the block that an advance over its chain would, so a proposal
+waits whenever such a tip is recorded: such a tip leaves a heavier chain
+less than a full move of the payload, and a branch of harder blocks could
+outweigh the public chain's part of it with fewer blocks. A call that
+presents many headers can still leave the next call no room for its proof.
+That call then advances the checkpoint first, which leaves at most 137
+headers to the best tip. In the SPV-checked vault it waits for the
+finalization, about five minutes in the fixture.
 
 ### Fork choice and reorganizations
 
@@ -280,18 +280,18 @@ AntPool, Foundry USA and F2Pool each mined more than 16 percent of blocks.
 The SPV-checked vault therefore advances in two steps. `advance_checkpoint`
 only proposes the block, and `finalize_checkpoint` stores it
 `CHECKPOINT_DELAY` Momentums later, 30 in the fixture, if it is still
-proposed and the presented chain holds it. Until then, any relayer that
-presents a heavier chain without the proposed block replaces the proposal,
-which restarts the delay. A miner with a minority share finds its `D + 1`
-private blocks more slowly than the rest of the network extends the public
-chain from the same block, so the public chain is usually heavier by the
-time it proposes. To finalize, the miner must keep its branch heavier than
-every chain that relayers present during the delay, which takes a majority
-or a lucky run, unless no relayer answers within the delay.
-[Racing the delays](#racing-the-delays) prices how soon such a run comes.
-Relayers no longer need to present every block: they watch the stored
-proposal and present the public chain when it does not hold the proposed
-block.
+proposed, it is the highest proposal whose delay has passed, and the
+presented chain holds it. Until then, any relayer that presents a heavier
+chain without the proposed block replaces the proposal, which restarts the
+delay. A miner with a minority share finds its `D + 1` private blocks more
+slowly than the rest of the network extends the public chain from the same
+block, so the public chain is usually heavier by the time it proposes. To
+finalize, the miner must keep its branch heavier than every chain that
+relayers present during the delay, which takes a majority or a lucky run,
+unless no relayer answers within the delay. [Racing the
+delays](#racing-the-delays) prices how soon such a run comes. Relayers no
+longer need to present every block: they watch the stored proposal and
+present the public chain when it does not hold the proposed block.
 
 Each move of the checkpoint now takes two calls. On Core's chain a one-block
 proposal costs 1,280,793 gas and its finalization 1,377,560; a 48-block move
@@ -645,7 +645,8 @@ It differs from the probe in thirteen ways:
   block to add refuses with `CheckpointPending`. An early finalization
   refuses with `CheckpointTooEarly`, one whose chain passes fork choice but
   holds none of the proposals with `PendingCheckpointDropped`, and one
-  whose chain does neither with the fork-choice error. The vault keeps the
+  whose chain neither passes fork choice nor holds the highest proposal
+  whose delay has passed with the fork-choice error. The vault keeps the
   proposals' heights as bits above the checkpoint, in one leaf, and each
   proposal's hash and Momentum in two more. A finalization takes the new
   checkpoint's work and fields from the chain it presents and removes the
@@ -830,16 +831,16 @@ the job's log for `7777a3c`.
 | `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,766,259 |
 | `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,243,247 |
 | `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,681,425 |
-| `finalize_checkpoint` tying the best tip, 185 headers | 8,142 B | 10,277,315 |
+| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,359,431 |
 | `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,667,936 |
 
-Each figure includes the executor's charge for the larger module. The
-three calls over 185 headers need more than the executor's default plasma
-limit of 10 million, so their tests give their calls 12 million, the least
-that the relayer service accepts; each further proposal passed or dropped
-adds about 70,000. A final
-proof hashes each linked header once and checks no work, so it costs less
-than a proof above the checkpoint over the same blocks.
+Each figure includes the executor's charge for the larger module. The two
+calls over 185 headers need more than the executor's default plasma limit
+of 10 million, so their tests give their calls 12 million, the least that
+the relayer service accepts; each further proposal passed or dropped adds
+about 70,000. A final proof hashes each linked header once and checks no
+work, so it costs less than a proof above the checkpoint over the same
+blocks.
 
 ### Blocks mined by Bitcoin Core
 
@@ -1795,6 +1796,17 @@ and 8 percent.
   64-header link left room for only 1,848 bytes, so an OCEAN block of that
   depth would not have fit. The 48-block cap raises that limit to 3,128
   bytes, above every sampled coinbase.
+- A private branch at the payload's edge. A finalization need not pass fork
+  choice, so a tie at the edge holds the checkpoint back only while the
+  public chain's waiting proposal waits out its delay. A branch that forks
+  below every waiting proposal and below the full move, and reaches the
+  edge first, still takes the checkpoint, as it could before; it needs at
+  least 137 private blocks, so every relayer must stall for a day or more
+  first. On mainnet a branch of harder blocks after a forged retarget can
+  also outweigh the public chain's part of the payload with a tip less than
+  137 blocks above the checkpoint, for the work of about 69 blocks or more.
+  At depth `D` a finalization at the edge moves the checkpoint only
+  `185 - D` blocks, 25 at depth 160.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, and the delivery and checkpoint delays. With the

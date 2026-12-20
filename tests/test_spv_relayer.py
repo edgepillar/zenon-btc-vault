@@ -293,7 +293,8 @@ class DecisionTests(unittest.TestCase):
         # One payload holds 14 headers here, so from the checkpoint at 96 it
         # reaches 110, where the fork's block ties the main chain. The node's
         # whole chain to 114 is heavier but does not fit, so once block 107's
-        # delay has passed, the relayer finalizes it without fork choice.
+        # delay has passed, the relayer finalizes it without fork choice,
+        # with the headers up to it alone.
         from vault_evidence import spv_evidence
         payload = spv_evidence.OVERHEAD["advance_checkpoint"] + 2 + 14 * spv_evidence.COMPACT_HEADER_SIZE
         chain = node(MAIN, 96, 114)
@@ -304,7 +305,7 @@ class DecisionTests(unittest.TestCase):
             action = decide(chain, state(96, 130, tip(FORK, 110), proposal))
             self.assertEqual((action.action, action.method, action.checkpoint),
                              ("overtake", "finalize_checkpoint", 107))
-            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 110)))
+            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
             self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
                              "waited out its delay, but not the vault's best tip, and is heavier only beyond one "
                              "payload; its finalization moves the checkpoint without fork choice")
@@ -313,6 +314,20 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(action.action, "behind")
             action = decide(chain, state(96, 130, tip(FORK, 114), proposal))
             self.assertEqual(action.action, "behind")
+            # The fork's own block 109 waits above the shared block 99. While
+            # only block 99's delay has passed, the relayer finalizes it; once
+            # block 109's has too, the vault would store that one, which the
+            # node does not hold.
+            proposals = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 120))
+            action = decide(chain, state(96, 130, tip(FORK, 110), *proposals))
+            self.assertEqual((action.action, action.method, action.checkpoint),
+                             ("overtake", "finalize_checkpoint", 99))
+            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 99)))
+            self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
+                             "only beyond one payload; its finalization stores the highest one whose delay has "
+                             "passed, which it holds, without fork choice")
+            self.assertEqual(decide(chain, state(96, 150, tip(FORK, 110), *proposals)).action, "behind")
+            self.assertEqual(decide(chain, state(96, 129, tip(FORK, 110), *proposals)).action, "behind")
 
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.
