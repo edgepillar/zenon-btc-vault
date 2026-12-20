@@ -1808,6 +1808,18 @@ fn a_tip_near_the_payload_edge_proposes_a_checkpoint_from_any_call() {
         }
         assert_eq!(proposed(&mut domain, &contract), bits);
         assert_eq!(proposal_leaves(&mut domain, &contract, 48), (bits != 0, bits != 0));
+        // A chain presented alone proposes the same block, so a competing
+        // block at the payload's edge, presented alone, cannot leave the
+        // public chain tied with nothing to finalize.
+        let mut alone = self::domain();
+        alone.set_plasma_limit(12_000_000);
+        let contract = deploy(&mut alone);
+        let relayer = alone.account(0xC3);
+        let headers = self::evidence(&heights(&public, 1, tip), &[]);
+        alone
+            .call(&contract, &relayer, "present_chain", (headers.as_slice(),))
+            .assert_success();
+        assert_eq!(proposed(&mut alone, &contract), bits);
     }
 }
 

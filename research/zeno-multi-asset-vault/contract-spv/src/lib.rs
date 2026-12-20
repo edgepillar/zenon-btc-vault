@@ -556,12 +556,11 @@ mod vault {
     /// that chain, so a proposal's branch can only move the checkpoint after
     /// a new proposal's full delay, and every proposal that waits lies on
     /// the best chain. The proposals lie on one chain, so the ones that it
-    /// holds are the lowest. With `edge`, a tip at least `EDGE` blocks above
-    /// the checkpoint with no proposal left also proposes the block that an
+    /// holds are the lowest. A tip at least `EDGE` blocks above the
+    /// checkpoint with no proposal left also proposes the block that an
     /// advance over the chain would. A chain without the old best tip records
-    /// the Momentum as a reorganization. Without `edge`, a call after the
-    /// first best tip writes no new leaf. Returns whether the tip is new.
-    fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>, edge: bool) -> bool {
+    /// the Momentum as a reorganization. Returns whether the tip is new.
+    fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) -> bool {
         let tip = chain.tip();
         let best = BEST_HASH.may_load(ctx);
         if best == Some(Hash32::new(tip.hash)) {
@@ -587,7 +586,7 @@ mod vault {
             drop_proposal(ctx, height);
             bits &= !(1 << (height - base - 1));
         }
-        if edge && bits == 0 && tip.height >= base.saturating_add(EDGE) {
+        if bits == 0 && tip.height >= base.saturating_add(EDGE) {
             let height = tip
                 .height
                 .saturating_sub(CHECKPOINT_DEPTH)
@@ -703,7 +702,7 @@ mod vault {
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        let heavier = accept(ctx, &chain, true);
+        let heavier = accept(ctx, &chain);
         let base = chain.base().height;
         let full = base.saturating_add(MAX_ADVANCE);
         let height = chain
@@ -735,18 +734,20 @@ mod vault {
         Ok(())
     }
 
-    /// Presents a heavier chain as the best tip and proposes nothing. Every
-    /// proposal that the chain does not hold is dropped, as by an advance.
-    /// Once the vault has a best tip, the call writes no new storage leaf,
-    /// so it lands even when the vault's storage quota is used up, where an
-    /// advance that proposes a block would fail. A caller who can buy quota
-    /// for its own calls then still cannot keep a private branch the best
-    /// tip.
+    /// Presents a heavier chain as the best tip, as any call does, and
+    /// proposes no block of its own. Every proposal that the chain does not
+    /// hold is dropped, and a tip `EDGE` blocks above the checkpoint with no
+    /// proposal left proposes the full move, as from any call, so a tie at
+    /// the payload's edge cannot stop the checkpoint. Otherwise, once the
+    /// vault has a best tip, the call writes no new storage leaf, so it lands
+    /// even when the vault's storage quota is used up, where an advance that
+    /// proposes a block would fail. A caller who can buy quota for its own
+    /// calls then still cannot keep a private branch the best tip.
     #[method]
     pub fn present_chain(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        if !accept(ctx, &chain, false) {
+        if !accept(ctx, &chain) {
             return Err(VaultError::KnownTip);
         }
         Ok(())
@@ -784,7 +785,7 @@ mod vault {
         let (chain, _) = verified(ctx, &base, evidence, &mut hashes)?;
         let choice = chain.check_fork_choice(&best_tip(ctx, chain.base()));
         if choice.is_ok() {
-            accept(ctx, &chain, true);
+            accept(ctx, &chain);
         }
         let bits = PROPOSED
             .may_load(ctx)
@@ -940,7 +941,7 @@ mod vault {
             refund_key,
             &inclusion,
         )?;
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         Ok(())
     }
 
@@ -1249,7 +1250,7 @@ mod vault {
         )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         Ok(())
     }
 
@@ -1293,7 +1294,7 @@ mod vault {
             height,
         )?;
         put_on_hold(ctx, &outpoint);
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         Ok(())
     }
 
@@ -1342,7 +1343,7 @@ mod vault {
             return Err(VaultError::InvalidBitcoinRefund);
         }
         set_anchor(ctx, &outpoint, &inclusion, work(chain.tip().chain_work));
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         Ok(())
     }
 
@@ -1391,7 +1392,7 @@ mod vault {
         )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         Ok(())
     }
 
@@ -1508,7 +1509,7 @@ mod vault {
         hash.update(tip.hash);
         hash.update(tip.chain_work.to_be_bytes());
         let commitment = Hash32::new(hash.finalize().into());
-        accept(ctx, &chain, true);
+        accept(ctx, &chain);
         deliver(ctx, outpoint, inclusion.block_hash, commitment)
     }
 
