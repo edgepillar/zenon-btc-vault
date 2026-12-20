@@ -539,3 +539,79 @@ fn at_most_eight_proposals_wait_at_once() {
         assert_eq!(proposal_leaves(&mut domain, &contract, height), (false, false));
     }
 }
+
+#[test]
+fn a_tie_at_the_payload_edge_cannot_deliver_as_the_checkpoint_moves() {
+    // A miner's branch holds the refund at 108, which the public chain
+    // leaves out, and ties the public chain at the payload's edge, where a
+    // delivery's proof leaves its headers no room. A move of the checkpoint
+    // makes room, so a delivery from evidence above the checkpoint waits
+    // `MOVE_DELAY` Momentums after it, for relayers to present the public
+    // chain.
+    let mut domain = domain();
+    domain.set_plasma_limit(12_000_000);
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let txid = core_hash("funding_txid");
+    advance_past_maturity(&mut domain, &contract);
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .assert_success();
+    register(&mut domain, &contract);
+    let private = extend(&heights(&main, 1, REFUND_HEIGHT + 6), 119);
+    let public = fork(&heights(&main, 1, REFUND_HEIGHT - 1), 130);
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(&contract, &miner, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("refund_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        let evidence = evidence(headers, &[]);
+        domain.call(&contract, account, method, (evidence.as_slice(),))
+    };
+    // Block 96, the full move, which both chains hold, waits, and the
+    // miner's tip at 233 ties the public chain's part of one payload.
+    call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, 114)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+    call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, 233)).assert_success();
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 49, 233))
+        .assert_error(&bitcoin(EQUAL_WORK_FORK));
+    // A delivery at the edge needs more than a payload's 8,192 bytes.
+    assert!(evidence(&heights(&private, 49, 233), &core("refund_proof")).len() > 8_192);
+    // Once both delays have passed, the miner finalizes block 96. Its
+    // delivery then fits, but waits.
+    let moved = CHECKPOINT_DELAY + DELIVERY_DELAY;
+    at_momentum(&mut domain, moved);
+    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 49, 96)).assert_success();
+    let delivery = evidence(&heights(&private, 97, 233), &core("refund_proof"));
+    let deliver = |domain: &mut TestDomain| {
+        domain.call(
+            &contract,
+            &miner,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, delivery.as_slice()),
+        )
+    };
+    deliver(&mut domain).assert_error(&VaultError::CheckpointJustMoved);
+    // Within the wait the payload reaches 281, and the public chain
+    // outweighs the miner's tip.
+    at_momentum(&mut domain, moved + MOVE_DELAY - 1);
+    deliver(&mut domain).assert_error(&VaultError::CheckpointJustMoved);
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 97, 237)).assert_success();
+    at_momentum(&mut domain, moved + MOVE_DELAY);
+    deliver(&mut domain).assert_error(&bitcoin(STALE_CHAIN));
+}

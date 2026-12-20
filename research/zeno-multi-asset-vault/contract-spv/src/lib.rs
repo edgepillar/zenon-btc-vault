@@ -110,6 +110,14 @@ const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
 /// chain is the best tip, the forged chain is stale for the approval. The
 /// regtest fixture uses about ten minutes of Momentums.
 pub const DELIVERY_DELAY: u64 = 60;
+/// Momentums that a delivery from evidence above the checkpoint waits after
+/// the checkpoint moves. A branch that ties the public chain at the
+/// payload's edge leaves no room there for a delivery's proof, but a move
+/// lets the payload reach up to `MAX_ADVANCE` blocks higher, so the branch's
+/// delivery then fits before relayers present the heavier public chain. The
+/// wait gives them an interval and a call; the regtest fixture uses about
+/// three minutes of Momentums.
+pub const MOVE_DELAY: u64 = 18;
 
 #[contract]
 mod vault {
@@ -224,6 +232,11 @@ mod vault {
     #[storage(0x1e, key(height))]
     const PROPOSAL_MOMENTUMS: Map<u32, u64> = Map::new();
 
+    /// The Momentum height of the last finalization, from which
+    /// `MOVE_DELAY` runs.
+    #[storage(0x1f)]
+    const CHECKPOINT_MOMENTUM: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -288,6 +301,8 @@ mod vault {
         NoPendingCheckpoint = 29,
         /// The presented chain holds none of the proposed checkpoints.
         PendingCheckpointDropped = 30,
+        /// `MOVE_DELAY` Momentums have not passed since the checkpoint moved.
+        CheckpointJustMoved = 31,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -631,7 +646,7 @@ mod vault {
     /// Reorganizations below the new checkpoint can no longer be followed.
     /// The finalization keeps the hash of a multiple of `MAX_ADVANCE` that
     /// the checkpoint passes and drops the previous checkpoint's hash unless
-    /// it is at one.
+    /// it is at one, and records its Momentum, from which `MOVE_DELAY` runs.
     #[method]
     pub fn finalize_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         // Proposals come later the higher they are, so the lowest one's
@@ -691,6 +706,7 @@ mod vault {
             CHECKPOINT_HASHES.remove(ctx, &base);
         }
         save_checkpoint(ctx, &point);
+        CHECKPOINT_MOMENTUM.save(ctx, &now);
         // The proposals at or below the new checkpoint go; the rest count
         // from it.
         let moved = height - base;
@@ -1303,7 +1319,8 @@ mod vault {
     }
 
     /// Emits the depositor's withdrawal once the recorded refund is still
-    /// buried in the best presented chain. Replaces the registrar's
+    /// buried in the best presented chain, `MOVE_DELAY` Momentums or more
+    /// after the checkpoint last moved. Replaces the registrar's
     /// `approve_refund_delivery` attestation.
     #[method]
     pub fn approve_refund_delivery(
@@ -1315,6 +1332,12 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
+        if CHECKPOINT_MOMENTUM
+            .may_load(ctx)
+            .is_some_and(|moved| ctx.momentum().height < moved.saturating_add(MOVE_DELAY))
+        {
+            return Err(VaultError::CheckpointJustMoved);
+        }
         let mut hashes = ChainHashes::new();
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(
