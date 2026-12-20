@@ -24,8 +24,10 @@
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
 //! deployment changes `NETWORK`, pins a recent `CHECKPOINT` with its nine
-//! nearest ancestors' times and its median time past, and sets its own
-//! depths. See `../registrar-spv.md` for the design and what stays trusted.
+//! nearest ancestors' times and its median time past, which
+//! `vault_spv::CheckpointPin::derive` takes from the real headers, and sets
+//! its own depths. See `../registrar-spv.md` for the design and what stays
+//! trusted.
 #![no_std]
 
 use sha3::{Digest, Sha3_256};
@@ -64,7 +66,8 @@ const CHECKPOINT: [u8; 80] = [
 const CHECKPOINT_ANCESTOR_TIMES: [u32; ANCESTORS] = [1_296_688_602; ANCESTORS];
 /// The median time past of `CHECKPOINT`, which every block above it must
 /// be later than; a mainnet deployment derives it from the checkpoint and
-/// its ten ancestors.
+/// its ten ancestors. A test checks all three pins against the pin that
+/// `vault_spv::CheckpointPin::derive` takes from the genesis header.
 const CHECKPOINT_FLOOR: u32 = 1_296_688_602;
 /// The ancestors' times that the vault keeps: all but the tenth.
 const ANCESTORS: usize = ANCESTOR_TIMES - 1;

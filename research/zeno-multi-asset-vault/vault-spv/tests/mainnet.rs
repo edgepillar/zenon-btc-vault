@@ -6,8 +6,8 @@ use bitcoin::block::Header;
 use bitcoin::consensus::deserialize;
 use bitcoin::hashes::{sha256, Hash};
 use vault_spv::{
-    compact_header, median_time, ChainHashes, ChainPoint, Error, HeaderChain, Network,
-    ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_HEADERS, U256,
+    compact_header, median_time, ChainHashes, ChainPoint, CheckpointPin, Error, HeaderChain,
+    Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_HEADERS, U256,
 };
 
 const HEADER_COUNT: usize = 32_258;
@@ -82,7 +82,7 @@ fn verifies_the_pinned_mainnet_range_and_its_first_difficulty_change() {
         .iter()
         .flat_map(compact_header)
         .collect();
-    HeaderChain::verify(Network::Bitcoin, before, &boundary, hashes()).unwrap();
+    let across = HeaderChain::verify(Network::Bitcoin, before, &boundary, hashes()).unwrap();
     let shifted = ChainPoint {
         period_start_time: before.period_start_time - 86_400,
         ..before
@@ -90,6 +90,73 @@ fn verifies_the_pinned_mainnet_range_and_its_first_difficulty_change() {
     assert_eq!(
         HeaderChain::verify(Network::Bitcoin, shifted, &boundary, hashes()).unwrap_err(),
         Error::InsufficientProofOfWork
+    );
+
+    // A deployment pins a checkpoint's record, its nine nearest ancestors'
+    // times and its median time past. Derived from the real headers that
+    // reach back to its period's first block and its tenth ancestor, they
+    // match the verifier's own at the range's tip, and the verifier's
+    // records and the real headers' times on both sides of the first
+    // difficulty change.
+    let pin = |first: u32, last: u32, chain_work: U256| {
+        CheckpointPin::derive(
+            Network::Bitcoin,
+            first,
+            &headers[first as usize..=last as usize],
+            chain_work,
+        )
+    };
+    // The times of the block at `height` and its ten ancestors, read from
+    // the real headers with rust-bitcoin.
+    let real_times = |height: u32| -> [u32; ANCESTOR_TIMES + 1] {
+        core::array::from_fn(|index| {
+            let raw = &headers[(height - 10) as usize + index];
+            deserialize::<Header>(raw).unwrap().time
+        })
+    };
+    let at_tip = pin(tip.height - 10, tip.height, tip.chain_work).unwrap();
+    assert_eq!(at_tip.point, tip);
+    assert_eq!(at_tip.ancestor_times[..], below[1..]);
+    assert_eq!(at_tip.floor, floor);
+    assert_eq!(median_time(&real_times(tip.height)), floor);
+    // The last block before the change keeps its period's start, 2,015
+    // blocks lower, so its pin needs every header from there.
+    let period_start = RETARGET_HEIGHT - 2016;
+    let last = RETARGET_HEIGHT - 1;
+    let ending = pin(period_start, last, before.chain_work).unwrap();
+    assert_eq!(ending.point, before);
+    let times = real_times(last);
+    assert_eq!(ending.ancestor_times[..], times[1..ANCESTOR_TIMES]);
+    assert_eq!(ending.floor, median_time(&times));
+    assert_eq!(
+        pin(period_start + 1, last, before.chain_work),
+        Err(Error::Malformed)
+    );
+    // The first block after it starts its own period, so its pin needs the
+    // ten blocks below it and no more.
+    let first_of_next = across.point_at(RETARGET_HEIGHT).unwrap();
+    let starting = pin(
+        RETARGET_HEIGHT - 10,
+        RETARGET_HEIGHT,
+        first_of_next.chain_work,
+    )
+    .unwrap();
+    assert_eq!(starting.point, first_of_next);
+    let times = real_times(RETARGET_HEIGHT);
+    assert_eq!(starting.ancestor_times[..], times[1..ANCESTOR_TIMES]);
+    assert_eq!(starting.floor, median_time(&times));
+    assert_eq!(
+        pin(
+            RETARGET_HEIGHT - 9,
+            RETARGET_HEIGHT,
+            first_of_next.chain_work
+        ),
+        Err(Error::Malformed)
+    );
+    // The difficulty changes only where a period starts.
+    assert_eq!(
+        pin(RETARGET_HEIGHT - 10, RETARGET_HEIGHT + 1, U256::ZERO).map(|pin| pin.point.bits),
+        Ok(0x1d00_d86a)
     );
 }
 
