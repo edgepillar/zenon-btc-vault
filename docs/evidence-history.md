@@ -429,6 +429,20 @@ keeps no copy of this receipt; `registrar-spv.md` cites the run from
 [2026-12-20 queued proposal manifest](evidence-archive-manifest-2026-12-20-spv-queued-proposal.json) ·
 [2026-12-20 queued proposal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-queued-proposal)
 
+On 2026-12-20 a thirtieth supplement added the twenty-eighth devnet run
+with its receipt artifact. It is the first run in which every checkpoint
+proposal on the chain that holds it waits out its own delay beside the
+others until the checkpoint passes it, so no proposal on that chain removes
+another. The run made the same calls at the same inputs with the same
+evidence sizes as the twenty-seventh, in the same batches, and its
+proposals and checkpoints held the same blocks. No call proposed a block
+beside another. Every call but one cost 4,827 to 64,698 gas less, the
+advance that drops the private proposal cost 3,591 more, and the first
+instance had 48 rounds instead of 50. The repository keeps no copy of this
+receipt; `registrar-spv.md` cites the run from `e9e88ed` on.
+[2026-12-20 proposal list manifest](evidence-archive-manifest-2026-12-20-spv-proposal-list.json) ·
+[2026-12-20 proposal list checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-list)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
