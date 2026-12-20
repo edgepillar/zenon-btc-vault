@@ -168,13 +168,22 @@ finalization, about five minutes in the fixture.
 A tie at the edge cannot deliver a forged refund there either. A delivery
 carries its refund's proof beside the headers, so its chain ends below the
 edge, and fork choice makes it present a chain as heavy as the best tip. A
-move of the checkpoint makes room, and a miner who finalizes the move
-could deliver from its branch in the same batch, before any relayer
-presents the public chain's part of the new payload. A delivery from
-evidence above the checkpoint therefore also waits `MOVE_DELAY` Momentums
-after each finalization, about three minutes in the fixture: one relayer
-interval of at most two minutes and a call. The wait stays shorter than
-the checkpoint delay, so deliveries find room between moves.
+move of the checkpoint makes room, whoever finalizes it, and the miner
+could deliver from its branch in the batch that moves it, before any
+relayer presents the public chain's part of the new payload. A delivery
+from evidence above the checkpoint therefore also waits `MOVE_DELAY`
+Momentums after each finalization, about three minutes in the fixture: one
+relayer interval of at most two minutes and a call. A relayer facing a tie
+wakes when the lowest proposal's delay ends, finalizes it and presents its
+chain in the next round. One proposal at a time leaves 12 Momentums
+between moves for deliveries. Proposals side by side lie at least 8 blocks
+apart, so the moves that they allow hold a delivery back only until the
+checkpoint passes the refund's block, after which the final delivery
+applies, which does not wait. The wait protects only against a branch that
+ends below the new edge. A branch that reaches the new edge ties the
+public chain again and still fits no delivery, but a later proposal may
+then lie on it, which is the capture under [Open items](#open-items), as
+is a branch of harder blocks after a forged retarget.
 
 ### Fork choice and reorganizations
 
@@ -312,21 +321,23 @@ answer to a proposal costs about as much as a proposal. Refreshing every
 block, which the probe would need against a 12.5 percent pool, would cost
 about 200 million gas a day at the price of a one-block proposal.
 
-A forged refund costs one block less, the refund block and six
-descendants, about 22 BTC, but affects one vault. The depositor controls
-when it records, claims and approves, and no call can hold an anchor after
-its claim. The vault therefore waits 60 Momentums, about ten minutes,
-between a claim and its delivery. That gives relayers time to present the
-heavier public chain, which makes the forged chain stale for the approval.
-The forged chain must pass fork choice, so its record makes its private tip
-the vault's best tip, which no honest node's chain holds. The standing
-relayer presents its chain as soon as that chain is heavier than such a
-tip. A relayer that waited for its next move of the checkpoint would leave
-the miner to outweigh only a best tip hours old, not the public chain. A
-branch that ties the public chain at the payload's edge fits a delivery
-only after a move, and then waits the move delay, in which relayers present
-the public chain. A miner that races that delay pays more than the seven
-blocks, as [Racing the delays](#racing-the-delays) shows.
+A forged refund costs one block less, the refund block and six descendants,
+about 22 BTC, but affects one vault. The depositor controls when it
+records, claims and approves, and no call can hold an anchor after its
+claim. The vault therefore waits 60 Momentums, about ten minutes, between a
+claim and its delivery. That gives relayers time to present the heavier
+public chain, which makes the forged chain stale for the approval. The
+forged chain must pass fork choice, so its record makes its private tip the
+vault's best tip, which no honest node's chain holds. The standing relayer
+presents its chain as soon as that chain is heavier than such a tip. A
+relayer that waited for its next move of the checkpoint would leave the
+miner to outweigh only a best tip hours old, not the public chain. A branch
+that ties the public chain at the payload's edge fits a delivery only after
+a move, and then waits the move delay, in which relayers present the public
+chain, unless the branch also reaches the new edge or carries harder blocks
+after a forged retarget (see the open items). A miner that races that delay
+pays more than the seven blocks, as [Racing the delays](#racing-the-delays)
+shows.
 
 | Parameter | Fixture | What a mainnet value must cover |
 | --- | ---: | --- |
@@ -336,7 +347,7 @@ blocks, as [Racing the delays](#racing-the-delays) shows.
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
 | Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days and 15,000 BTC. |
-| Move delay | 18 Momentums | One relayer interval and a call after each finalization, so the public chain outweighs a branch that tied it at the payload's edge before that branch's delivery fits. Shorter than the checkpoint delay, so deliveries find room between moves. |
+| Move delay | 18 Momentums | One relayer interval and a call after each finalization, so the public chain outweighs a branch that tied it at the payload's edge before the wait ends. Shorter than the checkpoint delay, so one proposal at a time leaves deliveries room between moves; a refund that side-by-side proposals hold back takes the final delivery once the checkpoint passes it. |
 | Header time limit | 2 hours after the Momentum's time | Bitcoin Core's limit. A forged time at the end of a period then eases the next target only by the time that the forger waits, about 7 percent a day. |
 | Minimum work per call | The call's confirmations at the checkpoint's difficulty | A rule rather than a number, so blocks that a forger's wait made easier do not count. After a real drop a call needs more blocks until the checkpoint passes the retarget: after 3 July 2021, ten instead of seven for a refund and three instead of two for an admission. |
 
@@ -827,10 +838,11 @@ for each block it adds up, and every header costs the same in every call.
 The larger modules add 5,865 gas to every call in the vault and 6,165 in
 the probe. Final proofs carry whole headers and cost little more than the
 module's share extra. Storing each finalization's Momentum adds about
-28,400 gas to a finalization, and checking it about 18,000 to a delivery
-above the checkpoint. The figures below include all of it, for the module
-at `8060df7`; they appear in that revision's `spv-vault` job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50615509040/job/156181279064)
+27,600 gas to a finalization, and checking it about 17,100 to a delivery
+above the checkpoint, beside the 753 that the larger module adds to every
+call. The figures below include all of it, for the module at `f53d2e1`;
+they appear in that revision's `spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50628332047/job/156221251215)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
@@ -1009,7 +1021,7 @@ vault's fork choice does, and returns one action:
 | `queue` | The node's chain holds every proposal, none of whose delays has passed, and the vault's best tip, and is heavier, and its block lies above the highest proposal by at least the refresh interval, 8 blocks and as many as that one lies above the one below it, or the checkpoint, while fewer than seven wait, or is the full move of 48 blocks | `advance_checkpoint` |
 | `overtake` | The node's chain does not hold the vault's best tip and is heavier, and holds every proposal; the call proposes the chain's block if the vault takes it. Once the lowest delay has passed, it is enough that the node's whole chain, beyond one payload, is heavier | `advance_checkpoint`, or `finalize_checkpoint` once the lowest delay has passed |
 | `advance` | Nothing is proposed, and the checkpoint can move at least the refresh interval | `advance_checkpoint` |
-| `wait` | The node's chain holds every proposal and the vault's best tip, no proposal's delay has passed, and the action names the Momentum at which the lowest one's ends, and whether the node may let the relayer propose first, which only the full move rules out | None |
+| `wait` | The node's chain holds every proposal and the vault's best tip, no proposal's delay has passed, and the action names the Momentum at which the lowest one's ends, and whether the node may let the relayer propose first, which only the full move rules out. Also while only the node's whole chain, beyond one payload, outweighs a best tip that it does not hold, before the lowest proposal, which it holds, has waited out its delay; the relayer then decides again at that Momentum, or after each interval | None |
 | `behind` | The vault has seen a chain at least as heavy as the node's, and no `overtake` applies, or the node has no block above the checkpoint while a proposal or the best tip is above it | None |
 | `disconnected` | The node's chain does not hold the vault's checkpoint | None |
 | `idle` | Nothing else applies | None |
@@ -1084,9 +1096,11 @@ must land before the new proposal's delay ends, which can come right after
 the old one's. A call on a private branch, such as a forged refund's
 record, can instead keep every proposal and make a block that the node
 does not hold the best tip, and the answer must land before the delivery
-delay ends, which can come before the proposal's, or before the move
-delay that follows a finalization ends. A changed checkpoint, best tip or
-proposal therefore starts the next round at once. Where the
+delay ends, which can come before the proposal's. A changed checkpoint,
+best tip or proposal therefore starts the next round at once. A tie at the
+payload's edge leaves the relayer only the move delay after the next
+finalization, so it then waits for the lowest proposal's delay to end
+instead of an interval. Where the
 node may let it propose first, the next round starts after one interval,
 or when the delay ends if that comes sooner. The caller supplies the
 reads, the decision and the submission, so the loop holds no keys or
@@ -1849,6 +1863,16 @@ early delivery or finalization fails before the evidence is read, at 11 and
   first. On mainnet a branch of harder blocks after a forged retarget can
   also outweigh the public chain's part of the payload with a tip less than
   137 blocks above the checkpoint, for the work of about 69 blocks or more.
+  Such a branch can also record and deliver a forged refund: below 137 its
+  tip proposes nothing, so once a full move leaves no proposal waiting, no
+  relayer can present a heavier chain or finalize one, and the checkpoint
+  stays until the miner proposes. A retarget 117 blocks above the
+  checkpoint, an early time on the period's last block and 18 blocks at
+  four times the difficulty outweigh the public chain's 70 blocks above the
+  fork. Like the capture, it needs the public chain to reach past the
+  payload, so the relayers must have fallen behind first. The vault checks
+  no median time past, which in Bitcoin bounds a block's time from below; a
+  lower bound kept with the checkpoint would limit the forged retarget.
   At depth `D` a finalization at the edge moves the checkpoint only
   `185 - D` blocks, 25 at depth 160.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):

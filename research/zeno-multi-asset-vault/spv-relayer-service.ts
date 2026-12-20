@@ -38,6 +38,8 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 // The longest pause between reads of the vault. The vault's checkpoint delay
 // is 30 Momentums, about five minutes at ten seconds each, and an answer to a
 // replaced proposal must land within it, so a read must leave most of it.
+// The vault's move delay is tighter: 18 Momentums after a finalization, in
+// which a relayer facing a tie at the payload's edge must present its chain.
 export const MAX_INTERVAL_MS = 120_000
 // The least plasma limit, each call's gas budget, that the service accepts.
 // An advance or finalization over a full payload of 185 headers costs more
