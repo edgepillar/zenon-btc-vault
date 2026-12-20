@@ -357,6 +357,15 @@ def advance_tip(chain, checkpoint_height):
     return min(chain.tip_height, checkpoint_height + room)
 
 
+def presentation(chain, checkpoint_height):
+    """`advance_checkpoint` evidence that presents the node's chain: the
+    headers above the checkpoint up to the tip, or as many as one payload
+    holds, whether or not the vault takes a proposal from it. An advance
+    whose heavier chain drops proposals succeeds without proposing one."""
+    last = advance_tip(chain, checkpoint_height)
+    return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
+
+
 def advance(chain, checkpoint_height):
     """`advance_checkpoint` evidence, with the height the contract will
     propose: the headers above the checkpoint up to the tip, or as many as
@@ -366,7 +375,7 @@ def advance(chain, checkpoint_height):
     require(last - CHECKPOINT_DEPTH > checkpoint_height,
             "The tip is too close to the checkpoint to advance it")
     stored = min(last - CHECKPOINT_DEPTH, checkpoint_height + MAX_ADVANCE)
-    return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last))), stored
+    return presentation(chain, checkpoint_height), stored
 
 
 def answer_proposal(chain, checkpoint_height, pending_height, pending_hash):

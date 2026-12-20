@@ -342,17 +342,19 @@ async function spvVault(ctx: Ctx) {
     return python<Evidence>(["vault_evidence.spv_evidence", ...node, "--checkpoint", String(height), method, ...flags])
   }
   const momentum = async () => BigInt((await ctx.zenon.ledger.getFrontierMomentum()).height)
-  // The vault's pending checkpoint, from its proven state.
+  // The vault's proposed checkpoint, from its proven state. The flow keeps
+  // one proposal at a time, which the bits above the checkpoint locate.
   const pending = async () => {
-    const fields = await leaf("pending_fields")
-    const hash = await leaf("pending_hash")
-    const proposed = await leaf("pending_momentum")
-    assert.ok(fields.result.value !== null && hash.result.value !== null && proposed.result.value !== null,
-      "No checkpoint is pending")
-    return {
-      height: Buffer.from(fields.result.value, "hex").readUInt32BE(0), hash: hash.result.value,
-      momentum: BigInt(`0x${proposed.result.value}`),
-    }
+    const { height: base } = await checkpoint()
+    const bits = await leaf("proposed")
+    assert.ok(bits.result.value !== null, "No checkpoint is proposed")
+    const set = BigInt(`0x${bits.result.value}`)
+    assert.ok(set !== 0n && (set & (set - 1n)) === 0n, "The vault holds more than one proposal")
+    const height = base + set.toString(2).length
+    const hash = await leaf("proposal_hashes", [height])
+    const proposed = await leaf("proposal_momentums", [height])
+    assert.ok(hash.result.value !== null && proposed.result.value !== null, `The proposal at ${height} is incomplete`)
+    return { height, hash: hash.result.value, momentum: BigInt(`0x${proposed.result.value}`) }
   }
   // What the relayer submits about the pending checkpoint: spv_evidence.py
   // compares the proposal with the node's chain.

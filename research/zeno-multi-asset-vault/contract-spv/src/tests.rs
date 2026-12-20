@@ -1423,7 +1423,7 @@ fn a_heavier_chain_from_any_call_drops_a_proposal_it_does_not_hold() {
 }
 
 #[test]
-fn a_heavier_chain_drops_a_queued_proposal_it_does_not_hold() {
+fn a_heavier_chain_drops_only_the_proposals_it_does_not_hold() {
     let mut domain = domain();
     let contract = deploy(&mut domain);
     let miner = domain.account(0xD4);
@@ -1440,13 +1440,13 @@ fn a_heavier_chain_drops_a_queued_proposal_it_does_not_hold() {
     };
     // The public chain to 8 proposes block 1.
     call(&mut domain, &relayer, "advance_checkpoint", &shared).assert_success();
-    // A miner's private branch to 17 holds block 1 and queues its own
-    // block 10.
+    // A miner's private branch to 17 holds block 1 and proposes its own
+    // block 10 beside it.
     let private = fork(&shared, 9);
     at_momentum(&mut domain, 1);
     call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
     // The public chain to 18 is heavier and does not hold that block, so it
-    // queues its own block 11 in its place. Block 1 stays pending.
+    // drops it and proposes its own block 11. Block 1 keeps waiting.
     let public = extend(&shared, 10);
     at_momentum(&mut domain, 2);
     call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
@@ -1455,8 +1455,8 @@ fn a_heavier_chain_drops_a_queued_proposal_it_does_not_hold() {
     at_momentum(&mut domain, 2 + CHECKPOINT_DELAY);
     call(&mut domain, &miner, "finalize_checkpoint", &private)
         .assert_error(&bitcoin(STALE_CHAIN));
-    // The public chain's queued block 11 has waited out its own delay, so
-    // the finalization stores it at once and no proposal is left.
+    // The public chain's block 11 has waited out its own delay, so the
+    // finalization stores it at once and no proposal is left.
     call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
     assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 11]).is_some());
     assert_eq!(domain.storage(&contract, &[0x1a, 0, 0, 0, 1]), None);

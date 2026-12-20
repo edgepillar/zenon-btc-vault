@@ -1,15 +1,15 @@
 // A standing relayer for the SPV-checked vault. Each round reads the vault's
 // proven state, asks `vault_evidence.spv_relayer` what the relayer's Bitcoin
 // node implies, and submits the call it names: an advance that proposes a
-// checkpoint, an advance that queues a higher one behind a pending one, an
-// advance that replaces a proposal the node's chain does not hold, a call
-// that overtakes a best tip the node's chain does not hold, or the
-// finalization of a proposal whose delay has passed. Between rounds it
-// waits for the Momentum at which a pending checkpoint's delay ends, reading
-// the vault again after each interval in case a heavier branch replaced the
-// pending or queued proposal, or sleeps. The caller supplies the reads, the
-// decision and the submission, so the loop holds no keys and no network
-// clients of its own.
+// checkpoint, alone or beside others that wait, an advance that drops
+// proposals the node's chain does not hold, a call that overtakes a best tip
+// the node's chain does not hold, or the finalization of a proposal whose
+// delay has passed. Between rounds it waits for the Momentum at which the
+// lowest proposal's delay ends, reading the vault again after each interval
+// in case a heavier branch dropped a proposal, or reading its node again when
+// it could propose another block first, or it sleeps. The caller supplies the
+// reads, the decision and the submission, so the loop holds no keys and no
+// network clients of its own.
 //
 // The loop raises an alert when a condition that needs the operator begins
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
@@ -26,7 +26,7 @@
 // the round records the lost race and the next round starts at once, with
 // no alert. A revert that the state does not explain fails the round.
 
-export interface Pending {
+export interface Proposal {
   height: number
   // The stored hash, in the header's own byte order.
   hash: string
@@ -41,10 +41,8 @@ export interface VaultView {
   // Null until a call presents a chain; best_work is 32 bytes in hex.
   bestHash: string | null
   bestWork: string | null
-  pending: Pending | null
-  // A higher proposal queued behind the pending one; absent or null when
-  // none is.
-  queued?: Pending | null
+  // The proposed checkpoints, lowest first.
+  proposals: Proposal[]
   // The frontier Momentum when the state was read.
   momentum: bigint
   // The vault's storage quota in bytes, where the domain keeps one: what was
@@ -75,6 +73,9 @@ export interface Decision {
   // The height that the call proposes or finalizes, or that a wait is for.
   checkpoint: number | null
   wakeAt: string | null
+  // For a wait: whether the node may let the relayer propose before
+  // `wakeAt`, so it should decide again after each interval.
+  poll?: boolean
   reason: string
   // Each node's status, and alerts about the nodes that the decision did
   // not use.
@@ -85,9 +86,8 @@ export interface Decision {
 export interface Round {
   momentum: string
   checkpoint: number
-  pending: number | null
-  // The queued proposal's height, when one is queued.
-  queued?: number
+  // The heights of the proposed checkpoints, lowest first.
+  proposals: number[]
   action: ActionKind
   target: number | null
   reason: string
@@ -186,17 +186,8 @@ export function decisionArgs(view: VaultView, refresh: number): string[] {
   const args = ["--checkpoint", String(view.checkpoint), "--momentum", view.momentum.toString()]
   if (view.checkpointHash !== null) args.push("--checkpoint-hash", view.checkpointHash)
   if (view.bestHash !== null && view.bestWork !== null) args.push("--best-hash", view.bestHash, "--best-work", view.bestWork)
-  if (view.pending !== null) {
-    args.push(
-      "--pending-height", String(view.pending.height), "--pending-hash", view.pending.hash,
-      "--pending-momentum", view.pending.momentum.toString(),
-    )
-  }
-  if (view.queued) {
-    args.push(
-      "--queued-height", String(view.queued.height), "--queued-hash", view.queued.hash,
-      "--queued-momentum", view.queued.momentum.toString(),
-    )
+  for (const proposal of view.proposals) {
+    args.push("--proposal", String(proposal.height), proposal.hash, proposal.momentum.toString())
   }
   args.push("--refresh", String(refresh))
   return args
@@ -209,14 +200,12 @@ function check(decision: Decision): Decision {
   return decision
 }
 
-function samePending(a: Pending | null, b: Pending | null): boolean {
-  if (a === null || b === null) return a === b
-  return a.height === b.height && a.hash === b.hash && a.momentum === b.momentum
-}
-
-// Whether two reads show the same pending and queued proposals.
+// Whether two reads show the same proposals.
 function sameProposals(a: VaultView, b: VaultView): boolean {
-  return samePending(a.pending, b.pending) && samePending(a.queued ?? null, b.queued ?? null)
+  return a.proposals.length === b.proposals.length && a.proposals.every((proposal, index) => {
+    const other = b.proposals[index]
+    return proposal.height === other.height && proposal.hash === other.hash && proposal.momentum === other.momentum
+  })
 }
 
 // Whether two reads show the same checkpoint, best tip and proposals.
@@ -309,8 +298,9 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       }
       await alert(current)
       const round: Round = {
-        momentum: view.momentum.toString(), checkpoint: view.checkpoint, pending: view.pending?.height ?? null,
-        ...(view.queued ? { queued: view.queued.height } : {}), action: decision.action, target: decision.checkpoint, reason: decision.reason, gasUsed,
+        momentum: view.momentum.toString(), checkpoint: view.checkpoint,
+        proposals: view.proposals.map((proposal) => proposal.height), action: decision.action,
+        target: decision.checkpoint, reason: decision.reason, gasUsed,
         alerts: [...current.keys()], ...(storageLeft === undefined ? {} : { storageLeft }),
         ...(lostRace === undefined ? {} : { lostRace }),
       }
@@ -323,16 +313,17 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (submitted === submits(decision) && options.until(decision, view)) return rounds
       const left = Math.max(deadline - now(), 0)
       if (decision.action === "wait" && decision.wakeAt !== null) {
-        // A heavier branch can replace the pending or queued proposal during
-        // the delay, and the answer must land before the new proposal's
-        // delay ends, which can be soon after this one's. So the vault is
-        // read again after each interval, and a changed proposal starts the
-        // next round.
+        // A heavier branch can drop a proposal during the delay, and the
+        // answer must land before the new proposal's delay ends, which can be
+        // soon after this one's. So the vault is read again after each
+        // interval, and a changed proposal starts the next round. Where the
+        // node may let the relayer propose first, the next round starts after
+        // one interval, or when the delay ends if that comes sooner.
         const wakeAt = BigInt(decision.wakeAt)
         for (;;) {
           const wait = Math.min(options.intervalMs, Math.max(deadline - now(), 0))
           if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
-          if (!sameProposals(await io.view(), view)) break
+          if (decision.poll || !sameProposals(await io.view(), view)) break
         }
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
