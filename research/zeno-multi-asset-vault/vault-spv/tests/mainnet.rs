@@ -6,8 +6,8 @@ use bitcoin::block::Header;
 use bitcoin::consensus::deserialize;
 use bitcoin::hashes::{sha256, Hash};
 use vault_spv::{
-    compact_header, ChainHashes, ChainPoint, Error, HeaderChain, Network, COMPACT_HEADER_SIZE,
-    MAX_HEADERS, U256,
+    compact_header, median_time, ChainHashes, ChainPoint, Error, HeaderChain, Network,
+    ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_HEADERS, U256,
 };
 
 const HEADER_COUNT: usize = 32_258;
@@ -33,11 +33,19 @@ fn verifies_the_pinned_mainnet_range_and_its_first_difficulty_change() {
     // One chain holds at most MAX_HEADERS records, so the range is checked
     // in chains that each extend the tip of the one before. The records
     // carry no bits: every header hashes to its real hash only with the
-    // bits that the verifier derived.
+    // bits that the verifier derived. Every header is later than the median
+    // time past of the chain it extends, which the floor stands for.
     let mut tip = genesis;
+    // The genesis block has no ancestors; its own time stands for them.
+    let mut below = [genesis.time; ANCESTOR_TIMES];
+    let mut floor = genesis.time;
     let mut before = None;
     for segment in records.chunks(COMPACT_HEADER_SIZE * MAX_HEADERS) {
         let chain = HeaderChain::verify(Network::Bitcoin, tip, segment, hashes()).unwrap();
+        assert_eq!(chain.check_time(u64::MAX, floor), Ok(()));
+        let times = chain.times_to(chain.tip().height, &below).unwrap();
+        floor = median_time(&times);
+        below.copy_from_slice(&times[..ANCESTOR_TIMES]);
         for height in tip.height + 1..=chain.tip().height {
             assert_eq!(
                 chain.hash_at(height),

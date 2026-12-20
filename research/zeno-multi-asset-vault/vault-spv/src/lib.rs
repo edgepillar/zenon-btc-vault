@@ -23,7 +23,8 @@ mod vault;
 
 pub use chain::{
     compact_header, BestTip, ChainHashes, ChainHeader, ChainPoint, Depth, Header, HeaderChain,
-    Network, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, MAX_HEADERS,
+    median_time, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME,
+    MAX_HEADERS,
 };
 pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;
@@ -74,4 +75,7 @@ pub enum Error {
     TimeTooNew,
     /// The transaction at position 0 does not spend the null outpoint.
     NotCoinbase,
+    /// A header's time is not after the floor that the caller keeps, the
+    /// checkpoint's median time past or a bound below it.
+    TimeTooOld,
 }
