@@ -169,8 +169,10 @@ rises. A chain as heavy as the best tip therefore always fits in one
 payload, but a heavier one may not: a block at the payload's edge, 185
 blocks above the checkpoint, is outweighed only by a longer chain. A miner
 who presents a block there first, even one mined beside the public block,
-leaves the public chain a tie. A finalization therefore need not pass fork
-choice. Every call that records a best tip drops the proposals that its
+leaves the public chain no heavier chain within the payload: a tie, or about
+a tenth of a block less when a retarget falls just below the edge and the
+branch stamps the period's last block just after the floor on header times
+above. A finalization therefore need not pass fork choice. Every call that records a best tip drops the proposals that its
 chain does not hold, so every proposal that waits lies on the best chain,
 and a chain that holds the highest one whose delay has passed finalizes it.
 The payload then reaches up to 48 blocks higher. A call that records a best

@@ -453,6 +453,8 @@ impl<'a> HeaderChain<'a> {
     /// The times of the block at `height` and its ten ancestors, oldest
     /// first, from the checkpoint up to the tip. `below` holds the times of
     /// the checkpoint's ten ancestors, oldest first, for the blocks below it.
+    /// Only the checkpoint's own height reads `below[0]`, its tenth
+    /// ancestor, so a caller that keeps nine asks only for higher blocks.
     pub fn times_to(
         &self,
         height: u32,

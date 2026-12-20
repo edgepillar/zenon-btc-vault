@@ -23,8 +23,9 @@
 //! time past, which Bitcoin's own rule implies.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
-//! deployment changes `NETWORK`, pins a recent `CHECKPOINT` with its ten
-//! ancestors' times and their median time past, and sets its own depths. See `../registrar-spv.md` for the design and what stays trusted.
+//! deployment changes `NETWORK`, pins a recent `CHECKPOINT` with its nine
+//! nearest ancestors' times and its median time past, and sets its own
+//! depths. See `../registrar-spv.md` for the design and what stays trusted.
 #![no_std]
 
 use sha3::{Digest, Sha3_256};

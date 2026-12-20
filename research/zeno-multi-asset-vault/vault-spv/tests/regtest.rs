@@ -7,9 +7,9 @@ use bitcoin::consensus::encode::serialize;
 use bitcoin::hashes::Hash;
 use common::*;
 use vault_spv::{
-    check_csv_refund, check_funding, BestTip, ChainPoint, Depth, Error, FundingTerms, HeaderChain,
-    Network, RefundTerms, Transaction, TxProof, WitnessProof, COMPACT_HEADER_SIZE,
-    median_time, MAX_FUTURE_BLOCK_TIME, ANCESTOR_TIMES, U256,
+    check_csv_refund, check_funding, median_time, BestTip, ChainPoint, Depth, Error, FundingTerms,
+    HeaderChain, Network, RefundTerms, Transaction, TxProof, WitnessProof, ANCESTOR_TIMES,
+    COMPACT_HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
 };
 
 /// Phase A admits funding with one descendant block.
@@ -245,7 +245,10 @@ fn refuses_a_header_not_after_the_floor() {
         .min()
         .unwrap();
     assert_eq!(verified.check_time(u64::MAX, earliest - 1), Ok(()));
-    assert_eq!(verified.check_time(u64::MAX, earliest), Err(Error::TimeTooOld));
+    assert_eq!(
+        verified.check_time(u64::MAX, earliest),
+        Err(Error::TimeTooOld)
+    );
 }
 
 #[test]
@@ -256,16 +259,23 @@ fn takes_the_median_time_past_from_the_checkpoint_and_its_ancestors() {
     let time = |height: i64| chain.blocks[height.max(0) as usize].header.time;
     // Below the genesis block, its own time stands for missing ancestors.
     let expected = |height: u32| {
-        let times: Vec<u32> = (i64::from(height) - 10..=i64::from(height)).map(time).collect();
+        let times: Vec<u32> = (i64::from(height) - 10..=i64::from(height))
+            .map(time)
+            .collect();
         let mut sorted = times.clone();
         sorted.sort_unstable();
         (times, sorted[5])
     };
-    let from_genesis = HeaderChain::verify(Network::Regtest, genesis(), &headers, hashes()).unwrap();
+    let from_genesis =
+        HeaderChain::verify(Network::Regtest, genesis(), &headers, hashes()).unwrap();
     let below = [time(0); ANCESTOR_TIMES];
     for height in 0..=chain.height() {
         let times = from_genesis.times_to(height, &below).unwrap();
-        assert_eq!((times.to_vec(), median_time(&times)), expected(height), "height {height}");
+        assert_eq!(
+            (times.to_vec(), median_time(&times)),
+            expected(height),
+            "height {height}"
+        );
     }
     assert_eq!(from_genesis.times_to(chain.height() + 1, &below), None);
     // From a checkpoint at 6, the ancestors' times come from the caller.
@@ -275,7 +285,11 @@ fn takes_the_median_time_past_from_the_checkpoint_and_its_ancestors() {
     let below: [u32; ANCESTOR_TIMES] = core::array::from_fn(|index| time(index as i64 - 4));
     for height in 6..=chain.height() {
         let times = from_six.times_to(height, &below).unwrap();
-        assert_eq!((times.to_vec(), median_time(&times)), expected(height), "height {height}");
+        assert_eq!(
+            (times.to_vec(), median_time(&times)),
+            expected(height),
+            "height {height}"
+        );
     }
     assert_eq!(from_six.times_to(5, &below), None);
 }

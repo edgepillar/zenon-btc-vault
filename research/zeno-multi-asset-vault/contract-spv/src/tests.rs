@@ -688,23 +688,42 @@ fn a_header_not_after_the_checkpoint_median_time_past_is_refused() {
     let contract = deploy(&mut domain);
     let relayer = domain.account(0xC3);
     let (branch, _) = parts("record");
-    let public = extend(&heights(&branch, 1, 8), 40);
-    let time = |height: usize| {
-        let header = &public[80 * (height - 1)..80 * height];
+    let time_in = |headers: &[u8], height: usize| {
+        let header = &headers[80 * (height - 1)..80 * height];
         u32::from_le_bytes(header[68..72].try_into().unwrap())
     };
+    // Times that step back and forth, as mainnet's do, so the median is not
+    // simply the middle block's time, but stay later than each parent's
+    // median time past.
+    let mut public = heights(&branch, 1, 8);
+    for (salt, step) in (0..41).zip([2_100, -1_200, 1_500, -600, 900].into_iter().cycle()) {
+        let tip = public.len() / 80;
+        let mut times: Vec<u32> = (tip.saturating_sub(10).max(1)..=tip)
+            .map(|height| time_in(&public, height))
+            .collect();
+        times.sort_unstable();
+        let time = time_in(&public, tip)
+            .saturating_add_signed(step)
+            .max(times[times.len() / 2] + 1);
+        public = mine_at(&public, time, salt);
+    }
+    let public = public;
+    let time = |height: usize| time_in(&public, height);
     let median = |tip: usize| {
         let mut times: Vec<u32> = (tip - 10..=tip).map(time).collect();
         times.sort_unstable();
         times[5]
     };
+    assert_ne!(median(31), time(26));
     // The fields keep the floor, the Momentum and the two nearest
     // ancestors' times, and another leaf the seven before them.
     let stored = |domain: &mut TestDomain, tip: usize| {
         let fields = domain.storage(&contract, &[0x12]).unwrap();
         let older = domain.storage(&contract, &[0x1f]).unwrap();
         let times = |from: usize, to: usize| -> Vec<u8> {
-            (from..=to).flat_map(|height| time(height).to_be_bytes()).collect()
+            (from..=to)
+                .flat_map(|height| time(height).to_be_bytes())
+                .collect()
         };
         assert_eq!(fields[..4], u32::try_from(tip).unwrap().to_be_bytes());
         assert_eq!(fields[16..20], median(tip).to_be_bytes());
@@ -714,17 +733,27 @@ fn a_header_not_after_the_checkpoint_median_time_past_is_refused() {
     };
     // A finalization at block 31 keeps the median time past of blocks 21 to
     // 31 and the times of blocks 22 to 30.
-    advance(&mut domain, &contract, &evidence(&heights(&public, 1, 38), &[]), 0);
+    advance(
+        &mut domain,
+        &contract,
+        &evidence(&heights(&public, 1, 38), &[]),
+        0,
+    );
     assert_eq!(u64::from(stored(&mut domain, 31)), CHECKPOINT_DELAY);
     // A move of eight blocks takes the three below it from those times.
     let eight = evidence(&heights(&public, 32, 46), &[]);
     advance(&mut domain, &contract, &eight, CHECKPOINT_DELAY);
     assert_eq!(u64::from(stored(&mut domain, 39)), 2 * CHECKPOINT_DELAY);
-    // A branch from block 39 whose first block is no later than that median
+    // A move of three blocks takes five of the seven below it from the other
+    // leaf, written by the move before.
+    let three = evidence(&heights(&public, 40, 49), &[]);
+    advance(&mut domain, &contract, &three, 2 * CHECKPOINT_DELAY);
+    assert_eq!(u64::from(stored(&mut domain, 42)), 3 * CHECKPOINT_DELAY);
+    // A branch from block 42 whose first block is no later than that median
     // time past is refused, even beside later blocks. Such a time at the end
     // of a mainnet retarget period would make the next period's blocks
     // harder, and harder blocks outweigh a payload's headers with fewer.
-    let floor = median(39);
+    let floor = median(42);
     let advance = |domain: &mut TestDomain, headers: &[u8]| {
         domain.call(
             &contract,
@@ -733,11 +762,11 @@ fn a_header_not_after_the_checkpoint_median_time_past_is_refused() {
             (evidence(headers, &[]).as_slice(),),
         )
     };
-    let below = heights(&public, 1, 39);
+    let below = heights(&public, 1, 42);
     let early = extend(&mine_at(&below, floor, 7), 10);
-    advance(&mut domain, &heights(&early, 40, 50)).assert_error(&bitcoin(TIME_TOO_OLD));
+    advance(&mut domain, &heights(&early, 43, 53)).assert_error(&bitcoin(TIME_TOO_OLD));
     let later = extend(&mine_at(&below, floor + 1, 7), 10);
-    advance(&mut domain, &heights(&later, 40, 50)).assert_success();
+    advance(&mut domain, &heights(&later, 43, 53)).assert_success();
 }
 
 fn seed_admission(
