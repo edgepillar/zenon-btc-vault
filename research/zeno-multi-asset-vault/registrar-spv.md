@@ -1606,6 +1606,20 @@ the webhook received the same seven requests, its Momentums came 11 or 12
 earlier, and the flow took 83 minutes.
 [Devnet run at `84b8c45`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50581861778/job/156076587698)
 
+A run at `db75954`, where a wait also ends when the vault's best tip
+changes, made the same calls at the same inputs with the same evidence
+sizes as at `84b8c45`, in the same batches, and its proposals and
+checkpoints held the same blocks. Every call cost the same gas, as the
+vault's module did not change. The first instance again read the node in
+every round while a proposal waited, so a round never waited on the vault
+alone. Its second run waited in 17 rounds instead of 18 before it finalized
+block 113 and in 21, as there, before it finalized block 114, so that
+instance had 50 rounds instead of 51. Every other round's action, target
+and alerts in both instances were as there, the webhook received the same
+seven requests, its Momentums came 7 or 8 earlier, and the flow took 83
+minutes.
+[Devnet run at `db75954`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50595490227/job/156118478182)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
