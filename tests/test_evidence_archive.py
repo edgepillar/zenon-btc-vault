@@ -115,6 +115,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-plasma-limit.json":
         ("11d7bce24bd1890c52d621ea2166e6b8ec8cb78b99b74342ee66140b8d6ecefc",
          "manifest-2026-12-20-spv-plasma-limit.json", "SHA256SUMS-2026-12-20-spv-plasma-limit"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-edge-tie.json":
+        ("f29d0cd3b63e9d262222c429a6d1c822e037d96c02ff8a29c222fa578127381a",
+         "manifest-2026-12-20-spv-edge-tie.json", "SHA256SUMS-2026-12-20-spv-edge-tie"),
 }
 
 
