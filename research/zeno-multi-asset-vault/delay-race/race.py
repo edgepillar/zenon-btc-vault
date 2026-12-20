@@ -26,8 +26,11 @@ The model also favours the miner:
   work.
 - The miner wins ties, because the standing relayer answers only a strictly
   heavier chain.
-- Relayers present the public chain as soon as it is heavier, so a relayer's
-  response time shortens the delay below the one modelled here.
+- Relayers present the public chain as soon as it is heavier than a best
+  tip that their node's chain does not hold, as the standing relayer does,
+  so a relayer's response time shortens the delay below the one modelled
+  here. A recent delivery must prove the claim's anchor, so the branch that
+  races is the one that recorded the refund.
 
 Within this model the figures are exact. `tests/test_delay_race.py` checks
 them against a simulation.

@@ -138,11 +138,11 @@ const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
 /// presents the heavier public chain, and the depositor chooses when to
 /// claim and approve. The delay gives relayers that time: once the public
 /// chain is the best tip, the forged chain is stale for the approval. A
-/// delivery from evidence above the checkpoint also waits as long after the
-/// best tip last moved to a chain without the one before, so a branch that
-/// a relayer overtook must outweigh the public chain again for a whole
-/// delay, not only the tip that the relayer last presented. The regtest
-/// fixture uses about ten minutes of Momentums.
+/// delivery from evidence above the checkpoint proves the claim's anchor and
+/// also waits as long after the best tip last moved to a chain without the
+/// one before, so a branch that a relayer overtook must outweigh the public
+/// chain again for a whole delay, not only the tip that the relayer last
+/// presented. The regtest fixture uses about ten minutes of Momentums.
 pub const DELIVERY_DELAY: u64 = 60;
 /// Momentums that a delivery from evidence above the checkpoint waits after
 /// the checkpoint moves. A branch that ties the public chain at the
@@ -1455,6 +1455,13 @@ mod vault {
         )?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
+        }
+        // The same refund in a block that a branch mined later on the best
+        // tip would deliver without racing the public chain, so a recent
+        // delivery proves the claim's anchor. A refund that a reorganization
+        // moved is held, re-anchored and claimed again first.
+        if REFUND_ANCHORS.may_load(ctx, &outpoint) != Some(Hash32::new(inclusion.block_hash)) {
+            return Err(VaultError::RefundAnchorMismatch);
         }
         let tip = chain.tip();
         let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-refund-delivery/v1\0");
