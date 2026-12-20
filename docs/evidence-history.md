@@ -515,6 +515,24 @@ of this receipt; `registrar-spv.md` cites both runs from `891376c` on.
 [2026-12-20 move delay manifest](evidence-archive-manifest-2026-12-20-spv-move-delay.json) ·
 [2026-12-20 move delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-move-delay)
 
+On 2026-12-20 a thirty-sixth supplement added the thirty-fourth devnet run
+with its receipt artifact, and the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas at the same revision, `38b6cc7`. It is the
+first run in which every header above the checkpoint must be later than the
+checkpoint's median time past, so a branch that stamps early times at the
+end of a retarget period makes the next target at most about 10 percent
+harder at a steady block rate, rather than up to four times. The module
+grew by 2,100 bytes to code hash `e3ac934e…`. The run made the same calls
+at the same inputs with the same evidence sizes as the thirty-third, and
+its proposals and checkpoints held the same blocks. Each call cost 10,411
+to 11,870 more gas, except that each finalization that moved the checkpoint
+cost 26,048 to 27,955 more, the finalization with the private branch 30,835
+more and the recent delivery 11,674 less, and the first instance had 50
+rounds instead of 51. The repository keeps no copy of this receipt;
+`registrar-spv.md` cites both runs from `3449f4b` on.
+[2026-12-20 time floor manifest](evidence-archive-manifest-2026-12-20-spv-time-floor.json) ·
+[2026-12-20 time floor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-time-floor)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
