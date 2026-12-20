@@ -871,8 +871,8 @@ pays about 14,000 to 16,000 more than with the Momentum's own leaf, and a
 delivery above the checkpoint about 23,400 less. The floor's check adds
 about 5 gas per header, and the larger modules 12,618 gas to every call
 since `8060df7`. The figures below include all of it, for the module at
-`f53d2e1`; they appear in that revision's `spv-vault` job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50628332047/job/156221251215)
+`38b6cc7`; they appear in that revision's `spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50643265962/job/156268055830)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
