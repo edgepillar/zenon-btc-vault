@@ -250,9 +250,12 @@ impl CheckpointPin {
     /// reach back to the first block of the checkpoint's period, whose time
     /// sets the next target, and to its tenth ancestor, or else start at
     /// the network's genesis block, whose time then stands for the missing
-    /// ancestors, as in `HeaderChain::times_to`. Only the whole chain
-    /// proves the cumulative work, so `chain_work` comes from the caller, as
-    /// a node reports it; the hash and the times follow from the headers.
+    /// ancestors, as in `HeaderChain::times_to`. A header carries neither
+    /// its height nor the chain's cumulative work, so `first_height` and
+    /// `chain_work` come from the caller, as a node reports them, and a wrong
+    /// height moves the period start that the record keeps. Only headers
+    /// from the genesis block prove both, and then `chain_work` must equal
+    /// their work. The hash, bits and times follow from the headers.
     pub fn derive(
         network: Network,
         first_height: u32,
@@ -271,7 +274,10 @@ impl CheckpointPin {
         }
         let pow_limit = network.pow_limit();
         let mut before: Option<([u8; 32], u32)> = None;
-        for (height, raw) in (first_height..).zip(headers) {
+        let mut work = U256::ZERO;
+        for (offset, raw) in headers.iter().enumerate() {
+            // At most `last`, which fits.
+            let height = first_height + offset as u32;
             let header = Header(raw);
             let hash = header.hash();
             match before {
@@ -292,7 +298,13 @@ impl CheckpointPin {
             if U256::from_le_bytes(hash) > target {
                 return Err(Error::InsufficientProofOfWork);
             }
+            work = work
+                .checked_add(U256::block_work(target))
+                .ok_or(Error::Malformed)?;
             before = Some((hash, header.bits()));
+        }
+        if first_height == 0 && work != chain_work {
+            return Err(Error::Malformed);
         }
         let time = |height: u32| Header(&headers[(height - first_height) as usize]).time();
         let times: [u32; ANCESTOR_TIMES + 1] = core::array::from_fn(|index| {

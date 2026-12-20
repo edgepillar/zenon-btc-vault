@@ -361,6 +361,28 @@ fn derives_a_checkpoint_pin_from_linked_headers() {
         }
     }
     assert_eq!(derive(0, &missed), Err(Error::InsufficientProofOfWork));
+    // From the genesis block the headers prove the work as well.
+    assert_eq!(
+        CheckpointPin::derive(Network::Regtest, 0, &headers, U256::ZERO),
+        Err(Error::Malformed)
+    );
+    // Elsewhere the height comes from the caller; one that ends at the
+    // largest height derives without overflow.
+    let mut long = Chain::new();
+    long.mine_empty(255, 0);
+    let headers: Vec<[u8; HEADER_SIZE]> = long
+        .blocks
+        .iter()
+        .map(|block| serialize(&block.header).try_into().unwrap())
+        .collect();
+    let first = u32::MAX - 255;
+    let pin = CheckpointPin::derive(Network::Regtest, first, &headers, U256::ZERO).unwrap();
+    assert_eq!(pin.point.height, u32::MAX);
+    assert_eq!(pin.point.period_start_time, long.blocks[0].header.time);
+    assert_eq!(
+        CheckpointPin::derive(Network::Regtest, first + 1, &headers, U256::ZERO),
+        Err(Error::Malformed)
+    );
 }
 
 #[test]

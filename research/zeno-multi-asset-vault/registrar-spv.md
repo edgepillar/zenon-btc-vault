@@ -135,26 +135,28 @@ needs the tenth. The regtest genesis block's time stands for its missing
 ancestors, which can only lower the median; a mainnet deployment pins the
 real times of its checkpoint's ancestors and their median time past, and a
 floor above the true median time past would refuse honest blocks for good.
-`CheckpointPin::derive` takes them, with the checkpoint's record, from the
-headers that reach back to the checkpoint's period start and tenth
-ancestor, each linked to the one before, so a deployment's test can check
-its pins against the real headers, as the fixture's test checks the genesis
-block's. A period that ends above the checkpoint can then end early only by
-the time from the checkpoint's median time past to its last block, at most
-about 189 blocks of the period's 2,016, so at a steady block rate the next
-target becomes at most about 10 percent harder. The first block's time
-counts only 2,016 blocks later, below any checkpoint that a payload
-reaches. The limit trusts the Momentum's time. A Momentum more than two
-hours behind the Bitcoin network's clock refuses a block that Bitcoin nodes
-accepted until a later Momentum catches up, and one ahead of it loosens the
-limit by as much. The vault also asks each call's depth for the work of its
-confirmations at the checkpoint's difficulty (`depth_at_checkpoint`).
-Blocks that a retarget above the checkpoint made easier, whether by a
-forger's wait or because hashrate fell, then confirm a call only with the
-work of as many blocks at the checkpoint's target. After a real drop a call
-waits for more blocks until the checkpoint passes the retarget: ten instead
-of seven for a refund after the 27.9 percent drop of 3 July 2021. The
-regtest probe asks for no minimum work.
+`CheckpointPin::derive` takes them, with the checkpoint's hash, bits, time
+and period start time, from the headers that reach back to the checkpoint's
+period start and tenth ancestor, each linked to the one before, given the
+checkpoint's height and cumulative work as a node reports them. A
+deployment's test can then check its pins against the real headers, as the
+fixture's test checks the genesis block's. A period that ends above the
+checkpoint can then end early only by the time from the checkpoint's median
+time past to its last block, at most about 189 blocks of the period's
+2,016, so at a steady block rate the next target becomes at most about 10
+percent harder. The first block's time counts only 2,016 blocks later,
+below any checkpoint that a payload reaches. The limit trusts the
+Momentum's time. A Momentum more than two hours behind the Bitcoin
+network's clock refuses a block that Bitcoin nodes accepted until a later
+Momentum catches up, and one ahead of it loosens the limit by as much. The
+vault also asks each call's depth for the work of its confirmations at the
+checkpoint's difficulty (`depth_at_checkpoint`). Blocks that a retarget
+above the checkpoint made easier, whether by a forger's wait or because
+hashrate fell, then confirm a call only with the work of as many blocks at
+the checkpoint's target. After a real drop a call waits for more blocks
+until the checkpoint passes the retarget: ten instead of seven for a refund
+after the 27.9 percent drop of 3 July 2021. The regtest probe asks for no
+minimum work.
 
 The pinned SDK caps a call payload at 8,192 bytes, which holds at most 185
 compact headers after the method selector and the length prefixes, and
@@ -267,17 +269,19 @@ prices these attacks.
 
 **Checkpoint.** The release pins the first checkpoint: hash, height, bits,
 time, period start time and cumulative work, and in the SPV-checked vault
-the times of its nine nearest ancestors and its median time past. Only the
-cumulative work needs the whole chain or a node's word; the rest follows
-from the checkpoint's hash and the headers below it. Everything the
-contract accepts extends it. A checkpoint on a minority branch makes every
-later check wrong, and a reorganization below the checkpoint cannot be
-followed. Advancing the checkpoint is final, so the advancement depth `D`
-is part of the trust. The SPV-checked vault finalizes an advance
-`CHECKPOINT_DELAY` Momentums after its proposal, and a heavier chain
-without the proposed block cancels it, so that delay is part of the trust
-too. [Racing the delays](#racing-the-delays) prices both against a miner's
-share of the hashrate.
+the times of its nine nearest ancestors and its median time past. A header
+carries neither its height nor the cumulative work, so those two need the
+whole chain or a node's word, and a wrong height would move the period
+start that the record keeps; the rest follows from the checkpoint's hash
+and the headers below it. Everything the contract accepts extends it. A
+checkpoint on a minority branch makes every later check wrong, and a
+reorganization below the checkpoint cannot be followed. Advancing the
+checkpoint is final, so the advancement depth `D` is part of the trust. The
+SPV-checked vault finalizes an advance `CHECKPOINT_DELAY` Momentums after
+its proposal, and a heavier chain without the proposed block cancels it, so
+that delay is part of the trust too.
+[Racing the delays](#racing-the-delays) prices both against a miner's share
+of the hashrate.
 
 **Reorganization depth.** Each call names its confirmation depth: the
 funding depth, six refund descendants and the delivery depth. The checkpoint
@@ -590,11 +594,11 @@ verification, and the price of gas or storage quota.
 
 | Test | Checks |
 | --- | --- |
-| [`regtest.rs`](vault-spv/tests/regtest.rs) | Accepts the buried funding output and the CSV refund through the witness commitment. Refuses changed branches, indexes, coinbase branches and reserved values; short chains; low work, regtest headers under the mainnet profile and a missed target; compact records out of order or from a block of another difficulty, which hash to other blocks; a 64-byte transaction, an inner node posing as one and a funding one level below a 64-byte leaf; a proof without the block's coinbase at its depth; stale, equal-work and reorganized chains; a header more than two hours ahead of the caller's clock, or no later than the caller's floor, and the median time past at each height from the checkpoint's and its ancestors' times; the depth at the checkpoint's difficulty; changed funding terms and refund shapes; non-canonical encodings. Derives a checkpoint's pin from the headers back to the genesis block at every height and refuses one without its period's first block, an unlinked header, changed bits within a period and a missed target. |
+| [`regtest.rs`](vault-spv/tests/regtest.rs) | Accepts the buried funding output and the CSV refund through the witness commitment. Refuses changed branches, indexes, coinbase branches and reserved values; short chains; low work, regtest headers under the mainnet profile and a missed target; compact records out of order or from a block of another difficulty, which hash to other blocks; a 64-byte transaction, an inner node posing as one and a funding one level below a 64-byte leaf; a proof without the block's coinbase at its depth; stale, equal-work and reorganized chains; a header more than two hours ahead of the caller's clock, or no later than the caller's floor, and the median time past at each height from the checkpoint's and its ancestors' times; the depth at the checkpoint's difficulty; changed funding terms and refund shapes; non-canonical encodings. Derives a checkpoint's pin from the headers back to the genesis block at every height, and one that ends at the largest height. Refuses a pin without its period's first block, an unlinked header, changed bits within a period, a missed target and, from the genesis block, other work than the headers'. |
 | [`phase_a.rs`](vault-spv/tests/phase_a.rs) | Builds the Phase A binary from its own lock file and runs it on the same evidence. Both accept the funding and refund, both refuse the underconfirmed and reorganized cases, the 64-byte transaction and a wrong branch, and both pick the same tip. |
 | [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
 | [`mainnet_retarget.rs`](vault-spv/tests/mainnet_retarget.rs) | Mainnet headers across the difficulty drop of 3 July 2021, from [`mainnet-retarget.txt`](vault-spv/tests/mainnet-retarget.txt). The verifier derives the eased bits from the ending period. Each record hashes to its mainnet block only with the bits that the verifier derives. At the checkpoint's difficulty, seven and nine blocks after the drop do not confirm a refund and ten do, two do not admit a funding and three do, while counting blocks alone seven would. Once the checkpoint passes the retarget, seven blocks suffice again. The depth's work equals seven times rust-bitcoin's work for the checkpoint's header. |
-| [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers in chains of 186 compact records, each header hashing to its mainnet hash, the first difficulty change and the cumulative work, and every header later than the median time past of the chain it extends. The pins derived from the real headers at the range's tip, at the last block of the first period and at the first of the next match the verifier's own record, ancestors' times and median time past, and one without the period's first block is refused. |
+| [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers in chains of 186 compact records, each header hashing to its mainnet hash, the first difficulty change and the cumulative work, and every header later than the median time past of the chain it extends. The pins derived from the real headers match the verifier's own record, ancestors' times and median time past at the range's tip, and the verifier's records and the real headers' times at the last block before the first difficulty change and at the first block after it. Pins without the period's first block or the tenth ancestor are refused. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. A refund in a 14-level block with a 3,128-byte coinbase fits a 48-header link at the payload cap, and its txid proof takes 163 bytes fewer. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
 | [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. The contract's pinned checkpoint, ancestors' times and median time past are those the verifier derives from the regtest genesis header. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. After moves of 31, 8 and 3 blocks over times that step back and forth, the stored median time past and ancestors' times are exact, a header no later than that median is refused, and one a second later is accepted. A second deployment of the module refuses a funding that commits to the first. A checkpoint call over a full payload of 185 headers fits a plasma limit of 12 million. A miner's block at the payload's edge ties the public chain, which still finalizes the waiting proposal and then outweighs it, and an admission 137 blocks above the checkpoint proposes the full move. |
