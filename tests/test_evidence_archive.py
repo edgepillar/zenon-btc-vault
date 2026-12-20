@@ -112,6 +112,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-relayer-wake.json":
         ("4559a47d52e3892a498387ec04c88f1172451046be617caa419d721b3840e4cb",
          "manifest-2026-12-20-spv-relayer-wake.json", "SHA256SUMS-2026-12-20-spv-relayer-wake"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-plasma-limit.json":
+        ("11d7bce24bd1890c52d621ea2166e6b8ec8cb78b99b74342ee66140b8d6ecefc",
+         "manifest-2026-12-20-spv-plasma-limit.json", "SHA256SUMS-2026-12-20-spv-plasma-limit"),
 }
 
 
