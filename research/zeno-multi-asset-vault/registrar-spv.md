@@ -1628,6 +1628,19 @@ seven requests, its Momentums came 7 or 8 earlier, and the flow took 83
 minutes.
 [Devnet run at `db75954`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50595490227/job/156118478182)
 
+A run at `789e407`, where the relayer service's calls carry a plasma
+limit of 12 million, made the same calls at the same inputs with the same
+evidence sizes and gas as at `db75954`, and its proposals and checkpoints
+held the same blocks. The calls from the first instance's finalization of
+block 96 on ran one batch later. Its second run waited in 16 rounds instead
+of 17 before it finalized block 113 and in 21, as there, before it
+finalized block 114, so that instance had 49 rounds instead of 50, and the
+second instance had one idle round more, 19. Every other round's action,
+target and alerts in both instances were as there, the webhook received
+the same seven requests, its Momentums came 11 to 37 later, and the flow
+took 89 minutes.
+[Devnet run at `789e407`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50604971559/job/156148176297)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
