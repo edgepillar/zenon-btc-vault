@@ -951,8 +951,8 @@ tip among a chain's headers adds up to about 11,000 to every other call
 that presents a new tip. Checking that the owner records a refund adds
 about 2,050. The larger modules add about 18,000 gas to every call since
 `8060df7`. The figures below include all of it, for the module at
-`e49f723`; they appear in that revision's `spv-vault` job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50684199465/job/156396401566)
+`5620fdd`; they appear in that revision's `spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50688344082/job/156409532637)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
