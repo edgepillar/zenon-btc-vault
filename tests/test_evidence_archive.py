@@ -109,6 +109,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-proposal-cap.json":
         ("48bdde947d6bbdb7d6cabceb9536b87ca99aa85d53b2898cc4f40f8d8b70fe01",
          "manifest-2026-12-20-spv-proposal-cap.json", "SHA256SUMS-2026-12-20-spv-proposal-cap"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-relayer-wake.json":
+        ("4559a47d52e3892a498387ec04c88f1172451046be617caa419d721b3840e4cb",
+         "manifest-2026-12-20-spv-relayer-wake.json", "SHA256SUMS-2026-12-20-spv-relayer-wake"),
 }
 
 
