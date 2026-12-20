@@ -776,10 +776,14 @@ It differs from the probe in thirteen ways:
   about 21,000 gas, a call that reorganizes the best tip stores it for
   about 45,000 to 57,000 more, and every other call that presents a new tip
   finds the old one among its last few headers for about 1,700 to 6,000. A
-  second test lets the miner's branch outweigh a tip that a relayer
-  presented once after the claim, refuses its delivery until the branch has
-  been the best tip for a whole delay, and makes it stale when the relayer
-  answers within the delay.
+  miner can put off recent deliveries this way, for the price of a branch
+  without the best tip that outweighs it, about two blocks for each delay,
+  and so can a stale block that a relayer presented; such a refund then
+  takes the final delivery once the checkpoint passes its block. A second
+  test lets the miner's branch outweigh a tip that a relayer presented once
+  after the claim, refuses its delivery until the branch has been the best
+  tip for a whole delay, and makes it stale when the relayer answers within
+  the delay.
 - A held refund can be replaced by another CSV refund of the same output,
   proven through the block's witness commitment (`replace_bitcoin_refund`
   and `replace_final_bitcoin_refund`). The depositor can sign more than one
