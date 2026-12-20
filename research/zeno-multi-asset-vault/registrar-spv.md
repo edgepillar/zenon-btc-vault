@@ -336,11 +336,12 @@ depends on its delay: with none, a 10 percent pool still needs about 3
 years and 49,000 BTC, because the `D + 1` private blocks set it. A reaction
 of three minutes turns the hour's 12 years and 190,000 BTC for that pool
 into 11 years and 170,000 BTC. An advance over a heavier chain succeeds
-whether or not it proposes a block, so against a forged refund the relayer
-presents its chain at once, even while its own proposal waits out its
-delay. A spent gas budget does not withhold it. The ten-minute delivery row barely depends on its delay
-either: with none, a 10 percent pool still needs about 330 days and 15,000
-BTC instead of 360 days and 16,000 BTC.
+whether or not it proposes a block, and a changed best tip starts the
+relayer's next round, so against a forged refund the relayer presents its
+chain at once, even while its own proposal waits out its delay. A spent gas
+budget does not withhold it. The ten-minute delivery row barely depends on
+its delay either: with none, a 10 percent pool still needs about 330 days
+and 15,000 BTC instead of 360 days and 16,000 BTC.
 [`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
 a simulation and requires the committed [`report.txt`](delay-race/report.txt).
 Another strategy may do better, so each entry bounds from above the
@@ -416,7 +417,9 @@ Neither cadence depends on who proposes. A caller may propose a one-block
 move after every finalization, for the gas of one short advance per delay,
 but the relayer's own block then waits beside that proposal for only its
 own delay, and no later proposal on that chain removes it, so the
-checkpoint keeps the relayer's pace. If a short proposal blocked every
+checkpoint keeps the relayer's pace. Only once seven proposals wait does a
+block short of the full move wait for the next finalization, and the full
+move joins them at any number. If a short proposal blocked every
 longer one on its chain instead, the caller could hold the checkpoint to
 one block per delay, and at depths 148 and 160 even the full move would not
 fit one advance. If a higher proposal replaced a lower one, the caller could
@@ -608,20 +611,23 @@ It differs from the probe in thirteen ways:
   checkpoint moves, so without the limit a finalization that passed only the
   lowest proposal could leave room for one more each time, up to 48. With
   it, at most eight wait at once, and a call that drops or passes them all
-  removes 17 leaves at most. On Core's blocks, a finalization that passes
-  eight costs about 0.5 million gas more than one that passes one. A
-  finalization stores the highest
-  proposal whose own delay has passed: the ones below it go with the old
-  checkpoint, and the ones above it keep waiting. A short or late proposal
-  therefore puts off no other move, only adding a finalization, and no
-  block finalizes sooner than a full delay after its own proposal. A chain
+  removes their 16 leaves and the bits' leaf, and a finalization from a
+  checkpoint that is not a multiple of 48 also that checkpoint's hash, so 18
+  at most. On Core's blocks, a finalization that passes eight costs about
+  0.5 million gas more than one that passes one. A finalization stores the
+  highest proposal whose own delay has passed: the ones below it go with the
+  old checkpoint, and the ones above it keep waiting. A short or late
+  proposal therefore restarts no other proposal's delay, only adding a
+  finalization, and no block finalizes sooner than a full delay after its
+  own proposal. A chain
   that does not hold some proposals, which fork choice makes heavier than
   the one that proposed them, drops them. The proposals lie on one chain,
   so the ones it keeps are the lowest. Any call that presents such a chain
   drops them, not only an advance, so the branch cannot finalize them once
   it is heavier again; a new proposal waits a full delay. An advance over a
   heavier chain succeeds even when it proposes nothing, so a heavier chain
-  can always be presented, whether or not it drops proposals. An advance
+  that fits one payload can always be presented, whether or not it drops
+  proposals. An advance
   whose tip is already the best tip and that has no block to add refuses
   with `CheckpointPending`. An early finalization refuses with
   `CheckpointTooEarly`, and one whose chain holds none of the proposals
@@ -948,7 +954,7 @@ vault's fork choice does, and returns one action:
 | `queue` | The node's chain holds every proposal, none of whose delays has passed, and the vault's best tip, and is heavier, and its block lies above the highest proposal by at least the refresh interval, 8 blocks and as many as that one lies above the one below it, or the checkpoint, while fewer than seven wait, or is the full move of 48 blocks | `advance_checkpoint` |
 | `overtake` | The node's chain does not hold the vault's best tip and is heavier, and holds every proposal; the call proposes the chain's block if the vault takes it | `advance_checkpoint`, or `finalize_checkpoint` once the lowest delay has passed |
 | `advance` | Nothing is proposed, and the checkpoint can move at least the refresh interval | `advance_checkpoint` |
-| `wait` | No proposal's delay has passed, and the action names the Momentum at which the lowest one's ends, and whether the node may let the relayer propose first, which only the full move rules out | None |
+| `wait` | The node's chain holds every proposal and the vault's best tip, no proposal's delay has passed, and the action names the Momentum at which the lowest one's ends, and whether the node may let the relayer propose first, which only the full move rules out | None |
 | `behind` | The vault has seen a chain at least as heavy as the node's, or the node has no block above the checkpoint while a proposal or the best tip is above it | None |
 | `disconnected` | The node's chain does not hold the vault's checkpoint | None |
 | `idle` | Nothing else applies | None |
@@ -1017,10 +1023,15 @@ it waits for the Momentum at which the lowest proposal's delay ends, or
 sleeps. While it waits, it reads the vault again after each interval. A
 heavier branch can replace a proposal during its delay, and the answer
 must land before the new proposal's delay ends, which can come right after
-the old one's. A changed proposal therefore starts the next round at
-once. Where the node may let it propose first, the next round starts after
-one interval, or when the delay ends if that comes sooner. The caller supplies the reads, the decision and the submission, so
-the loop holds no keys or clients of its own.
+the old one's. A call on a private branch, such as a forged refund's
+record, can instead keep every proposal and make a block that the node
+does not hold the best tip, and the answer must land before the delivery
+delay ends, which can come before the proposal's. A changed checkpoint,
+best tip or proposal therefore starts the next round at once. Where the
+node may let it propose first, the next round starts after one interval,
+or when the delay ends if that comes sooner. The caller supplies the
+reads, the decision and the submission, so the loop holds no keys or
+clients of its own.
 
 The loop raises an alert when a condition that needs the operator begins,
 and clears it when the condition ends. The conditions are `behind`,
@@ -1595,6 +1606,20 @@ the webhook received the same seven requests, its Momentums came 11 or 12
 earlier, and the flow took 83 minutes.
 [Devnet run at `84b8c45`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50581861778/job/156076587698)
 
+A run at `db75954`, where a wait also ends when the vault's best tip
+changes, made the same calls at the same inputs with the same evidence
+sizes as at `84b8c45`, in the same batches, and its proposals and
+checkpoints held the same blocks. Every call cost the same gas, as the
+vault's module did not change. The first instance again read the node in
+every round while a proposal waited, so a round never waited on the vault
+alone. Its second run waited in 17 rounds instead of 18 before it finalized
+block 113 and in 21, as there, before it finalized block 114, so that
+instance had 50 rounds instead of 51. Every other round's action, target
+and alerts in both instances were as there, the webhook received the same
+seven requests, its Momentums came 7 or 8 earlier, and the flow took 83
+minutes.
+[Devnet run at `db75954`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50595490227/job/156118478182)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -1704,11 +1729,12 @@ and 8 percent.
   bytes, and proves its refund through a 48-header link in exactly 8,192
   bytes, and by its txid in 163 bytes fewer. A pool that pays many miners
   from its coinbase can exceed that. A refund in such a block must then be
-  recorded and delivered before the checkpoint passes it. Smaller advances do not help: fork choice makes an advance present at
-  least the best tip that any call has shown, and a finalization drops the
-  previous checkpoint's hash unless it is a multiple of 48, so a final link
-  can always need 48 headers. Hashing the coinbase from a SHA-256 midstate
-  would carry only its end, but the proof must still show that the
+  recorded and delivered before the checkpoint passes it. Smaller advances
+  do not help: fork choice makes an advance present at least the best tip
+  that any call has shown, and a finalization drops the previous
+  checkpoint's hash unless it is a multiple of 48, so a final link can
+  always need 48 headers. Hashing the coinbase from a SHA-256 midstate would
+  carry only its end, but the proof must still show that the
   commitment is one of its outputs.
 
   [`sample.py`](coinbase-sample/sample.py) measured the coinbases on
@@ -1733,9 +1759,9 @@ and 8 percent.
   pool at about 210,000 BTC at depth 123 when the checkpoint moves 48 blocks
   at a time, and at about 1.4 million BTC at depth 160 when relayers move it
   after every one-hour delay, for about 460 million gas a day. A 45 percent
-  pool needs at most about 9,500 BTC. The value that depends on one checkpoint must stay below
-  the price for the largest share it guards against, unless another defense
-  joins the delays.
+  pool needs at most about 9,500 BTC. The value that depends on one
+  checkpoint must stay below the price for the largest share it guards
+  against, unless another defense joins the delays.
 - A freshness bound against a stale view. The delivery delay is in place,
   but its tests need the harness patches until
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)

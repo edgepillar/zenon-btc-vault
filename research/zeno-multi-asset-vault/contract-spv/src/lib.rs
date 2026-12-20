@@ -88,9 +88,9 @@ pub const CHECKPOINT_DELAY: u64 = 30;
 /// The fewest blocks by which a proposal must lie above the highest one
 /// already waiting, unless it is the full move of `MAX_ADVANCE` blocks.
 const PROPOSAL_STEP: u32 = 8;
-/// The most proposals beside which a block short of the full move is still
-/// proposed. No proposal on a chain replaces a lower one, and the full move
-/// is taken above any number, so at most eight wait at once.
+/// A block short of the full move is proposed only while fewer than this
+/// many proposals wait. No proposal on a chain replaces a lower one, and the
+/// full move is taken beside any number, so at most eight wait at once.
 const MAX_PROPOSALS: u32 = 7;
 /// Momentums that must pass between a refund's claim and its delivery. A
 /// forged refund on a private branch can be delivered only while no relayer
@@ -542,9 +542,10 @@ mod vault {
     /// move, or lies `PROPOSAL_STEP` blocks above the highest while fewer
     /// than `MAX_PROPOSALS` wait. No proposal on a chain removes another, so
     /// a caller who cuts the chain just above the checkpoint, or who
-    /// proposes a block just above another's, holds back no other move. A
-    /// call that presents a heavier chain succeeds even when it proposes
-    /// nothing, so a heavier chain can always be presented.
+    /// proposes a block just above another's, restarts no other proposal's
+    /// delay. A call that presents a heavier chain succeeds even when it
+    /// proposes nothing, so a heavier chain that fits one payload can always
+    /// be presented.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();

@@ -157,6 +157,30 @@ test("answers a proposal that a heavier branch dropped during the wait", async (
   assert.deepEqual(rounds.map((r) => [r.action, r.proposals]), [["wait", [113]], ["replace", [113, 125]]])
 })
 
+test("answers a best tip that a call on a private branch sets during a wait that does not poll", async () => {
+  // Beside the full move nothing else can be proposed, so the wait does not
+  // poll. A refund's record on a private branch above the full move keeps the
+  // proposal but makes a block the node does not hold the best tip, and the
+  // next round starts at once, long before the delay ends.
+  const full = { height: 96, hash: HASH, momentum: 300n }
+  const forged = { bestHash: "44".repeat(32), bestWork: "00".repeat(31) + "f8" }
+  const { io, events, argsSeen } = scripted(
+    [view({ checkpoint: 48, proposals: [full] }), view({ checkpoint: 48, proposals: [full] }),
+      view({ checkpoint: 48, proposals: [full], ...forged }), view({ checkpoint: 48, proposals: [full], ...forged })],
+    [decision("wait", { checkpoint: 96, wakeAt: "330", poll: false }), decision("overtake", { checkpoint: 96 })],
+  )
+  io.waitForMomentum = async (at, ms) => {
+    events.push(`wait ${at} for ${ms} ms`)
+    return false
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "overtake",
+  })
+  assert.deepEqual(events, ["wait 330 for 5000 ms", "wait 330 for 5000 ms", "submit advance_checkpoint 96"])
+  assert.deepEqual(rounds.map((r) => [r.action, r.target]), [["wait", 96], ["overtake", 96]])
+  assert.equal(argsSeen[1][argsSeen[1].indexOf("--best-hash") + 1], "44".repeat(32))
+})
+
 test("sleeps while idle or behind and stops when the node loses the checkpoint", async () => {
   const quiet = scripted([view(), view(), view()], [decision("idle"), decision("behind"), decision("replace")])
   await relay(quiet.io, { refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "replace" })
