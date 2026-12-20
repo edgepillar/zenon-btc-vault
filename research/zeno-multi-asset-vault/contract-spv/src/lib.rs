@@ -276,7 +276,8 @@ mod vault {
 
     /// The Momentum height at which the best tip last moved to a chain that
     /// does not hold the one before, from which a recent delivery waits
-    /// `DELIVERY_DELAY`.
+    /// `DELIVERY_DELAY`. The first best tip writes zero, so that recording
+    /// a reorganization never needs a new leaf.
     #[storage(0x20)]
     const REORGANIZED: Item<u64> = Item::new();
 
@@ -350,6 +351,8 @@ mod vault {
         /// moved to a chain without the one before, or the call's chain
         /// would move it so.
         ChainJustReorganized = 32,
+        /// The presented chain's tip is already the vault's best tip.
+        KnownTip = 33,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -553,18 +556,23 @@ mod vault {
     /// that chain, so a proposal's branch can only move the checkpoint after
     /// a new proposal's full delay, and every proposal that waits lies on
     /// the best chain. The proposals lie on one chain, so the ones that it
-    /// holds are the lowest. A tip at least `EDGE` blocks above the
-    /// checkpoint with no proposal left also proposes the block that an
+    /// holds are the lowest. With `edge`, a tip at least `EDGE` blocks above
+    /// the checkpoint with no proposal left also proposes the block that an
     /// advance over the chain would. A chain without the old best tip records
-    /// the Momentum as a reorganization. Returns whether the tip is new.
-    fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) -> bool {
+    /// the Momentum as a reorganization. Without `edge`, a call after the
+    /// first best tip writes no new leaf. Returns whether the tip is new.
+    fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>, edge: bool) -> bool {
         let tip = chain.tip();
         let best = BEST_HASH.may_load(ctx);
         if best == Some(Hash32::new(tip.hash)) {
             return false;
         }
-        if best.is_some_and(|best| !chain.holds(&best.to_bytes())) {
-            REORGANIZED.save(ctx, &ctx.momentum().height);
+        match best {
+            None => REORGANIZED.save(ctx, &0),
+            Some(best) if !chain.holds(&best.to_bytes()) => {
+                REORGANIZED.save(ctx, &ctx.momentum().height)
+            }
+            Some(_) => {}
         }
         BEST_HASH.save(ctx, &Hash32::new(tip.hash));
         BEST_WORK.save(ctx, &work(tip.chain_work));
@@ -579,7 +587,7 @@ mod vault {
             drop_proposal(ctx, height);
             bits &= !(1 << (height - base - 1));
         }
-        if bits == 0 && tip.height >= base.saturating_add(EDGE) {
+        if edge && bits == 0 && tip.height >= base.saturating_add(EDGE) {
             let height = tip
                 .height
                 .saturating_sub(CHECKPOINT_DEPTH)
@@ -695,7 +703,7 @@ mod vault {
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        let heavier = accept(ctx, &chain);
+        let heavier = accept(ctx, &chain, true);
         let base = chain.base().height;
         let full = base.saturating_add(MAX_ADVANCE);
         let height = chain
@@ -724,6 +732,23 @@ mod vault {
         PROPOSAL_HASHES.save(ctx, &height, &Hash32::new(hash));
         PROPOSAL_MOMENTUMS.save(ctx, &height, &ctx.momentum().height);
         save_proposed(ctx, bits | 1 << (height - base - 1));
+        Ok(())
+    }
+
+    /// Presents a heavier chain as the best tip and proposes nothing. Every
+    /// proposal that the chain does not hold is dropped, as by an advance.
+    /// Once the vault has a best tip, the call writes no new storage leaf,
+    /// so it lands even when the vault's storage quota is used up, where an
+    /// advance that proposes a block would fail. A caller who can buy quota
+    /// for its own calls then still cannot keep a private branch the best
+    /// tip.
+    #[method]
+    pub fn present_chain(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
+        let mut hashes = ChainHashes::new();
+        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
+        if !accept(ctx, &chain, false) {
+            return Err(VaultError::KnownTip);
+        }
         Ok(())
     }
 
@@ -759,7 +784,7 @@ mod vault {
         let (chain, _) = verified(ctx, &base, evidence, &mut hashes)?;
         let choice = chain.check_fork_choice(&best_tip(ctx, chain.base()));
         if choice.is_ok() {
-            accept(ctx, &chain);
+            accept(ctx, &chain, true);
         }
         let bits = PROPOSED
             .may_load(ctx)
@@ -915,7 +940,7 @@ mod vault {
             refund_key,
             &inclusion,
         )?;
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         Ok(())
     }
 
@@ -1201,7 +1226,9 @@ mod vault {
 
     /// Records the depositor's CSV refund proven through the block's
     /// witness commitment, and closes the payout path. Replaces the
-    /// registrar's `record_bitcoin_refund` attestation.
+    /// registrar's `record_bitcoin_refund` attestation. Only the owner
+    /// records: the record closes the payout path for good, and a private
+    /// branch can confirm a refund that the public chain never holds.
     #[method]
     pub fn record_bitcoin_refund(
         ctx: &mut Ctx,
@@ -1211,6 +1238,9 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let terms = unrecorded_refund_terms(ctx, &outpoint)?;
+        if terms.0 != ctx.caller() {
+            return Err(VaultError::UnknownVault);
+        }
         let mut hashes = ChainHashes::new();
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_witness(
@@ -1219,13 +1249,13 @@ mod vault {
         )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         Ok(())
     }
 
     /// Records a CSV refund whose block the checkpoint has passed, through
     /// header links from that block to a stored checkpoint. Its funding is
-    /// final as well, because the refund spends it.
+    /// final as well, because the refund spends it. Only the owner records.
     #[method]
     pub fn record_final_bitcoin_refund(
         ctx: &mut Ctx,
@@ -1235,6 +1265,9 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let terms = unrecorded_refund_terms(ctx, &outpoint)?;
+        if terms.0 != ctx.caller() {
+            return Err(VaultError::UnknownVault);
+        }
         let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_witness(&WitnessProof::decode(proof)?)?;
         record_refund(ctx, outpoint, terms, &inclusion, final_work())
@@ -1260,7 +1293,7 @@ mod vault {
             height,
         )?;
         put_on_hold(ctx, &outpoint);
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         Ok(())
     }
 
@@ -1309,7 +1342,7 @@ mod vault {
             return Err(VaultError::InvalidBitcoinRefund);
         }
         set_anchor(ctx, &outpoint, &inclusion, work(chain.tip().chain_work));
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         Ok(())
     }
 
@@ -1358,7 +1391,7 @@ mod vault {
         )?;
         let tip_work = work(chain.tip().chain_work);
         record_refund(ctx, outpoint, terms, &inclusion, tip_work)?;
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         Ok(())
     }
 
@@ -1475,7 +1508,7 @@ mod vault {
         hash.update(tip.hash);
         hash.update(tip.chain_work.to_be_bytes());
         let commitment = Hash32::new(hash.finalize().into());
-        accept(ctx, &chain);
+        accept(ctx, &chain, true);
         deliver(ctx, outpoint, inclusion.block_hash, commitment)
     }
 

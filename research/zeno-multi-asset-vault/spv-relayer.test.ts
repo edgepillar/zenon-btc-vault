@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  decisionArgs, relay, RevertedCall, spentGas, type Decision, type GasBudget, type RelayerIO, type VaultView,
+  decisionArgs, PRESENT_CHAIN, QUOTA_EXCEEDED, relay, RevertedCall, spentGas, type Decision, type GasBudget,
+  type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
 
 const HASH = "11".repeat(32)
@@ -437,6 +438,41 @@ test("fails the round on a reverted call that the vault's state does not explain
     "cleared round-failed: advance_checkpoint ended with REVERT, abort code 2",
   ])
   assert.deepEqual(rounds.map((r) => r.action), ["idle"])
+})
+
+test("presents the chain alone when the vault's storage quota is used up", async () => {
+  // The overtake would propose a block, which writes new leaves, so a vault
+  // with no quota left refuses it. Presenting the same chain writes none, so
+  // the relayer sends that at once, and the round does not count as the
+  // decided call.
+  const budget: GasBudget = { limit: 100, windowMs: 500, spent: [] }
+  const { io, events } = scripted([view({ bestHash: "33".repeat(32) }), view()], [decision("overtake"), decision("idle")])
+  io.submit = async (d) => {
+    events.push(`submit ${d.method} ${d.checkpoint} ${d.evidence}`)
+    if (d.method === "advance_checkpoint") throw new RevertedCall(d.method, QUOTA_EXCEEDED, 0, 6)
+    return 4
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: () => true,
+  })
+  assert.deepEqual(events, ["submit advance_checkpoint 113 00", `submit ${PRESENT_CHAIN} 113 00`])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.presentedOnly]), [
+    ["overtake", 4, true], ["idle", null, undefined],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 6 }, { at: 0, gas: 4 }])
+})
+
+test("fails the round when presenting the chain alone reverts too", async () => {
+  // The vault already holds the chain, so there is nothing to present.
+  const budget: GasBudget = { limit: 100, windowMs: 500, spent: [] }
+  const { io } = scripted([view()], [decision("advance")])
+  io.submit = async (d) => {
+    throw new RevertedCall(d.method ?? "", d.method === PRESENT_CHAIN ? "REVERT" : QUOTA_EXCEEDED, 33, 3)
+  }
+  await assert.rejects(relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: () => true,
+  }), /present_chain ended with REVERT, abort code 33/)
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 3 }, { at: 0, gas: 3 }])
 })
 
 test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {

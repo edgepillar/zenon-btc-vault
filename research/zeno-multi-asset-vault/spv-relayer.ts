@@ -101,6 +101,9 @@ export interface Round {
   // Why the round's call reverted, when another call had changed the vault
   // first.
   lostRace?: string
+  // Whether the round only presented its chain, after the vault refused the
+  // decided call for want of storage quota.
+  presentedOnly?: boolean
 }
 
 export interface Alert {
@@ -173,6 +176,10 @@ const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "queue",
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
+// The receipt status of a call whose new leaves exceed the vault's storage
+// quota, and the vault method that presents a chain without writing one.
+export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
+export const PRESENT_CHAIN = "present_chain"
 
 export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
@@ -279,6 +286,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       }
       let gasUsed: number | null = null
       let lostRace: string | undefined
+      let presentedOnly = false
       if (submitted) {
         let gas: number | void
         try {
@@ -286,9 +294,24 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         } catch (error) {
           if (!(error instanceof RevertedCall)) throw error
           budget?.spent.push({ at: now(), gas: error.gasUsed })
-          if (sameState(await io.view(), view)) throw error
-          lostRace = error.message
-          gas = error.gasUsed
+          if (error.status === QUOTA_EXCEEDED) {
+            // A vault whose storage quota is used up refuses each call that
+            // writes a new leaf, which a proposal or a finalization does.
+            // Presenting the same chain writes none, so the vault still takes
+            // it as the best tip, and a caller who buys quota for its own
+            // calls cannot keep a private branch there.
+            presentedOnly = true
+            try {
+              gas = await io.submit({ ...decision, method: PRESENT_CHAIN })
+            } catch (retry) {
+              if (retry instanceof RevertedCall) budget?.spent.push({ at: now(), gas: retry.gasUsed })
+              throw retry
+            }
+          } else {
+            if (sameState(await io.view(), view)) throw error
+            lostRace = error.message
+            gas = error.gasUsed
+          }
         }
         if (typeof gas === "number") gasUsed = gas
         if (budget !== undefined && lostRace === undefined) {
@@ -303,6 +326,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         target: decision.checkpoint, reason: decision.reason, gasUsed,
         alerts: [...current.keys()], ...(storageLeft === undefined ? {} : { storageLeft }),
         ...(lostRace === undefined ? {} : { lostRace }),
+        ...(presentedOnly ? { presentedOnly } : {}),
       }
       rounds.push(round)
       io.log?.(round)
@@ -310,7 +334,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         throw new Error(`The relayer stopped: ${decision.reason}`)
       }
       if (lostRace !== undefined) continue
-      if (submitted === submits(decision) && options.until(decision, view)) return rounds
+      if (submitted === submits(decision) && !presentedOnly && options.until(decision, view)) return rounds
       const left = Math.max(deadline - now(), 0)
       if (decision.action === "wait" && decision.wakeAt !== null) {
         // A heavier branch can drop a proposal during the delay, and the

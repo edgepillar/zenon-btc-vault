@@ -75,7 +75,10 @@ private branch of Bitcoin Core's blocks with the heavier public chain. A claimed
 before a forged refund pays out. A delivery from recent evidence proves the
 refund in the claim's anchor and waits as long after the best tip moves to
 a chain without the one before, so a branch that a relayer overtook must
-hold the best tip for a whole delay again. A held refund can be replaced by a fee-bumped refund of the same
+hold the best tip for a whole delay again. Only the owner records a refund,
+which closes the payout path. A heavier chain can also be presented without
+proposing a checkpoint, which writes no new storage, so a vault whose
+storage quota runs out still follows the public chain. A held refund can be replaced by a fee-bumped refund of the same
 output, and a hold cancels a claim, so the owner claims the re-anchored or
 replaced refund again. Like the release, its admission commitment binds the chain and
 contract IDs, so no other deployment accepts the same funding; a contract
