@@ -443,6 +443,20 @@ receipt; `registrar-spv.md` cites the run from `e9e88ed` on.
 [2026-12-20 proposal list manifest](evidence-archive-manifest-2026-12-20-spv-proposal-list.json) ·
 [2026-12-20 proposal list checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-list)
 
+On 2026-12-20 a thirty-first supplement added the twenty-ninth devnet run
+with its receipt artifact. It is the first run in which at most eight
+checkpoint proposals wait at once and an advance over a heavier chain
+succeeds without proposing a block, so a caller can neither grow the list
+without bound nor keep a heavier chain from the vault. The run made the
+same calls at the same inputs with the same evidence sizes as the
+twenty-eighth, in the same batches, and its proposals and checkpoints held
+the same blocks. No call proposed a block beside another. Every call cost
+at most 1 gas more or less than there, and the first instance had 51
+rounds instead of 48. The repository keeps no copy of this receipt;
+`registrar-spv.md` cites the run from `06b37e3` on.
+[2026-12-20 proposal cap manifest](evidence-archive-manifest-2026-12-20-spv-proposal-cap.json) ·
+[2026-12-20 proposal cap checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-cap)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
