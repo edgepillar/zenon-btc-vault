@@ -380,9 +380,10 @@ def advance(chain, checkpoint_height):
 
 def finalization(chain, checkpoint_height, height):
     """`finalize_checkpoint` evidence with the headers above the checkpoint
-    up to the proposal at `height` alone. The vault finalizes a waiting
-    proposal that a chain holds without fork choice, so a chain that is not
-    heavier than the vault's best tip needs no headers above it."""
+    up to the proposal at `height` alone. The vault finalizes the highest
+    waiting proposal whose delay has passed and which a chain holds, without
+    fork choice, so a chain that is not heavier than the vault's best tip
+    needs no headers above the highest proposal it holds."""
     require(checkpoint_height < height <= chain.tip_height, "The chain does not reach the proposal")
     return _fit("finalize_checkpoint", evidence(chain.headers(checkpoint_height + 1, height)))
 
