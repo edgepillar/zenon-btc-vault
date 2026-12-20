@@ -105,9 +105,11 @@ class DecisionTests(unittest.TestCase):
         for blocks, height in ((MAIN, 114), (FORK, 120)):
             action = decide(node(blocks, 96, height), state(96, 130, None, below_fork))
             self.assertEqual((action.action, action.checkpoint), ("finalize", 107))
-        # A node behind the vault's best tip waits instead.
-        action = decide(node(FORK, 96, 119), state(96, 130, tip(FORK, 120), proposal))
-        self.assertEqual(action.action, "behind")
+        # A node behind the vault's best tip is behind instead, before the
+        # delay ends too, so the relayer reads it again after each interval.
+        for momentum in (129, 130):
+            action = decide(node(FORK, 96, 119), state(96, momentum, tip(FORK, 120), proposal))
+            self.assertEqual(action.action, "behind")
 
     def test_proposes_beside_a_short_proposal(self):
         # A caller cut the main chain at 56 to propose block 49, one block
@@ -192,11 +194,11 @@ class DecisionTests(unittest.TestCase):
         # A main node holds both and has nothing to propose.
         action = decide(node(MAIN, 96, 114), state(96, 102, tip(MAIN, 114), shared, main), refresh=1)
         self.assertEqual(action.action, "wait")
-        # A fork node lighter than the vault's best tip waits when it holds
-        # every proposal and is behind when it does not.
+        # A fork node lighter than the vault's best tip is behind, whether or
+        # not it holds every proposal.
         fork_block = Proposal(110, FORK[109].hash, 101)
         action = decide(node(FORK, 96, 119), state(96, 102, tip(FORK, 120), shared, fork_block), refresh=1)
-        self.assertEqual(action.action, "wait")
+        self.assertEqual(action.action, "behind")
         lighter = state(96, 102, tip(FORK, 120), shared, main)
         self.assertEqual(decide(node(FORK, 96, 119), lighter).action, "behind")
         # A heavier one whose block lies only 6 above block 100 still
@@ -276,6 +278,16 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((action.action, action.method), ("finalize", "finalize_checkpoint"))
         action = decide(chain, state(96, 130, tip(FORK, 114), proposal))
         self.assertEqual(action.action, "behind")
+        # Before the delay ends, a best tip off the node's chain that is at
+        # least as heavy makes the node behind too, so the relayer reads it
+        # again after each interval instead of waiting out the delay, beside
+        # the full move as well.
+        for best in (tip(FORK, 114), tip(FORK, 120)):
+            action = decide(chain, state(96, 129, best, proposal))
+            self.assertEqual((action.action, action.wake_at), ("behind", None))
+            self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints but not the vault's best "
+                             "tip, and is not heavier")
+        self.assertEqual(decide(node(MAIN, 48, 114), state(48, 110, tip(FORK, 120), full)).action, "behind")
 
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.

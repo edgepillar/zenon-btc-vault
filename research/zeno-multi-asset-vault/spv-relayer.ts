@@ -315,15 +315,20 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (decision.action === "wait" && decision.wakeAt !== null) {
         // A heavier branch can drop a proposal during the delay, and the
         // answer must land before the new proposal's delay ends, which can be
-        // soon after this one's. So the vault is read again after each
-        // interval, and a changed proposal starts the next round. Where the
-        // node may let the relayer propose first, the next round starts after
-        // one interval, or when the delay ends if that comes sooner.
+        // soon after this one's. A call on a private branch, such as a
+        // forged refund's record, can make a block that the node does not
+        // hold the best tip while the proposals stay, and the relayer must
+        // outweigh it before the delivery delay ends, which can come before
+        // the proposal's. So the vault is read again after each interval,
+        // and a changed checkpoint, best tip or proposal starts the next
+        // round. Where the node may let the relayer propose first, the next
+        // round starts after one interval, or when the delay ends if that
+        // comes sooner.
         const wakeAt = BigInt(decision.wakeAt)
         for (;;) {
           const wait = Math.min(options.intervalMs, Math.max(deadline - now(), 0))
           if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
-          if (decision.poll || !sameProposals(await io.view(), view)) break
+          if (decision.poll || !sameState(await io.view(), view)) break
         }
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))

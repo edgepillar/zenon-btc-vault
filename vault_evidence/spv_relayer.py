@@ -28,13 +28,17 @@ relayer's Bitcoin node and returns one action:
 - `advance`: nothing is proposed and the node's chain lets the checkpoint
   move at least `refresh` blocks, so `advance_checkpoint` proposes a
   checkpoint;
-- `wait`: the node's chain holds every proposal but no delay has passed.
-  `wake_at` names the Momentum when the lowest proposal's delay ends, and
-  `poll` says whether a block that the vault takes beside the proposals may
-  come first, so the relayer reads its node again after each interval;
+- `wait`: the node's chain holds every proposal and the vault's best tip,
+  but no delay has passed. `wake_at` names the Momentum when the lowest
+  proposal's delay ends, and `poll` says whether a block that the vault
+  takes beside the proposals may come first, so the relayer reads its node
+  again after each interval. Without it, the relayer still reads the vault
+  after each interval and decides again once its best tip or proposals
+  change;
 - `behind`: the vault has seen a chain at least as heavy as the node's, so
   any evidence from the node would fail fork choice, or the node has no block
-  above the checkpoint while a checkpoint or the best tip is above it;
+  above the checkpoint while a checkpoint or the best tip is above it. The
+  relayer decides again after each interval;
 - `disconnected`: the node's chain does not hold the vault's checkpoint;
 - `idle`: nothing needs a call.
 
@@ -210,7 +214,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
             return Action("behind", "The node's chain does not hold every proposed checkpoint and is not heavier "
                           "than the vault's best tip")
         if held and state.momentum >= proposals[0].momentum + CHECKPOINT_DELAY:
-            argument, _ = advance(chain, state.checkpoint)
+            argument = presentation(chain, state.checkpoint)
             return Action("replace", "The node's chain does not hold every proposed checkpoint and is heavier than "
                           "the vault's best tip; its finalization drops them and stores the highest one it holds "
                           "whose delay has passed", "finalize_checkpoint", argument, due_target(proposals[:held]))
@@ -227,7 +231,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
         if state.momentum >= due:
             if not heavier:
                 return Action("behind", "The vault has seen a chain at least as heavy as the node's")
-            argument, _ = advance(chain, state.checkpoint)
+            argument = presentation(chain, state.checkpoint)
             target = due_target(proposals)
             if off_chain:
                 return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
@@ -246,7 +250,10 @@ def decide(chain, state, refresh=MAX_ADVANCE):
                 return Action("queue", f"The node's chain holds the proposed checkpoints and a block "
                               f"{_blocks(proposed - top)} above the highest", "advance_checkpoint", argument,
                               checkpoint)
-        if heavier and off_chain:
+        if off_chain:
+            if not heavier:
+                return Action("behind", "The node's chain holds the proposed checkpoints but not the vault's best "
+                              "tip, and is not heavier")
             return Action("overtake", "The node's chain holds the proposed checkpoints but not the vault's best "
                           "tip, and is heavier; its advance proposes nothing", "advance_checkpoint",
                           presentation(chain, state.checkpoint), top)
