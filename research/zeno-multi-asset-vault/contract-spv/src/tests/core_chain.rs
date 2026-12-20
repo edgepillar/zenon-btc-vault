@@ -419,8 +419,13 @@ fn no_proposal_on_a_chain_removes_another() {
     report("core advance_checkpoint, beside one", beside.len(), &receipt);
     // One Momentum before block 1's delay ends, a block just above block 23
     // would restart nothing: a proposal must lie at least 8 blocks above
-    // the highest one, and a shorter chain no longer passes fork choice.
+    // the highest one, so the heavier chain to 31 only becomes the best tip.
+    // The same chain again is refused, and a shorter one no longer passes
+    // fork choice.
     at_momentum(&mut domain, CHECKPOINT_DELAY - 1);
+    let waiting = proposed(&mut domain, &contract);
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 31).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), waiting);
     call(&mut domain, &griefer, "advance_checkpoint", 1, 31)
         .assert_error(&VaultError::CheckpointPending);
     call(&mut domain, &griefer, "advance_checkpoint", 1, 20)
@@ -429,12 +434,15 @@ fn no_proposal_on_a_chain_removes_another() {
     call(&mut domain, &griefer, "advance_checkpoint", 1, 48).assert_success();
     // Block 47 would lie 6 blocks above block 41, but the full move to block
     // 48 may lie closer, and nothing goes above it.
-    call(&mut domain, &relayer, "advance_checkpoint", 1, 54)
-        .assert_error(&VaultError::CheckpointPending);
+    let waiting = proposed(&mut domain, &contract);
+    call(&mut domain, &relayer, "advance_checkpoint", 1, 54).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), waiting);
     let full = evidence(&heights(&main, 1, 55), &[]);
     let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (full.as_slice(),));
     report("core advance_checkpoint, full move beside three", full.len(), &receipt);
-    call(&mut domain, &griefer, "advance_checkpoint", 1, 60)
+    assert_eq!(proposed(&mut domain, &contract), 1 | 1 << 22 | 1 << 40 | 1 << 47);
+    // Nothing goes above the full move, so its chain again is refused.
+    call(&mut domain, &griefer, "advance_checkpoint", 1, 55)
         .assert_error(&VaultError::CheckpointPending);
     // Block 1's delay ends first, and its finalization stores it alone.
     at_momentum(&mut domain, CHECKPOINT_DELAY);
@@ -458,4 +466,76 @@ fn no_proposal_on_a_chain_removes_another() {
     assert!(stored_checkpoint(&mut domain, &contract, 48).is_some());
     call(&mut domain, &relayer, "finalize_checkpoint", 49, 55)
         .assert_error(&VaultError::NoPendingCheckpoint);
+}
+
+#[test]
+fn at_most_eight_proposals_wait_at_once() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let griefer = domain.account(0xD5);
+    let main = core("main_headers");
+    let call = |domain: &mut TestDomain, method: &str, from: usize, to: usize| {
+        domain.call(
+            &contract,
+            &griefer,
+            method,
+            (evidence(&heights(&main, from, to), &[]).as_slice(),),
+        )
+    };
+    // Blocks 1 to 46, nine apart and one per Momentum, then the full move to
+    // block 48, which lies only 2 above block 46.
+    for (momentum, height) in [1usize, 10, 19, 28, 37, 46].into_iter().enumerate() {
+        at_momentum(&mut domain, momentum as u64);
+        call(&mut domain, "advance_checkpoint", 1, height + 7).assert_success();
+    }
+    at_momentum(&mut domain, 6);
+    call(&mut domain, "advance_checkpoint", 1, 55).assert_success();
+    assert_eq!(proposed(&mut domain, &contract).count_ones(), 7);
+    // From Momentum 30 on, one delay ends per Momentum. Each finalization
+    // passes the lowest proposal, and the full move's short gap stays, so
+    // proposing a block 8 above the highest and the new full move would add
+    // one proposal each time. Once seven wait, only the full move is taken.
+    let mut base = 0;
+    let mut tip = 55;
+    let mut most = 0;
+    for (round, lowest) in [1usize, 10, 19, 28, 37, 46].into_iter().enumerate() {
+        at_momentum(&mut domain, CHECKPOINT_DELAY + round as u64);
+        call(&mut domain, "finalize_checkpoint", base + 1, tip).assert_success();
+        assert!(stored_checkpoint(&mut domain, &contract, lowest as u32).is_some());
+        assert_eq!(proposal_leaves(&mut domain, &contract, lowest as u32), (false, false));
+        base = lowest;
+        let bits = proposed(&mut domain, &contract);
+        let top = base + 64 - bits.leading_zeros() as usize;
+        let full = base + 48;
+        if full - top > 8 {
+            tip = top + 8 + 7;
+            call(&mut domain, "advance_checkpoint", base + 1, tip).assert_success();
+            let taken = proposed(&mut domain, &contract) != bits;
+            assert_eq!(taken, bits.count_ones() < 7);
+        }
+        tip = full + 7;
+        call(&mut domain, "advance_checkpoint", base + 1, tip).assert_success();
+        let bits = proposed(&mut domain, &contract);
+        assert_ne!(bits & 1 << 47, 0);
+        most = most.max(bits.count_ones());
+    }
+    assert_eq!((base, most), (46, 8));
+    let waiting = [48, 49, 57, 58, 67, 76, 85, 94];
+    let bits = proposed(&mut domain, &contract);
+    assert_eq!(
+        bits,
+        waiting.iter().fold(0, |bits, height| bits | 1 << (height - 47))
+    );
+    // Once every delay has passed, one finalization passes all eight and
+    // removes their leaves.
+    at_momentum(&mut domain, 3 * CHECKPOINT_DELAY);
+    let all = evidence(&heights(&main, 47, tip), &[]);
+    let receipt = domain.call(&contract, &griefer, "finalize_checkpoint", (all.as_slice(),));
+    report("core finalize_checkpoint, passing eight", all.len(), &receipt);
+    receipt.assert_success();
+    assert!(stored_checkpoint(&mut domain, &contract, 94).is_some());
+    assert_eq!(proposed(&mut domain, &contract), 0);
+    for height in waiting {
+        assert_eq!(proposal_leaves(&mut domain, &contract, height), (false, false));
+    }
 }

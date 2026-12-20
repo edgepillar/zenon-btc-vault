@@ -164,6 +164,23 @@ fn deploy(domain: &mut TestDomain) -> Contract {
     contract
 }
 
+/// The proposed checkpoints: bit k stands for the block k + 1 above the
+/// checkpoint.
+fn proposed(domain: &mut TestDomain, contract: &Contract) -> u64 {
+    domain
+        .storage(contract, &[0x1c])
+        .map_or(0, |value| u64::from_be_bytes(value.try_into().unwrap()))
+}
+
+/// Whether a proposal's hash and Momentum are stored.
+fn proposal_leaves(domain: &mut TestDomain, contract: &Contract, height: u32) -> (bool, bool) {
+    let [a, b, c, d] = height.to_be_bytes();
+    (
+        domain.storage(contract, &[0x1d, a, b, c, d]).is_some(),
+        domain.storage(contract, &[0x1e, a, b, c, d]).is_some(),
+    )
+}
+
 #[test]
 fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
     // Until the first advance, the contract checks evidence from the
@@ -1462,6 +1479,102 @@ fn a_heavier_chain_drops_only_the_proposals_it_does_not_hold() {
     assert_eq!(domain.storage(&contract, &[0x1a, 0, 0, 0, 1]), None);
     call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 12, 18))
         .assert_error(&VaultError::NoPendingCheckpoint);
+}
+
+#[test]
+fn a_heavier_chain_drops_every_proposal_it_does_not_hold_with_its_leaves() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        domain.call(
+            &contract,
+            account,
+            method,
+            (evidence(headers, &[]).as_slice(),),
+        )
+    };
+    call(&mut domain, &relayer, "advance_checkpoint", &shared).assert_success();
+    // A private branch from block 8 to 48 proposes blocks 9, 17, 25, 33 and
+    // 41 beside block 1.
+    let private = fork(&shared, 40);
+    for (momentum, tip) in [16usize, 24, 32, 40, 48].into_iter().enumerate() {
+        at_momentum(&mut domain, 1 + momentum as u64);
+        call(&mut domain, &miner, "advance_checkpoint", &private[..80 * tip]).assert_success();
+    }
+    assert_eq!(
+        proposed(&mut domain, &contract),
+        1 | 1 << 8 | 1 << 16 | 1 << 24 | 1 << 32 | 1 << 40
+    );
+    // The heavier public chain to 49 drops all five with their leaves and
+    // proposes its own block 42.
+    at_momentum(&mut domain, 6);
+    let public = extend(&shared, 41);
+    let drop = evidence(&public, &[]);
+    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (drop.as_slice(),));
+    report("advance_checkpoint, dropping five", drop.len(), &receipt);
+    receipt.assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 | 1 << 41);
+    for height in [9, 17, 25, 33, 41] {
+        assert_eq!(proposal_leaves(&mut domain, &contract, height), (false, false));
+    }
+    assert_eq!(proposal_leaves(&mut domain, &contract, 1), (true, true));
+    assert_eq!(proposal_leaves(&mut domain, &contract, 42), (true, true));
+    // The private branch is lighter, and the finalization of block 42
+    // passes block 1 and leaves no proposal.
+    at_momentum(&mut domain, 6 + CHECKPOINT_DELAY);
+    call(&mut domain, &miner, "finalize_checkpoint", &private)
+        .assert_error(&bitcoin(STALE_CHAIN));
+    call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
+    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 42]).is_some());
+    assert_eq!(proposed(&mut domain, &contract), 0);
+    assert_eq!(proposal_leaves(&mut domain, &contract, 1), (false, false));
+    assert_eq!(proposal_leaves(&mut domain, &contract, 42), (false, false));
+}
+
+#[test]
+fn a_heavier_chain_that_holds_every_proposal_is_presented_without_a_new_one() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let trunk = extend(&heights(&branch, 1, 8), 4);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        domain.call(
+            &contract,
+            account,
+            method,
+            (evidence(headers, &[]).as_slice(),),
+        )
+    };
+    // The chain to 12 proposes block 5.
+    call(&mut domain, &relayer, "advance_checkpoint", &trunk).assert_success();
+    // A private branch to 15 holds it and has no block that the vault takes
+    // beside it, since block 8 lies only 3 above. Its tip still becomes the
+    // best, as a forged refund's record would make it.
+    let private = fork(&trunk, 3);
+    at_momentum(&mut domain, 1);
+    call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 4);
+    // The public chain to 16 is heavier, holds block 5 and has no block that
+    // the vault takes either. Its advance still makes it the best tip, so
+    // the private branch no longer passes fork choice.
+    let public = extend(&trunk, 4);
+    at_momentum(&mut domain, 2);
+    call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 4);
+    call(&mut domain, &miner, "advance_checkpoint", &private)
+        .assert_error(&bitcoin(STALE_CHAIN));
+    // The same chain again records nothing new and is refused.
+    call(&mut domain, &relayer, "advance_checkpoint", &public)
+        .assert_error(&VaultError::CheckpointPending);
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
+    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 5]).is_some());
 }
 
 #[test]

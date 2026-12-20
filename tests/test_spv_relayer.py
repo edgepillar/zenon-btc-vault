@@ -8,7 +8,7 @@ from unittest import mock
 from regtest import RegtestError
 from test_spv_evidence import FORK, MAIN, FakeRPC, heights
 from vault_evidence import spv_relayer
-from vault_evidence.spv_evidence import Chain, advance, evidence
+from vault_evidence.spv_evidence import Chain, advance, evidence, presentation
 from vault_evidence.spv_relayer import Proposal, VaultState, block_work, decide, decide_nodes, read_node, read_nodes
 
 
@@ -152,6 +152,20 @@ class DecisionTests(unittest.TestCase):
         action = decide(chain, state(48, 40, tip(MAIN, 114), short, full))
         self.assertEqual((action.action, action.checkpoint), ("finalize", 96))
 
+    def test_proposes_only_the_full_move_beside_seven(self):
+        # Earlier full moves left blocks 50 and 83 one block above the ones
+        # below them. Beside six, a block 8 above the highest is proposed.
+        heights_ = (49, 50, 58, 66, 74, 82, 83)
+        proposals = [Proposal(height, MAIN[height - 1].hash, 10 + index) for index, height in enumerate(heights_)]
+        action = decide(node(MAIN, 48, 97), state(48, 20, tip(MAIN, 89), *proposals[:6]), refresh=1)
+        self.assertEqual((action.action, action.checkpoint), ("queue", 90))
+        # Beside seven, block 91 is not taken, so the relayer reads its node
+        # again until the full move to block 96.
+        action = decide(node(MAIN, 48, 98), state(48, 20, tip(MAIN, 90), *proposals), refresh=1)
+        self.assertEqual((action.action, action.wake_at, action.poll), ("wait", 40, True))
+        action = decide(node(MAIN, 48, 103), state(48, 20, tip(MAIN, 90), *proposals), refresh=1)
+        self.assertEqual((action.action, action.checkpoint), ("queue", 96))
+
     def test_replaces_proposals_off_the_nodes_chain(self):
         # Block 100 is on both branches, and main block 110 waits beside it.
         # The node follows the heavier fork, which holds block 100 but not
@@ -165,6 +179,16 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(action.evidence, advance(fork, 96)[0])
         self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
                          "than the vault's best tip")
+        # Once block 100's delay has passed, the fork node's finalization drops
+        # block 110 and stores block 100 at once.
+        for momentum in (130, 131):
+            action = decide(fork, state(96, momentum, tip(MAIN, 114), shared, main))
+            self.assertEqual((action.action, action.method, action.checkpoint),
+                             ("replace", "finalize_checkpoint", 100))
+            self.assertEqual(action.evidence, advance(fork, 96)[0])
+        self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
+                         "than the vault's best tip; its finalization drops them and stores the highest one it "
+                         "holds whose delay has passed")
         # A main node holds both and has nothing to propose.
         action = decide(node(MAIN, 96, 114), state(96, 102, tip(MAIN, 114), shared, main), refresh=1)
         self.assertEqual(action.action, "wait")
@@ -213,32 +237,38 @@ class DecisionTests(unittest.TestCase):
             action = decide(node(MAIN, 96, height), state(96, 0, best), refresh=48)
             self.assertEqual(action.action, "behind")
             self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip and is not heavier")
-        # A heavier chain too short to advance reads its node again.
-        action = decide(node(MAIN, 104, 110), state(104, 0, tip(FORK, 108)))
-        self.assertEqual((action.action, action.wake_at, action.poll), ("wait", None, True))
-        self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip but is too short to advance")
-        # Beside proposals, an advance presents the chain only with a block
-        # that the vault takes, which it proposes at once. Without one, the
-        # node's chain waits out the lowest delay and then overtakes with the
-        # finalization.
+        # A heavier chain too short to advance still presents itself, with an
+        # advance that proposes nothing.
+        short = node(MAIN, 104, 110)
+        action = decide(short, state(104, 0, tip(FORK, 108)))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("overtake", "advance_checkpoint", 104))
+        self.assertEqual(action.evidence, presentation(short, 104))
+        self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip and is heavier; its "
+                         "advance proposes nothing")
+        # Beside proposals, an advance presents the chain at once, and
+        # proposes a block where the vault takes one. Once the lowest delay
+        # ends, the finalization overtakes instead.
         action = decide(chain, state(96, 129, tip(FORK, 110), Proposal(99, MAIN[98].hash, 100)))
         self.assertEqual((action.action, action.method, action.checkpoint), ("overtake", "advance_checkpoint", 107))
         self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints but not the vault's best "
                          "tip, and is heavier")
         proposal = Proposal(107, MAIN[106].hash, 100)
         action = decide(chain, state(96, 129, tip(FORK, 110), proposal))
-        self.assertEqual((action.action, action.wake_at, action.poll), ("wait", 130, True))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("overtake", "advance_checkpoint", 107))
+        self.assertEqual(action.evidence, presentation(chain, 96))
+        self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints but not the vault's best "
+                         "tip, and is heavier; its advance proposes nothing")
         action = decide(chain, state(96, 130, tip(FORK, 110), proposal))
         self.assertEqual((action.action, action.method, action.checkpoint),
                          ("overtake", "finalize_checkpoint", 107))
         self.assertEqual(action.evidence, advance(chain, 96)[0])
         self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
                          "waited out its delay, but not the vault's best tip, and is heavier")
-        # Over the full move, nothing else can be proposed, so it wakes when
-        # the delay ends without reading its node in between.
+        # Over the full move, nothing else can be proposed, and the advance
+        # presents the chain all the same.
         full = Proposal(96, MAIN[95].hash, 100)
         action = decide(node(MAIN, 48, 114), state(48, 110, tip(FORK, 110), full))
-        self.assertEqual((action.action, action.wake_at, action.poll), ("wait", 130, False))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("overtake", "advance_checkpoint", 96))
         # With the best tip on the node's chain, it is a plain finalization,
         # and with a best tip at least as heavy the node is behind.
         for height in (97, 114):

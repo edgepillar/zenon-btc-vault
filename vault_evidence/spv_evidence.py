@@ -361,7 +361,7 @@ def presentation(chain, checkpoint_height):
     """`advance_checkpoint` evidence that presents the node's chain: the
     headers above the checkpoint up to the tip, or as many as one payload
     holds, whether or not the vault takes a proposal from it. An advance
-    whose heavier chain drops proposals succeeds without proposing one."""
+    over a heavier chain succeeds without proposing one."""
     last = advance_tip(chain, checkpoint_height)
     return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
 

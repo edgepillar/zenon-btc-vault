@@ -86,10 +86,12 @@ const MAX_ADVANCE: u32 = 48;
 /// minutes of Momentums.
 pub const CHECKPOINT_DELAY: u64 = 30;
 /// The fewest blocks by which a proposal must lie above the highest one
-/// already waiting, unless it is the full move of `MAX_ADVANCE` blocks. No
-/// proposal on a chain replaces a lower one, so the step bounds the
-/// proposals that wait at once to seven.
+/// already waiting, unless it is the full move of `MAX_ADVANCE` blocks.
 const PROPOSAL_STEP: u32 = 8;
+/// The most proposals beside which a block short of the full move is still
+/// proposed. No proposal on a chain replaces a lower one, and the full move
+/// is taken above any number, so at most eight wait at once.
+const MAX_PROPOSALS: u32 = 7;
 /// Momentums that must pass between a refund's claim and its delivery. A
 /// forged refund on a private branch can be delivered only while no relayer
 /// presents the heavier public chain, and the depositor chooses when to
@@ -266,9 +268,8 @@ mod vault {
         UnknownCheckpoint = 25,
         /// `DELIVERY_DELAY` Momentums have not passed since the claim.
         DeliveryTooEarly = 26,
-        /// The presented chain holds every proposed checkpoint and has no
-        /// block to propose `PROPOSAL_STEP` blocks above the highest, nor the
-        /// full move.
+        /// The presented chain ends at the best tip, holds every proposed
+        /// checkpoint and has no block that the vault takes beside them.
         CheckpointPending = 27,
         /// `CHECKPOINT_DELAY` Momentums have not passed since any proposal.
         CheckpointTooEarly = 28,
@@ -423,7 +424,7 @@ mod vault {
     /// the heavier chain does not hold is dropped, whichever call presents
     /// that chain, so a proposal's branch can only move the checkpoint after
     /// a new proposal's full delay. The proposals lie on one chain, so the
-    /// ones that it holds are the lowest. Returns whether any was dropped.
+    /// ones that it holds are the lowest. Returns whether the tip is new.
     fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) -> bool {
         let tip = chain.tip();
         if BEST_HASH.may_load(ctx) == Some(Hash32::new(tip.hash)) {
@@ -432,7 +433,7 @@ mod vault {
         BEST_HASH.save(ctx, &Hash32::new(tip.hash));
         BEST_WORK.save(ctx, &work(tip.chain_work));
         let Some(start) = PROPOSED.may_load(ctx) else {
-            return false;
+            return true;
         };
         let base = chain.base().height;
         let mut bits = start;
@@ -444,10 +445,9 @@ mod vault {
             drop_proposal(ctx, height);
             bits &= !(1 << (height - base - 1));
         }
-        if bits == start {
-            return false;
+        if bits != start {
+            save_proposed(ctx, bits);
         }
-        save_proposed(ctx, bits);
         true
     }
 
@@ -538,18 +538,18 @@ mod vault {
     /// tip, or `MAX_ADVANCE` blocks above the current one if that is lower.
     /// A chain that does not hold some proposals, which fork choice makes at
     /// least as heavy, drops them. A higher block on the chain that holds
-    /// the rest waits out its own delay beside them, if it lies
-    /// `PROPOSAL_STEP` blocks above the highest or makes the full move. No
-    /// proposal on a chain removes another, so a caller who cuts the chain
-    /// just above the checkpoint, or who proposes a block just above
-    /// another's, holds back no other move. A call that drops proposals
-    /// succeeds even when it proposes none, so a heavier chain can always be
-    /// presented.
+    /// the rest waits out its own delay beside them, if it makes the full
+    /// move, or lies `PROPOSAL_STEP` blocks above the highest while fewer
+    /// than `MAX_PROPOSALS` wait. No proposal on a chain removes another, so
+    /// a caller who cuts the chain just above the checkpoint, or who
+    /// proposes a block just above another's, holds back no other move. A
+    /// call that presents a heavier chain succeeds even when it proposes
+    /// nothing, so a heavier chain can always be presented.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        let dropped = accept(ctx, &chain);
+        let heavier = accept(ctx, &chain);
         let base = chain.base().height;
         let full = base.saturating_add(MAX_ADVANCE);
         let height = chain
@@ -561,10 +561,14 @@ mod vault {
         let top = highest(bits, base);
         let room = match top {
             None => height > base,
-            Some(top) => height > top && (height - top >= PROPOSAL_STEP || height == full),
+            Some(top) => {
+                height > top
+                    && (height == full
+                        || (height - top >= PROPOSAL_STEP && bits.count_ones() < MAX_PROPOSALS))
+            }
         };
         if !room {
-            return match (dropped, top) {
+            return match (heavier, top) {
                 (true, _) => Ok(()),
                 (false, Some(_)) => Err(VaultError::CheckpointPending),
                 (false, None) => Err(VaultError::Checkpoint),
