@@ -1578,6 +1578,45 @@ fn a_heavier_chain_that_holds_every_proposal_is_presented_without_a_new_one() {
 }
 
 #[test]
+fn a_full_payload_fits_a_plasma_limit_of_twelve_million() {
+    // A checkpoint call over a full payload of 185 headers costs more than
+    // the executor's default plasma limit of 10,000,000, and one that passes
+    // seven proposals still fits 12,000,000.
+    let mut domain = domain();
+    domain.set_plasma_limit(12_000_000);
+    let contract = deploy(&mut domain);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let public = extend(&heights(&branch, 1, 8), 177);
+    let call = |domain: &mut TestDomain, method: &str, tip: usize| {
+        let evidence = evidence(&heights(&public, 1, tip), &[]);
+        let receipt = domain.call(&contract, &relayer, method, (evidence.as_slice(),));
+        (receipt, evidence.len())
+    };
+    // Blocks 1, 9, 17, 25, 33 and 41 wait, and the advance over all 185
+    // headers proposes the full move of 48 beside them.
+    for (momentum, tip) in [8usize, 16, 24, 32, 40, 48].into_iter().enumerate() {
+        at_momentum(&mut domain, momentum as u64);
+        call(&mut domain, "advance_checkpoint", tip).0.assert_success();
+    }
+    at_momentum(&mut domain, 6);
+    let (receipt, bytes) = call(&mut domain, "advance_checkpoint", 185);
+    report("advance_checkpoint, 185 headers", bytes, &receipt);
+    assert!(receipt.gas_used > 10_000_000);
+    assert_eq!(
+        proposed(&mut domain, &contract),
+        1 | 1 << 8 | 1 << 16 | 1 << 24 | 1 << 32 | 1 << 40 | 1 << 47
+    );
+    // One finalization over the same headers passes all seven.
+    at_momentum(&mut domain, 6 + CHECKPOINT_DELAY);
+    let (receipt, bytes) = call(&mut domain, "finalize_checkpoint", 185);
+    report("finalize_checkpoint, 185 headers, passing seven", bytes, &receipt);
+    assert!(receipt.gas_used > 10_000_000);
+    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
+    assert_eq!(proposed(&mut domain, &contract), 0);
+}
+
+#[test]
 fn a_held_refund_is_replaced_below_the_checkpoint() {
     let mut domain = domain();
     let contract = deploy(&mut domain);

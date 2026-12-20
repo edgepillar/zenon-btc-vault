@@ -458,7 +458,7 @@ does not rest on the delays and the depth.
 | Contract inputs | Compact headers and branches: 0.75 to 2.2 KB per call in the fixtures, up to 8 KB for a full advance | A proof and its public statement |
 | Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
 | Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
-| Per-call cost | 0.8 to 7.0 million gas measured for evidence-carrying calls, about 10 million for a full 185-header advance, at most about 10% of the 100 million input limit | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
+| Per-call cost | 0.8 to 7.0 million gas measured for evidence-carrying calls, and 10.2 to 10.7 million for a checkpoint call over a full payload of 185 headers, about 11% of the 100 million input limit but above the executor's default plasma limit of 10 million, so the relayer service requires at least 12 million | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
 | Checkpoint | Needed, because a payload holds at most 185 compact headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
@@ -532,7 +532,7 @@ verification, and the price of gas or storage quota.
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers in chains of 186 compact records, each header hashing to its mainnet hash, the first difficulty change and the cumulative work. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. A refund in a 14-level block with a 3,128-byte coinbase fits a 48-header link at the payload cap, and its txid proof takes 163 bytes fewer. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
-| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. A second deployment of the module refuses a funding that commits to the first. |
+| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. A second deployment of the module refuses a funding that commits to the first. A checkpoint call over a full payload of 185 headers fits a plasma limit of 12 million. |
 | [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, and advances that keep one checkpoint hash per 48 blocks. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
@@ -809,8 +809,13 @@ the job's log for `7777a3c`.
 | `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,703,797 |
 | `finalize_checkpoint`, 17 headers | 750 B | 1,796,395 |
 | `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,760,184 |
+| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,237,162 |
+| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,679,061 |
 
-Each figure includes the executor's charge for the larger module. A final
+Each figure includes the executor's charge for the larger module. The last
+two need more than the executor's default plasma limit of 10 million, so
+their test gives its calls 12 million, the least that the relayer service
+accepts; each further proposal passed or dropped adds about 70,000. A final
 proof hashes each linked header once and checks no work, so it costs less
 than a proof above the checkpoint over the same blocks.
 
@@ -1076,6 +1081,7 @@ own process. Its configuration file names:
 - each Bitcoin node's RPC port and cookie file;
 - the refresh interval, the pause between reads of the vault, at most two
   minutes, and the lag that raises an alert;
+- the plasma limit of its calls, their gas budget, at least 12 million;
 - the daily gas budget and the file that keeps it;
 - the operator's alert command;
 - and, optionally, the storage quota left, in bytes, below which it raises
@@ -1083,31 +1089,33 @@ own process. Its configuration file names:
 
 The service refuses a password file that its group or other users can read,
 a credential that other users can read, a key file with weaker key
-derivation than the SDK's default, a password that does not open it, and
-an account with another address. (systemd lets the service's user read its
-credential through an ACL, whose mask shows as the group's bits.) A
-configuration, key, interface or budget state that it cannot start with
-ends it with exit status 78. With `--check` it checks them and opens the
-key, without connecting to any node. Each round reads the storage values
-that the decision takes: the checkpoint's fields and hash, the best tip's
-hash and work, the bits of the proposals' heights and each proposal's hash
-and Momentum. Each is proven against the root of one batch that Settlement
-records, the batch of the round's first read, so a call that the executor
-includes between the reads cannot mix two states. Where the domain keeps
-storage quotas, the round also reads the vault's quota at that batch,
-bought and used, proven through the five leaves of its contract view; a storage alert on a domain without quotas ends the
-service with 78. A call that writes new storage past the quota fails, and
-the alert gives the operator time to buy more first. A call counts once
-Settlement accepts it and the gateway verifies its receipt for the vault,
-and the budget also counts a call that reverts. After each round, before it
-reports the round, the service replaces the budget's file in one rename. A
-restart, even after a crash, therefore keeps every call that a reported
-round made. It hands each alert to the alert command as one line of JSON on
-standard input, and kills a command that takes more than a minute. An alert
-that the command does not take stays in an outbox, in order, and the
-service tries it again before each round and before it stops. A webhook that
-is down therefore delays the alerts but does not fail the round, and the
-outbox keeps the last 100. The service keeps running through failed rounds,
+derivation than the SDK's default, a password that does not open it, an
+account with another address, and a plasma limit below 12 million, which a
+checkpoint call over a full payload of headers needs. (systemd lets the
+service's user read its credential through an ACL, whose mask shows as the
+group's bits.) A configuration, key, interface or budget state that it
+cannot start with ends it with exit status 78. With `--check` it checks
+them and opens the key, without connecting to any node. Each round reads
+the storage values that the decision takes: the checkpoint's fields and
+hash, the best tip's hash and work, the bits of the proposals' heights and
+each proposal's hash and Momentum. Each is proven against the root of one
+batch that Settlement records, the batch of the round's first read, so a
+call that the executor includes between the reads cannot mix two states.
+Where the domain keeps storage quotas, the round also reads the vault's
+quota at that batch, bought and used, proven through the five leaves of its
+contract view; a storage alert on a domain without quotas ends the service
+with 78. A call that writes new storage past the quota fails, and the alert
+gives the operator time to buy more first. A call counts once Settlement
+accepts it and the gateway verifies its receipt for the vault, and the
+budget also counts a call that reverts. After each round, before it reports
+the round, the service replaces the budget's file in one rename. A restart,
+even after a crash, therefore keeps every call that a reported round made.
+It hands each alert to the alert command as one line of JSON on standard
+input, and kills a command that takes more than a minute. An alert that the
+command does not take stays in an outbox, in order, and the service tries
+it again before each round and before it stops. A webhook that is down
+therefore delays the alerts but does not fail the round, and the outbox
+keeps the last 100. The service keeps running through failed rounds,
 finishes a call it has sent, and stops between rounds on SIGTERM or SIGINT.
 It prints each round, call and alert, and each alert that could not be
 delivered, as a line of JSON after a marker.
@@ -1749,6 +1757,17 @@ and 8 percent.
   64-header link left room for only 1,848 bytes, so an OCEAN block of that
   depth would not have fit. The 48-block cap raises that limit to 3,128
   bytes, above every sampled coinbase.
+- A tie at the payload's edge. One payload holds 185 headers above the
+  checkpoint, and a chain must be strictly heavier to replace a best tip
+  with another hash. Once the public chain reaches 185 blocks above the
+  checkpoint while the vault's best tip is lower, a miner who mines the
+  block at that height first and presents it makes it the best tip. Within
+  one payload the public chain then only ties it, so only the miner's chain
+  can propose or finalize a checkpoint, and a refund that the miner records
+  on that chain could not be answered before its delivery. The standing
+  relayer keeps the checkpoint far below that edge by moving it after every
+  delay, so at depth 7 the edge needs the relayers to stop for about a day.
+  At depth 160 the tip always lies within 25 blocks of it.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, and the delivery and checkpoint delays. With the

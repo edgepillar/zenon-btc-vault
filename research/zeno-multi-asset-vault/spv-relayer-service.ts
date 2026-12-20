@@ -39,6 +39,11 @@ const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
 // is 30 Momentums, about five minutes at ten seconds each, and an answer to a
 // replaced proposal must land within it, so a read must leave most of it.
 export const MAX_INTERVAL_MS = 120_000
+// The least plasma limit, each call's gas budget, that the service accepts.
+// An advance or finalization over a full payload of 185 headers costs more
+// than 10 million gas, and one that also passes or drops proposals up to
+// about 10.7 million (contract-spv/src/tests.rs).
+export const MIN_PLASMA_LIMIT = 12_000_000n
 // The longest that the alert command may take for one alert. The webhook
 // command gives up within about 33 seconds.
 export const ALERT_TIMEOUT_MS = 60_000
@@ -134,7 +139,9 @@ export function parseConfig(text: string): ServiceConfig {
   if (!isInteger(config.refresh, 1) || config.refresh > 48) fail("needs a refresh interval of 1 to 48 blocks")
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (config.intervalMs > MAX_INTERVAL_MS) fail(`needs an interval of at most ${MAX_INTERVAL_MS} ms`)
-  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a positive plasma limit")
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < MIN_PLASMA_LIMIT) {
+    fail(`needs a plasma limit of at least ${MIN_PLASMA_LIMIT}, which a call over a full payload of headers needs`)
+  }
   if (!budget || !isInteger(budget.gasPerDay, 1) || !isText(budget.state)) fail("needs a daily gas budget and its state file")
   if (!Array.isArray(config.alert) || config.alert.length === 0 || !config.alert.every(isText)) {
     fail("needs the alert command")
