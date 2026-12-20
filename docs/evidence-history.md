@@ -499,6 +499,22 @@ rounds instead of 49. The repository keeps no copy of this receipt;
 [2026-12-20 edge tie manifest](evidence-archive-manifest-2026-12-20-spv-edge-tie.json) ·
 [2026-12-20 edge tie checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-edge-tie)
 
+On 2026-12-20 a thirty-fifth supplement added the thirty-third devnet run
+with its receipt artifact, and the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas at `f53d2e1`, which builds the same module.
+It is the first run in which each finalization stores its Momentum and a
+delivery waits 18 Momentums after a checkpoint move, so a tie at the
+payload's edge cannot deliver a forged refund in the batch that moves the
+checkpoint. The module grew by 125 bytes to code hash `8fa9818f…`. The run
+made the same calls at the same inputs with the same evidence sizes as the
+thirty-second, and its proposals and checkpoints held the same blocks. Each
+call cost 753 to 852 more gas, except that each finalization that moved the
+checkpoint cost 28,378 to 28,431 more and the delivery 18,769 more, and the
+second instance had 18 rounds instead of 19. The repository keeps no copy
+of this receipt; `registrar-spv.md` cites both runs from `891376c` on.
+[2026-12-20 move delay manifest](evidence-archive-manifest-2026-12-20-spv-move-delay.json) ·
+[2026-12-20 move delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-move-delay)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
