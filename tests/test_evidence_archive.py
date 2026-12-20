@@ -124,6 +124,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-time-floor.json":
         ("5019ea7a146f8b8a8728a345308ea96f6f6d764b68ee30a3da070791b5979ab4",
          "manifest-2026-12-20-spv-time-floor.json", "SHA256SUMS-2026-12-20-spv-time-floor"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json":
+        ("c86b8c40b4e7b845ed203aef5e8684e0628a5100eb3a26aadf123244c0ddf625",
+         "manifest-2026-12-20-spv-reorg-anchor.json", "SHA256SUMS-2026-12-20-spv-reorg-anchor"),
 }
 
 
