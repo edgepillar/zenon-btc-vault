@@ -19,18 +19,20 @@
 //! that block to a stored checkpoint, so an advance cannot strand an
 //! admission or a refund. Headers above the checkpoint may not run more than
 //! two hours ahead of the Momentum's time, the limit that Bitcoin Core sets
-//! against its own clock.
+//! against its own clock, and must be later than the checkpoint's median
+//! time past, which Bitcoin's own rule implies.
 //!
 //! The fixture runs on regtest and starts at its genesis block. A mainnet
-//! deployment changes `NETWORK`, pins a recent `CHECKPOINT` and sets its
-//! own depths. See `../registrar-spv.md` for the design and what stays trusted.
+//! deployment changes `NETWORK`, pins a recent `CHECKPOINT` with its nine
+//! nearest ancestors' times and its median time past, and sets its own
+//! depths. See `../registrar-spv.md` for the design and what stays trusted.
 #![no_std]
 
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    BestTip, ChainHashes, ChainPoint, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
-    RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding,
-    split_evidence, split_final_evidence,
+    ANCESTOR_TIMES, BestTip, ChainHashes, ChainPoint, FinalChain, FundingTerms, HeaderChain,
+    Inclusion, Network, RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund,
+    check_funding, median_time, split_evidence, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -52,6 +54,31 @@ const CHECKPOINT: [u8; 80] = [
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02,
 ];
+/// The times of the nine blocks below `CHECKPOINT`, oldest first. With
+/// its own time and its tenth ancestor's, they make its median time past,
+/// and a finalization, which moves the checkpoint at least one block,
+/// needs no older one for the next. The regtest genesis block has no
+/// ancestors, so its own time stands for them, which can only lower the
+/// median; a mainnet deployment pins the real times of its checkpoint's
+/// ancestors.
+const CHECKPOINT_ANCESTOR_TIMES: [u32; ANCESTORS] = [1_296_688_602; ANCESTORS];
+/// The median time past of `CHECKPOINT`, which every block above it must
+/// be later than; a mainnet deployment derives it from the checkpoint and
+/// its ten ancestors.
+const CHECKPOINT_FLOOR: u32 = 1_296_688_602;
+/// The ancestors' times that the vault keeps: all but the tenth.
+const ANCESTORS: usize = ANCESTOR_TIMES - 1;
+
+/// The stored checkpoint, with the floor on the times of the headers above
+/// it, its median time past; the times of its two nearest ancestors, whose
+/// other seven only a finalization reads; and the Momentum height of the
+/// finalization that stored it, if any.
+struct Checkpoint {
+    point: ChainPoint,
+    floor: u32,
+    nearest: [u32; 2],
+    moved: Option<u64>,
+}
 const CSV_DELAY: u16 = 6;
 /// The Phase A funding check: the block and one descendant. Together they
 /// must also carry the work of two blocks at the checkpoint's difficulty.
@@ -181,9 +208,12 @@ mod vault {
     #[storage(0x11)]
     const CHECKPOINT_WORK: Item<U256> = Item::new();
 
-    /// Height, bits, time and period start time, big-endian.
+    /// Height, bits, time and period start time; the floor on the times of
+    /// the headers above the checkpoint; the Momentum height of the
+    /// finalization that stored it, from which `MOVE_DELAY` runs; and the
+    /// times of its two nearest ancestors, the nearer last; all big-endian.
     #[storage(0x12)]
-    const CHECKPOINT_FIELDS: Item<[u8; 16]> = Item::new();
+    const CHECKPOINT_FIELDS: Item<[u8; 32]> = Item::new();
 
     #[storage(0x13)]
     const BEST_HASH: Item<Hash32> = Item::new();
@@ -232,10 +262,10 @@ mod vault {
     #[storage(0x1e, key(height))]
     const PROPOSAL_MOMENTUMS: Map<u32, u64> = Map::new();
 
-    /// The Momentum height of the last finalization, from which
-    /// `MOVE_DELAY` runs.
+    /// The times of the checkpoint's seven other ancestors that the vault
+    /// keeps, oldest first, big-endian. Only a finalization reads them.
     #[storage(0x1f)]
-    const CHECKPOINT_MOMENTUM: Item<u64> = Item::new();
+    const CHECKPOINT_ANCESTORS: Item<[u8; 28]> = Item::new();
 
     #[contract_error]
     pub enum VaultError {
@@ -317,13 +347,48 @@ mod vault {
         U256::from_be_bytes(value.to_be_bytes())
     }
 
-    fn checkpoint(ctx: &Ctx) -> ChainPoint {
-        load_point(
+    /// The stored checkpoint, or `CHECKPOINT` until the first finalization,
+    /// with the floor on the times of the headers above it and the Momentum
+    /// height of the finalization that stored it.
+    fn checkpoint(ctx: &Ctx) -> Checkpoint {
+        match (
             CHECKPOINT_HASH.may_load(ctx),
             CHECKPOINT_WORK.may_load(ctx),
             CHECKPOINT_FIELDS.may_load(ctx),
-        )
-        .unwrap_or_else(|| ChainPoint::from_bytes(&CHECKPOINT))
+        ) {
+            (Some(hash), Some(chain_work), Some(fields)) => {
+                let word = |offset: usize| {
+                    u32::from_be_bytes([
+                        fields[offset],
+                        fields[offset + 1],
+                        fields[offset + 2],
+                        fields[offset + 3],
+                    ])
+                };
+                Checkpoint {
+                    point: ChainPoint {
+                        hash: hash.to_bytes(),
+                        height: word(0),
+                        bits: word(4),
+                        time: word(8),
+                        period_start_time: word(12),
+                        chain_work: Work::from_be_bytes(chain_work.to_be_bytes()),
+                    },
+                    floor: word(16),
+                    nearest: [word(24), word(28)],
+                    moved: Some(u64::from(word(20))),
+                }
+            }
+            _ => Checkpoint {
+                point: ChainPoint::from_bytes(&CHECKPOINT),
+                floor: CHECKPOINT_FLOOR,
+                nearest: [
+                    CHECKPOINT_ANCESTOR_TIMES[ANCESTORS - 2],
+                    CHECKPOINT_ANCESTOR_TIMES[ANCESTORS - 1],
+                ],
+                moved: None,
+            },
+        }
     }
 
     /// The current checkpoint's height, read from its fields alone.
@@ -353,44 +418,47 @@ mod vault {
         PROPOSAL_MOMENTUMS.remove(ctx, &height);
     }
 
-    fn load_point(
-        hash: Option<Hash32>,
-        chain_work: Option<U256>,
-        fields: Option<[u8; 16]>,
-    ) -> Option<ChainPoint> {
-        let (hash, chain_work, fields) = (hash?, chain_work?, fields?);
-        let word = |offset: usize| {
-            u32::from_be_bytes([
-                fields[offset],
-                fields[offset + 1],
-                fields[offset + 2],
-                fields[offset + 3],
-            ])
-        };
-        Some(ChainPoint {
-            hash: hash.to_bytes(),
-            height: word(0),
-            bits: word(4),
-            time: word(8),
-            period_start_time: word(12),
-            chain_work: Work::from_be_bytes(chain_work.to_be_bytes()),
-        })
+    /// The times of the checkpoint's ten ancestors, oldest first, for the
+    /// next finalization. The tenth is never needed and repeats the ninth.
+    fn ancestor_times(ctx: &Ctx, base: &Checkpoint) -> [u32; ANCESTOR_TIMES] {
+        let mut kept = CHECKPOINT_ANCESTOR_TIMES;
+        if let Some(older) = CHECKPOINT_ANCESTORS.may_load(ctx) {
+            for (time, field) in kept.iter_mut().zip(older.chunks_exact(4)) {
+                *time = u32::from_be_bytes([field[0], field[1], field[2], field[3]]);
+            }
+            kept[ANCESTORS - 2..].copy_from_slice(&base.nearest);
+        }
+        let mut times = [kept[0]; ANCESTOR_TIMES];
+        times[1..].copy_from_slice(&kept);
+        times
     }
 
-    /// Height, bits, time and period start time, big-endian.
-    fn point_fields(point: &ChainPoint) -> [u8; 16] {
-        let mut fields = [0; 16];
+    /// Stores the checkpoint, with `times`, those of its block and its ten
+    /// ancestors, and the finalization's Momentum.
+    fn save_checkpoint(
+        ctx: &mut Ctx,
+        point: &ChainPoint,
+        times: &[u32; ANCESTOR_TIMES + 1],
+        moved: u64,
+    ) {
+        let mut fields = [0; 32];
         fields[..4].copy_from_slice(&point.height.to_be_bytes());
         fields[4..8].copy_from_slice(&point.bits.to_be_bytes());
         fields[8..12].copy_from_slice(&point.time.to_be_bytes());
-        fields[12..].copy_from_slice(&point.period_start_time.to_be_bytes());
-        fields
-    }
-
-    fn save_checkpoint(ctx: &mut Ctx, point: &ChainPoint) {
+        fields[12..16].copy_from_slice(&point.period_start_time.to_be_bytes());
+        fields[16..20].copy_from_slice(&median_time(times).to_be_bytes());
+        // Momentum heights fit 32 bits for over a thousand years.
+        fields[20..24].copy_from_slice(&u32::try_from(moved).unwrap_or(u32::MAX).to_be_bytes());
+        fields[24..28].copy_from_slice(&times[ANCESTOR_TIMES - 2].to_be_bytes());
+        fields[28..].copy_from_slice(&times[ANCESTOR_TIMES - 1].to_be_bytes());
+        let mut older = [0; 28];
+        for (field, time) in older.chunks_exact_mut(4).zip(&times[1..ANCESTOR_TIMES - 2]) {
+            field.copy_from_slice(&time.to_be_bytes());
+        }
+        CHECKPOINT_ANCESTORS.save(ctx, &older);
         CHECKPOINT_HASH.save(ctx, &Hash32::new(point.hash));
         CHECKPOINT_WORK.save(ctx, &work(point.chain_work));
-        CHECKPOINT_FIELDS.save(ctx, &point_fields(point));
+        CHECKPOINT_FIELDS.save(ctx, &fields);
         CHECKPOINT_HASHES.save(ctx, &point.height, &Hash32::new(point.hash));
     }
 
@@ -428,22 +496,24 @@ mod vault {
         evidence: &'a [u8],
         hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
-        let (chain, proof) = verified(ctx, evidence, hashes)?;
+        let (chain, proof) = verified(ctx, &checkpoint(ctx), evidence, hashes)?;
         chain.check_fork_choice(&best_tip(ctx, chain.base()))?;
         Ok((chain, proof))
     }
 
     /// Checks the evidence's headers from the checkpoint and refuses a
-    /// header more than two hours after the Momentum's time, without fork
-    /// choice. Returns the chain and the rest of the evidence.
+    /// header more than two hours after the Momentum's time or not after
+    /// the checkpoint's floor, without fork choice. Returns the chain and
+    /// the rest of the evidence.
     fn verified<'a>(
         ctx: &Ctx,
+        base: &Checkpoint,
         evidence: &'a [u8],
         hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
         let (headers, proof) = split_evidence(evidence)?;
-        let chain = HeaderChain::verify(NETWORK, checkpoint(ctx), headers, hashes)?;
-        chain.check_time(ctx.momentum().time)?;
+        let chain = HeaderChain::verify(NETWORK, base.point, headers, hashes)?;
+        chain.check_time(ctx.momentum().time, base.floor)?;
         Ok((chain, proof))
     }
 
@@ -663,7 +733,8 @@ mod vault {
             return Err(VaultError::CheckpointTooEarly);
         }
         let mut hashes = ChainHashes::new();
-        let (chain, _) = verified(ctx, evidence, &mut hashes)?;
+        let base = checkpoint(ctx);
+        let (chain, _) = verified(ctx, &base, evidence, &mut hashes)?;
         let choice = chain.check_fork_choice(&best_tip(ctx, chain.base()));
         if choice.is_ok() {
             accept(ctx, &chain);
@@ -671,6 +742,7 @@ mod vault {
         let bits = PROPOSED
             .may_load(ctx)
             .ok_or(VaultError::PendingCheckpointDropped)?;
+        let ancestors = ancestor_times(ctx, &base);
         let base = chain.base().height;
         let mut rest = bits;
         let height = loop {
@@ -705,8 +777,11 @@ mod vault {
         if base % MAX_ADVANCE != 0 {
             CHECKPOINT_HASHES.remove(ctx, &base);
         }
-        save_checkpoint(ctx, &point);
-        CHECKPOINT_MOMENTUM.save(ctx, &now);
+        // The new checkpoint's median time past bounds the times above it.
+        let times = chain
+            .times_to(height, &ancestors)
+            .ok_or(VaultError::Checkpoint)?;
+        save_checkpoint(ctx, &point, &times, now);
         // The proposals at or below the new checkpoint go; the rest count
         // from it.
         let moved = height - base;
@@ -1332,14 +1407,16 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = deliverable_refund(ctx, &outpoint, claim_input)?;
-        if CHECKPOINT_MOMENTUM
-            .may_load(ctx)
+        let base = checkpoint(ctx);
+        if base
+            .moved
             .is_some_and(|moved| ctx.momentum().height < moved.saturating_add(MOVE_DELAY))
         {
             return Err(VaultError::CheckpointJustMoved);
         }
         let mut hashes = ChainHashes::new();
-        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, proof) = verified(ctx, &base, evidence, &mut hashes)?;
+        chain.check_fork_choice(&best_tip(ctx, chain.base()))?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,

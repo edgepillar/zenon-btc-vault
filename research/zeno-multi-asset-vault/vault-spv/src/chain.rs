@@ -17,6 +17,17 @@ const TARGET_TIMESPAN: u64 = 14 * 24 * 60 * 60;
 /// How far a header's time may run ahead of the clock that checks it, in
 /// seconds: Bitcoin Core's `MAX_FUTURE_BLOCK_TIME`.
 pub const MAX_FUTURE_BLOCK_TIME: u64 = 2 * 60 * 60;
+/// The ancestors whose times join a block's own in its median time past,
+/// which every child's time must exceed.
+pub const ANCESTOR_TIMES: usize = 10;
+
+/// The median of a block's time and its ten ancestors' times: its median
+/// time past.
+pub fn median_time(times: &[u32; ANCESTOR_TIMES + 1]) -> u32 {
+    let mut sorted = *times;
+    sorted.sort_unstable();
+    sorted[ANCESTOR_TIMES / 2]
+}
 
 /// The consensus profile whose difficulty rules a chain must follow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,18 +425,59 @@ impl<'a> HeaderChain<'a> {
 
     /// Refuses a header whose time is more than `MAX_FUTURE_BLOCK_TIME`
     /// after `now`, as Bitcoin Core refuses a block that far ahead of its
-    /// clock. The time of a period's last block sets the next period's
-    /// difficulty, so without this bound a private branch across a retarget
-    /// could forge that time and mine the next blocks at up to a quarter of
-    /// the difficulty. With it, the period can end at most two hours late.
-    pub fn check_time(&self, now: u64) -> Result<(), Error> {
+    /// clock, or not after `floor`. The time of a period's last block sets
+    /// the next period's difficulty, so without these bounds a private
+    /// branch across a retarget could forge that time and mine the next
+    /// blocks at up to a quarter of the difficulty, or at up to four times
+    /// it, which packs more work into fewer headers. With the first, the
+    /// period can end at most two hours late. Bitcoin requires each block's
+    /// time to exceed the median time past of its parent, which never falls
+    /// along a chain, so every block above the checkpoint is later than the
+    /// checkpoint's own median time past. With that as `floor`, the period
+    /// can end early only by the time from the checkpoint's median time
+    /// past to its last block. `times_to` and `median_time` derive it.
+    pub fn check_time(&self, now: u64, floor: u32) -> Result<(), Error> {
         let latest = now.saturating_add(MAX_FUTURE_BLOCK_TIME);
         for record in self.headers.as_chunks::<COMPACT_HEADER_SIZE>().0 {
-            if u64::from(record_time(record)) > latest {
+            let time = record_time(record);
+            if u64::from(time) > latest {
                 return Err(Error::TimeTooNew);
+            }
+            if time <= floor {
+                return Err(Error::TimeTooOld);
             }
         }
         Ok(())
+    }
+
+    /// The times of the block at `height` and its ten ancestors, oldest
+    /// first, from the checkpoint up to the tip. `below` holds the times of
+    /// the checkpoint's ten ancestors, oldest first, for the blocks below it.
+    /// Only the checkpoint's own height reads `below[0]`, its tenth
+    /// ancestor, so a caller that keeps nine asks only for higher blocks.
+    pub fn times_to(
+        &self,
+        height: u32,
+        below: &[u32; ANCESTOR_TIMES],
+    ) -> Option<[u32; ANCESTOR_TIMES + 1]> {
+        if height < self.base.height || height > self.tip.height {
+            return None;
+        }
+        let mut times = [0; ANCESTOR_TIMES + 1];
+        // Near the genesis block `below` stands for blocks that do not
+        // exist, so the offsets count back from `height`.
+        let above = (height - self.base.height) as usize;
+        for (index, time) in times.iter_mut().enumerate() {
+            let back = ANCESTOR_TIMES - index;
+            *time = if back < above {
+                record_time(self.record_at(height - back as u32)?)
+            } else if back == above {
+                self.base.time
+            } else {
+                below[ANCESTOR_TIMES + above - back]
+            };
+        }
+        Some(times)
     }
 
     /// Work of the block at `height` and its descendants up to the tip.
