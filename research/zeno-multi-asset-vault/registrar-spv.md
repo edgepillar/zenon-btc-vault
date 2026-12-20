@@ -805,9 +805,9 @@ call that checks a depth or proposes a checkpoint no longer pays 620 gas
 for each block it adds up, and every header costs the same in every call.
 The larger modules add 5,865 gas to every call in the vault and 6,165 in
 the probe. Final proofs carry whole headers and cost little more than the
-module's share extra. The figures below include all of it; they appear in
-the job's log for `7777a3c`.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50389072996/job/155461847549)
+module's share extra. The figures below include all of it, for the module
+at `8060df7`; they appear in that revision's `spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50615509040/job/156181279064)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
@@ -1667,6 +1667,21 @@ the same seven requests, its Momentums came 11 to 37 later, and the flow
 took 89 minutes.
 [Devnet run at `789e407`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50604971559/job/156148176297)
 
+A run at `8060df7`, where a finalization takes a waiting proposal without
+fork choice and a tip 137 blocks past the checkpoint proposes one from any
+call, made the same calls at the same inputs with the same evidence sizes
+as at `789e407`, in the same batches, and its proposals and checkpoints
+held the same blocks. Each call cost 2,364 to 7,057 more gas for the
+module's new checks, except the finalization with the private branch,
+which cost 42,839 more, as it now fails only after the vault reads the
+proposal it would store. Its first instance's second run waited in 18
+rounds instead of 16 before it finalized block 113 and in 21, as there,
+before it finalized block 114, so that instance had 51 rounds instead of
+49. Every other round's action, target and alerts in both instances were
+as there, the webhook received the same seven requests, its Momentums came
+10 to 31 earlier, and the flow took 84 minutes.
+[Devnet run at `8060df7`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50615521283/job/156181316783)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run
@@ -1715,43 +1730,44 @@ above its checkpoint.
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
-| `context` | 0 B | 425,511 |
-| `advance_checkpoint`, 114 headers | 5,018 B | 6,621,079 |
-| `advance_checkpoint` again on the same chain, reverted | 5,018 B | 6,509,220 |
-| `finalize_checkpoint` before the delay, reverted | 5,018 B | 513,316 |
-| `finalize_checkpoint`, 114 headers | 5,018 B | 6,694,313 |
-| `admit_funding` for another account, reverted | 3,306 B | 4,372,926 |
-| `admit_funding`, 66 headers | 3,306 B | 4,932,070 |
-| `register`, with the ZNN deposit | 0 B | 745,445 |
-| `authorize` | 0 B | 836,814 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,037,352 |
-| `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,800,534 |
-| `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,215,661 |
-| `reanchor_bitcoin_refund`, 72 headers | 3,484 B | 4,958,440 |
-| `claim_refund` | 0 B | 840,363 |
-| `approve_refund_delivery` before the delay, reverted | 3,484 B | 592,592 |
-| `advance_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,483,121 |
-| `approve_refund_delivery`, 72 headers | 3,484 B | 5,260,453 |
-| A second `approve_refund_delivery`, reverted | 3,484 B | 494,922 |
-| `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,576,305 |
-| `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,059,409 |
-| `finalize_checkpoint`, 24 headers | 1,058 B | 2,152,593 |
-| `advance_checkpoint` by one block, 8 headers | 354 B | 1,274,642 |
-| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,375,196 |
-| `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,274,642 |
-| `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,381,673 |
-| `finalize_checkpoint` with the private branch, reverted | 354 B | 1,176,888 |
-| `finalize_checkpoint` of public block 116, 9 headers | 398 B | 1,425,690 |
-| `advance_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,924,043 |
-| `finalize_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,997,277 |
+| `context` | 0 B | 429,276 |
+| `advance_checkpoint`, 114 headers | 5,018 B | 6,627,230 |
+| `advance_checkpoint` again on the same chain, reverted | 5,018 B | 6,514,770 |
+| `finalize_checkpoint` before the delay, reverted | 5,018 B | 517,082 |
+| `finalize_checkpoint`, 114 headers | 5,018 B | 6,696,677 |
+| `admit_funding` for another account, reverted | 3,306 B | 4,378,471 |
+| `admit_funding`, 66 headers | 3,306 B | 4,937,620 |
+| `register`, with the ZNN deposit | 0 B | 749,210 |
+| `authorize` | 0 B | 840,579 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,042,902 |
+| `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,806,147 |
+| `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,222,718 |
+| `reanchor_bitcoin_refund`, 72 headers | 3,484 B | 4,963,990 |
+| `claim_refund` | 0 B | 844,128 |
+| `approve_refund_delivery` before the delay, reverted | 3,484 B | 596,357 |
+| `advance_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,489,209 |
+| `approve_refund_delivery`, 72 headers | 3,484 B | 5,266,003 |
+| A second `approve_refund_delivery`, reverted | 3,484 B | 498,687 |
+| `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,578,669 |
+| `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,065,497 |
+| `finalize_checkpoint`, 24 headers | 1,058 B | 2,154,957 |
+| `advance_checkpoint` by one block, 8 headers | 354 B | 1,280,793 |
+| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,377,560 |
+| `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,280,793 |
+| `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,387,771 |
+| `finalize_checkpoint` with the private branch, reverted | 354 B | 1,219,727 |
+| `finalize_checkpoint` of public block 116, 9 headers | 398 B | 1,428,054 |
+| `advance_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,930,194 |
+| `finalize_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 6,999,641 |
 
 A reverted call still costs its caller the gas spent until the check that
 failed. Evidence for the wrong account or from a lighter branch fails after
 the headers are checked, so it cost 89 and 85 percent of the valid call,
 and a repeated proposal 98 percent. A finalization with the private branch
-fails at fork choice, after its headers, at 83 percent of the public one.
-An early delivery or finalization fails before the evidence is read, at 11
-and 8 percent.
+fails at fork choice once the vault finds that the branch does not hold the
+proposed block, after its headers, at 85 percent of the public one. An
+early delivery or finalization fails before the evidence is read, at 11 and
+8 percent.
 
 ## Open items
 
