@@ -346,8 +346,8 @@ longer need to present every block: they watch the stored proposal and
 present the public chain when it does not hold the proposed block.
 
 Each move of the checkpoint now takes two calls. On Core's chain a one-block
-proposal costs 1,292,056 gas and its finalization 1,432,039; a 48-block move
-over 54 headers costs 3,615,056 and 3,791,617. Moving the checkpoint 48
+proposal costs 1,295,219 gas and its finalization 1,433,697; a 48-block move
+over 54 headers costs 3,627,787 and 3,793,275. Moving the checkpoint 48
 blocks every eight hours therefore takes about 22 million gas a day. An
 answer to a proposal costs about as much as a proposal. Refreshing every
 block, which the probe would need against a 12.5 percent pool, would cost
@@ -355,29 +355,37 @@ about 200 million gas a day at the price of a one-block proposal.
 
 A forged refund costs one block less, the refund block and six descendants,
 about 22 BTC, but affects one vault. The depositor controls when it
-records, claims and approves, and no call can hold an anchor after its
-claim. The vault therefore waits 60 Momentums, about ten minutes, between a
-claim and its delivery. That gives relayers time to present the heavier
-public chain, which makes the forged chain stale for the approval. The
-forged chain must pass fork choice, so its record makes its private tip the
-vault's best tip, which no honest node's chain holds. The standing relayer
-presents its chain as soon as that chain is heavier than such a tip. A
-relayer that waited for its next move of the checkpoint would leave the
-miner to outweigh only a best tip hours old, not the public chain. A branch
-that ties the public chain at the payload's edge fits a delivery only after
-a move, and then waits the move delay, in which relayers present the public
-chain, unless the branch also reaches the new edge (see the open items). A
-miner that races that delay pays more than the seven blocks, as
+records, claims and approves. The vault therefore waits 60 Momentums, about
+ten minutes, between a claim and its delivery. That gives relayers time to
+present the heavier public chain, which makes the forged chain stale for
+the approval. The forged chain must pass fork choice, so its record makes
+its private tip the vault's best tip, which no honest node's chain holds.
+The standing relayer presents its chain as soon as that chain is heavier
+than such a tip. A relayer that waited for its next move of the checkpoint
+would leave the miner to outweigh only a best tip hours old, not the public
+chain. So would one that presented its chain once and then waited: the
+claim outlives the overtaken branch, which needs only to outweigh the tip
+that the relayer last presented. A delivery from evidence above the
+checkpoint therefore also waits 60 Momentums after the best tip last moved
+to a chain without the one before, and refuses with `ChainJustReorganized`
+until then or when its own chain would move it so. A branch that a relayer
+overtook must then stay heavier than every chain presented for a whole
+delay once it returns, as after the claim, which is what
+[Racing the delays](#racing-the-delays) prices. A branch that ties the
+public chain at the payload's edge fits a delivery only after a move, and
+then waits the move delay, in which relayers present the public chain,
+unless the branch also reaches the new edge (see the open items). A miner
+that races that delay pays more than the seven blocks, as
 [Racing the delays](#racing-the-delays) shows.
 
 | Parameter | Fixture | What a mainnet value must cover |
 | --- | ---: | --- |
 | Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the probe, so `D` prices that attack. In the SPV-checked vault a deeper `D` makes a racing miner build a longer branch: with a four-hour delay, a 30 percent pool needs about 1.3 years and 66,000 BTC at depth 23 instead of 15 days and 2,100 BTC at depth 7. A relayer that proposes after every delay leaves room for depth 160 with a one-hour delay, where a 40 percent pool needs about 21 years and 1.4 million BTC. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
 | Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. At six hours a 30 percent pool needs about 58 days and 7,900 BTC of forfeited rewards to capture the checkpoint, and a 40 percent pool about 2.4 days and 440 BTC. |
-| Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and before a delivery once it is heavier than a best tip that it does not hold. The standing relayer does both. |
+| Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and within the delivery delay once it is heavier than a best tip that it does not hold. The standing relayer does both. |
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
-| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days and 15,000 BTC. |
+| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days and 15,000 BTC. |
 | Move delay | 18 Momentums | One relayer interval and a call after each finalization, so the public chain outweighs a branch that tied it at the payload's edge before the wait ends. Shorter than the checkpoint delay, so one proposal at a time leaves deliveries room between moves; a refund that side-by-side proposals hold back takes the final delivery once the checkpoint passes it. |
 | Header time limits | After the checkpoint's median time past and at most 2 hours after the Momentum's time | Bitcoin's own lower bound and Bitcoin Core's upper one. A forged time at the end of a period then eases the next target only by the time that the forger waits, about 7 percent a day, and at a steady block rate hardens it by at most about 10 percent. A deployment pins its checkpoint's ancestors' times and their median time past, the first floor, which must not exceed the true one; `CheckpointPin::derive` takes them from the real headers. |
 | Minimum work per call | The call's confirmations at the checkpoint's difficulty | A rule rather than a number, so blocks that a forger's wait made easier do not count. After a real drop a call needs more blocks until the checkpoint passes the retarget: after 3 July 2021, ten instead of seven for a refund and three instead of two for an admission. |
@@ -497,7 +505,13 @@ put off every move by up to a delay, which at those depths would let a
 recent proof outgrow one payload.
 
 A forged refund needs seven private blocks and the delivery delay, which
-does not limit how fast the checkpoint moves:
+does not limit how fast the checkpoint moves. The model counts only
+branches that stay at least as heavy as the public chain for the whole
+delay. The vault requires that of every recent delivery: once a relayer
+presents the heavier public chain, the branch must hold the best tip for a
+whole delay again before it delivers. The model's miner restarts from the
+public tip when it falls behind, while a real one may keep a branch that
+fell a few blocks behind, which can cost it somewhat less than the table.
 
 | Delivery delay | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -527,7 +541,7 @@ does not rest on the delays and the depth.
 | Contract inputs | Compact headers and branches: 0.75 to 2.2 KB per call in the fixtures, up to 8 KB for a full advance | A proof and its public statement |
 | Who verifies | The contract | Not the contract: the module has three imports and no pairing function. Pure-WASM Groth16 verification was not measured. An experimental devnet Settlement method already verifies Groth16 proofs, so verification would sit at that boundary. |
 | Protocol change | None; it fits the current ABI | A way for the vault to read a statement verified at Settlement |
-| Per-call cost | 0.8 to 7.0 million gas measured for evidence-carrying calls, and 10.2 to 10.7 million for a checkpoint call over a full payload of 185 headers, about 11% of the 100 million input limit but above the executor's default plasma limit of 10 million, so the relayer service requires at least 12 million | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
+| Per-call cost | 0.8 to 7.0 million gas measured for evidence-carrying calls, and 10.3 to 10.7 million for a checkpoint call over a full payload of 185 headers, about 11% of the 100 million input limit but above the executor's default plasma limit of 10 million, so the relayer service requires at least 12 million | Constant at the verifier; proving time is extra. The recorded batch proofs needed over an hour on hosted CPUs |
 | Checkpoint | Needed, because a payload holds at most 185 compact headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
@@ -594,7 +608,7 @@ verification, and the price of gas or storage quota.
 
 | Test | Checks |
 | --- | --- |
-| [`regtest.rs`](vault-spv/tests/regtest.rs) | Accepts the buried funding output and the CSV refund through the witness commitment. Refuses changed branches, indexes, coinbase branches and reserved values; short chains; low work, regtest headers under the mainnet profile and a missed target; compact records out of order or from a block of another difficulty, which hash to other blocks; a 64-byte transaction, an inner node posing as one and a funding one level below a 64-byte leaf; a proof without the block's coinbase at its depth; stale, equal-work and reorganized chains; a header more than two hours ahead of the caller's clock, or no later than the caller's floor, and the median time past at each height from the checkpoint's and its ancestors' times; the depth at the checkpoint's difficulty; changed funding terms and refund shapes; non-canonical encodings. Derives a checkpoint's pin from the headers back to the genesis block at every height, and one that ends at the largest height. Refuses a pin without its period's first block, an unlinked header, changed bits within a period, a missed target and, from the genesis block, other work than the headers'. |
+| [`regtest.rs`](vault-spv/tests/regtest.rs) | Accepts the buried funding output and the CSV refund through the witness commitment. Refuses changed branches, indexes, coinbase branches and reserved values; short chains; low work, regtest headers under the mainnet profile and a missed target; compact records out of order or from a block of another difficulty, which hash to other blocks; a 64-byte transaction, an inner node posing as one and a funding one level below a 64-byte leaf; a proof without the block's coinbase at its depth; stale, equal-work and reorganized chains; a header more than two hours ahead of the caller's clock, or no later than the caller's floor, and the median time past at each height from the checkpoint's and its ancestors' times; the depth at the checkpoint's difficulty; changed funding terms and refund shapes; non-canonical encodings. Tells the blocks a chain holds from another branch's. Derives a checkpoint's pin from the headers back to the genesis block at every height, and one that ends at the largest height. Refuses a pin without its period's first block, an unlinked header, changed bits within a period, a missed target and, from the genesis block, other work than the headers'. |
 | [`phase_a.rs`](vault-spv/tests/phase_a.rs) | Builds the Phase A binary from its own lock file and runs it on the same evidence. Both accept the funding and refund, both refuse the underconfirmed and reorganized cases, the 64-byte transaction and a wrong branch, and both pick the same tip. |
 | [`chain.rs`](vault-spv/src/chain.rs) unit tests | The retarget matches rust-bitcoin 0.32.11 on 4,000 generated targets and timespans. |
 | [`mainnet_retarget.rs`](vault-spv/tests/mainnet_retarget.rs) | Mainnet headers across the difficulty drop of 3 July 2021, from [`mainnet-retarget.txt`](vault-spv/tests/mainnet-retarget.txt). The verifier derives the eased bits from the ending period. Each record hashes to its mainnet block only with the bits that the verifier derives. At the checkpoint's difficulty, seven and nine blocks after the drop do not confirm a refund and ten do, two do not admit a funding and three do, while counting blocks alone seven would. Once the checkpoint passes the retarget, seven blocks suffice again. The depth's work equals seven times rust-bitcoin's work for the checkpoint's header. |
@@ -602,7 +616,7 @@ verification, and the price of gas or storage quota.
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. A refund in a 14-level block with a 3,128-byte coinbase fits a 48-header link at the payload cap, and its txid proof takes 163 bytes fewer. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
 | [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. The contract's pinned checkpoint, ancestors' times and median time past are those the verifier derives from the regtest genesis header. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. After moves of 31, 8 and 3 blocks over times that step back and forth, the stored median time past and ancestors' times are exact, a header no later than that median is refused, and one a second later is accepted. A second deployment of the module refuses a funding that commits to the first. A checkpoint call over a full payload of 185 headers fits a plasma limit of 12 million. A miner's block at the payload's edge ties the public chain, which still finalizes the waiting proposal and then outweighs it, and an admission 137 blocks above the checkpoint proposes the full move. |
-| [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, advances that keep one checkpoint hash per 48 blocks, and a miner's branch at the payload's edge whose delivery waits after the checkpoint moves until the public chain outweighs it. |
+| [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, the same vault proven entirely below the checkpoint, advances that keep one checkpoint hash per 48 blocks, a miner's branch at the payload's edge whose delivery waits after the checkpoint moves until the public chain outweighs it, and a branch that a relayer overtook once, whose delivery waits a whole delay after it returns. |
 | [`vault-spv-probe/src/tests.rs`](vault-spv-probe/src/tests.rs) | On the executor: the replaced calls in sequence, refusal of a redirected admission, a stale chain and a repeated delivery, and the gas figures above. |
 
 Run the verifier tests from `vault-spv` with `cargo test --locked`. The
@@ -742,7 +756,7 @@ It differs from the probe in thirteen ways:
   hash, advancing one block at a time could use about 5 MB of storage quota a
   year. The hashes now grow by one 96-byte leaf per 48 blocks, about 105 KB a
   year, however often anyone advances. A one-block move on Core's chain costs
-  1,292,056 gas to propose and 1,432,039 to finalize, and leaves the stored
+  1,295,219 gas to propose and 1,433,697 to finalize, and leaves the stored
   total unchanged. A relayer derives the stored heights from the current
   checkpoint.
 - A claim records its Momentum, and both delivery calls refuse with
@@ -754,7 +768,18 @@ It differs from the probe in thirteen ways:
   branch that holds the refund tie the public chain at the payload's edge,
   where the delivery does not fit, finalize the waiting full move and
   refuse its delivery until the public chain, presented within the wait,
-  makes it stale.
+  makes it stale. The vault also records the Momentum whenever the best tip
+  moves to a chain without the one before, and a delivery from evidence
+  above the checkpoint refuses with `ChainJustReorganized` until
+  `DELIVERY_DELAY` Momentums have passed since it, or when its own chain
+  would move the best tip so. A recent delivery reads that Momentum for
+  about 21,000 gas, a call that reorganizes the best tip stores it for
+  about 45,000 to 57,000 more, and every other call that presents a new tip
+  finds the old one among its last few headers for about 1,700 to 6,000. A
+  second test lets the miner's branch outweigh a tip that a relayer
+  presented once after the claim, refuses its delivery until the branch has
+  been the best tip for a whole delay, and makes it stale when the relayer
+  answers within the delay.
 - A held refund can be replaced by another CSV refund of the same output,
   proven through the block's witness commitment (`replace_bitcoin_refund`
   and `replace_final_bitcoin_refund`). The depositor can sign more than one
@@ -892,28 +917,28 @@ since `8060df7`. The figures below include all of it, for the module at
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,302 B | 2,930,952 |
-| `admit_final_funding`, six linked headers | 1,566 B | 2,621,741 |
-| `register`, with the ZNN deposit | 0 B | 761,828 |
-| `authorize` | 0 B | 853,197 |
-| `record_bitcoin_refund` | 1,871 B | 3,593,236 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,490,938 |
-| `hold_bitcoin_refund` | 750 B | 2,037,706 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 898,119 |
-| `reanchor_bitcoin_refund` | 1,744 B | 3,219,225 |
-| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,109,799 |
-| `replace_bitcoin_refund`, 24 headers | 2,223 B | 4,006,765 |
-| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,826,808 |
-| `claim_refund`, no evidence | 0 B | 856,774 |
-| `approve_refund_delivery` | 1,744 B | 3,516,667 |
-| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,394,298 |
-| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,720,768 |
-| `finalize_checkpoint`, 17 headers | 750 B | 1,852,831 |
-| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,777,334 |
-| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,255,138 |
-| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,741,213 |
-| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,413,837 |
-| `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,679,539 |
+| `admit_funding` | 1,302 B | 2,932,619 |
+| `admit_final_funding`, six linked headers | 1,566 B | 2,623,397 |
+| `register`, with the ZNN deposit | 0 B | 763,484 |
+| `authorize` | 0 B | 854,853 |
+| `record_bitcoin_refund` | 1,871 B | 3,598,381 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,492,594 |
+| `hold_bitcoin_refund` | 750 B | 2,086,384 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 899,775 |
+| `reanchor_bitcoin_refund` | 1,744 B | 3,220,881 |
+| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,111,455 |
+| `replace_bitcoin_refund`, 24 headers | 2,223 B | 4,008,421 |
+| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,828,464 |
+| `claim_refund`, no evidence | 0 B | 858,430 |
+| `approve_refund_delivery` | 1,744 B | 3,537,534 |
+| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,395,954 |
+| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,722,522 |
+| `finalize_checkpoint`, 17 headers | 750 B | 1,854,489 |
+| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,824,261 |
+| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,286,589 |
+| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,742,871 |
+| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,415,495 |
+| `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,681,301 |
 
 Each figure includes the executor's charge for the larger module. The two
 calls over 185 headers need more than the executor's default plasma limit
@@ -955,60 +980,64 @@ own chain ID, contract ID and depositor. [`test_regtest_vault_spv_core.py`](../.
 runs the stages against the committed blocks, without a node: each block's
 time and transactions must match the committed copy.
 
-The contract tests in [`core_chain.rs`](contract-spv/src/tests/core_chain.rs)
-first advance the checkpoint, as relayers would. Before compact headers they
-had to, because from the genesis checkpoint the funding proof needed 103
-headers, more than a payload held. One advance over the first 100 headers
-proposes block 48, the most one advance moves it, and its finalization
-stores it; records from genesis, or from block 94, are then hashed onto
-block 48 and miss the target. The first test then admits the
-funding, registers and authorizes the deposit, records the refund at 108,
-holds the anchor on Core's heavier fork, refuses a re-anchor from the stale
-branch, re-anchors at 109, claims and delivers. The second test advances
-twice along the fork to 120, which stores blocks 96 and 113, then admits
-the funding, records the refund and delivers it through final proofs. A
-third test advances one block at a time and then past blocks 48 and 96, and
-checks which checkpoint hashes remain. A fourth proposes block 1 over a
-chain cut at block 8 and block 23 beside it over 30 headers. One Momentum
-before block 1's delay ends, the chain to 31 becomes the best tip without
-proposing block 24, since that lies within 8 blocks of block 23, while
-block 41 joins them and block 48, the full move, joins them 7 blocks above
-it. The finalizations then store block 1 at its delay's end, block 23 one
-Momentum later with blocks 41 and 48 left waiting, and block 48 a full
-delay after its own proposal. A fifth proposes blocks 1 to 46 nine apart
-and then the full move, and finalizes the lowest proposal once a Momentum
-while it proposes a block 8 above the highest and the new full move. Once
-seven wait, only the full move joins them, so no more than eight wait, and
-one finalization passes all eight and removes their leaves. A sixth lets
-a miner's branch that holds the refund tie the public chain at the
-payload's edge and finalize the waiting full move, and refuses its
-delivery through the move delay, by whose end the public chain has made
-the branch stale. Each block holds only the coinbase
-and one transaction, so these branches are one level deep and cost less than
-the fixture's 12-level branches. The recent calls present 16 more headers
-than they did under a 64-block cap, because the first advance stops at
-block 48.
+The contract tests in
+[`core_chain.rs`](contract-spv/src/tests/core_chain.rs) first advance the
+checkpoint, as relayers would. Before compact headers they had to, because
+from the genesis checkpoint the funding proof needed 103 headers, more than
+a payload held. One advance over the first 100 headers proposes block 48,
+the most one advance moves it, and its finalization stores it; records from
+genesis, or from block 94, are then hashed onto block 48 and miss the
+target. The first test then admits the funding, registers and authorizes
+the deposit, records the refund at 108, holds the anchor on Core's heavier
+fork, refuses a re-anchor from the stale branch, re-anchors at 109, claims
+and delivers. The second test advances twice along the fork to 120, which
+stores blocks 96 and 113, then admits the funding, records the refund and
+delivers it through final proofs. A third test advances one block at a time
+and then past blocks 48 and 96, and checks which checkpoint hashes remain.
+A fourth proposes block 1 over a chain cut at block 8 and block 23 beside
+it over 30 headers. One Momentum before block 1's delay ends, the chain to
+31 becomes the best tip without proposing block 24, since that lies within
+8 blocks of block 23, while block 41 joins them and block 48, the full
+move, joins them 7 blocks above it. The finalizations then store block 1 at
+its delay's end, block 23 one Momentum later with blocks 41 and 48 left
+waiting, and block 48 a full delay after its own proposal. A fifth proposes
+blocks 1 to 46 nine apart and then the full move, and finalizes the lowest
+proposal once a Momentum while it proposes a block 8 above the highest and
+the new full move. Once seven wait, only the full move joins them, so no
+more than eight wait, and one finalization passes all eight and removes
+their leaves. A sixth lets a miner's branch that holds the refund tie the
+public chain at the payload's edge and finalize the waiting full move, and
+refuses its delivery through the move delay, by whose end the public chain
+has made the branch stale. A seventh records a refund on a miner's branch,
+claims it and lets a relayer present the heavier public chain once. When
+the claim's delay has passed, the branch outweighs that tip but cannot
+deliver. Once presented, it waits a whole delivery delay, within which the
+relayer's answer makes it stale, and only a branch that stays the best tip
+for a whole delay delivers. Each block holds only the coinbase and one
+transaction, so these branches are one level deep and cost less than the
+fixture's 12-level branches. The recent calls present 16 more headers than
+they did under a 64-block cap, because the first advance stops at block 48.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 4,402 B | 5,931,695 |
-| `finalize_checkpoint`, 100 headers | 4,402 B | 6,044,479 |
-| `advance_checkpoint` one block, 8 headers | 354 B | 1,292,056 |
-| `finalize_checkpoint` one block, 8 headers | 354 B | 1,432,039 |
-| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,615,056 |
-| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,791,617 |
-| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,427,652 |
-| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,690,138 |
-| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,805,327 |
-| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,335,504 |
-| `admit_funding`, 55 headers | 2,822 B | 4,438,669 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,097,152 |
-| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,565,294 |
-| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,723,140 |
-| `approve_refund_delivery`, 67 headers | 3,264 B | 5,020,601 |
-| `admit_final_funding`, 12 linked headers | 1,366 B | 1,881,741 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,656,520 |
-| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,559,880 |
+| `advance_checkpoint`, 100 headers | 4,402 B | 5,933,460 |
+| `finalize_checkpoint`, 100 headers | 4,402 B | 6,046,137 |
+| `advance_checkpoint` one block, 8 headers | 354 B | 1,295,219 |
+| `finalize_checkpoint` one block, 8 headers | 354 B | 1,433,697 |
+| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,627,787 |
+| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,793,275 |
+| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,435,211 |
+| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,693,301 |
+| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,807,080 |
+| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,337,162 |
+| `admit_funding`, 55 headers | 2,822 B | 4,442,150 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,102,297 |
+| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,624,372 |
+| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,724,796 |
+| `approve_refund_delivery`, 67 headers | 3,264 B | 5,041,468 |
+| `admit_final_funding`, 12 linked headers | 1,366 B | 1,883,397 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,658,176 |
+| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,561,536 |
 
 ### Relayer evidence
 
@@ -1893,12 +1922,17 @@ early delivery or finalization fails before the evidence is read, at 12 and
 ## Open items
 
 - The checkpoint hashes kept at multiples of 48 still use about 105 KB of
-  storage quota a year, since the executor counts 64 bytes per leaf plus its
-  value, and every vault adds its own leaves. Once the purchased quota runs
-  out, every call that writes new storage fails until someone buys more.
-  The standing relayer reads each vault's proven quota in every round and
-  alerts its operator below a limit of their choice, but someone must still
-  buy the quota.
+  storage quota a year, since the executor counts 64 bytes per leaf plus
+  its value, and every vault adds its own leaves. Once the purchased quota
+  runs out, every call that writes new storage fails until someone buys
+  more. The standing relayer reads each vault's proven quota in every round
+  and alerts its operator below a limit of their choice, but someone must
+  still buy the quota. Admissions draw on the same quota: anyone can admit
+  a real funding transaction that pays the smallest standard output to a
+  key of their own, with the commitment, and its eight leaves take about
+  0.7 KB for the transaction's fee and the call's gas, while the output can
+  be spent back later. A vault whose quota runs out stops its checkpoint,
+  since proposals need new leaves.
 - Every proof carries its block's coinbase, which fixes the tree's depth
   (see [Inclusion](#inclusion)). Next to a 48-header final link, the payload
   leaves a witness proof room for a coinbase of about 3.2 KB in a 13-level
@@ -1936,15 +1970,16 @@ early delivery or finalization fails before the evidence is read, at 12 and
 - A private branch at the payload's edge. A finalization need not pass fork
   choice, so a tie at the edge holds the checkpoint back only while the
   public chain's waiting proposal waits out its delay. A branch that forks
-  below every waiting proposal and below the full move, and reaches the
-  edge first, still takes the checkpoint, as it could before; it needs at
-  least 137 private blocks, so every relayer must stall for a day or more
-  first. A forged retarget makes blocks at most about 10 percent harder at a
-  steady block rate, since every header must be later than the
-  checkpoint's median time past, so a branch that ends fewer than 137
-  blocks above the checkpoint cannot outweigh the public chain's part of a
-  payload. At depth `D` a finalization at the edge moves the checkpoint only
-  `185 - D` blocks, 25 at depth 160.
+  below the full move and reaches the edge first still takes the
+  checkpoint, as it could before, even beside shorter proposals that it
+  holds, since a finalization takes the highest proposal whose delay has
+  passed; it needs at least 137 private blocks, so every relayer must stall
+  for a day or more first. A forged retarget makes blocks at most about 10
+  percent harder at a steady block rate, since every header must be later
+  than the checkpoint's median time past, so a branch that ends fewer than
+  137 blocks above the checkpoint cannot outweigh the public chain's part
+  of a payload. At depth `D` a finalization at the edge moves the
+  checkpoint only `185 - D` blocks, 25 at depth 160.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, and the delivery and checkpoint delays. With the

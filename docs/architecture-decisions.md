@@ -72,7 +72,10 @@ the devnet, a standing relayer, running as its own process under systemd with it
 account, gas budget and webhook alerts, replaced such a proposal on a
 private branch of Bitcoin Core's blocks with the heavier public chain. A claimed refund waits
 60 Momentums before delivery, so relayers can present the public chain
-before a forged refund pays out. A held refund can be replaced by a fee-bumped refund of the same
+before a forged refund pays out, and a delivery from recent evidence waits
+as long after the best tip moves to a chain without the one before, so a
+branch that a relayer overtook must hold the best tip for a whole delay
+again. A held refund can be replaced by a fee-bumped refund of the same
 output, and a hold cancels a claim, so the owner claims the re-anchored or
 replaced refund again. Like the release, its admission commitment binds the chain and
 contract IDs, so no other deployment accepts the same funding; a contract

@@ -519,6 +519,13 @@ impl<'a> HeaderChain<'a> {
         self.hashes.get(offset as usize).copied()
     }
 
+    /// Whether the chain holds the block with this hash: the checkpoint or
+    /// one of the headers above it. A chain usually extends the best tip
+    /// by a few blocks, so the search starts at the tip.
+    pub fn holds(&self, hash: &[u8; 32]) -> bool {
+        self.hashes.iter().rev().any(|known| known == hash) || self.base.hash == *hash
+    }
+
     /// Refuses a header whose time is more than `MAX_FUTURE_BLOCK_TIME`
     /// after `now`, as Bitcoin Core refuses a block that far ahead of its
     /// clock, or not after `floor`. The time of a period's last block sets
