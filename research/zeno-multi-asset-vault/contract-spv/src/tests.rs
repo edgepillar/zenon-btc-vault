@@ -15,7 +15,7 @@ use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
-use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, QSR, ZNN};
+use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, MOVE_DELAY, QSR, ZNN};
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
