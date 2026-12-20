@@ -41,6 +41,10 @@ import {
 import type { Alert, Round } from "./spv-relayer.js"
 
 const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
+// The relayer service's calls get the least plasma limit that it accepts,
+// spv-relayer-service.ts's MIN_PLASMA_LIMIT; the flow's own calls keep the
+// devnet's PLASMA_LIMIT.
+const RELAYER_PLASMA_LIMIT = 12_000_000n
 const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
 const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
@@ -515,7 +519,7 @@ async function spvVault(ctx: Ctx) {
         file: join(service.files, "key.json"), passwordCredential: RELAYER_CREDENTIAL, index: service.account, address,
       },
       repository: repo, bitcoin: nodes, refresh: service.refresh,
-      intervalMs: service.intervalMs, lagAlert: 3, plasmaLimit: PLASMA_LIMIT.toString(),
+      intervalMs: service.intervalMs, lagAlert: 3, plasmaLimit: RELAYER_PLASMA_LIMIT.toString(),
       budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(service.files, "budget.json") },
       alert: ["python3", "-I", "-B", alertCommand, service.webhook], storageAlert: STORAGE_ALERT,
     }
