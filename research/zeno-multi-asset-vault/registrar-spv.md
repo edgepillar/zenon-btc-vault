@@ -372,7 +372,7 @@ to a chain without the one before, and refuses with `ChainJustReorganized`
 until then or when its own chain would move it so. The delivery must also
 prove the refund in the claim's anchor, so a branch mined later on the tip
 that the relayer presented cannot carry the same refund instead. The branch
-that recorded the refund, once a relayer overtook it, must then stay
+that holds the claim's anchor, once a relayer overtook it, must then stay
 heavier than every chain presented for a whole delay after it returns, as
 after the claim, which is what [Racing the delays](#racing-the-delays)
 prices. A branch that ties the public chain at the payload's edge fits a
@@ -1997,15 +1997,15 @@ early delivery or finalization fails before the evidence is read, at 12 and
   public chain's waiting proposal waits out its delay. A branch that forks
   below the full move and reaches the edge first still takes the
   checkpoint, as it could before, even beside shorter proposals that it
-  holds whose delays end with its own, since a finalization takes the
-  highest proposal whose delay has passed; it needs at least 137 private
-  blocks, so every relayer must stall for a day or more first. A forged
-  retarget makes blocks at most about 10 percent harder at a steady block
-  rate, since every header must be later than the checkpoint's median time
-  past, so a branch that ends fewer than 137 blocks above the checkpoint
-  cannot outweigh the public chain's part of a payload. At depth `D` a
-  finalization at the edge moves the checkpoint only `185 - D` blocks, 25
-  at depth 160.
+  holds whose delays end with its own or within the relayers' reaction time
+  before it, since a finalization takes the highest proposal whose delay
+  has passed; it needs at least 137 private blocks, so every relayer must
+  stall for a day or more first. A forged retarget makes blocks at most
+  about 10 percent harder at a steady block rate, since every header must
+  be later than the checkpoint's median time past, so a branch that ends
+  fewer than 137 blocks above the checkpoint cannot outweigh the public
+  chain's part of a payload. At depth `D` a finalization at the edge moves
+  the checkpoint only `185 - D` blocks, 25 at depth 160.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, and the delivery and checkpoint delays. With the
