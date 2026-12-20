@@ -22,9 +22,9 @@ mod u256;
 mod vault;
 
 pub use chain::{
-    compact_header, median_time, BestTip, ChainHashes, ChainHeader, ChainPoint, Depth, Header,
-    HeaderChain, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME,
-    MAX_HEADERS,
+    compact_header, median_time, BestTip, ChainHashes, ChainHeader, ChainPoint, CheckpointPin,
+    Depth, Header, HeaderChain, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE,
+    MAX_FUTURE_BLOCK_TIME, MAX_HEADERS,
 };
 pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;

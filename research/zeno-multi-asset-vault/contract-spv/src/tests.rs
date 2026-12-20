@@ -8,8 +8,8 @@ use std::println;
 use std::vec::Vec;
 
 use vault_spv::{
-    COMPACT_HEADER_SIZE, ChainHashes, ChainPoint, HeaderChain, MAX_FUTURE_BLOCK_TIME, Network,
-    compact_header,
+    COMPACT_HEADER_SIZE, ChainHashes, ChainPoint, CheckpointPin, HeaderChain,
+    MAX_FUTURE_BLOCK_TIME, Network, compact_header,
 };
 use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
@@ -186,16 +186,27 @@ fn proposal_leaves(domain: &mut TestDomain, contract: &Contract, height: u32) ->
 #[test]
 fn the_fixture_starts_at_the_checkpoint_the_contract_derives() {
     // Until the first advance, the contract checks evidence from the
-    // regtest genesis block, which is the fixture's checkpoint.
-    let genesis = ChainPoint::genesis(Network::Regtest).to_bytes();
-    assert_eq!(crate::CHECKPOINT, genesis);
-    // The genesis block's time stands for its missing ancestors, so it is
-    // its own median time past.
-    let time = ChainPoint::genesis(Network::Regtest).time;
-    assert_eq!(crate::CHECKPOINT_ANCESTOR_TIMES, [time; crate::ANCESTORS]);
-    let mut times = [time; vault_spv::ANCESTOR_TIMES + 1];
-    times[1..vault_spv::ANCESTOR_TIMES].copy_from_slice(&crate::CHECKPOINT_ANCESTOR_TIMES);
-    assert_eq!(crate::CHECKPOINT_FLOOR, vault_spv::median_time(&times));
+    // regtest genesis block, which is the fixture's checkpoint. Its record,
+    // ancestors' times and median time past are what the verifier derives
+    // from its header, as a deployment's own test derives them from the
+    // headers that reach back to its checkpoint's period start and tenth
+    // ancestor. The genesis block's time stands for its missing ancestors,
+    // so it is its own median time past.
+    let genesis = ChainPoint::genesis(Network::Regtest);
+    let mut header = [0; vault_spv::HEADER_SIZE];
+    header[..4].copy_from_slice(&1u32.to_le_bytes());
+    header[36..68].copy_from_slice(&unhex(
+        "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a",
+    ));
+    header[68..72].copy_from_slice(&genesis.time.to_le_bytes());
+    header[72..76].copy_from_slice(&genesis.bits.to_le_bytes());
+    header[76..].copy_from_slice(&2u32.to_le_bytes());
+    let pin = CheckpointPin::derive(Network::Regtest, 0, &[header], genesis.chain_work).unwrap();
+    assert_eq!(pin.point, genesis);
+    assert_eq!(crate::CHECKPOINT, pin.point.to_bytes());
+    assert_eq!(crate::CHECKPOINT_ANCESTOR_TIMES, pin.ancestor_times);
+    assert_eq!(crate::CHECKPOINT_FLOOR, pin.floor);
+    let genesis = genesis.to_bytes();
     assert_eq!(bytes("checkpoint"), genesis);
     let mut domain = domain();
     let contract = deploy(&mut domain);

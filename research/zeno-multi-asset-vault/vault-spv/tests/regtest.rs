@@ -7,9 +7,9 @@ use bitcoin::consensus::encode::serialize;
 use bitcoin::hashes::Hash;
 use common::*;
 use vault_spv::{
-    check_csv_refund, check_funding, median_time, BestTip, ChainPoint, Depth, Error, FundingTerms,
-    HeaderChain, Network, RefundTerms, Transaction, TxProof, WitnessProof, ANCESTOR_TIMES,
-    COMPACT_HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
+    check_csv_refund, check_funding, median_time, BestTip, ChainPoint, CheckpointPin, Depth, Error,
+    FundingTerms, HeaderChain, Network, RefundTerms, Transaction, TxProof, WitnessProof,
+    ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
 };
 
 /// Phase A admits funding with one descendant block.
@@ -292,6 +292,75 @@ fn takes_the_median_time_past_from_the_checkpoint_and_its_ancestors() {
         );
     }
     assert_eq!(from_six.times_to(5, &below), None);
+}
+
+#[test]
+fn derives_a_checkpoint_pin_from_linked_headers() {
+    let mut chain = Chain::new();
+    chain.mine_empty(14, 0);
+    let (records, _) = verify(&chain);
+    let from_genesis =
+        HeaderChain::verify(Network::Regtest, genesis(), &records, hashes()).unwrap();
+    let headers: Vec<[u8; HEADER_SIZE]> = chain
+        .blocks
+        .iter()
+        .map(|block| serialize(&block.header).try_into().unwrap())
+        .collect();
+    // A pin from the genesis block up to each height matches what the
+    // verifier derives from the genesis block: the record, and the times
+    // and median time past that `times_to` gives with the genesis block's
+    // time for the missing ancestors.
+    let below = [genesis().time; ANCESTOR_TIMES];
+    for height in 0..=chain.height() {
+        let point = if height == 0 {
+            genesis()
+        } else {
+            from_genesis.point_at(height).unwrap()
+        };
+        let pin = CheckpointPin::derive(
+            Network::Regtest,
+            0,
+            &headers[..=height as usize],
+            point.chain_work,
+        )
+        .unwrap();
+        let times = from_genesis.times_to(height, &below).unwrap();
+        assert_eq!(pin.point, point, "height {height}");
+        assert_eq!(
+            pin.ancestor_times[..],
+            times[1..ANCESTOR_TIMES],
+            "height {height}"
+        );
+        assert_eq!(pin.floor, median_time(&times), "height {height}");
+    }
+    let work = from_genesis.tip().chain_work;
+    let derive = |first: u32, headers: &[[u8; HEADER_SIZE]]| {
+        CheckpointPin::derive(Network::Regtest, first, headers, work)
+    };
+    assert_eq!(derive(0, &[]), Err(Error::Malformed));
+    // Every regtest block below 2,016 belongs to the genesis block's
+    // period, whose first block's time the record keeps.
+    assert_eq!(derive(4, &headers[4..]), Err(Error::Malformed));
+    // Headers that claim to start at the genesis block must start with it.
+    assert_eq!(derive(0, &headers[1..]), Err(Error::Disconnected));
+    let mut unlinked = headers.clone();
+    unlinked[9][4] ^= 1;
+    assert_eq!(derive(0, &unlinked), Err(Error::Disconnected));
+    let mut rebits = headers.clone();
+    rebits[9][72] ^= 1;
+    assert_eq!(derive(0, &rebits), Err(Error::UnexpectedDifficulty));
+    // A checkpoint header whose hash misses its target.
+    let mut missed = headers.clone();
+    let target = U256::from_compact(REGTEST_BITS).unwrap();
+    let last = missed.len() - 1;
+    for nonce in 0u32.. {
+        missed[last][76..].copy_from_slice(&nonce.to_le_bytes());
+        let hash = bitcoin::hashes::sha256d::Hash::hash(&missed[last]).to_byte_array();
+        if U256::from_le_bytes(hash) > target {
+            break;
+        }
+    }
+    assert_eq!(derive(0, &missed), Err(Error::InsufficientProofOfWork));
 }
 
 #[test]

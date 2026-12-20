@@ -231,6 +231,90 @@ impl ChainPoint {
     }
 }
 
+/// What a deployment pins for its checkpoint: the record that
+/// `ChainPoint::to_bytes` makes, the times of the checkpoint's nine nearest
+/// ancestors, oldest first, and its median time past, the first floor on
+/// the headers above it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CheckpointPin {
+    pub point: ChainPoint,
+    pub ancestor_times: [u32; ANCESTOR_TIMES - 1],
+    pub floor: u32,
+}
+
+impl CheckpointPin {
+    /// Derives the pin of the last of `headers`, 80 bytes each, the first
+    /// at `first_height`. Each header must commit to the hash of the one
+    /// before, meet its own target within the network's limit and keep the
+    /// bits of the one before unless it starts a period. The headers must
+    /// reach back to the first block of the checkpoint's period, whose time
+    /// sets the next target, and to its tenth ancestor, or else start at
+    /// the network's genesis block, whose time then stands for the missing
+    /// ancestors, as in `HeaderChain::times_to`. Only the whole chain
+    /// proves the cumulative work, so `chain_work` comes from the caller, as
+    /// a node reports it; the hash and the times follow from the headers.
+    pub fn derive(
+        network: Network,
+        first_height: u32,
+        headers: &[[u8; HEADER_SIZE]],
+        chain_work: U256,
+    ) -> Result<Self, Error> {
+        let last = u32::try_from(headers.len())
+            .ok()
+            .and_then(|count| count.checked_sub(1))
+            .and_then(|above| first_height.checked_add(above))
+            .ok_or(Error::Malformed)?;
+        let period_start = last - last % RETARGET_INTERVAL;
+        let tenth = last.saturating_sub(ANCESTOR_TIMES as u32);
+        if first_height > period_start.min(tenth) {
+            return Err(Error::Malformed);
+        }
+        let pow_limit = network.pow_limit();
+        let mut before: Option<([u8; 32], u32)> = None;
+        for (height, raw) in (first_height..).zip(headers) {
+            let header = Header(raw);
+            let hash = header.hash();
+            match before {
+                None if height == 0 && hash != ChainPoint::genesis(network).hash => {
+                    return Err(Error::Disconnected);
+                }
+                Some((hash, _)) if header.prev_hash() != &hash => {
+                    return Err(Error::Disconnected);
+                }
+                Some((_, bits)) if height % RETARGET_INTERVAL != 0 && header.bits() != bits => {
+                    return Err(Error::UnexpectedDifficulty);
+                }
+                _ => {}
+            }
+            let target = U256::from_compact(header.bits())
+                .filter(|target| *target <= pow_limit)
+                .ok_or(Error::UnexpectedDifficulty)?;
+            if U256::from_le_bytes(hash) > target {
+                return Err(Error::InsufficientProofOfWork);
+            }
+            before = Some((hash, header.bits()));
+        }
+        let time = |height: u32| Header(&headers[(height - first_height) as usize]).time();
+        let times: [u32; ANCESTOR_TIMES + 1] = core::array::from_fn(|index| {
+            let back = (ANCESTOR_TIMES - index) as u32;
+            time(last.saturating_sub(back).max(first_height))
+        });
+        let checkpoint = Header(&headers[headers.len() - 1]);
+        Ok(Self {
+            point: ChainPoint {
+                hash: checkpoint.hash(),
+                height: last,
+                bits: checkpoint.bits(),
+                time: checkpoint.time(),
+                period_start_time: time(period_start),
+                chain_work,
+            },
+            ancestor_times: times[1..ANCESTOR_TIMES].try_into().expect("nine ancestors"),
+            floor: median_time(&times),
+        })
+    }
+}
+
 /// The heaviest tip a contract has accepted so far.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BestTip {
