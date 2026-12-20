@@ -482,6 +482,23 @@ keeps no copy of this receipt; `registrar-spv.md` cites the run from
 [2026-12-20 plasma limit manifest](evidence-archive-manifest-2026-12-20-spv-plasma-limit.json) ·
 [2026-12-20 plasma limit checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-plasma-limit)
 
+On 2026-12-20 a thirty-fourth supplement added the thirty-second devnet run
+with its receipt artifact, and the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas at the same revision. It is the first run
+in which a finalization takes the highest waiting proposal whose delay has
+passed without fork choice, once the presented chain holds it, and a tip
+137 blocks above the checkpoint proposes the full move from any call, so a
+tie at the payload's edge does not hold the checkpoint back. The module
+grew by 645 bytes to code hash `759cae6f…`. The run made the same calls at
+the same inputs with the same evidence sizes as the thirty-first, in the
+same batches, and its proposals and checkpoints held the same blocks. Each
+call cost 2,364 to 7,057 more gas, except the refused finalization with the
+private branch, which cost 42,839 more, and the first instance had 51
+rounds instead of 49. The repository keeps no copy of this receipt;
+`registrar-spv.md` cites both runs from `f9555f8` on.
+[2026-12-20 edge tie manifest](evidence-archive-manifest-2026-12-20-spv-edge-tie.json) ·
+[2026-12-20 edge tie checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-edge-tie)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
