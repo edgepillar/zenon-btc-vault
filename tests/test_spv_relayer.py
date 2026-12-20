@@ -289,6 +289,31 @@ class DecisionTests(unittest.TestCase):
                              "tip, and is not heavier")
         self.assertEqual(decide(node(MAIN, 48, 114), state(48, 110, tip(FORK, 120), full)).action, "behind")
 
+    def test_finalizes_against_a_tie_at_the_payload_edge(self):
+        # One payload holds 14 headers here, so from the checkpoint at 96 it
+        # reaches 110, where the fork's block ties the main chain. The node's
+        # whole chain to 114 is heavier but does not fit, so once block 107's
+        # delay has passed, the relayer finalizes it without fork choice.
+        from vault_evidence import spv_evidence
+        payload = spv_evidence.OVERHEAD["advance_checkpoint"] + 2 + 14 * spv_evidence.COMPACT_HEADER_SIZE
+        chain = node(MAIN, 96, 114)
+        proposal = Proposal(107, MAIN[106].hash, 100)
+        with mock.patch.object(spv_evidence, "MAX_PAYLOAD", payload):
+            action = decide(chain, state(96, 129, tip(FORK, 110), proposal))
+            self.assertEqual((action.action, action.wake_at), ("behind", None))
+            action = decide(chain, state(96, 130, tip(FORK, 110), proposal))
+            self.assertEqual((action.action, action.method, action.checkpoint),
+                             ("overtake", "finalize_checkpoint", 107))
+            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 110)))
+            self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
+                             "waited out its delay, but not the vault's best tip, and is heavier only beyond one "
+                             "payload; its finalization moves the checkpoint without fork choice")
+            # A node whose whole chain is no heavier is behind.
+            action = decide(node(MAIN, 96, 110), state(96, 130, tip(FORK, 110), proposal))
+            self.assertEqual(action.action, "behind")
+            action = decide(chain, state(96, 130, tip(FORK, 114), proposal))
+            self.assertEqual(action.action, "behind")
+
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.
         action = decide(node(MAIN, 108, 114), state(108, blocks=FORK))

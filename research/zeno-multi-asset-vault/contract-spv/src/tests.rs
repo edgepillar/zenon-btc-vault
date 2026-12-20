@@ -22,6 +22,7 @@ const FIXTURE: &str = include_str!("../fixture.txt");
 // vault-spv error indexes that `VaultError::Bitcoin` carries.
 const INSUFFICIENT_PROOF_OF_WORK: u8 = 3;
 const STALE_CHAIN: u8 = 4;
+const EQUAL_WORK_FORK: u8 = 5;
 const BLOCK_NOT_IN_CHAIN: u8 = 6;
 const FUNDING_MISMATCH: u8 = 12;
 const BELOW_CHECKPOINT: u8 = 14;
@@ -1614,6 +1615,90 @@ fn a_full_payload_fits_a_plasma_limit_of_twelve_million() {
     assert!(receipt.gas_used > 10_000_000);
     assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
     assert_eq!(proposed(&mut domain, &contract), 0);
+}
+
+#[test]
+fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
+    // A miner's block at the payload's edge, 185 blocks above the
+    // checkpoint, only ties the public chain there, and a heavier public tip
+    // does not fit one payload.
+    let mut domain = domain();
+    domain.set_plasma_limit(12_000_000);
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let public = extend(&heights(&branch, 1, 8), 225);
+    let private = fork(&heights(&public, 1, 178), 7);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        let evidence = evidence(headers, &[]);
+        let receipt = domain.call(&contract, account, method, (evidence.as_slice(),));
+        (receipt, evidence.len())
+    };
+    // The miner's advance proposes the full move, block 48, which both
+    // chains hold.
+    call(&mut domain, &miner, "advance_checkpoint", &private).0.assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+    at_momentum(&mut domain, 1);
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, 185))
+        .0
+        .assert_error(&bitcoin(EQUAL_WORK_FORK));
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185))
+        .0
+        .assert_error(&VaultError::CheckpointTooEarly);
+    // Once its delay has passed, a chain that holds the proposal finalizes
+    // it without outweighing the miner's tip, and one that does not reach
+    // it cannot.
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 40))
+        .0
+        .assert_error(&bitcoin(STALE_CHAIN));
+    let (receipt, bytes) = call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185));
+    report("finalize_checkpoint, 185 headers, tying the best tip", bytes, &receipt);
+    receipt.assert_success();
+    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
+    assert_eq!(proposed(&mut domain, &contract), 0);
+    // The payload now reaches 233, and the public chain outweighs the tie.
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 49, 233))
+        .0
+        .assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+    call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, 185))
+        .0
+        .assert_error(&bitcoin(STALE_CHAIN));
+}
+
+#[test]
+fn a_tip_near_the_payload_edge_proposes_a_checkpoint_from_any_call() {
+    // An admission that records a best tip 137 blocks above the checkpoint,
+    // with no proposal waiting, proposes the block that an advance over its
+    // chain would, here the full move of 48. One tip lower, it proposes
+    // nothing.
+    let (branch, _) = parts("record");
+    let (admit_headers, admit_proof) = parts("admit");
+    assert_eq!(admit_headers, heights(&branch, 1, admit_headers.len() / 80));
+    let public = extend(&heights(&branch, 1, 8), 129);
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    for (tip, bits) in [(136, 0), (137, 1 << 47)] {
+        let mut domain = domain();
+        domain.set_plasma_limit(12_000_000);
+        let contract = deploy(&mut domain);
+        let relayer = domain.account(0xC3);
+        let alice = domain.account(0xA1);
+        let evidence = evidence(&heights(&public, 1, tip), &admit_proof);
+        let receipt = domain.call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), payout, &evidence),
+        );
+        receipt.assert_success();
+        if tip == 137 {
+            report("admit_funding, 137 headers, proposing block 48", evidence.len(), &receipt);
+        }
+        assert_eq!(proposed(&mut domain, &contract), bits);
+        assert_eq!(proposal_leaves(&mut domain, &contract, 48), (bits != 0, bits != 0));
+    }
 }
 
 #[test]

@@ -24,7 +24,11 @@ relayer's Bitcoin node and returns one action:
   presented can no longer pass fork choice. `advance_checkpoint` presents
   it, and proposes a block where the vault takes one, however few blocks
   the checkpoint moves. Once the lowest proposal's delay has passed,
-  `finalize_checkpoint` does instead;
+  `finalize_checkpoint` does instead, also when only the node's whole
+  chain, beyond one payload, is heavier: the vault finalizes a waiting
+  proposal that a chain holds without fork choice, so a tie at the
+  payload's edge cannot keep the checkpoint, and with it the heavier
+  chain, from moving;
 - `advance`: nothing is proposed and the node's chain lets the checkpoint
   move at least `refresh` blocks, so `advance_checkpoint` proposes a
   checkpoint;
@@ -36,9 +40,10 @@ relayer's Bitcoin node and returns one action:
   after each interval and decides again once its best tip or proposals
   change;
 - `behind`: the vault has seen a chain at least as heavy as the node's, so
-  any evidence from the node would fail fork choice, or the node has no block
-  above the checkpoint while a checkpoint or the best tip is above it. The
-  relayer decides again after each interval;
+  any evidence from the node would fail fork choice and no proposal that it
+  holds has waited out its delay, or the node has no block above the
+  checkpoint while a checkpoint or the best tip is above it. The relayer
+  decides again after each interval;
 - `disconnected`: the node's chain does not hold the vault's checkpoint;
 - `idle`: nothing needs a call.
 
@@ -194,6 +199,12 @@ def decide(chain, state, refresh=MAX_ADVANCE):
     def holds(proposal):
         return proposal.height <= last and chain.block(proposal.height).hash == proposal.hash
 
+    def beyond():
+        # Whether the node's whole chain outweighs the best tip although the
+        # headers that one payload holds do not.
+        return chain.tip_height > last and tip_work + sum(
+            block_work(chain.block(height).header) for height in range(last + 1, chain.tip_height + 1)) > best_work
+
     # The proposals lie on one chain, so the ones the node's chain holds are
     # the lowest.
     held = 0
@@ -229,10 +240,18 @@ def decide(chain, state, refresh=MAX_ADVANCE):
     if proposals:
         due = proposals[0].momentum + CHECKPOINT_DELAY
         if state.momentum >= due:
-            if not heavier:
-                return Action("behind", "The vault has seen a chain at least as heavy as the node's")
             argument = presentation(chain, state.checkpoint)
             target = due_target(proposals)
+            if not heavier:
+                if off_chain and beyond():
+                    # A tie at the payload's edge, for one: the finalization
+                    # raises the checkpoint, and a later advance reaches past
+                    # the best tip.
+                    return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
+                                  "has waited out its delay, but not the vault's best tip, and is heavier only "
+                                  "beyond one payload; its finalization moves the checkpoint without fork choice",
+                                  "finalize_checkpoint", argument, target)
+                return Action("behind", "The vault has seen a chain at least as heavy as the node's")
             if off_chain:
                 return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
                               "has waited out its delay, but not the vault's best tip, and is heavier",
