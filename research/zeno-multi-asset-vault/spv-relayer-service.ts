@@ -27,7 +27,7 @@ import {
 } from "zeno-client"
 import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
-  relay, RevertedCall, type Alert, type Decision, type GasBudget, type Pending, type RelayerIO, type Round,
+  relay, RevertedCall, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
   type VaultView,
 } from "./spv-relayer.js"
 
@@ -333,52 +333,56 @@ async function service(configPath: string): Promise<void> {
     })
   }
 
-  // A storage leaf of the vault, proven against the batch root Settlement
-  // records.
-  const leaf = async (name: string): Promise<string | null> => {
-    const read = await contracts.storage(contract, hex(zenoSelectorV1.storageKey(iface, name, [])), "latest")
+  // A storage leaf of the vault, proven against the root of the batch
+  // `at`, which Settlement records, with the batch it was read at.
+  const leaf = async (name: string, keys: number[], at: number | "latest") => {
+    const read = await contracts.storage(contract, hex(zenoSelectorV1.storageKey(iface, name, keys)), at)
     const { check } = read
     if (!(check.proofs === 1 && check.pathsChecked && check.rootChecked)) throw new Error(`The read of ${name} is not verified`)
-    return read.result.value
+    return { value: read.result.value, batch: read.batchId }
   }
   // The vault's storage quota, proven against the batch root that
   // Settlement records through five leaves: the contract's code hash, source
   // code hash, upgrade policy, owner and quota.
-  const quota = async (): Promise<VaultView["quota"]> => {
+  const quota = async (at: number): Promise<VaultView["quota"]> => {
     if (!contracts.features.storageQuota) return undefined
-    const read = await contracts.contract(contract, "latest")
+    const read = await contracts.contract(contract, at)
     const { check } = read
     if (!(check.proofs === 5 && check.pathsChecked && check.rootChecked)) throw new Error("The read of the quota is not verified")
     if (read.result.quota === null) throw new Error(`No contract holds code at ${contract}`)
     return read.result.quota
   }
   const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
+  // Every leaf of one view comes from the batch of its first read, so a call
+  // that the executor includes between the reads cannot mix two states.
   const view = async (): Promise<VaultView> => {
-    const values: (string | null)[] = []
-    for (const name of [
-      "checkpoint_fields", "checkpoint_hash", "best_hash", "best_work", "pending_fields", "pending_hash",
-      "pending_momentum", "queued_fields", "queued_hash", "queued_momentum",
-    ]) {
-      values.push(await leaf(name))
+    const first = await leaf("checkpoint_fields", [], "latest")
+    const at = first.batch
+    const read = async (name: string, keys: number[] = []) => (await leaf(name, keys, at)).value
+    const fields = first.value
+    // Until the first advance the vault starts at its constant genesis.
+    const checkpoint = fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0)
+    const stored = await read("checkpoint_hash")
+    const bestHash = await read("best_hash")
+    const bestWork = await read("best_work")
+    const bits = await read("proposed")
+    const proposals: Proposal[] = []
+    if (bits !== null) {
+      const set = BigInt(`0x${bits}`)
+      for (let offset = 0; offset < 48; offset += 1) {
+        if (((set >> BigInt(offset)) & 1n) === 0n) continue
+        const height = checkpoint + 1 + offset
+        const hash = await read("proposal_hashes", [height])
+        const proposedAt = await read("proposal_momentums", [height])
+        if (hash === null || proposedAt === null) throw new Error(`The proposal at ${height} is incomplete`)
+        proposals.push({ height, hash, momentum: BigInt(`0x${proposedAt}`) })
+      }
+      if (set >> 48n !== 0n) throw new Error("A proposal lies more than 48 blocks above the checkpoint")
     }
-    const [fields, stored, bestHash, bestWork, pendingFields, pendingHash, proposed, queuedFields, queuedHash, queuedAt] =
-      values
-    // A proposal's three leaves are there together or not at all.
-    const proposal = (what: string, parts: (string | null)[]): Pending | null => {
-      if (parts.every((part) => part === null)) return null
-      const [height, hash, at] = parts
-      if (height === null || hash === null || at === null) throw new Error(`A partial ${what} checkpoint`)
-      return { height: Buffer.from(height, "hex").readUInt32BE(0), hash, momentum: BigInt(`0x${at}`) }
-    }
-    const pending = proposal("pending", [pendingFields, pendingHash, proposed])
-    const queued = proposal("queued", [queuedFields, queuedHash, queuedAt])
-    const bought = await quota()
+    const bought = await quota(at)
     return {
       ...(bought === undefined ? {} : { quota: bought }),
-      // Until the first advance the vault starts at its constant genesis.
-      checkpoint: fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0),
-      checkpointHash: stored, bestHash, bestWork, momentum: await momentum(),
-      pending, queued,
+      checkpoint, checkpointHash: stored, bestHash, bestWork, momentum: await momentum(), proposals,
     }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])

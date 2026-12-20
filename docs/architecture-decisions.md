@@ -64,9 +64,10 @@ becomes final 30 Momentums later unless a heavier chain without it replaces
 the proposal. A miner that mines `D + 1` private blocks must therefore keep
 its branch heavier than every chain relayers present during that delay; the
 design note prices this with the other parameters. A higher block on the
-chain that holds a pending proposal queues behind it and waits out its own
-delay, so a caller who cuts the chain just above the checkpoint cannot hold
-it to one block per delay. On
+chain that holds a proposal waits out its own delay beside it, and no
+proposal on that chain removes another, so a caller who cuts the chain just
+above the checkpoint, or proposes just above another's block, holds back no
+other move. On
 the devnet, a standing relayer, running as its own process under systemd with its own
 account, gas budget and webhook alerts, replaced such a proposal on a
 private branch of Bitcoin Core's blocks with the heavier public chain. A claimed refund waits
