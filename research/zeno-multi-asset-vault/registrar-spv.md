@@ -773,7 +773,7 @@ It differs from the probe in thirteen ways:
   above the checkpoint refuses with `ChainJustReorganized` until
   `DELIVERY_DELAY` Momentums have passed since it, or when its own chain
   would move the best tip so. A recent delivery reads that Momentum for
-  about 21,000 gas, a call that reorganizes the best tip stores it for
+  about 19,000 gas, a call that reorganizes the best tip stores it for
   about 45,000 to 57,000 more, and every other call that presents a new tip
   finds the old one among its last few headers for about 1,700 to 6,000. A
   miner can put off recent deliveries this way, for the price of a branch
