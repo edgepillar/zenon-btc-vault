@@ -103,6 +103,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-queued-proposal.json":
         ("f1b085ef65d143b448a7cd7011c0e640802691b349dd9dca76fcbffc350c7392",
          "manifest-2026-12-20-spv-queued-proposal.json", "SHA256SUMS-2026-12-20-spv-queued-proposal"),
+    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-proposal-list.json":
+        ("088f1eaafbce9c823ec75a929656d62ee601c134ba598c34049f894d790c50e9",
+         "manifest-2026-12-20-spv-proposal-list.json", "SHA256SUMS-2026-12-20-spv-proposal-list"),
 }
 
 
