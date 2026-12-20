@@ -533,6 +533,23 @@ rounds instead of 51. The repository keeps no copy of this receipt;
 [2026-12-20 time floor manifest](evidence-archive-manifest-2026-12-20-spv-time-floor.json) ·
 [2026-12-20 time floor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-time-floor)
 
+On 2026-12-20 a thirty-seventh supplement added the thirty-fifth devnet run
+with its receipt artifact, and the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas at the same revision, `4f9aaf1`. It is the
+first run in which a delivery from evidence above the checkpoint must prove
+the refund in the claim's anchor and waits a whole delivery delay after each
+reorganization of the best tip, so a branch that a relayer overtook cannot
+deliver as soon as it returns. The module grew by 354 bytes to code hash
+`7ba83bbb…`. The run made the same calls at the same inputs with the same
+evidence sizes as the thirty-fourth, and its proposals and checkpoints held
+the same blocks. Each call cost 2,256 to 3,763 more gas, except that the
+three calls that moved the best tip to a chain without the one before cost
+31,982 to 60,718 more and the recent delivery 72,254 more, and the first
+instance again had 50 rounds. The repository keeps no copy of this receipt;
+`registrar-spv.md` cites both runs from `9f1833a` on.
+[2026-12-20 reorganization and anchor manifest](evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json) ·
+[2026-12-20 reorganization and anchor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-reorg-anchor)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
