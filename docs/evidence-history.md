@@ -457,6 +457,18 @@ rounds instead of 48. The repository keeps no copy of this receipt;
 [2026-12-20 proposal cap manifest](evidence-archive-manifest-2026-12-20-spv-proposal-cap.json) ·
 [2026-12-20 proposal cap checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-cap)
 
+On 2026-12-20 a thirty-second supplement added the thirtieth devnet run
+with its receipt artifact. It is the first run in which the relayer also
+ends a wait when the vault's best tip changes, so a best tip that a call on
+a private branch sets during a delay is answered in the next round. The run
+made the same calls at the same inputs with the same evidence sizes as the
+twenty-ninth, in the same batches, and its proposals and checkpoints held
+the same blocks. Every call cost the same gas as there, and the first
+instance had 50 rounds instead of 51. The repository keeps no copy of this
+receipt; `registrar-spv.md` cites the run from `4143fd0` on.
+[2026-12-20 relayer wake manifest](evidence-archive-manifest-2026-12-20-spv-relayer-wake.json) ·
+[2026-12-20 relayer wake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-relayer-wake)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
