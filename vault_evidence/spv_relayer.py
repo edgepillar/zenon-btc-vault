@@ -239,11 +239,13 @@ def decide(chain, state, refresh=MAX_ADVANCE):
                                   "only beyond one payload; no delay has passed",
                                   checkpoint=proposals[0].height, wake_at=due, poll=True)
                 if due_target(proposals) <= top:
+                    # The headers reach the highest proposal it holds, so a
+                    # call that lands after another's delay ends stores that.
                     target = due_target(proposals)
                     return Action("overtake", "The node's chain does not hold every proposed checkpoint and is "
                                   "heavier only beyond one payload; its finalization stores the highest one whose "
                                   "delay has passed, which it holds, without fork choice", "finalize_checkpoint",
-                                  finalization(chain, state.checkpoint, target), target)
+                                  finalization(chain, state.checkpoint, top), target)
             return Action("behind", "The node's chain does not hold every proposed checkpoint and is not heavier "
                           "than the vault's best tip")
         if held and state.momentum >= proposals[0].momentum + CHECKPOINT_DELAY:
@@ -271,7 +273,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
                     return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
                                   "has waited out its delay, but not the vault's best tip, and is heavier only "
                                   "beyond one payload; its finalization moves the checkpoint without fork choice",
-                                  "finalize_checkpoint", finalization(chain, state.checkpoint, target), target)
+                                  "finalize_checkpoint", finalization(chain, state.checkpoint, top), target)
                 return Action("behind", "The vault has seen a chain at least as heavy as the node's")
             argument = presentation(chain, state.checkpoint)
             if off_chain:

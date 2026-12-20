@@ -319,6 +319,14 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(action.action, "behind")
             action = decide(node(MAIN, 107, 114), state(107, 131, tip(FORK, 110)))
             self.assertEqual((action.action, action.method), ("overtake", "advance_checkpoint"))
+            # With block 99's delay passed and block 107's not, the headers
+            # still reach 107, which the vault stores instead if the call
+            # lands after that delay ends.
+            beside = (Proposal(99, MAIN[98].hash, 100), Proposal(107, MAIN[106].hash, 101))
+            action = decide(chain, state(96, 130, tip(FORK, 110), *beside))
+            self.assertEqual((action.action, action.method, action.checkpoint),
+                             ("overtake", "finalize_checkpoint", 99))
+            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
             # The fork's own block 109 waits above the shared block 99. While
             # only block 99's delay has passed, the relayer finalizes it; once
             # block 109's has too, the vault would store that one, which the
