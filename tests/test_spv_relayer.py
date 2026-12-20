@@ -23,12 +23,12 @@ def work(height):
     return 2 * (height + 1)
 
 
-def state(checkpoint, momentum=0, best=None, pending=None, blocks=MAIN):
+def state(checkpoint, momentum=0, best=None, pending=None, blocks=MAIN, queued=None):
     hash_ = blocks[checkpoint - 1].hash if checkpoint else MAIN[0].prev_hash
     return VaultState(
         checkpoint=checkpoint, checkpoint_hash=hash_, checkpoint_work=work(checkpoint), momentum=momentum,
         best_hash=None if best is None else best[0], best_work=None if best is None else best[1],
-        pending=pending)
+        pending=pending, queued=queued)
 
 
 def tip(blocks, height):
@@ -85,8 +85,15 @@ class DecisionTests(unittest.TestCase):
     def test_waits_for_and_finalizes_a_proposal_on_the_nodes_chain(self):
         pending = Pending(113, FORK[112].hash, 100)
         chain = node(FORK, 96, 120)
+        # Something may still queue above block 113, so the relayer reads
+        # its node again rather than sleeping until the delay ends.
         action = decide(chain, state(96, momentum=129, best=tip(FORK, 120), pending=pending), refresh=17)
-        self.assertEqual((action.action, action.checkpoint, action.wake_at, action.evidence), ("wait", 113, 130, None))
+        self.assertEqual((action.action, action.checkpoint, action.wake_at, action.evidence), ("wait", 113, None, None))
+        # Nothing can queue above the full move, so it sleeps until the
+        # delay ends.
+        full = Pending(96, MAIN[95].hash, 100)
+        action = decide(node(MAIN, 48, 114), state(48, momentum=129, best=tip(MAIN, 114), pending=full))
+        self.assertEqual((action.action, action.checkpoint, action.wake_at), ("wait", 96, 130))
         action = decide(chain, state(96, momentum=130, best=tip(FORK, 120), pending=pending))
         self.assertEqual((action.action, action.method, action.checkpoint),
                          ("finalize", "finalize_checkpoint", 113))
@@ -100,30 +107,82 @@ class DecisionTests(unittest.TestCase):
         action = decide(node(FORK, 96, 119), state(96, momentum=130, best=tip(FORK, 120), pending=pending))
         self.assertEqual(action.action, "behind")
 
-    def test_raises_a_short_proposal_to_the_full_move(self):
+    def test_queues_behind_a_short_proposal(self):
         # A caller cut the main chain at 56 to propose block 49, one block
-        # above the checkpoint at 48. The node's chain to 114 reaches the
-        # full move to block 96, which replaces it before its delay ends.
+        # above the checkpoint at 48. The vault leaves it pending and queues
+        # a higher block on the same chain behind it. The node's chain to 114
+        # reaches the full move to block 96.
         pending = Pending(49, MAIN[48].hash, 0)
         chain = node(MAIN, 48, 114)
         action = decide(chain, state(48, momentum=10, best=tip(MAIN, 56), pending=pending))
-        self.assertEqual((action.action, action.method, action.checkpoint), ("raise", "advance_checkpoint", 96))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("queue", "advance_checkpoint", 96))
         self.assertEqual(action.evidence, advance(chain, 48)[0])
-        self.assertEqual(action.reason, "The node's chain holds a pending checkpoint that moves 1 block and "
-                         "reaches the full move")
-        # A shorter chain waits, and reads the node again instead of
-        # sleeping until the delay ends.
-        action = decide(node(MAIN, 48, 100), state(48, momentum=10, best=tip(MAIN, 56), pending=pending))
+        self.assertEqual(action.reason, "The node's chain holds the pending checkpoint and a block 47 blocks above "
+                         "the pending one")
+        # A chain to 100 lets it queue block 93, fewer than 48 blocks above
+        # the pending one, so with the default refresh it reads its node
+        # again instead.
+        shorter = node(MAIN, 48, 100)
+        action = decide(shorter, state(48, momentum=10, best=tip(MAIN, 56), pending=pending))
         self.assertEqual((action.action, action.checkpoint, action.wake_at), ("wait", 49, None))
-        self.assertEqual(action.reason, "The node's chain holds a pending checkpoint that moves 1 block, fewer "
-                         "than 48; its delay has not passed")
-        # A move of at least the refresh interval is one the relayer makes
-        # itself, so it waits out the delay.
-        action = decide(chain, state(48, momentum=10, best=tip(MAIN, 56), pending=pending), refresh=1)
+        action = decide(shorter, state(48, momentum=10, best=tip(MAIN, 56), pending=pending), refresh=1)
+        self.assertEqual((action.action, action.checkpoint), ("queue", 93))
+        # Above its own queued block 93, which moves 44 blocks, it queues
+        # again only for as many more, or for the full move.
+        queued = Pending(93, MAIN[92].hash, 10)
+        action = decide(shorter, state(48, momentum=20, best=tip(MAIN, 100), pending=pending, queued=queued),
+                        refresh=1)
+        self.assertEqual((action.action, action.wake_at), ("wait", None))
+        action = decide(chain, state(48, momentum=20, best=tip(MAIN, 100), pending=pending, queued=queued),
+                        refresh=1)
+        self.assertEqual((action.action, action.checkpoint), ("queue", 96))
+        self.assertEqual(action.reason, "The node's chain holds the pending checkpoint and a block 3 blocks above "
+                         "the queued one")
+        # With the full move queued it sleeps until the pending one's delay
+        # ends, then finalizes it, and the queued one once its own has.
+        queued = Pending(96, MAIN[95].hash, 10)
+        action = decide(chain, state(48, momentum=20, best=tip(MAIN, 114), pending=pending, queued=queued))
         self.assertEqual((action.action, action.wake_at), ("wait", 30))
-        # Once the delay has passed, the short proposal is finalized.
-        action = decide(chain, state(48, momentum=30, best=tip(MAIN, 56), pending=pending))
-        self.assertEqual((action.action, action.checkpoint), ("finalize", 49))
+        action = decide(chain, state(48, momentum=30, best=tip(MAIN, 114), pending=pending, queued=queued))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("finalize", "finalize_checkpoint", 49))
+        action = decide(chain, state(48, momentum=40, best=tip(MAIN, 114), pending=pending, queued=queued))
+        self.assertEqual((action.action, action.checkpoint), ("finalize", 96))
+
+    def test_replaces_a_queued_proposal_off_the_nodes_chain(self):
+        # Block 107 is pending on both branches, and main block 110 is
+        # queued behind it. The node follows the heavier fork, which holds
+        # block 107 but not block 110, so it queues the fork's block 113 in
+        # its place without waiting.
+        pending = Pending(107, MAIN[106].hash, 100)
+        queued = Pending(110, MAIN[109].hash, 101)
+        fork = node(FORK, 96, 120)
+        action = decide(fork, state(96, momentum=102, best=tip(MAIN, 114), pending=pending, queued=queued))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("replace", "advance_checkpoint", 113))
+        self.assertEqual(action.evidence, advance(fork, 96)[0])
+        self.assertEqual(action.reason, "The node's chain holds the pending checkpoint but not the queued one and is "
+                         "heavier than the vault's best tip")
+        # A main node holds both and has nothing to queue.
+        action = decide(node(MAIN, 96, 114), state(96, momentum=102, best=tip(MAIN, 114), pending=pending,
+                                                    queued=queued), refresh=1)
+        self.assertEqual(action.action, "wait")
+        # A fork node lighter than the vault's best tip waits when it holds
+        # the queued block and is behind when it does not. A heavier one too
+        # short to queue above block 107 waits for the finalization, which
+        # presents its chain and drops the queued block.
+        action = decide(node(FORK, 96, 119), state(96, momentum=102, best=tip(FORK, 120), pending=pending,
+                                                    queued=Pending(110, FORK[109].hash, 101)), refresh=1)
+        self.assertEqual(action.action, "wait")
+        lighter = state(96, momentum=102, best=tip(FORK, 120), pending=pending, queued=queued)
+        self.assertEqual(decide(node(FORK, 96, 119), lighter).action, "behind")
+        short = state(96, momentum=102, best=tip(MAIN, 110), pending=pending, queued=queued)
+        action = decide(node(FORK, 96, 113), short)
+        self.assertEqual((action.action, action.wake_at), ("wait", None))
+        self.assertEqual(action.reason, "The node's chain does not hold the queued checkpoint but is too short to "
+                         "queue its own")
+        action = decide(node(FORK, 96, 113), state(96, momentum=130, best=tip(MAIN, 110), pending=pending,
+                                                    queued=queued))
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "finalize_checkpoint", 107))
 
     def test_replaces_a_proposal_off_the_nodes_chain(self):
         # The vault knows the main tip at 114 and holds a proposal of main
@@ -171,11 +230,17 @@ class DecisionTests(unittest.TestCase):
         action = decide(node(MAIN, 104, 110), state(104, best=tip(FORK, 108)))
         self.assertEqual((action.action, action.wake_at), ("wait", None))
         self.assertEqual(action.reason, "The node's chain does not hold the vault's best tip but is too short to advance")
-        # A pending proposal comes first: no advance can present a chain that
-        # holds it, so the node's chain waits out its delay and then
-        # overtakes with the finalization.
+        # Over a pending proposal, an advance presents the chain only by
+        # queueing a higher block, which it does at once. Without one, the
+        # node's chain waits out the delay and then overtakes with the
+        # finalization.
+        action = decide(chain, state(96, momentum=129, best=tip(FORK, 110), pending=Pending(100, MAIN[99].hash, 100)))
+        self.assertEqual((action.action, action.method, action.checkpoint), ("overtake", "advance_checkpoint", 107))
+        self.assertEqual(action.reason, "The node's chain holds the pending checkpoint but not the vault's best tip, "
+                         "and is heavier")
         pending = Pending(107, MAIN[106].hash, 100)
-        self.assertEqual(decide(chain, state(96, momentum=129, best=tip(FORK, 110), pending=pending)).action, "wait")
+        action = decide(chain, state(96, momentum=129, best=tip(FORK, 110), pending=pending))
+        self.assertEqual((action.action, action.wake_at), ("wait", None))
         action = decide(chain, state(96, momentum=130, best=tip(FORK, 110), pending=pending))
         self.assertEqual((action.action, action.method, action.checkpoint),
                          ("overtake", "finalize_checkpoint", 107))
@@ -210,6 +275,11 @@ class DecisionTests(unittest.TestCase):
             decide(chain, state(96, pending=Pending(145, bytes(32), 0)))
         with self.assertRaisesRegex(RegtestError, "32-byte"):
             decide(chain, state(96, pending=Pending(100, bytes(31), 0)))
+        with self.assertRaisesRegex(RegtestError, "only behind a pending one"):
+            decide(chain, state(96, queued=Pending(100, bytes(32), 0)))
+        for height in (100, 99, 145):
+            with self.assertRaisesRegex(RegtestError, "between the pending one"):
+                decide(chain, state(96, pending=Pending(100, bytes(32), 0), queued=Pending(height, bytes(32), 0)))
         with self.assertRaisesRegex(RegtestError, "just above the checkpoint"):
             decide(node(MAIN, 95, 114), state(96))
 
@@ -325,7 +395,12 @@ class CommandTests(unittest.TestCase):
             "nodes": [{"node": 1, "status": "connected", "tip": 120, "chosen": True}], "alerts": [],
         })
         waiting = self.run_main(*checkpoint, "--momentum", "120", *best, *pending, "--refresh", "17")
-        self.assertEqual((waiting["action"], waiting["wakeAt"]), ("wait", "130"))
+        self.assertEqual((waiting["action"], waiting["wakeAt"]), ("wait", None))
+        # A queued checkpoint whose delay has passed too is stored at once.
+        queued = ["--queued-height", "113", "--queued-hash", FORK[112].hash.hex(), "--queued-momentum", "100"]
+        early = ["--pending-height", "110", "--pending-hash", FORK[109].hash.hex(), "--pending-momentum", "90"]
+        both = self.run_main(*checkpoint, "--momentum", "130", *best, *early, *queued)
+        self.assertEqual((both["action"], both["checkpoint"]), ("finalize", 113))
         # Without a stored hash the node's block stands for the checkpoint.
         refreshed = self.run_main("--checkpoint", "96", "--momentum", "0", "--refresh", "17")
         self.assertEqual((refreshed["action"], refreshed["checkpoint"]), ("advance", 113))
@@ -347,6 +422,8 @@ class CommandTests(unittest.TestCase):
     def test_refuses_partial_flags(self):
         with self.assertRaisesRegex(RegtestError, "--pending-momentum"):
             self.run_main("--checkpoint", "96", "--momentum", "0", "--pending-height", "113")
+        with self.assertRaisesRegex(RegtestError, "--queued-momentum"):
+            self.run_main("--checkpoint", "96", "--momentum", "0", "--queued-height", "113")
         with self.assertRaisesRegex(RegtestError, "--best-work"):
             self.run_main("--checkpoint", "96", "--momentum", "0", "--best-hash", FORK[119].hash.hex())
         with self.assertRaisesRegex(RegtestError, "one --rpc-port and one --cookie"):

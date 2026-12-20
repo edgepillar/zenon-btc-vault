@@ -1423,6 +1423,48 @@ fn a_heavier_chain_from_any_call_drops_a_proposal_it_does_not_hold() {
 }
 
 #[test]
+fn a_heavier_chain_drops_a_queued_proposal_it_does_not_hold() {
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        domain.call(
+            &contract,
+            account,
+            method,
+            (evidence(headers, &[]).as_slice(),),
+        )
+    };
+    // The public chain to 8 proposes block 1.
+    call(&mut domain, &relayer, "advance_checkpoint", &shared).assert_success();
+    // A miner's private branch to 17 holds block 1 and queues its own
+    // block 10.
+    let private = fork(&shared, 9);
+    at_momentum(&mut domain, 1);
+    call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
+    // The public chain to 18 is heavier and does not hold that block, so it
+    // queues its own block 11 in its place. Block 1 stays pending.
+    let public = extend(&shared, 10);
+    at_momentum(&mut domain, 2);
+    call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
+    // Once both delays have passed, the private branch still holds block 1
+    // but is lighter than the best tip.
+    at_momentum(&mut domain, 2 + CHECKPOINT_DELAY);
+    call(&mut domain, &miner, "finalize_checkpoint", &private)
+        .assert_error(&bitcoin(STALE_CHAIN));
+    // The public chain's queued block 11 has waited out its own delay, so
+    // the finalization stores it at once and no proposal is left.
+    call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
+    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 11]).is_some());
+    assert_eq!(domain.storage(&contract, &[0x1a, 0, 0, 0, 1]), None);
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 12, 18))
+        .assert_error(&VaultError::NoPendingCheckpoint);
+}
+
+#[test]
 fn a_held_refund_is_replaced_below_the_checkpoint() {
     let mut domain = domain();
     let contract = deploy(&mut domain);

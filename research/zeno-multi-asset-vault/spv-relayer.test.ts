@@ -14,7 +14,7 @@ function view(overrides: Partial<VaultView> = {}): VaultView {
 }
 
 function decision(action: Decision["action"], overrides: Partial<Decision> = {}): Decision {
-  const call = action === "advance" || action === "replace" || action === "raise" || action === "overtake" ||
+  const call = action === "advance" || action === "replace" || action === "queue" || action === "overtake" ||
     action === "finalize"
   return {
     action, method: call ? (action === "finalize" ? "finalize_checkpoint" : "advance_checkpoint") : null,
@@ -104,18 +104,46 @@ test("reads the vault after each interval of a delay and answers a replaced prop
   assert.deepEqual(rounds.map((r) => [r.action, r.pending]), [["wait", 113], ["replace", 115]])
 })
 
-test("reads the node again while a short proposal waits and raises it to the full move", async () => {
-  // A proposal shorter than the refresh interval comes with no wake-up, so
-  // the relayer decides again after each interval instead of sleeping until
-  // the delay ends, and raises the proposal once its chain allows.
+test("reads the node again while a short proposal waits and queues behind it", async () => {
+  // A wait with no wake-up makes the relayer decide again after each
+  // interval instead of sleeping until the delay ends, and it queues a
+  // higher block once its chain allows. The queued proposal's flags reach
+  // the decision, and the round reports its height.
   const pending = { height: 97, hash: HASH, momentum: 299n }
-  const { io, events } = scripted(
-    [view({ pending }), view({ pending })],
-    [decision("wait", { checkpoint: 97 }), decision("raise", { checkpoint: 144 })],
+  const queued = { height: 144, hash: "22".repeat(32), momentum: 301n }
+  const { io, events, argsSeen } = scripted(
+    [view({ pending }), view({ pending }), view({ pending, queued })],
+    [decision("wait", { checkpoint: 97 }), decision("queue", { checkpoint: 144 }), decision("wait", { checkpoint: 97 })],
   )
-  const rounds = await relay(io, { refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "raise" })
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 5_000, timeoutMs: 60_000, until: (d, v) => d.action === "wait" && v.queued != null,
+  })
   assert.deepEqual(events, ["sleep 5000", "submit advance_checkpoint 144"])
-  assert.deepEqual(rounds.map((r) => [r.action, r.target]), [["wait", 97], ["raise", 144]])
+  assert.deepEqual(rounds.map((r) => [r.action, r.target, r.queued]), [["wait", 97, undefined], ["queue", 144, undefined],
+    ["wait", 97, 144]])
+  assert.deepEqual(argsSeen[2].slice(argsSeen[2].indexOf("--queued-height"), argsSeen[2].indexOf("--refresh")), [
+    "--queued-height", "144", "--queued-hash", "22".repeat(32), "--queued-momentum", "301",
+  ])
+})
+
+test("answers a queued proposal that a heavier branch replaced during the wait", async () => {
+  // While it waits for the pending proposal's delay, the queued one changes
+  // under it, and the next round starts at once.
+  const pending = { height: 113, hash: HASH, momentum: 300n }
+  const queued = { height: 115, hash: "33".repeat(32), momentum: 305n }
+  const { io, events } = scripted(
+    [view({ pending }), view({ pending, queued }), view({ pending, queued })],
+    [decision("wait", { checkpoint: 113, wakeAt: "330" }), decision("replace", { checkpoint: 116 })],
+  )
+  io.waitForMomentum = async (at, ms) => {
+    events.push(`wait ${at} for ${ms} ms`)
+    return false
+  }
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "replace",
+  })
+  assert.deepEqual(events, ["wait 330 for 5000 ms", "submit advance_checkpoint 116"])
+  assert.deepEqual(rounds.map((r) => [r.action, r.queued]), [["wait", undefined], ["replace", 115]])
 })
 
 test("sleeps while idle or behind and stops when the node loses the checkpoint", async () => {
@@ -268,14 +296,14 @@ test("answers a proposal that the node's chain does not hold while the budget is
   assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }])
 })
 
-test("withholds a raise while the budget is spent", async () => {
-  // The short proposal still moves the checkpoint, so a raise is not an
-  // answer that a spent budget lets through.
+test("withholds a queue while the budget is spent", async () => {
+  // The short proposal still moves the checkpoint, so a queued block is
+  // not an answer that a spent budget lets through.
   const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
   const pending = { height: 97, hash: HASH, momentum: 299n }
   const { io, events } = scripted(
     [view({ pending }), view({ pending: { height: 113, hash: "22".repeat(32), momentum: 299n } })],
-    [decision("raise", { checkpoint: 144 }), decision("replace", { checkpoint: 116 })], 6)
+    [decision("queue", { checkpoint: 144 }), decision("replace", { checkpoint: 116 })], 6)
   const rounds = await relay(io, {
     refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "replace",
   })
@@ -283,7 +311,7 @@ test("withholds a raise while the budget is spent", async () => {
     "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
     "submit advance_checkpoint 116",
   ])
-  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["raise", null], ["replace", 6]])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["queue", null], ["replace", 6]])
 })
 
 test("overtakes a best tip that the node's chain does not hold while the budget is spent", async () => {
