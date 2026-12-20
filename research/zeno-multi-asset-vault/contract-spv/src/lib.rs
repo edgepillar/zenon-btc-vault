@@ -92,6 +92,17 @@ const PROPOSAL_STEP: u32 = 8;
 /// many proposals wait. No proposal on a chain replaces a lower one, and the
 /// full move is taken beside any number, so at most eight wait at once.
 const MAX_PROPOSALS: u32 = 7;
+/// The most compact headers that one call carries above the checkpoint:
+/// the pinned SDK caps a call payload at 8,192 bytes.
+const PAYLOAD_HEADERS: u32 = 185;
+/// A call that records a best tip at least this far above the checkpoint,
+/// with no proposal waiting, also proposes the block that an advance over
+/// its chain would. A heavier chain must then outweigh that tip within the
+/// rest of one payload, which a branch at the payload's edge can tie and a
+/// branch of harder blocks can outweigh. The proposal keeps the checkpoint
+/// moving: once its delay has passed, a chain that holds it finalizes it
+/// without outweighing the best tip, and the payload reaches higher again.
+const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
 /// Momentums that must pass between a refund's claim and its delivery. A
 /// forged refund on a private branch can be delivered only while no relayer
 /// presents the heavier public chain, and the depositor chooses when to
@@ -402,9 +413,28 @@ mod vault {
         evidence: &'a [u8],
         hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
+        let (chain, proof) = verified(ctx, evidence, hashes)?;
+        chain.check_fork_choice(&best_tip(ctx, chain.base()))?;
+        Ok((chain, proof))
+    }
+
+    /// Checks the evidence's headers from the checkpoint and refuses a
+    /// header more than two hours after the Momentum's time, without fork
+    /// choice. Returns the chain and the rest of the evidence.
+    fn verified<'a>(
+        ctx: &Ctx,
+        evidence: &'a [u8],
+        hashes: &'a mut ChainHashes,
+    ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
         let (headers, proof) = split_evidence(evidence)?;
-        let base = checkpoint(ctx);
-        let best = match (BEST_HASH.may_load(ctx), BEST_WORK.may_load(ctx)) {
+        let chain = HeaderChain::verify(NETWORK, checkpoint(ctx), headers, hashes)?;
+        chain.check_time(ctx.momentum().time)?;
+        Ok((chain, proof))
+    }
+
+    /// The best tip any earlier call presented, or the checkpoint.
+    fn best_tip(ctx: &Ctx, base: &ChainPoint) -> BestTip {
+        match (BEST_HASH.may_load(ctx), BEST_WORK.may_load(ctx)) {
             (Some(hash), Some(chain_work)) => BestTip {
                 hash: hash.to_bytes(),
                 chain_work: Work::from_be_bytes(chain_work.to_be_bytes()),
@@ -413,18 +443,17 @@ mod vault {
                 hash: base.hash,
                 chain_work: base.chain_work,
             },
-        };
-        let chain = HeaderChain::verify(NETWORK, base, headers, hashes)?;
-        chain.check_time(ctx.momentum().time)?;
-        chain.check_fork_choice(&best)?;
-        Ok((chain, proof))
+        }
     }
 
     /// Records a heavier presented tip as the best tip. Every proposal that
     /// the heavier chain does not hold is dropped, whichever call presents
     /// that chain, so a proposal's branch can only move the checkpoint after
-    /// a new proposal's full delay. The proposals lie on one chain, so the
-    /// ones that it holds are the lowest. Returns whether the tip is new.
+    /// a new proposal's full delay, and every proposal that waits lies on
+    /// the best chain. The proposals lie on one chain, so the ones that it
+    /// holds are the lowest. A tip at least `EDGE` blocks above the
+    /// checkpoint with no proposal left also proposes the block that an
+    /// advance over the chain would. Returns whether the tip is new.
     fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) -> bool {
         let tip = chain.tip();
         if BEST_HASH.may_load(ctx) == Some(Hash32::new(tip.hash)) {
@@ -432,10 +461,8 @@ mod vault {
         }
         BEST_HASH.save(ctx, &Hash32::new(tip.hash));
         BEST_WORK.save(ctx, &work(tip.chain_work));
-        let Some(start) = PROPOSED.may_load(ctx) else {
-            return true;
-        };
         let base = chain.base().height;
+        let start = PROPOSED.may_load(ctx).unwrap_or(0);
         let mut bits = start;
         while let Some(height) = highest(bits, base) {
             let hash = PROPOSAL_HASHES.may_load(ctx, &height);
@@ -444,6 +471,17 @@ mod vault {
             }
             drop_proposal(ctx, height);
             bits &= !(1 << (height - base - 1));
+        }
+        if bits == 0 && tip.height >= base.saturating_add(EDGE) {
+            let height = tip
+                .height
+                .saturating_sub(CHECKPOINT_DEPTH)
+                .min(base.saturating_add(MAX_ADVANCE));
+            if let Some(hash) = chain.hash_at(height).filter(|_| height > base) {
+                PROPOSAL_HASHES.save(ctx, &height, &Hash32::new(hash));
+                PROPOSAL_MOMENTUMS.save(ctx, &height, &ctx.momentum().height);
+                bits = 1 << (height - base - 1);
+            }
         }
         if bits != start {
             save_proposed(ctx, bits);
@@ -583,13 +621,17 @@ mod vault {
     }
 
     /// Moves the checkpoint to the highest proposal whose own
-    /// `CHECKPOINT_DELAY` Momentums have passed, if the presented chain
-    /// holds it and passes fork choice. Proposals that the chain does not
-    /// hold are dropped first. Lower proposals go with the old checkpoint,
-    /// and higher ones keep waiting. Reorganizations below the new
-    /// checkpoint can no longer be followed. The finalization keeps the hash
-    /// of a multiple of `MAX_ADVANCE` that the checkpoint passes and drops
-    /// the previous checkpoint's hash unless it is at one.
+    /// `CHECKPOINT_DELAY` Momentums have passed, if the presented chain holds
+    /// it. A chain that passes fork choice becomes the best tip first, which
+    /// drops the proposals it does not hold. A chain that does not is not
+    /// recorded: every proposal that waits lies on the best chain, so a chain
+    /// that holds that proposal finalizes it without outweighing the best
+    /// tip, and a tie at the payload's edge cannot stop the checkpoint. Lower
+    /// proposals go with the old checkpoint, and higher ones keep waiting.
+    /// Reorganizations below the new checkpoint can no longer be followed.
+    /// The finalization keeps the hash of a multiple of `MAX_ADVANCE` that
+    /// the checkpoint passes and drops the previous checkpoint's hash unless
+    /// it is at one.
     #[method]
     pub fn finalize_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         // Proposals come later the higher they are, so the lowest one's
@@ -606,23 +648,34 @@ mod vault {
             return Err(VaultError::CheckpointTooEarly);
         }
         let mut hashes = ChainHashes::new();
-        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
-        accept(ctx, &chain);
+        let (chain, _) = verified(ctx, evidence, &mut hashes)?;
+        let choice = chain.check_fork_choice(&best_tip(ctx, chain.base()));
+        if choice.is_ok() {
+            accept(ctx, &chain);
+        }
         let bits = PROPOSED
             .may_load(ctx)
             .ok_or(VaultError::PendingCheckpointDropped)?;
         let base = chain.base().height;
         let mut rest = bits;
         let height = loop {
-            let height = highest(rest, base).ok_or(VaultError::CheckpointTooEarly)?;
+            // The chain dropped every proposal, and one at the edge may have
+            // taken their place.
+            let height = highest(rest, base).ok_or(VaultError::PendingCheckpointDropped)?;
             let momentum = PROPOSAL_MOMENTUMS.may_load(ctx, &height).unwrap_or(now);
             if now >= momentum.saturating_add(CHECKPOINT_DELAY) {
                 break height;
             }
             rest &= !(1 << (height - base - 1));
         };
-        let point = chain.point_at(height).ok_or(VaultError::Checkpoint)?;
-        if PROPOSAL_HASHES.may_load(ctx, &height) != Some(Hash32::new(point.hash)) {
+        let point = chain.point_at(height);
+        let stored = PROPOSAL_HASHES.may_load(ctx, &height);
+        if point.is_none_or(|point| stored != Some(Hash32::new(point.hash))) {
+            // A chain without fork choice must hold the proposal.
+            choice?;
+        }
+        let point = point.ok_or(VaultError::Checkpoint)?;
+        if stored != Some(Hash32::new(point.hash)) {
             return Err(VaultError::PendingCheckpointDropped);
         }
         // A checkpoint moves at most `MAX_ADVANCE` blocks, so it passes at
