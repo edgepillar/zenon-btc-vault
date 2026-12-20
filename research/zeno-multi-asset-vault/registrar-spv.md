@@ -914,10 +914,15 @@ times and the two nearest ancestors' times, and a leaf that only a
 finalization reads and writes keeps the seven before them: a finalization
 pays about 14,000 to 16,000 more than with the Momentum's own leaf, and a
 delivery above the checkpoint about 23,400 less. The floor's check adds
-about 5 gas per header, and the larger modules 12,618 gas to every call
-since `8060df7`. The figures below include all of it, for the module at
-`38b6cc7`; they appear in that revision's `spv-vault` job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50643265962/job/156268055830)
+about 5 gas per header. Storing the Momentum of each reorganization of the
+best tip in a leaf of its own adds about 45,000 to 57,000 gas to the call
+that reorganizes it and about 19,000 to a delivery above the checkpoint,
+which reads it, and finding the old tip among a chain's last headers adds
+up to about 6,000 to every other call that presents a new tip. The larger
+modules add 14,274 gas to every call since `8060df7`. The figures below
+include all of it, for the module at `633ab98`; they appear in that
+revision's `spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50663708525/job/156331986110)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
