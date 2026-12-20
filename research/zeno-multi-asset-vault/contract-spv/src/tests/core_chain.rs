@@ -615,3 +615,187 @@ fn a_tie_at_the_payload_edge_cannot_deliver_as_the_checkpoint_moves() {
     at_momentum(&mut domain, moved + MOVE_DELAY);
     deliver(&mut domain).assert_error(&bitcoin(STALE_CHAIN));
 }
+
+#[test]
+fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
+    // A miner's branch holds the refund at 108, which the public chain
+    // leaves out. A relayer presents the heavier public chain once after the
+    // claim and then stays quiet. Outweighing that tip later is not enough:
+    // a delivery from evidence above the checkpoint waits `DELIVERY_DELAY`
+    // after the best tip last moved to a chain without the one before, so
+    // the branch must stay heavier than every chain presented for a whole
+    // delay, as after the claim.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let txid = core_hash("funding_txid");
+    advance_past_maturity(&mut domain, &contract);
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "admit_funding",
+            admission(alice.address(), &admit),
+        )
+        .assert_success();
+    register(&mut domain, &contract);
+    let private = extend(&heights(&main, 1, REFUND_HEIGHT + 6), 30);
+    let public = fork(&heights(&main, 1, REFUND_HEIGHT - 1), 30);
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(
+            &contract,
+            &miner,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &alice,
+            "claim_refund",
+            (txid, 0u32, core_hash("refund_block"), revision),
+        )
+        .assert_success();
+    let claimed = CHECKPOINT_DELAY;
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let present = |domain: &mut TestDomain, account: &Account, chain: &[u8], tip: usize| {
+        let evidence = evidence(&heights(chain, FIRST_CHECKPOINT + 1, tip), &[]);
+        domain.call(
+            &contract,
+            account,
+            "advance_checkpoint",
+            (evidence.as_slice(),),
+        )
+    };
+    let deliver = |domain: &mut TestDomain, tip: usize| {
+        let delivery = evidence(
+            &heights(&private, FIRST_CHECKPOINT + 1, tip),
+            &core("refund_proof"),
+        );
+        domain.call(
+            &contract,
+            &miner,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, delivery.as_slice()),
+        )
+    };
+    // The relayer's chain outweighs the miner's tip and drops the refund.
+    at_momentum(&mut domain, claimed + 1);
+    present(&mut domain, &relayer, &public, REFUND_HEIGHT + 8).assert_success();
+    // Once the claim's delay has passed, the miner's branch outweighs that
+    // tip but has not been the best tip for a delay.
+    at_momentum(&mut domain, claimed + DELIVERY_DELAY);
+    deliver(&mut domain, REFUND_HEIGHT + 10).assert_error(&VaultError::ChainJustReorganized);
+    // Presenting the branch starts that delay, and the relayer answers
+    // within it.
+    let returned = claimed + DELIVERY_DELAY + 1;
+    at_momentum(&mut domain, returned);
+    present(&mut domain, &miner, &private, REFUND_HEIGHT + 10).assert_success();
+    at_momentum(&mut domain, returned + DELIVERY_DELAY - 1);
+    deliver(&mut domain, REFUND_HEIGHT + 10).assert_error(&VaultError::ChainJustReorganized);
+    present(&mut domain, &relayer, &public, REFUND_HEIGHT + 12).assert_success();
+    at_momentum(&mut domain, returned + DELIVERY_DELAY);
+    deliver(&mut domain, REFUND_HEIGHT + 10).assert_error(&bitcoin(STALE_CHAIN));
+    // A branch that stays the best tip for a whole delay, with no relayer
+    // answering, delivers: that delay is what relayers must cover.
+    let again = returned + DELIVERY_DELAY + 1;
+    at_momentum(&mut domain, again);
+    present(&mut domain, &miner, &private, REFUND_HEIGHT + 14).assert_success();
+    at_momentum(&mut domain, again + DELIVERY_DELAY - 1);
+    deliver(&mut domain, REFUND_HEIGHT + 14).assert_error(&VaultError::ChainJustReorganized);
+    at_momentum(&mut domain, again + DELIVERY_DELAY);
+    deliver(&mut domain, REFUND_HEIGHT + 14).assert_success();
+}
+
+#[test]
+fn a_recent_delivery_proves_the_refund_in_its_anchor() {
+    // The refund recorded at 108 also confirms at 109 on Core's heavier
+    // fork, which a relayer presents without a hold. A block mined later on
+    // the best tip could hold the same refund just as well, so a recent
+    // delivery must prove the claim's anchor. A refund that a
+    // reorganization moved is held, re-anchored and claimed again first.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let fork = core("fork_headers");
+    let txid = core_hash("funding_txid");
+    advance_past_maturity(&mut domain, &contract);
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .assert_success();
+    register(&mut domain, &contract);
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(&contract, &relayer, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("refund_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let presented = CHECKPOINT_DELAY + 1;
+    at_momentum(&mut domain, presented);
+    let heavier = evidence(&heights(&fork, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 7), &[]);
+    domain
+        .call(&contract, &relayer, "advance_checkpoint", (heavier.as_slice(),))
+        .assert_success();
+    let reconfirmed = evidence(
+        &heights(&fork, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 7),
+        &core("reconfirmed_proof"),
+    );
+    let deliver = |domain: &mut TestDomain, claim_input: u64| {
+        domain.call(
+            &contract,
+            &alice,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, reconfirmed.as_slice()),
+        )
+    };
+    at_momentum(&mut domain, presented + DELIVERY_DELAY);
+    deliver(&mut domain, claim_input).assert_error(&VaultError::RefundAnchorMismatch);
+    // The hold cancels the claim, and the re-anchored refund is claimed
+    // again and waits a whole delay.
+    domain
+        .call(&contract, &relayer, "hold_bitcoin_refund", (txid, 0u32, revision, heavier.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "reanchor_bitcoin_refund",
+            (txid, 0u32, revision, reconfirmed.as_slice()),
+        )
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("reanchor_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    at_momentum(&mut domain, presented + 2 * DELIVERY_DELAY - 1);
+    deliver(&mut domain, claim_input).assert_error(&VaultError::DeliveryTooEarly);
+    at_momentum(&mut domain, presented + 2 * DELIVERY_DELAY);
+    deliver(&mut domain, claim_input).assert_success();
+}

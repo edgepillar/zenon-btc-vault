@@ -137,8 +137,12 @@ const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
 /// forged refund on a private branch can be delivered only while no relayer
 /// presents the heavier public chain, and the depositor chooses when to
 /// claim and approve. The delay gives relayers that time: once the public
-/// chain is the best tip, the forged chain is stale for the approval. The
-/// regtest fixture uses about ten minutes of Momentums.
+/// chain is the best tip, the forged chain is stale for the approval. A
+/// delivery from evidence above the checkpoint proves the claim's anchor and
+/// also waits as long after the best tip last moved to a chain without the
+/// one before, so a branch that a relayer overtook must outweigh the public
+/// chain again for a whole delay, not only the tip that the relayer last
+/// presented. The regtest fixture uses about ten minutes of Momentums.
 pub const DELIVERY_DELAY: u64 = 60;
 /// Momentums that a delivery from evidence above the checkpoint waits after
 /// the checkpoint moves. A branch that ties the public chain at the
@@ -270,6 +274,12 @@ mod vault {
     #[storage(0x1f)]
     const CHECKPOINT_ANCESTORS: Item<[u8; 28]> = Item::new();
 
+    /// The Momentum height at which the best tip last moved to a chain that
+    /// does not hold the one before, from which a recent delivery waits
+    /// `DELIVERY_DELAY`.
+    #[storage(0x20)]
+    const REORGANIZED: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -336,6 +346,10 @@ mod vault {
         PendingCheckpointDropped = 30,
         /// `MOVE_DELAY` Momentums have not passed since the checkpoint moved.
         CheckpointJustMoved = 31,
+        /// `DELIVERY_DELAY` Momentums have not passed since the best tip
+        /// moved to a chain without the one before, or the call's chain
+        /// would move it so.
+        ChainJustReorganized = 32,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -541,11 +555,16 @@ mod vault {
     /// the best chain. The proposals lie on one chain, so the ones that it
     /// holds are the lowest. A tip at least `EDGE` blocks above the
     /// checkpoint with no proposal left also proposes the block that an
-    /// advance over the chain would. Returns whether the tip is new.
+    /// advance over the chain would. A chain without the old best tip records
+    /// the Momentum as a reorganization. Returns whether the tip is new.
     fn accept(ctx: &mut Ctx, chain: &HeaderChain<'_>) -> bool {
         let tip = chain.tip();
-        if BEST_HASH.may_load(ctx) == Some(Hash32::new(tip.hash)) {
+        let best = BEST_HASH.may_load(ctx);
+        if best == Some(Hash32::new(tip.hash)) {
             return false;
+        }
+        if best.is_some_and(|best| !chain.holds(&best.to_bytes())) {
+            REORGANIZED.save(ctx, &ctx.momentum().height);
         }
         BEST_HASH.save(ctx, &Hash32::new(tip.hash));
         BEST_WORK.save(ctx, &work(tip.chain_work));
@@ -1419,13 +1438,30 @@ mod vault {
         }
         let mut hashes = ChainHashes::new();
         let (chain, proof) = verified(ctx, &base, evidence, &mut hashes)?;
-        chain.check_fork_choice(&best_tip(ctx, chain.base()))?;
+        let best = best_tip(ctx, chain.base());
+        chain.check_fork_choice(&best)?;
+        // A chain that a relayer overtook delivers only once it has stayed
+        // the best tip for a whole delay, as it must after the claim.
+        if !chain.holds(&best.hash)
+            || REORGANIZED
+                .may_load(ctx)
+                .is_some_and(|moved| ctx.momentum().height < moved.saturating_add(DELIVERY_DELAY))
+        {
+            return Err(VaultError::ChainJustReorganized);
+        }
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,
         )?;
         if inclusion.txid != refund.to_bytes() {
             return Err(VaultError::InvalidBitcoinRefund);
+        }
+        // The same refund in a block that a branch mined later on the best
+        // tip would deliver without racing the public chain, so a recent
+        // delivery proves the claim's anchor. A refund that a reorganization
+        // moved is held, re-anchored and claimed again first.
+        if REFUND_ANCHORS.may_load(ctx, &outpoint) != Some(Hash32::new(inclusion.block_hash)) {
+            return Err(VaultError::RefundAnchorMismatch);
         }
         let tip = chain.tip();
         let mut hash = Sha3_256::new_with_prefix(b"zenon-btc-vault/spv-refund-delivery/v1\0");

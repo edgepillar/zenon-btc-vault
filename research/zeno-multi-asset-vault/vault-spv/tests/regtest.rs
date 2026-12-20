@@ -386,6 +386,27 @@ fn derives_a_checkpoint_pin_from_linked_headers() {
 }
 
 #[test]
+fn tells_which_blocks_a_chain_holds() {
+    let mut chain = Chain::new();
+    chain.mine_empty(6, 0);
+    let mut branch = chain.truncated(3);
+    branch.mine_empty(4, 1);
+    let (records, _) = verify(&chain);
+    let main = HeaderChain::verify(Network::Regtest, genesis(), &records, hashes()).unwrap();
+    let hash =
+        |chain: &Chain, height: usize| chain.blocks[height].header.block_hash().to_byte_array();
+    // The checkpoint and every block above it, but no block of another
+    // branch.
+    for height in 0..=6 {
+        assert!(main.holds(&hash(&chain, height)), "height {height}");
+    }
+    for height in 4..=7 {
+        assert!(!main.holds(&hash(&branch, height)), "height {height}");
+    }
+    assert!(main.holds(&hash(&branch, 3)));
+}
+
+#[test]
 fn refuses_a_short_chain() {
     let scenario = Scenario::new(COMMITMENT);
     // The funding block as the tip has no descendant.
