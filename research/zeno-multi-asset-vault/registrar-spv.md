@@ -932,9 +932,9 @@ which reads it, and reading the claim's anchor there adds about 51,000
 more. Finding the old tip among a chain's headers adds up to about 11,000
 to every other call that presents a new tip. The larger modules add 14,874
 gas to every call since `8060df7`. The figures below include all of it,
-for the module at `633ab98`; they appear in that revision's `spv-vault`
+for the module at `4f9aaf1`; they appear in that revision's `spv-vault`
 job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50663708525/job/156331986110)
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50665800365/job/156338565778)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
