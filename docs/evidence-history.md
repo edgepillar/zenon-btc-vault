@@ -469,6 +469,19 @@ receipt; `registrar-spv.md` cites the run from `4143fd0` on.
 [2026-12-20 relayer wake manifest](evidence-archive-manifest-2026-12-20-spv-relayer-wake.json) ·
 [2026-12-20 relayer wake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-relayer-wake)
 
+On 2026-12-20 a thirty-third supplement added the thirty-first devnet run
+with its receipt artifact. It is the first run in which the relayer service
+requires a plasma limit of at least 12 million, which a checkpoint call over
+a full payload of headers needs, and its calls carry one. The run made the
+same calls at the same inputs with the same evidence sizes and gas as the
+thirtieth, and its proposals and checkpoints held the same blocks. The
+calls from the first instance's finalization of block 96 on ran one batch
+later, and the first instance had 49 rounds instead of 50. The repository
+keeps no copy of this receipt; `registrar-spv.md` cites the run from
+`e8ce66c` on.
+[2026-12-20 plasma limit manifest](evidence-archive-manifest-2026-12-20-spv-plasma-limit.json) ·
+[2026-12-20 plasma limit checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-plasma-limit)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
