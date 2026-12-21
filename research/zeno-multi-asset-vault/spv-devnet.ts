@@ -37,6 +37,7 @@ import {
 } from "../src/devnet.js"
 import {
   PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
+  type Tracked,
 } from "./lib.js"
 import type { Alert, Round } from "./spv-relayer.js"
 
@@ -225,6 +226,21 @@ async function python<T>(args: string[]): Promise<T> {
   return JSON.parse(lines[lines.length - 1]) as T
 }
 
+// A deployment's batch reaches Settlement about four minutes after its pending
+// receipt, close to the 300 s that the devnet's tracker allows for "latest"
+// from the call that waits. The flow therefore waits for "pending" first and
+// allows "latest" that long twice; a failed receipt still fails at once.
+async function deployedAt(tracked: Tracked): Promise<ReceiptResult> {
+  await tracked.at("pending")
+  try {
+    return await tracked.at("latest")
+  } catch (e) {
+    if (!(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
+    console.log(`${e.message}; waiting once more`)
+    return await tracked.at("latest")
+  }
+}
+
 async function deploy(ctx: Ctx, storage = VAULT_STORAGE): Promise<Vault> {
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
@@ -238,7 +254,7 @@ async function deploy(ctx: Ctx, storage = VAULT_STORAGE): Promise<Vault> {
     await send(user, api.deployContractChunk(DOMAIN_ID, plan.codeHash, chunk.index, chunk.chunkHash, chunk.data))
   }
   const { hash } = await send(user, api.deployContractFinalize(DOMAIN_ID, plan.codeHash, plan.fee))
-  const deployed = await track(ctx, "immutable SPV-checked vault", hash, (r) => expectStatus(r, "SUCCESS")).at("latest")
+  const deployed = await deployedAt(track(ctx, "immutable SPV-checked vault", hash, (r) => expectStatus(r, "SUCCESS")))
   const vault: Vault = {
     contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash: hex(sha3(wasm)), deployFee: plan.fee,
     wasmBytes: wasm.length, chunks: plan.chunkCount, deployInput: deployed.globalInputIndex,
