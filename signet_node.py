@@ -30,6 +30,7 @@ KEEP_BLOCKS = 288
 # A node with fewer outbound peers may follow a tip that the network has left.
 MIN_PEERS = 4
 PROGRESS_SECONDS = 60
+PRUNE_SECONDS = 30 * 60
 
 
 def synced(info, peers):
@@ -135,7 +136,9 @@ def sync(bitcoind, datadir, *, timeout_seconds, dbcache, prune):
         # resumes from a data directory of about the same size.
         pruned = None
         if prune and info["blocks"] > KEEP_BLOCKS:
-            pruned = rpc.call("pruneblockchain", info["blocks"] - KEEP_BLOCKS)
+            # Deleting the block files of a first sync, about 26 GB, takes
+            # longer than an ordinary call.
+            pruned = rpc.call("pruneblockchain", info["blocks"] - KEEP_BLOCKS, timeout=PRUNE_SECONDS)
             info = rpc.call("getblockchaininfo")
         tip = rpc.call("getblockheader", info["bestblockhash"])
         return {
