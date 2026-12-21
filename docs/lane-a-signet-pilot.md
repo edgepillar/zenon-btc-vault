@@ -130,6 +130,12 @@ The run also showed why two changes were needed:
 - **Isolated Zenon leg.** The Zenon side ran on one producer without peers.
   After each Bitcoin refund confirmed, the node skipped ahead to the refund
   lock's expiry for the reclaim. A public Zenon network remains open.
+- **Zenon locks that were too short.** Both pilots locked the ZNN for three
+  hours. Their refunds confirmed in time, but with a six-block CSV delay the
+  depositor needs about ten hours to be safe from a counterparty that waits for
+  the lock to expire. The depositor now
+  [checks this before it signs](architecture-decisions.md#lane-a-lock-order),
+  and later runs lock for twelve hours.
 - **Easy Signet conditions.** The vaults held 3,000 and 2,500 sats, and
   Signet's mempool was nearly empty. The fee bump replaced a child that would
   have confirmed anyway, so the runs met no fee competition, and they met no

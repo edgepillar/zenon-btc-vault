@@ -1,6 +1,7 @@
 """Evaluate the block and time budgets for the Lane A research profile."""
 
 from dataclasses import dataclass
+from math import exp
 from typing import Optional
 
 from regtest import require
@@ -53,14 +54,63 @@ class DisclosureBudget:
                 "The Bitcoin wait is shorter than its planned blocks")
 
 
-def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget,
-                              genesis=REGTEST_GENESIS):
-    """Check the approved PTLC on both sides of the Bitcoin funding read.
+def late_probability(blocks, seconds, block_seconds):
+    """The chance that `blocks` more blocks take longer than `seconds`, if they arrive independently, one every
+    `block_seconds` on average."""
+    expected = seconds / block_seconds
+    term = total = 1.0
+    for count in range(1, blocks):
+        term *= expected / count
+        total += term
+    return exp(-expected) * total
 
-    The observer reads the named lock and the frontier from one validated
-    state view. Bitcoin's separate time budget includes relay, fee recovery,
-    confirmation and observation.
+
+def block_wait_seconds(blocks, block_seconds, tolerance):
+    """The shortest whole number of seconds that `blocks` more blocks outlast with a chance of at most
+    `tolerance`."""
+    low, high = 0, block_seconds
+    while late_probability(blocks, high, block_seconds) > tolerance:
+        low, high = high, 2 * high
+    while high - low > 1:
+        middle = (low + high) // 2
+        if late_probability(blocks, middle, block_seconds) > tolerance:
+            low = middle
+        else:
+            high = middle
+    return high
+
+
+@dataclass(frozen=True)
+class RefundBudget:
+    """What the depositor assumes about its CSV refund before it signs.
+
+    The refund confirms in one of its first `refund_inclusion_blocks` valid blocks and needs
+    `refund_confirmations`. `bitcoin_block_seconds` is the slowest average interval to plan for, and `tolerance`
+    the accepted chance that the blocks still take longer.
     """
+
+    refund_inclusion_blocks: int
+    refund_confirmations: int
+    zenon_claim_seconds: int
+    bitcoin_block_seconds: int
+    tolerance: float
+
+    def __post_init__(self):
+        require(all(type(value) is int and value > 0 for value in (
+            self.refund_inclusion_blocks, self.refund_confirmations,
+            self.zenon_claim_seconds, self.bitcoin_block_seconds,
+        )), "Lane A refund budgets must be positive integers")
+        require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3,
+                "The refund budget must accept a small chance of slow blocks")
+
+    def seconds(self, blocks_to_maturity):
+        """The time from now until the refund has confirmed and a late Zenon claim could still follow."""
+        blocks = blocks_to_maturity + self.refund_inclusion_blocks + self.refund_confirmations - 2
+        return block_wait_seconds(blocks, self.bitcoin_block_seconds, self.tolerance) + self.zenon_claim_seconds
+
+
+def observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis):
+    """The Bitcoin tip, read while the approved Zenon lock stayed in place."""
     require(approved_lock.expiry is not None and withdrawal.source_network == f"zenon:{approved_lock.chain_id}" and
             withdrawal.outbox_id == approved_lock.ptlc_id, "The Bitcoin registration differs from the approved Zenon PTLC")
 
@@ -72,6 +122,32 @@ def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observ
     require_current_lock()
     tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
     require_current_lock()
+    return tip_height
+
+
+def require_refund_first(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget, genesis=REGTEST_GENESIS):
+    """The depositor's check before it signs: its refund must confirm before the Zenon lock can expire.
+
+    Once the depositor has signed, only the counterparty decides when to complete the payout. If the lock expired
+    first, the counterparty could reclaim the ZNN and then still take the BTC, until the refund confirms. No check
+    that the counterparty runs protects the depositor from that.
+    """
+    tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
+    blocks_to_maturity = max(1, funding.height + REFUND_DELAY - tip_height)
+    require(approved_lock.timestamp + budget.seconds(blocks_to_maturity) < approved_lock.expiry,
+            "The Zenon lock could expire before the depositor's refund confirms")
+    return tip_height
+
+
+def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget,
+                              genesis=REGTEST_GENESIS):
+    """Check the approved PTLC on both sides of the Bitcoin funding read, before the payout is completed.
+
+    The observer reads the named lock and the frontier from one validated
+    state view. Bitcoin's separate time budget includes relay, fee recovery,
+    confirmation and observation.
+    """
+    tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
     refund_height = funding.height + REFUND_DELAY
     payout_ready_height = tip_height + budget.bitcoin_inclusion_blocks + budget.payout_confirmations - 1
     require(payout_ready_height < refund_height, "Bitcoin payout confirmation budget reaches CSV maturity")

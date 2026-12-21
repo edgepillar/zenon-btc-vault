@@ -36,7 +36,7 @@ func TestVaultLaneAUnlockReorg(t *testing.T) {
 }
 
 func TestVaultLaneAAdaptor(t *testing.T) {
-	for _, scenario := range []string{"even", "odd", "refund", "reorg_after_disclosure"} {
+	for _, scenario := range []string{"even", "odd", "refund", "late_completion", "reorg_after_disclosure"} {
 		t.Run(scenario, func(t *testing.T) {
 			runLaneANode(t, t.TempDir(), nil, "", false, scenario)
 		})
@@ -94,9 +94,11 @@ func TestVaultLaneAAbruptRecovery(t *testing.T) {
 func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashReceipt string, rollbackAfterReceive bool, adaptorScenario string) {
 	t.Helper()
 	const (
-		chainID   uint64 = 1777
-		genesis   int64  = 1_700_000_000
-		expiresAt int64  = genesis + 180
+		chainID uint64 = 1777
+		genesis int64  = 1_700_000_000
+		// Long enough for the depositor's refund to confirm first, which the
+		// Bitcoin leg checks before the depositor signs.
+		expiresAt int64 = genesis + 600
 	)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -450,6 +452,21 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			}{observeTiming(lock.Hash), offer.Point}); err != nil {
 				t.Fatal(err)
 			}
+			if adaptorScenario == "late_completion" {
+				var presigned struct {
+					Status string `json:"status"`
+				}
+				if err := decoder.Decode(&presigned); err != nil || presigned.Status != "presigned" {
+					t.Fatalf("read the depositor's presignature: %q %v", presigned.Status, err)
+				}
+				for produce().Momentum.TimestampUnix < uint64(expiresAt) {
+				}
+				_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", lock.Hash))
+				receivePayout(reclaim, locker, firstAmount)
+				if err := json.NewEncoder(request).Encode(map[string]string{"reclaimed": reclaim.Hash.String()}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var result struct {
 				Status   string `json:"status"`
 				Height   uint64 `json:"height"`
@@ -497,6 +514,15 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			extractedPoint, err := crypto.BIP340Pubkey(secret)
 			if err != nil || !bytes.Equal(extractedPoint[:], stored.PointLock) {
 				t.Fatal("the confirmed Bitcoin witness did not open the selected Zenon point")
+			}
+			if adaptorScenario == "late_completion" {
+				// The depositor learns the scalar, but the lock that it opens is gone.
+				if entry(lock.Hash) != nil || balance(locker.Address) != lockerStart ||
+					balance(recipient.Address) != recipientStart || balance(types.PtlcContract) != contractStart {
+					t.Fatal("the locker must hold its ZNN again after the late Bitcoin payout")
+				}
+				t.Logf("the lock expired before the refund could confirm: the counterparty reclaimed the ZNN and then took the BTC in %s", result.Txid)
+				return
 			}
 			message := ptlc.UnlockMessageHash(chainID, ptlc.PointTypeBIP340, lock.Hash, recipient.Address)
 			var wrongKey, aux [32]byte

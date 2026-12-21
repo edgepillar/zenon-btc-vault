@@ -121,6 +121,8 @@ Two [Signet pilots](lane-a-signet-pilot.md) repeated the payout and the
 refund with the Bitcoin leg on the public Signet and wall-clock Momentums on
 the isolated node. The second also bumped the payout's fee.
 
+Before it signs, the depositor checks that the Zenon lock
+[outlasts its refund](architecture-decisions.md#lane-a-lock-order).
 The harness budgets Bitcoin inclusion and confirmation against CSV and
 time for the Zenon claim against `ExpirationTime`. A completed signature
 can expose the scalar to anyone with the presignature before confirmation.
