@@ -30,12 +30,10 @@ import (
 
 const (
 	signetPilotChainID uint64 = 1777
-	// Each lock runs for three hours of wall-clock time. The Bitcoin leg's
-	// budget plans an hour for the payout to confirm and a quarter of an
-	// hour for the unlock, and the refund matures six Signet blocks after
-	// the funding, about an hour, so both finish well before either lock
-	// expires.
-	signetPilotLockSeconds int64 = 3 * 60 * 60
+	// Each lock runs for twelve hours of wall-clock time. The depositor signs
+	// only under a lock that outlasts its refund, even if Signet's blocks take
+	// twice their target time and longer: about ten hours.
+	signetPilotLockSeconds int64 = 12 * 60 * 60
 )
 
 type signetPilotObservation struct {

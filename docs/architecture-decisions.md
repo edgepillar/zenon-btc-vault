@@ -230,6 +230,38 @@ release remain open. The frozen Praxis history records the
 witness-encryption experiments and their qualification limits.
 [Praxis lab archive](https://github.com/edgepillar/zenon-btc-vault/tree/c735e313f08854c14b393a3e3be4f584f6209bd6)
 
+## Lane A lock order
+
+Once the depositor has given its partial signature, the counterparty alone
+decides when to complete the payout. The Zenon lock must therefore outlast the
+depositor's Bitcoin refund. If it expired first, the counterparty could reclaim
+the ZNN and, until the refund confirms, still take the BTC. The regtest shows
+this in its `late_completion` scenario: Bitcoin stalls, the locker reclaims,
+and the late payout then confirms.
+
+The checks before the payout's completion do not cover this, because the
+counterparty runs them. So the depositor now checks the order itself
+[before it signs](../vault_evidence/lane_a_timing.py). It counts the blocks
+until its refund is mature, adds blocks for inclusion and confirmation, and
+asks how long they take in all but a small share of cases, if blocks arrive
+independently at a slow average rate. The lock must run longer than that and
+the time for a late Zenon claim.
+
+Lock length needed at the funding block, for a refund that confirms in one of
+its first three valid blocks, a quarter of an hour for the claim and one late
+case in a million:
+
+| CSV delay | Block every 10 minutes | Block every 20 minutes |
+| ---: | ---: | ---: |
+| 6 blocks | 5.1 hours | 10.0 hours |
+| 36 blocks | 12.7 hours | 25.2 hours |
+| 144 blocks | 35.4 hours | 70.5 hours |
+
+The check is a probability, not a guarantee. The depositor must also stay
+online, send its refund at maturity with a fee that confirms, and claim the ZNN
+as soon as a payout appears in the mempool. A longer lock costs the
+counterparty time, since its ZNN stays locked if the swap fails.
+
 ## Lane A adaptor backend
 
 This section evaluates `libsecp256k1-zkp` as a candidate for the

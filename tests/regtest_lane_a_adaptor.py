@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import contextmanager
+from dataclasses import replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -33,12 +34,18 @@ from regtest_taproot import (
 )
 from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
+from vault_evidence.lane_a_timing import (
+    DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window, require_refund_first,
+)
+from withdrawal_authorization import REGTEST_GENESIS
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
 # and a second relayer re-sponsors the same signed parent with a larger fee.
 SPONSOR_CONFLICT_FEE_SATS = 20_000
 BACKUP_SPONSOR_FEE_SATS = 12_000
+# The fixture's Bitcoin blocks stand for five seconds each, as in its disclosure budget.
+REFUND_BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=10,
+                             bitcoin_block_seconds=5, tolerance=1e-6)
 
 
 @contextmanager
@@ -230,6 +237,17 @@ def allow_depositor_payout(state, outpoint, sats, script):
     path.chmod(0o600)
 
 
+def check_refund_first(rpc, withdrawal, funding, lock, budget, genesis=REGTEST_GENESIS):
+    """The depositor signs only under a lock that outlasts its refund, and refuses one that barely does not."""
+    def check(lock):
+        return require_refund_first(rpc, withdrawal, funding, approved_lock=lock, observe_lock=lambda _: lock,
+                                    budget=budget, genesis=genesis)
+    tip = check(lock)
+    needed = budget.seconds(funding.height + REFUND_DELAY - tip)
+    require_refusal(lambda: check(replace(lock, expiry=lock.timestamp + needed)),
+                    "The Zenon lock could expire before the depositor's refund confirms")
+
+
 def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario):
     with adaptor_cli(executable, "depositor", depositor_state) as initializer:
         depositor_key = initializer("public_key")["pubkey"]
@@ -243,6 +261,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
     counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
+    check_refund_first(rpc, withdrawal, funding, lock, REFUND_BUDGET)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
     terms = {"merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
     depositor_request = {**terms, "peer_pubkey": counterparty_key}
@@ -323,6 +342,11 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                     "The confirmed refund differs from the depositor's payout")
             return {"status": "refunded", "height": mined["height"]}
 
+        if scenario == "late_completion":
+            # Bitcoin stalls until the Zenon lock has expired and its locker has reclaimed. Nothing then stops the
+            # counterparty, which still holds the depositor's signature, from taking the BTC as well.
+            print(json.dumps({"status": "presigned"}), flush=True)
+            require(set(json.loads(sys.stdin.readline(8_193))) == {"reclaimed"}, "Expected the locker's reclaim")
         # The private test harness closes the disclosure window before completion.
         # An observer with the final signature can extract from public mempool data.
         budget = DisclosureBudget(bitcoin_inclusion_blocks=1, payout_confirmations=1,
@@ -385,7 +409,7 @@ def main():
     parser.add_argument("cli", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("datadir", type=Path)
-    parser.add_argument("scenario", choices=("even", "odd", "refund", "reorg_after_disclosure"))
+    parser.add_argument("scenario", choices=("even", "odd", "refund", "late_completion", "reorg_after_disclosure"))
     args = parser.parse_args()
     try:
         serve(args.cli, args.bitcoind, args.datadir, args.scenario)

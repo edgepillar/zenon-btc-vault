@@ -1,7 +1,14 @@
+from dataclasses import replace
+from math import log
 import unittest
+from unittest.mock import Mock, patch
 
+from mock_release import Withdrawal
 from regtest import RegtestError
-from vault_evidence.lane_a_timing import DisclosureBudget
+from regtest_taproot import FundingBlock
+from vault_evidence.lane_a_timing import (
+    DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds, late_probability, require_refund_first,
+)
 
 
 class DisclosureBudgetTests(unittest.TestCase):
@@ -25,3 +32,55 @@ class DisclosureBudgetTests(unittest.TestCase):
             for value in (0, -1, True, 1.0):
                 with self.subTest(name=name, value=value), self.assertRaisesRegex(RegtestError, "positive integers"):
                     self.budget(**{name: value})
+
+
+class RefundFirstTests(unittest.TestCase):
+    BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
+                          bitcoin_block_seconds=1_200, tolerance=1e-6)
+
+    def test_waits_are_the_tail_of_independent_blocks(self):
+        # One block outlasts t with chance exp(-t / interval).
+        self.assertEqual(block_wait_seconds(1, 600, 1e-6), int(600 * log(1e6)) + 1)
+        for blocks in (1, 8, 146):
+            for interval in (5, 600, 1_200):
+                wait = block_wait_seconds(blocks, interval, 1e-6)
+                self.assertLessEqual(late_probability(blocks, wait, interval), 1e-6)
+                self.assertGreater(late_probability(blocks, wait - 1, interval), 1e-6)
+                self.assertGreater(wait, blocks * interval)
+        # At one block every ten minutes, seven blocks outlast three hours about once in a thousand times.
+        self.assertAlmostEqual(late_probability(7, 3 * 3_600, 600), 0.00104, places=5)
+
+    def test_the_lock_must_outlast_the_refund(self):
+        funding = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
+        lock = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32, 1_043_200, "ef" * 32)
+        withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
+
+        def check(tip, lock, observed=None):
+            with patch("vault_evidence.lane_a_timing.current_funding_tip", return_value=tip):
+                return require_refund_first(Mock(), withdrawal, funding, approved_lock=lock,
+                                            observe_lock=lambda _: observed or lock, budget=self.BUDGET)
+        # Twelve hours are enough from the funding block on; three are not.
+        self.assertEqual(check(100, lock), 100)
+        refused = "could expire before the depositor's refund confirms"
+        with self.assertRaisesRegex(RegtestError, refused):
+            check(100, replace(lock, expiry=lock.timestamp + 3 * 3_600))
+        # Six blocks to maturity, then up to two more: the exact second is still refused.
+        needed = block_wait_seconds(8, 1_200, 1e-6) + 900
+        self.assertEqual(self.BUDGET.seconds(6), needed)
+        with self.assertRaisesRegex(RegtestError, refused):
+            check(100, replace(lock, expiry=lock.timestamp + needed))
+        self.assertEqual(check(100, replace(lock, expiry=lock.timestamp + needed + 1)), 100)
+        # Each block that has passed shortens the wait, down to a refund that could be in the next one.
+        waits = [self.BUDGET.seconds(max(1, 106 - tip)) for tip in range(100, 108)]
+        self.assertEqual(waits, sorted(waits, reverse=True))
+        self.assertEqual(waits[5], waits[7])
+        with self.assertRaisesRegex(RegtestError, "observation changed"):
+            check(100, lock, replace(lock, height=10))
+
+    def test_refuses_budgets_without_a_margin(self):
+        for changes in ({"refund_inclusion_blocks": 0}, {"bitcoin_block_seconds": 1.0}, {"zenon_claim_seconds": -1}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, "positive integers"):
+                replace(self.BUDGET, **changes)
+        for tolerance in (0.0, 0.01, 1, float("nan")):
+            with self.subTest(tolerance=tolerance), self.assertRaisesRegex(RegtestError, "small chance"):
+                replace(self.BUDGET, tolerance=tolerance)

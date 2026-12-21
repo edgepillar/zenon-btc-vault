@@ -48,10 +48,12 @@ from regtest_taproot import (
 from signet_node import SIGNET_GENESIS, start_signet, wait_synced
 from tests.lane_a_counterparty import counterparty_party
 from tests.regtest_lane_a_adaptor import (
-    adaptor_cli, allow_depositor_payout, exchange_partials, merkle_root_for, unsigned_spend,
+    adaptor_cli, allow_depositor_payout, check_refund_first, exchange_partials, merkle_root_for, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
+from vault_evidence.lane_a_timing import (
+    DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+)
 from withdrawal_authorization import REGTEST_GENESIS
 
 
@@ -80,10 +82,15 @@ NEEDED_SATS = 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS
 REHEARSAL_COINS = (1_518, 2_776, 1_176, 2_700)
 # The payout budget: the package should confirm within three Signet blocks,
 # planned at twice the ten-minute target each, and the recipient then has a
-# quarter of an hour for the Zenon unlock. The Zenon side locks for three
-# hours, which leaves the refund time to mature and confirm first as well.
+# quarter of an hour for the Zenon unlock.
 BUDGET = DisclosureBudget(bitcoin_inclusion_blocks=3, payout_confirmations=1, bitcoin_wait_seconds=3_600,
                           zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
+# What the depositor plans for before it signs: its refund confirms in one of
+# its first three valid blocks, blocks come every twenty minutes on average,
+# and in one case of a million they take still longer. That comes to about
+# ten hours, and the Zenon side locks for twelve.
+REFUND_BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
+                             bitcoin_block_seconds=1_200, tolerance=1e-6)
 FUNDING_TIMEOUT_SECONDS = 2 * 60 * 60
 REFUND_TIMEOUT_SECONDS = 3 * 60 * 60
 POLL_SECONDS = 15
@@ -305,6 +312,7 @@ def observed(lock, vault):
 def pay_out(rpc, blocks, vault, lock, sponsor):
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     depositor_request, counterparty_request, script = vault.terms(rpc, recipient, lock)
+    check_refund_first(rpc, vault.withdrawal, vault.funding, lock, REFUND_BUDGET, blocks.genesis)
     counterparty = vault.counterparty
     with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
         # Each signer's payout policy refuses a spend of another value before any nonce.
@@ -359,6 +367,7 @@ def hold(rpc, blocks, vault, lock, address):
     matures."""
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     depositor_request, counterparty_request, _ = vault.terms(rpc, recipient, lock)
+    check_refund_first(rpc, vault.withdrawal, vault.funding, lock, REFUND_BUDGET, blocks.genesis)
     with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
         vault.nonce, _ = presign(depositor, vault.counterparty, depositor_request, counterparty_request)
     vault.refund = sign_refund(rpc, vault.outpoint, address, VAULT_SATS - REFUND_FEE_SATS)

@@ -147,7 +147,8 @@ jobs:
             -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
-              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd",
+              ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/late_completion",
+               "TestVaultLaneAAdaptor/odd",
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
           # The Signet pilot's flow, rehearsed on a private regtest node with
