@@ -613,6 +613,17 @@ refund lock. The repository keeps no copy of these logs;
 [2026-12-21 Lane A Signet pilot manifest](manifests/evidence-archive-manifest-2026-12-21-lane-a-signet-pilot.json) ·
 [2026-12-21 Lane A Signet pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-lane-a-signet-pilot)
 
+On 2026-12-22 a forty-first supplement added the second Lane A Signet pilot
+with its `go test` output, an attempt that stopped before it spent
+anything, with its output, and the regtest rehearsal at the pilot's
+revision, `2e67afa`. In this pilot a fee bump replaced the payout's fee
+child in the public mempool, and the parties spoke over mutual TLS. The
+funding confirmed in block 336,209, the parent and the replacement child in
+336,210, and the CSV refund at its maturity height, 336,215.
+`lane-a-signet-pilot.md` cites the three runs.
+[2026-12-22 second pilot manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-second-pilot.json) ·
+[2026-12-22 second pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-second-pilot)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
