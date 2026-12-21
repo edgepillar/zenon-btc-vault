@@ -1392,6 +1392,9 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
 1. The flow deploys the immutable vault and reads, through `context`, the
    chain ID that the admission commitment binds with the contract ID. It
    checks that the executor derived the contract ID from the same chain ID.
+   The deployment's batch reaches Settlement about four minutes after its
+   pending receipt, so the flow waits for that receipt and then gives it
+   twice the devnet's 300 seconds to reach the latest batch.
 2. The `main` stage mines the funding and the CSV refund on Bitcoin Core for
    that chain ID, the vault's contract ID and the devnet account that
    deposits.
