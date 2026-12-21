@@ -1,4 +1,6 @@
-use crate::{bytes, checked_presig, even_point, write_witness, CheckedSpend, Result, Spend};
+use crate::{
+    bytes, checked_presig, even_point, write_witness, CheckedSpend, Result, Spend, MAX_VAULT_SATS,
+};
 use bitcoin::hashes::{sha256, Hash};
 use bitcoin::OutPoint;
 use musig2::secp::{MaybePoint, MaybeScalar, Point, Scalar};
@@ -152,7 +154,7 @@ fn payout_policy(directory: &Path) -> Result<PayoutPolicy> {
         .parse::<OutPoint>()
         .map_err(|_| "invalid_payout_policy")?;
     let script = hex::decode(&file.script).map_err(|_| "invalid_payout_policy")?;
-    if script.is_empty() || script.len() > 42 || !(1..=100_000_000).contains(&file.sats) {
+    if script.is_empty() || script.len() > 42 || !(1..=MAX_VAULT_SATS).contains(&file.sats) {
         return Err("invalid_payout_policy");
     }
     Ok(PayoutPolicy {
@@ -496,6 +498,13 @@ mod tests {
         );
 
         let script = hex::encode(&recipient);
+        write_policy(
+            &dir,
+            &format!(
+                r#"{{"outpoint": "{VAULT}", "sats": {MAX_VAULT_SATS}, "script": "{script}"}}"#
+            ),
+        );
+        assert_eq!(payout_policy(&dir).unwrap().sats, MAX_VAULT_SATS);
         for invalid in [
             "not json".to_string(),
             format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000}}"#),
@@ -506,6 +515,10 @@ mod tests {
                 r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{script}", "sats": 1}}"#
             ),
             format!(r#"{{"outpoint": "{VAULT}", "sats": 0, "script": "{script}"}}"#),
+            format!(
+                r#"{{"outpoint": "{VAULT}", "sats": {}, "script": "{script}"}}"#,
+                MAX_VAULT_SATS + 1
+            ),
             format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "not hex"}}"#),
             format!(
                 r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}"}}"#,
