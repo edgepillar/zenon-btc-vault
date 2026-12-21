@@ -329,7 +329,7 @@ fn spv_evidence_replaces_each_registrar_attestation() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -396,7 +396,7 @@ fn spv_evidence_replaces_each_registrar_attestation() {
     // The CSV refund closes the payout path and removes the authorization.
     let receipt = domain.call(
         &contract,
-        &relayer,
+        &alice,
         "record_bitcoin_refund",
         (txid, 0u32, record.as_slice()),
     );
@@ -415,7 +415,7 @@ fn spv_evidence_replaces_each_registrar_attestation() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -1030,7 +1030,7 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, recent.as_slice()),
         )
@@ -1041,14 +1041,14 @@ fn a_refund_proven_below_the_checkpoint_is_still_recorded_and_delivered() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_final_bitcoin_refund",
             (txid, 0u32, wrong_height.as_slice()),
         )
         .assert_error(&VaultError::UnknownCheckpoint);
     let receipt = domain.call(
         &contract,
-        &relayer,
+        &alice,
         "record_final_bitcoin_refund",
         (txid, 0u32, at_ten.as_slice()),
     );
@@ -1121,7 +1121,7 @@ fn an_anchor_orphaned_below_the_checkpoint_is_held_and_reanchored() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -1291,7 +1291,7 @@ fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -1350,7 +1350,7 @@ fn a_held_refund_is_replaced_by_a_fee_bumped_refund() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, replace.as_slice()),
         )
@@ -1390,7 +1390,7 @@ fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -1808,6 +1808,18 @@ fn a_tip_near_the_payload_edge_proposes_a_checkpoint_from_any_call() {
         }
         assert_eq!(proposed(&mut domain, &contract), bits);
         assert_eq!(proposal_leaves(&mut domain, &contract, 48), (bits != 0, bits != 0));
+        // A chain presented alone proposes the same block, so a competing
+        // block at the payload's edge, presented alone, cannot leave the
+        // public chain tied with nothing to finalize.
+        let mut alone = self::domain();
+        alone.set_plasma_limit(12_000_000);
+        let contract = deploy(&mut alone);
+        let relayer = alone.account(0xC3);
+        let headers = self::evidence(&heights(&public, 1, tip), &[]);
+        alone
+            .call(&contract, &relayer, "present_chain", (headers.as_slice(),))
+            .assert_success();
+        assert_eq!(proposed(&mut alone, &contract), bits);
     }
 }
 
@@ -1822,7 +1834,7 @@ fn a_held_refund_is_replaced_below_the_checkpoint() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )

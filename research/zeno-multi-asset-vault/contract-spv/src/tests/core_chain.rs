@@ -123,14 +123,24 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
         )
         .assert_success();
 
-    // The refund at 108 and its six descendants close the payout path.
+    // The refund at 108 and its six descendants close the payout path, for
+    // its owner only: another caller's record could come from a private
+    // branch and close it for good.
     let record = evidence(
         &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
         &core("refund_witness"),
     );
+    domain
+        .call(
+            &contract,
+            &relayer,
+            "record_bitcoin_refund",
+            (txid, 0u32, record.as_slice()),
+        )
+        .assert_error(&VaultError::UnknownVault);
     let receipt = domain.call(
         &contract,
-        &relayer,
+        &alice,
         "record_bitcoin_refund",
         (txid, 0u32, record.as_slice()),
     );
@@ -255,7 +265,7 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     domain
         .call(
             &contract,
-            &relayer,
+            &alice,
             "record_final_bitcoin_refund",
             (txid, 0u32, original.as_slice()),
         )
@@ -267,7 +277,7 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     );
     let receipt = domain.call(
         &contract,
-        &relayer,
+        &alice,
         "record_final_bitcoin_refund",
         (txid, 0u32, record.as_slice()),
     );
@@ -572,7 +582,7 @@ fn a_tie_at_the_payload_edge_cannot_deliver_as_the_checkpoint_moves() {
         &core("refund_witness"),
     );
     domain
-        .call(&contract, &miner, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
         .assert_success();
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     domain
@@ -655,7 +665,7 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
     domain
         .call(
             &contract,
-            &miner,
+            &alice,
             "record_bitcoin_refund",
             (txid, 0u32, record.as_slice()),
         )
@@ -748,7 +758,7 @@ fn a_recent_delivery_proves_the_refund_in_its_anchor() {
         &core("refund_witness"),
     );
     domain
-        .call(&contract, &relayer, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
         .assert_success();
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
     domain
@@ -798,4 +808,88 @@ fn a_recent_delivery_proves_the_refund_in_its_anchor() {
     deliver(&mut domain, claim_input).assert_error(&VaultError::DeliveryTooEarly);
     at_momentum(&mut domain, presented + 2 * DELIVERY_DELAY);
     deliver(&mut domain, claim_input).assert_success();
+}
+
+/// The vault's storage quota left: purchased minus used.
+fn quota_left(domain: &mut TestDomain, contract: &Contract) -> u64 {
+    let leaf = domain.storage(contract, &[0x00, 0x05]).expect("quota leaf");
+    let purchased = u64::from_be_bytes(leaf[..8].try_into().unwrap());
+    let used = u64::from_be_bytes(leaf[8..].try_into().unwrap());
+    purchased - used
+}
+
+/// Uses up the vault's storage quota with a leaf of its own, as admissions
+/// of small real deposits could.
+fn drain_quota(domain: &mut TestDomain, contract: &Contract) {
+    let left = quota_left(domain, contract);
+    let filler = std::vec![0u8; left.saturating_sub(64) as usize];
+    domain.set_storage(contract, &[0x7f, 0x01], Some(&filler));
+    assert_eq!(quota_left(domain, contract), 0);
+}
+
+#[test]
+fn a_drained_quota_still_takes_a_presented_chain() {
+    // The depositor's branch holds the refund at 108, which the public chain
+    // leaves out. With the quota used up, the relayer's advance would write
+    // a proposal and fails, but presenting the same chain writes no new
+    // leaf. Anyone may buy quota, so the depositor buys what its delivery
+    // writes, but the public chain is the best tip by then.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let txid = core_hash("funding_txid");
+    advance_past_maturity(&mut domain, &contract);
+    // The first best tip wrote the leaf that a reorganization updates.
+    assert_eq!(domain.storage(&contract, &[0x20]), Some(0u64.to_be_bytes().to_vec()));
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .assert_success();
+    register(&mut domain, &contract);
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("refund_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    drain_quota(&mut domain, &contract);
+
+    at_momentum(&mut domain, CHECKPOINT_DELAY + 1);
+    let public = fork(&heights(&main, 1, REFUND_HEIGHT - 1), 30);
+    let answer = evidence(&heights(&public, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 8), &[]);
+    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (answer.as_slice(),));
+    assert_eq!(receipt.status, Status::StorageQuotaExceeded);
+    let receipt = domain.call(&contract, &relayer, "present_chain", (answer.as_slice(),));
+    report("core present_chain", answer.len(), &receipt);
+    assert_eq!(quota_left(&mut domain, &contract), 0);
+    assert_eq!(proposed(&mut domain, &contract), 0);
+    domain
+        .call(&contract, &relayer, "present_chain", (answer.as_slice(),))
+        .assert_error(&VaultError::KnownTip);
+
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
+    domain.buy_storage(&contract, &alice, 264).assert_success();
+    let delivery = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_proof"),
+    );
+    domain
+        .call(
+            &contract,
+            &alice,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, delivery.as_slice()),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
 }

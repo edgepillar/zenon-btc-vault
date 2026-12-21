@@ -889,7 +889,7 @@ async function spvVault(ctx: Ctx) {
 
     const recording = await prove("record_bitcoin_refund", "--txid", main.refundTxidRpc)
     assert.equal(recording.method, "record_bitcoin_refund")
-    const recorded = await call(relayer, "record_bitcoin_refund", [...outpoint, Buffer.from(recording.evidence, "hex")], {
+    const recorded = await call(user, "record_bitcoin_refund", [...outpoint, Buffer.from(recording.evidence, "hex")], {
       evidence: recording.evidence,
     })
     // A re-anchor from this branch, presented after the heavier one.
