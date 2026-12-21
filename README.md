@@ -29,6 +29,8 @@ The fee fixture checks a zero-fee parent and recipient-signed child in an unsubm
 
 The Taproot fixture uses Bitcoin Core's MuSig2 wallets, a depositor-only relative refund, and a zero-fee version 3 parent. A relayer spends the P2A anchor using its own confirmed coin, so the fixed recipient receives the full registered amount. The fixture advances Bitcoin before authorizing a release and exercises both replacement orders at refund maturity. [Taproot regtest profile](docs/withdrawal-policy.md#taproot-regtest-profile)
 
+The [Lane A Signet pilot](docs/lane-a-signet-pilot.md) ran the adaptor swap's Bitcoin leg on the public Signet on 21 December 2026. The zero-fee TRUC parent and its P2A child confirmed in the next Signet block, the scalar in the confirmed witness opened the Zenon lock, and a second vault's CSV refund confirmed at maturity. The Zenon leg ran on an isolated go-zenon-v1 node.
+
 The [Zeno contract authorization fixture](research/zeno-contract-authorization/README.md) uses a deployed immutable WASM contract on an isolated devnet. It verifies the stored Bitcoin target commitment under a selected Momentum checkpoint before mining the exact registered release on Bitcoin regtest.
 
 The [Zeno devnet batch experiment](research/zeno-batch-proof/README.md) captures three ordered calls in one batch and supplies the full transition to a Ziren execution-proof workflow.
