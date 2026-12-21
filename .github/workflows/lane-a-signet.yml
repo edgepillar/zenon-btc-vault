@@ -94,6 +94,9 @@ jobs:
         with:
           path: /mnt/signet-node
           key: signet-node-${{ github.run_id }}
+      - name: Give the counterparty its own network namespace
+        if: inputs.mode == 'pilot'
+        run: bash .github/scripts/lane-a-peer-network.sh
       - name: Run the Lane A Signet pilot
         if: inputs.mode == 'pilot'
         timeout-minutes: 290

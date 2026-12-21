@@ -155,13 +155,19 @@ adaptor secret only in process memory. If it stops after the Zenon lock exists,
 the swap cannot complete, and both sides recover through the CSV refund and the
 PTLC reclaim after their timeouts. In the Lane A regtest the counterparty runs
 as its own [party process](../vault_evidence/lane_a_peer.py), which the
-depositor reaches only over a TCP connection. The connection offers only the
+depositor reaches only over mutual TLS 1.3. The connection offers only the
 signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
 the counterparty's operator can create the secret, adapt or abort, and the
-regtest checks that the connection refuses those requests. The party serves one
-peer connection at a time and closes one that sends nothing for five minutes, so
-a stalled peer cannot hold it for good. The connection has no authentication or
-encryption of its own, so between machines it needs a tunnel or TLS. The
+regtest checks that the connection refuses those requests. Each party has a
+self-signed certificate and accepts only the other's exact certificate, and
+outside loopback a party refuses to listen without them. The party serves one
+peer connection at a time and closes one whose next request is not whole within
+five minutes, so neither a stalled peer nor one that drips single bytes can hold
+it for good. A connection authenticates beside the one being served, within ten
+seconds, so a stranger does not take the peer's turn, but a flood of connections
+still needs a firewall. In CI the counterparty runs in its own network namespace
+and the two parties meet over a virtual link. They still share a kernel and a
+file system, so a run between two machines remains open. The
 [Signet pilot](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
 Signet on 2026-12-21, against an isolated Zenon node; a public Zenon network
 remains open. Each signer writes a durable

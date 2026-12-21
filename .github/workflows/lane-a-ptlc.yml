@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - .github/scripts/lane-a-peer-network.sh
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
@@ -24,6 +25,7 @@ on:
     paths:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
+      - .github/scripts/lane-a-peer-network.sh
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
@@ -87,6 +89,8 @@ jobs:
             cargo +1.96.0 test --locked --features zkp-crosscheck
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - name: Give the counterparty its own network namespace
+        run: bash .github/scripts/lane-a-peer-network.sh
       - name: Check the PTLC contract, recovery and disclosure window
         timeout-minutes: 22
         working-directory: zenon-source
