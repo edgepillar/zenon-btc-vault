@@ -188,6 +188,9 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((action.action, action.method, action.checkpoint),
                              ("replace", "finalize_checkpoint", 100))
             self.assertEqual(action.evidence, advance(fork, 96)[0])
+            # Its evidence presents the heavier chain, so it could also go
+            # alone.
+            self.assertTrue(action.presents)
         self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
                          "than the vault's best tip; its finalization drops them and stores the highest one it "
                          "holds whose delay has passed")
@@ -264,6 +267,7 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual((action.action, action.method, action.checkpoint),
                          ("overtake", "finalize_checkpoint", 107))
         self.assertEqual(action.evidence, advance(chain, 96)[0])
+        self.assertTrue(action.presents)
         self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
                          "waited out its delay, but not the vault's best tip, and is heavier")
         # Over the full move, nothing else can be proposed, and the advance
@@ -309,6 +313,8 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((action.action, action.method, action.checkpoint),
                              ("overtake", "finalize_checkpoint", 107))
             self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
+            # Evidence that stops at the proposal presents no heavier chain.
+            self.assertFalse(action.presents)
             self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
                              "waited out its delay, but not the vault's best tip, and is heavier only beyond one "
                              "payload; its finalization moves the checkpoint without fork choice")
@@ -478,8 +484,8 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.run_main(*checkpoint, "--momentum", "130", *best, *proposal), {
             "action": "finalize", "method": "finalize_checkpoint",
             "evidence": evidence(heights("fork_headers", 97, 120)).hex(), "checkpoint": 113, "wakeAt": None,
-            "poll": False, "reason": "The node's chain holds the proposed checkpoints and the lowest one's delay has "
-            "passed",
+            "poll": False, "presents": False,
+            "reason": "The node's chain holds the proposed checkpoints and the lowest one's delay has passed",
             "nodes": [{"node": 1, "status": "connected", "tip": 120, "chosen": True}], "alerts": [],
         })
         waiting = self.run_main(*checkpoint, "--momentum", "120", *best, *proposal, "--refresh", "17")
@@ -492,7 +498,7 @@ class CommandTests(unittest.TestCase):
         self.assertEqual((both["action"], both["checkpoint"]), ("finalize", 105))
         # Without a stored hash the node's block stands for the checkpoint.
         refreshed = self.run_main("--checkpoint", "96", "--momentum", "0", "--refresh", "17")
-        self.assertEqual((refreshed["action"], refreshed["checkpoint"]), ("advance", 113))
+        self.assertEqual((refreshed["action"], refreshed["checkpoint"], refreshed["presents"]), ("advance", 113, True))
         moved = self.run_main("--checkpoint", "108", "--checkpoint-hash", MAIN[107].hash.hex(), "--momentum", "0")
         self.assertEqual(moved["action"], "disconnected")
         self.assertEqual(self.run_main("--checkpoint", "120", "--momentum", "0")["action"], "idle")

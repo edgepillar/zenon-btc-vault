@@ -85,20 +85,24 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
     // stand for other blocks, which miss the target.
     let from_genesis = evidence(&heights(&main, 1, 10), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), &from_genesis),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
     let above_93 = evidence(&heights(&main, 94, FUNDING_HEIGHT + 1), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), &above_93),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(INSUFFICIENT_PROOF_OF_WORK));
     // The funding block and one descendant, above the checkpoint at 48.
@@ -106,11 +110,13 @@ fn bitcoin_core_blocks_carry_a_vault_through_a_reorg_to_delivery() {
         &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
         &funding_proof,
     );
-    let receipt = domain.call(
+    let receipt = domain.call_with_deposit(
         &contract,
         &relayer,
         "admit_funding",
         admission(alice.address(), &admit),
+        ZNN,
+        fee(),
     );
     report("core admit_funding", admit.len(), &receipt);
     let amount = register(&mut domain, &contract);
@@ -238,19 +244,23 @@ fn bitcoin_core_blocks_prove_a_vault_below_the_checkpoint() {
     advance(&mut domain, &contract, &headers, 2 * CHECKPOINT_DELAY);
     let recent = evidence(&heights(&fork, 114, 120), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), &recent),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
     let linked = final_evidence(113, &heights(&fork, FUNDING_HEIGHT, 113), &funding_proof);
-    let receipt = domain.call(
+    let receipt = domain.call_with_deposit(
         &contract,
         &relayer,
         "admit_final_funding",
         admission(alice.address(), &linked),
+        ZNN,
+        fee(),
     );
     report("core admit_final_funding", linked.len(), &receipt);
     let amount = register(&mut domain, &contract);
@@ -375,31 +385,37 @@ fn advances_keep_one_checkpoint_hash_per_48_blocks() {
     }
     let to_36 = final_evidence(36, &heights(&main, 34, 36), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_final_funding",
             admission(alice.address(), &to_36),
+            ZNN,
+            fee(),
         )
         .assert_error(&VaultError::UnknownCheckpoint);
     // A link to block 96 reaches its kept hash; the call then fails only
     // because the funding is in block 102, outside the link.
     let to_96 = final_evidence(96, &heights(&main, 92, 96), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_final_funding",
             admission(alice.address(), &to_96),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
     let linked = final_evidence(113, &heights(&fork, FUNDING_HEIGHT, 113), &funding_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_final_funding",
             admission(alice.address(), &linked),
+            ZNN,
+            fee(),
         )
         .assert_success();
 }
@@ -572,7 +588,7 @@ fn a_tie_at_the_payload_edge_cannot_deliver_as_the_checkpoint_moves() {
         &core("funding_proof"),
     );
     domain
-        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .call_with_deposit(&contract, &relayer, "admit_funding", admission(alice.address(), &admit), ZNN, fee())
         .assert_success();
     register(&mut domain, &contract);
     let private = extend(&heights(&main, 1, REFUND_HEIGHT + 6), 119);
@@ -648,11 +664,13 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
         &core("funding_proof"),
     );
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), &admit),
+            ZNN,
+            fee(),
         )
         .assert_success();
     register(&mut domain, &contract);
@@ -750,7 +768,7 @@ fn a_recent_delivery_proves_the_refund_in_its_anchor() {
         &core("funding_proof"),
     );
     domain
-        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .call_with_deposit(&contract, &relayer, "admit_funding", admission(alice.address(), &admit), ZNN, fee())
         .assert_success();
     register(&mut domain, &contract);
     let record = evidence(
@@ -810,30 +828,13 @@ fn a_recent_delivery_proves_the_refund_in_its_anchor() {
     deliver(&mut domain, claim_input).assert_success();
 }
 
-/// The vault's storage quota left: purchased minus used.
-fn quota_left(domain: &mut TestDomain, contract: &Contract) -> u64 {
-    let leaf = domain.storage(contract, &[0x00, 0x05]).expect("quota leaf");
-    let purchased = u64::from_be_bytes(leaf[..8].try_into().unwrap());
-    let used = u64::from_be_bytes(leaf[8..].try_into().unwrap());
-    purchased - used
-}
-
-/// Uses up the vault's storage quota with a leaf of its own, as admissions
-/// of small real deposits could.
-fn drain_quota(domain: &mut TestDomain, contract: &Contract) {
-    let left = quota_left(domain, contract);
-    let filler = std::vec![0u8; left.saturating_sub(64) as usize];
-    domain.set_storage(contract, &[0x7f, 0x01], Some(&filler));
-    assert_eq!(quota_left(domain, contract), 0);
-}
-
 #[test]
 fn a_drained_quota_still_takes_a_presented_chain() {
     // The depositor's branch holds the refund at 108, which the public chain
-    // leaves out. With the quota used up, the relayer's advance would write
-    // a proposal and fails, but presenting the same chain writes no new
-    // leaf. Anyone may buy quota, so the depositor buys what its delivery
-    // writes, but the public chain is the best tip by then.
+    // leaves out. With the quota used up, presenting the public chain writes
+    // no new leaf, and an advance over it proposes from the reserve. Anyone
+    // may buy quota, so the depositor buys what its delivery writes, but the
+    // public chain is the best tip by then.
     let mut domain = domain();
     let contract = deploy(&mut domain);
     let alice = domain.account(0xA1);
@@ -848,7 +849,7 @@ fn a_drained_quota_still_takes_a_presented_chain() {
         &core("funding_proof"),
     );
     domain
-        .call(&contract, &relayer, "admit_funding", admission(alice.address(), &admit))
+        .call_with_deposit(&contract, &relayer, "admit_funding", admission(alice.address(), &admit), ZNN, fee())
         .assert_success();
     register(&mut domain, &contract);
     let record = evidence(
@@ -868,8 +869,6 @@ fn a_drained_quota_still_takes_a_presented_chain() {
     at_momentum(&mut domain, CHECKPOINT_DELAY + 1);
     let public = fork(&heights(&main, 1, REFUND_HEIGHT - 1), 30);
     let answer = evidence(&heights(&public, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 8), &[]);
-    let receipt = domain.call(&contract, &relayer, "advance_checkpoint", (answer.as_slice(),));
-    assert_eq!(receipt.status, Status::StorageQuotaExceeded);
     let receipt = domain.call(&contract, &relayer, "present_chain", (answer.as_slice(),));
     report("core present_chain", answer.len(), &receipt);
     assert_eq!(quota_left(&mut domain, &contract), 0);
@@ -877,6 +876,13 @@ fn a_drained_quota_still_takes_a_presented_chain() {
     domain
         .call(&contract, &relayer, "present_chain", (answer.as_slice(),))
         .assert_error(&VaultError::KnownTip);
+    // The first proposal takes the reserve's leaves.
+    domain
+        .call(&contract, &relayer, "advance_checkpoint", (answer.as_slice(),))
+        .assert_success();
+    assert_eq!(quota_left(&mut domain, &contract), 0);
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+    assert_eq!(domain.storage(&contract, &[0x22]), None);
 
     at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
     domain.buy_storage(&contract, &alice, 264).assert_success();
@@ -892,4 +898,131 @@ fn a_drained_quota_still_takes_a_presented_chain() {
             (txid, 0u32, claim_input, delivery.as_slice()),
         )
         .assert_error(&bitcoin(STALE_CHAIN));
+}
+
+/// The vault at checkpoint 48 with alice's vault admitted and registered,
+/// its best tip at main's block 103, no proposal waiting, and its quota
+/// used up.
+fn stalled(domain: &mut TestDomain) -> Contract {
+    domain.set_plasma_limit(12_000_000);
+    let contract = deploy(domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    advance_past_maturity(domain, &contract);
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call_with_deposit(&contract, &relayer, "admit_funding", admission(alice.address(), &admit), ZNN, fee())
+        .assert_success();
+    register(domain, &contract);
+    assert_eq!(proposed(domain, &contract), 0);
+    drain_to(domain, &contract, 0, 1);
+    contract
+}
+
+#[test]
+fn a_drained_quota_past_the_edge_still_takes_the_public_chain() {
+    // The public chain, which leaves the refund out, runs to 197, more than
+    // `EDGE` blocks above the stalled checkpoint at 48. The depositor's
+    // branch, main up to 114, outweighs the stale best tip at 103, and the
+    // depositor buys only what its own record, claim and delivery write.
+    // Presenting the public chain proposes the full move at the edge, which
+    // takes the reserve's leaves, so the answer lands with no quota left and
+    // the branch cannot deliver.
+    let mut domain = domain();
+    let contract = stalled(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let txid = core_hash("funding_txid");
+    let public = fork(&heights(&main, 1, REFUND_HEIGHT - 1), 90);
+    assert_eq!(public.len() / 80, 197);
+    domain.buy_storage(&contract, &alice, 2_048).assert_success();
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("refund_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    drain_to(&mut domain, &contract, 0, 2);
+    assert_eq!(proposed(&mut domain, &contract), 0);
+
+    at_momentum(&mut domain, CHECKPOINT_DELAY + 1);
+    let answer = evidence(&heights(&public, FIRST_CHECKPOINT + 1, 197), &[]);
+    let receipt = domain.call(&contract, &relayer, "present_chain", (answer.as_slice(),));
+    report("core present_chain at the edge", answer.len(), &receipt);
+    assert_eq!(quota_left(&mut domain, &contract), 0);
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
+    domain.buy_storage(&contract, &alice, 512).assert_success();
+    let delivery = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_proof"),
+    );
+    domain
+        .call(
+            &contract,
+            &alice,
+            "approve_refund_delivery",
+            (txid, 0u32, claim_input, delivery.as_slice()),
+        )
+        .assert_error(&bitcoin(STALE_CHAIN));
+}
+
+#[test]
+fn each_call_needs_the_quota_that_the_relayer_counts() {
+    // The quota that `spv-relayer.ts` counts for each call. The first call
+    // records the best tip and the reserve, and its proposal takes the
+    // reserve. A proposal beside a waiting one writes its hash and
+    // Momentum. The first finalization stores the checkpoint's leaves; a
+    // later one that empties the list writes the reserve back as it frees
+    // the last proposal, and one that passes a multiple of 48 keeps its hash.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let mut left = quota_left(&mut domain, &contract);
+    let mut used = |domain: &mut TestDomain| {
+        let now = quota_left(domain, &contract);
+        let delta = left as i64 - now as i64;
+        left = now;
+        delta
+    };
+    let first = evidence(&heights(&main, 1, 8), &[]);
+    domain.call(&contract, &relayer, "advance_checkpoint", (first.as_slice(),)).assert_success();
+    assert_eq!(used(&mut domain), FIRST_TIP_QUOTA);
+    at_momentum(&mut domain, 1);
+    let longer = evidence(&heights(&main, 1, 30), &[]);
+    domain.call(&contract, &relayer, "advance_checkpoint", (longer.as_slice(),)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 | 1 << 22);
+    assert_eq!(used(&mut domain), PROPOSAL_QUOTA);
+    at_momentum(&mut domain, CHECKPOINT_DELAY);
+    domain.call(&contract, &relayer, "finalize_checkpoint", (longer.as_slice(),)).assert_success();
+    // Block 1's hash and the checkpoint's other leaves, less block 1's
+    // proposal; block 23 still waits.
+    assert_eq!(used(&mut domain), CHECKPOINT_HASH_QUOTA + FIRST_CHECKPOINT_QUOTA - PROPOSAL_QUOTA);
+    at_momentum(&mut domain, CHECKPOINT_DELAY + 1);
+    let above_1 = evidence(&heights(&main, 2, 30), &[]);
+    domain.call(&contract, &relayer, "finalize_checkpoint", (above_1.as_slice(),)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 0);
+    assert_eq!(used(&mut domain), 0);
+    // From block 23 the next proposal, block 53, takes the reserve again, and
+    // its finalization keeps block 48's hash.
+    let past_48 = evidence(&heights(&main, 24, 60), &[]);
+    domain.call(&contract, &relayer, "advance_checkpoint", (past_48.as_slice(),)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 29);
+    assert_eq!(used(&mut domain), 0);
+    at_momentum(&mut domain, 2 * CHECKPOINT_DELAY + 1);
+    domain.call(&contract, &relayer, "finalize_checkpoint", (past_48.as_slice(),)).assert_success();
+    assert_eq!(used(&mut domain), CHECKPOINT_HASH_QUOTA);
 }

@@ -62,6 +62,8 @@ const CHECKPOINT_PENDING = 27
 const CHECKPOINT_TOO_EARLY = 28
 // The vault's DELIVERY_DELAY: Momentums between a claim and its delivery.
 const DELIVERY_DELAY = 60n
+// The ZNN, in its smallest unit, that each admission pays for its storage.
+const ADMISSION_FEE = 100_000_000n
 // The vault's CHECKPOINT_DELAY: Momentums between a checkpoint's proposal
 // and its finalization.
 const CHECKPOINT_DELAY = 30n
@@ -895,10 +897,12 @@ async function spvVault(ctx: Ctx) {
       Buffer.from(admission.evidence, "hex"),
     ]
     // The funding commits to its depositor, so it admits for no other account.
+    // A failed admission returns its fee through the outbox.
     await call(relayer, "admit_funding", admit(relayer), {
-      evidence: admission.evidence, abortCode: BITCOIN_EVIDENCE, returnData: FUNDING_MISMATCH,
+      evidence: admission.evidence, deposit: ADMISSION_FEE, abortCode: BITCOIN_EVIDENCE, returnData: FUNDING_MISMATCH,
+      outbox: 1,
     })
-    await call(relayer, "admit_funding", admit(user), { evidence: admission.evidence })
+    await call(relayer, "admit_funding", admit(user), { evidence: admission.evidence, deposit: ADMISSION_FEE })
     const outpoint = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
     const payout = [BigInt(main.payoutSats), Buffer.from(main.recipient, "hex")]
     await call(user, "register", [...outpoint, ...payout], { deposit: BigInt(main.payoutSats) })

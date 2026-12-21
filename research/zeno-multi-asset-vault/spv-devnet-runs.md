@@ -433,6 +433,29 @@ there, the webhook received the same seven requests, its Momentums came 8
 to 14 earlier, and the flow took 83 minutes.
 [Devnet run at `e3feebc`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50700398037/job/156447694455)
 
+A run at `816af36`, where three reserve leaves hold the first proposal's
+quota while no proposal waits, admissions pay a fee and the relayer counts
+the quota that each call needs, made the same calls at the same inputs with
+the same evidence sizes as at `e3feebc`, and its proposals and checkpoints
+held the same blocks. Every call cost 3,912 more gas for the larger module,
+and the register 4,079. The reverted admission, which returned its fee
+through the outbox, cost 7,634 more again, and the valid one, which checked
+and claimed the fee, 8,736. Each finalization that passed the last proposal
+cost 72,140 to 86,540 more again to write the reserve, and each next
+proposal 54,261 to 59,336 more to remove it. The first proposal, which
+writes the reserve with the first best tip and removes it, cost 92,177
+more, and the replacement, which drops the proposal and makes another,
+97,402. Each vault used 240 bytes more quota, for the reserve's three
+leaves; the second vault used 1,076 bytes. The calls from the first
+instance's finalization of block 96 on ran one batch later. The first
+instance had 51 rounds and the second 18, as there. Three of the second
+instance's idle rounds instead of two ran before the node reached block 114
+and found that the checkpoint could move 17 blocks, and every other round's
+action, target and alerts in both instances were as there. The webhook
+received the same seven requests, its Momentums came three earlier to two
+later, and the flow took 83 minutes.
+[Devnet run at `816af36`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50715910880/job/156496919374)
+
 Earlier runs at `1be011b`, `2f04224` and `5a4ba61`, before the two-step
 advance, passed the same lifecycle with a 64-block cap. The first also kept
 every checkpoint hash, and the third added the delivery delay. A fourth run

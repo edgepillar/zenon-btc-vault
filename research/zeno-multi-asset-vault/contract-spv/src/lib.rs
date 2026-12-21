@@ -86,6 +86,12 @@ const CSV_DELAY: u16 = 6;
 /// The Phase A funding check: the block and one descendant. Together they
 /// must also carry the work of two blocks at the checkpoint's difficulty.
 const FUNDING_CONFIRMATIONS: u32 = 2;
+/// The ZNN, in its smallest unit, that each admission pays for the storage
+/// quota that its eight leaves take, 704 bytes. Without it anyone could fill
+/// a vault's quota with dust outputs that they spend back. A deployment sets
+/// it at least at its domain's state price for those bytes; the fixture asks
+/// for one ZNN.
+const ADMISSION_FEE: u64 = 100_000_000;
 /// The Phase A refund check: the block and six descendants, with the work
 /// of seven blocks at the checkpoint's difficulty.
 const REFUND_CONFIRMATIONS: u32 = 7;
@@ -281,6 +287,21 @@ mod vault {
     #[storage(0x20)]
     const REORGANIZED: Item<u64> = Item::new();
 
+    /// While no proposal waits, these three leaves hold the storage quota
+    /// that the first proposal's leaves take: the proposals' bits, its hash
+    /// and its Momentum. The first proposal removes them and the last
+    /// proposal's removal writes them again, so a call that makes the first
+    /// proposal, as `present_chain` does at the payload's edge, writes no net
+    /// new storage. The first best tip writes them.
+    #[storage(0x21)]
+    const RESERVED_BITS: Item<u64> = Item::new();
+
+    #[storage(0x22)]
+    const RESERVED_HASH: Item<Hash32> = Item::new();
+
+    #[storage(0x23)]
+    const RESERVED_MOMENTUM: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -289,7 +310,7 @@ mod vault {
         Checkpoint = 2,
         /// The outpoint, recipient program or payout amount is invalid.
         InvalidTarget = 3,
-        /// Registration requires a nonzero source asset deposit.
+        /// Registration or admission requires a deposit.
         MissingDeposit = 4,
         /// The source deposit does not match the fixed satoshi payout.
         DepositAmountMismatch = 5,
@@ -353,6 +374,8 @@ mod vault {
         ChainJustReorganized = 32,
         /// The presented chain's tip is already the vault's best tip.
         KnownTip = 33,
+        /// The admission's deposit is not `ADMISSION_FEE` in ZNN.
+        AdmissionFee = 34,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -425,11 +448,30 @@ mod vault {
         (bits != 0).then(|| base + 64 - bits.leading_zeros())
     }
 
-    fn save_proposed(ctx: &mut Ctx, bits: u64) {
+    /// Saves the proposals' bits, which were `before`. The first proposal
+    /// takes the reserve's leaves, and the last one's removal returns them.
+    fn save_proposed(ctx: &mut Ctx, before: u64, bits: u64) {
         if bits == 0 {
             PROPOSED.remove(ctx);
+            reserve(ctx, true);
         } else {
+            if before == 0 {
+                reserve(ctx, false);
+            }
             PROPOSED.save(ctx, &bits);
+        }
+    }
+
+    /// Writes or removes the reserve for the first proposal's leaves.
+    fn reserve(ctx: &mut Ctx, held: bool) {
+        if held {
+            RESERVED_BITS.save(ctx, &0);
+            RESERVED_HASH.save(ctx, &Hash32::default());
+            RESERVED_MOMENTUM.save(ctx, &0);
+        } else {
+            RESERVED_BITS.remove(ctx);
+            RESERVED_HASH.remove(ctx);
+            RESERVED_MOMENTUM.remove(ctx);
         }
     }
 
@@ -567,7 +609,10 @@ mod vault {
             return false;
         }
         match best {
-            None => REORGANIZED.save(ctx, &0),
+            None => {
+                REORGANIZED.save(ctx, &0);
+                reserve(ctx, true);
+            }
             Some(best) if !chain.holds(&best.to_bytes()) => {
                 REORGANIZED.save(ctx, &ctx.momentum().height)
             }
@@ -598,7 +643,7 @@ mod vault {
             }
         }
         if bits != start {
-            save_proposed(ctx, bits);
+            save_proposed(ctx, start, bits);
         }
         true
     }
@@ -730,7 +775,7 @@ mod vault {
         let hash = chain.hash_at(height).ok_or(VaultError::Checkpoint)?;
         PROPOSAL_HASHES.save(ctx, &height, &Hash32::new(hash));
         PROPOSAL_MOMENTUMS.save(ctx, &height, &ctx.momentum().height);
-        save_proposed(ctx, bits | 1 << (height - base - 1));
+        save_proposed(ctx, bits, bits | 1 << (height - base - 1));
         Ok(())
     }
 
@@ -738,11 +783,12 @@ mod vault {
     /// proposes no block of its own. Every proposal that the chain does not
     /// hold is dropped, and a tip `EDGE` blocks above the checkpoint with no
     /// proposal left proposes the full move, as from any call, so a tie at
-    /// the payload's edge cannot stop the checkpoint. Otherwise, once the
-    /// vault has a best tip, the call writes no new storage leaf, so it lands
-    /// even when the vault's storage quota is used up, where an advance that
-    /// proposes a block would fail. A caller who can buy quota for its own
-    /// calls then still cannot keep a private branch the best tip.
+    /// the payload's edge cannot stop the checkpoint. Once the vault has a
+    /// best tip, the call writes no net new storage, since that proposal
+    /// takes the reserve's leaves, so it lands even when the vault's storage
+    /// quota is used up, where an advance that proposes beside another would
+    /// fail. A caller who can buy quota for its own calls then still cannot
+    /// keep a private branch the best tip.
     #[method]
     pub fn present_chain(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
         let mut hashes = ChainHashes::new();
@@ -838,7 +884,7 @@ mod vault {
             drop_proposal(ctx, base + 1 + passed.trailing_zeros());
             passed &= passed - 1;
         }
-        save_proposed(ctx, bits >> moved);
+        save_proposed(ctx, bits, bits >> moved);
         Ok(())
     }
 
@@ -856,6 +902,16 @@ mod vault {
             return Err(VaultError::InvalidTarget);
         }
         check_asset(asset)
+    }
+
+    /// The admission's deposit, which must be `ADMISSION_FEE` in ZNN. The
+    /// admission claims it once it succeeds; a failed one returns it.
+    fn admission_fee(ctx: &Ctx) -> Result<U256, VaultError> {
+        let deposit = ctx.deposit().ok_or(VaultError::MissingDeposit)?;
+        if deposit.asset != ZNN || deposit.amount != U256::from(ADMISSION_FEE) {
+            return Err(VaultError::AdmissionFee);
+        }
+        Ok(deposit.amount)
     }
 
     /// Checks the proven funding output against the committed terms and
@@ -908,10 +964,11 @@ mod vault {
         Ok(())
     }
 
-    /// Admits a funding output proven in a buried block. Replaces the
-    /// registrar's `admit_funding` attestation.
+    /// Admits a funding output proven in a buried block, for
+    /// `ADMISSION_FEE` in ZNN. Replaces the registrar's `admit_funding`
+    /// attestation.
     #[allow(clippy::too_many_arguments)]
-    #[method]
+    #[method(payable)]
     pub fn admit_funding(
         ctx: &mut Ctx,
         funding_vout: u32,
@@ -924,6 +981,7 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let fee = admission_fee(ctx)?;
         let mut hashes = ChainHashes::new();
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(
@@ -942,13 +1000,15 @@ mod vault {
             &inclusion,
         )?;
         accept(ctx, &chain);
+        ctx.claim_deposit(fee);
         Ok(())
     }
 
     /// Admits a funding output whose block the checkpoint has passed,
-    /// through header links from that block to a stored checkpoint.
+    /// through header links from that block to a stored checkpoint, for
+    /// `ADMISSION_FEE` in ZNN.
     #[allow(clippy::too_many_arguments)]
-    #[method]
+    #[method(payable)]
     pub fn admit_final_funding(
         ctx: &mut Ctx,
         funding_vout: u32,
@@ -961,6 +1021,7 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
+        let fee = admission_fee(ctx)?;
         let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
         admit(
@@ -973,7 +1034,9 @@ mod vault {
             output_key,
             refund_key,
             &inclusion,
-        )
+        )?;
+        ctx.claim_deposit(fee);
+        Ok(())
     }
 
     /// Claim the attached asset under this caller's admitted vault record.
