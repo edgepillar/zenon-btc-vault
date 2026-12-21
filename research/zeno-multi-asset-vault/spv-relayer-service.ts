@@ -61,7 +61,10 @@ export class ConfigError extends Error {}
 
 export interface ServiceConfig {
   zenon: { node: string; gateway: string; chainId: number; domainId: number }
-  vault: { contract: string; interface: string }
+  // firstCheckpoint is the height of the vault's constant first checkpoint,
+  // 0 by default: the checkpoint that the relayer builds on until a
+  // finalization stores one.
+  vault: { contract: string; interface: string; firstCheckpoint?: number }
   // The relayer's key: an encrypted key file in the Zenon wallet's format,
   // its password, the account index and the address that index must derive.
   // The password is in a file that only its owner can read, or in the
@@ -119,6 +122,9 @@ export function parseConfig(text: string): ServiceConfig {
   if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
     fail("needs the vault's contract ID in hex and its interface file")
   }
+  if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
+    fail("needs the height of the vault's first checkpoint as a whole number of blocks")
+  }
   const { key } = config
   if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
     fail("needs the key file, an account index and its address")
@@ -152,6 +158,13 @@ export function parseConfig(text: string): ServiceConfig {
     fail("needs a positive number of bytes for its storage alert")
   }
   return config
+}
+
+// The vault's checkpoint height from its stored checkpoint fields, whose
+// first four bytes hold it. Until a finalization stores them, the vault is
+// at its constant first checkpoint.
+export function checkpointHeight(fields: string | null, firstCheckpoint = 0): number {
+  return fields === null ? firstCheckpoint : Buffer.from(fields, "hex").readUInt32BE(0)
 }
 
 // The file that holds the key's password: its password file, or its
@@ -307,6 +320,7 @@ async function service(configPath: string): Promise<void> {
   const { config, key, iface, spent } = await prepare(configPath)
   const contract = config.vault.contract
   const contractId = Hash.parse(contract)
+  const firstCheckpoint = config.vault.firstCheckpoint ?? 0
   const plasmaLimit = BigInt(config.plasmaLimit)
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
 
@@ -369,8 +383,7 @@ async function service(configPath: string): Promise<void> {
     const at = first.batch
     const read = async (name: string, keys: number[] = []) => (await leaf(name, keys, at)).value
     const fields = first.value
-    // Until the first advance the vault starts at its constant genesis.
-    const checkpoint = fields === null ? 0 : Buffer.from(fields, "hex").readUInt32BE(0)
+    const checkpoint = checkpointHeight(fields, firstCheckpoint)
     const stored = await read("checkpoint_hash")
     const bestHash = await read("best_hash")
     const bestWork = await read("best_work")

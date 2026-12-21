@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert,
+  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert,
   type ServiceConfig,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
@@ -38,9 +38,17 @@ test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
   const watched = { ...CONFIG, storageAlert: 8_640 }
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
+  for (const firstCheckpoint of [0, 870_048, 0xffff_ffff]) {
+    const later = { ...CONFIG, vault: { ...CONFIG.vault, firstCheckpoint } }
+    assert.deepEqual(parseConfig(JSON.stringify(later)), later)
+  }
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
+    [{ vault: { ...CONFIG.vault, firstCheckpoint: -1 } }, /first checkpoint/],
+    [{ vault: { ...CONFIG.vault, firstCheckpoint: 1.5 } }, /first checkpoint/],
+    [{ vault: { ...CONFIG.vault, firstCheckpoint: "870048" } }, /first checkpoint/],
+    [{ vault: { ...CONFIG.vault, firstCheckpoint: 2 ** 32 } }, /first checkpoint/],
     [{ key: { ...CONFIG.key, passwordFile: "" } }, /password file/],
     [{ key: { ...CONFIG.key, passwordCredential: "relayer-password" } }, /either a password file or a password credential/],
     [{ key: withoutPassword }, /either a password file or a password credential/],
@@ -65,6 +73,14 @@ test("accepts a complete configuration and refuses a broken one", () => {
   for (const [change, message] of broken) {
     assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), configError(message))
   }
+})
+
+test("reads the checkpoint from its fields, or the first checkpoint before a finalization stores them", () => {
+  assert.equal(checkpointHeight(null), 0)
+  assert.equal(checkpointHeight(null, 870_048), 870_048)
+  const fields = `${(870_096).toString(16).padStart(8, "0")}${"ab".repeat(28)}`
+  assert.equal(checkpointHeight(fields), 870_096)
+  assert.equal(checkpointHeight(fields, 870_048), 870_096)
 })
 
 test("opens the key file only with a password file its owner alone can read", async () => {
