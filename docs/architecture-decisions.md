@@ -148,7 +148,10 @@ adaptor operations and nonce handling. A signer begins a payout only as its
 `payout-policy` file allows: the file, which its operator writes for the agreed
 swap, names the vault output, its value and the recipient's script, and without
 it the signer refuses to begin. Since the release spends the whole output, the
-value check also fixes the payout amount. The Lane A regtest writes the file for
+value check also fixes the payout amount. No policy can allow more than 1 BTC.
+That limit is a constant of the signer, not a setting, because the prototype has
+neither a constant-time backend nor an audit; raising it is a code change to
+review with both. The Lane A regtest writes the file for
 both parties and checks that each refuses a spend of another value or to another
 address. The counterparty keeps the
 adaptor secret only in process memory. If it stops after the Zenon lock exists,

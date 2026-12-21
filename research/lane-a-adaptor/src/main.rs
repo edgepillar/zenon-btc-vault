@@ -18,6 +18,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 
 const MAX_LINE: u64 = 8192;
 const P2A: [u8; 4] = [0x51, 0x02, 0x4e, 0x73];
+/// The most that a signer spends from one vault, 1 BTC. It is a limit of the
+/// prototype and not a setting: no operator's policy can raise it, and the
+/// code that would has to come with a reviewed adaptor backend.
+const MAX_VAULT_SATS: u64 = 100_000_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -70,8 +74,7 @@ impl Spend {
             || !tx.input[0].script_sig.is_empty()
             || !tx.input[0].witness.is_empty()
             || tx.input[0].sequence.0 != 0xfffffffd
-            || self.vault_sats == 0
-            || self.vault_sats > 100_000_000
+            || !(1..=MAX_VAULT_SATS).contains(&self.vault_sats)
             || !tx.output[0].script_pubkey.is_p2tr()
             || tx.output[0].value.to_sat() != self.vault_sats
             || tx.output[1].value != Amount::ZERO

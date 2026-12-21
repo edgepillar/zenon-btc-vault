@@ -9,10 +9,12 @@ points with the funding; the Zenon side locks ZNN to each point and returns
 its observations of the confirmed locks.
 
 The first vault pays out. The parties presign, the counterparty completes
-the signature, and a relayer submits the zero-fee TRUC parent with its P2A
-fee child to the node, which relays them to its Signet peers. Once a Signet
-block holds both, the recipient's observer extracts the scalar from the
-confirmed witness and sends it for the Zenon unlock. The recipient's payout
+the signature, and a relayer submits the zero-fee TRUC parent with a cheap
+P2A fee child to the node, which relays them to its Signet peers. A minute
+later the relayer replaces the child with one that pays more, while the
+signed parent stays as it is. Once a Signet block holds the parent and either
+child, the recipient's observer extracts the scalar from the confirmed
+witness and sends it for the Zenon unlock. The recipient's payout
 and the relayer's change then go back to the pilot's coin.
 
 In the second vault the counterparty presigns but withholds its completion.
@@ -57,17 +59,24 @@ ZENON_CHAIN_ID = 1777
 # A Signet faucet hands out about 10,000 sats, and Signet's fees stay near
 # 1 sat/vB, so the pilot pays 2 sat/vB or a little more and keeps every
 # output well above the 330-sat dust limit of a Taproot output. One run
-# funds two vaults and the sponsor coin, about 8,500 sats with the fee, and
+# funds two vaults and the sponsor coin, about 7,500 sats with the fee, and
 # returns all but the fees to the pilot's coin.
-VAULT_SATS = 3_000
+VAULT_SATS = 2_500
 SPONSOR_SATS = 2_000
 FUNDING_FEE_RATE = 2
-# The package of the TRUC parent and its P2A child is about 280 vB.
-CHILD_FEE_SATS = 600
+# The package of the TRUC parent and its P2A child is about 280 vB. The first
+# child pays little more than the 1 sat/vB that older nodes ask for, and its
+# replacement about four times as much.
+CHILD_FEE_SATS = 300
+BUMPED_FEE_SATS = 1_200
+# The first package's time to reach the network before the fee bump.
+RELAY_SECONDS = 60
 # The CSV refund's script-path spend is about 130 vB.
 REFUND_FEE_SATS = 300
 FEE_MARGIN_SATS = 1_000
-FAUCET_SATS = 10_000
+NEEDED_SATS = 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS
+# What the first pilot left at its address: change, payout, relayer and refund.
+REHEARSAL_COINS = (1_518, 2_776, 1_176, 2_700)
 # The payout budget: the package should confirm within three Signet blocks,
 # planned at twice the ten-minute target each, and the recipient then has a
 # quarter of an hour for the Zenon unlock. The Zenon side locks for three
@@ -156,7 +165,10 @@ def fund(rpc, coins, outputs, change):
                       [{address: bitcoin_amount(sats)} for address, sats in outputs], 0,
                       {"add_inputs": False, "changeAddress": change, "fee_rate": FUNDING_FEE_RATE}, True,
                       wallet="depositor")
-    signed = rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet="depositor")
+    # The wallet knows only coins from the two hours before its key was imported.
+    # The node adds the others' amounts and scripts from its UTXO set.
+    psbt = rpc.call("utxoupdatepsbt", funded["psbt"])
+    signed = rpc.call("walletprocesspsbt", psbt, True, "DEFAULT", True, True, wallet="depositor")
     require(signed["complete"], "The depositor could not sign the funding transaction")
     decoded = rpc.call("decoderawtransaction", signed["hex"])
     require(sorted((vin["txid"], vin["vout"]) for vin in decoded["vin"]) ==
@@ -198,6 +210,39 @@ def presign(depositor, counterparty, depositor_request, counterparty_request):
 def in_block(rpc, height, *txids):
     block = rpc.call("getblockhash", height)
     return block if set(txids) <= set(rpc.call("getblock", block, 1)["tx"]) else None
+
+
+def confirmed(rpc, txid):
+    return rpc.call("gettxout", txid, 0, False) is not None
+
+
+def in_mempool(rpc, txid):
+    try:
+        rpc.call("getmempoolentry", txid)
+    except RegtestError as error:
+        require(str(error).endswith("RPC error -5"), str(error))
+        return False
+    return True
+
+
+def bump_fee(rpc, blocks, parent, child, replacement):
+    """Replaces the package's fee child in the mempool while its parent stays.
+
+    Returns the replacement's txid, or None if a block took the first package
+    before the bump."""
+    if not blocks.advance:
+        time.sleep(RELAY_SECONDS)
+    try:
+        txid = rpc.call("sendrawtransaction", replacement)
+    except RegtestError:
+        if confirmed(rpc, parent):
+            return None
+        raise
+    # A block may take the new package before these reads.
+    require(not in_mempool(rpc, child), "The node kept the replaced fee child")
+    require((in_mempool(rpc, parent) and in_mempool(rpc, txid)) or confirmed(rpc, parent),
+            "The fee bump dropped the payout package")
+    return txid
 
 
 def wait_included(rpc, blocks, txids, start, last, label):
@@ -271,8 +316,9 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
             counterparty.peer(op, error="not_offered_to_peer")
         nonce, signed = presign(depositor, counterparty, depositor_request, counterparty_request)
     parent = rpc.call("decoderawtransaction", vault.spend["unsigned_tx"])["txid"]
-    child = sign_sponsor(rpc, parent, sponsor, rpc.call("getnewaddress", "", "bech32m", wallet="relayer"),
-                         CHILD_FEE_SATS, sponsor_sats=SPONSOR_SATS)
+    change = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
+    child, bumped = (sign_sponsor(rpc, parent, sponsor, change, fee, sponsor_sats=SPONSOR_SATS)
+                     for fee in (CHILD_FEE_SATS, BUMPED_FEE_SATS))
     child_id = rpc.call("decoderawtransaction", child)["txid"]
     require(rpc.call("testmempoolaccept", [signed["invalid_tx"], child])[0].get("allowed") is False,
             "The node accepted the unfinished adaptor witness")
@@ -287,16 +333,22 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
         require(package == {parent, child_id}, "The node accepted a different payout package")
         submitted = time.time()
         log("PAYOUT_SUBMITTED", parent=parent, child=child_id, tip=tip, fee=CHILD_FEE_SATS)
-        block, height = wait_included(rpc, blocks, (parent, child_id), tip + 1,
+        bumped_id = bump_fee(rpc, blocks, parent, child_id, bumped)
+        log("FEE_BUMPED" if bumped_id else "FEE_BUMP_TOO_LATE", parent=parent, replaced=child_id, child=bumped_id,
+            fee=BUMPED_FEE_SATS, seconds=round(time.time() - submitted))
+        block, height = wait_included(rpc, blocks, (parent,), tip + 1,
                                       vault.funding.height + REFUND_DELAY - 1, "The payout package")
-        confirmed = rpc.call("getrawtransaction", parent, False, block)
+        # Miners choose between the two children by what reached them.
+        mined, = {child_id, bumped_id} & set(rpc.call("getblock", block, 1)["tx"])
+        require(not blocks.advance or mined == bumped_id, "The rehearsal mined the replaced fee child")
+        witness_tx = rpc.call("getrawtransaction", parent, False, block)
         require_confirmed_payout(rpc, parent, script, VAULT_SATS)
         wrong = vault.depositor_key[2:] if vault.depositor_key[2:] != vault.point else vault.counterparty_key[2:]
-        observer("extract", **{**check, "point": wrong}, confirmed_tx=confirmed, error="invalid_presignature")
-        secret = observer("extract", **check, confirmed_tx=confirmed)["secret"]
+        observer("extract", **{**check, "point": wrong}, confirmed_tx=witness_tx, error="invalid_presignature")
+        secret = observer("extract", **check, confirmed_tx=witness_tx)["secret"]
     require(len(bytes.fromhex(secret)) == 32, "Expected a 32-byte scalar from the confirmed witness")
-    wtxid = rpc.call("decoderawtransaction", confirmed)["hash"]
-    log("PAYOUT_CONFIRMED", txid=parent, wtxid=wtxid, child=child_id, block=block, height=height,
+    wtxid = rpc.call("decoderawtransaction", witness_tx)["hash"]
+    log("PAYOUT_CONFIRMED", txid=parent, wtxid=wtxid, child=mined, bumped=mined == bumped_id, block=block, height=height,
         submitted_tip=tip, seconds=round(time.time() - submitted), odd_nonce=signed["odd_nonce"])
     return {"status": "confirmed", "height": height, "block": block, "txid": parent, "wtxid": wtxid,
             "secret": secret, "odd_nonce": signed["odd_nonce"]}
@@ -363,15 +415,26 @@ def signet(bitcoind, datadir, work, descriptor):
 
 @contextmanager
 def rehearsal(bitcoind, datadir):
-    """A private regtest node that pays a fresh pilot key one faucet's coin,
-    and then mines a block whenever the flow waits."""
+    """A private regtest node that pays a fresh pilot key the coins that one
+    run leaves behind, and then mines a block whenever the flow waits.
+
+    The coins confirm a day before the key is imported. The import scans only
+    the last two hours of blocks, so the wallet does not know them, as on
+    Signet."""
     with start_regtest(bitcoind, datadir) as rpc:
-        address = import_funding(rpc, f"tr({synthetic_wif()})")
+        descriptor = f"tr({synthetic_wif()})"
+        address, = rpc.call("deriveaddresses", rpc.call("getdescriptorinfo", descriptor)["descriptor"])
+        rpc.call("setmocktime", int(time.time()) - 24 * 60 * 60)
         rpc.call("createwallet", "faucet")
         rpc.call("generatetoaddress", 1, rpc.call("getnewaddress", wallet="faucet"))
         rpc.call("generatetodescriptor", 100, "raw(51)")
-        rpc.call("sendtoaddress", address, bitcoin_amount(FAUCET_SATS), wallet="faucet")
+        for sats in REHEARSAL_COINS:
+            rpc.call("sendtoaddress", address, bitcoin_amount(sats), wallet="faucet")
         rpc.call("generatetodescriptor", 1, "raw(51)")
+        rpc.call("setmocktime", 0)
+        # Eleven more blocks bring the chain's median time, which dates the import, to the present.
+        rpc.call("generatetodescriptor", 11, "raw(51)")
+        require(import_funding(rpc, descriptor) == address, "The imported key has another address")
         blocks = Blocks(rpc, lambda: rpc.call("generatetodescriptor", 1, "raw(51)"))
         blocks.genesis = REGTEST_GENESIS
         yield rpc, blocks, address
@@ -382,7 +445,7 @@ def run(cli, work, node):
         for wallet in ("recipient", "relayer"):
             rpc.call("createwallet", wallet)
         rpc.call("createwallet", "depositor-refund", False, True)
-        coins = pilot_coins(rpc, address, 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS)
+        coins = pilot_coins(rpc, address, NEEDED_SATS)
         signers = work / "signers"
         signers.mkdir(mode=0o700)
         payout, held = Vault(stack, "payout", cli, signers), Vault(stack, "refund", cli, signers)
@@ -395,6 +458,8 @@ def run(cli, work, node):
         for vault in (payout, held):
             vault.outpoint = {"txid": txid, "vout": vouts[vault.address]}
         sponsor = {"txid": txid, "vout": vouts[sponsor_address]}
+        log("PARTIES", counterparty=os.environ.get("LANE_A_PEER_HOST", "127.0.0.1"),
+            namespace=os.environ.get("LANE_A_PEER_NETNS"), transport="mutual TLS 1.3")
         funding = blocks.wait(lambda _: confirmed_output(rpc, txid, payout.outpoint["vout"]),
                               FUNDING_TIMEOUT_SECONDS, "the funding transaction")
         for vault in (payout, held):
