@@ -550,6 +550,23 @@ instance again had 50 rounds. The repository keeps no copy of this receipt;
 [2026-12-20 reorganization and anchor manifest](evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json) ·
 [2026-12-20 reorganization and anchor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-reorg-anchor)
 
+On 2026-12-21 a thirty-eighth supplement added the thirty-sixth devnet run
+with its receipt artifact, and the Zeno checks run whose `spv-vault` job
+printed the executor tests' gas at the same revision, `5620fdd`. It is the
+first run in which only the owner records a refund and a chain can be
+presented without new storage, so a relayer can still answer a heavier
+chain once the vault's storage quota has run out. The module grew by 484
+bytes to code hash `960511f5…`. The run made the same calls at the same
+inputs with the same evidence sizes as the thirty-fifth, and its proposals
+and checkpoints held the same blocks. Each call cost 3,001 to 3,057 more
+gas, except that the recorded refund, now made by the depositor, cost 5,052
+more, each vault's first proposal 30,176 more to write the reorganization's
+leaf, and the hold 12,991 less, and the first instance again had 50 rounds.
+The repository keeps no copy of this receipt; `registrar-spv.md` cites both
+runs from `608f252` on.
+[2026-12-21 quota answers manifest](evidence-archive-manifest-2026-12-21-spv-quota-answers.json) ·
+[2026-12-21 quota answers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-spv-quota-answers)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
