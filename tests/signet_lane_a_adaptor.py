@@ -75,6 +75,8 @@ RELAY_SECONDS = 60
 REFUND_FEE_SATS = 300
 FEE_MARGIN_SATS = 1_000
 NEEDED_SATS = 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS
+# What the first pilot left at its address: change, payout, relayer and refund.
+REHEARSAL_COINS = (1_518, 2_776, 1_176, 2_700)
 # The payout budget: the package should confirm within three Signet blocks,
 # planned at twice the ten-minute target each, and the recipient then has a
 # quarter of an hour for the Zenon unlock. The Zenon side locks for three
@@ -410,14 +412,15 @@ def signet(bitcoind, datadir, work, descriptor):
 
 @contextmanager
 def rehearsal(bitcoind, datadir):
-    """A private regtest node that pays a fresh pilot key the least coin a run
-    needs, and then mines a block whenever the flow waits."""
+    """A private regtest node that pays a fresh pilot key the coins that one
+    run leaves behind, and then mines a block whenever the flow waits."""
     with start_regtest(bitcoind, datadir) as rpc:
         address = import_funding(rpc, f"tr({synthetic_wif()})")
         rpc.call("createwallet", "faucet")
         rpc.call("generatetoaddress", 1, rpc.call("getnewaddress", wallet="faucet"))
         rpc.call("generatetodescriptor", 100, "raw(51)")
-        rpc.call("sendtoaddress", address, bitcoin_amount(NEEDED_SATS), wallet="faucet")
+        for sats in REHEARSAL_COINS:
+            rpc.call("sendtoaddress", address, bitcoin_amount(sats), wallet="faucet")
         rpc.call("generatetodescriptor", 1, "raw(51)")
         blocks = Blocks(rpc, lambda: rpc.call("generatetodescriptor", 1, "raw(51)"))
         blocks.genesis = REGTEST_GENESIS
