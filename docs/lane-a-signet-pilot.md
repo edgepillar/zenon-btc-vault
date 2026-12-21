@@ -1,14 +1,18 @@
-# Lane A Signet pilot
+# Lane A Signet pilots
 
 On 21 December 2026 the Lane A adaptor swap ran its Bitcoin leg on the
-public Signet. Bitcoin Core 32.1 followed the default Signet from a CI
-runner. One funding transaction paid two Taproot MuSig2 vaults. The first
-vault paid out through a zero-fee TRUC parent and its P2A fee child, and
-the scalar in the confirmed witness opened the Zenon lock. In the second
-vault the counterparty withheld its completion, and the depositor's CSV
-refund confirmed at maturity. The pilot ran from `91439f6`.
+public Signet twice. Bitcoin Core 32.1 followed the default Signet from a CI
+runner. In each run one funding transaction paid two Taproot MuSig2 vaults.
+The first vault paid out through a zero-fee TRUC parent and its P2A fee
+child, and the scalar in the confirmed witness opened the Zenon lock. In the
+second vault the counterparty withheld its completion, and the depositor's
+CSV refund confirmed at maturity.
 
-[Pilot run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832829518) ·
+The [second pilot](#second-pilot) added a fee bump that the public network
+relayed, and mutual TLS between the two parties.
+
+[First pilot, at `91439f6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832829518) ·
+[Second pilot, at `2e67afa`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50901021361) ·
 [Bitcoin leg](../tests/signet_lane_a_adaptor.py) ·
 [Zenon leg](../research/lane-a-ptlc/lane_a_signet_test.go) ·
 [Workflow](../.github/workflows/lane-a-signet.yml)
@@ -40,7 +44,7 @@ The Zenon leg runs on an isolated go-zenon-v1 node at `124b4ced`:
 go-zenon-v1 follows Zenon's mainnet, which has no public testnet, and
 mainnet ZNN is out of scope.
 
-## Result
+## First pilot
 
 | Step | Transaction or call | Block or Momentum |
 | --- | --- | --- |
@@ -75,24 +79,73 @@ driver's stdout, which carries its messages to the Zenon side;
 [#176](https://github.com/edgepillar/zenon-btc-vault/pull/176) moved it to
 stderr.
 
+## Second pilot
+
+The second run changed two things. The relayer first submitted the package
+with a cheap fee child, and a minute later replaced that child with one that
+paid four times as much; the signed parent stayed as it was. And the
+counterparty ran in a network namespace of its own, which the depositor
+reached only over mutual TLS 1.3.
+
+| Step | Transaction or call | Block or Momentum |
+| --- | --- | --- |
+| Funding from the four coins that the first pilot left: two 2,500-sat vaults and a 2,000-sat sponsor coin; 1,170 sats for 370 vB | [`5eba19bb…`](https://mempool.space/signet/tx/5eba19bb5d54aad7250fde116d53d19934c56b4d69af2bf5d984aa3b7459668f) | 336,209, 375 s after it was sent |
+| Both PTLC locks | `98a2632c…`, `c21b65cc…` | Momentum 8 |
+| Payout parent: version 3, no fee, 124 vB | [`d3bd38b7…`](https://mempool.space/signet/tx/d3bd38b777fbf6f7110157b152b9b16c8f1d04488251e9a1d58b11de1d542249) | 336,210 |
+| First P2A child: 300 sats for 153 vB | `9d12e535…` | replaced after a minute, never confirmed |
+| Its replacement: 1,200 sats for 153 vB | [`0b322611…`](https://mempool.space/signet/tx/0b322611d78461354dcaf847a6614dd3f4ee1c6052e7e9096934d38363f30a48) | 336,210 |
+| Zenon unlock with the extracted scalar | `4d82f51f…` | Momentum 12, 9,382 s before the lock's expiry |
+| Payout and relayer change back to the pilot's address | [`054f3213…`](https://mempool.space/signet/tx/054f3213cab94033db8665cdf883e85cec9fb5089e897af15b0d1ecc8dd041ee), [`0f39824e…`](https://mempool.space/signet/tx/0f39824e7639650993895ff5e2923127baa4d9b346de8acf1756f68224d97d78) | 336,211 |
+| CSV refund: sequence 6, 300 sats for 129 vB, sent at tip 336,214 | [`bb54419c…`](https://mempool.space/signet/tx/bb54419cb2b0bfa4ca3b92b77fdc25955c6ac52ba85f8edfea88cbbe0b49e136) | 336,215, its maturity height, 4,155 s before the lock's expiry |
+| Reclaim of the refund lock | after the node skipped to the expiry | Momentum 19 |
+
+**The replacement crossed the network.** The pilot's node dropped the first
+child and kept the parent. The independent Signet node behind mempool.space
+saw the first child and, 50 seconds later, its replacement, and the miner's
+block held the replacement. The package as a whole paid about 1.1 sat/vB
+before the bump and 4.3 sat/vB after it.
+
+**Blocks came more slowly.** The six blocks from 336,210 to 336,215 came
+1,309, 688, 853, 1,800, 1,175 and 838 seconds after the previous one, about
+eighteen minutes on average. The payout confirmed 1,350 seconds after its
+submission, well within the hour that the disclosure budget plans, and the
+test took 7,075 seconds. Fees came to 3,118 sats.
+
+The controls of the first pilot held again. Before the swap each counterparty
+also refused a stranger's certificate and a connection without TLS.
+
+The run also showed why two changes were needed:
+- The funding took longer than five minutes to confirm. The first pilot kept
+  one connection to the counterparty open across that wait, and the party
+  closes a connection after five minutes without a request. Each request now
+  opens its own. [#178](https://github.com/edgepillar/zenon-btc-vault/pull/178)
+- A [first attempt](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50898144599)
+  stopped before it spent anything, because the wallet did not know coins
+  that had confirmed more than two hours before its key was imported. The
+  node now adds their amounts and scripts from its UTXO set.
+  [#180](https://github.com/edgepillar/zenon-btc-vault/pull/180)
+
 ## Limits
 
 - **Isolated Zenon leg.** The Zenon side ran on one producer without peers.
-  After the Bitcoin refund confirmed, the node skipped ahead to the refund
+  After each Bitcoin refund confirmed, the node skipped ahead to the refund
   lock's expiry for the reclaim. A public Zenon network remains open.
-- **Easy Signet conditions.** The vaults held 3,000 sats, and the fees were
-  2 sat/vB in a nearly empty mempool. The run met no fee competition and no
+- **Easy Signet conditions.** The vaults held 3,000 and 2,500 sats, and
+  Signet's mempool was nearly empty. The fee bump replaced a child that would
+  have confirmed anyway, so the runs met no fee competition, and they met no
   reorganization. Signet's blocks come from a central signer, whose mempool
   decides inclusion.
-- **One runner.** Both parties and the relayer shared one runner: the
-  counterparty was reached over loopback TCP, with no tunnel or TLS between
-  machines.
-- **Next run needs coins.** A run needs 9,000 sats at the pilot's address,
-  so the next one needs another faucet coin.
+- **One machine.** Both parties and the relayer shared one runner. In the
+  first pilot the depositor reached the counterparty over plain loopback TCP.
+  In the second it used mutual TLS across a network namespace, but the two
+  still shared a kernel and a file system.
+- **Next run needs coins.** A run needs 8,000 sats at the pilot's address. It
+  holds 5,052, so the next one needs another faucet coin.
 
 The Lane A workflow rehearses the same flow on a private regtest node on
 each pull request that touches it.
-[Rehearsal at `91439f6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832836688)
+[Rehearsal at `91439f6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832836688) ·
+[Rehearsal at `2e67afa`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50901032712)
 To rerun the pilot:
 
 ```sh

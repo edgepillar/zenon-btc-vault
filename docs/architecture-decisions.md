@@ -171,9 +171,9 @@ seconds, so a stranger does not take the peer's turn, but a flood of connections
 still needs a firewall. In CI the counterparty runs in its own network namespace
 and the two parties meet over a virtual link. They still share a kernel and a
 file system, so a run between two machines remains open. The
-[Signet pilot](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
-Signet on 2026-12-21, against an isolated Zenon node; a public Zenon network
-remains open. Each signer writes a durable
+[Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
+Signet on 2026-12-21, the second over this connection and with a fee bump,
+against an isolated Zenon node; a public Zenon network remains open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.
