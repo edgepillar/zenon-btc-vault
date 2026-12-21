@@ -161,8 +161,10 @@ the counterparty's operator can create the secret, adapt or abort, and the
 regtest checks that the connection refuses those requests. The party serves one
 peer connection at a time and closes one that sends nothing for five minutes, so
 a stalled peer cannot hold it for good. The connection has no authentication or
-encryption of its own, so between machines it needs a tunnel or TLS. A run on
-public networks remains open. Each signer writes a durable
+encryption of its own, so between machines it needs a tunnel or TLS. The
+[Signet pilot](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
+Signet on 2026-12-21, against an isolated Zenon node; a public Zenon network
+remains open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.

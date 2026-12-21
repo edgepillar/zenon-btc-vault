@@ -598,6 +598,21 @@ two runs from `c6e502d` on.
 [2026-12-21 quota reserve manifest](manifests/evidence-archive-manifest-2026-12-21-spv-quota-reserve.json) ·
 [2026-12-21 quota reserve checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-spv-quota-reserve)
 
+On 2026-12-21 a fortieth supplement added the Lane A Signet pilot, the
+first run of the adaptor swap with its Bitcoin leg on the public Signet,
+with its `go test` output. It also added a first attempt that stopped
+before it spent anything, with its output; the two syncs that filled and
+restored the Signet node's cache; and the regtest rehearsal at the pilot's
+revision, `91439f6`. On Signet the funding of two vaults confirmed in block
+336,183, the zero-fee TRUC parent and its P2A child together in block
+336,184, and the depositor's CSV refund at its maturity height, 336,189.
+The Zenon leg ran on an isolated go-zenon-v1 node, which unlocked the
+payout lock with the scalar from the confirmed witness and reclaimed the
+refund lock. The repository keeps no copy of these logs;
+`lane-a-signet-pilot.md` cites every run from its first revision.
+[2026-12-21 Lane A Signet pilot manifest](manifests/evidence-archive-manifest-2026-12-21-lane-a-signet-pilot.json) ·
+[2026-12-21 Lane A Signet pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-lane-a-signet-pilot)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
