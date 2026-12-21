@@ -130,6 +130,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-21-spv-quota-answers.json":
         ("2dbad6566a684206e44be411aeee1dc150b48a5b47687967fa7c194c375dc12f",
          "manifest-2026-12-21-spv-quota-answers.json", "SHA256SUMS-2026-12-21-spv-quota-answers"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-21-spv-quota-reserve.json":
+        ("e736312a6a1af4d56f4a82b55932a296a81f8549baf03f50825926993c4bf1c8",
+         "manifest-2026-12-21-spv-quota-reserve.json", "SHA256SUMS-2026-12-21-spv-quota-reserve"),
 }
 
 

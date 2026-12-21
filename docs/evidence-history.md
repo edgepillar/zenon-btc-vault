@@ -574,6 +574,30 @@ runs from `608f252` on.
 [2026-12-21 quota answers manifest](manifests/evidence-archive-manifest-2026-12-21-spv-quota-answers.json) ·
 [2026-12-21 quota answers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-spv-quota-answers)
 
+On 2026-12-21 a thirty-ninth supplement, the first to cover a whole piece
+of work, added the thirty-seventh and thirty-eighth devnet runs with their
+receipt artifacts, and the Zeno checks run whose `spv-vault` job printed
+the executor tests' gas at `a822c99`, whose module the thirty-eighth run
+deployed. The thirty-seventh, at `e3feebc`, is the first in which the
+relayer service reads the vault's first checkpoint from its configuration;
+it deployed the thirty-sixth run's module, and its calls cost the same gas.
+The thirty-eighth, at `816af36`, is the first in which three reserve leaves
+hold the first proposal's storage quota while no proposal waits, each
+admission pays a fee for the quota it uses, and the relayer counts the
+quota that each call needs. The module grew by 649 bytes to code hash
+`83e20e1c…`. Both runs made the same calls at the same inputs with the same
+evidence sizes as the thirty-sixth, and their proposals and checkpoints held
+the same blocks. In the thirty-eighth each call cost 3,912 more gas, except
+that the admissions cost 7,634 and 8,736 more again, each finalization that
+passed the last proposal 72,140 to 86,540 more to write the reserve, and
+each next proposal 54,261 to 59,336 more to remove it. Each vault used 240
+more bytes of quota, and the first instance had 51 rounds in both runs. The
+repository keeps no copy of these receipts; `spv-devnet-runs.md` cites the
+thirty-seventh run from `3a870b7` on, and with `registrar-spv.md` the other
+two runs from `c6e502d` on.
+[2026-12-21 quota reserve manifest](manifests/evidence-archive-manifest-2026-12-21-spv-quota-reserve.json) ·
+[2026-12-21 quota reserve checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-spv-quota-reserve)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
