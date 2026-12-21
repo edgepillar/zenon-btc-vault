@@ -86,24 +86,7 @@ jobs:
         working-directory: research/authorization-proof
         shell: bash
         timeout-minutes: 8
-        run: |
-          umask 077
-          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
-          [[ "$free_bytes" =~ ^[0-9]+$ ]]
-          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
-          work="$(mktemp -d "$RUNNER_TEMP/phase-a-qc.XXXXXX")"
-          mkdir "$work/go-tmp"
-          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
-          export GOMEMLIMIT=4GiB
-          go version
-          timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/phase-a-qc.test" ./cmd/phase-a-qc-cost
-          for test_name in TestPhaseAPairingCost TestPhaseAHeaderBindingCost \
-            TestPhaseAFixedCommitteeCost TestPhaseACommittedCommitteeCost TestPhaseAParentQCLinkCost \
-            TestPhaseAEpochRosterCost TestPhaseAEpochSegmentCost TestPhaseACheckpointQuorumCost; do
-            /usr/bin/time -f "PHASE_A_QC_PROCESS test=$test_name elapsed_s=%e peak_rss_kib=%M" \
-              timeout --kill-after=5s 3m "$work/phase-a-qc.test" \
-                -test.v -test.count=1 -test.run "^$test_name$" -test.timeout=170s
-          done
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/measure-phase-a-relations.sh"
 
   phase-a-committee:
     if: inputs.measure_phase_a_qc == true && inputs.phase_a_groth16 != true
@@ -131,28 +114,7 @@ jobs:
         working-directory: research/authorization-proof
         shell: bash
         timeout-minutes: 24
-        run: |
-          umask 077
-          case "$PHASE_A_CIRCUIT" in
-            monolithic) test_name=TestPhaseACommittedCommitteeScale ;;
-            epoch) test_name=TestPhaseAEpochRosterScale ;;
-            checkpoint) test_name=TestPhaseACheckpointQuorumScale ;;
-            epoch-segment-[0-3])
-              test_name=TestPhaseAEpochSegmentScale
-              export PHASE_A_SEGMENT="${PHASE_A_CIRCUIT#epoch-segment-}" ;;
-            *) exit 1 ;;
-          esac
-          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')"
-          [[ "$free_bytes" =~ ^[0-9]+$ ]]
-          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
-          work="$(mktemp -d "$RUNNER_TEMP/phase-a-committee.XXXXXX")"
-          mkdir "$work/go-tmp"
-          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
-          go version
-          timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/committee.test" ./cmd/phase-a-qc-cost
-          /usr/bin/time -f "PHASE_A_SCALE_PROCESS circuit=$PHASE_A_CIRCUIT size=$PHASE_A_COMMITTEE_SIZE elapsed_s=%e peak_rss_kib=%M exit=%x" \
-            timeout --kill-after=5s 19m "$work/committee.test" \
-              -test.v -test.count=1 -test.run "^$test_name\$" -test.timeout=18m
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/measure-phase-a-committee.sh"
 
   phase-a-groth16:
     if: github.event_name == 'workflow_dispatch' && inputs.measure_phase_a_qc == true && inputs.phase_a_groth16 == true
@@ -179,50 +141,7 @@ jobs:
         working-directory: research/authorization-proof
         shell: bash
         timeout-minutes: 64
-        run: |
-          umask 077
-          case "$PHASE_A_CIRCUIT" in
-            monolithic) proof_test=TestPhaseAGroth16Feasibility ;;
-            epoch) proof_test=TestPhaseAEpochRosterGroth16 ;;
-            checkpoint) proof_test=TestPhaseACheckpointQuorumGroth16 ;;
-            epoch-segment-[0-3])
-              proof_test=TestPhaseAEpochSegmentGroth16
-              PHASE_A_SEGMENT="${PHASE_A_CIRCUIT#epoch-segment-}" ;;
-            *) exit 1 ;;
-          esac
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          test -f /sys/fs/cgroup/cgroup.controllers
-          free_bytes="$(df -PB1 "$RUNNER_TEMP" | awk 'NR == 2 { print $4 }')"
-          [[ "$free_bytes" =~ ^[0-9]+$ ]]
-          (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
-          work="$(mktemp -d "$RUNNER_TEMP/phase-a-groth16.XXXXXX")"
-          mkdir "$work/go-tmp"
-          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
-          log="$work/measurement.log"
-          printf 'PHASE_A_GROTH16_LOG=%s\n' "$log" >> "$GITHUB_ENV"
-          measure() {
-            local stage="$1" test_name="$2" duration="$3"
-            sudo -n systemd-run --quiet --scope -p MemoryMax=14G -p MemorySwapMax=0 -- \
-              runuser -u "$(id -un)" -- env PHASE_A_GROTH16=1 \
-                PHASE_A_COMMITTEE_SIZE="$PHASE_A_COMMITTEE_SIZE" PHASE_A_SEGMENT="${PHASE_A_SEGMENT-}" GOMEMLIMIT=11GiB GOGC=50 \
-                /usr/bin/time -f "PHASE_A_GROTH16_PROCESS circuit=$PHASE_A_CIRCUIT size=$PHASE_A_COMMITTEE_SIZE stage=$stage elapsed_s=%e peak_rss_kib=%M exit=%x" \
-                timeout --kill-after=5s "$duration" "$work/committee.test" \
-                  -test.v -test.count=1 -test.run "^$test_name$" -test.timeout="$duration"
-          }
-          {
-            printf 'PHASE_A_GROTH16_SOURCE source=%s run=%s attempt=%s memory_max=14GiB\n' \
-              "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-            go version
-            timeout --kill-after=5s 4m go test -mod=readonly -c -o "$work/committee.test" ./cmd/phase-a-qc-cost
-            measure full "$proof_test" 52m
-            if [[ "$PHASE_A_CIRCUIT" == monolithic ]]; then
-              measure components TestPhaseAGroth16Components 5m
-            fi
-          } 2>&1 | tee "$log"
-          grep -Eq "PHASE_A_GROTH16_PROCESS circuit=$PHASE_A_CIRCUIT size=$PHASE_A_COMMITTEE_SIZE stage=full .*exit=0$" "$log"
-          if [[ "$PHASE_A_CIRCUIT" == monolithic ]]; then
-            grep -Eq "PHASE_A_GROTH16_PROCESS circuit=$PHASE_A_CIRCUIT size=$PHASE_A_COMMITTEE_SIZE stage=components .*exit=0$" "$log"
-          fi
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/measure-phase-a-groth16.sh"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ !cancelled() && env.PHASE_A_GROTH16_LOG != '' }}
         with:
@@ -257,38 +176,7 @@ jobs:
         timeout-minutes: 3
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/release-relation.XXXXXX")"
-          printf 'RELATION_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$RELATION_RUN/attempts/1"
-          timeout 20s gh api "$run" | jq -e '
-            .id == (env.RELATION_RUN | tonumber) and .run_attempt == 1 and
-            .head_sha == env.RELATION_SOURCE and .event == "workflow_dispatch" and
-            .path == ".github/workflows/zeno-checks.yml" and .conclusion == "success" and
-            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber)
-          ' >/dev/null
-          timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
-            any(.jobs[]; .id == 141368838712 and .head_sha == env.RELATION_SOURCE and .conclusion == "success" and
-              any(.steps[]; .name == "Verify the registered proof and confirm the exact Taproot payout" and .conclusion == "success"))
-          ' >/dev/null
-          # The pinned evidence manifest records the original artifact after GitHub's retention period.
-          timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$RELATION_ARTIFACT" | jq -e '
-            .artifact_id == (env.RELATION_ARTIFACT | tonumber) and .artifact_name == "release-proof-taproot" and
-            .bytes == (env.RELATION_BYTES | tonumber) and .sha256 == env.RELATION_ARCHIVE_SHA and
-            .workflow_run_id == (env.RELATION_RUN | tonumber) and .workflow_run_head_sha == env.RELATION_SOURCE
-          ' >/dev/null
-          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$RELATION_ARTIFACT" | python3 -B -c '
-          from pathlib import Path
-          import sys
-          from vault_evidence.archives import checked_archive, read_member
-          from vault_evidence.proofs import write_private
-
-          size, digest, destination = sys.argv[1:]
-          member, limit = "release-proof.json", 4096
-          with checked_archive(sys.stdin.buffer, int(size), digest, {member: limit}) as archive:
-              write_private(Path(destination) / member, read_member(archive, member, limit))
-          ' "$RELATION_BYTES" "$RELATION_ARCHIVE_SHA" "$work"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/select-release-proof.sh"
       - name: Check the Groth16 equation and commitment relation
         shell: bash
         working-directory: research/authorization-proof
@@ -323,29 +211,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          run="repos/$GITHUB_REPOSITORY/actions/runs/$CAPTURE_RUN/attempts/1"
-          timeout 20s gh api "$run" | jq -e '
-            .id == (env.CAPTURE_RUN | tonumber) and .run_attempt == 1 and
-            .head_sha == env.CAPTURE_SOURCE and .event == "workflow_dispatch" and
-            .status == "completed" and .conclusion == "success" and
-            .repository.id == (env.GITHUB_REPOSITORY_ID | tonumber)
-          ' >/dev/null
-          timeout 20s gh api "$run/jobs?per_page=20" | jq -e '
-            any(.jobs[]; .head_sha == env.CAPTURE_SOURCE and .id == 141230155676 and .conclusion == "success" and
-              any(.steps[]; .name == "Verify the persisted devnet before proving" and .conclusion == "success"))
-          ' >/dev/null
-          # The pinned evidence manifest records the original artifact after GitHub's retention period.
-          timeout 20s python3 -B -m vault_evidence.evidence_archive meta "$CAPTURE_ARTIFACT" | jq -e '
-            .artifact_id == (env.CAPTURE_ARTIFACT | tonumber) and .artifact_name == "zeno-validity-release-proposal" and
-            .bytes == (env.CAPTURE_BYTES | tonumber) and .sha256 == env.CAPTURE_ARCHIVE_SHA and
-            .workflow_run_id == (env.CAPTURE_RUN | tonumber) and .workflow_run_head_sha == env.CAPTURE_SOURCE
-          ' >/dev/null
-          result="$(timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$CAPTURE_ARTIFACT" |
-            python3 -B -m vault_evidence.capture_audit "$CAPTURE_BYTES" "$CAPTURE_ARCHIVE_SHA")"
-          jq -e '.targetFileSha256 == env.CAPTURE_TARGET_SHA and .pendingMomentum == 110 and .batch == 4' \
-            <<<"$result" >/dev/null
-          printf 'TAPROOT_CAPTURE_REPLAY %s\n' "$result"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-taproot-capture.sh"
 
   evidence:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
@@ -362,55 +228,13 @@ jobs:
 
       - name: Replay the registered withdrawal and the signed checkpoint
         shell: bash
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/zeno-evidence.XXXXXX")"
-          audit=research/zeno-release-audit
-          native=research/zeno-native-checkpoint
-          for fixture in "$audit/fixture" "$native/fixture"; do
-            (cd "$fixture" && sha256sum --check --strict checksums.sha256)
-          done
-          GOMODCACHE="$work/modules" GOCACHE="$work/go-cache" \
-            timeout --kill-after=5s 9m bash "$audit/build-checker.sh" "$work"
-          timeout 60s python3 -B -m vault_evidence.release_audit "$audit/fixture" \
-            "$work/checker/verify-groth16" "$work/checker/groth16_vk.bin" > "$work/audit.json"
-          jq -e '.settlementProofs == 16 and .contractProofs == 4 and .recordedPayoutSats == 999000' "$work/audit.json"
-          printf '## Archived regtest release\n\n' >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"- Verified \(.settlementProofs) Settlement and \(.contractProofs) contract state paths, Groth16, and the \(.recordedPayoutSats)-satoshi receipt"' \
-            "$work/audit.json" >> "$GITHUB_STEP_SUMMARY"
-          mkdir "$work/native"
-          for name in pending proposal statement fixture acceptance native-checkpoint; do
-            cp "$native/fixture/$name.json" "$work/native/"
-          done
-          GOPROXY=off GOSUMDB=off go build -trimpath -o "$work/verify-signatures" "$native/verify-signatures.go"
-          python3 -B -m vault_evidence.native_checkpoint "$work/native" --replay "$work/verify-signatures"
-          cmp "$native/fixture/native-replay.json" "$work/native/native-replay.json"
-          printf '\n## Signed checkpoint replay\n\n' >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"- Verified \(.headerSignatures) signatures against the recorded producer keys and \(.cutStatePaths) state paths from Momentum \(.selected.height) through \(.cut.height)"' \
-            "$work/native/native-replay.json" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"PROPOSAL_JOURNAL \(.journal)", "PROPOSAL_CHAIN_END \(.chainEnd)"' \
-            "$native/fixture/statement.json" > "$work/statement.log"
-          python3 -B -m vault_evidence.check_statement "$native/fixture/proposal.json" "$work/statement.log"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-registered-withdrawal.sh"
 
       - name: Replay the recorded mainnet sample against pinned SPV source
         shell: bash
         env:
           SPV_SHA: f058474d5f35cfa08cdccbf153d6fb9fbf9ab649
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/vault-mainnet-replay.XXXXXX")"
-          spv="$work/spv"
-          git init --quiet "$spv"
-          timeout 120s git -C "$spv" fetch --quiet --depth 1 https://github.com/edgepillar/zenon-spv.git "$SPV_SHA"
-          git -C "$spv" checkout --quiet --detach FETCH_HEAD
-          test "$(git -C "$spv" rev-parse HEAD)" = "$SPV_SHA"
-          mkdir "$spv/tools/vault-mainnet-observation"
-          cp research/mainnet-readiness/*.go "$spv/tools/vault-mainnet-observation/"
-          evidence="$GITHUB_WORKSPACE/research/mainnet-readiness"
-          cd "$spv"
-          timeout 3m go test -mod=readonly -count=1 -v ./tools/vault-mainnet-observation
-          timeout 90s go build -mod=readonly -trimpath -o "$work/observe" ./tools/vault-mainnet-observation
-          timeout 30s "$work/observe" replay "$evidence/evidence.json" "$(cat "$evidence/evidence.sha256")"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-mainnet-sample.sh"
 
   settlement:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
@@ -428,29 +252,7 @@ jobs:
           cache: false
       - name: Verify the proposal and acceptance rules against the pinned node
         shell: bash
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/zeno-settlement-checks.XXXXXX")"
-          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((13 * 1024 * 1024 * 1024))"
-          node="$work/node"
-          git init --quiet "$node"
-          timeout 120s git -C "$node" fetch --quiet --depth 1 https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
-          git -C "$node" checkout --quiet --detach FETCH_HEAD
-          test "$(git -C "$node" rev-parse HEAD)" = "$NODE_SHA"
-          recorded="$GITHUB_WORKSPACE/research/zeno-settlement-proof/groth16-fixture.json"
-          printf '%s  %s\n' "$(cat "${recorded%.json}.sha256")" "$recorded" | sha256sum --check --strict
-          vector="$GITHUB_WORKSPACE/research/zeno-native-checkpoint/fixture"
-          (cd "$vector" && sha256sum --check --strict checksums.sha256)
-          export VAULT_RECORDED_GROTH16="$recorded"
-          export VAULT_PROPOSAL_WITNESS="$vector/proposal.json"
-          export VAULT_PROPOSAL_JOURNAL="$(jq -er '.journal' "$vector/statement.json")"
-          export VAULT_PROPOSAL_CHAIN_END="$(jq -er '.chainEnd' "$vector/statement.json")"
-          python3 -B research/zeno-settlement-proof/prepare-node.py "$node" \
-            "$(jq -er '.guestKey' "$recorded")" "$(jq -er '.guestKey' "$vector/fixture.json")"
-          cd "$node"
-          timeout 14m go test -mod=mod -tags devnet -count=1 -v \
-            -run '^(TestVaultValidity.*|TestAcceptBatch_.*|TestSubmitBatchValidateSendBlock)$' \
-            ./vm/embedded ./vm/embedded/implementation
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/verify-settlement-rules.sh"
 
   execution:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
@@ -472,49 +274,7 @@ jobs:
           package-manager-cache: false
       - name: Replay the recorded withdrawal and reconstruct the authorization statement
         shell: bash
-        run: |
-          umask 077
-          work="$(mktemp -d "$RUNNER_TEMP/zeno-execution-checks.XXXXXX")"
-          test "$(df -PB1 "$work" | awk 'NR == 2 { print $4 }')" -ge "$((16 * 1024 * 1024 * 1024))"
-          devnet="$work/devnet"
-          git init --quiet "$devnet"
-          timeout 120s git -C "$devnet" fetch --quiet --depth 1 https://github.com/Zeno-L2/zeno-devnet.git "$ZENO_DEVNET_SHA"
-          git -C "$devnet" checkout --quiet --detach FETCH_HEAD
-          test "$(git -C "$devnet" rev-parse HEAD)" = "$ZENO_DEVNET_SHA"
-          withdrawal="$GITHUB_WORKSPACE/research/zeno-withdrawal"
-          printf '%s  %s\n' '81c5739a3632cea328626b5ddde0732f2324d444800c2b532f8583770538bb21' "$withdrawal/evidence.json" |
-            sha256sum --check --strict
-          cp "$withdrawal/capture.ts" "$devnet/flows/vault-evidence.ts"
-          cp "$withdrawal/batch-proof.ts" "$devnet/flows/"
-          (
-            cd "$devnet"
-            timeout 8m npm ci --no-audit --no-fund
-            timeout 2m npm run typecheck
-            timeout 60s npm exec --offline -- tsx flows/vault-evidence.ts --verify "$withdrawal/evidence.json"
-          )
-          GOTOOLCHAIN=go1.26.0 ZENO_MODE=replay timeout 4m \
-            bash research/zeno-contract-authorization/build-authorizer.sh "$devnet"
-          evidence=research/zeno-execution-replay
-          printf '%s  %s\n' "$(cat "$evidence/authorization.sha256")" "$evidence/authorization.json" | sha256sum --check --strict
-          timeout 60s "$work/verify-execution" statement "$evidence/authorization.json" \
-            "$evidence/execution.json" "$work" "$(cat "$evidence/execution.sha256")" > "$work/replay.log"
-          python3 -B - "$work" <<'PYTHON'
-          import json
-          import sys
-          from pathlib import Path
-
-          work = Path(sys.argv[1])
-          with (work / "replay.log").open("rb") as source:
-              raw = source.read(16_385)
-          if len(raw) > 16_384:
-              raise SystemExit("Replay output exceeded its byte limit")
-          prefix = b"AUTHORIZATION_STATEMENT_JSON "
-          statements = [line[len(prefix):] for line in raw.splitlines() if line.startswith(prefix)]
-          if len(statements) != 1 or not isinstance(json.loads(statements[0]), dict):
-              raise SystemExit("Replay did not select exactly one authorization statement")
-          (work / "statement.json").write_bytes(statements[0] + b"\n")
-          PYTHON
-          printf 'ZENO_EXECUTION_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-withdrawal-execution.sh"
 
       - name: Verify the retained Groth16 authorization proof
         shell: bash
@@ -638,95 +398,19 @@ jobs:
         id: inventory
         timeout-minutes: 7
         shell: bash
-        run: |
-          umask 077
-          test "$(git -C held-source rev-parse HEAD)" = "$HELD_SOURCE"
-          test "$(git -C combined-source rev-parse HEAD)" = "$COMBINED_SOURCE"
-          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
-          for role in held combined
-          do
-            checkout="$GITHUB_WORKSPACE/$role-source"
-            module="$checkout/research/authorization-proof"
-            executable="$AUDIT_WORK/$role-release-proof"
-            test -z "$(git -C "$checkout" status --porcelain)"
-            (
-              cd "$module"
-              timeout --kill-after=5s 3m go build -mod=readonly -trimpath -o "$executable" ./cmd/release-proof
-            )
-            python3 -B -m vault_evidence.go_build_inventory "$module" "$executable" \
-              "$(git -C "$checkout" rev-parse HEAD)" > "$AUDIT_WORK/evidence/$role.json"
-          done
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/inventory-release-builds.sh"
 
       - name: Record the host linker and compare the pure Go build
         timeout-minutes: 3
         shell: bash
-        run: |
-          umask 077
-          work="$AUDIT_WORK"
-          evidence="$work/evidence"
-          (
-            cd held-source/research/authorization-proof
-            CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$work/held-no-cgo" ./cmd/release-proof
-          )
-          CGO_ENABLED=0 python3 -B -m vault_evidence.go_build_inventory \
-            "$GITHUB_WORKSPACE/held-source/research/authorization-proof" "$work/held-no-cgo" \
-            "$HELD_SOURCE" > "$evidence/held-no-cgo.json"
-          binutils="$(dpkg-query -W -f='${Version}' binutils)"
-          readelf -d "$work/held-release-proof" | awk '/\(NEEDED\)/ {print $NF}' | \
-            jq -Rs --arg image "${ImageVersion:-unknown}" --arg binutils "$binutils" '
-              {image: $image, binutils: $binutils, sharedLibraries: (split("\n") | map(select(length > 0)))}
-            ' > "$evidence/build-host.json"
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/compare-pure-go-build.sh"
 
       - name: Compare with the program pinned before the original Settlement submission
         timeout-minutes: 3
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          umask 077
-          evidence="$AUDIT_WORK/evidence"
-          bash .github/scripts/verify-registered-release-uploads.sh "$HELD_RUN" "$HELD_SOURCE" \
-            > "$AUDIT_WORK/archives.json"
-          read -r artifact bytes digest < <(jq -er '
-            .artifacts[] | select(.name == "zeno-validity-release-registered-instance") |
-            select(.id == (env.HELD_ARCHIVE | tonumber) and .sha256 == env.HELD_ARCHIVE_SHA) |
-            [.id, .bytes, .sha256] | @tsv
-          ' "$AUDIT_WORK/archives.json")
-          timeout --kill-after=5s 120s python3 -B -m vault_evidence.evidence_archive zip "$artifact" |
-            python3 -B -c '
-          import json
-          import sys
-          from vault_evidence.archives import checked_archive, read_member
-
-          limits = {"native-proof-registration.json": 4096, "setup/setup.json": 8192,
-                    "setup/release-bn254.vk": 64 * 1024}
-          with checked_archive(sys.stdin.buffer, int(sys.argv[1]), sys.argv[2], limits) as archive:
-              setup = json.loads(read_member(archive, "setup/setup.json", limits["setup/setup.json"]))
-              if setup["Schema"] != "zenon-btc-vault/registered-proof-setup-v1":
-                  raise ValueError("Unexpected setup schema")
-              pin = setup["Program"]
-              print(json.dumps({"bytes": pin["Bytes"], "sha256": pin["SHA256"]}))
-          ' "$bytes" "$digest" > "$evidence/registered-program.json"
-          jq -e --slurpfile original "$evidence/registered-program.json" --slurpfile combined "$evidence/combined.json" \
-            --slurpfile no_cgo "$evidence/held-no-cgo.json" --slurpfile host "$evidence/build-host.json" '
-            def third_party: .sourcePackages | with_entries(select(.value.module |
-              startswith("github.com/edgepillar/zenon-btc-vault/") | not));
-            def vault: .sourcePackages | with_entries(select(.value.module |
-              startswith("github.com/edgepillar/zenon-btc-vault/")));
-            . as $held | $combined[0] as $fresh |
-            {producerRun: (env.HELD_RUN | tonumber), producerAttempt: 1,
-             originalArtifact: (env.HELD_ARCHIVE | tonumber), originalArchiveSha256: env.HELD_ARCHIVE_SHA,
-             heldSource: .sourceRevision, combinedSource: $fresh.sourceRevision,
-             heldProgram: .binary, registeredProgram: $original[0], combinedProgram: $fresh.binary,
-             byteIdenticalHeldBuild: (.binary == $original[0]), sameEmbeddedModules: (.modules == $fresh.modules),
-             sameThirdPartySources: (($held | third_party) == ($fresh | third_party)),
-             sameVaultSources: (($held | vault) == ($fresh | vault)),
-             cgoPackages: .cgoPackages, heldNoCgoProgram: $no_cgo[0].binary,
-             byteIdenticalHeldNoCgoBuild: ($no_cgo[0].binary == $original[0]), buildHost: $host[0],
-             thirdPartyPackages: (third_party | length), standardPackages: (.standardPackages | length),
-             compiledModules: .modules}
-          ' "$evidence/held.json" | tee "$evidence/comparison.json" "$GITHUB_STEP_SUMMARY"
-          jq -e '.byteIdenticalHeldBuild or .byteIdenticalHeldNoCgoBuild' "$evidence/comparison.json" >/dev/null
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/compare-registered-program.sh"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: ${{ !cancelled() && steps.inventory.conclusion == 'success' }}
