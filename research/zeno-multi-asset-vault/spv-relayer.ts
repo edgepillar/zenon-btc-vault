@@ -181,9 +181,26 @@ const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
 // quota, and the vault method that presents a chain without writing one.
 export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
 export const PRESENT_CHAIN = "present_chain"
-// The most quota that a proposal writes: its hash and Momentum, and the
-// proposals' bits when none waits, at the executor's 64 bytes per leaf.
-export const PROPOSAL_QUOTA = 240
+// The storage quota that a call can write, in bytes at the executor's 64
+// per leaf plus its value, as the vault's tests measure it. While no
+// proposal waits, the vault's reserve holds the first proposal's leaves, so
+// that proposal, and any presentation once a best tip exists, write no net
+// new storage. The first best tip writes its hash, its work, the
+// reorganization leaf and the reserve; a proposal beside a waiting one its
+// hash and Momentum; the first finalization the checkpoint's leaves; and a
+// later one the hash of the multiple of 48 that it passes.
+export const FIRST_TIP_QUOTA = 504
+export const PROPOSAL_QUOTA = 168
+export const FIRST_FINALIZATION_QUOTA = 476
+export const FINALIZATION_QUOTA = 96
+const FINALIZE = "finalize_checkpoint"
+
+// The most new storage quota that a call of `method` can write on `view`.
+export function quotaNeed(method: string | null, view: VaultView): number {
+  if (method === FINALIZE) return view.checkpointHash === null ? FIRST_FINALIZATION_QUOTA : FINALIZATION_QUOTA
+  if (view.bestHash === null) return FIRST_TIP_QUOTA
+  return method === ADVANCE && view.proposals.length > 0 ? PROPOSAL_QUOTA : 0
+}
 
 export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
@@ -250,6 +267,14 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   const rounds: Round[] = []
   let attempts = 0
   let active = new Map<string, string>()
+  // The evidence of a call that the vault refused while its state stayed as
+  // it was. The loop sends a call with that evidence again, by any method,
+  // only once the vault, its quota or the evidence has changed, so a call
+  // that keeps failing, an answer past a spent budget included, cannot
+  // spend gas every interval.
+  let refused: { view: VaultView; evidence: string | null; message: string } | undefined
+  const repeats = (view: VaultView, call: Decision) => refused !== undefined && sameState(view, refused.view) &&
+    JSON.stringify(view.quota) === JSON.stringify(refused.view.quota) && call.evidence === refused.evidence
   // Raises the alerts that began and clears those that ended.
   const alert = async (current: Map<string, string>) => {
     const previous = active
@@ -268,19 +293,18 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       throw new Error(`The relayer timed out after ${rounds.length} rounds`)
     }
     attempts += 1
+    // The round's alerts, which a failed round raises too.
+    let current = new Map<string, string>()
     try {
       const view = await io.view()
       const decision = check(await io.decide(decisionArgs(view, options.refresh)))
-      const current = new Map((decision.alerts ?? []).map((entry): [string, string] => [entry.key, entry.message]))
+      current = new Map((decision.alerts ?? []).map((entry): [string, string] => [entry.key, entry.message]))
       if (decision.action === "behind" || decision.action === "disconnected") {
         current.set(decision.action, decision.reason)
       }
       const storageLeft = view.quota === undefined ? undefined : view.quota.purchased - view.quota.used
       if (storageLeft !== undefined && storageAlert !== undefined && storageLeft < storageAlert) {
         current.set("storage", `The vault has fewer than ${storageAlert} bytes of storage quota left`)
-      }
-      if (storageLeft !== undefined && storageLeft < PROPOSAL_QUOTA) {
-        current.set("quota", `The vault has fewer than ${PROPOSAL_QUOTA} bytes of storage quota left, which a proposal can need`)
       }
       let submitted = submits(decision)
       if (submitted && budget !== undefined) {
@@ -294,48 +318,63 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       let gasUsed: number | null = null
       let lostRace: string | undefined
       // A vault whose storage quota is used up refuses each call that writes
-      // a new leaf, which a proposal does, as does the vault's first
-      // finalization. Presenting the same chain writes none, so the vault
-      // still takes it as the best tip, and a caller who buys quota for its
-      // own calls cannot keep a private branch there. With less quota left
-      // than a proposal can need, an answer's advance therefore presents its
-      // chain alone, and any other advance waits for the operator to buy
-      // quota.
+      // net new storage. Presenting a chain writes none once a best tip
+      // exists, even at the payload's edge, where the vault proposes from
+      // its reserve, so the vault still takes the chain as the best tip, and
+      // a caller who buys quota for its own calls cannot keep a private
+      // branch there. With less quota left than the decided call can need,
+      // an answer's advance therefore presents its chain alone, and any
+      // other call waits for the operator to buy quota.
       let presentedOnly = false
       let call = decision
-      if (submitted && storageLeft !== undefined && storageLeft < PROPOSAL_QUOTA && decision.method === ADVANCE) {
-        if (ANSWERS.has(decision.action)) {
+      const need = submitted ? quotaNeed(decision.method, view) : 0
+      if (submitted && storageLeft !== undefined && storageLeft < need) {
+        current.set("quota", `The vault has ${storageLeft} bytes of storage quota left, and its ${decision.method} can need ${need}`)
+        if (ANSWERS.has(decision.action) && decision.method === ADVANCE && quotaNeed(PRESENT_CHAIN, view) <= storageLeft) {
           call = { ...decision, method: PRESENT_CHAIN }
           presentedOnly = true
         } else {
           submitted = false
         }
       }
+      if (submitted && refused !== undefined && repeats(view, call)) {
+        current.set("round-failed", refused.message)
+        submitted = false
+      }
       if (submitted) {
         let gas: number | void
         // After a revert the loop reads the vault again: if another call
         // changed it first, the round lost a race; otherwise it fails.
-        const raced = async (error: RevertedCall): Promise<string> => {
+        const raced = async (error: RevertedCall, sent: Decision): Promise<string> => {
           budget?.spent.push({ at: now(), gas: error.gasUsed })
-          if (sameState(await io.view(), view)) throw error
+          if (sameState(await io.view(), view)) {
+            refused = { view, evidence: sent.evidence, message: error.message }
+            throw error
+          }
           return error.message
         }
         try {
           gas = await io.submit(call)
+          refused = undefined
         } catch (error) {
           if (!(error instanceof RevertedCall)) throw error
-          if (error.status === QUOTA_EXCEEDED && call.method !== PRESENT_CHAIN) {
+          if (error.status === QUOTA_EXCEEDED) {
+            current.set("quota", `The vault refused ${call.method} for want of storage quota`)
+          }
+          if (error.status === QUOTA_EXCEEDED && call.method === ADVANCE) {
             budget?.spent.push({ at: now(), gas: error.gasUsed })
             presentedOnly = true
+            const presentation = { ...decision, method: PRESENT_CHAIN }
             try {
-              gas = await io.submit({ ...decision, method: PRESENT_CHAIN })
+              gas = await io.submit(presentation)
+              refused = undefined
             } catch (retry) {
               if (!(retry instanceof RevertedCall)) throw retry
-              lostRace = await raced(retry)
+              lostRace = await raced(retry, presentation)
               gas = retry.gasUsed
             }
           } else {
-            lostRace = await raced(error)
+            lostRace = await raced(error, call)
             gas = error.gasUsed
           }
         }
@@ -385,9 +424,9 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       }
     } catch (error) {
       if (!options.keepRunning) throw error
-      // The failed round's alert joins those already active. An alert that
-      // cannot be sent is not sent again.
-      const failed = new Map(active)
+      // The failed round's alert joins those already active and the ones
+      // that the round found. An alert that cannot be sent is not sent again.
+      const failed = new Map([...active, ...current])
       failed.set("round-failed", error instanceof Error ? error.message : String(error))
       await alert(failed).catch(() => undefined)
       await io.sleep(Math.min(options.intervalMs, Math.max(deadline - now(), 0)))

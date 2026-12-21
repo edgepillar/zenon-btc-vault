@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  decisionArgs, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, relay, RevertedCall, spentGas, type Decision,
+  decisionArgs, FIRST_FINALIZATION_QUOTA, FINALIZATION_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, relay,
+  RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
 
@@ -455,7 +456,10 @@ test("presents the chain alone when the vault's storage quota is used up", async
   const rounds = await relay(io, {
     refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: () => true,
   })
-  assert.deepEqual(events, ["submit advance_checkpoint 113 00", `submit ${PRESENT_CHAIN} 113 00`])
+  const quota = "The vault refused advance_checkpoint for want of storage quota"
+  assert.deepEqual(events, [
+    "submit advance_checkpoint 113 00", `submit ${PRESENT_CHAIN} 113 00`, `raised quota: ${quota}`, `cleared quota: ${quota}`,
+  ])
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.presentedOnly]), [
     ["overtake", 4, true], ["idle", null, undefined],
   ])
@@ -489,28 +493,125 @@ test("goes on at once when another call presented the chain first", async () => 
   const rounds = await relay(io, {
     refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, until: (d) => d.action === "idle",
   })
-  assert.deepEqual(events, ["submit advance_checkpoint", `submit ${PRESENT_CHAIN}`])
+  const quota = "The vault refused advance_checkpoint for want of storage quota"
+  assert.deepEqual(events, [
+    "submit advance_checkpoint", `submit ${PRESENT_CHAIN}`, `raised quota: ${quota}`, `cleared quota: ${quota}`,
+  ])
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts, r.presentedOnly, r.lostRace]), [
-    ["overtake", 2, [], true, "present_chain ended with REVERT, abort code 33"], ["idle", null, [], undefined, undefined],
+    ["overtake", 2, ["quota"], true, "present_chain ended with REVERT, abort code 33"],
+    ["idle", null, [], undefined, undefined],
   ])
 })
 
-test("presents an answer alone and holds back other advances while too little quota is left", async () => {
-  // With less quota left than a proposal can need, an advance that answers
-  // a best tip off the node's chain presents the chain alone at once, and an
-  // advance that only moves the checkpoint waits, with an alert.
-  const low = { purchased: 1_000, used: 1_000 - PROPOSAL_QUOTA + 1 }
-  const { io, events } = scripted(
-    [view({ bestHash: "33".repeat(32), quota: low }), view({ quota: low }), view()],
-    [decision("overtake"), decision("advance"), decision("idle")], 4)
+test("presents an answer alone and holds back calls that need more quota than is left", async () => {
+  // With a proposal waiting, an advance proposes beside it, which needs
+  // PROPOSAL_QUOTA bytes. An answer then presents its chain alone at once,
+  // and another advance waits, with an alert. With no proposal waiting the
+  // vault's reserve holds the first proposal's leaves, so an advance needs
+  // none. A finalization needs the checkpoint's leaves the first time and
+  // a kept hash after that.
+  const proposal = { height: 100, hash: "22".repeat(32), momentum: 290n }
+  const left = (bytes: number) => ({ purchased: 1_000, used: 1_000 - bytes })
+  const short = left(PROPOSAL_QUOTA - 1)
+  const { io, events } = scripted([
+    view({ bestHash: "33".repeat(32), proposals: [proposal], quota: short }),
+    view({ proposals: [proposal], quota: short }),
+    view({ quota: left(0) }),
+    view({ checkpointHash: null, proposals: [proposal], quota: left(FIRST_FINALIZATION_QUOTA - 1) }),
+    view({ proposals: [proposal], quota: left(FINALIZATION_QUOTA - 1) }),
+    view({ proposals: [proposal], quota: left(FINALIZATION_QUOTA) }),
+    view(),
+  ], [
+    decision("overtake"), decision("queue"), decision("advance"), decision("finalize"), decision("finalize"),
+    decision("finalize"), decision("idle"),
+  ], 4)
   const rounds = await relay(io, {
     refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, until: (d) => d.action === "idle",
   })
-  const quota = `The vault has fewer than ${PROPOSAL_QUOTA} bytes of storage quota left, which a proposal can need`
-  assert.deepEqual(events, [`submit ${PRESENT_CHAIN} 113`, `raised quota: ${quota}`, "sleep 100", `cleared quota: ${quota}`])
-  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.presentedOnly, r.storageLeft]), [
-    ["overtake", 4, true, PROPOSAL_QUOTA - 1], ["advance", null, undefined, PROPOSAL_QUOTA - 1],
-    ["idle", null, undefined, undefined],
+  const advance = `The vault has ${PROPOSAL_QUOTA - 1} bytes of storage quota left, and its advance_checkpoint can need ${PROPOSAL_QUOTA}`
+  const first = `The vault has ${FIRST_FINALIZATION_QUOTA - 1} bytes of storage quota left, and its finalize_checkpoint can need ${FIRST_FINALIZATION_QUOTA}`
+  const later = `The vault has ${FINALIZATION_QUOTA - 1} bytes of storage quota left, and its finalize_checkpoint can need ${FINALIZATION_QUOTA}`
+  assert.deepEqual(events, [
+    `submit ${PRESENT_CHAIN} 113`, `raised quota: ${advance}`, "sleep 100",
+    "submit advance_checkpoint 113", `cleared quota: ${advance}`,
+    `raised quota: ${first}`, "sleep 100", "sleep 100",
+    "submit finalize_checkpoint 113", `cleared quota: ${later}`,
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.presentedOnly ?? false, r.alerts]), [
+    ["overtake", 4, true, ["quota"]], ["queue", null, false, ["quota"]], ["advance", 4, false, []],
+    ["finalize", null, false, ["quota"]], ["finalize", null, false, ["quota"]], ["finalize", 4, false, []],
+    ["idle", null, false, []],
+  ])
+})
+
+test("does not send a refused call again until the vault or its evidence changes", async () => {
+  // The advance reverts with the vault unchanged, which fails the round. The
+  // same call over the same vault would fail again, so the loop holds it,
+  // with the failure's alert still raised, until the node's chain gives new
+  // evidence or the operator buys quota.
+  const quota = { purchased: 1_000, used: 0 }
+  const { io, events } = scripted(
+    [view({ quota }), view({ quota }), view({ quota }), view({ quota: { purchased: 2_000, used: 0 } }), view({ quota }),
+      view({ quota }), view()],
+    [decision("advance"), decision("advance"), decision("advance"), decision("advance", { evidence: "01" }),
+      decision("idle")])
+  let calls = 0
+  io.submit = async (d) => {
+    events.push(`submit ${d.method} ${d.evidence}`)
+    calls += 1
+    if (calls === 1) throw new RevertedCall("advance_checkpoint", "REVERT", 2, 5)
+    return 6
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, keepRunning: true, until: (d) => d.action === "idle",
+  })
+  const failed = "advance_checkpoint ended with REVERT, abort code 2"
+  assert.deepEqual(events, [
+    "submit advance_checkpoint 00", `raised round-failed: ${failed}`, "sleep 100",
+    "sleep 100",
+    "submit advance_checkpoint 00", `cleared round-failed: ${failed}`,
+    "submit advance_checkpoint 01",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
+    ["advance", null, ["round-failed"]], ["advance", 6, []], ["advance", 6, []], ["idle", null, []],
+  ])
+})
+
+test("holds an advance whose presentation failed for want of quota", async () => {
+  // The advance and its presentation both fail with the vault unchanged, so
+  // the next round sends neither again over the same evidence.
+  const quota = { purchased: 1_000, used: 0 }
+  const { io, events } = scripted([view({ quota }), view({ quota }), view({ quota }), view()],
+    [decision("advance"), decision("advance"), decision("idle")])
+  io.submit = async (d) => {
+    events.push(`submit ${d.method}`)
+    throw new RevertedCall(d.method ?? "", d.method === PRESENT_CHAIN ? "REVERT" : QUOTA_EXCEEDED, 33, 3)
+  }
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, keepRunning: true, until: (d) => d.action === "idle",
+  })
+  assert.deepEqual(events.filter((event) => event.startsWith("submit")), ["submit advance_checkpoint", `submit ${PRESENT_CHAIN}`])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["advance", null], ["idle", null]])
+})
+
+test("raises the alerts that a failed round found", async () => {
+  // The finalization fails for want of quota with the vault unchanged.
+  // Presenting its chain would not help, so the round fails, and its quota
+  // alert goes out with the failure.
+  const { io, events } = scripted([view({ proposals: [{ height: 113, hash: HASH, momentum: 260n }] }), view({
+    proposals: [{ height: 113, hash: HASH, momentum: 260n }],
+  })], [decision("finalize")])
+  io.submit = async (d) => {
+    events.push(`submit ${d.method}`)
+    throw new RevertedCall(d.method ?? "", QUOTA_EXCEEDED, 0, 3)
+  }
+  io.sleep = async () => { throw new Error("stop") }
+  await assert.rejects(relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, now: () => 0, keepRunning: true, until: () => true,
+  }), /stop/)
+  assert.deepEqual(events, [
+    "submit finalize_checkpoint", "raised quota: The vault refused finalize_checkpoint for want of storage quota",
+    `raised round-failed: finalize_checkpoint ended with ${QUOTA_EXCEEDED}, abort code 0`,
   ])
 })
 

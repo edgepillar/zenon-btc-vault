@@ -15,7 +15,7 @@ use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
-use crate::{CHECKPOINT_DELAY, DELIVERY_DELAY, MOVE_DELAY, QSR, ZNN};
+use crate::{ADMISSION_FEE, CHECKPOINT_DELAY, DELIVERY_DELAY, MOVE_DELAY, QSR, ZNN};
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
@@ -37,6 +37,44 @@ const TIME_TOO_OLD: u8 = 19;
 const CLOCK: u64 = 1_767_225_600;
 
 mod core_chain;
+
+/// The fee that an admission attaches.
+fn fee() -> U256 {
+    U256::from(ADMISSION_FEE)
+}
+
+// The storage quota, in bytes, that `spv-relayer.ts` counts for a call: the
+// first best tip with its proposal, a proposal beside a waiting one, the
+// first finalization, and a later one that passes a multiple of 48.
+const FIRST_TIP_QUOTA: i64 = 504;
+const PROPOSAL_QUOTA: i64 = 168;
+const FIRST_FINALIZATION_QUOTA: i64 = 476;
+const FINALIZATION_QUOTA: i64 = 96;
+// The quota of an admission's eight leaves, which `ADMISSION_FEE` pays for.
+const ADMISSION_QUOTA: i64 = 704;
+
+/// The vault's storage quota left: purchased minus used.
+fn quota_left(domain: &mut TestDomain, contract: &Contract) -> u64 {
+    let leaf = domain.storage(contract, &[0x00, 0x05]).expect("quota leaf");
+    let purchased = u64::from_be_bytes(leaf[..8].try_into().unwrap());
+    let used = u64::from_be_bytes(leaf[8..].try_into().unwrap());
+    purchased - used
+}
+
+/// Uses up the vault's storage quota with a leaf of its own, as admissions
+/// of small real deposits could.
+fn drain_quota(domain: &mut TestDomain, contract: &Contract) {
+    drain_to(domain, contract, 0, 0);
+}
+
+/// Leaves `keep` bytes of quota, with a filler leaf of its own at `key`.
+fn drain_to(domain: &mut TestDomain, contract: &Contract, keep: u64, key: u8) {
+    let left = quota_left(domain, contract);
+    let filler = std::vec![0u8; (left - keep - 64) as usize];
+    domain.set_storage(contract, &[0x7f, 0x40, key], Some(&filler));
+    assert_eq!(quota_left(domain, contract), keep);
+}
+
 
 /// A `name value` line of a fixture.
 fn value(fixture: &'static str, name: &str) -> &'static str {
@@ -249,13 +287,13 @@ fn another_deployment_refuses_the_funding() {
         admit.as_slice(),
     );
     domain
-        .call(&second, &relayer, "admit_funding", admission)
+        .call_with_deposit(&second, &relayer, "admit_funding", admission, ZNN, fee())
         .assert_error(&bitcoin(FUNDING_MISMATCH));
     domain
-        .call(&first, &relayer, "admit_funding", admission)
+        .call_with_deposit(&first, &relayer, "admit_funding", admission, ZNN, fee())
         .assert_success();
     domain
-        .call(&second, &relayer, "admit_funding", admission)
+        .call_with_deposit(&second, &relayer, "admit_funding", admission, ZNN, fee())
         .assert_error(&bitcoin(FUNDING_MISMATCH));
 }
 
@@ -291,11 +329,13 @@ fn spv_evidence_replaces_each_registrar_attestation() {
         .call_with_deposit(&contract, &alice, "register", terms, ZNN, amount)
         .assert_error(&VaultError::FundingNotAdmitted);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), AssetId::from_zts([7; 10])),
+            ZNN,
+            fee(),
         )
         .assert_error(&VaultError::UnsupportedAsset);
     // The funding transaction commits to the depositor and the asset, so a
@@ -304,23 +344,64 @@ fn spv_evidence_replaces_each_registrar_attestation() {
         admission(relayer.address(), ZNN),
         admission(alice.address(), QSR),
     ] {
-        domain
-            .call(&contract, &relayer, "admit_funding", redirected)
-            .assert_error(&bitcoin(FUNDING_MISMATCH));
+        let receipt =
+            domain.call_with_deposit(&contract, &relayer, "admit_funding", redirected, ZNN, fee());
+        receipt.assert_error(&bitcoin(FUNDING_MISMATCH));
+        // A failed admission returns its fee.
+        assert_eq!(receipt.claimed_deposit, U256::ZERO);
+        assert_eq!(
+            receipt.outbox,
+            [Outbox {
+                source_contract: [0; 32],
+                recipient: relayer.address(),
+                asset: ZNN,
+                amount: fee(),
+            }]
+        );
     }
-    let receipt = domain.call(
+    // Each admission pays the fee in ZNN for the quota that it takes.
+    domain
+        .call(&contract, &relayer, "admit_funding", admission(alice.address(), ZNN))
+        .assert_error(&VaultError::MissingDeposit);
+    for (asset, amount) in [
+        (ZNN, U256::from(ADMISSION_FEE - 1)),
+        (ZNN, U256::from(ADMISSION_FEE + 1)),
+        (QSR, fee()),
+    ] {
+        domain
+            .call_with_deposit(
+                &contract,
+                &relayer,
+                "admit_funding",
+                admission(alice.address(), ZNN),
+                asset,
+                amount,
+            )
+            .assert_error(&VaultError::AdmissionFee);
+    }
+    let before = quota_left(&mut domain, &contract);
+    let receipt = domain.call_with_deposit(
         &contract,
         &relayer,
         "admit_funding",
         admission(alice.address(), ZNN),
+        ZNN,
+        fee(),
     );
     report("admit_funding", admit.len(), &receipt);
+    assert_eq!(receipt.claimed_deposit, fee());
+    assert!(receipt.outbox.is_empty());
+    // The admission also records the vault's first best tip.
+    let used = before - quota_left(&mut domain, &contract);
+    assert_eq!(used as i64, ADMISSION_QUOTA + FIRST_TIP_QUOTA);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), ZNN),
+            ZNN,
+            fee(),
         )
         .assert_error(&VaultError::FundingAlreadyAdmitted);
 
@@ -979,7 +1060,7 @@ fn admitted_and_registered(domain: &mut TestDomain, contract: &Contract) -> (Has
     let payout: u64 = field("payout_sats").parse().unwrap();
     let admit = bytes("admit");
     domain
-        .call(
+        .call_with_deposit(
             contract,
             &relayer,
             "admit_funding",
@@ -993,6 +1074,8 @@ fn admitted_and_registered(domain: &mut TestDomain, contract: &Contract) -> (Has
                 hash("refund_key"),
                 admit.as_slice(),
             ),
+            ZNN,
+            fee(),
         )
         .assert_success();
     let txid = hash("funding_txid");
@@ -1236,36 +1319,44 @@ fn a_funding_proven_below_the_checkpoint_is_admitted() {
     advance(&mut domain, &contract, &evidence(&branch, &[]), 0);
     let recent = evidence(&heights(&branch, 10, 16), &funding);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), payout, &recent),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
     let linked = final_evidence(9, &heights(&branch, 4, 9), &funding);
     // The commitment still binds the depositor.
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_final_funding",
             admission(relayer.address(), payout, &linked),
+            ZNN,
+            fee(),
         )
         .assert_error(&bitcoin(FUNDING_MISMATCH));
-    let receipt = domain.call(
+    let receipt = domain.call_with_deposit(
         &contract,
         &relayer,
         "admit_final_funding",
         admission(alice.address(), payout, &linked),
+        ZNN,
+        fee(),
     );
     report("admit_final_funding", linked.len(), &receipt);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_final_funding",
             admission(alice.address(), payout, &linked),
+            ZNN,
+            fee(),
         )
         .assert_error(&VaultError::FundingAlreadyAdmitted);
     domain
@@ -1509,11 +1600,13 @@ fn a_heavier_chain_from_any_call_drops_a_proposal_it_does_not_hold() {
     let payout: u64 = field("payout_sats").parse().unwrap();
     let admit = evidence(&public, &admit_proof);
     domain
-        .call(
+        .call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), payout, &admit),
+            ZNN,
+            fee(),
         )
         .assert_success();
     // A longer private branch cannot finalize it once the delay has passed.
@@ -1796,11 +1889,13 @@ fn a_tip_near_the_payload_edge_proposes_a_checkpoint_from_any_call() {
         let relayer = domain.account(0xC3);
         let alice = domain.account(0xA1);
         let evidence = evidence(&heights(&public, 1, tip), &admit_proof);
-        let receipt = domain.call(
+        let receipt = domain.call_with_deposit(
             &contract,
             &relayer,
             "admit_funding",
             admission(alice.address(), payout, &evidence),
+            ZNN,
+            fee(),
         );
         receipt.assert_success();
         if tip == 137 {
