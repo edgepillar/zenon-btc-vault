@@ -165,7 +165,10 @@ def fund(rpc, coins, outputs, change):
                       [{address: bitcoin_amount(sats)} for address, sats in outputs], 0,
                       {"add_inputs": False, "changeAddress": change, "fee_rate": FUNDING_FEE_RATE}, True,
                       wallet="depositor")
-    signed = rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet="depositor")
+    # The wallet knows only coins from the two hours before its key was imported.
+    # The node adds the others' amounts and scripts from its UTXO set.
+    psbt = rpc.call("utxoupdatepsbt", funded["psbt"])
+    signed = rpc.call("walletprocesspsbt", psbt, True, "DEFAULT", True, True, wallet="depositor")
     require(signed["complete"], "The depositor could not sign the funding transaction")
     decoded = rpc.call("decoderawtransaction", signed["hex"])
     require(sorted((vin["txid"], vin["vout"]) for vin in decoded["vin"]) ==
@@ -413,15 +416,25 @@ def signet(bitcoind, datadir, work, descriptor):
 @contextmanager
 def rehearsal(bitcoind, datadir):
     """A private regtest node that pays a fresh pilot key the coins that one
-    run leaves behind, and then mines a block whenever the flow waits."""
+    run leaves behind, and then mines a block whenever the flow waits.
+
+    The coins confirm a day before the key is imported. The import scans only
+    the last two hours of blocks, so the wallet does not know them, as on
+    Signet."""
     with start_regtest(bitcoind, datadir) as rpc:
-        address = import_funding(rpc, f"tr({synthetic_wif()})")
+        descriptor = f"tr({synthetic_wif()})"
+        address, = rpc.call("deriveaddresses", rpc.call("getdescriptorinfo", descriptor)["descriptor"])
+        rpc.call("setmocktime", int(time.time()) - 24 * 60 * 60)
         rpc.call("createwallet", "faucet")
         rpc.call("generatetoaddress", 1, rpc.call("getnewaddress", wallet="faucet"))
         rpc.call("generatetodescriptor", 100, "raw(51)")
         for sats in REHEARSAL_COINS:
             rpc.call("sendtoaddress", address, bitcoin_amount(sats), wallet="faucet")
         rpc.call("generatetodescriptor", 1, "raw(51)")
+        rpc.call("setmocktime", 0)
+        # Eleven more blocks bring the chain's median time, which dates the import, to the present.
+        rpc.call("generatetodescriptor", 11, "raw(51)")
+        require(import_funding(rpc, descriptor) == address, "The imported key has another address")
         blocks = Blocks(rpc, lambda: rpc.call("generatetodescriptor", 1, "raw(51)"))
         blocks.genesis = REGTEST_GENESIS
         yield rpc, blocks, address
