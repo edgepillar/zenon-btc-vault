@@ -1271,10 +1271,11 @@ writes, the loop raises `quota`, sends an answer's advance as
 `present_chain` at once rather than after a failed call, and holds back any
 other advance, which could only fail.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
-rounds. The release workflow runs it before the devnet flow, and
-[`check-relayer.sh`](check-relayer.sh) runs it with the same type check on
-the pinned devnet's packages in the `spv-relayer` job of every pull
-request's checks.
+rounds. [`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
+devnet, type-checks them on its packages and runs the relayer's tests. The
+release workflow runs it before the devnet flow, and
+[`check-relayer.sh`](check-relayer.sh) runs it in the `spv-relayer` job of
+every pull request's checks.
 
 [`spv-relayer-service.ts`](spv-relayer-service.ts) runs the relayer as its
 own process. Its configuration file names:
