@@ -1540,9 +1540,9 @@ Seven calls must revert:
 The flow's receipt records every call, each relayer round and both
 instances' services; [`spv-devnet-runs.md`](spv-devnet-runs.md) describes it
 and every run of the flow, with what each changed from the one before. The
-latest, at `5620fdd`, passed in 84 minutes, and the table gives its gas for
+latest, at `e3feebc`, passed in 83 minutes, and the table gives its gas for
 each call.
-[Devnet run at `5620fdd`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50688354578/job/156409571733)
+[Devnet run at `e3feebc`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50700398037/job/156447694455)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
