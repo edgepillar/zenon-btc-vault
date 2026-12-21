@@ -40,7 +40,7 @@ from regtest import (
 )
 from regtest_fee_paths import submit_release_package
 from regtest_taproot import (
-    REFUND_DELAY, SPONSOR_SATS, FundingBlock, import_vault_descriptor, require_confirmed_payout,
+    REFUND_DELAY, FundingBlock, import_vault_descriptor, require_confirmed_payout,
     require_open_window, sign_refund, sign_sponsor, vault_descriptor,
 )
 from signet_node import SIGNET_GENESIS, start_signet, wait_synced
@@ -54,10 +54,20 @@ from withdrawal_authorization import REGTEST_GENESIS
 
 # The isolated Zenon node's chain ID, as for the regtest qualification.
 ZENON_CHAIN_ID = 1777
-VAULT_SATS = 100_000
+# A Signet faucet hands out about 10,000 sats, and Signet's fees stay near
+# 1 sat/vB, so the pilot pays 2 sat/vB or a little more and keeps every
+# output well above the 330-sat dust limit of a Taproot output. One run
+# funds two vaults and the sponsor coin, about 8,500 sats with the fee, and
+# returns all but the fees to the pilot's coin.
+VAULT_SATS = 3_000
+SPONSOR_SATS = 2_000
 FUNDING_FEE_RATE = 2
-CHILD_FEE_SATS = 5_000
-REFUND_FEE_SATS = 1_500
+# The package of the TRUC parent and its P2A child is about 280 vB.
+CHILD_FEE_SATS = 600
+# The CSV refund's script-path spend is about 130 vB.
+REFUND_FEE_SATS = 300
+FEE_MARGIN_SATS = 1_000
+FAUCET_SATS = 10_000
 # The payout budget: the package should confirm within three Signet blocks,
 # planned at twice the ten-minute target each, and the recipient then has a
 # quarter of an hour for the Zenon unlock. The Zenon side locks for three
@@ -262,7 +272,7 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
         nonce, signed = presign(depositor, counterparty, depositor_request, counterparty_request)
     parent = rpc.call("decoderawtransaction", vault.spend["unsigned_tx"])["txid"]
     child = sign_sponsor(rpc, parent, sponsor, rpc.call("getnewaddress", "", "bech32m", wallet="relayer"),
-                         CHILD_FEE_SATS)
+                         CHILD_FEE_SATS, sponsor_sats=SPONSOR_SATS)
     child_id = rpc.call("decoderawtransaction", child)["txid"]
     require(rpc.call("testmempoolaccept", [signed["invalid_tx"], child])[0].get("allowed") is False,
             "The node accepted the unfinished adaptor witness")
@@ -353,12 +363,15 @@ def signet(bitcoind, datadir, work, descriptor):
 
 @contextmanager
 def rehearsal(bitcoind, datadir):
-    """A private regtest node that mines a coin to a fresh pilot key, and then
-    a block whenever the flow waits."""
+    """A private regtest node that pays a fresh pilot key one faucet's coin,
+    and then mines a block whenever the flow waits."""
     with start_regtest(bitcoind, datadir) as rpc:
         address = import_funding(rpc, f"tr({synthetic_wif()})")
-        rpc.call("generatetoaddress", 1, address)
+        rpc.call("createwallet", "faucet")
+        rpc.call("generatetoaddress", 1, rpc.call("getnewaddress", wallet="faucet"))
         rpc.call("generatetodescriptor", 100, "raw(51)")
+        rpc.call("sendtoaddress", address, bitcoin_amount(FAUCET_SATS), wallet="faucet")
+        rpc.call("generatetodescriptor", 1, "raw(51)")
         blocks = Blocks(rpc, lambda: rpc.call("generatetodescriptor", 1, "raw(51)"))
         blocks.genesis = REGTEST_GENESIS
         yield rpc, blocks, address
@@ -369,7 +382,7 @@ def run(cli, work, node):
         for wallet in ("recipient", "relayer"):
             rpc.call("createwallet", wallet)
         rpc.call("createwallet", "depositor-refund", False, True)
-        coins = pilot_coins(rpc, address, 2 * VAULT_SATS + SPONSOR_SATS + 10_000)
+        coins = pilot_coins(rpc, address, 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS)
         signers = work / "signers"
         signers.mkdir(mode=0o700)
         payout, held = Vault(stack, "payout", cli, signers), Vault(stack, "refund", cli, signers)

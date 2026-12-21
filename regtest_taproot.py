@@ -120,10 +120,11 @@ def sign_refund(rpc, outpoint, address, amount_sats):
     return result["hex"]
 
 
-def sign_sponsor(rpc, parent_txid, sponsor, change, fee_sats, *, wallet="relayer", padding_bytes=0):
+def sign_sponsor(rpc, parent_txid, sponsor, change, fee_sats, *, wallet="relayer", padding_bytes=0,
+                 sponsor_sats=SPONSOR_SATS):
     anchor = {"txid": parent_txid, "vout": 1}
     inputs = [anchor, sponsor]
-    outputs = [{change: bitcoin_amount(SPONSOR_SATS - fee_sats)}]
+    outputs = [{change: bitcoin_amount(sponsor_sats - fee_sats)}]
     if padding_bytes:
         outputs.append({"data": "00" * padding_bytes})
     raw = rpc.call("createrawtransaction", inputs, outputs, 0, True, 3)
