@@ -25,6 +25,12 @@ class SignetNodeTest(unittest.TestCase):
         for flag in ("-listen=0", "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", "-prune=1", "-dbcache=8000"):
             self.assertIn(flag, args)
         self.assertNotIn("-networkactive=0", args)
+        self.assertIn("-disablewallet=1", args)
+
+    def test_command_keeps_wallets_in_their_own_directory(self):
+        args = command(Path("/bin/bitcoind"), Path("/data"), 18443, 450, Path("/wallets"))
+        self.assertIn("-walletdir=/wallets", args)
+        self.assertNotIn("-disablewallet=1", args)
 
 
 if __name__ == "__main__":

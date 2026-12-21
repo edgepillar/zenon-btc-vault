@@ -5,6 +5,7 @@ from typing import Optional
 
 from regtest import require
 from regtest_taproot import REFUND_DELAY, current_funding_tip
+from withdrawal_authorization import REGTEST_GENESIS
 
 from .proofs import digest32
 
@@ -52,7 +53,8 @@ class DisclosureBudget:
                 "The Bitcoin wait is shorter than its planned blocks")
 
 
-def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget):
+def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget,
+                              genesis=REGTEST_GENESIS):
     """Check the approved PTLC on both sides of the Bitcoin funding read.
 
     The observer reads the named lock and the frontier from one validated
@@ -68,7 +70,7 @@ def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observ
         require(current == approved_lock, "The approved Zenon PTLC observation changed")
 
     require_current_lock()
-    tip_height = current_funding_tip(rpc, withdrawal, funding)
+    tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
     require_current_lock()
     refund_height = funding.height + REFUND_DELAY
     payout_ready_height = tip_height + budget.bitcoin_inclusion_blocks + budget.payout_confirmations - 1

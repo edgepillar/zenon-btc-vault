@@ -45,15 +45,15 @@ class BitcoinRPC:
         self.port = port
         self.cookie = cookie
 
-    def call(self, method, *params, wallet=False, limit=RPC_LIMIT):
+    def call(self, method, *params, wallet=False, limit=RPC_LIMIT, timeout=15):
         """The result of `method`, whose JSON response may take at most
-        `limit` bytes."""
+        `limit` bytes and arrive within `timeout` seconds."""
         if wallet is True:
             wallet = "funding"
         endpoint = f"/wallet/{quote(wallet, safe='')}" if wallet else "/"
         auth = base64.b64encode(self.cookie.read_bytes().strip()).decode("ascii")
         body = json.dumps({"jsonrpc": "2.0", "id": "vault", "method": method, "params": params})
-        connection = HTTPConnection("127.0.0.1", self.port, timeout=15)
+        connection = HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:
             connection.request(
                 "POST",

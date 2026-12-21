@@ -134,8 +134,8 @@ def sign_sponsor(rpc, parent_txid, sponsor, change, fee_sats, *, wallet="relayer
     return signed["hex"]
 
 
-def current_funding_tip(rpc, withdrawal, funding_block):
-    require(rpc.call("getblockhash", 0) == REGTEST_GENESIS, "The vault requires Bitcoin regtest")
+def current_funding_tip(rpc, withdrawal, funding_block, genesis=REGTEST_GENESIS):
+    require(rpc.call("getblockhash", 0) == genesis, "The vault is on another Bitcoin network")
     output = rpc.call("gettxout", withdrawal.txid, withdrawal.vout, True)
     require(output is not None and output["confirmations"] > 0, "Expected an unspent confirmed vault")
     require(output["value"] * COIN == withdrawal.amount_sats and
@@ -170,8 +170,8 @@ def register_taproot_release(rpc, withdrawal, raw, funding_block, sponsor_child)
     return candidate
 
 
-def require_open_window(rpc, withdrawal, funding_block):
-    tip_height = current_funding_tip(rpc, withdrawal, funding_block)
+def require_open_window(rpc, withdrawal, funding_block, genesis=REGTEST_GENESIS):
+    tip_height = current_funding_tip(rpc, withdrawal, funding_block, genesis)
     require(tip_height + 1 < funding_block.height + REFUND_DELAY, "The release window has closed")
     return tip_height
 

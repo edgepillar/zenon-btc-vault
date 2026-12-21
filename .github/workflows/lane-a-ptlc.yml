@@ -9,6 +9,8 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
+      - tests/signet_lane_a_adaptor.py
+      - signet_node.py
       - vault_evidence/lane_a_peer.py
       - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
@@ -25,6 +27,8 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/regtest_lane_a_*.py
+      - tests/signet_lane_a_adaptor.py
+      - signet_node.py
       - vault_evidence/lane_a_peer.py
       - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
@@ -42,7 +46,7 @@ jobs:
   lane-a:
     if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
       ZKP_SOURCE: a2c9ab39ce6125a707bba7a69aac66da275b344e
@@ -84,7 +88,7 @@ jobs:
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
       - name: Check the PTLC contract, recovery and disclosure window
-        timeout-minutes: 12
+        timeout-minutes: 22
         working-directory: zenon-source
         shell: bash
         run: |
@@ -140,3 +144,13 @@ jobs:
               ["TestVaultLaneAAdaptor", "TestVaultLaneAAdaptor/even", "TestVaultLaneAAdaptor/odd",
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
+          # The Signet pilot's flow, rehearsed on a private regtest node with
+          # wall-clock Momentums on the isolated Zenon node.
+          fixture=internal/node/lane_a_vault_signet_test.go
+          test ! -e "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_signet_test.go" "$fixture"
+          LANE_A_SIGNET_REHEARSAL=1 timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=8m \
+            -run '^TestVaultLaneASignetPilot$' ./internal/node | tee "$work/signet-rehearsal.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] == ["TestVaultLaneASignetPilot"]
+          ' "$work/signet-rehearsal.jsonl"
