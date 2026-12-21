@@ -1281,7 +1281,9 @@ every pull request's checks.
 [`spv-relayer-service.ts`](spv-relayer-service.ts) runs the relayer as its
 own process. Its configuration file names:
 
-- the Zenon node and gateway, and the vault's contract ID and interface;
+- the Zenon node and gateway, the vault's contract ID and interface, and,
+  optionally, the height of the vault's constant first checkpoint, 0 by
+  default;
 - the relayer's key: a key file in the Zenon wallet's encrypted format, its
   password in a file or a systemd credential, the account index and the
   address that the index must derive;
@@ -1305,9 +1307,14 @@ cannot start with ends it with exit status 78. With `--check` it checks
 them and opens the key, without connecting to any node. Each round reads
 the storage values that the decision takes: the checkpoint's fields and
 hash, the best tip's hash and work, the bits of the proposals' heights and
-each proposal's hash and Momentum. Each is proven against the root of one
-batch that Settlement records, the batch of the round's first read, so a
-call that the executor includes between the reads cannot mix two states.
+each proposal's hash and Momentum. Until the first `finalize_checkpoint`
+stores the checkpoint's fields, the round takes the configured first
+checkpoint as the vault's, so the relayer of a vault whose constant
+`CHECKPOINT` lies above the genesis block builds on that block, as
+`spv_evidence.py --first-checkpoint` does. Each value is proven against the
+root of one batch that Settlement records, the batch of the round's first
+read, so a call that the executor includes between the reads cannot mix
+two states.
 Where the domain keeps storage quotas, the round also reads the vault's
 quota at that batch, bought and used, proven through the five leaves of its
 contract view; a storage alert on a domain without quotas ends the service
@@ -1328,7 +1335,8 @@ finishes a call it has sent, and stops between rounds on SIGTERM or SIGINT.
 It prints each round, call and alert, and each alert that could not be
 delivered, as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
-configuration, the key file with its password file or credential, `--check`
+configuration, the checkpoint read before and after the first
+finalization, the key file with its password file or credential, `--check`
 and exit status 78, the budget's file, the alert command with its timeout,
 and the outbox; the same two runs check it.
 
@@ -1532,9 +1540,9 @@ Seven calls must revert:
 The flow's receipt records every call, each relayer round and both
 instances' services; [`spv-devnet-runs.md`](spv-devnet-runs.md) describes it
 and every run of the flow, with what each changed from the one before. The
-latest, at `5620fdd`, passed in 84 minutes, and the table gives its gas for
+latest, at `e3feebc`, passed in 83 minutes, and the table gives its gas for
 each call.
-[Devnet run at `5620fdd`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50688354578/job/156409571733)
+[Devnet run at `e3feebc`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50700398037/job/156447694455)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |

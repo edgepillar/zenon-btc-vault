@@ -530,7 +530,8 @@ async function spvVault(ctx: Ctx) {
   ) => {
     const config = {
       zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
-      vault: { contract: service.contract, interface: `${artifact}.interface.json` },
+      // The fixture's vault starts at regtest's genesis block.
+      vault: { contract: service.contract, interface: `${artifact}.interface.json`, firstCheckpoint: 0 },
       key: {
         file: join(service.files, "key.json"), passwordCredential: RELAYER_CREDENTIAL, index: service.account, address,
       },
