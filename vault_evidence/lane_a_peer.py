@@ -8,27 +8,47 @@ presignature or abort, so the party that holds the secret alone decides when
 the payout is completed.
 
 The first line on standard output gives the port the party listens on. It
-serves one peer connection at a time, and closes one that sends nothing for
-`--peer-timeout` seconds, five minutes by default, so a peer that stalls
-mid-request cannot hold the party for good. The connection has no authentication
-or encryption of its own: across machines it needs a tunnel or TLS. The
-round itself is bound to both keys, so a partial signature from any key but
-the peer's fails `combine`.
+serves one peer connection at a time. Each request must arrive whole within
+`--peer-timeout` seconds, five minutes by default, or the party closes the
+connection, however steadily the peer sends single bytes.
+
+That deadline does not stop a stranger who keeps sending small valid requests,
+so outside loopback the party listens only with mutual TLS 1.3. Each party
+has a self-signed certificate, the two operators exchange them, and each side
+accepts only the other's exact certificate. A connection authenticates beside
+the one being served and is closed if that takes more than ten seconds, so a
+stranger does not take the peer's turn. Someone who keeps sixteen such
+connections open can still crowd the peer out, which a firewall has to stop.
+`openssl` makes a certificate and its key:
+
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \\
+        -days 30 -subj /CN=lane-a-party -keyout key.pem -out certificate.pem
+
+The round itself is bound to both keys, so a partial signature from any key
+but the peer's fails `combine`.
 """
 
 import argparse
+import ipaddress
 import json
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import sys
 import threading
+import time
 
 # The signer reads requests of at most this many bytes, newline included, and
 # stops at a longer one.
 MAX_LINE = 8_192
-# A peer connection that sends nothing for this many seconds is closed.
+# A peer connection whose next request is not whole after this many seconds
+# is closed.
 PEER_TIMEOUT = 300
+# A connection has this many seconds to authenticate, and the party closes a
+# new one while this many others are still doing so.
+HANDSHAKE_TIMEOUT = 10
+MAX_HANDSHAKES = 16
 PEER_REQUESTS = frozenset({"public_key", "begin", "sign", "combine", "discard"})
 
 
@@ -115,6 +135,74 @@ def answer(signer, line, allowed=None):
     return signer.call(forwarded), True
 
 
+class PinnedTls:
+    """TLS 1.3 with one party's certificate that accepts only its peer's."""
+
+    def __init__(self, certificate, key, peer, *, server_side):
+        if not ssl.HAS_TLSv1_3:
+            raise ValueError("this Python has no TLS 1.3")
+        if Path(key).stat().st_mode & 0o077:
+            raise ValueError("the TLS key must be private to its owner")
+        self.peer = ssl.PEM_cert_to_DER_cert(Path(peer).read_text(encoding="ascii"))
+        self.server_side = server_side
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER if server_side else ssl.PROTOCOL_TLS_CLIENT)
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
+        # The certificate is pinned, so the name in it says nothing more.
+        self.context.check_hostname = False
+        self.context.verify_mode = ssl.CERT_REQUIRED
+        self.context.load_cert_chain(certificate, key)
+        self.context.load_verify_locations(cafile=str(peer))
+
+    def wrap(self, connection, timeout=HANDSHAKE_TIMEOUT):
+        """The authenticated channel, or an `OSError` with the connection closed."""
+        channel = None
+        try:
+            connection.settimeout(timeout)
+            channel = self.context.wrap_socket(connection, server_side=self.server_side,
+                                               do_handshake_on_connect=False)
+            channel.do_handshake()
+            # The peer's key could have signed another certificate.
+            if channel.getpeercert(binary_form=True) != self.peer:
+                raise ssl.SSLError("another certificate than the peer's")
+        except (OSError, ValueError) as error:
+            (channel or connection).close()
+            if isinstance(error, OSError):
+                raise
+            raise OSError("the TLS handshake failed") from None
+        return channel
+
+
+class LineReader:
+    """Reads request lines, giving each one a deadline of its own.
+
+    A socket's timeout starts again with every byte that arrives, so on its
+    own it lets a peer spread one line over weeks.
+    """
+
+    def __init__(self, connection, timeout):
+        self._connection = connection
+        self._timeout = timeout
+        self._pending = b""
+
+    def readline(self):
+        """The next line, its first MAX_LINE + 1 bytes if it is longer, or
+        what the peer sent before it closed the connection."""
+        deadline = time.monotonic() + self._timeout
+        while b"\n" not in self._pending and len(self._pending) <= MAX_LINE:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise socket.timeout("the request did not arrive in time")
+            self._connection.settimeout(remaining)
+            chunk = self._connection.recv(4_096)
+            if not chunk:
+                line, self._pending = self._pending, b""
+                return line
+            self._pending += chunk
+        end = min(self._pending.find(b"\n") + 1 or MAX_LINE + 1, MAX_LINE + 1)
+        line, self._pending = self._pending[:end], self._pending[end:]
+        return line
+
+
 def linger(connection, limit=65_536, seconds=1):
     """Close only after the peer can read the last response.
 
@@ -136,34 +224,72 @@ def linger(connection, limit=65_536, seconds=1):
 
 def serve_peer(signer, connection, timeout=PEER_TIMEOUT):
     """Answer one peer connection until it closes, sends an oversize line or
-    sends nothing for `timeout` seconds."""
-    connection.settimeout(timeout)
-    with connection, connection.makefile("rb") as requests, connection.makefile("wb") as responses:
+    leaves a request unfinished for `timeout` seconds."""
+    with connection:
+        requests = LineReader(connection, timeout)
         while True:
-            line = requests.readline(MAX_LINE + 1)
+            line = requests.readline()
             if not line:
                 return
             response, going_on = answer(signer, line, PEER_REQUESTS)
-            responses.write(response)
-            responses.flush()
+            connection.settimeout(timeout)
+            connection.sendall(response)
             if not going_on:
                 linger(connection)
                 return
 
 
-def listen_for_peers(signer, listener, stopped, timeout=PEER_TIMEOUT):
+def listen_for_peers(signer, listener, stopped, timeout=PEER_TIMEOUT, tls=None):
+    """Serve one peer connection at a time.
+
+    With `tls`, each connection authenticates in a thread of its own before
+    it waits for its turn, so a stranger cannot take the peer's place.
+    """
+    serving = threading.Lock()
+    handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
+
+    def serve(connection):
+        try:
+            with serving:
+                serve_peer(signer, connection, timeout)
+        except SignerStopped:
+            stopped.set()
+        except OSError:
+            pass
+
+    def authenticate(connection):
+        try:
+            channel = tls.wrap(connection)
+        except OSError:
+            return
+        finally:
+            handshakes.release()
+        serve(channel)
+
     while not stopped.is_set():
         try:
             connection, _ = listener.accept()
         except OSError:
             return
-        try:
-            serve_peer(signer, connection, timeout)
-        except SignerStopped:
-            stopped.set()
-            return
-        except OSError:
-            continue
+        if tls is None:
+            serve(connection)
+        elif handshakes.acquire(blocking=False):
+            threading.Thread(target=authenticate, args=(connection,), daemon=True).start()
+        else:
+            connection.close()
+
+
+def request_peer(address, line, tls=None, timeout=PEER_TIMEOUT):
+    """The response of the party at `address` to one request line.
+
+    The signer keeps a round's state, not the connection, so a party can ask
+    for each step on a connection of its own.
+    """
+    connection = socket.create_connection(address, timeout=HANDSHAKE_TIMEOUT)
+    with connection if tls is None else tls.wrap(connection) as channel:
+        channel.settimeout(timeout)
+        channel.sendall(line)
+        return LineReader(channel, timeout).readline()
 
 
 def serve_operator(signer, requests, responses):
@@ -188,6 +314,13 @@ def parse_address(text):
     return host, int(port)
 
 
+def is_loopback(host):
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
 def positive_seconds(text):
     try:
         seconds = float(text)
@@ -198,7 +331,7 @@ def positive_seconds(text):
     return seconds
 
 
-def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOUT):
+def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOUT, tls=None):
     with subprocess.Popen([str(cli), role, str(state)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
         signer = Signer(process)
@@ -207,8 +340,8 @@ def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOU
         with socket.create_server(address, family=family) as listener:
             responses.write((json.dumps({"port": listener.getsockname()[1]}) + "\n").encode("ascii"))
             responses.flush()
-            peers = threading.Thread(target=listen_for_peers, args=(signer, listener, stopped, peer_timeout),
-                                     daemon=True)
+            peers = threading.Thread(target=listen_for_peers, daemon=True,
+                                     args=(signer, listener, stopped, peer_timeout, tls))
             peers.start()
             try:
                 serve_operator(signer, requests, responses)
@@ -227,10 +360,22 @@ def main():
     parser.add_argument("state", type=Path, help="the party's private state directory")
     parser.add_argument("--listen", type=parse_address, default=("127.0.0.1", 0), metavar="HOST:PORT")
     parser.add_argument("--peer-timeout", type=positive_seconds, default=PEER_TIMEOUT, metavar="SECONDS",
-                        help="close a peer connection that sends nothing for this long")
+                        help="close a peer connection whose next request is not whole after this long")
+    parser.add_argument("--tls-certificate", type=Path, metavar="PEM", help="this party's certificate")
+    parser.add_argument("--tls-key", type=Path, metavar="PEM", help="the certificate's key")
+    parser.add_argument("--tls-peer", type=Path, metavar="PEM", help="the only certificate to accept from the peer")
     args = parser.parse_args()
+    identity = (args.tls_certificate, args.tls_key, args.tls_peer)
+    if any(identity) and not all(identity):
+        parser.error("--tls-certificate, --tls-key and --tls-peer go together")
+    if not any(identity) and not is_loopback(args.listen[0]):
+        parser.error("outside loopback the party listens only with --tls-certificate, --tls-key and --tls-peer")
+    try:
+        tls = PinnedTls(*identity, server_side=True) if all(identity) else None
+    except (OSError, ValueError) as error:
+        parser.error(f"cannot use the TLS identity: {error}")
     status = run(args.cli, args.role, args.state, args.listen, sys.stdin.buffer, sys.stdout.buffer,
-                 args.peer_timeout)
+                 args.peer_timeout, tls)
     if status != 0:
         parser.exit(1, "Lane A party: the signer exited unexpectedly\n")
 

@@ -4,11 +4,12 @@ import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import signal
-import socket
 import subprocess
 import sys
+import tempfile
 
 from mock_release import Withdrawal
 from regtest import (
@@ -33,7 +34,7 @@ from regtest_taproot import (
     vault_descriptor,
 )
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_peer import PEER_REQUESTS
+from vault_evidence.lane_a_peer import PEER_REQUESTS, PinnedTls, request_peer
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
@@ -97,30 +98,82 @@ def adaptor_cli(executable, *arguments, crash_on_exit=False):
             stop(process, "Adaptor CLI", -signal.SIGKILL if crash_on_exit else 0)
 
 
+class PeerStream:
+    """Sends each request to the counterparty on an authenticated connection of its own.
+
+    A party closes a connection whose next request takes too long, and a swap can wait hours for a block.
+    """
+
+    def __init__(self, address, tls):
+        self.address, self.tls = address, tls
+
+    def write(self, line):
+        self.line = line.encode("ascii")
+
+    def flush(self):
+        self.response = request_peer(self.address, self.line, self.tls)
+
+    def readline(self, limit):
+        return self.response.decode("ascii")
+
+
+def make_identity(directory, name):
+    """A self-signed certificate and its private key, as each party's operator makes them."""
+    certificate, key = directory / f"{name}.pem", directory / f"{name}.key"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-days", "2", "-subj", f"/CN=lane-a-{name}", "-keyout", str(key), "-out", str(certificate)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return certificate, key
+
+
+def refuse_strangers(address, stranger):
+    """The party answers neither another certificate nor a connection without TLS."""
+    for tls in (stranger, None):
+        try:
+            response = request_peer(address, b'{"op":"public_key"}\n', tls, timeout=15)
+        except OSError:
+            continue
+        require(b"result" not in response, "The counterparty answered a stranger")
+
+
 @contextmanager
 def counterparty_party(executable, state):
-    """The counterparty in a process of its own, which the depositor reaches only over TCP.
+    """The counterparty in a process of its own, which the depositor reaches only over mutual TLS.
 
-    The depositor's requests of the signing round go over the connection. The counterparty's own requests, to
-    create the secret, adapt and abort, go to the process as its operator's.
+    The depositor's requests of the signing round go over the network. The counterparty's own requests, to
+    create the secret, adapt and abort, go to the process as its operator's. With LANE_A_PEER_NETNS and
+    LANE_A_PEER_HOST the process runs in that Linux network namespace and listens at that address, so the
+    two parties share no loopback interface.
     """
-    command = [sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(executable), "counterparty", str(state)]
-    with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
-        try:
-            announcement = process.stdout.readline(8_193)
-            require(announcement.endswith("\n"), "The counterparty did not announce its port")
-            port = json.loads(announcement)["port"]
-            with socket.create_connection(("127.0.0.1", port), timeout=30) as connection, \
-                    connection.makefile("rw", encoding="ascii", newline="\n") as stream:
-                peer, operator = channel(stream), channel(ProcessStream(process))
+    namespace, host = os.environ.get("LANE_A_PEER_NETNS"), os.environ.get("LANE_A_PEER_HOST", "127.0.0.1")
+    enter = []
+    if namespace:
+        enter = ["sudo", "-n", "ip", "netns", "exec", namespace, "setpriv", f"--reuid={os.getuid()}",
+                 f"--regid={os.getgid()}", "--init-groups", "--no-new-privs"]
+    with tempfile.TemporaryDirectory() as directory:
+        identities = Path(directory)
+        certificate, key = make_identity(identities, "counterparty")
+        depositor = make_identity(identities, "depositor")
+        stranger = PinnedTls(*make_identity(identities, "stranger"), certificate, server_side=False)
+        command = [*enter, sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(executable),
+                   "counterparty", str(state), "--listen", f"{host}:0", "--tls-certificate", str(certificate),
+                   "--tls-key", str(key), "--tls-peer", str(depositor[0])]
+        with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+            try:
+                announcement = process.stdout.readline(8_193)
+                require(announcement.endswith("\n"), "The counterparty did not announce its port")
+                address = (host, json.loads(announcement)["port"])
+                refuse_strangers(address, stranger)
+                peer = channel(PeerStream(address, PinnedTls(*depositor, certificate, server_side=False)))
+                operator = channel(ProcessStream(process))
 
                 def invoke(op, **fields):
                     return (peer if op in PEER_REQUESTS else operator)(op, **fields)
                 invoke.peer = peer
                 yield invoke
-        finally:
-            stop(process, "Counterparty party")
+            finally:
+                stop(process, "Counterparty party")
 
 
 def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
