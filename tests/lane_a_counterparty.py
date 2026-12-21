@@ -120,6 +120,16 @@ class Operator:
         self.run("rm", "-r", str(self.home))
 
 
+def require_apart(depositor, counterparty, depositor_state):
+    """Each party reads its own private directories, so a refusal means more than a failed command, and neither
+    reads the other's."""
+    require(all(depositor.reads(path) for path in (depositor.home, depositor_state)) and
+            counterparty.reads(counterparty.home), "A party cannot read its own files")
+    require(not depositor.reads(counterparty.home) and
+            not any(counterparty.reads(path) for path in (depositor.home, depositor_state)),
+            "One party can read the other's files")
+
+
 def allow_payout(outpoint, sats, script):
     """A policy file's text: one agreed vault output, of its whole value, to the agreed recipient."""
     policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script}
@@ -169,8 +179,7 @@ def counterparty_party(executable, depositor_state):
         depositor, counterparty = Operator(directory), Operator(base, prefix)
         try:
             if user:
-                require(not depositor.reads(counterparty.home) and not counterparty.reads(depositor_state) and
-                        not counterparty.reads(depositor.home), "One party can read the other's files")
+                require_apart(depositor, counterparty, depositor_state)
             counterparty.run("mkdir", "-m", "700", str(counterparty.home / "state"))
             certificate, key = counterparty.make_identity("counterparty")
             own_certificate, own_key = depositor.make_identity("depositor")
