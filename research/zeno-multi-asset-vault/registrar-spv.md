@@ -973,9 +973,9 @@ best tip or a finalization that passes the last proposal, and to the call
 that makes the first proposal, which removes them. Checking and claiming
 the admission fee adds about 8,700 to an admission. The larger modules add
 about 22,000 gas to every call since `8060df7`. The figures below include
-all of it, for the module at `GAS_REVISION`; they appear in that
-revision's `spv-vault` job log.
-[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50688344082/job/156409532637)
+all of it, for the module at `a822c99`; they appear in that revision's
+`spv-vault` job log.
+[Gas run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50712024401/job/156484450703)
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
