@@ -76,6 +76,9 @@ export interface Decision {
   // For a wait: whether the node may let the relayer propose before
   // `wakeAt`, so it should decide again after each interval.
   poll?: boolean
+  // Whether the evidence presents a chain heavier than the vault's best tip,
+  // so that `present_chain` with it moves the best tip.
+  presents?: boolean
   reason: string
   // Each node's status, and alerts about the nodes that the decision did
   // not use.
@@ -181,26 +184,49 @@ const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
 // quota, and the vault method that presents a chain without writing one.
 export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
 export const PRESENT_CHAIN = "present_chain"
-// The storage quota that a call can write, in bytes at the executor's 64
-// per leaf plus its value, as the vault's tests measure it. While no
-// proposal waits, the vault's reserve holds the first proposal's leaves, so
-// that proposal, and any presentation once a best tip exists, write no net
-// new storage. The first best tip writes its hash, its work, the
-// reorganization leaf and the reserve; a proposal beside a waiting one its
-// hash and Momentum; the first finalization the checkpoint's leaves; and a
-// later one the hash of the multiple of 48 that it passes.
+// The storage quota that a call writes, in bytes at the executor's 64 per
+// leaf plus its value, as the vault's tests measure it. While no proposal
+// waits, the vault's reserve holds the first proposal's leaves, so that
+// proposal, and any presentation once a best tip exists, write no net new
+// storage. The first best tip writes its hash, its work, the reorganization
+// leaf and the reserve; a proposal beside a waiting one writes its hash and
+// Momentum, and a finalization frees them for each proposal it passes. A
+// finalization writes the new checkpoint's hash, and the hash of a multiple
+// of 48 that it passes, and drops the old checkpoint's unless that is a
+// multiple; the first one also writes the checkpoint's other leaves. When
+// it passes the last proposal, the proposals' bits give way to the reserve.
 export const FIRST_TIP_QUOTA = 504
 export const PROPOSAL_QUOTA = 168
-export const FIRST_FINALIZATION_QUOTA = 476
-export const FINALIZATION_QUOTA = 96
+export const CHECKPOINT_HASH_QUOTA = 96
+export const FIRST_CHECKPOINT_QUOTA = 380
 const FINALIZE = "finalize_checkpoint"
+const KEPT = 48
 
-// The most new storage quota that a call of `method` can write on `view`.
-export function quotaNeed(method: string | null, view: VaultView): number {
-  if (method === FINALIZE) return view.checkpointHash === null ? FIRST_FINALIZATION_QUOTA : FINALIZATION_QUOTA
+// The most new storage quota that `decision` can write on `view`.
+export function quotaNeed(decision: Decision, view: VaultView): number {
   if (view.bestHash === null) return FIRST_TIP_QUOTA
-  return method === ADVANCE && view.proposals.length > 0 ? PROPOSAL_QUOTA : 0
+  if (decision.method === FINALIZE) {
+    const target = decision.checkpoint ?? view.checkpoint
+    const passed = view.proposals.filter((proposal) => proposal.height <= target).length
+    let need = CHECKPOINT_HASH_QUOTA
+    if (view.checkpointHash === null) need += FIRST_CHECKPOINT_QUOTA
+    else if (view.checkpoint % KEPT !== 0) need -= CHECKPOINT_HASH_QUOTA
+    if ((Math.floor(view.checkpoint / KEPT) + 1) * KEPT < target) need += CHECKPOINT_HASH_QUOTA
+    need -= PROPOSAL_QUOTA * passed
+    if (passed === view.proposals.length) need += PROPOSAL_QUOTA
+    return Math.max(need, 0)
+  }
+  if (decision.method !== ADVANCE || decision.action === "replace") return 0
+  return view.proposals.length > 0 ? PROPOSAL_QUOTA : 0
 }
+
+// After this many Momentums, about an hour, the loop tries a refused call
+// again even if nothing else changed, since time alone can cure a revert,
+// such as a header too far ahead of the Momentum's time.
+export const RETRY_MOMENTUMS = 360n
+// The least growth in the quota left that lets the loop try a refused call
+// again: one leaf's overhead, so a purchase of a byte or two does not.
+export const RETRY_QUOTA = 64
 
 export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
@@ -269,12 +295,15 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   let active = new Map<string, string>()
   // The evidence of a call that the vault refused while its state stayed as
   // it was. The loop sends a call with that evidence again, by any method,
-  // only once the vault, its quota or the evidence has changed, so a call
-  // that keeps failing, an answer past a spent budget included, cannot
-  // spend gas every interval.
-  let refused: { view: VaultView; evidence: string | null; message: string } | undefined
+  // only once the vault or the evidence has changed, the quota left has
+  // grown by RETRY_QUOTA, or RETRY_MOMENTUMS have passed, so a call that
+  // keeps failing, an answer past a spent budget included, cannot spend gas
+  // every interval.
+  let refused: { view: VaultView; evidence: string | null; message: string; quota?: string } | undefined
+  const left = (view: VaultView) => view.quota === undefined ? 0 : view.quota.purchased - view.quota.used
   const repeats = (view: VaultView, call: Decision) => refused !== undefined && sameState(view, refused.view) &&
-    JSON.stringify(view.quota) === JSON.stringify(refused.view.quota) && call.evidence === refused.evidence
+    call.evidence === refused.evidence && view.momentum < refused.view.momentum + RETRY_MOMENTUMS &&
+    left(view) < left(refused.view) + RETRY_QUOTA
   // Raises the alerts that began and clears those that ended.
   const alert = async (current: Map<string, string>) => {
     const previous = active
@@ -322,15 +351,16 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       // exists, even at the payload's edge, where the vault proposes from
       // its reserve, so the vault still takes the chain as the best tip, and
       // a caller who buys quota for its own calls cannot keep a private
-      // branch there. With less quota left than the decided call can need,
-      // an answer's advance therefore presents its chain alone, and any
-      // other call waits for the operator to buy quota.
+      // branch there. With less quota left than the decided call needs, a
+      // call whose evidence presents a heavier chain, an answer by either
+      // method or a finalization over a newer tip, therefore presents its
+      // chain alone, and any other call waits for the operator to buy quota.
       let presentedOnly = false
       let call = decision
-      const need = submitted ? quotaNeed(decision.method, view) : 0
+      const need = submitted ? quotaNeed(decision, view) : 0
       if (submitted && storageLeft !== undefined && storageLeft < need) {
-        current.set("quota", `The vault has ${storageLeft} bytes of storage quota left, and its ${decision.method} can need ${need}`)
-        if (ANSWERS.has(decision.action) && decision.method === ADVANCE && quotaNeed(PRESENT_CHAIN, view) <= storageLeft) {
+        current.set("quota", `The vault has ${storageLeft} bytes of storage quota left, and its ${decision.method} needs ${need}`)
+        if (decision.presents && view.bestHash !== null) {
           call = { ...decision, method: PRESENT_CHAIN }
           presentedOnly = true
         } else {
@@ -339,6 +369,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       }
       if (submitted && refused !== undefined && repeats(view, call)) {
         current.set("round-failed", refused.message)
+        if (refused.quota !== undefined) current.set("quota", refused.quota)
         submitted = false
       }
       if (submitted) {
@@ -348,7 +379,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const raced = async (error: RevertedCall, sent: Decision): Promise<string> => {
           budget?.spent.push({ at: now(), gas: error.gasUsed })
           if (sameState(await io.view(), view)) {
-            refused = { view, evidence: sent.evidence, message: error.message }
+            refused = { view, evidence: sent.evidence, message: error.message, quota: current.get("quota") }
             throw error
           }
           return error.message
@@ -361,7 +392,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
           if (error.status === QUOTA_EXCEEDED) {
             current.set("quota", `The vault refused ${call.method} for want of storage quota`)
           }
-          if (error.status === QUOTA_EXCEEDED && call.method === ADVANCE) {
+          if (error.status === QUOTA_EXCEEDED && call.method !== PRESENT_CHAIN && decision.presents) {
             budget?.spent.push({ at: now(), gas: error.gasUsed })
             presentedOnly = true
             const presentation = { ...decision, method: PRESENT_CHAIN }

@@ -1008,7 +1008,9 @@ fn each_call_needs_the_quota_that_the_relayer_counts() {
     assert_eq!(used(&mut domain), PROPOSAL_QUOTA);
     at_momentum(&mut domain, CHECKPOINT_DELAY);
     domain.call(&contract, &relayer, "finalize_checkpoint", (longer.as_slice(),)).assert_success();
-    assert_eq!(used(&mut domain), FIRST_FINALIZATION_QUOTA - PROPOSAL_QUOTA);
+    // Block 1's hash and the checkpoint's other leaves, less block 1's
+    // proposal; block 23 still waits.
+    assert_eq!(used(&mut domain), CHECKPOINT_HASH_QUOTA + FIRST_CHECKPOINT_QUOTA - PROPOSAL_QUOTA);
     at_momentum(&mut domain, CHECKPOINT_DELAY + 1);
     let above_1 = evidence(&heights(&main, 2, 30), &[]);
     domain.call(&contract, &relayer, "finalize_checkpoint", (above_1.as_slice(),)).assert_success();
@@ -1022,5 +1024,5 @@ fn each_call_needs_the_quota_that_the_relayer_counts() {
     assert_eq!(used(&mut domain), 0);
     at_momentum(&mut domain, 2 * CHECKPOINT_DELAY + 1);
     domain.call(&contract, &relayer, "finalize_checkpoint", (past_48.as_slice(),)).assert_success();
-    assert_eq!(used(&mut domain), FINALIZATION_QUOTA);
+    assert_eq!(used(&mut domain), CHECKPOINT_HASH_QUOTA);
 }

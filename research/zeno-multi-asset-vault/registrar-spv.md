@@ -668,7 +668,8 @@ It differs from the probe in fourteen ways:
   test refuses a relayer's record before the owner's.
 - An admission pays `ADMISSION_FEE` in ZNN for the 704 bytes of storage
   quota that its eight leaves take. It claims the fee once it succeeds, and
-  a failed admission returns it. Anyone may still relay an admission, since
+  a failed admission returns it; the contract keeps the fees, since no call
+  pays them out. Anyone may still relay an admission, since
   the funding commits to its depositor. A test refuses an admission without
   the fee, with another amount and in QSR, and checks that a failed one
   returns it.
@@ -1089,9 +1090,9 @@ presentation itself proposes the full move from the reserve. An eleventh
 measures the quota that each kind of call writes, as the relayer counts it:
 504 bytes for the first best tip, 168 for a proposal beside a waiting one,
 none for the first proposal, 308 for the first finalization when a
-proposal stays and 476 when none does, none for a later finalization that
-passes the last proposal, and 96 for one that also keeps the hash of a
-multiple of 48. Each block
+proposal stays and 476 when none does, none for a later finalization from
+a checkpoint that is not a multiple of 48 when it passes no multiple, and
+96 for one that passes one. Each block
 holds only the coinbase and one transaction, so these branches are one
 level deep and cost less than the fixture's 12-level branches. The recent
 calls present 16 more headers than they did under a 64-block cap, because
@@ -1290,25 +1291,37 @@ changed since the round read them, another call came first, so the round
 records the lost race and the next round starts at once, with no alert. A
 revert that the vault's state does not explain fails the round, with the
 alerts that the round found, and the loop sends no call with the same
-evidence again while the vault's state and its quota stay as they were;
-the round's failure stays raised meanwhile. A call that keeps
-failing, an answer past a spent budget included, therefore costs at most
-one call for each new block or change of the vault. An advance that the
-vault refuses for want of storage quota is different: presenting the same
-chain needs none once the vault has a best tip, so the loop sends
-`present_chain` with the same evidence at once and raises `quota`. The
-vault then still takes the node's chain as its best tip, and a caller who
-buys quota for its own calls cannot keep a private branch there. The round
-reports `presentedOnly` and that call's gas and does not count as the
-decided call. If that call reverts too, the loop reads the vault again in
-the same way, so the round fails unless another call came first. The loop
-also counts the quota that the decided call can write, as the vault's
-tests measure it: 504 bytes for the first best tip, 168 for a proposal
-beside a waiting one, none for the first proposal, which the reserve
-covers, 476 for the first finalization and 96 for a later one. With less
-quota left than that, the loop raises `quota`, sends an answer's advance
-as `present_chain` at once rather than after a failed call, and holds back
-any other call, which could only fail.
+evidence again until the vault's state changes, its quota left grows by 64
+bytes, one leaf's overhead, or 360 Momentums pass, about an hour, since time
+alone can cure a revert such as a header too far ahead; the round's failure
+and any `quota` alert stay raised meanwhile. A call that keeps failing, an
+answer past a spent budget included, therefore costs at most one call for
+each new block, change of the vault, real purchase of quota or hour. The
+decision says whether its evidence presents a chain heavier than the
+vault's best tip, up to the tip that one payload reaches. A call with such
+evidence that the vault refuses for want of storage quota is different:
+presenting the same chain needs none once the vault has a best tip, so the
+loop sends `present_chain` with the same evidence at once and raises
+`quota`. The vault then still takes the node's chain as its best tip, and
+a caller who buys quota for its own calls cannot keep a private branch
+there. The round reports `presentedOnly` and that call's gas and does not
+count as the decided call. If that call reverts too, the loop reads the
+vault again in the same way, so the round fails unless another call came
+first. The loop also counts the quota that the decided call writes, as
+the vault's tests measure it: 504 bytes for the first best tip; 168 for a
+proposal beside a waiting one, none for the first proposal, which the
+reserve covers, and none for a replacement, which drops a proposal first;
+and for a finalization, 96 for the new checkpoint's hash and 96 more for a
+multiple of 48 that it passes, less 96 for the old checkpoint's hash
+unless that is a multiple, plus 380 for the checkpoint's other leaves the
+first time, less 168 for each proposal that it passes, plus 168 when it
+passes the last one, whose bits give way to the reserve. With less quota
+left than that, the loop raises `quota`. A call whose evidence presents a
+heavier chain, an answer by either method or a finalization over a newer
+tip, then goes as `present_chain` at once rather than after a failed call,
+and any other call waits, since it could only fail. An answer whose node's
+chain is heavier only beyond one payload carries headers up to the
+proposal alone and presents nothing, so it waits too.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
 rounds. [`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
 devnet, type-checks them on its packages and runs the relayer's tests. The
@@ -1642,7 +1655,9 @@ early delivery or finalization fails before the evidence is read, at 11 and
   of that price. A vault whose quota runs out still follows the public
   chain: a presentation writes no net new storage, even past the payload's
   edge, where its proposal takes the reserve, and the standing relayer
-  presents the chain alone when the quota cannot hold the decided call. A
+  presents the chain alone when the quota cannot hold a call whose
+  evidence presents a heavier chain, as an answer's does unless the node's
+  chain is heavier only beyond one payload. A
   caller who buys quota for its own calls therefore still cannot deliver
   from a private branch. The checkpoint stops at the first finalization
   that keeps the hash of a multiple of 48, which needs 96 new bytes, and an

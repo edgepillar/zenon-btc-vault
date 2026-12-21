@@ -44,12 +44,13 @@ fn fee() -> U256 {
 }
 
 // The storage quota, in bytes, that `spv-relayer.ts` counts for a call: the
-// first best tip with its proposal, a proposal beside a waiting one, the
-// first finalization, and a later one that passes a multiple of 48.
+// first best tip, a proposal beside a waiting one, a checkpoint hash that a
+// finalization keeps, and the checkpoint's other leaves that the first one
+// writes.
 const FIRST_TIP_QUOTA: i64 = 504;
 const PROPOSAL_QUOTA: i64 = 168;
-const FIRST_FINALIZATION_QUOTA: i64 = 476;
-const FINALIZATION_QUOTA: i64 = 96;
+const CHECKPOINT_HASH_QUOTA: i64 = 96;
+const FIRST_CHECKPOINT_QUOTA: i64 = 380;
 // The quota of an admission's eight leaves, which `ADMISSION_FEE` pays for.
 const ADMISSION_QUOTA: i64 = 704;
 

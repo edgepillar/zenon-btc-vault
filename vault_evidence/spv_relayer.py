@@ -155,20 +155,41 @@ class Action:
     checkpoint: int | None = None
     wake_at: int | None = None
     poll: bool = False
+    # Whether the evidence presents a chain heavier than the vault's best
+    # tip, so that `present_chain` with it moves the best tip.
+    presents: bool = False
 
     def to_json(self):
         return {
             "action": self.action, "method": self.method,
             "evidence": None if self.evidence is None else self.evidence.hex(),
             "checkpoint": self.checkpoint, "wakeAt": None if self.wake_at is None else str(self.wake_at),
-            "poll": self.poll, "reason": self.reason,
+            "poll": self.poll, "presents": self.presents, "reason": self.reason,
         }
 
 
 def decide(chain, state, refresh=MAX_ADVANCE):
     """The relayer's next action. `chain` is the node's active chain from
     just above the checkpoint to its tip, or None when the node's tip is not
-    above the checkpoint."""
+    above the checkpoint. An action whose evidence presents the chain up to
+    the tip that one payload reaches, which is heavier than the vault's best
+    tip, says so, so that a relayer can present that chain alone when the
+    vault's storage quota cannot hold the call."""
+    action = _decide(chain, state, refresh)
+    if action.evidence is None or action.evidence != presentation(chain, state.checkpoint):
+        return action
+    last = advance_tip(chain, state.checkpoint)
+    best_work = state.checkpoint_work if state.best_work is None else state.best_work
+    return replace(action, presents=_work(chain, state, last) > best_work)
+
+
+def _work(chain, state, last):
+    """The chain work of the node's block at `last`."""
+    return state.checkpoint_work + sum(
+        block_work(chain.block(height).header) for height in range(state.checkpoint + 1, last + 1))
+
+
+def _decide(chain, state, refresh):
     require(1 <= refresh <= MAX_ADVANCE, f"The refresh interval must be 1 to {MAX_ADVANCE} blocks")
     proposals = state.proposals
     below = state.checkpoint
@@ -192,8 +213,7 @@ def decide(chain, state, refresh=MAX_ADVANCE):
 
     last = advance_tip(chain, state.checkpoint)
     tip_hash = chain.block(last).hash
-    tip_work = state.checkpoint_work + sum(
-        block_work(chain.block(height).header) for height in range(state.checkpoint + 1, last + 1))
+    tip_work = _work(chain, state, last)
     best_hash = state.checkpoint_hash if state.best_hash is None else state.best_hash
     best_work = state.checkpoint_work if state.best_work is None else state.best_work
     heavier = tip_work > best_work or (tip_work == best_work and tip_hash == best_hash)
