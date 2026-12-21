@@ -19,7 +19,7 @@ from regtest import RegtestError, require
 
 REPOSITORY = "edgepillar/zenon-btc-vault"
 ARCHIVE_TAG = "vault-evidence-archive-2026-12-09"
-MANIFEST_PATH = Path(__file__).resolve().parent.parent / "docs" / "evidence-archive-manifest.json"
+MANIFEST_PATH = Path(__file__).resolve().parent.parent / "docs" / "manifests" / "evidence-archive-manifest.json"
 MANIFEST_SHA256 = "9e9c73dec8320a28ca484c1204f65387b4dbfced3b830e6a84aec0db0f0c04c7"
 MANIFEST_LIMIT = 1024 * 1024
 ASSET_NAME = re.compile(r"[1-9][0-9]{0,15}-[a-z0-9][a-z0-9-]{0,99}\.zip")

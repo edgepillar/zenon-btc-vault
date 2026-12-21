@@ -38,7 +38,7 @@ that the documentation or the current workflows cite by ID and the other
 artifacts of the runs they cite. It also holds three archives that the
 `paired-csv` replay reads through a retained script. Before upload, each file
 matched the SHA-256 digest that GitHub recorded for the artifact.
-[Manifest](evidence-archive-manifest.json) ·
+[Manifest](manifests/evidence-archive-manifest.json) ·
 [Release checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS)
 
 The manifest records the producing run, head commit, upload time, size and
@@ -66,6 +66,13 @@ run attempt, unchanged. GitHub deletes run logs 90 days after each run.
 [Log manifest](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/logs-manifest.json) ·
 [Log checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/LOGS-SHA256SUMS)
 
+Each later addition has its own manifest, described below by date, and the
+repository keeps a copy of every manifest in [`manifests/`](manifests/). From
+2026-12-21 a supplement covers every run cited since the one before, added at
+the end of a piece of work, instead of one supplement for each run. GitHub
+keeps a run's artifacts and logs for 90 days, so a supplement added within a
+few weeks of its runs still finds them unchanged.
+
 On 2026-12-10 the release gained the eight Groth16 measurement logs and the
 run logs of the two dispatches that the
 [epoch and checkpoint split](checkpoint-verifier.md#epoch-and-checkpoint-split)
@@ -74,7 +81,7 @@ digest in `evidence_archive.py` and the log manifest are unchanged. Before
 upload, each artifact matched the SHA-256 digest that GitHub recorded for it.
 The archive tests pin the committed copy of the new manifest and accept
 documentation links to the assets it lists.
-[2026-12-10 manifest](evidence-archive-manifest-2026-12-10.json) ·
+[2026-12-10 manifest](manifests/evidence-archive-manifest-2026-12-10.json) ·
 [2026-12-10 checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10)
 
 Later on 2026-12-10 the release gained the four Groth16 measurement logs and
@@ -84,7 +91,7 @@ A second supplement manifest records them in the same form, and the earlier
 manifests and checksum files are unchanged. Before upload, each artifact
 matched the SHA-256 digest that GitHub recorded for it. The archive tests pin
 the committed copy of this manifest as well.
-[2026-12-10 segment manifest](evidence-archive-manifest-2026-12-10-segments.json) ·
+[2026-12-10 segment manifest](manifests/evidence-archive-manifest-2026-12-10-segments.json) ·
 [2026-12-10 segment checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-segments)
 
 Also on 2026-12-10 the release gained the archives and run logs of the
@@ -93,7 +100,7 @@ the archives are the guest, compressor and wrapper that the frozen revision
 pins by SHA-256. A third supplement manifest records them in the same form,
 and the earlier manifests and checksum files are unchanged. Before upload,
 each artifact matched the SHA-256 digest that GitHub recorded for it.
-[2026-12-10 payable Core manifest](evidence-archive-manifest-2026-12-10-payable-core.json) ·
+[2026-12-10 payable Core manifest](manifests/evidence-archive-manifest-2026-12-10-payable-core.json) ·
 [2026-12-10 payable Core checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-payable-core)
 
 Also on 2026-12-10 the release gained the run logs that the
@@ -107,14 +114,14 @@ records them in the same form, and the earlier manifests and checksum files
 are unchanged. Before upload, each artifact matched the SHA-256 digest that
 GitHub recorded for it. The release notes now also list the payable Core
 supplement in their Verify, Archives and Run logs sections.
-[2026-12-10 SPV manifest](evidence-archive-manifest-2026-12-10-spv.json) ·
+[2026-12-10 SPV manifest](manifests/evidence-archive-manifest-2026-12-10-spv.json) ·
 [2026-12-10 SPV checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv)
 
 The second devnet run of the SPV-checked vault, which reads its checkpoint
 from the vault's proven state, followed with its run log and receipt
 artifact in a fifth supplement of the same form. The receipt matches the
 copy at `2650d4b` byte for byte.
-[2026-12-10 SPV devnet manifest](evidence-archive-manifest-2026-12-10-spv-devnet.json) ·
+[2026-12-10 SPV devnet manifest](manifests/evidence-archive-manifest-2026-12-10-spv-devnet.json) ·
 [2026-12-10 SPV devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-spv-devnet)
 
 The [public research brief](https://edgepillar.com/zenon-btc-vault-research/),
@@ -125,14 +132,14 @@ wallet-disabled two-vault confirmation, a Taproot receipt test, a confirmed
 release dispatch and the two-party Lane A verification. A sixth supplement holds their log archives
 in the same form; the other eight and the one artifact that the brief cites
 were already archived.
-[2026-12-10 brief manifest](evidence-archive-manifest-2026-12-10-brief.json) ·
+[2026-12-10 brief manifest](manifests/evidence-archive-manifest-2026-12-10-brief.json) ·
 [2026-12-10 brief checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-10-brief)
 
 On 2026-12-16 a seventh supplement added the third devnet run of the
 SPV-checked vault, which tests its delivery delay, with its receipt artifact,
 and the Zeno checks run whose job pins the vault's gas figures. The receipt
 matches the copy at `bc84a8c` byte for byte.
-[2026-12-16 delay manifest](evidence-archive-manifest-2026-12-16-spv-delay.json) ·
+[2026-12-16 delay manifest](manifests/evidence-archive-manifest-2026-12-16-spv-delay.json) ·
 [2026-12-16 delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-delay)
 
 An eighth supplement on the same day added the fourth devnet run, which
@@ -140,13 +147,13 @@ tests the two-step checkpoint advance, with its receipt artifact, and the
 two Zeno checks runs whose jobs pin the vault's gas figures after the
 refund replacement and after the two-step advance. The receipt matches the
 copy at `192d9e5` byte for byte.
-[2026-12-16 two-step manifest](evidence-archive-manifest-2026-12-16-spv-two-step.json) ·
+[2026-12-16 two-step manifest](manifests/evidence-archive-manifest-2026-12-16-spv-two-step.json) ·
 [2026-12-16 two-step checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-two-step)
 
 A ninth supplement added the fifth devnet run, in which the public chain
 replaces a checkpoint that a miner proposed on a private branch, with its
 receipt artifact. The receipt matches the copy at `817a3e0` byte for byte.
-[2026-12-16 private-branch manifest](evidence-archive-manifest-2026-12-16-spv-private-branch.json) ·
+[2026-12-16 private-branch manifest](manifests/evidence-archive-manifest-2026-12-16-spv-private-branch.json) ·
 [2026-12-16 private-branch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-private-branch)
 
 A tenth supplement added the sixth devnet run, the first with the contract
@@ -155,7 +162,7 @@ Zeno checks and Bitcoin regtest runs of the same revision. Their jobs pin
 the vault's and the probe's gas figures and show Bitcoin Core on x86_64
 mining the same chain as the arm64 build that produced the committed copy.
 The receipt matches the copy at `b8835ab` byte for byte.
-[2026-12-16 contract ID manifest](evidence-archive-manifest-2026-12-16-spv-contract-id.json) ·
+[2026-12-16 contract ID manifest](manifests/evidence-archive-manifest-2026-12-16-spv-contract-id.json) ·
 [2026-12-16 contract ID checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-16-spv-contract-id)
 
 On 2026-12-18 an eleventh supplement added the seventh and eighth devnet
@@ -164,7 +171,7 @@ standing relayer. Its module's code hash, `26f840b0…`, depended on the work
 directory. The eighth is the first whose build requires the code hash that
 `code-hash.txt` records, `9dfa7d45…`. Its receipt matches the copy at
 `7366de6` byte for byte, and the seventh's matches the copy at `2dda5ce`.
-[2026-12-18 code hash manifest](evidence-archive-manifest-2026-12-18-spv-code-hash.json) ·
+[2026-12-18 code hash manifest](manifests/evidence-archive-manifest-2026-12-18-spv-code-hash.json) ·
 [2026-12-18 code hash checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-code-hash)
 
 On 2026-12-18 a twelfth supplement added the ninth and tenth devnet runs,
@@ -175,7 +182,7 @@ runs with a node that is down. In both, every call used the same gas, with
 the same evidence, as in the eighth. The tenth's receipt matches the
 copy at `bdc115e` byte for byte, and the ninth's matches the copy at
 `bcbf73f`.
-[2026-12-18 relayer service manifest](evidence-archive-manifest-2026-12-18-spv-relayer-service.json) ·
+[2026-12-18 relayer service manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-service.json) ·
 [2026-12-18 relayer service checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-service)
 
 On 2026-12-18 a thirteenth supplement added the eleventh devnet run with its
@@ -186,7 +193,7 @@ the same evidence, as in the tenth. The receipt matches the copy at
 `b616ec2` byte for byte. Each receipt in this section is compared with the
 copy at the commit that added it, since each later devnet run replaced the
 repository's copy.
-[2026-12-18 relayer key file manifest](evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json) ·
+[2026-12-18 relayer key file manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json) ·
 [2026-12-18 relayer key file checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-keyfile)
 
 On 2026-12-18 a fourteenth supplement added the twelfth devnet run with its
@@ -203,7 +210,7 @@ matches the copy at `c95da24` byte for byte. The first attempt, at
 bits show the ACL that lets the service's user read it. The second, at
 `15e85ff`, stopped when the flow could not read how the stopped unit
 ended, because systemd had unloaded it.
-[2026-12-18 relayer systemd manifest](evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json) ·
+[2026-12-18 relayer systemd manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json) ·
 [2026-12-18 relayer systemd checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-systemd)
 
 On 2026-12-18 a fifteenth supplement added the thirteenth devnet run with
@@ -218,7 +225,7 @@ without starting the failure unit. The webhook received five requests,
 each with the token, and took that alert and the relayer's three. Every
 call used the same gas, with the same evidence, as in the twelfth. The
 receipt matches the copy at `e84d6de` byte for byte.
-[2026-12-18 relayer alerts manifest](evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json) ·
+[2026-12-18 relayer alerts manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json) ·
 [2026-12-18 relayer alerts checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-alerts)
 
 On 2026-12-18 a sixteenth supplement added the fourteenth devnet run with
@@ -233,7 +240,7 @@ and raises no alert, and the second vault holds the same hashes at 48 and
 same evidence, as in the thirteenth, and the failure unit's alert names
 `spv-relayer@first.service`. The receipt matches the copy at `cb724e3`
 byte for byte.
-[2026-12-18 relayer instances manifest](evidence-archive-manifest-2026-12-18-spv-relayer-instances.json) ·
+[2026-12-18 relayer instances manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-instances.json) ·
 [2026-12-18 relayer instances checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-instances)
 
 On 2026-12-18 a seventeenth supplement added the fifteenth devnet run with
@@ -248,7 +255,7 @@ first attempt. The first vault used at most 2,708 of its 16,384 bytes, so
 the first instance raised no storage alert. Every call to both vaults used
 the same gas, with the same evidence, as in the fourteenth. The receipt
 matches the copy at `213c2c3` byte for byte.
-[2026-12-18 relayer storage manifest](evidence-archive-manifest-2026-12-18-spv-relayer-storage.json) ·
+[2026-12-18 relayer storage manifest](manifests/evidence-archive-manifest-2026-12-18-spv-relayer-storage.json) ·
 [2026-12-18 relayer storage checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-relayer-storage)
 
 On 2026-12-18 an eighteenth supplement added the sixteenth devnet run with
@@ -264,7 +271,7 @@ the same alerts and storage quota, and every proposal and checkpoint had
 the same hash. Apart from the code hash, the module's size, gas and
 transaction hashes, only the Momentums changed, each by at most two. The
 receipt matches the copy at `38290b9` byte for byte.
-[2026-12-18 header time manifest](evidence-archive-manifest-2026-12-18-spv-header-time.json) ·
+[2026-12-18 header time manifest](manifests/evidence-archive-manifest-2026-12-18-spv-header-time.json) ·
 [2026-12-18 header time checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-header-time)
 
 On 2026-12-18 a nineteenth supplement added the seventeenth devnet run with
@@ -284,7 +291,7 @@ finalizations, the hold and the repeated proposal 10,288 to 10,382 more.
 Both relayer instances took the same action in each round, with the same
 alerts and storage quota, and the Momentums came up to seven later. The
 receipt matches the copy at `a4e6cbd` byte for byte.
-[2026-12-18 checkpoint work manifest](evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json) ·
+[2026-12-18 checkpoint work manifest](manifests/evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json) ·
 [2026-12-18 checkpoint work checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-18-spv-checkpoint-work)
 
 On 2026-12-19 a twentieth supplement added the eighteenth devnet run with
@@ -309,7 +316,7 @@ same action in each round, with the same alerts and storage quota, though
 the flow killed the first run before it found its proposal waiting, so the
 first instance had one round fewer. The Momentums came up to one later. The
 receipt matches the copy at `c37bb52` byte for byte.
-[2026-12-19 compact headers manifest](evidence-archive-manifest-2026-12-19-spv-compact-headers.json) ·
+[2026-12-19 compact headers manifest](manifests/evidence-archive-manifest-2026-12-19-spv-compact-headers.json) ·
 [2026-12-19 compact headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-compact-headers)
 
 On 2026-12-19 a twenty-first supplement added the nineteenth devnet run with
@@ -322,7 +329,7 @@ same, except that the second instance had one idle round more before the
 flow bought its quota. Its Momentums came 11 to 31 later. The repository
 keeps no copy of this receipt; `registrar-spv.md` cites the run from
 `67206df` on.
-[2026-12-19 relayer watch manifest](evidence-archive-manifest-2026-12-19-spv-relayer-watch.json) ·
+[2026-12-19 relayer watch manifest](manifests/evidence-archive-manifest-2026-12-19-spv-relayer-watch.json) ·
 [2026-12-19 relayer watch checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-watch)
 
 On 2026-12-19 a twenty-second supplement added the twentieth devnet run
@@ -337,7 +344,7 @@ run found its proposal waiting before the flow killed it, so that instance
 had one round more. GitHub served the run's log archive with the job's
 combined log and no per-step files. The repository keeps no copy of this
 receipt; `registrar-spv.md` cites the run from `8b21f5b` on.
-[2026-12-19 relayer overtake manifest](evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json) ·
+[2026-12-19 relayer overtake manifest](manifests/evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json) ·
 [2026-12-19 relayer overtake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-overtake)
 
 On 2026-12-19 a twenty-third supplement added the twenty-first devnet run
@@ -350,7 +357,7 @@ nineteenth. The first instance's first run again found its proposal
 waiting before the flow killed it, and the second instance had one idle
 round fewer. The repository keeps no copy of this receipt;
 `registrar-spv.md` cites the run from `abf0875` on.
-[2026-12-19 relayer lost race manifest](evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json) ·
+[2026-12-19 relayer lost race manifest](manifests/evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json) ·
 [2026-12-19 relayer lost race checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-lost-race)
 
 On 2026-12-19 a twenty-fourth supplement added the twenty-second devnet run
@@ -363,7 +370,7 @@ the same blocks. The flow killed the first instance's first run before
 that run's next round, so that instance had one round fewer. The
 repository keeps no copy of this receipt; `registrar-spv.md` cites the run
 from `ee49500` on.
-[2026-12-19 relayer headers manifest](evidence-archive-manifest-2026-12-19-spv-relayer-headers.json) ·
+[2026-12-19 relayer headers manifest](manifests/evidence-archive-manifest-2026-12-19-spv-relayer-headers.json) ·
 [2026-12-19 relayer headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-relayer-headers)
 
 On 2026-12-19 a twenty-fifth supplement added the twenty-third devnet run
@@ -376,7 +383,7 @@ the same blocks. The first instance's first run found its proposal waiting
 before the flow killed it, so that instance had one round more. The
 repository keeps no copy of this receipt; `registrar-spv.md` cites the run
 from `d2b5268` on.
-[2026-12-19 evidence one block manifest](evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json) ·
+[2026-12-19 evidence one block manifest](manifests/evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json) ·
 [2026-12-19 evidence one block checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-evidence-one-block)
 
 On 2026-12-19 a twenty-sixth supplement added the twenty-fourth devnet run
@@ -388,7 +395,7 @@ and its proposals and checkpoints held the same blocks. Each admission
 carried 172 bytes more and each re-anchor and delivery 38 more, and those
 calls cost about 0.11 million gas more. The repository keeps no copy of
 this receipt; `registrar-spv.md` cites the run from `848cde0` on.
-[2026-12-19 txid depth manifest](evidence-archive-manifest-2026-12-19-spv-txid-depth.json) ·
+[2026-12-19 txid depth manifest](manifests/evidence-archive-manifest-2026-12-19-spv-txid-depth.json) ·
 [2026-12-19 txid depth checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-txid-depth)
 
 On 2026-12-19 a twenty-seventh supplement added the twenty-fifth devnet run
@@ -400,7 +407,7 @@ twenty-fourth, and its proposals and checkpoints held the same blocks. The
 hold cost 70,071 gas more and the two re-anchors about 46,580 less. The
 repository keeps no copy of this receipt; `registrar-spv.md` cites the run
 from `b2d36b5` on.
-[2026-12-19 claim and proposal manifest](evidence-archive-manifest-2026-12-19-spv-claim-proposal.json) ·
+[2026-12-19 claim and proposal manifest](manifests/evidence-archive-manifest-2026-12-19-spv-claim-proposal.json) ·
 [2026-12-19 claim and proposal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-claim-proposal)
 
 On 2026-12-19 a twenty-eighth supplement added the twenty-sixth devnet run
@@ -412,7 +419,7 @@ twenty-fifth, in the same batches, and its proposals, checkpoints and
 relayer rounds were as there. The devnet relayer never raised a proposal,
 and every call cost 300 to 341 gas more. The repository keeps no copy of
 this receipt; `registrar-spv.md` cites the run from `99d832e` on.
-[2026-12-19 full move manifest](evidence-archive-manifest-2026-12-19-spv-full-move.json) ·
+[2026-12-19 full move manifest](manifests/evidence-archive-manifest-2026-12-19-spv-full-move.json) ·
 [2026-12-19 full move checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-19-spv-full-move)
 
 On 2026-12-20 a twenty-ninth supplement added the twenty-seventh devnet run
@@ -426,7 +433,7 @@ first instance read its node in every round while a proposal shorter than
 the full move waited, so it had 50 rounds instead of 14. The repository
 keeps no copy of this receipt; `registrar-spv.md` cites the run from
 `6639844` on.
-[2026-12-20 queued proposal manifest](evidence-archive-manifest-2026-12-20-spv-queued-proposal.json) ·
+[2026-12-20 queued proposal manifest](manifests/evidence-archive-manifest-2026-12-20-spv-queued-proposal.json) ·
 [2026-12-20 queued proposal checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-queued-proposal)
 
 On 2026-12-20 a thirtieth supplement added the twenty-eighth devnet run
@@ -440,7 +447,7 @@ beside another. Every call but one cost 4,827 to 64,698 gas less, the
 advance that drops the private proposal cost 3,591 more, and the first
 instance had 48 rounds instead of 50. The repository keeps no copy of this
 receipt; `registrar-spv.md` cites the run from `e9e88ed` on.
-[2026-12-20 proposal list manifest](evidence-archive-manifest-2026-12-20-spv-proposal-list.json) ·
+[2026-12-20 proposal list manifest](manifests/evidence-archive-manifest-2026-12-20-spv-proposal-list.json) ·
 [2026-12-20 proposal list checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-list)
 
 On 2026-12-20 a thirty-first supplement added the twenty-ninth devnet run
@@ -454,7 +461,7 @@ the same blocks. No call proposed a block beside another. Every call cost
 at most 1 gas more or less than there, and the first instance had 51
 rounds instead of 48. The repository keeps no copy of this receipt;
 `registrar-spv.md` cites the run from `06b37e3` on.
-[2026-12-20 proposal cap manifest](evidence-archive-manifest-2026-12-20-spv-proposal-cap.json) ·
+[2026-12-20 proposal cap manifest](manifests/evidence-archive-manifest-2026-12-20-spv-proposal-cap.json) ·
 [2026-12-20 proposal cap checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-proposal-cap)
 
 On 2026-12-20 a thirty-second supplement added the thirtieth devnet run
@@ -466,7 +473,7 @@ twenty-ninth, in the same batches, and its proposals and checkpoints held
 the same blocks. Every call cost the same gas as there, and the first
 instance had 50 rounds instead of 51. The repository keeps no copy of this
 receipt; `registrar-spv.md` cites the run from `4143fd0` on.
-[2026-12-20 relayer wake manifest](evidence-archive-manifest-2026-12-20-spv-relayer-wake.json) ·
+[2026-12-20 relayer wake manifest](manifests/evidence-archive-manifest-2026-12-20-spv-relayer-wake.json) ·
 [2026-12-20 relayer wake checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-relayer-wake)
 
 On 2026-12-20 a thirty-third supplement added the thirty-first devnet run
@@ -479,7 +486,7 @@ calls from the first instance's finalization of block 96 on ran one batch
 later, and the first instance had 49 rounds instead of 50. The repository
 keeps no copy of this receipt; `registrar-spv.md` cites the run from
 `e8ce66c` on.
-[2026-12-20 plasma limit manifest](evidence-archive-manifest-2026-12-20-spv-plasma-limit.json) ·
+[2026-12-20 plasma limit manifest](manifests/evidence-archive-manifest-2026-12-20-spv-plasma-limit.json) ·
 [2026-12-20 plasma limit checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-plasma-limit)
 
 On 2026-12-20 a thirty-fourth supplement added the thirty-second devnet run
@@ -496,7 +503,7 @@ call cost 2,364 to 7,057 more gas, except the refused finalization with the
 private branch, which cost 42,839 more, and the first instance had 51
 rounds instead of 49. The repository keeps no copy of this receipt;
 `registrar-spv.md` cites both runs from `f9555f8` on.
-[2026-12-20 edge tie manifest](evidence-archive-manifest-2026-12-20-spv-edge-tie.json) ·
+[2026-12-20 edge tie manifest](manifests/evidence-archive-manifest-2026-12-20-spv-edge-tie.json) ·
 [2026-12-20 edge tie checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-edge-tie)
 
 On 2026-12-20 a thirty-fifth supplement added the thirty-third devnet run
@@ -512,7 +519,7 @@ call cost 753 to 852 more gas, except that each finalization that moved the
 checkpoint cost 28,378 to 28,431 more and the delivery 18,769 more, and the
 second instance had 18 rounds instead of 19. The repository keeps no copy
 of this receipt; `registrar-spv.md` cites both runs from `891376c` on.
-[2026-12-20 move delay manifest](evidence-archive-manifest-2026-12-20-spv-move-delay.json) ·
+[2026-12-20 move delay manifest](manifests/evidence-archive-manifest-2026-12-20-spv-move-delay.json) ·
 [2026-12-20 move delay checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-move-delay)
 
 On 2026-12-20 a thirty-sixth supplement added the thirty-fourth devnet run
@@ -530,7 +537,7 @@ cost 26,048 to 27,955 more, the finalization with the private branch 30,835
 more and the recent delivery 11,674 less, and the first instance had 50
 rounds instead of 51. The repository keeps no copy of this receipt;
 `registrar-spv.md` cites both runs from `3449f4b` on.
-[2026-12-20 time floor manifest](evidence-archive-manifest-2026-12-20-spv-time-floor.json) ·
+[2026-12-20 time floor manifest](manifests/evidence-archive-manifest-2026-12-20-spv-time-floor.json) ·
 [2026-12-20 time floor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-time-floor)
 
 On 2026-12-20 a thirty-seventh supplement added the thirty-fifth devnet run
@@ -547,7 +554,7 @@ three calls that moved the best tip to a chain without the one before cost
 31,982 to 60,718 more and the recent delivery 72,254 more, and the first
 instance again had 50 rounds. The repository keeps no copy of this receipt;
 `registrar-spv.md` cites both runs from `9f1833a` on.
-[2026-12-20 reorganization and anchor manifest](evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json) ·
+[2026-12-20 reorganization and anchor manifest](manifests/evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json) ·
 [2026-12-20 reorganization and anchor checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-20-spv-reorg-anchor)
 
 On 2026-12-21 a thirty-eighth supplement added the thirty-sixth devnet run
@@ -564,7 +571,7 @@ more, each vault's first proposal 30,176 more to write the reorganization's
 leaf, and the hold 12,991 less, and the first instance again had 50 rounds.
 The repository keeps no copy of this receipt; `registrar-spv.md` cites both
 runs from `608f252` on.
-[2026-12-21 quota answers manifest](evidence-archive-manifest-2026-12-21-spv-quota-answers.json) ·
+[2026-12-21 quota answers manifest](manifests/evidence-archive-manifest-2026-12-21-spv-quota-answers.json) ·
 [2026-12-21 quota answers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-21-spv-quota-answers)
 
 ## Multi-asset and payable evidence

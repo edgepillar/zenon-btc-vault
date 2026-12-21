@@ -1,10 +1,12 @@
 use crate::{bytes, checked_presig, even_point, write_witness, CheckedSpend, Result, Spend};
 use bitcoin::hashes::{sha256, Hash};
+use bitcoin::OutPoint;
 use musig2::secp::{MaybePoint, MaybeScalar, Point, Scalar};
 use musig2::{
     adaptor, AdaptorSignature, AggNonce, BinaryEncoding, KeyAggContext, LiftedSignature,
     PartialSignature, PubNonce, SecNonce, SEC_NONCE_SIZE,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -109,37 +111,70 @@ fn load_key(directory: &Path) -> Result<SecretBytes> {
     }
 }
 
-/// The payout script that the operator allows, from `payout-script` in the
-/// private state directory: the agreed recipient's scriptPubKey in hex. It is
-/// read at every `begin`, so an operator can set it once the swap's
-/// recipient is known. Without the file the signer keeps the coordinator's
-/// payout, as the prototype always did.
-fn payout_policy(directory: &Path) -> Result<Option<Vec<u8>>> {
-    let path = directory.join("payout-script");
+/// The payout that the operator allows, from `payout-policy` in the private
+/// state directory: one JSON object with the vault's `outpoint` as
+/// `txid:vout`, in Bitcoin Core's byte order, the vault's value in `sats`,
+/// and the agreed recipient's scriptPubKey in hex as `script`. It is read at
+/// every `begin`, so an operator can write it once the swap's terms are
+/// known. Without it the signer refuses to begin, so a missing file cannot
+/// let the coordinator choose the payout.
+#[derive(Debug, PartialEq)]
+struct PayoutPolicy {
+    outpoint: OutPoint,
+    sats: u64,
+    script: Vec<u8>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyFile {
+    outpoint: String,
+    sats: u64,
+    script: String,
+}
+
+fn payout_policy(directory: &Path) -> Result<PayoutPolicy> {
+    let path = directory.join("payout-policy");
     let info = match fs::symlink_metadata(&path) {
         Ok(info) => info,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err("missing_payout_policy")
+        }
         Err(_) => return Err("payout_policy_unavailable"),
     };
-    if !info.is_file() || info.len() > 128 || info.permissions().mode() & 0o022 != 0 {
+    if !info.is_file() || info.len() > 512 || info.permissions().mode() & 0o022 != 0 {
         return Err("unsafe_payout_policy");
     }
     let text = fs::read_to_string(path).map_err(|_| "payout_policy_unavailable")?;
-    let script = hex::decode(text.trim()).map_err(|_| "invalid_payout_policy")?;
-    if script.is_empty() || script.len() > 42 {
+    let file: PolicyFile = serde_json::from_str(&text).map_err(|_| "invalid_payout_policy")?;
+    let outpoint = file
+        .outpoint
+        .parse::<OutPoint>()
+        .map_err(|_| "invalid_payout_policy")?;
+    let script = hex::decode(&file.script).map_err(|_| "invalid_payout_policy")?;
+    if script.is_empty() || script.len() > 42 || !(1..=100_000_000).contains(&file.sats) {
         return Err("invalid_payout_policy");
     }
-    Ok(Some(script))
+    Ok(PayoutPolicy {
+        outpoint,
+        sats: file.sats,
+        script,
+    })
 }
 
-/// Refuses a spend whose payout output does not pay the allowed script.
-fn check_payout(spend: &CheckedSpend, allowed: Option<&[u8]>) -> Result<()> {
-    match allowed {
-        Some(script) if spend.tx.output[0].script_pubkey.as_bytes() != script => {
-            Err("payout_not_allowed")
-        }
-        _ => Ok(()),
+/// Refuses a spend of another vault output, of another value or to another
+/// recipient than the policy allows.
+fn check_payout(spend: &CheckedSpend, policy: &PayoutPolicy) -> Result<()> {
+    if spend.tx.input[0].previous_output != policy.outpoint {
+        return Err("vault_not_allowed");
     }
+    if spend.tx.output[0].value.to_sat() != policy.sats {
+        return Err("amount_not_allowed");
+    }
+    if spend.tx.output[0].script_pubkey.as_bytes() != policy.script {
+        return Err("payout_not_allowed");
+    }
+    Ok(())
 }
 
 fn reserve_nonce(directory: &Path, prefix: &str, public_nonce: &PubNonce) -> Result<()> {
@@ -211,7 +246,7 @@ impl Party {
             return Err("session_already_active");
         }
         let spend = spend.check()?;
-        check_payout(&spend, payout_policy(&self.private_dir)?.as_deref())?;
+        check_payout(&spend, &payout_policy(&self.private_dir)?)?;
         let adaptor_point = even_point(bytes(point)?)?;
         if self.role == Role::Counterparty
             && scalar(self.secret.as_ref().ok_or("unavailable_secret")?)?.base_point_mul()
@@ -390,18 +425,20 @@ mod tests {
         path
     }
 
-    fn spend(script: &[u8]) -> CheckedSpend {
+    const VAULT: &str = "1111111111111111111111111111111111111111111111111111111111111111:1";
+
+    fn spend(outpoint: &str, sats: u64, script: &[u8]) -> CheckedSpend {
         let tx = Transaction {
             version: Version(3),
             lock_time: LockTime::ZERO,
             input: vec![TxIn {
-                previous_output: OutPoint::null(),
+                previous_output: outpoint.parse().unwrap(),
                 script_sig: ScriptBuf::new(),
                 sequence: Sequence(0xfffffffd),
                 witness: Witness::new(),
             }],
             output: vec![TxOut {
-                value: Amount::from_sat(1_000_000),
+                value: Amount::from_sat(sats),
                 script_pubkey: ScriptBuf::from_bytes(script.to_vec()),
             }],
         };
@@ -412,31 +449,78 @@ mod tests {
         }
     }
 
+    fn write_policy(dir: &Path, text: &str) {
+        let path = dir.join("payout-policy");
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
     #[test]
-    fn the_payout_policy_refuses_another_recipient() {
+    fn the_payout_policy_refuses_another_vault_amount_or_recipient() {
         let recipient = [&[0x51, 0x20][..], &[0x11; 32]].concat();
         let other = [&[0x51, 0x20][..], &[0x22; 32]].concat();
         let dir = private_dir("policy");
-        assert_eq!(payout_policy(&dir), Ok(None));
-        // Without a policy the coordinator's payout stands.
-        assert_eq!(check_payout(&spend(&other), None), Ok(()));
+        // Without a policy the signer refuses to begin.
+        assert_eq!(payout_policy(&dir), Err("missing_payout_policy"));
 
-        let path = dir.join("payout-script");
-        fs::write(&path, format!("{}\n", hex::encode(&recipient))).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let policy = format!(
+            r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}"}}"#,
+            hex::encode(&recipient)
+        );
+        write_policy(&dir, &policy);
         let allowed = payout_policy(&dir).unwrap();
-        assert_eq!(allowed.as_deref(), Some(&recipient[..]));
-        assert_eq!(check_payout(&spend(&recipient), allowed.as_deref()), Ok(()));
         assert_eq!(
-            check_payout(&spend(&other), allowed.as_deref()),
+            allowed,
+            PayoutPolicy {
+                outpoint: VAULT.parse::<OutPoint>().unwrap(),
+                sats: 1_000_000,
+                script: recipient.clone(),
+            }
+        );
+        assert_eq!(
+            check_payout(&spend(VAULT, 1_000_000, &recipient), &allowed),
+            Ok(())
+        );
+        assert_eq!(
+            check_payout(&spend(VAULT, 1_000_000, &other), &allowed),
             Err("payout_not_allowed")
         );
+        assert_eq!(
+            check_payout(&spend(VAULT, 999_999, &recipient), &allowed),
+            Err("amount_not_allowed")
+        );
+        let another = VAULT.replace(":1", ":0");
+        assert_eq!(
+            check_payout(&spend(&another, 1_000_000, &recipient), &allowed),
+            Err("vault_not_allowed")
+        );
 
-        fs::write(&path, "not hex").unwrap();
-        assert_eq!(payout_policy(&dir), Err("invalid_payout_policy"));
-        fs::write(&path, hex::encode([0x51; 43])).unwrap();
-        assert_eq!(payout_policy(&dir), Err("invalid_payout_policy"));
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+        let script = hex::encode(&recipient);
+        for invalid in [
+            "not json".to_string(),
+            format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000}}"#),
+            format!(
+                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{script}", "fee": 1}}"#
+            ),
+            format!(
+                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{script}", "sats": 1}}"#
+            ),
+            format!(r#"{{"outpoint": "{VAULT}", "sats": 0, "script": "{script}"}}"#),
+            format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "not hex"}}"#),
+            format!(
+                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}"}}"#,
+                hex::encode([0x51; 43])
+            ),
+            format!(r#"{{"outpoint": "11:1", "sats": 1000000, "script": "{script}"}}"#),
+        ] {
+            write_policy(&dir, &invalid);
+            assert_eq!(
+                payout_policy(&dir),
+                Err("invalid_payout_policy"),
+                "{invalid}"
+            );
+        }
+        fs::set_permissions(dir.join("payout-policy"), fs::Permissions::from_mode(0o666)).unwrap();
         assert_eq!(payout_policy(&dir), Err("unsafe_payout_policy"));
         fs::remove_dir_all(&dir).unwrap();
     }

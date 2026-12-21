@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from vault_evidence.lane_a_peer import MAX_LINE
@@ -27,6 +28,9 @@ for line in sys.stdin:
 
 class PartyTests(unittest.TestCase):
     def setUp(self):
+        self.start()
+
+    def start(self, *options):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         signer = Path(directory.name) / "signer"
@@ -34,17 +38,18 @@ class PartyTests(unittest.TestCase):
         signer.chmod(0o700)
         self.party = subprocess.Popen(
             [sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(signer), "counterparty",
-             directory.name], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+             directory.name, *options], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )
-        self.addCleanup(self.stop)
+        self.addCleanup(self.stop, self.party)
         self.port = json.loads(self.party.stdout.readline())["port"]
 
-    def stop(self):
-        if self.party.poll() is None:
-            self.party.kill()
-        self.party.wait()
-        self.party.stdin.close()
-        self.party.stdout.close()
+    @staticmethod
+    def stop(party):
+        if party.poll() is None:
+            party.kill()
+        party.wait()
+        party.stdin.close()
+        party.stdout.close()
 
     def operator(self, request):
         self.party.stdin.write(json.dumps(request).encode() + b"\n")
@@ -111,6 +116,22 @@ class PartyTests(unittest.TestCase):
         peer.close()
         # The party then serves the next connection.
         self.assertEqual(self.connect()(b'{"op":"public_key"}\n')["result"]["seen"], 3)
+
+    def test_a_silent_peer_loses_its_connection(self):
+        self.stop(self.party)
+        self.start("--peer-timeout", "0.5")
+        stalled = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        self.addCleanup(stalled.close)
+        # A request without its newline never reaches the signer.
+        stalled.sendall(b'{"op":"public_key"')
+        started = time.monotonic()
+        # The party closes the stalled connection and then serves the next one.
+        self.assertEqual(self.connect()(b'{"op":"public_key"}\n')["result"]["seen"], 1)
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+        try:
+            self.assertEqual(stalled.recv(1), b"")
+        except ConnectionResetError:
+            pass
 
     def test_the_party_ends_with_its_operator(self):
         self.connect()
