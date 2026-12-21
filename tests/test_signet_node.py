@@ -1,7 +1,9 @@
+import contextlib
+import io
 import unittest
 from pathlib import Path
 
-from signet_node import MIN_PEERS, command, synced
+from signet_node import MIN_PEERS, command, report, synced
 
 
 def info(**fields):
@@ -31,6 +33,13 @@ class SignetNodeTest(unittest.TestCase):
         args = command(Path("/bin/bitcoind"), Path("/data"), 18443, 450, Path("/wallets"))
         self.assertIn("-walletdir=/wallets", args)
         self.assertNotIn("-disablewallet=1", args)
+
+    def test_progress_stays_off_stdout(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            report("PROGRESS", blocks=1)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(err.getvalue(), 'SIGNET_PROGRESS {"blocks": 1}\n')
 
 
 if __name__ == "__main__":

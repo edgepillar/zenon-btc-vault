@@ -19,6 +19,7 @@ import json
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import time
 
 from regtest import BitcoinRPC, RegtestError, require
@@ -98,7 +99,9 @@ def stop(node, rpc):
 
 
 def report(event, **fields):
-    print(f"SIGNET_{event}", json.dumps(fields, sort_keys=True), flush=True)
+    """Progress goes to stderr: the pilot's driver keeps stdout for its
+    messages to the Zenon side."""
+    print(f"SIGNET_{event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)
 
 
 def wait_synced(rpc, timeout_seconds):
