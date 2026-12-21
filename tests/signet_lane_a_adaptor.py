@@ -46,8 +46,9 @@ from regtest_taproot import (
     require_open_window, sign_refund, sign_sponsor, vault_descriptor,
 )
 from signet_node import SIGNET_GENESIS, start_signet, wait_synced
+from tests.lane_a_counterparty import counterparty_party
 from tests.regtest_lane_a_adaptor import (
-    adaptor_cli, allow_payout, counterparty_party, exchange_partials, merkle_root_for, unsigned_spend,
+    adaptor_cli, allow_depositor_payout, exchange_partials, merkle_root_for, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
@@ -268,11 +269,9 @@ class Vault:
     def __init__(self, stack, name, cli, root):
         self.name = name
         self.depositor_state = root / f"{name}-depositor"
-        self.counterparty_state = root / f"{name}-counterparty"
-        for directory in (self.depositor_state, self.counterparty_state):
-            directory.mkdir(mode=0o700)
+        self.depositor_state.mkdir(mode=0o700)
         self.cli = cli
-        self.counterparty = stack.enter_context(counterparty_party(cli, self.counterparty_state))
+        self.counterparty = stack.enter_context(counterparty_party(cli, self.depositor_state))
         self.point = self.counterparty("new_secret")["point"]
         with adaptor_cli(cli, "depositor", self.depositor_state) as initializer:
             self.depositor_key = initializer("public_key")["pubkey"]
@@ -287,8 +286,8 @@ class Vault:
 
     def terms(self, rpc, recipient, lock):
         script = rpc.call("validateaddress", recipient)["scriptPubKey"]
-        for state in (self.depositor_state, self.counterparty_state):
-            allow_payout(state, self.outpoint, VAULT_SATS, script)
+        allow_depositor_payout(self.depositor_state, self.outpoint, VAULT_SATS, script)
+        self.counterparty.allow_payout(self.outpoint, VAULT_SATS, script)
         self.withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
                                      amount_sats=VAULT_SATS, recipient_script_pubkey=script)
         self.spend = unsigned_spend(rpc, self.outpoint, recipient, self.funding, sats=VAULT_SATS)
@@ -459,7 +458,7 @@ def run(cli, work, node):
             vault.outpoint = {"txid": txid, "vout": vouts[vault.address]}
         sponsor = {"txid": txid, "vout": vouts[sponsor_address]}
         log("PARTIES", counterparty=os.environ.get("LANE_A_PEER_HOST", "127.0.0.1"),
-            namespace=os.environ.get("LANE_A_PEER_NETNS"), transport="mutual TLS 1.3")
+            user=os.environ.get("LANE_A_PEER_USER"), transport="mutual TLS 1.3")
         funding = blocks.wait(lambda _: confirmed_output(rpc, txid, payout.outpoint["vout"]),
                               FUNDING_TIMEOUT_SECONDS, "the funding transaction")
         for vault in (payout, held):

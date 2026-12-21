@@ -168,9 +168,12 @@ peer connection at a time and closes one whose next request is not whole within
 five minutes, so neither a stalled peer nor one that drips single bytes can hold
 it for good. A connection authenticates beside the one being served, within ten
 seconds, so a stranger does not take the peer's turn, but a flood of connections
-still needs a firewall. In CI the counterparty runs in its own network namespace
-and the two parties meet over a virtual link. They still share a kernel and a
-file system, so a run between two machines remains open. The
+still needs a firewall. In CI the counterparty is
+[another system user](../.github/scripts/lane-a-peer-host.sh) with its own copy
+of the signer, its own keys and its own network namespace, and the two parties
+meet over a virtual link. They exchange only their certificates, and each run
+checks that neither can read the other's private files. They still share a
+kernel, so a run between two machines remains open. The
 [Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
 Signet on 2026-12-21, the second over this connection and with a fee bump,
 against an isolated Zenon node; a public Zenon network remains open. Each signer writes a durable
