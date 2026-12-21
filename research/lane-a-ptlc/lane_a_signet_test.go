@@ -322,7 +322,8 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 	t.Logf("Bitcoin funding %s confirmed in block %s at height %d", offer.Funding.Txid, offer.Funding.Block, offer.Funding.Height)
 
 	lockerStart, recipientStart, contractStart := balance(locker.Address), balance(recipient.Address), balance(types.PtlcContract)
-	payoutAmount, refundAmount := common.FromUint64(12_345), common.FromUint64(23_456)
+	const payoutUnits, refundUnits = 12_345, 23_456
+	payoutAmount, refundAmount := common.FromUint64(payoutUnits), common.FromUint64(refundUnits)
 	type pilotLock struct {
 		hash   types.Hash
 		point  []byte
@@ -352,7 +353,8 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("locked %s and %s ZNN units at momentum %d until %d and %d", payoutAmount, refundAmount,
+	t.Logf("locks %s and %s hold %d and %d ZNN units at momentum %d until %d and %d",
+		payoutLock.hash.String(), refundLock.hash.String(), payoutUnits, refundUnits,
 		n.MomentumPool().Height(), payoutLock.expiry, refundLock.expiry)
 
 	var paid struct {
@@ -411,7 +413,7 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 		t.Fatal("the unlock must consume the payout lock")
 	}
 	t.Logf("Bitcoin tx %s wtxid %s confirmed in block %s at height %d; Zenon unlock %s confirmed at momentum %d, %d s before expiry",
-		paid.Txid, paid.Wtxid, paid.Block, paid.Height, unlock.Hash, unlockedHeight, uint64(payoutLock.expiry)-unlockedTime)
+		paid.Txid, paid.Wtxid, paid.Block, paid.Height, unlock.Hash.String(), unlockedHeight, uint64(payoutLock.expiry)-unlockedTime)
 	if err := encoder.Encode(map[string]any{"zenon_unlock": unlock.Hash.String(), "momentum": unlockedHeight,
 		"timestamp": unlockedTime}); err != nil {
 		t.Fatal(err)
@@ -453,5 +455,5 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 		t.Fatal("the final ZNN balances must reflect only the unlock")
 	}
 	t.Logf("the expired refund lock %s was reclaimed and the final ZNN balances checked at momentum %d",
-		refundLock.hash, n.MomentumPool().Height())
+		refundLock.hash.String(), n.MomentumPool().Height())
 }
