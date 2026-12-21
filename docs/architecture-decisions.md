@@ -141,11 +141,13 @@ to the fully signed transaction. [Proof-gated runner](../vault_evidence/native_p
 The [Lane A lockfile](../research/lane-a-adaptor/Cargo.lock) pins `musig2 0.4.1`
 and `secp 0.7.0` with the `secp256k1` backend for the regtest prototype.
 Production signers need a constant-time backend and a version-matched audit of
-adaptor operations and nonce handling. A signer refuses to begin a payout to
-any script other than the one in its `payout-script` file, which its operator
-writes for the agreed recipient; without the file the prototype keeps the
-coordinator's payout. The Lane A regtest writes the file for both parties and
-checks that each refuses a spend to another address. The counterparty keeps the
+adaptor operations and nonce handling. A signer begins a payout only as its
+`payout-policy` file allows: the file, which its operator writes for the agreed
+swap, names the vault output, its value and the recipient's script, and without
+it the signer refuses to begin. Since the release spends the whole output, the
+value check also fixes the payout amount. The Lane A regtest writes the file for
+both parties and checks that each refuses a spend of another value or to another
+address. The counterparty keeps the
 adaptor secret only in process memory. If it stops after the Zenon lock exists,
 the swap cannot complete, and both sides recover through the CSV refund and the
 PTLC reclaim after their timeouts. In the Lane A regtest the counterparty runs
@@ -153,9 +155,11 @@ as its own [party process](../vault_evidence/lane_a_peer.py), which the
 depositor reaches only over a TCP connection. The connection offers only the
 signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
 the counterparty's operator can create the secret, adapt or abort, and the
-regtest checks that the connection refuses those requests. The connection has no
-authentication or encryption of its own, so between machines it needs a tunnel
-or TLS. A run on public networks remains open. Each signer writes a durable
+regtest checks that the connection refuses those requests. The party serves one
+peer connection at a time and closes one that sends nothing for five minutes, so
+a stalled peer cannot hold it for good. The connection has no authentication or
+encryption of its own, so between machines it needs a tunnel or TLS. A run on
+public networks remains open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.

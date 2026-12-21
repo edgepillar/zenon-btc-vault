@@ -8,7 +8,9 @@ presignature or abort, so the party that holds the secret alone decides when
 the payout is completed.
 
 The first line on standard output gives the port the party listens on. It
-serves one peer connection at a time. The connection has no authentication
+serves one peer connection at a time, and closes one that sends nothing for
+`--peer-timeout` seconds, five minutes by default, so a peer that stalls
+mid-request cannot hold the party for good. The connection has no authentication
 or encryption of its own: across machines it needs a tunnel or TLS. The
 round itself is bound to both keys, so a partial signature from any key but
 the peer's fails `combine`.
@@ -25,6 +27,8 @@ import threading
 # The signer reads requests of at most this many bytes, newline included, and
 # stops at a longer one.
 MAX_LINE = 8_192
+# A peer connection that sends nothing for this many seconds is closed.
+PEER_TIMEOUT = 300
 PEER_REQUESTS = frozenset({"public_key", "begin", "sign", "combine", "discard"})
 
 
@@ -130,8 +134,10 @@ def linger(connection, limit=65_536, seconds=1):
         return
 
 
-def serve_peer(signer, connection):
-    """Answer one peer connection until it closes or sends an oversize line."""
+def serve_peer(signer, connection, timeout=PEER_TIMEOUT):
+    """Answer one peer connection until it closes, sends an oversize line or
+    sends nothing for `timeout` seconds."""
+    connection.settimeout(timeout)
     with connection, connection.makefile("rb") as requests, connection.makefile("wb") as responses:
         while True:
             line = requests.readline(MAX_LINE + 1)
@@ -145,14 +151,14 @@ def serve_peer(signer, connection):
                 return
 
 
-def listen_for_peers(signer, listener, stopped):
+def listen_for_peers(signer, listener, stopped, timeout=PEER_TIMEOUT):
     while not stopped.is_set():
         try:
             connection, _ = listener.accept()
         except OSError:
             return
         try:
-            serve_peer(signer, connection)
+            serve_peer(signer, connection, timeout)
         except SignerStopped:
             stopped.set()
             return
@@ -182,7 +188,17 @@ def parse_address(text):
     return host, int(port)
 
 
-def run(cli, role, state, address, requests, responses):
+def positive_seconds(text):
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a number of seconds") from None
+    if not 0 < seconds <= 86_400:
+        raise argparse.ArgumentTypeError("expected more than 0 and at most 86400 seconds")
+    return seconds
+
+
+def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOUT):
     with subprocess.Popen([str(cli), role, str(state)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as process:
         signer = Signer(process)
@@ -191,7 +207,8 @@ def run(cli, role, state, address, requests, responses):
         with socket.create_server(address, family=family) as listener:
             responses.write((json.dumps({"port": listener.getsockname()[1]}) + "\n").encode("ascii"))
             responses.flush()
-            peers = threading.Thread(target=listen_for_peers, args=(signer, listener, stopped), daemon=True)
+            peers = threading.Thread(target=listen_for_peers, args=(signer, listener, stopped, peer_timeout),
+                                     daemon=True)
             peers.start()
             try:
                 serve_operator(signer, requests, responses)
@@ -209,8 +226,11 @@ def main():
     parser.add_argument("role", choices=("depositor", "counterparty"))
     parser.add_argument("state", type=Path, help="the party's private state directory")
     parser.add_argument("--listen", type=parse_address, default=("127.0.0.1", 0), metavar="HOST:PORT")
+    parser.add_argument("--peer-timeout", type=positive_seconds, default=PEER_TIMEOUT, metavar="SECONDS",
+                        help="close a peer connection that sends nothing for this long")
     args = parser.parse_args()
-    status = run(args.cli, args.role, args.state, args.listen, sys.stdin.buffer, sys.stdout.buffer)
+    status = run(args.cli, args.role, args.state, args.listen, sys.stdin.buffer, sys.stdout.buffer,
+                 args.peer_timeout)
     if status != 0:
         parser.exit(1, "Lane A party: the signer exited unexpectedly\n")
 

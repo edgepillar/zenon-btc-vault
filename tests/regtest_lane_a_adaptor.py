@@ -293,10 +293,11 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipien
             "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
 
 
-def allow_payout(state, script):
-    """Each signer accepts only a spend that pays the agreed recipient."""
-    path = state / "payout-script"
-    path.write_text(script + "\n", encoding="ascii")
+def allow_payout(state, outpoint, sats, script):
+    """Each signer accepts only a spend of the agreed vault output, of its whole value, to the agreed recipient."""
+    path = state / "payout-policy"
+    policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script}
+    path.write_text(json.dumps(policy) + "\n", encoding="ascii")
     path.chmod(0o600)
 
 
@@ -310,7 +311,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_sta
     )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
     for state in (depositor_state, counterparty_state):
-        allow_payout(state, recipient_script)
+        allow_payout(state, outpoint, VAULT_SATS, recipient_script)
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
@@ -326,8 +327,16 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_sta
             different_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
             different_output = unsigned_spend(rpc, outpoint, different_address, funding)
             different_anchor = unsigned_spend(rpc, outpoint, recipient, funding, anchor=different_address)
+            # Each signer's payout policy refuses a spend of another value before any nonce.
+            depositor_proc("begin", **{**depositor_request, "spend": different_amount},
+                           error="amount_not_allowed")
+            counterparty("begin", **{**counterparty_request, "spend": different_amount},
+                         error="amount_not_allowed")
+            # A counterparty whose operator allows the other value still cannot combine across the two spends.
+            allow_payout(counterparty_state, outpoint, VAULT_SATS - 1, recipient_script)
             refuse_crossed_partials(depositor_proc, counterparty, depositor_request,
                                     {**counterparty_request, "spend": different_amount})
+            allow_payout(counterparty_state, outpoint, VAULT_SATS, recipient_script)
             # Each signer's payout policy refuses a spend to another address before any nonce.
             depositor_proc("begin", **{**depositor_request, "spend": different_output},
                            error="payout_not_allowed")
