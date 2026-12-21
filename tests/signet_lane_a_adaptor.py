@@ -1,0 +1,431 @@
+"""Drive the Bitcoin leg of the Lane A pilot on the public Signet.
+
+The Go pilot test runs the isolated Zenon node and starts this module, which
+talks to it over line-delimited JSON on stdin and stdout and logs to stderr.
+
+One funding transaction from the pilot's Signet coin pays two vaults and the
+relayer's sponsor coin. Once it confirms, the module sends both adaptor
+points with the funding; the Zenon side locks ZNN to each point and returns
+its observations of the confirmed locks.
+
+The first vault pays out. The parties presign, the counterparty completes
+the signature, and a relayer submits the zero-fee TRUC parent with its P2A
+fee child to the node, which relays them to its Signet peers. Once a Signet
+block holds both, the recipient's observer extracts the scalar from the
+confirmed witness and sends it for the Zenon unlock. The recipient's payout
+and the relayer's change then go back to the pilot's coin.
+
+In the second vault the counterparty presigns but withholds its completion.
+Once the CSV refund matures the release window is closed, the counterparty
+aborts and the depositor's refund, which pays the pilot's coin, confirms; the
+module sends that for the Zenon reclaim.
+
+With `--rehearsal` the same flow runs on a private regtest node, which mines
+the pilot's coin and then one block whenever the flow waits for one, so that
+CI can check the pilot without Signet coins.
+"""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+from mock_release import Withdrawal
+from regtest import (
+    COIN, RegtestError, bitcoin_amount, mempool_result, public_key, require, start_regtest, synthetic_wif,
+    vault_address,
+)
+from regtest_fee_paths import submit_release_package
+from regtest_taproot import (
+    REFUND_DELAY, SPONSOR_SATS, FundingBlock, import_vault_descriptor, require_confirmed_payout,
+    require_open_window, sign_refund, sign_sponsor, vault_descriptor,
+)
+from signet_node import SIGNET_GENESIS, start_signet, wait_synced
+from tests.regtest_lane_a_adaptor import (
+    adaptor_cli, allow_payout, counterparty_party, exchange_partials, merkle_root_for, unsigned_spend,
+)
+from tests.regtest_lane_a_timing import require_refusal
+from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
+from withdrawal_authorization import REGTEST_GENESIS
+
+
+# The isolated Zenon node's chain ID, as for the regtest qualification.
+ZENON_CHAIN_ID = 1777
+VAULT_SATS = 100_000
+FUNDING_FEE_RATE = 2
+CHILD_FEE_SATS = 5_000
+REFUND_FEE_SATS = 1_500
+# The payout budget: the package should confirm within three Signet blocks,
+# planned at twice the ten-minute target each, and the recipient then has a
+# quarter of an hour for the Zenon unlock. The Zenon side locks for three
+# hours, which leaves the refund time to mature and confirm first as well.
+BUDGET = DisclosureBudget(bitcoin_inclusion_blocks=3, payout_confirmations=1, bitcoin_wait_seconds=3_600,
+                          zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
+FUNDING_TIMEOUT_SECONDS = 2 * 60 * 60
+REFUND_TIMEOUT_SECONDS = 3 * 60 * 60
+POLL_SECONDS = 15
+SYNC_SECONDS = 30 * 60
+
+
+def log(event, **fields):
+    print(f"SIGNET_PILOT_{event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)
+
+
+def send(message):
+    print(json.dumps(message, separators=(",", ":")), flush=True)
+
+
+def receive():
+    line = sys.stdin.readline(16_385)
+    require(0 < len(line) <= 16_384 and line.endswith("\n"), "Missing a message from the Zenon side")
+    return json.loads(line)
+
+
+class Blocks:
+    """Follows the node's tip and logs each block it sees. A rehearsal's
+    `advance` mines a block each time the flow waits."""
+
+    def __init__(self, rpc, advance=None):
+        self.rpc = rpc
+        self.advance = advance
+        self.height = rpc.call("getblockcount")
+
+    def poll(self):
+        tip = self.rpc.call("getblockcount")
+        for height in range(self.height + 1, tip + 1):
+            block = self.rpc.call("getblockheader", self.rpc.call("getblockhash", height))
+            log("BLOCK", height=height, hash=block["hash"], time=block["time"], seen=int(time.time()))
+        self.height = max(self.height, tip)
+        return tip
+
+    def wait(self, ready, timeout, label):
+        deadline = time.monotonic() + timeout
+        while True:
+            tip = self.poll()
+            result = ready(tip)
+            if result:
+                return result
+            require(time.monotonic() < deadline, f"Timed out waiting for {label}")
+            if self.advance:
+                self.advance()
+            else:
+                time.sleep(POLL_SECONDS)
+
+
+def import_funding(rpc, descriptor):
+    """The depositor's wallet holds the pilot's coin, whose key the workflow
+    passes in from a repository secret, and returns its address. Bitcoin
+    Core's errors leave the descriptor out."""
+    info = rpc.call("getdescriptorinfo", descriptor)
+    require(info["hasprivatekeys"] and info["descriptor"].startswith("tr("), "Expected a Taproot key")
+    address, = rpc.call("deriveaddresses", info["descriptor"])
+    rpc.call("createwallet", "depositor", False, True)
+    result, = rpc.call("importdescriptors", [{"desc": f"{descriptor}#{info['checksum']}", "timestamp": "now"}],
+                       wallet="depositor")
+    require(result["success"], "Bitcoin Core refused the funding key")
+    return address
+
+
+def pilot_coins(rpc, address, needed):
+    scan = rpc.call("scantxoutset", "start", [f"addr({address})"], timeout=1_800)
+    require(scan["success"], "Bitcoin Core could not scan the UTXO set")
+    coins = [{"txid": coin["txid"], "vout": coin["vout"]} for coin in scan["unspents"]]
+    total = sum(round(coin["amount"] * COIN) for coin in scan["unspents"])
+    log("COINS", address=address, coins=len(coins), sats=total, height=scan["height"])
+    require(coins and total >= needed, f"The pilot's address holds {total} sats; it needs at least {needed}")
+    return coins
+
+
+def fund(rpc, coins, outputs, change):
+    """Pays each (address, sats) output from the pilot's coins, with the
+    change back to the pilot's address."""
+    funded = rpc.call("walletcreatefundedpsbt", coins,
+                      [{address: bitcoin_amount(sats)} for address, sats in outputs], 0,
+                      {"add_inputs": False, "changeAddress": change, "fee_rate": FUNDING_FEE_RATE}, True,
+                      wallet="depositor")
+    signed = rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet="depositor")
+    require(signed["complete"], "The depositor could not sign the funding transaction")
+    decoded = rpc.call("decoderawtransaction", signed["hex"])
+    require(sorted((vin["txid"], vin["vout"]) for vin in decoded["vin"]) ==
+            sorted((coin["txid"], coin["vout"]) for coin in coins), "The funding spends other coins")
+    paid = {}
+    for output in decoded["vout"]:
+        address = output["scriptPubKey"].get("address")
+        require(address not in paid, "The funding pays one address twice")
+        paid[address] = (output["n"], round(output["value"] * COIN))
+    for address, sats in outputs:
+        require(paid.get(address, (None, None))[1] == sats, "The funding changed an amount")
+    require(set(paid) <= {address for address, _ in outputs} | {change}, "The funding pays an unexpected address")
+    txid = rpc.call("sendrawtransaction", signed["hex"])
+    log("FUNDING_SENT", txid=txid, vsize=decoded["vsize"], fee_rate=FUNDING_FEE_RATE,
+        outputs={address: vout for address, (vout, _) in paid.items()})
+    return txid, {address: vout for address, (vout, _) in paid.items()}
+
+
+def confirmed_output(rpc, txid, vout):
+    output = rpc.call("gettxout", txid, vout, False)
+    if output is None or output["confirmations"] < 1:
+        return None
+    height = rpc.call("getblockheader", output["bestblock"])["height"] - output["confirmations"] + 1
+    return FundingBlock(height, rpc.call("getblockhash", height), output["scriptPubKey"]["hex"])
+
+
+def presign(depositor, counterparty, depositor_request, counterparty_request):
+    """One signing round: both parties derive the same adaptor signature, and
+    only the counterparty can complete it."""
+    (_, local, counter_partial), (_, peer, deposit_partial) = exchange_partials(
+        depositor, counterparty, depositor_request, counterparty_request)
+    presigned = depositor("combine", pubnonce=local, peer_partial_adaptor_sig=counter_partial)
+    other = counterparty("combine", pubnonce=peer, peer_partial_adaptor_sig=deposit_partial)
+    require(presigned == other, "The parties derived different adaptor signatures")
+    depositor("adapt", pubnonce=local, error="wrong_party")
+    return peer, presigned
+
+
+def in_block(rpc, height, *txids):
+    block = rpc.call("getblockhash", height)
+    return block if set(txids) <= set(rpc.call("getblock", block, 1)["tx"]) else None
+
+
+def wait_included(rpc, blocks, txids, start, last, label):
+    """The block from `start` to `last` that holds every txid. It fails once
+    the tip reaches `last` without them."""
+    checked = start - 1
+
+    def ready(tip):
+        nonlocal checked
+        for height in range(checked + 1, min(tip, last) + 1):
+            block = in_block(rpc, height, *txids)
+            if block:
+                return block, height
+            checked = height
+        require(tip < last, f"{label} did not confirm by height {last}")
+        return None
+    return blocks.wait(ready, REFUND_TIMEOUT_SECONDS, label)
+
+
+class Vault:
+    """One vault's two parties, its keys and its funding."""
+
+    def __init__(self, stack, name, cli, root):
+        self.name = name
+        self.depositor_state = root / f"{name}-depositor"
+        self.counterparty_state = root / f"{name}-counterparty"
+        for directory in (self.depositor_state, self.counterparty_state):
+            directory.mkdir(mode=0o700)
+        self.cli = cli
+        self.counterparty = stack.enter_context(counterparty_party(cli, self.counterparty_state))
+        self.point = self.counterparty("new_secret")["point"]
+        with adaptor_cli(cli, "depositor", self.depositor_state) as initializer:
+            self.depositor_key = initializer("public_key")["pubkey"]
+        self.counterparty_key = self.counterparty("public_key")["pubkey"]
+
+    def install(self, rpc):
+        refund_key = synthetic_wif()
+        refund_pubkey = public_key(rpc, refund_key)
+        self.address = vault_address(rpc, vault_descriptor(self.depositor_key, self.counterparty_key, refund_pubkey))
+        import_vault_descriptor(rpc, "depositor-refund",
+                                vault_descriptor(self.depositor_key, self.counterparty_key, refund_key), self.address)
+
+    def terms(self, rpc, recipient, lock):
+        script = rpc.call("validateaddress", recipient)["scriptPubKey"]
+        for state in (self.depositor_state, self.counterparty_state):
+            allow_payout(state, self.outpoint, VAULT_SATS, script)
+        self.withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
+                                     amount_sats=VAULT_SATS, recipient_script_pubkey=script)
+        self.spend = unsigned_spend(rpc, self.outpoint, recipient, self.funding, sats=VAULT_SATS)
+        terms = {"merkle_root": merkle_root_for(rpc, self.spend), "point": self.point, "spend": self.spend}
+        return {**terms, "peer_pubkey": self.counterparty_key}, {**terms, "peer_pubkey": self.depositor_key}, script
+
+
+def observed(lock, vault):
+    require(lock.pop("point") == vault.point, f"The {vault.name} lock uses a different point")
+    lock = ZenonLockObservation(**lock)
+    require(lock.chain_id == ZENON_CHAIN_ID and lock.expiry is not None, f"Expected an open {vault.name} lock")
+    return lock
+
+
+def pay_out(rpc, blocks, vault, lock, sponsor):
+    recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
+    depositor_request, counterparty_request, script = vault.terms(rpc, recipient, lock)
+    counterparty = vault.counterparty
+    with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
+        # Each signer's payout policy refuses a spend of another value before any nonce.
+        other = unsigned_spend(rpc, vault.outpoint, recipient, vault.funding, sats=VAULT_SATS - 1)
+        depositor("begin", **{**depositor_request, "spend": other}, error="amount_not_allowed")
+        counterparty("begin", **{**counterparty_request, "spend": other}, error="amount_not_allowed")
+        for op in ("new_secret", "adapt", "abort"):
+            counterparty.peer(op, error="not_offered_to_peer")
+        nonce, signed = presign(depositor, counterparty, depositor_request, counterparty_request)
+    parent = rpc.call("decoderawtransaction", vault.spend["unsigned_tx"])["txid"]
+    child = sign_sponsor(rpc, parent, sponsor, rpc.call("getnewaddress", "", "bech32m", wallet="relayer"),
+                         CHILD_FEE_SATS)
+    child_id = rpc.call("decoderawtransaction", child)["txid"]
+    require(rpc.call("testmempoolaccept", [signed["invalid_tx"], child])[0].get("allowed") is False,
+            "The node accepted the unfinished adaptor witness")
+    with adaptor_cli(vault.cli) as observer:
+        check = {"point": vault.point, "presig": signed["presig"], "spend": vault.spend}
+        require(observer("verify", **check) == {"verified": True}, "The adaptor signature did not verify")
+        require_disclosure_window(rpc, vault.withdrawal, vault.funding, approved_lock=lock,
+                                  observe_lock=lambda _: lock, budget=BUDGET, genesis=blocks.genesis)
+        raw = counterparty("adapt", pubnonce=nonce)["tx"]
+        tip = require_open_window(rpc, vault.withdrawal, vault.funding, blocks.genesis)
+        package = submit_release_package(rpc, raw, child, CHILD_FEE_SATS)
+        require(package == {parent, child_id}, "The node accepted a different payout package")
+        submitted = time.time()
+        log("PAYOUT_SUBMITTED", parent=parent, child=child_id, tip=tip, fee=CHILD_FEE_SATS)
+        block, height = wait_included(rpc, blocks, (parent, child_id), tip + 1,
+                                      vault.funding.height + REFUND_DELAY - 1, "The payout package")
+        confirmed = rpc.call("getrawtransaction", parent, False, block)
+        require_confirmed_payout(rpc, parent, script, VAULT_SATS)
+        wrong = vault.depositor_key[2:] if vault.depositor_key[2:] != vault.point else vault.counterparty_key[2:]
+        observer("extract", **{**check, "point": wrong}, confirmed_tx=confirmed, error="invalid_presignature")
+        secret = observer("extract", **check, confirmed_tx=confirmed)["secret"]
+    require(len(bytes.fromhex(secret)) == 32, "Expected a 32-byte scalar from the confirmed witness")
+    wtxid = rpc.call("decoderawtransaction", confirmed)["hash"]
+    log("PAYOUT_CONFIRMED", txid=parent, wtxid=wtxid, child=child_id, block=block, height=height,
+        submitted_tip=tip, seconds=round(time.time() - submitted), odd_nonce=signed["odd_nonce"])
+    return {"status": "confirmed", "height": height, "block": block, "txid": parent, "wtxid": wtxid,
+            "secret": secret, "odd_nonce": signed["odd_nonce"]}
+
+
+def hold(rpc, blocks, vault, lock, address):
+    """Presigns the second vault's payout, which the counterparty withholds,
+    and signs the depositor's CSV refund, which the node refuses until it
+    matures."""
+    recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
+    depositor_request, counterparty_request, _ = vault.terms(rpc, recipient, lock)
+    with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
+        vault.nonce, _ = presign(depositor, vault.counterparty, depositor_request, counterparty_request)
+    vault.refund = sign_refund(rpc, vault.outpoint, address, VAULT_SATS - REFUND_FEE_SATS)
+    vault.maturity = vault.funding.height + REFUND_DELAY
+    require(blocks.poll() + 1 < vault.maturity and not mempool_result(rpc, vault.refund)["allowed"],
+            "Expected the CSV refund to be refused before maturity")
+    log("REFUND_HELD", maturity=vault.maturity, tip=blocks.height)
+
+
+def refund(rpc, blocks, vault, address):
+    blocks.wait(lambda tip: tip + 1 >= vault.maturity, REFUND_TIMEOUT_SECONDS, "the CSV refund's maturity")
+    require_refusal(lambda: require_open_window(rpc, vault.withdrawal, vault.funding, blocks.genesis),
+                    "The release window has closed")
+    vault.counterparty("abort")
+    vault.counterparty("adapt", pubnonce=vault.nonce, error="unavailable_presignature")
+    require(mempool_result(rpc, vault.refund)["allowed"], "Expected the depositor's CSV refund at maturity")
+    txid = rpc.call("sendrawtransaction", vault.refund)
+    sent, tip = time.time(), blocks.height
+    log("REFUND_SENT", txid=txid, tip=tip)
+    block, height = wait_included(rpc, blocks, (txid,), tip + 1, tip + 6, "The CSV refund")
+    returned = rpc.call("gettxout", txid, 0, False)
+    require(returned is not None and round(returned["value"] * COIN) == VAULT_SATS - REFUND_FEE_SATS and
+            returned["scriptPubKey"].get("address") == address, "The confirmed refund differs from the depositor's")
+    log("REFUND_CONFIRMED", txid=txid, block=block, height=height, maturity=vault.maturity,
+        seconds=round(time.time() - sent))
+    return {"status": "refunded", "height": height, "block": block, "txid": txid}
+
+
+def sweep(rpc, address):
+    """Returns the payout and the relayer's change to the pilot's coin."""
+    for wallet in ("recipient", "relayer"):
+        if rpc.call("getbalances", wallet=wallet)["mine"]["trusted"] > 0:
+            result = rpc.call("sendall", [address], None, "unset", FUNDING_FEE_RATE, wallet=wallet)
+            require(result["complete"], f"The {wallet} could not return its coins")
+            log("SWEPT", wallet=wallet, txid=result["txid"])
+
+
+@contextmanager
+def signet(bitcoind, datadir, work, descriptor):
+    """The synced Signet node, the pilot's coin and no miner."""
+    walletdir = work / "wallets"
+    walletdir.mkdir(mode=0o700)
+    with start_signet(bitcoind, datadir, walletdir=walletdir) as rpc:
+        info, peers, seconds, done = wait_synced(rpc, SYNC_SECONDS)
+        require(done, "The Signet node did not reach the tip")
+        log("SYNCED", height=info["blocks"], tip=info["bestblockhash"], peers=peers, seconds=round(seconds),
+            version=rpc.call("getnetworkinfo")["subversion"])
+        address = import_funding(rpc, descriptor)
+        blocks = Blocks(rpc)
+        blocks.genesis = SIGNET_GENESIS
+        yield rpc, blocks, address
+
+
+@contextmanager
+def rehearsal(bitcoind, datadir):
+    """A private regtest node that mines a coin to a fresh pilot key, and then
+    a block whenever the flow waits."""
+    with start_regtest(bitcoind, datadir) as rpc:
+        address = import_funding(rpc, f"tr({synthetic_wif()})")
+        rpc.call("generatetoaddress", 1, address)
+        rpc.call("generatetodescriptor", 100, "raw(51)")
+        blocks = Blocks(rpc, lambda: rpc.call("generatetodescriptor", 1, "raw(51)"))
+        blocks.genesis = REGTEST_GENESIS
+        yield rpc, blocks, address
+
+
+def run(cli, work, node):
+    with node as (rpc, blocks, address), ExitStack() as stack:
+        for wallet in ("recipient", "relayer"):
+            rpc.call("createwallet", wallet)
+        rpc.call("createwallet", "depositor-refund", False, True)
+        coins = pilot_coins(rpc, address, 2 * VAULT_SATS + SPONSOR_SATS + 10_000)
+        signers = work / "signers"
+        signers.mkdir(mode=0o700)
+        payout, held = Vault(stack, "payout", cli, signers), Vault(stack, "refund", cli, signers)
+        for vault in (payout, held):
+            vault.install(rpc)
+        sponsor_address = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
+        outputs = [(payout.address, VAULT_SATS), (held.address, VAULT_SATS), (sponsor_address, SPONSOR_SATS)]
+        txid, vouts = fund(rpc, coins, outputs, address)
+        sent = time.time()
+        for vault in (payout, held):
+            vault.outpoint = {"txid": txid, "vout": vouts[vault.address]}
+        sponsor = {"txid": txid, "vout": vouts[sponsor_address]}
+        funding = blocks.wait(lambda _: confirmed_output(rpc, txid, payout.outpoint["vout"]),
+                              FUNDING_TIMEOUT_SECONDS, "the funding transaction")
+        for vault in (payout, held):
+            vault.funding = confirmed_output(rpc, txid, vault.outpoint["vout"])
+            require(vault.funding.height == funding.height, "The vaults confirmed apart")
+        log("FUNDING_CONFIRMED", txid=txid, block=funding.block_hash, height=funding.height,
+            seconds=round(time.time() - sent))
+        send({"funding": {"txid": txid, "height": funding.height, "block": funding.block_hash},
+              "payout": {"point": payout.point, "vout": payout.outpoint["vout"]},
+              "refund": {"point": held.point, "vout": held.outpoint["vout"]}})
+        locks = receive()
+        require(set(locks) == {"payout", "refund"}, "Expected the payout and refund locks")
+        payout_lock, refund_lock = observed(locks["payout"], payout), observed(locks["refund"], held)
+        hold(rpc, blocks, held, refund_lock, address)
+        send(pay_out(rpc, blocks, payout, payout_lock, sponsor))
+        unlocked = receive()
+        log("ZENON_UNLOCKED", **unlocked)
+        sweep(rpc, address)
+        send(refund(rpc, blocks, held, address))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cli", type=Path)
+    parser.add_argument("bitcoind", type=Path)
+    parser.add_argument("datadir", type=Path,
+                        help="the synced Signet node's data directory, or an empty one for a rehearsal")
+    parser.add_argument("work", type=Path, help="an empty directory for the wallets and signer states")
+    parser.add_argument("--rehearsal", action="store_true", help="run on a private regtest node")
+    args = parser.parse_args()
+    # The signers and the counterparty's process do not inherit the key.
+    descriptor = os.environ.pop("LANE_A_SIGNET_FUNDING", "")
+    try:
+        require(args.work.is_dir() and not any(args.work.iterdir()), "Use an empty work directory")
+        if args.rehearsal:
+            node = rehearsal(args.bitcoind, args.datadir)
+        else:
+            require(descriptor, "Set LANE_A_SIGNET_FUNDING to the pilot coin's descriptor")
+            node = signet(args.bitcoind, args.datadir, args.work, descriptor)
+        run(args.cli, args.work, node)
+    except (RegtestError, OSError, ValueError, TypeError, KeyError) as error:
+        detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
+        parser.exit(1, f"Lane A Signet leg failed: {detail}\n")
+
+
+if __name__ == "__main__":
+    main()

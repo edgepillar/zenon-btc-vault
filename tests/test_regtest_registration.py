@@ -13,6 +13,7 @@ from regtest import (
     register_release,
 )
 from regtest_taproot import FundingBlock, REFUND_DELAY, open_in_release_window
+from withdrawal_authorization import REGTEST_GENESIS
 
 
 class RegisterReleaseTests(unittest.TestCase):
@@ -221,7 +222,8 @@ class TaprootOpeningWindowTests(unittest.TestCase):
         with patch("regtest_taproot.current_funding_tip", side_effect=[100, 101]) as check_funding:
             self.assertIs(self.open(), self.payload)
         self.opener.assert_called_once_with()
-        self.assertEqual(check_funding.call_args_list, [call(self.rpc, self.withdrawal, self.funding)] * 2)
+        self.assertEqual(check_funding.call_args_list,
+                         [call(self.rpc, self.withdrawal, self.funding, REGTEST_GENESIS)] * 2)
 
     def test_skips_the_opener_at_the_refund_cutoff(self):
         with patch("regtest_taproot.current_funding_tip", return_value=self.cutoff):
