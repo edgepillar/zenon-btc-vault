@@ -16,118 +16,118 @@ RELEASE_PREFIX = f"https://github.com/{archive.REPOSITORY}/releases/download/{ar
 # Later additions to the release have their own manifest, so the pinned
 # manifest and the replays that read it stay unchanged.
 SUPPLEMENTS = {
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10.json":
         ("d016ef8424a635483d667ff662626ee243452dc6285e732c7a4d4fc267a251d0",
          "manifest-2026-12-10.json", "SHA256SUMS-2026-12-10"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-segments.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10-segments.json":
         ("3524620521619fb9f1df726af35b2376a72f46e63c0c349643c7e936f9fd20aa",
          "manifest-2026-12-10-segments.json", "SHA256SUMS-2026-12-10-segments"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-payable-core.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10-payable-core.json":
         ("bb67111632d1ea9e5e4bd0c6d4f91dbf045a6b3a55a0b12843facff519bdf289",
          "manifest-2026-12-10-payable-core.json", "SHA256SUMS-2026-12-10-payable-core"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-spv.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10-spv.json":
         ("360d910804aa0ef10784dc6b15412a76cc4a9c2a5833fc42f6af0578b62dc0d9",
          "manifest-2026-12-10-spv.json", "SHA256SUMS-2026-12-10-spv"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-spv-devnet.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10-spv-devnet.json":
         ("91820d3d946edd5a3154b0712fc381b63ed197b3f7107b093a4b4ecb6bc58c5f",
          "manifest-2026-12-10-spv-devnet.json", "SHA256SUMS-2026-12-10-spv-devnet"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-10-brief.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-10-brief.json":
         ("e37715b721fbff7fe61ec90319e390957719219c5a55a07307b5a0f3aa184629",
          "manifest-2026-12-10-brief.json", "SHA256SUMS-2026-12-10-brief"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-delay.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-16-spv-delay.json":
         ("49129d3219e881e8c4caac6cec42ec233750c8b8af533d854eb76cd9021fdac8",
          "manifest-2026-12-16-spv-delay.json", "SHA256SUMS-2026-12-16-spv-delay"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-two-step.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-16-spv-two-step.json":
         ("69be5d2aa11a2072740a312219efd7163cc04825373efae7cc7c8cc6646666dc",
          "manifest-2026-12-16-spv-two-step.json", "SHA256SUMS-2026-12-16-spv-two-step"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-private-branch.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-16-spv-private-branch.json":
         ("085c9760fe285d05ea90635873560cb34168928afa080e74ee3ee11f5d1856e5",
          "manifest-2026-12-16-spv-private-branch.json", "SHA256SUMS-2026-12-16-spv-private-branch"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-16-spv-contract-id.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-16-spv-contract-id.json":
         ("817f1b7a88d49c70aa21533c69c00116d5e83b16ab062979b5b3deeca97a910b",
          "manifest-2026-12-16-spv-contract-id.json", "SHA256SUMS-2026-12-16-spv-contract-id"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-code-hash.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-code-hash.json":
         ("f7dd7396670c6b7a3f827a182de317aff78c9434f4953317ee136bd9e1b1f6ec",
          "manifest-2026-12-18-spv-code-hash.json", "SHA256SUMS-2026-12-18-spv-code-hash"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-service.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-service.json":
         ("7300646cfb4aee673698b15671b70956e5f172e72d548fc117dc2494db378cdf",
          "manifest-2026-12-18-spv-relayer-service.json", "SHA256SUMS-2026-12-18-spv-relayer-service"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-keyfile.json":
         ("8436ae9eaf633e61bafb72622c1d561498f1919f150cf29b0b8b17f1a698726d",
          "manifest-2026-12-18-spv-relayer-keyfile.json", "SHA256SUMS-2026-12-18-spv-relayer-keyfile"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-systemd.json":
         ("16fbdfa40b8e23e2d01607b2c0bd96d49e77639bf08ed1b9a4d7c96923da93d3",
          "manifest-2026-12-18-spv-relayer-systemd.json", "SHA256SUMS-2026-12-18-spv-relayer-systemd"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-alerts.json":
         ("4f80bd77adaaf4619868d016b82dc45dcb813cbeabc134966d3b5379f439f01f",
          "manifest-2026-12-18-spv-relayer-alerts.json", "SHA256SUMS-2026-12-18-spv-relayer-alerts"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-instances.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-instances.json":
         ("a8bab95198049899bf9cc4d46334cd2a29b4da33077e120ccd736236840d3e3f",
          "manifest-2026-12-18-spv-relayer-instances.json", "SHA256SUMS-2026-12-18-spv-relayer-instances"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-relayer-storage.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-relayer-storage.json":
         ("5118faa18bae52138748042f5a67ee1900a8fe6ef228a6601d0d44f190cb8cb1",
          "manifest-2026-12-18-spv-relayer-storage.json", "SHA256SUMS-2026-12-18-spv-relayer-storage"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-header-time.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-header-time.json":
         ("5cb836705499b5ed95963ade6fd4ad9e0fc8a09fa2ac1e56d0f6245e9e12bce1",
          "manifest-2026-12-18-spv-header-time.json", "SHA256SUMS-2026-12-18-spv-header-time"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-18-spv-checkpoint-work.json":
         ("d70db9c512c6616846998cfe82fb3cf0fb406a29471f8fff05d36835f916f896",
          "manifest-2026-12-18-spv-checkpoint-work.json", "SHA256SUMS-2026-12-18-spv-checkpoint-work"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-compact-headers.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-compact-headers.json":
         ("a7ebd4ced35d2ed26c9332ad8871f975127812003c576808981d232d7d2a4667",
          "manifest-2026-12-19-spv-compact-headers.json", "SHA256SUMS-2026-12-19-spv-compact-headers"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-watch.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-relayer-watch.json":
         ("aca4344829037ec275d713bfad369d97b07e763a1b55faac152913e6e14ed4d9",
          "manifest-2026-12-19-spv-relayer-watch.json", "SHA256SUMS-2026-12-19-spv-relayer-watch"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-relayer-overtake.json":
         ("9cf6a38a10b5fc7252b5f051d05354fac0d81ede9c18cbfe44986da0a6cb19f7",
          "manifest-2026-12-19-spv-relayer-overtake.json", "SHA256SUMS-2026-12-19-spv-relayer-overtake"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-relayer-lost-race.json":
         ("fbf46123223acee10ca8600c24da2035fc43b4f50dfca8dfb182c6646233e4d2",
          "manifest-2026-12-19-spv-relayer-lost-race.json", "SHA256SUMS-2026-12-19-spv-relayer-lost-race"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-relayer-headers.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-relayer-headers.json":
         ("907e9a4dd761ec674db7ae8406a806557fffe49ff8174a755d41f831cca40774",
          "manifest-2026-12-19-spv-relayer-headers.json", "SHA256SUMS-2026-12-19-spv-relayer-headers"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-evidence-one-block.json":
         ("9c19be0bdd13cf3a9c5f704835cb9367e96f7fefd7a01850d1c0228d036a10cd",
          "manifest-2026-12-19-spv-evidence-one-block.json", "SHA256SUMS-2026-12-19-spv-evidence-one-block"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-txid-depth.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-txid-depth.json":
         ("571de1cb416824b737c7e65b0c35a2d14d1c6fc82275989bf5c115b1a7523627",
          "manifest-2026-12-19-spv-txid-depth.json", "SHA256SUMS-2026-12-19-spv-txid-depth"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-claim-proposal.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-claim-proposal.json":
         ("3314a88f18f8e14e296830db9ede7016ca36fd7291816a3277b7a940faf9595f",
          "manifest-2026-12-19-spv-claim-proposal.json", "SHA256SUMS-2026-12-19-spv-claim-proposal"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-19-spv-full-move.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-19-spv-full-move.json":
         ("96c316b15898c4ef98674350770148484bb4624a4e5c40dbd2ed168eb05c4b2f",
          "manifest-2026-12-19-spv-full-move.json", "SHA256SUMS-2026-12-19-spv-full-move"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-queued-proposal.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-queued-proposal.json":
         ("f1b085ef65d143b448a7cd7011c0e640802691b349dd9dca76fcbffc350c7392",
          "manifest-2026-12-20-spv-queued-proposal.json", "SHA256SUMS-2026-12-20-spv-queued-proposal"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-proposal-list.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-proposal-list.json":
         ("088f1eaafbce9c823ec75a929656d62ee601c134ba598c34049f894d790c50e9",
          "manifest-2026-12-20-spv-proposal-list.json", "SHA256SUMS-2026-12-20-spv-proposal-list"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-proposal-cap.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-proposal-cap.json":
         ("48bdde947d6bbdb7d6cabceb9536b87ca99aa85d53b2898cc4f40f8d8b70fe01",
          "manifest-2026-12-20-spv-proposal-cap.json", "SHA256SUMS-2026-12-20-spv-proposal-cap"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-relayer-wake.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-relayer-wake.json":
         ("4559a47d52e3892a498387ec04c88f1172451046be617caa419d721b3840e4cb",
          "manifest-2026-12-20-spv-relayer-wake.json", "SHA256SUMS-2026-12-20-spv-relayer-wake"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-plasma-limit.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-plasma-limit.json":
         ("11d7bce24bd1890c52d621ea2166e6b8ec8cb78b99b74342ee66140b8d6ecefc",
          "manifest-2026-12-20-spv-plasma-limit.json", "SHA256SUMS-2026-12-20-spv-plasma-limit"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-edge-tie.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-edge-tie.json":
         ("f29d0cd3b63e9d262222c429a6d1c822e037d96c02ff8a29c222fa578127381a",
          "manifest-2026-12-20-spv-edge-tie.json", "SHA256SUMS-2026-12-20-spv-edge-tie"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-move-delay.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-move-delay.json":
         ("db6a4865657febe5e4816fb8183753b435afca9cf11e4b1158ed5ba1b26de672",
          "manifest-2026-12-20-spv-move-delay.json", "SHA256SUMS-2026-12-20-spv-move-delay"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-time-floor.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-time-floor.json":
         ("5019ea7a146f8b8a8728a345308ea96f6f6d764b68ee30a3da070791b5979ab4",
          "manifest-2026-12-20-spv-time-floor.json", "SHA256SUMS-2026-12-20-spv-time-floor"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-20-spv-reorg-anchor.json":
         ("c86b8c40b4e7b845ed203aef5e8684e0628a5100eb3a26aadf123244c0ddf625",
          "manifest-2026-12-20-spv-reorg-anchor.json", "SHA256SUMS-2026-12-20-spv-reorg-anchor"),
-    ROOT / "docs" / "evidence-archive-manifest-2026-12-21-spv-quota-answers.json":
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-21-spv-quota-answers.json":
         ("2dbad6566a684206e44be411aeee1dc150b48a5b47687967fa7c194c375dc12f",
          "manifest-2026-12-21-spv-quota-answers.json", "SHA256SUMS-2026-12-21-spv-quota-answers"),
 }
