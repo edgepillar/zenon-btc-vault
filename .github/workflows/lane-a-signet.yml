@@ -1,0 +1,66 @@
+name: Lane A Signet pilot
+
+# Runs only on dispatch. `sync` brings a pruned Bitcoin Core node on the
+# public Signet to the tip and caches its data directory, so that a later run
+# starts near the tip. A run that does not sync in time still caches its
+# progress.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to run
+        type: choice
+        options: [sync]
+        default: sync
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lane-a-signet
+  cancel-in-progress: false
+
+jobs:
+  signet:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      # The runner's second disk has room for the blocks that the node keeps
+      # until it prunes them.
+      SIGNET_DATA: /mnt/signet-node
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the Signet data directory
+        shell: bash
+        run: |
+          df -h / /mnt
+          free_bytes="$(df -PB1 /mnt | awk 'NR == 2 {print $4}')"
+          [[ "$free_bytes" =~ ^[0-9]+$ ]]
+          (( free_bytes >= 40 * 1024 * 1024 * 1024 ))
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 "$SIGNET_DATA"
+      - name: Restore the Signet node
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/signet-node
+          key: signet-node-${{ github.run_id }}
+          restore-keys: signet-node-
+      - name: Sync the Signet node
+        timeout-minutes: 310
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/signet.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          du -sh "$SIGNET_DATA"
+          timeout --kill-after=10m 300m python3 -B -m signet_node sync "$work/bitcoind" "$SIGNET_DATA" \
+            --timeout-minutes 285 --dbcache 8000
+          du -sh "$SIGNET_DATA"
+      - name: Save the Signet node
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/signet-node
+          key: signet-node-${{ github.run_id }}
