@@ -138,7 +138,8 @@ The run also showed why two changes were needed:
 - **One machine.** Both parties and the relayer shared one runner. In the
   first pilot the depositor reached the counterparty over plain loopback TCP.
   In the second it used mutual TLS across a network namespace, but the two
-  still shared a kernel and a file system.
+  still ran as one user. Since then the counterparty has a user, an
+  installation and keys of its own in CI, though both still share a kernel.
 - **Next run needs coins.** A run needs 8,000 sats at the pilot's address. It
   holds 5,052, so the next one needs another faucet coin.
 

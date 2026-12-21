@@ -4,12 +4,10 @@ import argparse
 from contextlib import contextmanager
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
-import tempfile
 
 from mock_release import Withdrawal
 from regtest import (
@@ -33,57 +31,14 @@ from regtest_taproot import (
     vault_address,
     vault_descriptor,
 )
+from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_peer import PEER_REQUESTS, PinnedTls, request_peer
 from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
 # and a second relayer re-sponsors the same signed parent with a larger fee.
 SPONSOR_CONFLICT_FEE_SATS = 20_000
 BACKUP_SPONSOR_FEE_SATS = 12_000
-
-
-def channel(stream):
-    """A request function over one line-delimited JSON stream to a signer."""
-    def invoke(op, *, error=None, **fields):
-        request = json.dumps({"op": op, **fields}, separators=(",", ":"))
-        require(len(request) < 8_192, "Oversize adaptor request")
-        stream.write(request + "\n")
-        stream.flush()
-        response = stream.readline(8_193)
-        require(0 < len(response) <= 8_192 and response.endswith("\n"), "Invalid adaptor response")
-        response = json.loads(response)
-        if error:
-            require(response == {"error": error}, f"Expected adaptor refusal: {error}")
-        else:
-            require(set(response) == {"result"}, f"Adaptor operation failed: {response.get('error', op)}")
-            return response["result"]
-    return invoke
-
-
-class ProcessStream:
-    def __init__(self, process):
-        self.process = process
-
-    def write(self, line):
-        self.process.stdin.write(line)
-
-    def flush(self):
-        self.process.stdin.flush()
-
-    def readline(self, limit):
-        return self.process.stdout.readline(limit)
-
-
-def stop(process, name, expected=0):
-    process.stdin.close()
-    try:
-        status = process.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
-        raise RegtestError(f"{name} did not stop")
-    require(status == expected, f"{name} exited unexpectedly")
 
 
 @contextmanager
@@ -96,84 +51,6 @@ def adaptor_cli(executable, *arguments, crash_on_exit=False):
             if crash_on_exit:
                 process.kill()
             stop(process, "Adaptor CLI", -signal.SIGKILL if crash_on_exit else 0)
-
-
-class PeerStream:
-    """Sends each request to the counterparty on an authenticated connection of its own.
-
-    A party closes a connection whose next request takes too long, and a swap can wait hours for a block.
-    """
-
-    def __init__(self, address, tls):
-        self.address, self.tls = address, tls
-
-    def write(self, line):
-        self.line = line.encode("ascii")
-
-    def flush(self):
-        self.response = request_peer(self.address, self.line, self.tls)
-
-    def readline(self, limit):
-        return self.response.decode("ascii")
-
-
-def make_identity(directory, name):
-    """A self-signed certificate and its private key, as each party's operator makes them."""
-    certificate, key = directory / f"{name}.pem", directory / f"{name}.key"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
-                    "-days", "2", "-subj", f"/CN=lane-a-{name}", "-keyout", str(key), "-out", str(certificate)],
-                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return certificate, key
-
-
-def refuse_strangers(address, stranger):
-    """The party answers neither another certificate nor a connection without TLS."""
-    for tls in (stranger, None):
-        try:
-            response = request_peer(address, b'{"op":"public_key"}\n', tls, timeout=15)
-        except OSError:
-            continue
-        require(b"result" not in response, "The counterparty answered a stranger")
-
-
-@contextmanager
-def counterparty_party(executable, state):
-    """The counterparty in a process of its own, which the depositor reaches only over mutual TLS.
-
-    The depositor's requests of the signing round go over the network. The counterparty's own requests, to
-    create the secret, adapt and abort, go to the process as its operator's. With LANE_A_PEER_NETNS and
-    LANE_A_PEER_HOST the process runs in that Linux network namespace and listens at that address, so the
-    two parties share no loopback interface.
-    """
-    namespace, host = os.environ.get("LANE_A_PEER_NETNS"), os.environ.get("LANE_A_PEER_HOST", "127.0.0.1")
-    enter = []
-    if namespace:
-        enter = ["sudo", "-n", "ip", "netns", "exec", namespace, "setpriv", f"--reuid={os.getuid()}",
-                 f"--regid={os.getgid()}", "--init-groups", "--no-new-privs"]
-    with tempfile.TemporaryDirectory() as directory:
-        identities = Path(directory)
-        certificate, key = make_identity(identities, "counterparty")
-        depositor = make_identity(identities, "depositor")
-        stranger = PinnedTls(*make_identity(identities, "stranger"), certificate, server_side=False)
-        command = [*enter, sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(executable),
-                   "counterparty", str(state), "--listen", f"{host}:0", "--tls-certificate", str(certificate),
-                   "--tls-key", str(key), "--tls-peer", str(depositor[0])]
-        with subprocess.Popen(command, cwd=Path(__file__).resolve().parents[1], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
-            try:
-                announcement = process.stdout.readline(8_193)
-                require(announcement.endswith("\n"), "The counterparty did not announce its port")
-                address = (host, json.loads(announcement)["port"])
-                refuse_strangers(address, stranger)
-                peer = channel(PeerStream(address, PinnedTls(*depositor, certificate, server_side=False)))
-                operator = channel(ProcessStream(process))
-
-                def invoke(op, **fields):
-                    return (peer if op in PEER_REQUESTS else operator)(op, **fields)
-                invoke.peer = peer
-                yield invoke
-            finally:
-                stop(process, "Counterparty party")
 
 
 def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
@@ -346,15 +223,14 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipien
             "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
 
 
-def allow_payout(state, outpoint, sats, script):
-    """Each signer accepts only a spend of the agreed vault output, of its whole value, to the agreed recipient."""
+def allow_depositor_payout(state, outpoint, sats, script):
+    """The depositor's own policy; the counterparty's operator writes that party's."""
     path = state / "payout-policy"
-    policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script}
-    path.write_text(json.dumps(policy) + "\n", encoding="ascii")
+    path.write_text(allow_payout(outpoint, sats, script), encoding="ascii")
     path.chmod(0o600)
 
 
-def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_state, point, lock, scenario):
+def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario):
     with adaptor_cli(executable, "depositor", depositor_state) as initializer:
         depositor_key = initializer("public_key")["pubkey"]
         initializer("new_secret", error="wrong_party")
@@ -363,8 +239,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_sta
         rpc, depositor_key, counterparty_key, backup_relayer=scenario == "reorg_after_disclosure",
     )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
-    for state in (depositor_state, counterparty_state):
-        allow_payout(state, outpoint, VAULT_SATS, recipient_script)
+    allow_depositor_payout(depositor_state, outpoint, VAULT_SATS, recipient_script)
+    counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
@@ -386,10 +262,10 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_sta
             counterparty("begin", **{**counterparty_request, "spend": different_amount},
                          error="amount_not_allowed")
             # A counterparty whose operator allows the other value still cannot combine across the two spends.
-            allow_payout(counterparty_state, outpoint, VAULT_SATS - 1, recipient_script)
+            counterparty.allow_payout(outpoint, VAULT_SATS - 1, recipient_script)
             refuse_crossed_partials(depositor_proc, counterparty, depositor_request,
                                     {**counterparty_request, "spend": different_amount})
-            allow_payout(counterparty_state, outpoint, VAULT_SATS, recipient_script)
+            counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
             # Each signer's payout policy refuses a spend to another address before any nonce.
             depositor_proc("begin", **{**depositor_request, "spend": different_output},
                            error="payout_not_allowed")
@@ -484,11 +360,10 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_sta
 
 def serve(executable, bitcoind, datadir, scenario):
     depositor_state = datadir / "depositor-state"
-    counterparty_state = datadir / "counterparty-state"
     bitcoin_data = datadir / "bitcoin"
-    for directory in (depositor_state, counterparty_state, bitcoin_data):
+    for directory in (depositor_state, bitcoin_data):
         directory.mkdir(mode=0o700)
-    with counterparty_party(executable, counterparty_state) as counterparty:
+    with counterparty_party(executable, depositor_state) as counterparty:
         point = counterparty("new_secret")["point"]
         # The depositor's connection cannot make the requests that only the counterparty may make.
         for op in ("new_secret", "adapt", "abort"):
@@ -501,8 +376,7 @@ def serve(executable, bitcoind, datadir, scenario):
         lock = ZenonLockObservation(**request)
         require(lock.chain_id == 1777 and lock.expiry is not None, "Expected an open isolated Zenon lock")
         with start_regtest(bitcoind, bitcoin_data) as rpc:
-            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, counterparty_state,
-                                  point, lock, scenario)
+            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario)
         print(json.dumps(outcome), flush=True)
 
 
