@@ -1,0 +1,298 @@
+"""A Bitcoin node, a Zenon wallet and a signer in memory, for the tests of the two operators' programs.
+
+A test lists what happens in the world. Each time a program waits, the next
+of these events takes place, so the test decides exactly what a program sees.
+"""
+
+from decimal import Decimal
+from hashlib import sha256
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from lane_a.signer import SignerRefusal
+from lane_a.swap import SwapRecord, Terms, ZenonRefusal, payout_transaction, transaction_id
+from lane_a.timing import DisclosureBudget, RefundBudget, ZenonLockObservation
+from regtest import RegtestError
+
+GENESIS, POINT, PTLC_ID = "9e" * 32, "7a" * 32, "ce" * 32
+OUTPOINT = {"txid": "f0" * 32, "vout": 1}
+VAULT_SCRIPT, PAYOUT_SCRIPT = "5120" + "aa" * 32, "5120" + "bb" * 32
+DEPOSITOR_KEY, COUNTERPARTY_KEY, REFUND_KEY = "02" + "d0" * 32, "03" + "c0" * 32, "02" + "e0" * 32
+ZENON_ADDRESS = "z1" + "q" * 38
+TERMS = Terms(
+    GENESIS, 1777, 100_000, "12345", "zts1znn", 43_200, 5,
+    RefundBudget(lock_confirmations=31, refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
+                 bitcoin_block_seconds=1_200, tolerance=1e-6),
+    DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
+                     bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200))
+PAYOUT_TXID = transaction_id(payout_transaction(OUTPOINT, TERMS.vault_sats, PAYOUT_SCRIPT))
+
+
+class FakeBitcoin:
+    """A chain of blocks that hold txids, a mempool, and the vault. Its funding is in block 101."""
+
+    def __init__(self):
+        self.blocks, self.stale, self.made = [], {}, 0
+        self.mempool, self.sent, self.peers = [], [], 1
+        self.refusals, self.locked_coins = [], []
+        for _ in range(101):
+            self.mine()
+        self.mine(OUTPOINT["txid"])
+
+    def mine(self, *txids):
+        self.made += 1
+        self.blocks.append({"hash": f"{self.made:064x}", "tx": list(txids),
+                            "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
+        self.mempool = [txid for txid in self.mempool if txid not in txids]
+
+    def mine_empty(self, count):
+        for _ in range(count):
+            self.mine()
+
+    def reorganize(self, depth, *blocks):
+        for _ in range(depth):
+            block = self.blocks.pop()
+            self.stale[block["hash"]] = block
+        for txids in blocks:
+            self.mine(*txids)
+
+    def height_of(self, txid):
+        return next((height for height, block in enumerate(self.blocks) if txid in block["tx"]), None)
+
+    def spends(self, txid):
+        return txid == PAYOUT_TXID or txid.startswith("refund")
+
+    def call(self, method, *params, wallet=False):
+        return getattr(self, method)(*params)
+
+    def getblockcount(self):
+        return len(self.blocks) - 1
+
+    def getblockhash(self, height):
+        return GENESIS if height == 0 else self.blocks[height]["hash"]
+
+    def getbestblockhash(self):
+        return self.blocks[-1]["hash"]
+
+    def getconnectioncount(self):
+        return self.peers
+
+    def getblockheader(self, block):
+        if block in self.stale:
+            return {"height": -1, "confirmations": -1}
+        height = next(height for height, known in enumerate(self.blocks) if known["hash"] == block)
+        return {"height": height, "confirmations": len(self.blocks) - height}
+
+    def getblock(self, block, verbosity):
+        return next(known for known in self.blocks if known["hash"] == block)
+
+    def gettxout(self, txid, vout, with_mempool):
+        height = self.height_of(txid)
+        spent = any(self.spends(spender) for block in self.blocks for spender in block["tx"])
+        if height is None or spent or (with_mempool and any(map(self.spends, self.mempool))):
+            return None
+        return {"bestblock": self.getbestblockhash(), "confirmations": len(self.blocks) - height,
+                "value": Decimal(TERMS.vault_sats) / 100_000_000, "scriptPubKey": {"hex": VAULT_SCRIPT}}
+
+    def getmempoolentry(self, txid):
+        if txid not in self.mempool:
+            raise RegtestError("getmempoolentry: RPC error -5")
+        return {}
+
+    def getrawtransaction(self, txid, verbose, block=None):
+        return f"raw-{txid}"
+
+    def decoderawtransaction(self, raw):
+        return {"txid": raw[len("raw-"):], "vsize": 153}
+
+    def sendrawtransaction(self, raw):
+        """Takes a transaction unless the test has listed a refusal for this attempt."""
+        if self.refusals and self.refusals.pop(0):
+            raise RegtestError("sendrawtransaction: RPC error -26")
+        self.sent.append(raw)
+        self.mempool.append(raw[len("raw-"):])
+        return self.mempool[-1]
+
+    def getnewaddress(self, *_):
+        return "an-address"
+
+    def validateaddress(self, address):
+        return {"scriptPubKey": PAYOUT_SCRIPT}
+
+    def listlockunspent(self):
+        return self.locked_coins
+
+    def lockunspent(self, unlock, coins, *_):
+        self.locked_coins = [] if unlock else coins
+
+
+class FakeZenon:
+    """One party's wallet on a chain with a Momentum every ten seconds and at most one lock."""
+
+    def __init__(self):
+        self.height, self.lock_height, self.open, self.block = 1_000, 1_000, False, None
+        self.closings = 0
+        self.changes = {}
+
+    def advance(self, momentums):
+        self.height += momentums
+
+    def expire(self):
+        self.height = max(self.height, self.lock_height + TERMS.lock_seconds // 10)
+
+    def vanish(self):
+        """The other party opens or reclaims the lock, or the chain drops it."""
+        self.open = False
+
+    def drop_block(self):
+        """A longer chain drops the unlock or the reclaim, and the lock is back."""
+        self.open, self.block = True, None
+
+    def timestamp(self):
+        return 10 * self.height
+
+    @property
+    def expiry(self):
+        return 10 * self.lock_height + TERMS.lock_seconds
+
+    def observe(self, ptlc_id):
+        lock = {"expiry": self.expiry, "lock_sha256": "1c" * 32, "amount": TERMS.znn_amount, "token": TERMS.znn_token,
+                "recipient": ZENON_ADDRESS, "point_type": 1, "point": POINT, "lock_height": self.lock_height,
+                **self.changes} if self.open else {}
+        return ZenonLockObservation(1777, f"{self.height:064x}", self.height, self.timestamp(), ptlc_id, **lock)
+
+    def lock(self, *, amount, token, recipient, point, expiry):
+        self.open, self.lock_height = True, self.height
+        return PTLC_ID
+
+    def find_lock(self, point):
+        return PTLC_ID if self.open and point == POINT else None
+
+    def close(self, allowed, op):
+        if self.block is None:
+            if not self.open or not allowed:
+                raise ZenonRefusal(f"The Zenon wallet refused {op}: no")
+            self.closings += 1
+            self.open, self.block = False, f"{op}-{self.closings}"
+        return self.block
+
+    def unlock(self, ptlc_id, secret):
+        return self.close(self.timestamp() < self.expiry, "unlock")
+
+    def reclaim(self, ptlc_id):
+        return self.close(self.timestamp() >= self.expiry, "reclaim")
+
+
+class FakeSigner:
+    """A signer's order of requests, with invented values. The other party's nonce and partial signature are valid
+    unless they are zero."""
+
+    def __init__(self, state):
+        self.state, self.requests, self.rounds, self.secret = state, [], 0, False
+
+    def __call__(self, op, **fields):
+        self.requests.append(op)
+        return getattr(self, op)(**fields)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def public_key(self):
+        return {"pubkey": COUNTERPARTY_KEY}
+
+    def new_secret(self):
+        self.secret = True
+        return {"point": POINT}
+
+    def abort(self):
+        self.secret = False
+        return {"aborted": True}
+
+    def begin(self, **_):
+        self.rounds += 1
+        return {"pubnonce": f"{self.rounds:0132x}"}
+
+    def discard(self, pubnonce):
+        return {"discarded": True}
+
+    def sign(self, pubnonce, peer_pubnonce):
+        if not int(peer_pubnonce, 16):
+            raise SignerRefusal("sign", "invalid_nonce_contribution")
+        return {"partial_adaptor_sig": "9a" * 32}
+
+    def combine(self, pubnonce, peer_partial_adaptor_sig):
+        if not int(peer_partial_adaptor_sig, 16):
+            raise SignerRefusal("combine", "invalid_partial_signature")
+        kept = self.state / f"presignature-{sha256(bytes.fromhex(pubnonce)).hexdigest()}"
+        kept.write_text(json.dumps({"point": POINT, "presig": "9c" * 65, "spend": {}}))
+        return {"partial_adaptor_sig": "9b" * 32}
+
+    def adapt(self, pubnonce):
+        if not self.secret:
+            raise SignerRefusal("adapt", "unavailable_secret")
+        return {"tx": f"raw-{PAYOUT_TXID}"}
+
+    def extract(self, confirmed_tx, **_):
+        return {"secret": "5e" * 32}
+
+
+class ProgramTestCase(unittest.TestCase):
+    """Runs a program's object in memory. `module` names the program."""
+
+    module = None
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name)
+        self.bitcoin, self.zenon, self.signer = FakeBitcoin(), FakeZenon(), FakeSigner(self.state)
+        self.events, self.steps = [], []
+
+        def log(_, event, **fields):
+            self.events.append((event, fields.get("reason")))
+
+        self.replace(connect=lambda *_: self.bitcoin, open_wallet=Mock(), PinnedTls=Mock(), log=log,
+                     SignerProcess=lambda *_: self.signer)
+        for target, value in (("lane_a.swap.log", log), ("lane_a.swap.time.sleep", self.wait)):
+            self.enter(patch(target, value))
+
+    def enter(self, patcher):
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def replace(self, **values):
+        self.enter(patch.multiple(self.module, **values))
+
+    def wait(self, _):
+        if not self.steps:
+            self.fail(f"The program still waits after the last event: {self.events[-3:]}")
+        step = self.steps.pop(0)
+        if step is not None:
+            step()
+
+    def again(self):
+        """The same test case as before its first program, for another variant."""
+        self.doCleanups()
+        self.setUp()
+
+    def record(self, **values):
+        self.opened = SwapRecord(self.state, resume=False)
+        self.addCleanup(self.opened.close)
+        self.opened.update(**values)
+        return self.opened
+
+    def reopened(self):
+        """What a new process reads after the last one has crashed."""
+        self.opened.close()
+        self.opened = SwapRecord(self.state, resume=True)
+        self.addCleanup(self.opened.close)
+        return self.opened
+
+    def reasons(self, event):
+        return [reason for name, reason in self.events if name == event]

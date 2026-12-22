@@ -1,0 +1,392 @@
+"""What the two operators' programs share.
+
+A program sees its own Bitcoin node, its own Zenon wallet, its own signer and
+its own private directory. The two programs talk only over the counterparty's
+mutual TLS port. What the other side says about a chain is a hint: each
+program looks it up for itself before it acts on it.
+"""
+
+from dataclasses import asdict, dataclass
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import string
+import sys
+import threading
+import time
+
+from lane_a.timing import TAPROOT_DUST_SATS, DisclosureBudget, RefundBudget, ZenonLockObservation, require_by_now
+from regtest import BitcoinRPC, RegtestError, require, vault_address
+from regtest_taproot import P2A_SCRIPT, REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
+
+
+# The signed payout, a fee child that spends one Taproot coin into one Taproot
+# output, and the CSV refund, in virtual bytes.
+PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE = 124, 153, 129
+MAX_WALLET_LINE = 8_192
+
+
+@dataclass(frozen=True)
+class Terms:
+    """What the operators agreed on beforehand. Both programs read the same file.
+
+    `lock_seconds` is how long the counterparty locks the ZNN, and `feerate`
+    the sats per vB that both expect to confirm in time.
+    """
+
+    bitcoin_genesis: str
+    zenon_chain_id: int
+    vault_sats: int
+    znn_amount: str
+    znn_token: str
+    lock_seconds: int
+    feerate: int
+    refund: RefundBudget
+    disclosure: DisclosureBudget
+
+    def __post_init__(self):
+        require(all(type(value) is int and value > 0 for value in (
+            self.zenon_chain_id, self.vault_sats, self.lock_seconds, self.feerate)),
+                "The swap's terms must be positive integers")
+        # Neither party should pay for a swap that the other's checks are bound to stop.
+        claim_seconds = self.disclosure.bitcoin_wait_seconds + self.disclosure.zenon_claim_seconds
+        require(self.lock_seconds > max(self.refund.seconds(REFUND_DELAY), claim_seconds),
+                "The agreed lock is too short for the refund or the claim")
+        require(self.disclosure.funding_confirmations <= self.payout_blocks,
+                "The payout could not confirm before the refund")
+        require(self.refund_fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS),
+                "The vault is too small to pay for its refund")
+
+    @property
+    def payout_blocks(self):
+        """How many confirmations the funding may have when the counterparty sends the payout."""
+        return REFUND_DELAY + 1 - self.disclosure.bitcoin_inclusion_blocks - self.disclosure.payout_confirmations
+
+    @property
+    def first_payout_fee(self):
+        return (PAYOUT_VSIZE + FEE_CHILD_VSIZE) * self.feerate
+
+    @property
+    def first_refund_fee(self):
+        return 2 * REFUND_VSIZE * self.feerate
+
+    @property
+    def refund_fee_limit(self):
+        return self.vault_sats // 2
+
+    @classmethod
+    def load(cls, path):
+        values = json.loads(Path(path).read_text(encoding="ascii"))
+        return cls(**{**values, "refund": RefundBudget(**values["refund"]),
+                      "disclosure": DisclosureBudget(**values["disclosure"])})
+
+    def digest(self):
+        """Shows the other party that it read the same terms."""
+        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Vault:
+    """The vault that a party derives from both parties' keys with its own node."""
+
+    address: str
+    script: str
+
+    @classmethod
+    def derive(cls, rpc, depositor_key, counterparty_key, refund_key):
+        address = vault_address(rpc, vault_descriptor(depositor_key, counterparty_key, refund_key))
+        return cls(address, rpc.call("validateaddress", address)["scriptPubKey"])
+
+
+def payout_transaction(outpoint, sats, script):
+    """The payout without its signature: the whole vault to the counterparty's script, and a zero-value anchor.
+
+    Each party builds it for itself, so neither has to judge a transaction that the other proposes.
+    """
+    script, anchor = bytes.fromhex(script), bytes.fromhex(P2A_SCRIPT)
+    return (
+        (3).to_bytes(4, "little")
+        + b"\x01" + bytes.fromhex(outpoint["txid"])[::-1] + outpoint["vout"].to_bytes(4, "little")
+        + b"\x00" + RELEASE_SEQUENCE.to_bytes(4, "little")
+        + b"\x02" + sats.to_bytes(8, "little") + bytes([len(script)]) + script
+        + bytes(8) + bytes([len(anchor)]) + anchor
+        + bytes(4)
+    ).hex()
+
+
+def transaction_id(unsigned):
+    """The txid of a transaction that is serialized without witnesses."""
+    return hashlib.sha256(hashlib.sha256(bytes.fromhex(unsigned)).digest()).digest()[::-1].hex()
+
+
+def payout_policy(outpoint, sats, script, refund_delay=REFUND_DELAY):
+    """A signer's policy file: one agreed vault output, of its whole value, to the agreed recipient, from a vault
+    whose only script path is the depositor's refund after the agreed delay."""
+    return json.dumps({"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script,
+                       "refund_delay": refund_delay}) + "\n"
+
+
+def replace_private(path, text):
+    """Writes a private file so that a crash leaves the old text or the new one."""
+    fresh = path.with_name(path.name + ".new")
+    descriptor = os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="ascii") as out:
+        out.write(text)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(fresh, path)
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+class SwapRecord:
+    """One party's durable notes on its swap, which let it carry on after a crash.
+
+    The record belongs to one process at a time. A second one could reclaim or refund what the first is still
+    working on.
+    """
+
+    def __init__(self, state, *, resume):
+        self._path = state / "swap.json"
+        self._lock = threading.Lock()
+        self._owner = os.fdopen(os.open(state / "swap.pid", os.O_RDWR | os.O_CREAT, 0o600), "r+")
+        try:
+            fcntl.flock(self._owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(resume or not self._path.exists(), "This directory already holds a swap; resume it")
+            self._values = json.loads(self._path.read_text(encoding="ascii")) if resume else {}
+        except BlockingIOError:
+            self._owner.close()
+            raise RegtestError("Another process runs the swap in this directory") from None
+        except BaseException:
+            self._owner.close()
+            raise
+        self._owner.truncate(0)
+        print(os.getpid(), file=self._owner, flush=True)
+
+    def close(self):
+        self._owner.close()
+
+    def __contains__(self, name):
+        return name in self._values
+
+    def __getitem__(self, name):
+        return self._values[name]
+
+    def get(self, name):
+        return self._values.get(name)
+
+    def update(self, **values):
+        with self._lock:
+            merged = {**self._values, **values}
+            replace_private(self._path, json.dumps(merged, sort_keys=True) + "\n")
+            self._values = merged
+
+
+def hexadecimal(value, size, name):
+    """A peer's value as `size` bytes of lowercase hex."""
+    require(type(value) is str and len(value) == 2 * size and set(value) <= set(string.hexdigits.lower()),
+            f"Invalid {name}")
+    return value
+
+
+def compressed_key(value, name):
+    require(hexadecimal(value, 33, name)[:2] in ("02", "03"), f"Invalid {name}")
+    return value
+
+
+def taproot_script(value, name):
+    require(hexadecimal(value, 34, name).startswith("5120"), f"Invalid {name}")
+    return value
+
+
+class WalletClosed(Exception):
+    """The Zenon wallet no longer answers."""
+
+
+class ZenonRefusal(RegtestError):
+    """The Zenon wallet's reason for refusing an operation."""
+
+
+class ZenonWallet:
+    """A party's own Zenon wallet and view of the chain.
+
+    It answers one JSON request per line on the program's standard input and
+    output. `observe` gives a lock and the frontier from one state view, or
+    the frontier alone if the lock does not exist. `lock`, `unlock` and
+    `reclaim` answer once a Momentum holds the operation. The wallet knows its
+    own history: `find_lock` gives the lock that it created for a point, and
+    `unlock` and `reclaim` give the same block again for a lock that it has
+    already closed.
+    """
+
+    def __init__(self, requests=None, answers=None):
+        self._requests, self._answers = requests or sys.stdout, answers or sys.stdin
+
+    def _ask(self, op, **fields):
+        try:
+            print(json.dumps({"op": op, **fields}), file=self._requests, flush=True)
+            line = self._answers.readline(MAX_WALLET_LINE + 1)
+        except OSError:
+            raise WalletClosed from None
+        if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"):
+            raise WalletClosed
+        answer = json.loads(line)
+        if "error" in answer:
+            raise ZenonRefusal(f"The Zenon wallet refused {op}: {answer['error']}")
+        return answer
+
+    def timestamp(self):
+        return self._ask("frontier")["timestamp"]
+
+    def observe(self, ptlc_id):
+        return ZenonLockObservation(**self._ask("observe", ptlc_id=ptlc_id))
+
+    def lock(self, *, amount, token, recipient, point, expiry):
+        return hexadecimal(self._ask("lock", amount=amount, token=token, recipient=recipient, point=point,
+                                     expiry=expiry)["ptlc_id"], 32, "PTLC ID")
+
+    def find_lock(self, point):
+        return self._ask("find_lock", point=point)["ptlc_id"]
+
+    def unlock(self, ptlc_id, secret):
+        return self._ask("unlock", ptlc_id=ptlc_id, secret=secret)["block"]
+
+    def reclaim(self, ptlc_id):
+        return self._ask("reclaim", ptlc_id=ptlc_id)["block"]
+
+
+class Patience:
+    """Looks again and again at something that takes time, and logs each new reason for the wait."""
+
+    def __init__(self, party, seconds):
+        self._party, self._seconds = party, seconds
+
+    def until(self, step, errors=()):
+        """The first result of `step` that is not None. Waiting can cure the `errors`."""
+        known = None
+        while True:
+            try:
+                result = step()
+                if result is not None:
+                    return result
+            except errors as error:
+                reason = str(error) or type(error).__name__
+                if reason != known:
+                    log(self._party, "WAITING", reason=reason)
+                known = reason
+            time.sleep(self._seconds)
+
+
+def close_lock(zenon, ptlc_id, act, confirmations, patience):
+    """Closes the lock with the wallet's `act`, again if the Zenon chain drops that, until the lock has been gone for
+    `confirmations` Momentums. Returns the block that closed it. The caller judges a refusal."""
+    block, gone = act(), None
+
+    def step():
+        nonlocal block, gone
+        lock = zenon.observe(ptlc_id)
+        if lock.expiry is not None:
+            block, gone = act(), None
+            return None
+        gone = gone or lock.height
+        return block if lock.height - gone + 1 >= confirmations else None
+    return patience.until(step)
+
+
+def connect(config, terms, timeout=120):
+    """The party's own node, once it answers, is on the agreed chain and has caught up."""
+    rpc = BitcoinRPC(config["rpc_port"], Path(config["cookie"]))
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if not rpc.call("getblockchaininfo")["initialblockdownload"]:
+                break
+        except (OSError, RegtestError):
+            pass
+        require(time.monotonic() < deadline, "The Bitcoin node is not ready")
+        time.sleep(0.5)
+    require(rpc.call("getblockhash", 0) == terms.bitcoin_genesis, "The Bitcoin node follows another chain")
+    return rpc
+
+
+def open_wallet(rpc, name, *, blank=False):
+    if name in rpc.call("listwallets"):
+        return
+    if any(wallet["name"] == name for wallet in rpc.call("listwalletdir")["wallets"]):
+        rpc.call("loadwallet", name)
+    else:
+        rpc.call("createwallet", name, False, blank)
+
+
+def require_peers(rpc):
+    """A node without peers neither spreads a transaction nor learns of one."""
+    require_by_now(rpc.call("getconnectioncount") > 0, "The Bitcoin node has no peers")
+
+
+def confirmed_output(rpc, outpoint):
+    """The block that holds an unspent output, or None if there is none."""
+    output = rpc.call("gettxout", outpoint["txid"], outpoint["vout"], False)
+    if output is None:
+        return None
+    height = rpc.call("getblockheader", output["bestblock"])["height"] - output["confirmations"] + 1
+    return FundingBlock(height, rpc.call("getblockhash", height), output["scriptPubKey"]["hex"])
+
+
+def current_funding(rpc, outpoint):
+    """The block that holds the vault now, since a reorganization can move it."""
+    funding = confirmed_output(rpc, outpoint)
+    require_by_now(funding is not None, "No block holds the unspent vault")
+    return funding
+
+
+class ChainWatch:
+    """Looks for transactions on a party's own node: in its mempool and in the blocks since the vault's funding.
+
+    It starts a few blocks earlier, since a reorganization can move the funding, and with it the payout, down.
+    """
+
+    def __init__(self, rpc, height):
+        self._rpc, self._start = rpc, max(0, height - REFUND_DELAY)
+        self._blocks = []
+
+    @property
+    def tip(self):
+        """The height of the last block that `find` read."""
+        return self._start + len(self._blocks) - 1
+
+    def _read_blocks(self):
+        while self._blocks and self._rpc.call("getblockheader", self._blocks[-1][0])["confirmations"] < 1:
+            self._blocks.pop()
+        while self.tip < self._rpc.call("getblockcount"):
+            block = self._rpc.call("getblock", self._rpc.call("getblockhash", self.tip + 1), 1)
+            if self._blocks and block["previousblockhash"] != self._blocks[-1][0]:
+                # The chain has changed since the last call.
+                self._blocks.pop()
+            else:
+                self._blocks.append((block["hash"], frozenset(block["tx"])))
+
+    def find(self, txid):
+        """The height and hash of the block that holds `txid`, or None."""
+        self._read_blocks()
+        for height, (block, txids) in enumerate(self._blocks, start=self._start):
+            if txid in txids:
+                return height, block
+        return None
+
+    def pending(self, txid):
+        """Whether the node's mempool holds `txid`."""
+        try:
+            self._rpc.call("getmempoolentry", txid)
+        except RegtestError as error:
+            require(str(error).endswith("RPC error -5"), str(error))
+            return False
+        return True
+
+
+def log(party, event, **fields):
+    print(f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)

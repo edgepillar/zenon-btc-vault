@@ -4,7 +4,8 @@ import tempfile
 import unittest
 
 from regtest import RegtestError
-from tests.lane_a_counterparty import Operator, allow_payout, require_apart
+from lane_a.swap import payout_policy
+from tests.lane_a_counterparty import Operator, require_apart
 
 
 class OperatorTests(unittest.TestCase):
@@ -15,7 +16,7 @@ class OperatorTests(unittest.TestCase):
 
     def test_a_party_keeps_its_files_private(self):
         party = Operator(self.base)
-        path = party.write("payout-policy", allow_payout({"txid": "11" * 32, "vout": 1}, 2_500, "5120"))
+        path = party.write("payout-policy", payout_policy({"txid": "11" * 32, "vout": 1}, 2_500, "5120"))
         self.assertEqual([entry.stat().st_mode & 0o777 for entry in (party.home, path)], [0o700, 0o600])
         self.assertEqual(json.loads(party.read("payout-policy")),
                          {"outpoint": "11" * 32 + ":1", "sats": 2_500, "script": "5120", "refund_delay": 6})

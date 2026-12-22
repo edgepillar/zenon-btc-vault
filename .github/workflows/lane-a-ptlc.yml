@@ -7,14 +7,13 @@ on:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
       - .github/scripts/lane-a-peer-host.sh
+      - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/lane_a_counterparty.py
       - tests/regtest_lane_a_*.py
       - tests/signet_lane_a_adaptor.py
       - signet_node.py
-      - vault_evidence/lane_a_peer.py
-      - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -27,14 +26,13 @@ on:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
       - .github/scripts/lane-a-peer-host.sh
+      - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/lane_a_counterparty.py
       - tests/regtest_lane_a_*.py
       - tests/signet_lane_a_adaptor.py
       - signet_node.py
-      - vault_evidence/lane_a_peer.py
-      - vault_evidence/lane_a_timing.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -91,6 +89,14 @@ jobs:
             cargo +1.96.0 test --locked --features zkp-crosscheck
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - name: Install Bitcoin Core
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
       - name: Give the counterparty its own user, install and network
         run: bash .github/scripts/lane-a-peer-host.sh
       - name: Check the PTLC contract, recovery and disclosure window
@@ -135,13 +141,12 @@ jobs:
           test -s "$LANE_A_REORG_OBSERVATIONS"
           cd "$GITHUB_WORKSPACE"
           mkdir "$work/bitcoin"
-          bash .github/scripts/install-bitcoind.sh "$work"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_timing \
-            "$work/bitcoind" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS" "$LANE_A_REORG_OBSERVATIONS"
+            "$LANE_A_BITCOIND" "$work/bitcoin" "$LANE_A_TIMING_OBSERVATIONS" "$LANE_A_REORG_OBSERVATIONS"
           mkdir "$work/bitcoin-nonce"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_nonce_restart \
-            "$work/bitcoind" "$work/bitcoin-nonce"
-          export LANE_A_REPO="$GITHUB_WORKSPACE" LANE_A_BITCOIND="$work/bitcoind"
+            "$LANE_A_BITCOIND" "$work/bitcoin-nonce"
+          export LANE_A_REPO="$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE/zenon-source"
           timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
             -run '^TestVaultLaneAAdaptor$' ./internal/node | tee "$work/adaptor-tests.jsonl"
@@ -151,6 +156,18 @@ jobs:
                "TestVaultLaneAAdaptor/lock_rollback", "TestVaultLaneAAdaptor/odd",
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
+          # Each party's own program with its own Bitcoin node, killed at the
+          # worst moments. The four swaps run side by side.
+          fixture=internal/node/lane_a_vault_operators_test.go
+          test ! -e "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_operators_test.go" "$fixture"
+          timeout --kill-after=10s 5m go test -mod=readonly -count=1 -json -timeout=4m -parallel=4 \
+            -run '^TestVaultLaneAOperators$' ./internal/node | tee "$work/operators-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAOperators", "TestVaultLaneAOperators/lost_lock", "TestVaultLaneAOperators/payout",
+               "TestVaultLaneAOperators/refund", "TestVaultLaneAOperators/restarts"]
+          ' "$work/operators-tests.jsonl"
           # The Signet pilot's flow, rehearsed on a private regtest node with
           # wall-clock Momentums on the isolated Zenon node.
           fixture=internal/node/lane_a_vault_signet_test.go

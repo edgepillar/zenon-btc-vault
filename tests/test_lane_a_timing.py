@@ -3,14 +3,14 @@ from math import log
 import unittest
 from unittest.mock import Mock, patch
 
-from mock_release import Withdrawal
-from regtest import RegtestError
-from regtest_taproot import FundingBlock
-from vault_evidence.lane_a_timing import (
+from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds,
     late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window, require_fee_reserve,
     require_refund_first, unpinnable_fee,
 )
+from mock_release import Withdrawal
+from regtest import RegtestError
+from regtest_taproot import FundingBlock
 
 
 class DisclosureBudgetTests(unittest.TestCase):
@@ -99,7 +99,7 @@ class RefundFirstTests(unittest.TestCase):
         withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
 
         def check(tip, lock, observed=None):
-            with patch("vault_evidence.lane_a_timing.current_funding_tip", return_value=tip):
+            with patch("lane_a.timing.current_funding_tip", return_value=tip):
                 return require_refund_first(Mock(), withdrawal, funding, approved_lock=lock,
                                             observe_lock=lambda _: observed or lock, budget=self.BUDGET)
         # Twelve hours are enough from the funding block on; three are not.
@@ -152,7 +152,7 @@ class DisclosureDepthTests(unittest.TestCase):
                                   bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
 
         def check(tip):
-            with patch("vault_evidence.lane_a_timing.current_funding_tip", return_value=tip):
+            with patch("lane_a.timing.current_funding_tip", return_value=tip):
                 return require_disclosure_window(Mock(), withdrawal, funding, approved_lock=LOCK,
                                                  observe_lock=lambda _: LOCK, budget=budget)
         with self.assertRaisesRegex(RegtestError, "not buried deeply enough"):

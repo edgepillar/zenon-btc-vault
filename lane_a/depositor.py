@@ -1,0 +1,294 @@
+"""Run the depositor of a Lane A swap: BTC into a vault, and ZNN or the BTC back out.
+
+    python3 -m lane_a.depositor --config depositor.json [--resume | --address]
+
+The program funds the vault from its own wallet and tells the counterparty
+where. It gives its partial signature only while the Zenon lock carries the
+agreed terms, is buried and outlasts its refund. Then it watches its own node.
+When the payout appears, in the mempool already, it extracts the secret and
+claims the ZNN. If the vault is still unspent at maturity, it takes the BTC
+back.
+
+The Zenon wallet answers on standard input and output, the log goes to
+standard error, and the last line of output is the outcome. After a crash
+`--resume` carries on from the private directory. `--address` prints an
+address of the wallet that pays for the vault.
+"""
+
+import argparse
+from dataclasses import replace
+from hashlib import sha256
+import json
+from pathlib import Path
+import time
+
+from lane_a.peer import PinnedTls, SignerStopped, request_peer
+from lane_a.signer import SignerProcess
+from lane_a.swap import (
+    ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock,
+    compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet, payout_policy,
+    payout_transaction, replace_private, require_peers, taproot_script, transaction_id,
+)
+from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
+from mock_release import Withdrawal
+from regtest import COIN, RegtestError, bitcoin_amount, public_key, require, synthetic_wif
+from regtest_taproot import REFUND_DELAY, import_vault_descriptor, sign_refund, vault_descriptor
+
+WALLET, REFUND_WALLET = "depositor", "depositor-refund"
+# How long the counterparty may take to answer the first request, in seconds.
+MEET_SECONDS = 300
+# A Zenon node whose frontier is older than this many seconds is not in step with its chain.
+ZENON_LAG_SECONDS = 120
+
+
+class PeerRefusal(RegtestError):
+    """The counterparty's reason for refusing a request."""
+
+
+class Depositor:
+    def __init__(self, config, terms, zenon, record):
+        self.terms, self.zenon, self.record = terms, zenon, record
+        self.state, self.signer_path = Path(config["state"]), config["signer"]
+        self.zenon_address = config["zenon_address"]
+        self.zenon_lag = config.get("zenon_lag_seconds", ZENON_LAG_SECONDS)
+        self.address = tuple(config["peer"])
+        identity = config["tls"]
+        self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False)
+        self.patience = Patience("depositor", config.get("poll_seconds", 5))
+        self.rpc = connect(config, terms)
+        open_wallet(self.rpc, WALLET)
+        open_wallet(self.rpc, REFUND_WALLET, blank=True)
+
+    def signer(self):
+        return SignerProcess(self.signer_path, "depositor", self.state)
+
+    def ask(self, op, **fields):
+        """The counterparty's answer to one request, on a connection of its own."""
+        line = json.dumps({"op": op, **fields}, separators=(",", ":")).encode("ascii") + b"\n"
+        response = request_peer(self.address, line, self.tls)
+        if not response.endswith(b"\n"):
+            raise OSError("The counterparty gave no answer")
+        response = json.loads(response)
+        require(isinstance(response, dict) and len(response) == 1, "The counterparty gave an invalid answer")
+        if "error" in response:
+            raise PeerRefusal(f"The counterparty refused {op}: {response['error']}")
+        return response["result"]
+
+    # Before the signature. Each step leaves its result in the record before the next one starts.
+
+    def meet(self):
+        """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
+        if "point" in self.record:
+            return
+        refund_wif = synthetic_wif()
+        refund_key = public_key(self.rpc, refund_wif)
+        with self.signer() as signer:
+            own_key = signer("public_key")["pubkey"]
+        deadline = time.monotonic() + MEET_SECONDS
+
+        def hello():
+            try:
+                return self.ask("hello", terms=self.terms.digest(), depositor_key=own_key, refund_key=refund_key,
+                                zenon_address=self.zenon_address)
+            except OSError as error:
+                require(time.monotonic() < deadline, "The counterparty did not answer")
+                raise NotYet(str(error)) from None
+        answer = self.patience.until(hello, NotYet)
+        counterparty_key = compressed_key(answer["counterparty_key"], "counterparty key")
+        point = hexadecimal(answer["point"], 32, "adaptor point")
+        payout_script = taproot_script(answer["payout_script"], "payout script")
+        vault = Vault.derive(self.rpc, own_key, counterparty_key, refund_key)
+        import_vault_descriptor(self.rpc, REFUND_WALLET, vault_descriptor(own_key, counterparty_key, refund_wif),
+                                vault.address)
+        self.record.update(counterparty_key=counterparty_key, point=point, payout_script=payout_script,
+                           refund_key=refund_key, vault_address=vault.address, vault_script=vault.script)
+
+    def fund(self):
+        """Pays the vault, and waits until a block holds the output."""
+        if "outpoint" not in self.record:
+            address = self.record["vault_address"]
+            funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 0,
+                                   {"fee_rate": 2 * self.terms.feerate}, True, wallet=WALLET)
+            signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET)
+            require(signed["complete"], "The wallet could not sign the funding")
+            decoded = self.rpc.call("decoderawtransaction", signed["hex"])
+            vault, = [output for output in decoded["vout"] if output["scriptPubKey"].get("address") == address]
+            require(vault["value"] * COIN == self.terms.vault_sats, "The wallet changed the vault's amount")
+            # Recorded before it is sent, so that a crash cannot leave an unknown vault behind.
+            self.record.update(outpoint={"txid": decoded["txid"], "vout": vault["n"]}, funding_tx=signed["hex"])
+        self.outpoint = self.record["outpoint"]
+        self.payout_tx = payout_transaction(self.outpoint, self.terms.vault_sats, self.record["payout_script"])
+        self.payout_txid = transaction_id(self.payout_tx)
+        if "funded_at" not in self.record:
+            if self.rpc.call("gettxout", self.outpoint["txid"], self.outpoint["vout"], True) is None:
+                self.rpc.call("sendrawtransaction", self.record["funding_tx"])
+            log("depositor", "FUNDING_SENT", **self.outpoint)
+            block = self.patience.until(lambda: confirmed_output(self.rpc, self.outpoint), OSError)
+            self.record.update(funded_at=block.height)
+            log("depositor", "FUNDED", height=block.height, block=block.block_hash)
+        self.watch = ChainWatch(self.rpc, self.record["funded_at"])
+
+    def before_refund(self, step):
+        """The result of `step`, which waiting may cure until a block could hold the refund. The payout ends the wait
+        too: if the counterparty's last answer got lost, it is how this party learns that its signature arrived."""
+        def attempt():
+            require(self.payout_block() is None and not self.watch.pending(self.payout_txid), "The payout is out")
+            funding = current_funding(self.rpc, self.outpoint)
+            require(self.rpc.call("getblockcount") + 1 < funding.height + REFUND_DELAY, "The refund can be sent")
+            return step()
+        return self.patience.until(attempt, (NotYet, OSError))
+
+    def named_lock(self):
+        ptlc_id = self.ask("lock")["ptlc_id"]
+        require_by_now(ptlc_id is not None, "The counterparty has not locked the ZNN")
+        return hexadecimal(ptlc_id, 32, "PTLC ID")
+
+    def check_lock(self):
+        """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund."""
+        require_peers(self.rpc)
+        lock = self.zenon.observe(self.record["ptlc_id"])
+        require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
+        require_by_now(self.zenon_lag is None or time.time() - lock.timestamp <= self.zenon_lag,
+                       "The Zenon node is behind its chain")
+        require_by_now(lock.expiry is not None, "The Zenon node does not hold the lock")
+        funding = replace(current_funding(self.rpc, self.outpoint), vault_script=self.record["vault_script"])
+        withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
+                                amount_sats=self.terms.vault_sats,
+                                recipient_script_pubkey=self.record["payout_script"])
+        require_lock_before_signing(
+            self.rpc, withdrawal, funding, approved_lock=lock, observe_lock=self.zenon.observe,
+            agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon_address, self.record["point"]),
+            budget=self.terms.refund, genesis=self.terms.bitcoin_genesis)
+        return lock
+
+    def sign(self):
+        self.before_refund(lambda: self.ask("funded", **self.outpoint))
+        self.record.update(ptlc_id=self.before_refund(self.named_lock))
+        lock = self.before_refund(self.check_lock)
+        log("depositor", "LOCK_ACCEPTED", ptlc_id=lock.ptlc_id, expiry=lock.expiry, now=lock.timestamp)
+        replace_private(self.state / "payout-policy",
+                        payout_policy(self.outpoint, self.terms.vault_sats, self.record["payout_script"]))
+        with self.signer() as signer:
+            nonce = signer("begin", peer_pubkey=self.record["counterparty_key"],
+                           refund_key=self.record["refund_key"][2:], point=self.record["point"],
+                           spend={"unsigned_tx": self.payout_tx, "vault_script": self.record["vault_script"],
+                                  "vault_sats": self.terms.vault_sats})["pubnonce"]
+            answer = self.before_refund(lambda: self.ask("round", pubnonce=nonce))
+            peer_nonce = hexadecimal(answer["pubnonce"], 66, "public nonce")
+            signer("sign", pubnonce=nonce, peer_pubnonce=peer_nonce)
+            # From the next request on, a crash must not lose the round. The signer keeps the adaptor signature on
+            # disk before it gives this party's partial signature.
+            self.record.update(round=nonce)
+            partial = signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=hexadecimal(
+                answer["partial_adaptor_sig"], 32, "partial signature"))["partial_adaptor_sig"]
+
+        def give():
+            # The counterparty could have stalled since the first check, so each attempt makes it again.
+            self.check_lock()
+            return self.ask("complete", pubnonce=peer_nonce, partial_adaptor_sig=partial)
+        self.before_refund(give)
+        log("depositor", "SIGNED", payout=self.payout_txid)
+
+    # After it, there are two ways out.
+
+    def payout_block(self):
+        return self.watch.find(self.payout_txid)
+
+    def settle(self):
+        """Claims the ZNN when the payout appears, or takes the BTC back at maturity."""
+        return self.patience.until(self.look, (OSError, RegtestError))
+
+    def look(self):
+        block = self.payout_block()
+        if block is not None or self.watch.pending(self.payout_txid):
+            outcome = self.claim(block)
+            if outcome is not None:
+                return outcome
+            # The ZNN is out of reach. Until a block holds the payout, the refund can still win the BTC.
+        for refund in self.record.get("refunds") or ():
+            block = self.watch.find(refund["txid"])
+            if block is not None and self.watch.tip - block[0] + 1 >= self.terms.refund.refund_confirmations:
+                outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
+                log("depositor", "REFUNDED", **outcome)
+                return outcome
+        funding = confirmed_output(self.rpc, self.outpoint)
+        if funding is not None and self.watch.tip + 1 >= funding.height + REFUND_DELAY:
+            self.send_refund()
+        return None
+
+    def claim(self, block):
+        """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
+        expired and the payout is not in a block."""
+        payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+        kept = self.state / f"presignature-{sha256(bytes.fromhex(self.record['round'])).hexdigest()}"
+        with SignerProcess(self.signer_path) as observer:
+            secret = observer("extract", **json.loads(kept.read_text(encoding="ascii")), confirmed_tx=payout)["secret"]
+        ptlc_id, seen = self.record["ptlc_id"], "mempool" if block is None else f"block {block[0]}"
+        outcome = {"status": "claimed", "txid": self.payout_txid, "seen": seen}
+        try:
+            outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, lambda: self.zenon.unlock(ptlc_id, secret),
+                                                 self.terms.refund.lock_confirmations, self.patience)
+        except ZenonRefusal as error:
+            lock = self.zenon.observe(ptlc_id)
+            require(lock.expiry is None or lock.timestamp >= lock.expiry, str(error))
+            if block is None:
+                return None
+            outcome.update(status="lost")
+        log("depositor", outcome["status"].upper(), **outcome)
+        return outcome
+
+    def send_refund(self):
+        """Sends the refund, and doubles its fee with each block that passes without it."""
+        refunds, tip = self.record.get("refunds") or [], self.watch.tip
+        fee = min(2 * refunds[-1]["fee"] if refunds else self.terms.first_refund_fee, self.terms.refund_fee_limit)
+        if not refunds or (tip > refunds[-1]["sent_at"] and fee > refunds[-1]["fee"]):
+            address = self.record.get("refund_address") or self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
+            raw = sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
+            refunds = [*refunds, {"txid": self.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
+                                  "sent_at": tip}]
+            # Recorded before it is sent, so that a restart still recognizes it in a block.
+            self.record.update(refund_address=address, refunds=refunds)
+        latest = refunds[-1]
+        if not self.watch.pending(latest["txid"]):
+            self.rpc.call("sendrawtransaction", latest["raw"])
+            log("depositor", "REFUND_SENT", txid=latest["txid"], fee=latest["fee"])
+
+    def run(self):
+        self.meet()
+        self.fund()
+        if "round" not in self.record:
+            try:
+                self.sign()
+            except WalletClosed:
+                raise
+            except Exception as error:
+                # Whatever went wrong, also a malformed answer, the BTC still has to come back.
+                log("depositor", "SIGNING_STOPPED", reason=str(error) or type(error).__name__)
+        return self.settle()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--config", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--resume", action="store_true", help="carry on with the swap in the private directory")
+    mode.add_argument("--address", action="store_true", help="print an address of the funding wallet and stop")
+    args = parser.parse_args()
+    config = json.loads(args.config.read_text(encoding="ascii"))
+    terms = Terms.load(config["terms"])
+    try:
+        if args.address:
+            rpc = connect(config, terms)
+            open_wallet(rpc, WALLET)
+            print(rpc.call("getnewaddress", "", "bech32m", wallet=WALLET))
+            return
+        record = SwapRecord(Path(config["state"]), resume=args.resume)
+        outcome = Depositor(config, terms, ZenonWallet(), record).run()
+    except (RegtestError, SignerStopped, WalletClosed, OSError, ValueError, KeyError) as error:
+        detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
+        parser.exit(1, f"Lane A depositor failed: {detail}\n")
+    print(json.dumps({"op": "outcome", **outcome}), flush=True)
+
+
+if __name__ == "__main__":
+    main()

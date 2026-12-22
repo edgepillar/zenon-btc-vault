@@ -4,17 +4,26 @@ from dataclasses import dataclass
 from math import ceil, exp
 from typing import Optional
 
-from regtest import require
+from regtest import RegtestError, require
 from regtest_taproot import REFUND_DELAY, current_funding_tip
 from withdrawal_authorization import REGTEST_GENESIS
 
-from .proofs import digest32
+from vault_evidence.proofs import digest32
 
 
 # The PTLC contract's point type for a BIP 340 key, which a Schnorr signature by the scalar opens.
 BIP340_POINT = 1
 # A Zenon node drops at most this many Momentums to follow a longer chain, LegacyMaxReorgDepth in go-zenon-v1.
 ZENON_REORG_MOMENTUMS = 30
+
+
+class NotYet(RegtestError):
+    """A check that a later look at the same swap can pass."""
+
+
+def require_by_now(condition, message):
+    if not condition:
+        raise NotYet(message)
 
 
 @dataclass(frozen=True)
@@ -174,10 +183,15 @@ def observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, 
     def require_current_lock():
         current = observe_lock(approved_lock.ptlc_id)
         require(current.expiry is not None, "The Zenon PTLC is absent from the current frontier")
-        require(current == approved_lock, "The approved Zenon PTLC observation changed")
+        require_by_now(current == approved_lock, "The approved Zenon PTLC observation changed")
 
     require_current_lock()
-    tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
+    best = rpc.call("getbestblockhash")
+    try:
+        tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
+    except RegtestError:
+        require_by_now(rpc.call("getbestblockhash") == best, "The Bitcoin tip moved during the check")
+        raise
     require_current_lock()
     return tip_height
 
@@ -201,7 +215,8 @@ def require_buried_lock(lock, confirmations):
     If it did, the counterparty could spend the same ZNN elsewhere on the other branch and still complete the
     payout. A node keeps every Momentum that has `ZENON_REORG_MOMENTUMS` others on top.
     """
-    require(lock.height - lock.lock_height + 1 >= confirmations, "The Zenon lock is not buried deeply enough to sign")
+    require_by_now(lock.height - lock.lock_height + 1 >= confirmations,
+                   "The Zenon lock is not buried deeply enough to sign")
 
 
 def require_lock_before_signing(rpc, withdrawal, funding, *, approved_lock, observe_lock, agreed, budget,
@@ -240,8 +255,8 @@ def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observ
     confirmation and observation.
     """
     tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
-    require(tip_height - funding.height + 1 >= budget.funding_confirmations,
-            "The vault's funding is not buried deeply enough to reveal the secret")
+    require_by_now(tip_height - funding.height + 1 >= budget.funding_confirmations,
+                   "The vault's funding is not buried deeply enough to reveal the secret")
     refund_height = funding.height + REFUND_DELAY
     payout_ready_height = tip_height + budget.bitcoin_inclusion_blocks + budget.payout_confirmations - 1
     require(payout_ready_height < refund_height, "Bitcoin payout confirmation budget reaches CSV maturity")

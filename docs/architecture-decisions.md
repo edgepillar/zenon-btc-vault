@@ -154,10 +154,11 @@ neither a constant-time backend nor an audit; raising it is a code change to
 review with both. The Lane A regtest writes the file for
 both parties and checks that each refuses a spend of another value or to another
 address. The counterparty keeps the
-adaptor secret only in process memory. If it stops after the Zenon lock exists,
-the swap cannot complete, and both sides recover through the CSV refund and the
-PTLC reclaim after their timeouts. In the Lane A regtest the counterparty runs
-as its own [party process](../vault_evidence/lane_a_peer.py), which the
+adaptor secret only in process memory. If its signer stops after the Zenon lock
+exists and before both have signed, the swap cannot complete, and both sides
+recover through the CSV refund and the PTLC reclaim after their timeouts. In the
+Lane A regtest the counterparty runs
+as its own [party process](../lane_a/peer.py), which the
 depositor reaches only over mutual TLS 1.3. The connection offers only the
 signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
 the counterparty's operator can create the secret, adapt or abort, and the
@@ -263,7 +264,7 @@ and the late payout then confirms.
 
 The checks before the payout's completion do not cover this, because the
 counterparty runs them. So the depositor now checks the order itself
-[before it signs](../vault_evidence/lane_a_timing.py). It counts the blocks
+[before it signs](../lane_a/timing.py). It counts the blocks
 until its refund is mature, adds blocks for inclusion and confirmation, and
 asks how long they take in all but a small share of cases, if blocks arrive
 independently at a slow average rate. The lock must run longer than that and
@@ -329,11 +330,57 @@ The sponsor coin must therefore cover a fee for the payout and 1,000 vB at the
 rate that confirms in time, about four times the ordinary fee. Nothing larger
 can hold the payout back: a package that paid that rate would confirm it at the
 stranger's cost.
-[Fee and depth checks](../vault_evidence/lane_a_timing.py) ·
+[Fee and depth checks](../lane_a/timing.py) ·
 [Hostile child scenario](../tests/regtest_lane_a_timing.py)
 
 A deeper funding and more time for the payout need a longer CSV delay, and that
 needs a [longer Zenon lock](#lane-a-lock-order).
+
+## Lane A operators
+
+Each party has a program of its own, the [depositor](../lane_a/depositor.py)
+and the [counterparty](../lane_a/counterparty.py), which works with that party's
+own Bitcoin node, Zenon wallet, signer and private directory. Both read the same
+terms, and they meet only on the counterparty's mutual TLS port. What one says
+about a chain, such as where the vault or the lock is, is a hint that the other
+looks up for itself. Each builds the payout from the terms and the funded
+output, so neither has to judge a transaction that the other proposes.
+
+A program notes each step before it takes the next one, and after a crash it
+goes on from there. What is left to do depends on how far the swap had come:
+
+| The program stops | After its restart |
+| --- | --- |
+| Depositor, before it gave its signature | It takes the BTC back at maturity. |
+| Depositor, afterwards | It claims the ZNN if the payout appears, and otherwise takes the BTC back. |
+| Counterparty, before both had signed | The secret is lost. It reclaims the ZNN when the lock expires. |
+| Counterparty, afterwards | It has kept the payout and sends it if it still fits before the refund. |
+| Counterparty, while it sent the payout | The secret counts as public, whether or not the node got the payout. |
+
+The last line marks the point of no return. Before it, a failed check ends the
+swap: the counterparty deletes the payout and waits for its ZNN. After it, the
+depositor may hold both the secret and the ZNN, so the payout goes out however
+late it is, and the program stops only when the lock has expired unopened or the
+refund is buried.
+
+Fees rise when blocks pass without the transaction. The payout starts at the
+agreed rate and goes to the [full fee](#lane-a-disclosure) after one block. The
+refund starts at twice the agreed rate and doubles with each block, up to half
+the vault.
+
+The [regtest](../tests/regtest_lane_a_operators.py) connects three Bitcoin
+nodes: one mines, and each party has one, the counterparty's as the other user
+in the other network namespace. It kills a program after its Zenon wallet has
+acted and before the program has the answer: the counterparty when it has locked
+the ZNN and before it sends the payout, the depositor when it has claimed the
+ZNN. Each time both parties end with what their outcome says, to the sat. Cases
+that real nodes cannot be made to show on demand, such as a hostile answer or a
+reorganization between two looks, run against
+[nodes in memory](../tests/lane_a_fakes.py).
+
+The test stands in for both Zenon wallets. A real one would have to answer the
+same requests and remember, after a crash of its own, which locks it created and
+closed.
 
 ## Lane A adaptor backend
 

@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from vault_evidence.lane_a_peer import MAX_LINE, PinnedTls, request_peer
+from lane_a.peer import MAX_LINE, PinnedTls, request_peer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,7 +39,7 @@ class PartyTests(unittest.TestCase):
         signer.write_text(f"#!{sys.executable}\n" + FAKE_SIGNER)
         signer.chmod(0o700)
         self.party = subprocess.Popen(
-            [sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", str(signer), "counterparty",
+            [sys.executable, "-B", "-m", "lane_a.peer", str(signer), "counterparty",
              directory.name, *options], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         )
         self.addCleanup(self.stop, self.party)
@@ -190,7 +190,7 @@ class PartyTests(unittest.TestCase):
 
 def refused_options(*options):
     """What the party prints when it refuses its options."""
-    party = subprocess.run([sys.executable, "-B", "-m", "vault_evidence.lane_a_peer", "signer", "counterparty",
+    party = subprocess.run([sys.executable, "-B", "-m", "lane_a.peer", "signer", "counterparty",
                             "state", *map(str, options)], cwd=ROOT, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
     return party.returncode, party.stdout, party.stderr

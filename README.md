@@ -31,6 +31,8 @@ The Taproot fixture uses Bitcoin Core's MuSig2 wallets, a depositor-only relativ
 
 Three [Lane A Signet pilots](docs/lane-a-signet-pilot.md) ran the adaptor swap's Bitcoin leg on the public Signet on 21 and 22 December 2026. In each, the zero-fee TRUC parent and its P2A child confirmed in the next Signet block, the scalar in the confirmed witness opened the Zenon lock, and a second vault's CSV refund confirmed at maturity. In the later two, a fee bump replaced the child while the package waited in the public mempool. The third locked the ZNN long enough that the depositor's refund confirms first. The Zenon leg ran on an isolated go-zenon-v1 node.
 
+A single driver played both parties in those pilots. By now each has [a program of its own](docs/architecture-decisions.md#lane-a-operators), with its own Bitcoin node, that goes on after a crash.
+
 The [Zeno contract authorization fixture](research/zeno-contract-authorization/README.md) uses a deployed immutable WASM contract on an isolated devnet. It verifies the stored Bitcoin target commitment under a selected Momentum checkpoint before mining the exact registered release on Bitcoin regtest.
 
 The [Zeno devnet batch experiment](research/zeno-batch-proof/README.md) captures three ordered calls in one batch and supplies the full transition to a Ziren execution-proof workflow.

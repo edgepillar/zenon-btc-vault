@@ -222,16 +222,17 @@ def linger(connection, limit=65_536, seconds=1):
         return
 
 
-def serve_peer(signer, connection, timeout=PEER_TIMEOUT):
+def serve_peer(respond, connection, timeout=PEER_TIMEOUT):
     """Answer one peer connection until it closes, sends an oversize line or
-    leaves a request unfinished for `timeout` seconds."""
+    leaves a request unfinished for `timeout` seconds. `respond` gives the
+    response to a line, and whether the connection can go on."""
     with connection:
         requests = LineReader(connection, timeout)
         while True:
             line = requests.readline()
             if not line:
                 return
-            response, going_on = answer(signer, line, PEER_REQUESTS)
+            response, going_on = respond(line)
             connection.settimeout(timeout)
             connection.sendall(response)
             if not going_on:
@@ -239,7 +240,7 @@ def serve_peer(signer, connection, timeout=PEER_TIMEOUT):
                 return
 
 
-def listen_for_peers(signer, listener, stopped, timeout=PEER_TIMEOUT, tls=None):
+def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None):
     """Serve one peer connection at a time.
 
     With `tls`, each connection authenticates in a thread of its own before
@@ -251,7 +252,7 @@ def listen_for_peers(signer, listener, stopped, timeout=PEER_TIMEOUT, tls=None):
     def serve(connection):
         try:
             with serving:
-                serve_peer(signer, connection, timeout)
+                serve_peer(respond, connection, timeout)
         except SignerStopped:
             stopped.set()
         except OSError:
@@ -341,7 +342,8 @@ def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOU
             responses.write((json.dumps({"port": listener.getsockname()[1]}) + "\n").encode("ascii"))
             responses.flush()
             peers = threading.Thread(target=listen_for_peers, daemon=True,
-                                     args=(signer, listener, stopped, peer_timeout, tls))
+                                     args=(lambda line: answer(signer, line, PEER_REQUESTS), listener, stopped,
+                                           peer_timeout, tls))
             peers.start()
             try:
                 serve_operator(signer, requests, responses)
