@@ -1,0 +1,65 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-22",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [
+  {
+   "artifact_id": 17514058126,
+   "artifact_name": "lane-a-signet-pilot",
+   "asset": "17514058126-lane-a-signet-pilot.zip",
+   "bytes": 2242,
+   "sha256": "5ceb95ed8aaae834d651330f04ec9a1f61da9ce75b65ffe5cc9a21a950b947a4",
+   "created_at": "2026-12-22T05:22:46Z",
+   "original_expires_at": "2027-03-22T04:40:54Z",
+   "workflow_run_id": 50974125448,
+   "workflow_run_head_sha": "d65dbc7bb6922d7e94de3ad386aff14ed0321234",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/50974125448/artifacts/17514058126",
+   "selection": "go test output of a cited pilot run",
+   "referenced_by": [
+    "docs/lane-a-signet-pilot.md"
+   ],
+   "sha256_pinned_in": []
+  }
+ ],
+ "logs": [
+  {
+   "run": 50973985500,
+   "attempt": 1,
+   "asset": "50973985500-attempt-1-logs.zip",
+   "bytes": 59583,
+   "sha256": "7e38c804b7f7a2d84670d3bb93e39b3db0f1209628aedf4767cb07828eef2d95",
+   "files": 16,
+   "unpacked_bytes": 311741,
+   "workflow": "lane-a-ptlc.yml",
+   "event": "push",
+   "head_sha": "d65dbc7bb6922d7e94de3ad386aff14ed0321234",
+   "created_at": "2026-12-22T04:39:57Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/50973985500"
+  },
+  {
+   "run": 50974125448,
+   "attempt": 1,
+   "asset": "50974125448-attempt-1-logs.zip",
+   "bytes": 42625,
+   "sha256": "07350eb26282fdf787952df7430c81e7ae58ec60a267dd8fd6f47a9f4f8441c4",
+   "files": 18,
+   "unpacked_bytes": 158956,
+   "workflow": "lane-a-signet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "d65dbc7bb6922d7e94de3ad386aff14ed0321234",
+   "created_at": "2026-12-22T04:40:52Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/50974125448"
+  }
+ ]
+}

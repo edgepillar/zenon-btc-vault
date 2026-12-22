@@ -29,9 +29,9 @@ The fee fixture checks a zero-fee parent and recipient-signed child in an unsubm
 
 The Taproot fixture uses Bitcoin Core's MuSig2 wallets, a depositor-only relative refund, and a zero-fee version 3 parent. A relayer spends the P2A anchor using its own confirmed coin, so the fixed recipient receives the full registered amount. The fixture advances Bitcoin before authorizing a release and exercises both replacement orders at refund maturity. [Taproot regtest profile](docs/withdrawal-policy.md#taproot-regtest-profile)
 
-Three [Lane A Signet pilots](docs/lane-a-signet-pilot.md) ran the adaptor swap's Bitcoin leg on the public Signet on 21 and 22 December 2026. In each, the zero-fee TRUC parent and its P2A child confirmed in the next Signet block, the scalar in the confirmed witness opened the Zenon lock, and a second vault's CSV refund confirmed at maturity. In the later two, a fee bump replaced the child while the package waited in the public mempool. The third locked the ZNN long enough that the depositor's refund confirms first. The Zenon leg ran on an isolated go-zenon-v1 node.
+Four [Lane A Signet pilots](docs/lane-a-signet-pilot.md) ran the adaptor swap's Bitcoin leg on the public Signet on 21 and 22 December 2026. In each, the zero-fee TRUC parent and its P2A child confirmed in the next Signet block, and the scalar in the payout's witness opened the Zenon lock. The Zenon leg ran on an isolated go-zenon-v1 node.
 
-A single driver played both parties in those pilots. By now each has [a program of its own](docs/architecture-decisions.md#lane-a-operators), with its own Bitcoin node, that goes on after a crash.
+In the first three pilots a second vault's CSV refund confirmed at maturity. In two of them a fee bump replaced the child while the package waited in the public mempool. In the fourth, each party had [a program of its own](docs/architecture-decisions.md#lane-a-operators) with its own Bitcoin node. Both programs were killed on the way and finished the swap after a restart.
 
 The [Zeno contract authorization fixture](research/zeno-contract-authorization/README.md) uses a deployed immutable WASM contract on an isolated devnet. It verifies the stored Bitcoin target commitment under a selected Momentum checkpoint before mining the exact registered release on Bitcoin regtest.
 
