@@ -100,19 +100,20 @@ class PeerHost:
     signer: Path
     bitcoind: Optional[Path] = None
     wallet: Optional[Path] = None
+    daemon: Optional[Path] = None
     prefix: tuple = ()
     enter: tuple = ()
     user: Optional[str] = None
 
     @classmethod
-    def find(cls, signer, home, bitcoind=None, wallet=None):
+    def find(cls, signer, home, bitcoind=None, wallet=None, daemon=None):
         user = os.environ.get("LANE_A_PEER_USER")
         if not user:
-            return cls("127.0.0.1", "127.0.0.1", str(home), ROOT, Path(signer), bitcoind, wallet)
+            return cls("127.0.0.1", "127.0.0.1", str(home), ROOT, Path(signer), bitcoind, wallet, daemon)
         install = Path(os.environ["LANE_A_PEER_INSTALL"])
         return cls(
             os.environ["LANE_A_PEER_HOST"], os.environ["LANE_A_RUNNER_HOST"], os.environ["LANE_A_PEER_HOME"],
-            install, install / "lane-a-adaptor", install / "bitcoind", install / "lane-a-wallet",
+            install, install / "lane-a-adaptor", install / "bitcoind", install / "lane-a-wallet", install / "znnd",
             ("sudo", "-n", "-u", user, "--"),
             ("sudo", "-n", "ip", "netns", "exec", user, "setpriv", f"--reuid={user}", f"--regid={user}",
              "--init-groups", "--no-new-privs"), user)

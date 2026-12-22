@@ -125,8 +125,8 @@ class FailureTests(unittest.TestCase):
         outcomes = {"depositor": {"status": "claimed"}, "counterparty": {"status": "paid"}}
         with patch("tests.lane_a_operators.operators", return_value=nullcontext(parties)), \
                 patch("tests.lane_a_operators.run_programs", side_effect=error, return_value=outcomes), \
-                patch("tests.lane_a_operators.check_bitcoin"), patch("builtins.print"):
-            run_swap(self.network, None, None, None, "payout")
+                patch("tests.lane_a_operators.check_bitcoin"):
+            run_swap(self.network, None, None, self.zenon, "payout")
 
     def test_the_coins_go_back_after_a_failure_too(self):
         for error in (None, RegtestError("a program failed")):
@@ -154,7 +154,18 @@ class FailureTests(unittest.TestCase):
             outcomes = {"depositor": {"status": status}, "counterparty": {"status": "any"}}
             with self.subTest(status=status):
                 self.assertEqual(self.programs(lambda party: outcomes[party.name]), outcomes)
-                self.assertEqual(self.zenon.ask.call_count, skips)
+                self.assertEqual(self.zenon.skip.call_count, skips)
+
+    def test_the_counterparty_does_not_wait_half_a_day_for_the_lock_to_expire(self):
+        self.zenon.skip.return_value = False
+
+        def play(party):
+            if party.name == "depositor":
+                return {"status": "refunded"}
+            self.assertTrue(party.ended.wait(30))
+            raise RegtestError("The counterparty's program failed")
+        with self.assertRaisesRegex(RegtestError, "counterparty's program failed"):
+            self.programs(play)
 
     def test_the_counterparty_does_not_wait_for_a_depositor_that_failed(self):
         def play(party):
@@ -163,7 +174,7 @@ class FailureTests(unittest.TestCase):
             raise RegtestError(f"The {party.name}'s program failed")
         with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
             self.programs(play)
-        self.zenon.ask.assert_called_once()
+        self.zenon.skip.assert_called_once()
 
     def test_a_scenario_whose_kill_did_not_happen_proves_nothing(self):
         with self.assertRaisesRegex(RegtestError, "outlived the scenario's kill"):

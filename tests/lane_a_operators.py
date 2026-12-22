@@ -10,9 +10,9 @@ programs, node and files belong to another user in another network namespace.
 
 The Go test runs an isolated Zenon network and starts one of the two modules.
 It gives each party a Zenon node of its own, and each new Zenon account what
-the swap needs. A scenario can kill a program when its wallet has carried out a
-request and before the program has the answer, and start it again with
-`--resume`.
+the swap needs. `tests.lane_a_zenon_daemons` can do the same without the test. A
+scenario can kill a program when its wallet has carried out a request and before
+the program has the answer, and start it again with `--resume`.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -224,19 +224,21 @@ class Party:
         operator.run("mkdir", "-m", "700", str(self.state))
         self.certificate, self.key = operator.make_identity(name)
 
-    def open_account(self, network, zenon, amount, kill_at):
-        """Makes a Zenon key, gets a Zenon node, and sees the amount arrive in the key's account. Returns the command
-        that starts the wallet for the party's program."""
+    def make_account(self):
+        """Makes the party's Zenon key."""
+        self._zenon_key = ["-keyfile", str(self.operator.home / "zenon.key"),
+                           "-password-file", str(self.operator.write("zenon.password", secrets.token_hex(16)))]
+        self.account = self._output([*self.enter, str(self.wallet), "-create", *self._zenon_key], "Zenon wallet")
+
+    def open_wallet(self, network, node, kill_at):
+        """Receives what the party's Zenon node says is still to come. Returns the command that starts the wallet for
+        the party's program."""
         journal = self.operator.home / "zenon"
         self.operator.run("mkdir", "-m", "700", str(journal))
-        key = ["-keyfile", str(self.operator.home / "zenon.key"),
-               "-password-file", str(self.operator.write("zenon.password", secrets.token_hex(16)))]
-        address = self._output([*self.enter, str(self.wallet), "-create", *key], "Zenon wallet")
-        account = zenon.ask("fund", party=self.name, address=address, amount=amount)
-        command = [str(self.wallet), "-rpc", account["rpc"], "-chain", str(network.terms.zenon_chain_id), *key,
-                   "-state", str(journal), *network.wallet_options]
-        if account["payment"] is not None:
-            self._output([*self.enter, *command, "-receive", account["payment"]], "Zenon wallet")
+        command = [str(self.wallet), "-rpc", node["rpc"], "-chain", str(network.terms.zenon_chain_id),
+                   *self._zenon_key, "-state", str(journal), *network.wallet_options]
+        if node["payment"] is not None:
+            self._output([*self.enter, *command, "-receive", node["payment"]], "Zenon wallet")
         return command if kill_at is None else self.python("-c", TAP, kill_at, str(self.mark), *command)
 
     def configure(self, network, node, other, **settings):
@@ -291,14 +293,34 @@ class Zenon:
     """The isolated Zenon network, and the parties' wallet program. The network's operator is the Go test, which takes
     one request at a time on standard output and answers on standard input."""
 
+    daemon = None
+
     def __init__(self, wallet):
         self.wallet = wallet
 
-    def ask(self, op, **fields):
+    def _ask(self, op, **fields):
         print(json.dumps({"op": op, **fields}), flush=True)
         line = sys.stdin.readline(16_385)
         require(line.endswith("\n"), "The Zenon side has ended")
         return json.loads(line)
+
+    @contextmanager
+    def nodes(self, network, operator, host, funds):
+        """Gives each party a node, and its account what the swap needs. Yields each node's URL with the payment that
+        the account still has to receive."""
+        yield [self._ask("fund", party=party.name, address=party.account, amount=amount) for party, amount in funds]
+
+    def restart(self, party):
+        """The node of a party whose program was killed stays up. The Go tests of the wallet take it away."""
+
+    def skip(self, seconds):
+        """Lets time pass at once, if it can. Returns whether it did."""
+        self._ask("skip", seconds=seconds)
+        return True
+
+    def finish(self, outcomes):
+        """The Go test checks the outcomes against the network."""
+        print(json.dumps({"op": "result", **outcomes}), flush=True)
 
 
 @contextmanager
@@ -306,7 +328,7 @@ def operators(network, signer, bitcoind, zenon=None, kills=None):
     """The depositor and the counterparty, each ready to run its program, or without a Zenon network only its Bitcoin
     wallet. Their Bitcoin nodes and that of the third operator follow the network."""
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-        host = PeerHost.find(signer, directory, bitcoind, zenon and zenon.wallet)
+        host = PeerHost.find(signer, directory, bitcoind, zenon and zenon.wallet, zenon and zenon.daemon)
         owners = [Operator(directory), Operator(directory), Operator(host.home, host.prefix)]
         for owner in owners:
             stack.callback(owner.close)
@@ -322,8 +344,14 @@ def operators(network, signer, bitcoind, zenon=None, kills=None):
         nodes = [node(owners[1], (), bitcoind, network.party_options("127.0.0.1")),
                  node(owners[2], host.enter, host.bitcoind, network.party_options(host.runner))]
         address = [host.address, free_port()]
-        wallets = [None if zenon is None else party.open_account(network, zenon, amount, kills.get(party.name))
-                   for party, amount in ((depositor, 0), (counterparty, int(network.terms.znn_amount)))]
+        wallets = [None, None]
+        if zenon:
+            for party in (depositor, counterparty):
+                party.make_account()
+            funds = [(depositor, 0), (counterparty, int(network.terms.znn_amount))]
+            zenon_nodes = stack.enter_context(zenon.nodes(network, owners[0], host, funds))
+            wallets = [party.open_wallet(network, zenon_node, kills.get(party.name))
+                       for (party, _), zenon_node in zip(funds, zenon_nodes)]
         depositor.configure(network, nodes[0], counterparty, peer=address, zenon_wallet=wallets[0])
         counterparty.configure(network, nodes[1], depositor, listen=address, zenon_wallet=wallets[1])
         for party in (depositor, counterparty):
@@ -357,6 +385,7 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
         require((outcome is None) == (kill_at is not None), f"The {party.name}'s program outlived the scenario's kill")
         if outcome is None:
             note("PROGRAM_KILLED", party=party.name, at=kill_at)
+            zenon.restart(party)
             if scenario in RECLAIMED:
                 # Nobody can complete the payout now. What is left is to wait for blocks.
                 network.hurried = True
@@ -370,11 +399,11 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
     if deposit.exception() or deposit.result()["status"] != "claimed":
         # The counterparty waits half a day for the lock to expire. That can happen in any scenario, if blocks come
         # too fast for the payout or the depositor's program fails.
-        zenon.ask("skip", seconds=network.terms.lock_seconds)
-    if deposit.exception() and wait([payout], timeout=240 * network.poll_seconds).not_done:
-        # It waits for something that only the depositor can do.
-        counterparty.end_program()
-        wait([payout])
+        skipped = zenon.skip(network.terms.lock_seconds)
+        if (deposit.exception() or not skipped) and wait([payout], timeout=240 * network.poll_seconds).not_done:
+            # It waits for that half a day, or for something that only the depositor can do.
+            counterparty.end_program()
+            wait([payout])
     outcomes = {"depositor": deposit.result(), "counterparty": payout.result()}
     network.hurried = True
     return outcomes
@@ -444,4 +473,4 @@ def run_swap(network, signer, bitcoind, zenon, scenario):
             returns = [pool.submit(give_back, network, party) for party in parties]
         for task in (blocks, *returns):
             task.result()
-    print(json.dumps({"op": "result", **outcomes}), flush=True)
+        zenon.finish(outcomes)
