@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 import time
 import unittest
@@ -49,10 +50,10 @@ class DepositorTestCase(ProgramTestCase):
             **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
             outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
 
-    def start(self, record, *, lag=None):
+    def start(self, record, *, lag=None, terms=TERMS):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
                   "bitcoin_peers": 1, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
-        return Depositor(config, TERMS, self.zenon, record)
+        return Depositor(config, terms, self.zenon, record)
 
     def pay_out(self):
         self.bitcoin.mempool.append(PAYOUT_TXID)
@@ -406,6 +407,34 @@ class DepositorTests(DepositorTestCase):
                 self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
                                  (status, ["The Zenon node is down"]))
                 self.assertEqual(self.bitcoin.sent, [f"raw-{refund(FIRST_FEE)}"])
+
+    def test_with_the_btc_back_it_leaves_the_znn_alone(self):
+        """It knows the secret, and its Zenon node comes back at the same time as the refund's block."""
+        self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
+                      lambda: (self.bitcoin.mine(refund(FIRST_FEE)), self.zenon.come_back())]
+        self.assertEqual((self.program().run()["status"], self.zenon.closings), ("refunded", 0))
+        # The same while the refund still lacks confirmations.
+        self.again()
+        terms = replace(TERMS, refund=replace(TERMS.refund, refund_confirmations=2))
+        self.signer.combine("0a" * 66, "b1" * 32)
+        record = self.record(**HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault",
+                             vault_script=VAULT_SCRIPT, outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101,
+                             round="0a" * 66, ptlc_id=PTLC_ID)
+        self.pay_out()
+        self.zenon.go_down()
+        self.mature()
+        self.steps = [lambda: (self.bitcoin.mine(refund(FIRST_FEE)), self.zenon.come_back()), None, self.bitcoin.mine]
+        self.assertEqual((self.start(record, terms=terms).run()["status"], self.zenon.closings), ("refunded", 0))
+        self.assertEqual(self.steps, [])
+
+    def test_a_refund_that_wins_after_the_claim_is_named(self):
+        """It was on its way when the Zenon node came back."""
+        self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature, self.zenon.come_back,
+                      lambda: (self.zenon.go_down(), self.bitcoin.mine(refund(FIRST_FEE))), None, self.zenon.come_back,
+                      lambda: self.zenon.advance(30)]
+        outcome = self.program().run()
+        self.assertEqual((outcome["status"], outcome["refund"], self.bitcoin.sent),
+                         ("claimed", refund(FIRST_FEE), [f"raw-{refund(FIRST_FEE)}"]))
 
     def test_without_its_zenon_wallet_it_stops(self):
         with patch.object(self.zenon, "observe", side_effect=WalletClosed), self.assertRaises(WalletClosed):
