@@ -418,9 +418,16 @@ class PayoutTests(CounterpartyTestCase):
                 self.assertEqual((self.resume()["status"], self.reasons("WAITING_TO_RECLAIM")), (status, [REFUNDED]))
 
     def test_a_lock_that_the_chain_dropped_ends_the_swap(self):
-        self.steps = [self.zenon.vanish, self.zenon.expire]
+        self.steps = [self.zenon.drop_lock, self.zenon.expire]
         outcome = self.resume()
         self.assertEqual((outcome["status"], self.bitcoin.sent), ("never_locked", []))
+
+    def test_it_reclaims_the_lock_that_a_reorganization_has_put_in_the_place_of_its_own(self):
+        """The wallet had replaced its first block for the lock, and the longer chain holds that one."""
+        self.steps = [lambda: setattr(self.zenon, "ptlc_id", "cf" * 32), self.zenon.expire, None,
+                      lambda: self.zenon.advance(30)]
+        outcome = self.resume_without("payout")
+        self.assertEqual((outcome["status"], outcome["ptlc_id"], self.zenon.closings), ("reclaimed", "cf" * 32, 1))
 
     def test_an_expired_lock_is_reclaimed_and_the_payout_forgotten(self):
         self.bitcoin.mine()
@@ -437,6 +444,10 @@ class PayoutTests(CounterpartyTestCase):
 
     def test_after_a_crash_before_the_lock_there_is_nothing_to_do(self):
         self.assertEqual(self.resume_without("ptlc_id", "payout", "expiry"), {"status": "nothing_locked"})
+        # The program had asked for the lock, but the chain holds none.
+        self.again()
+        self.zenon.drop_lock()
+        self.assertEqual(self.resume_without("ptlc_id", "payout"), {"status": "nothing_locked"})
 
     def resume_without(self, *names):
         self.zenon.open = True

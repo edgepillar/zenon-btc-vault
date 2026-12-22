@@ -316,22 +316,28 @@ class Counterparty:
             self.closed = True
             self.signer("abort")
             self.record.update(payout=None, gave_up=reason)
-        ptlc_id, expiry = self.record["ptlc_id"], self.record["expiry"]
-        log("counterparty", "WAITING_TO_RECLAIM", reason=reason, ptlc_id=ptlc_id, expiry=expiry)
+        expiry = self.record["expiry"]
+        log("counterparty", "WAITING_TO_RECLAIM", reason=reason, ptlc_id=self.record["ptlc_id"], expiry=expiry)
         self.patience.until(lambda: True if self.zenon.timestamp() >= expiry else None, OSError)
 
         def close():
+            ptlc_id = self.record["ptlc_id"]
             try:
-                return {"status": "reclaimed", "zenon_reclaim": close_lock(
+                return {"status": "reclaimed", "ptlc_id": ptlc_id, "zenon_reclaim": close_lock(
                     self.zenon, ptlc_id, lambda: self.zenon.reclaim(ptlc_id), self.terms.refund.lock_confirmations,
                     self.patience)}
             except ZenonRefusal:
                 if self.zenon.observe(ptlc_id).expiry is not None:
                     raise
+                # The wallet can have signed the lock twice, and a reorganization can put one in the other's place.
+                found = self.zenon.find_lock(self.record["point"])
+                if found not in (None, ptlc_id):
+                    self.record.update(ptlc_id=found)
+                    raise
                 # Only the depositor could open the lock, with the secret of a payout that was sent. Without one,
                 # the Zenon chain has dropped the lock, and the ZNN never left this wallet.
-                return {"status": "lost" if self.record.get("sent") else "never_locked"}
-        outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "ptlc_id": ptlc_id, "reason": reason}
+                return {"status": "lost" if self.record.get("sent") else "never_locked", "ptlc_id": ptlc_id}
+        outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "reason": reason}
         log("counterparty", outcome["status"].upper(), **outcome)
         return outcome
 
