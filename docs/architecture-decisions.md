@@ -146,8 +146,8 @@ and `secp 0.7.0` with the `secp256k1` backend for the regtest prototype.
 Production signers need a constant-time backend and a version-matched audit of
 adaptor operations and nonce handling. A signer begins a payout only as its
 `payout-policy` file allows: the file, which its operator writes for the agreed
-swap, names the vault output, its value and the recipient's script, and without
-it the signer refuses to begin. Since the release spends the whole output, the
+swap, names the vault output, its value, the recipient's script and the delay of
+the depositor's refund, and without it the signer refuses to begin. Since the release spends the whole output, the
 value check also fixes the payout amount. No policy can allow more than 1 BTC.
 That limit is a constant of the signer, not a setting, because the prototype has
 neither a constant-time backend nor an audit; raising it is a code change to
@@ -181,6 +181,26 @@ open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.
+
+The signer also enforces three things that a careless or hostile coordinator
+could otherwise get wrong:
+- **The vault's script tree.** Each signer builds the only allowed tree itself,
+  one leaf with the depositor's refund key and the agreed delay, and refuses a
+  vault whose output key does not match. It once took the tree's Merkle root
+  from the other side. A root can hide a second leaf that the depositor can
+  spend at once. The depositor could then take the BTC back as soon as the
+  payout reveals the scalar, and the ZNN as well.
+- **The order of the partial signatures.** The depositor extracts the scalar from
+  the final signature with the adaptor signature, which takes the counterparty's
+  partial signature. So its signer holds its own partial back until the
+  counterparty's has verified. The counterparty may give its own first, since
+  only it can complete the payout.
+- **A durable adaptor signature.** Before the depositor's partial leaves, the
+  signer writes the adaptor signature to its private directory. The extraction
+  reads that file, so a depositor that stops after signing still claims the ZNN.
+  It must keep the file until the vault output is spent, for a discarded round
+  too.
+
 `libsecp256k1-zkp` has no tagged release and uses a different adaptor
 construction, so it cannot replace the prototype backend as a drop-in.
 [Lane A adaptor backend](#lane-a-adaptor-backend) records the evaluation.

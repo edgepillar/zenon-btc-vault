@@ -18,7 +18,7 @@ class OperatorTests(unittest.TestCase):
         path = party.write("payout-policy", allow_payout({"txid": "11" * 32, "vout": 1}, 2_500, "5120"))
         self.assertEqual([entry.stat().st_mode & 0o777 for entry in (party.home, path)], [0o700, 0o600])
         self.assertEqual(json.loads(party.read("payout-policy")),
-                         {"outpoint": "11" * 32 + ":1", "sats": 2_500, "script": "5120"})
+                         {"outpoint": "11" * 32 + ":1", "sats": 2_500, "script": "5120", "refund_delay": 6})
         with self.assertRaisesRegex(RegtestError, "could not run cat"):
             party.read("missing")
         party.close()

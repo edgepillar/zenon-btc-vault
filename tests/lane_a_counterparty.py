@@ -19,6 +19,7 @@ import sys
 import tempfile
 
 from regtest import RegtestError, require
+from regtest_taproot import REFUND_DELAY
 from vault_evidence import lane_a_peer
 from vault_evidence.lane_a_peer import PEER_REQUESTS, PinnedTls, request_peer
 
@@ -130,9 +131,11 @@ def require_apart(depositor, counterparty, depositor_state):
             "One party can read the other's files")
 
 
-def allow_payout(outpoint, sats, script):
-    """A policy file's text: one agreed vault output, of its whole value, to the agreed recipient."""
-    policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script}
+def allow_payout(outpoint, sats, script, refund_delay=REFUND_DELAY):
+    """A policy file's text: one agreed vault output, of its whole value, to the agreed recipient, from a vault
+    whose only script path is the depositor's refund after the agreed delay."""
+    policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script,
+              "refund_delay": refund_delay}
     return json.dumps(policy) + "\n"
 
 
@@ -156,8 +159,8 @@ class Counterparty:
     def __call__(self, op, **fields):
         return (self.peer if op in PEER_REQUESTS else self._own)(op, **fields)
 
-    def allow_payout(self, outpoint, sats, script):
-        self._operator.write("state/payout-policy", allow_payout(outpoint, sats, script))
+    def allow_payout(self, *terms, **changes):
+        self._operator.write("state/payout-policy", allow_payout(*terms, **changes))
 
 
 @contextmanager

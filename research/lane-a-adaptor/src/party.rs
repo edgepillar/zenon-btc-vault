@@ -1,8 +1,13 @@
 use crate::{
     bytes, checked_presig, even_point, write_witness, CheckedSpend, Result, Spend, MAX_VAULT_SATS,
 };
+use bitcoin::consensus::serialize;
 use bitcoin::hashes::{sha256, Hash};
-use bitcoin::OutPoint;
+use bitcoin::key::XOnlyPublicKey;
+use bitcoin::opcodes::all::{OP_CHECKSIGVERIFY, OP_CSV};
+use bitcoin::script::Builder;
+use bitcoin::taproot::LeafVersion;
+use bitcoin::{OutPoint, TapNodeHash};
 use musig2::secp::{MaybePoint, MaybeScalar, Point, Scalar};
 use musig2::{
     adaptor, AdaptorSignature, AggNonce, BinaryEncoding, KeyAggContext, LiftedSignature,
@@ -116,8 +121,9 @@ fn load_key(directory: &Path) -> Result<SecretBytes> {
 /// The payout that the operator allows, from `payout-policy` in the private
 /// state directory: one JSON object with the vault's `outpoint` as
 /// `txid:vout`, in Bitcoin Core's byte order, the vault's value in `sats`,
-/// and the agreed recipient's scriptPubKey in hex as `script`. It is read at
-/// every `begin`, so an operator can write it once the swap's terms are
+/// the agreed recipient's scriptPubKey in hex as `script`, and the depositor's
+/// relative refund delay in blocks as `refund_delay`. It is read at every
+/// `begin`, so an operator can write it once the swap's terms are
 /// known. Without it the signer refuses to begin, so a missing file cannot
 /// let the coordinator choose the payout.
 #[derive(Debug, PartialEq)]
@@ -125,6 +131,7 @@ struct PayoutPolicy {
     outpoint: OutPoint,
     sats: u64,
     script: Vec<u8>,
+    refund_delay: u16,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +140,7 @@ struct PolicyFile {
     outpoint: String,
     sats: u64,
     script: String,
+    refund_delay: u16,
 }
 
 fn payout_policy(directory: &Path) -> Result<PayoutPolicy> {
@@ -154,13 +162,18 @@ fn payout_policy(directory: &Path) -> Result<PayoutPolicy> {
         .parse::<OutPoint>()
         .map_err(|_| "invalid_payout_policy")?;
     let script = hex::decode(&file.script).map_err(|_| "invalid_payout_policy")?;
-    if script.is_empty() || script.len() > 42 || !(1..=MAX_VAULT_SATS).contains(&file.sats) {
+    if script.is_empty()
+        || script.len() > 42
+        || !(1..=MAX_VAULT_SATS).contains(&file.sats)
+        || file.refund_delay == 0
+    {
         return Err("invalid_payout_policy");
     }
     Ok(PayoutPolicy {
         outpoint,
         sats: file.sats,
         script,
+        refund_delay: file.refund_delay,
     })
 }
 
@@ -179,6 +192,23 @@ fn check_payout(spend: &CheckedSpend, policy: &PayoutPolicy) -> Result<()> {
     Ok(())
 }
 
+/// The Merkle root of the only script tree that a vault may have: one leaf,
+/// the depositor's refund `delay` blocks after the funding. The signer builds
+/// it itself. A root taken from the peer could hide another leaf, such as one
+/// that the depositor can spend at once, and the depositor could then take the
+/// BTC back as soon as the payout reveals the scalar.
+fn refund_root(refund_key: &str, delay: u16) -> Result<[u8; 32]> {
+    let key =
+        XOnlyPublicKey::from_slice(&bytes::<32>(refund_key)?).map_err(|_| "invalid_refund_key")?;
+    let script = Builder::new()
+        .push_x_only_key(&key)
+        .push_opcode(OP_CHECKSIGVERIFY)
+        .push_int(delay.into())
+        .push_opcode(OP_CSV)
+        .into_script();
+    Ok(TapNodeHash::from_script(&script, LeafVersion::TapScript).to_byte_array())
+}
+
 fn reserve_nonce(directory: &Path, prefix: &str, public_nonce: &PubNonce) -> Result<()> {
     let marker = format!("{prefix}-{}", sha256::Hash::hash(&public_nonce.to_bytes()));
     let file = open_new(directory, &marker).map_err(|error| {
@@ -189,6 +219,35 @@ fn reserve_nonce(directory: &Path, prefix: &str, public_nonce: &PubNonce) -> Res
         }
     })?;
     commit_file(file, directory, b"reserved\n").map_err(|_| "nonce_journal_unavailable")
+}
+
+/// Keeps what the depositor needs to extract the scalar from the completed
+/// payout: the fields of the observer's `verify` and `extract` requests. The
+/// file stays when the round is discarded, since the counterparty may still
+/// complete a round whose partial signature it holds.
+fn journal_presignature(
+    directory: &Path,
+    round: &Round,
+    signature: &AdaptorSignature,
+) -> Result<()> {
+    let mut script = vec![0x51, 0x20];
+    script.extend(round.spend.output_key.serialize_xonly());
+    let record = json!({
+        "point": hex::encode(round.adaptor_point.serialize_xonly()),
+        "presig": hex::encode(signature.to_bytes()),
+        "spend": {
+            "unsigned_tx": hex::encode(serialize(&round.spend.tx)),
+            "vault_script": hex::encode(script),
+            "vault_sats": round.spend.tx.output[0].value.to_sat(),
+        },
+    });
+    let name = format!(
+        "presignature-{}",
+        sha256::Hash::hash(&round.public_nonce.to_bytes())
+    );
+    open_new(directory, &name)
+        .and_then(|file| commit_file(file, directory, format!("{record}\n").as_bytes()))
+        .map_err(|_| "presignature_journal_unavailable")
 }
 
 impl Party {
@@ -240,7 +299,7 @@ impl Party {
     pub(crate) fn begin(
         &mut self,
         peer_pubkey: &str,
-        merkle_root: &str,
+        refund_key: &str,
         point: &str,
         spend: Spend,
     ) -> Result<Value> {
@@ -248,7 +307,8 @@ impl Party {
             return Err("session_already_active");
         }
         let spend = spend.check()?;
-        check_payout(&spend, &payout_policy(&self.private_dir)?)?;
+        let policy = payout_policy(&self.private_dir)?;
+        check_payout(&spend, &policy)?;
         let adaptor_point = even_point(bytes(point)?)?;
         if self.role == Role::Counterparty
             && scalar(self.secret.as_ref().ok_or("unavailable_secret")?)?.base_point_mul()
@@ -266,7 +326,7 @@ impl Party {
         keys.sort_unstable_by_key(|key| key.serialize());
         let context = KeyAggContext::new(keys)
             .map_err(|_| "key_aggregation_failed")?
-            .with_taproot_tweak(&bytes(merkle_root)?)
+            .with_taproot_tweak(&refund_root(refund_key, policy.refund_delay)?)
             .map_err(|_| "invalid_taptweak")?;
         let output_key: Point = context.aggregated_pubkey();
         if output_key.serialize_xonly() != spend.output_key.serialize_xonly() {
@@ -331,7 +391,15 @@ impl Party {
             round.spend.sighash,
         )
         .map_err(|_| "partial_signature_failed")?;
-        let response = json!({"partial_adaptor_sig": hex::encode(partial.serialize())});
+        // Whoever holds both partial signatures can derive the adaptor
+        // signature, and the depositor needs it to extract the scalar. So the
+        // depositor's partial leaves only from `combine`, once the
+        // counterparty's has verified. The counterparty cannot lose by giving
+        // its own first: nobody else can complete the signature.
+        let response = match self.role {
+            Role::Counterparty => json!({"partial_adaptor_sig": hex::encode(partial.serialize())}),
+            Role::Depositor => json!({"partial_withheld": true}),
+        };
         self.phase = Some(Phase::Signed(round, peer_nonce, aggregate, partial));
         Ok(response)
     }
@@ -369,11 +437,17 @@ impl Party {
         let mut unfinished = [0; 64];
         unfinished[..32].copy_from_slice(&adjusted.serialize_xonly());
         unfinished[32..].copy_from_slice(&partial);
-        let response = json!({
+        let mut response = json!({
             "presig": hex::encode(signature.to_bytes()),
             "odd_nonce": adjusted.serialize()[0] == 0x03,
             "invalid_tx": write_witness(round.spend.tx.clone(), &unfinished),
         });
+        if self.role == Role::Depositor {
+            // From here on the counterparty may complete the payout at any
+            // time, also after this process has stopped.
+            journal_presignature(&self.private_dir, round, &signature)?;
+            response["partial_adaptor_sig"] = json!(hex::encode(local.serialize()));
+        }
         let Some(Phase::Signed(round, ..)) = self.phase.take() else {
             return Err("partial_signature_unavailable");
         };
@@ -466,7 +540,7 @@ mod tests {
         assert_eq!(payout_policy(&dir), Err("missing_payout_policy"));
 
         let policy = format!(
-            r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}"}}"#,
+            r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}", "refund_delay": 6}}"#,
             hex::encode(&recipient)
         );
         write_policy(&dir, &policy);
@@ -477,6 +551,7 @@ mod tests {
                 outpoint: VAULT.parse::<OutPoint>().unwrap(),
                 sats: 1_000_000,
                 script: recipient.clone(),
+                refund_delay: 6,
             }
         );
         assert_eq!(
@@ -501,30 +576,38 @@ mod tests {
         write_policy(
             &dir,
             &format!(
-                r#"{{"outpoint": "{VAULT}", "sats": {MAX_VAULT_SATS}, "script": "{script}"}}"#
+                r#"{{"outpoint": "{VAULT}", "sats": {MAX_VAULT_SATS}, "script": "{script}", "refund_delay": 65535}}"#
             ),
         );
         assert_eq!(payout_policy(&dir).unwrap().sats, MAX_VAULT_SATS);
+        // Each differs from an accepted policy in one respect.
+        let accepted =
+            json!({"outpoint": VAULT, "sats": 1_000_000, "script": script, "refund_delay": 6});
+        write_policy(&dir, &accepted.to_string());
+        assert!(payout_policy(&dir).is_ok());
+        let changed = |name: &str, value: Value| {
+            let mut policy = accepted.clone();
+            policy[name] = value;
+            policy.to_string()
+        };
+        let without = |name: &str| {
+            let mut policy = accepted.clone();
+            policy.as_object_mut().unwrap().remove(name);
+            policy.to_string()
+        };
         for invalid in [
             "not json".to_string(),
-            format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000}}"#),
-            format!(
-                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{script}", "fee": 1}}"#
-            ),
-            format!(
-                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{script}", "sats": 1}}"#
-            ),
-            format!(r#"{{"outpoint": "{VAULT}", "sats": 0, "script": "{script}"}}"#),
-            format!(
-                r#"{{"outpoint": "{VAULT}", "sats": {}, "script": "{script}"}}"#,
-                MAX_VAULT_SATS + 1
-            ),
-            format!(r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "not hex"}}"#),
-            format!(
-                r#"{{"outpoint": "{VAULT}", "sats": 1000000, "script": "{}"}}"#,
-                hex::encode([0x51; 43])
-            ),
-            format!(r#"{{"outpoint": "11:1", "sats": 1000000, "script": "{script}"}}"#),
+            without("script"),
+            without("refund_delay"),
+            changed("fee", json!(1)),
+            accepted.to_string().replacen('{', r#"{"sats":1,"#, 1),
+            changed("sats", json!(0)),
+            changed("sats", json!(MAX_VAULT_SATS + 1)),
+            changed("script", json!("not hex")),
+            changed("script", json!(hex::encode([0x51; 43]))),
+            changed("outpoint", json!("11:1")),
+            changed("refund_delay", json!(0)),
+            changed("refund_delay", json!(65_536)),
         ] {
             write_policy(&dir, &invalid);
             assert_eq!(
@@ -536,5 +619,239 @@ mod tests {
         fs::set_permissions(dir.join("payout-policy"), fs::Permissions::from_mode(0o666)).unwrap();
         assert_eq!(payout_policy(&dir), Err("unsafe_payout_policy"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const REFUND: [u8; 32] = [0x33; 32];
+    const DELAY: u16 = 6;
+
+    fn refund_key() -> String {
+        let point = Scalar::from_slice(&REFUND).unwrap().base_point_mul();
+        hex::encode(point.serialize_xonly())
+    }
+
+    /// Both parties of one swap, over a vault with the script tree `root`.
+    struct Swap {
+        depositor: Party,
+        counterparty: Party,
+        directories: [PathBuf; 2],
+        point: String,
+        output_key: Point,
+        unsigned_tx: String,
+    }
+
+    impl Swap {
+        fn new(name: &str, root: [u8; 32]) -> Self {
+            let directories = [
+                private_dir(&format!("{name}-depositor")),
+                private_dir(&format!("{name}-counterparty")),
+            ];
+            let depositor = Party::open(Role::Depositor, directories[0].clone()).unwrap();
+            let mut counterparty = Party::open(Role::Counterparty, directories[1].clone()).unwrap();
+            let point = counterparty.new_secret().unwrap()["point"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            let mut keys = [depositor.point, counterparty.point];
+            keys.sort_unstable_by_key(|key| key.serialize());
+            let output_key: Point = KeyAggContext::new(keys)
+                .unwrap()
+                .with_taproot_tweak(&root)
+                .unwrap()
+                .aggregated_pubkey();
+            let recipient = [&[0x51, 0x20][..], &[0x11; 32]].concat();
+            let mut tx = spend(VAULT, 1_000_000, &recipient).tx;
+            tx.output.push(TxOut {
+                value: Amount::ZERO,
+                script_pubkey: ScriptBuf::from_bytes(vec![0x51, 0x02, 0x4e, 0x73]),
+            });
+            let policy = json!({"outpoint": VAULT, "sats": 1_000_000, "script": hex::encode(&recipient), "refund_delay": DELAY});
+            for directory in &directories {
+                write_policy(directory, &policy.to_string());
+            }
+            Self {
+                depositor,
+                counterparty,
+                directories,
+                point,
+                output_key,
+                unsigned_tx: hex::encode(serialize(&tx)),
+            }
+        }
+
+        fn spend(&self) -> Spend {
+            Spend {
+                unsigned_tx: self.unsigned_tx.clone(),
+                vault_script: format!("5120{}", hex::encode(self.output_key.serialize_xonly())),
+                vault_sats: 1_000_000,
+            }
+        }
+
+        fn begin(&mut self, refund_key: &str) -> [Result<String>; 2] {
+            let keys = [&self.depositor, &self.counterparty]
+                .map(|party| hex::encode(party.point.serialize()));
+            let (first, second) = (self.spend(), self.spend());
+            let nonce =
+                |begun: Result<Value>| begun.map(|r| r["pubnonce"].as_str().unwrap().to_string());
+            [
+                nonce(
+                    self.depositor
+                        .begin(&keys[1], refund_key, &self.point, first),
+                ),
+                nonce(
+                    self.counterparty
+                        .begin(&keys[0], refund_key, &self.point, second),
+                ),
+            ]
+        }
+
+        fn journal(&self) -> Vec<Value> {
+            fs::read_dir(&self.directories[0])
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with("presignature-")
+                })
+                .map(|entry| {
+                    assert_eq!(
+                        entry.metadata().unwrap().permissions().mode() & 0o777,
+                        0o600
+                    );
+                    serde_json::from_str(&fs::read_to_string(entry.path()).unwrap()).unwrap()
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for Swap {
+        fn drop(&mut self) {
+            for directory in &self.directories {
+                fs::remove_dir_all(directory).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_depositors_partial_leaves_only_with_a_durable_presignature() {
+        let mut swap = Swap::new("order", refund_root(&refund_key(), DELAY).unwrap());
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        // The depositor's signature exists now, but the counterparty's has not been checked.
+        assert_eq!(
+            swap.depositor.sign(&local, &peer).unwrap(),
+            json!({"partial_withheld": true})
+        );
+        let theirs = swap.counterparty.sign(&peer, &local).unwrap();
+        let theirs = theirs["partial_adaptor_sig"].as_str().unwrap();
+        let forged = format!("{}01", "00".repeat(31));
+        assert_eq!(
+            swap.depositor.combine(&local, &forged),
+            Err("invalid_partial_signature")
+        );
+        assert!(swap.journal().is_empty());
+
+        let mut combined = swap.depositor.combine(&local, theirs).unwrap();
+        let ours = combined
+            .as_object_mut()
+            .unwrap()
+            .remove("partial_adaptor_sig")
+            .unwrap();
+        assert_eq!(
+            swap.counterparty
+                .combine(&peer, ours.as_str().unwrap())
+                .unwrap(),
+            combined
+        );
+        let completed = swap.counterparty.adapt(&peer).unwrap()["tx"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // The depositor's process may be gone by now. Its file alone extracts the scalar, also after a discard.
+        swap.depositor.discard(&local).unwrap();
+        let [mut record] = <[Value; 1]>::try_from(swap.journal()).unwrap();
+        record["op"] = json!("verify");
+        let verify = serde_json::from_value(record.clone()).unwrap();
+        assert_eq!(
+            crate::handle(&mut None, verify).unwrap(),
+            json!({"verified": true})
+        );
+        record["op"] = json!("extract");
+        record["confirmed_tx"] = json!(completed);
+        let extract = serde_json::from_value(record).unwrap();
+        let secret = crate::handle(&mut None, extract).unwrap()["secret"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let revealed = Scalar::from_slice(&hex::decode(secret).unwrap())
+            .unwrap()
+            .base_point_mul();
+        assert_eq!(hex::encode(revealed.serialize_xonly()), swap.point);
+    }
+
+    #[test]
+    fn a_failed_journal_keeps_the_depositors_partial_back() {
+        let mut swap = Swap::new("journal", refund_root(&refund_key(), DELAY).unwrap());
+        let [local, peer] = swap.begin(&refund_key()).map(|nonce| nonce.unwrap());
+        swap.depositor.sign(&local, &peer).unwrap();
+        let theirs = swap.counterparty.sign(&peer, &local).unwrap();
+        let nonce = sha256::Hash::hash(&hex::decode(&local).unwrap());
+        fs::write(
+            swap.directories[0].join(format!("presignature-{nonce}")),
+            "taken",
+        )
+        .unwrap();
+        assert_eq!(
+            swap.depositor
+                .combine(&local, theirs["partial_adaptor_sig"].as_str().unwrap()),
+            Err("presignature_journal_unavailable")
+        );
+    }
+
+    #[test]
+    fn both_parties_refuse_a_vault_with_another_script_path() {
+        let refund = refund_root(&refund_key(), DELAY).unwrap();
+        // The leaf that Bitcoin Core compiles from and_v(v:pk(KEY),older(6)).
+        let leaf = [
+            &[0x20][..],
+            &hex::decode(refund_key()).unwrap(),
+            &[0xad, 0x56, 0xb2],
+        ]
+        .concat();
+        let leaf = TapNodeHash::from_script(&ScriptBuf::from_bytes(leaf), LeafVersion::TapScript);
+        assert_eq!(leaf.to_byte_array(), refund);
+        // The same refund beside a leaf that the depositor can spend at once.
+        let at_once = [&[0x20][..], &hex::decode(refund_key()).unwrap(), &[0xac]].concat();
+        let at_once =
+            TapNodeHash::from_script(&ScriptBuf::from_bytes(at_once), LeafVersion::TapScript);
+        let hidden = TapNodeHash::from_node_hashes(leaf, at_once).to_byte_array();
+        for (name, root, accepted) in [
+            ("agreed", refund, true),
+            ("hidden", hidden, false),
+            (
+                "shorter",
+                refund_root(&refund_key(), DELAY - 1).unwrap(),
+                false,
+            ),
+            ("longer", refund_root(&refund_key(), 300).unwrap(), false),
+        ] {
+            let mut swap = Swap::new(name, root);
+            for begun in swap.begin(&refund_key()) {
+                assert_eq!(
+                    begun.err(),
+                    (!accepted).then_some("wrong_spend_key"),
+                    "{name}"
+                );
+            }
+        }
+        let mut swap = Swap::new("another-key", refund);
+        let another = hex::encode(Point::generator().serialize_xonly());
+        for begun in swap.begin(&another) {
+            assert_eq!(begun, Err("wrong_spend_key"));
+        }
+        for begun in swap.begin(&"ff".repeat(32)) {
+            assert_eq!(begun, Err("invalid_refund_key"));
+        }
     }
 }
