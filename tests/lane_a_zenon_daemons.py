@@ -16,7 +16,7 @@ import time
 
 from lane_a.private_zenon import PTLC_CONTRACT, ZNN, genesis
 from regtest import RegtestError, require
-from tests.lane_a_operators import Service, free_port, note, wait_until
+from tests.lane_a_operators import RECLAIMED, Service, Zenon, free_port, note, wait_until
 
 # Calls a node, as its operator's user and in that user's network.
 ASK = """
@@ -58,6 +58,14 @@ class Daemon(Service):
             except (RegtestError, subprocess.TimeoutExpired):
                 return False
         wait_until(reached, time.monotonic() + 90, 0.5, f"The {self._name}'s Zenon node is not at height {height}")
+
+
+def zenon_network(wallet, daemon, scenario):
+    """The private network if there is a `daemon`, or else that of the Go test."""
+    if not daemon:
+        return Zenon(wallet)
+    require(scenario not in RECLAIMED, "No lock can expire on a network of daemons")
+    return ZenonDaemons(wallet, daemon)
 
 
 class ZenonDaemons:

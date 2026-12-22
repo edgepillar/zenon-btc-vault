@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -8,8 +9,9 @@ from unittest.mock import Mock, patch
 
 from lane_a.private_zenon import PTLC_CONTRACT, ZNN
 from regtest import RegtestError
-from tests.lane_a_counterparty import Operator
-from tests.lane_a_zenon_daemons import Daemon, ZenonDaemons
+from tests.lane_a_counterparty import ROOT, Operator
+from tests.lane_a_operators import RECLAIMED, SCENARIOS
+from tests.lane_a_zenon_daemons import Daemon, ZenonDaemons, zenon_network
 from tests.regtest_lane_a_operators import Regtest
 
 DEPOSITOR, COUNTERPARTY = "z1depositor", "z1counterparty"
@@ -69,6 +71,29 @@ class DaemonTests(unittest.TestCase):
     def test_only_its_operator_can_read_the_configuration(self):
         # The pillar's has a password.
         self.assertEqual(os.stat(self.operator.home / "znnd.json").st_mode & 0o77, 0)
+
+
+class ScenarioTests(unittest.TestCase):
+    """A swap without a payout waits for the lock to expire, and no daemon can skip that time."""
+
+    def test_the_daemons_run_only_swaps_with_a_payout(self):
+        for scenario in SCENARIOS:
+            with self.subTest(scenario=scenario):
+                self.assertIsNone(zenon_network("wallet", None, scenario).daemon)
+                if scenario in RECLAIMED:
+                    with self.assertRaisesRegex(RegtestError, "No lock can expire"):
+                        zenon_network("wallet", "znnd", scenario)
+                else:
+                    self.assertEqual(zenon_network("wallet", "znnd", scenario).daemon, "znnd")
+
+    def test_the_signet_workflow_runs_each_scenario_on_the_network_that_it_needs(self):
+        workflow = (ROOT / ".github" / "workflows" / "lane-a-signet.yml").read_text(encoding="utf-8")
+        self.assertIn(f"options: [{', '.join(['check', *SCENARIOS])}]\n", workflow)
+        steps = workflow.split("\n      - ")
+        for command, scenarios in (("--zenon-daemon", SCENARIOS.keys() - RECLAIMED), ("go test", RECLAIMED)):
+            with self.subTest(command=command):
+                step, = (step for step in steps if command in step.partition("run:")[2])
+                self.assertEqual(set(re.findall(r"inputs\.mode == '(\w+)'", step)), set(scenarios))
 
 
 class OutcomeTests(unittest.TestCase):

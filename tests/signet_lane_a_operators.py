@@ -6,8 +6,10 @@ network alone carries one party's transactions to the other. The swap is paid
 from the coins whose key is in the environment variable LANE_A_SIGNET_FUNDING,
 and what is left of them goes back to the same address.
 
-`check` in place of a scenario starts the nodes, waits until each has caught up
-through its peers, and stops before it spends anything.
+With `--zenon-daemon` the Zenon side is a private network of real nodes, as in
+`docs/lane-a-two-machines.md`, and otherwise that of the Go test. `check` in place
+of a scenario starts the Bitcoin nodes, waits until each has caught up through
+its peers, and stops before it spends anything.
 """
 
 import argparse
@@ -20,8 +22,9 @@ import time
 from regtest import RegtestError, require
 from signet_node import SIGNET_GENESIS, wait_synced
 from tests.lane_a_operators import (
-    COINS, SCENARIOS, Network, Purse, Zenon, agreed_terms, note, operators, run_swap, wait_until,
+    COINS, SCENARIOS, Network, Purse, agreed_terms, note, operators, run_swap, wait_until,
 )
+from tests.lane_a_zenon_daemons import zenon_network
 
 SYNC_SECONDS = 30 * 60
 
@@ -87,6 +90,7 @@ def check(network, signer, bitcoind):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--zenon-wallet", type=Path, help="the parties' wallet program, for a swap")
+    parser.add_argument("--zenon-daemon", type=Path, help="run znnd in place of the Go test's nodes")
     parser.add_argument("signer", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("synced", type=Path, help="the data directory of a stopped Signet node that has caught up")
@@ -101,7 +105,8 @@ def main():
             check(network, args.signer, args.bitcoind)
         else:
             require(args.zenon_wallet, "A swap needs --zenon-wallet")
-            run_swap(network, args.signer, args.bitcoind, Zenon(args.zenon_wallet), args.scenario)
+            run_swap(network, args.signer, args.bitcoind,
+                     zenon_network(args.zenon_wallet, args.zenon_daemon, args.scenario), args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A Signet swap failed: {detail}\n")
