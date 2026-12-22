@@ -36,7 +36,7 @@ from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, coun
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
     AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
-    require_lock_before_signing,
+    require_fee_reserve, require_lock_before_signing,
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -378,10 +378,20 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
             require(set(json.loads(sys.stdin.readline(8_193))) == {"reclaimed"}, "Expected the locker's reclaim")
         # The private test harness closes the disclosure window before completion.
         # An observer with the final signature can extract from public mempool data.
-        budget = DisclosureBudget(bitcoin_inclusion_blocks=1, payout_confirmations=1,
+        budget = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=1, payout_confirmations=1,
                                   bitcoin_wait_seconds=20, zenon_claim_seconds=10, bitcoin_block_seconds=5)
-        require_disclosure_window(rpc, withdrawal, funding, approved_lock=lock,
-                                  observe_lock=lambda _: lock, budget=budget)
+
+        def check_disclosure():
+            require_disclosure_window(rpc, withdrawal, funding, approved_lock=lock,
+                                      observe_lock=lambda _: lock, budget=budget)
+        require_refusal(check_disclosure, "The vault's funding is not buried deeply enough to reveal the secret")
+        rpc.call("generatetoaddress", 1, miner)
+        check_disclosure()
+        # The sponsor coin can outbid a hostile child at fifty sats per vB, and not at a hundred.
+        sizes = [rpc.call("decoderawtransaction", tx)["vsize"] for tx in (signed["invalid_tx"], child)]
+        require_fee_reserve(SPONSOR_SATS, *sizes, feerate=50)
+        require_refusal(lambda: require_fee_reserve(SPONSOR_SATS, *sizes, feerate=100),
+                        "The sponsor coin cannot outbid a hostile fee child")
         raw = counterparty("adapt", pubnonce=selected_nonce)["tx"]
         require_open_window(rpc, withdrawal, funding)
         package = submit_release_package(rpc, raw, child, child_fee)

@@ -122,7 +122,9 @@ refund with the Bitcoin leg on the public Signet and wall-clock Momentums on
 the isolated node. The later two also bumped the payout's fee.
 
 Before it signs, the depositor checks that the Zenon lock
-[outlasts its refund](architecture-decisions.md#lane-a-lock-order).
+[outlasts its refund](architecture-decisions.md#lane-a-lock-order). Before it
+completes the payout, the counterparty checks that the funding is buried and
+that its fee can [outbid a hostile child](architecture-decisions.md#lane-a-disclosure).
 The harness budgets Bitcoin inclusion and confirmation against CSV and
 time for the Zenon claim against `ExpirationTime`. A completed signature
 can expose the scalar to anyone with the presignature before confirmation.

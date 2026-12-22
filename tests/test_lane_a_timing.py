@@ -8,13 +8,13 @@ from regtest import RegtestError
 from regtest_taproot import FundingBlock
 from vault_evidence.lane_a_timing import (
     AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds, late_probability,
-    require_agreed_lock, require_refund_first,
+    require_agreed_lock, require_disclosure_window, require_fee_reserve, require_refund_first, unpinnable_fee,
 )
 
 
 class DisclosureBudgetTests(unittest.TestCase):
     def budget(self, **changes):
-        fields = {"bitcoin_inclusion_blocks": 2, "payout_confirmations": 2, "bitcoin_wait_seconds": 15,
+        fields = {"funding_confirmations": 3, "bitcoin_inclusion_blocks": 2, "payout_confirmations": 2, "bitcoin_wait_seconds": 15,
                   "zenon_claim_seconds": 10, "bitcoin_block_seconds": 5}
         return DisclosureBudget(**{**fields, **changes})
 
@@ -28,7 +28,7 @@ class DisclosureBudgetTests(unittest.TestCase):
                 self.budget(**changes)
 
     def test_refuses_fields_that_are_not_positive_integers(self):
-        for name in ("bitcoin_inclusion_blocks", "payout_confirmations", "bitcoin_wait_seconds",
+        for name in ("funding_confirmations", "bitcoin_inclusion_blocks", "payout_confirmations", "bitcoin_wait_seconds",
                      "zenon_claim_seconds", "bitcoin_block_seconds"):
             for value in (0, -1, True, 1.0):
                 with self.subTest(name=name, value=value), self.assertRaisesRegex(RegtestError, "positive integers"):
@@ -112,3 +112,37 @@ class RefundFirstTests(unittest.TestCase):
         for tolerance in (0.0, 0.01, 1, float("nan")):
             with self.subTest(tolerance=tolerance), self.assertRaisesRegex(RegtestError, "small chance"):
                 replace(self.BUDGET, tolerance=tolerance)
+
+
+class FeeReserveTests(unittest.TestCase):
+    def test_our_child_outbids_the_largest_hostile_one(self):
+        # On Bitcoin Core 32.1 a 1,000 vB child that paid 1,130 sats needed 1,146 from ours, at its relay increment
+        # of 0.1 sat/vB. The fee here leaves room for the 1 sat/vB of older nodes.
+        self.assertEqual(unpinnable_fee(124, 153, 1), 1_124 + 153)
+        self.assertEqual(unpinnable_fee(124, 153, 10), 11_240 + 153)
+        self.assertEqual(unpinnable_fee(124, 153, 1.5), 1_686 + 153)
+        self.assertGreater(unpinnable_fee(124, 153, 1), 1_146)
+
+    def test_the_sponsor_coin_covers_that_fee_and_its_change(self):
+        self.assertEqual(require_fee_reserve(1_277 + 330, 124, 153, 1), 1_277)
+        with self.assertRaisesRegex(RegtestError, "cannot outbid a hostile fee child"):
+            require_fee_reserve(1_277 + 329, 124, 153, 1)
+
+
+class DisclosureDepthTests(unittest.TestCase):
+    def test_the_secret_waits_for_a_buried_funding(self):
+        funding = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
+        withdrawal = Withdrawal("zenon:1777", "lane-a", LOCK.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
+        budget = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
+                                  bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
+
+        def check(tip):
+            with patch("vault_evidence.lane_a_timing.current_funding_tip", return_value=tip):
+                return require_disclosure_window(Mock(), withdrawal, funding, approved_lock=LOCK,
+                                                 observe_lock=lambda _: LOCK, budget=budget)
+        with self.assertRaisesRegex(RegtestError, "not buried deeply enough"):
+            check(100)
+        # Between the second confirmation and the last height at which three blocks still end before the refund.
+        self.assertEqual([check(101), check(102)], [101, 102])
+        with self.assertRaisesRegex(RegtestError, "reaches CSV maturity"):
+            check(103)

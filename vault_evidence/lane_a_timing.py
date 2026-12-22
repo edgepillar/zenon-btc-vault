@@ -1,7 +1,7 @@
 """Evaluate the block and time budgets for the Lane A research profile."""
 
 from dataclasses import dataclass
-from math import exp
+from math import ceil, exp
 from typing import Optional
 
 from regtest import require
@@ -54,8 +54,37 @@ class ZenonLockObservation:
             digest32(self.lock_sha256)
 
 
+# Bitcoin Core's limit on the size of a TRUC child, in virtual bytes, and the least value of a Taproot output.
+TRUC_CHILD_VSIZE = 1_000
+TAPROOT_DUST_SATS = 330
+
+
+def unpinnable_fee(parent_vsize, child_vsize, feerate, increment=1):
+    """The fee, in sats, with which the payout's fee child outbids any other child on the same anchor.
+
+    Anyone can spend the payout's anchor. A node that saw a stranger's child first takes ours only if ours pays more
+    sats than that child did, and `increment` sat/vB for its own size besides. A TRUC child has at most 1,000 vB. If
+    the stranger's package paid `feerate`, the rate that confirms in time, the payout would confirm with it and at the
+    stranger's cost. So the most that ours ever has to outbid is a package of that size that pays just less.
+    """
+    return ceil((parent_vsize + TRUC_CHILD_VSIZE) * feerate) + ceil(child_vsize * increment)
+
+
+def require_fee_reserve(sponsor_sats, parent_vsize, child_vsize, feerate):
+    """The counterparty's check before it reveals the secret: its sponsor coin can pay `unpinnable_fee` and still
+    leave a change output. Returns that fee.
+
+    Once the payout is public the depositor knows the secret, and it gains if the payout does not confirm before the
+    CSV refund. The counterparty's own node would not show a stranger's child that holds the payout back elsewhere.
+    """
+    fee = unpinnable_fee(parent_vsize, child_vsize, feerate)
+    require(sponsor_sats - fee >= TAPROOT_DUST_SATS, "The sponsor coin cannot outbid a hostile fee child")
+    return fee
+
+
 @dataclass(frozen=True)
 class DisclosureBudget:
+    funding_confirmations: int
     bitcoin_inclusion_blocks: int
     payout_confirmations: int
     bitcoin_wait_seconds: int
@@ -64,7 +93,7 @@ class DisclosureBudget:
 
     def __post_init__(self):
         require(all(type(value) is int and value > 0 for value in (
-            self.bitcoin_inclusion_blocks, self.payout_confirmations,
+            self.funding_confirmations, self.bitcoin_inclusion_blocks, self.payout_confirmations,
             self.bitcoin_wait_seconds, self.zenon_claim_seconds, self.bitcoin_block_seconds,
         )), "Lane A disclosure budgets must be positive integers")
         # The Zenon claim deadline counts this wait, so it has to cover the blocks that the
@@ -185,11 +214,16 @@ def require_disclosure_window(rpc, withdrawal, funding, *, approved_lock, observ
                               genesis=REGTEST_GENESIS):
     """Check the approved PTLC on both sides of the Bitcoin funding read, before the payout is completed.
 
+    Completing the payout makes the secret public. If the funding could still leave the chain, the depositor could
+    claim the ZNN and spend the same coins elsewhere, so the funding first has to be buried.
+
     The observer reads the named lock and the frontier from one validated
     state view. Bitcoin's separate time budget includes relay, fee recovery,
     confirmation and observation.
     """
     tip_height = observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, genesis)
+    require(tip_height - funding.height + 1 >= budget.funding_confirmations,
+            "The vault's funding is not buried deeply enough to reveal the secret")
     refund_height = funding.height + REFUND_DELAY
     payout_ready_height = tip_height + budget.bitcoin_inclusion_blocks + budget.payout_confirmations - 1
     require(payout_ready_height < refund_height, "Bitcoin payout confirmation budget reaches CSV maturity")
