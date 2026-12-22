@@ -1,11 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from decimal import Decimal
+from types import SimpleNamespace
+import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from lane_a.timing import require_fee_reserve
 from regtest import COIN, RegtestError
-from tests.lane_a_operators import COINS, Purse
+from tests.lane_a_operators import COINS, Purse, run_programs, run_swap
 from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
@@ -34,7 +38,8 @@ class Node:
 
     def createpsbt(self, inputs, outputs):
         self.inputs = inputs
-        self.outputs = {address: round(Decimal(amount) * COIN) for output in outputs for address, amount in output.items()}
+        self.outputs = {address: round(Decimal(amount) * COIN)
+                        for output in outputs for address, amount in output.items()}
         return "psbt"
 
     def descriptorprocesspsbt(self, psbt, descriptors):
@@ -67,6 +72,89 @@ class PurseTests(unittest.TestCase):
         for node in (Node(private=False), Node(descriptor="wpkh(public)#00000000")):
             with self.subTest(info=node.info), self.assertRaisesRegex(RegtestError, "private Taproot key"):
                 Purse(node, KEY, 1)
+
+
+class FakeParty:
+    """A party whose wallet still holds its coin, locked as a program leaves it that did not end by itself."""
+
+    def __init__(self, name, *, answers=True):
+        self.name, self.answers, self.locked, self.sent = name, answers, True, None
+        self.ended = threading.Event()
+
+    def address(self):
+        return f"{self.name}'s address"
+
+    def balance(self):
+        return COINS[self.name]
+
+    def end_program(self):
+        self.ended.set()
+
+    def call(self, method, *params, wallet):
+        assert wallet == self.name
+        if not self.answers:
+            raise RegtestError("no answer")
+        if method == "lockunspent":
+            self.locked = not params[0]
+            return True
+        assert method == "sendall" and not self.locked
+        self.sent = params[0]
+        return {"txid": f"{self.name}'s txid"}
+
+
+@patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
+class FailureTests(unittest.TestCase):
+    def setUp(self):
+        self.zenon = Mock()
+        self.network = SimpleNamespace(
+            terms=Signet.terms, feerate=1, timeout_seconds=1, poll_seconds=0, stopped=threading.Event(), rpc=Mock(),
+            purse=Mock(address=ADDRESS))
+        # Like the real one, it ends only when it is told to.
+        self.network.run = self.network.stopped.wait
+
+    def swap(self, *parties, error=None):
+        outcomes = {"depositor": {"status": "claimed"}, "counterparty": {"status": "paid"}}
+        with patch("tests.lane_a_operators.operators", return_value=nullcontext(parties)), \
+                patch("tests.lane_a_operators.run_programs", side_effect=error, return_value=outcomes), \
+                patch("tests.lane_a_operators.check_bitcoin"), patch("builtins.print"):
+            run_swap(self.network, None, None, "payout")
+
+    def test_the_coins_go_back_after_a_failure_too(self):
+        for error in (None, RegtestError("a program failed")):
+            depositor, counterparty = FakeParty("depositor"), FakeParty("counterparty")
+            with self.subTest(error=error), \
+                    self.assertRaisesRegex(RegtestError, "a program failed") if error else nullcontext():
+                self.swap(depositor, counterparty, error=error)
+            self.assertEqual((depositor.sent, counterparty.sent), ([ADDRESS], [ADDRESS]))
+
+    def test_one_partys_node_cannot_keep_the_other_partys_coins(self):
+        counterparty = FakeParty("counterparty")
+        with self.assertRaisesRegex(RegtestError, "no answer"):
+            self.swap(FakeParty("depositor", answers=False), counterparty)
+        self.assertEqual(counterparty.sent, [ADDRESS])
+
+    def programs(self, play):
+        self.parties = FakeParty("depositor"), FakeParty("counterparty")
+        with ThreadPoolExecutor() as pool, \
+                patch("tests.lane_a_operators.run_program", side_effect=lambda party, *_, **__: play(party)):
+            return run_programs(self.network, pool, self.zenon, "payout", 0, *self.parties)
+
+    def test_the_lock_expires_at_once_when_the_depositor_took_a_refund(self):
+        # Also in a scenario that should have paid out: blocks can come too fast for the payout.
+        for status, skips in (("claimed", 0), ("refunded", 1)):
+            outcomes = {"depositor": {"status": status}, "counterparty": {"status": "any"}}
+            with self.subTest(status=status):
+                self.assertEqual(self.programs(lambda party: outcomes[party.name]), outcomes)
+                self.assertEqual(self.zenon.ask.call_count, skips)
+
+    def test_the_counterparty_does_not_wait_for_a_depositor_that_failed(self):
+        def play(party):
+            if party.name == "counterparty":
+                self.assertTrue(party.ended.wait(30))
+            raise RegtestError(f"The {party.name}'s program failed")
+        with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
+            self.programs(play)
+        self.zenon.ask.assert_called_once()
 
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)

@@ -27,8 +27,9 @@ SYNC_SECONDS = 30 * 60
 
 
 class Signet(Network):
-    # A swap takes four blocks if it pays out and nine if not. They come every ten minutes on average.
-    chain, poll_seconds, timeout_seconds = "signet", 15, 315 * 60
+    # A swap takes four blocks if it pays out and nine if not. They come every ten minutes on average. The Go test ends
+    # after 320 minutes, and by then the parties' coins have to be back.
+    chain, poll_seconds, timeout_seconds = "signet", 15, 300 * 60
     terms = agreed_terms(SIGNET_GENESIS)
 
     def __init__(self, synced, key):

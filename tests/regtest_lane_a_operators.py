@@ -51,7 +51,7 @@ class Regtest(Network):
                 return None
         wait_until(answers, time.monotonic() + 30, 0.1, "The mining node is not ready")
         self.rpc, self.purse = rpc, Purse(rpc, f"tr({synthetic_wif()})", self.feerate)
-        blocks = rpc.call("generatetodescriptor", 100 + len(PURSE_SATS), "raw(51)")
+        blocks = rpc.call("generatetodescriptor", 100 + len(PURSE_SATS), "raw(51)", timeout=60)
         # Anyone can spend these blocks' rewards. The purse gets a few sats of each, and the miner the rest.
         rpc.call("generateblock", "raw(51)", [
             rpc.call("createrawtransaction", [{"txid": rpc.call("getblock", block, 1)["tx"][0], "vout": 0}],

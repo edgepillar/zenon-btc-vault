@@ -54,8 +54,8 @@ RECLAIMED = {
 }
 
 
-# What the faucet's coin pays each party: the vault with the fee of its funding, and a little more than the least coin
-# that can outbid a hostile fee child, 1,045 sats. The amounts are small because a coin from a Signet faucet has to last.
+# What the purse pays each party: the vault with the fee of its funding, and a little more than the least coin that can
+# outbid a hostile fee child, 1,045 sats. The amounts are small because a coin from a Signet faucet has to last.
 COINS = {"depositor": 983, "counterparty": 1_100}
 
 
@@ -200,6 +200,9 @@ class Party:
     def program(self, *options):
         return self.python("-m", f"lane_a.{self.name}", "--config", str(self.config), *options)
 
+    def end_program(self):
+        kill(self.operator, self.state / "swap.pid", "KILL")
+
     def _output(self, command, what):
         done = subprocess.run(command, cwd=self.install, stdout=subprocess.PIPE, text=True, timeout=180)
         require(done.returncode == 0, f"The {self.name}'s {what} did not answer")
@@ -269,11 +272,8 @@ class ZenonSide:
 
 def run_program(party, zenon, deadline, *options, kill_at=None):
     """Runs a party's program and hands its wallet requests on. Returns its outcome, or None if it was killed."""
-    def end_program():
-        kill(party.operator, party.state / "swap.pid", "KILL")
-
     outcome, killed = None, False
-    alarm = threading.Timer(max(1, deadline - time.monotonic()), end_program)
+    alarm = threading.Timer(max(1, deadline - time.monotonic()), party.end_program)
     with subprocess.Popen(party.program(*options), cwd=party.install, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True) as process:
         alarm.start()
@@ -284,7 +284,7 @@ def run_program(party, zenon, deadline, *options, kill_at=None):
                 break
             answer = zenon.ask(party.name, request)
             if request["op"] == kill_at:
-                end_program()
+                party.end_program()
                 note("PROGRAM_KILLED", party=party.name, at=kill_at)
                 killed = True
                 break
@@ -313,24 +313,31 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
         return outcome
 
     deposit, payout = pool.submit(play, depositor), pool.submit(play, counterparty)
-    outcomes = {"depositor": deposit.result()}
-    if scenario in RECLAIMED:
-        # The counterparty waits half a day for the lock to expire.
+    wait([deposit])
+    if deposit.exception() or deposit.result()["status"] != "claimed":
+        # The counterparty waits half a day for the lock to expire. That can happen in any scenario, if blocks come
+        # too fast for the payout or the depositor's program fails.
         zenon.ask("network", {"op": "skip", "seconds": network.terms.lock_seconds})
-    outcomes["counterparty"] = payout.result()
+    if deposit.exception() and wait([payout], timeout=240 * network.poll_seconds).not_done:
+        # It waits for something that only the depositor can do.
+        counterparty.end_program()
+        wait([payout])
+    outcomes = {"depositor": deposit.result(), "counterparty": payout.result()}
     network.hurried = True
     return outcomes
 
 
-def check_bitcoin(network, scenario, gains, depositor, counterparty):
+def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
     """Every sat is where the two outcomes say, by the third operator's chain and by both parties' own wallets."""
     paid_out, terms = scenario not in RECLAIMED, network.terms
     require((depositor["status"], counterparty["status"]) ==
             (("claimed", "paid") if paid_out else ("refunded", "reclaimed")), "The swap ended in another way")
     require(counterparty.get("reason") == RECLAIMED.get(scenario), "The counterparty gave up for another reason")
     last = counterparty if paid_out else depositor
-    block = network.rpc.call("getblock", last["block"], 1)
-    require(block["confirmations"] > 0 and last["txid"] in block["tx"], "The network's chain lacks the last payment")
+    # The third operator's node may hear of the block later than the party's own.
+    until(lambda: network.rpc.call("gettxout", last["txid"], 0, False), "The network's chain lacks the last payment")
+    require(last["txid"] in network.rpc.call("getblock", last["block"], 1)["tx"],
+            "The network has the last payment in another block")
     # The funding takes the rest of the depositor's coin as its fee. The refund doubles its fee if a block passes
     # without it.
     fees = -gains["depositor"] - (terms.vault_sats if paid_out else 0) - (COINS["depositor"] - terms.vault_sats)
@@ -343,6 +350,18 @@ def check_bitcoin(network, scenario, gains, depositor, counterparty):
         full_fee = unpinnable_fee(PAYOUT_VSIZE, FEE_CHILD_VSIZE, terms.feerate)
         require(counterparty["fee"] in network.payout_fees(terms.first_payout_fee, full_fee),
                 "The payout confirmed with another fee")
+
+
+def give_back(network, party):
+    """Sends all that is left in the party's wallet to the purse, and sees it reach the third operator's node."""
+    # A program that did not end by itself leaves its coin locked.
+    party.call("lockunspent", True, wallet=party.name)
+    if party.balance():
+        txid = party.call("sendall", [network.purse.address], None, "unset", network.feerate,
+                          wallet=party.name)["txid"]
+        wait_until(lambda: network.rpc.call("gettxout", txid, 0, True), time.monotonic() + 300, network.poll_seconds,
+                   f"The {party.name}'s coins did not come back")
+        note("RETURNED", party=party.name, txid=txid)
 
 
 def run_swap(network, signer, bitcoind, scenario):
@@ -360,15 +379,15 @@ def run_swap(network, signer, bitcoind, scenario):
                   "A party's node did not see its coin")
             outcomes = run_programs(network, pool, zenon, scenario, deadline, *parties)
             gains = {party.name: party.balance() - COINS[party.name] for party in parties}
-            check_bitcoin(network, scenario, gains, **outcomes)
+            check_bitcoin(network, until, scenario, gains, **outcomes)
             note("SATS_GAINED", **gains)
-            for party in parties:
-                if party.balance():
-                    txid = party.call("sendall", [network.purse.address], None, "unset", network.feerate,
-                                      wallet=party.name)["txid"]
-                    until(lambda: network.rpc.call("gettxout", txid, 0, True), "A party's coins did not come back")
-                    note("RETURNED", party=party.name, txid=txid)
+        except Exception as error:
+            note("SWAP_FAILED", reason=str(error) or type(error).__name__)
+            raise
         finally:
             network.stopped.set()
-        blocks.result()
+            # After a failure too: on Signet the next run needs these coins.
+            returns = [pool.submit(give_back, network, party) for party in parties]
+        for task in (blocks, *returns):
+            task.result()
     print(json.dumps({"party": "network", "op": "result", **outcomes}), flush=True)
