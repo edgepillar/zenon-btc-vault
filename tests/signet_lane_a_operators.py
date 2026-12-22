@@ -108,7 +108,7 @@ def main():
         else:
             require(args.zenon_wallet, "A swap needs --zenon-wallet")
             run_swap(network, args.signer, args.bitcoind,
-                     zenon_network(args.zenon_wallet, args.zenon_daemon, args.scenario), args.scenario)
+                     zenon_network(args.zenon_wallet, args.zenon_daemon, args.scenario, network.terms), args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A Signet swap failed: {detail}\n")

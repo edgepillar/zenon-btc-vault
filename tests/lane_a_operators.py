@@ -509,8 +509,11 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
     if deposit.exception() or deposit.result()["status"] != "claimed":
         # The counterparty waits half a day for the lock to expire. That can happen in any scenario, if blocks come
         # too fast for the payout or the depositor's program fails.
-        skipped = zenon.skip(network.terms.lock_seconds)
-        if (deposit.exception() or not skipped) and wait([payout], timeout=240 * network.poll_seconds).not_done:
+        skipped, seconds = zenon.skip(network.terms.lock_seconds), 240 * network.poll_seconds
+        if scenario in RECLAIMED and not skipped:
+            # The scenario has a lock that expires while the run goes on.
+            seconds += network.terms.lock_seconds
+        if (deposit.exception() or not skipped) and wait([payout], timeout=seconds).not_done:
             # It waits for that half a day, or for something that only the depositor can do.
             counterparty.end_program()
             wait([payout])

@@ -154,6 +154,8 @@ class FailureTests(unittest.TestCase):
 
     def programs(self, play, scenario="payout"):
         self.parties = FakeParty("depositor"), FakeParty("counterparty")
+        for party in self.parties:
+            party.bitcoin = Mock()
         with ThreadPoolExecutor() as pool, \
                 patch("tests.lane_a_operators.run_program", side_effect=lambda party, *_: play(party)):
             return run_programs(self.network, pool, self.zenon, scenario, 0, *self.parties)
@@ -176,6 +178,22 @@ class FailureTests(unittest.TestCase):
             raise RegtestError("The counterparty's program failed")
         with self.assertRaisesRegex(RegtestError, "counterparty's program failed"):
             self.programs(play)
+
+    def test_a_lock_that_nobody_can_skip_expires_while_the_scenario_runs(self):
+        self.zenon.skip.return_value = False
+        self.network.terms = SimpleNamespace(lock_seconds=30)
+        reclaimed = threading.Event()
+
+        def play(party):
+            if party.name == "depositor":
+                return {"status": "refunded"}
+            if not party.bitcoin.cut_power.called:
+                return None
+            self.assertFalse(party.ended.wait(0.2))
+            reclaimed.set()
+            return {"status": "reclaimed"}
+        outcomes = self.programs(play, "lost_lock")
+        self.assertEqual((outcomes["counterparty"], reclaimed.is_set()), ({"status": "reclaimed"}, True))
 
     def test_the_counterparty_does_not_wait_for_a_depositor_that_failed(self):
         def play(party):

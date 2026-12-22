@@ -3,8 +3,9 @@
 One `znnd` makes a Momentum every ten seconds, as the public network does, and
 each party runs another as its own user. The genesis file activates the PTLC
 contract, holds the counterparty's ZNN, and fuses QSR for the plasma of both
-parties' blocks. Nobody can skip the half day until a lock expires, so a swap
-has to pay out. A node that has been offline finds the network again by itself.
+parties' blocks. Nobody can skip the time until a lock expires, so a swap that
+does not pay out needs a short one. A node that has been offline finds the
+network again by itself.
 """
 
 from contextlib import ExitStack, contextmanager
@@ -18,6 +19,8 @@ from lane_a.private_zenon import PTLC_CONTRACT, ZNN, genesis
 from regtest import RegtestError, require
 from tests.lane_a_operators import RECLAIMED, Service, Zenon, free_port, note, wait_until
 
+# How long a run can wait for a lock's expiry, in seconds.
+LONGEST_WAIT = 900
 # Calls a node, as its operator's user and in that user's network.
 ASK = """
 import sys, urllib.request
@@ -63,12 +66,12 @@ class Daemon(Service):
         wait_until(reached, time.monotonic() + 90, 0.5, f"The {self._name}'s Zenon node is not at height {height}")
 
 
-def zenon_network(wallet, daemon, scenario):
+def zenon_network(wallet, daemon, scenario, terms):
     """The private network if there is a `daemon`, or else that of the Go test."""
     if not daemon:
         require(scenario != "offline", "The Go test's nodes share one process, so none can be offline")
         return Zenon(wallet)
-    require(scenario not in RECLAIMED, "No lock can expire on a network of daemons")
+    require(scenario not in RECLAIMED or terms.lock_seconds <= LONGEST_WAIT, "No run lasts until this lock expires")
     return ZenonDaemons(wallet, daemon)
 
 
@@ -121,11 +124,17 @@ class ZenonDaemons:
         return False
 
     def finish(self, outcomes):
-        """Checks the ZNN by the node that belongs to neither party: the depositor has it, and the contract nothing."""
-        unlock = self._network.ask("ledger.getAccountBlockByHash", outcomes["depositor"]["zenon_unlock"])
-        require(unlock["address"] == PTLC_CONTRACT and unlock["confirmationDetail"], "The network lacks the unlock")
+        """Checks the ZNN by the node that belongs to neither party: the party that closed the lock has it, and the
+        contract nothing."""
         (depositor, _), (counterparty, amount) = self._funds["depositor"], self._funds["counterparty"]
-        for address, expected in ((depositor, amount), (counterparty, 0), (PTLC_CONTRACT, 0)):
+        holder, closed = depositor, outcomes["depositor"].get("zenon_unlock")
+        if outcomes["counterparty"]["status"] == "reclaimed":
+            holder, closed = counterparty, outcomes["counterparty"]["zenon_reclaim"]
+        block = self._network.ask("ledger.getAccountBlockByHash", closed)
+        require(block["address"] == PTLC_CONTRACT and block["confirmationDetail"], "The network has the lock open")
+        for address in (depositor, counterparty, PTLC_CONTRACT):
             held = self._network.ask("ledger.getAccountInfoByAddress", address)["balanceInfoMap"].get(ZNN)
-            require((int(held["balance"]) if held else 0) == expected, "An account's ZNN is not where the outcome says")
-        note("ZNN_MOVED", amount=amount, momentum=unlock["confirmationDetail"]["momentumHeight"])
+            require((int(held["balance"]) if held else 0) == (amount if address == holder else 0),
+                    "An account's ZNN is not where the outcome says")
+        note("ZNN_MOVED" if holder == depositor else "ZNN_RETURNED", amount=amount,
+             momentum=block["confirmationDetail"]["momentumHeight"])
