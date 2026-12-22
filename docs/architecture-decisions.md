@@ -422,9 +422,10 @@ the wallet works for it.
 
 The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
 before and just after the node gets each kind of block, keep the node's answer
-from it, and roll the chain back below a confirmed lock and a pending unlock.
-Each request still ends in one lock or one payment. In the operators' regtest
-each party has such a wallet with its own key, and both ask one isolated node.
+from it, have the node forget its pending blocks, and roll the chain back below a
+confirmed lock and a pending unlock. Each request still ends in one lock or one
+payment. In the operators' regtest each party has such a wallet with its own key,
+and both ask one isolated node.
 
 ## Lane A adaptor backend
 
