@@ -46,6 +46,8 @@ class FakeBitcoin:
         self.feerates = {}
         # The height below which the node has only the headers.
         self.pruned = 0
+        # How much more a transaction pays in the eyes of this node alone.
+        self.deltas = {}
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
@@ -71,6 +73,7 @@ class FakeBitcoin:
         """The node comes back without its last block. The transactions of its wallet are in its mempool again, but it
         does not tell its peers. Returns a function that brings the block back."""
         self.announced.clear()
+        self.deltas.clear()
         block = self.blocks.pop()
         return lambda: self.blocks.append(block)
 
@@ -79,6 +82,16 @@ class FakeBitcoin:
 
     def spends(self, txid):
         return txid == PAYOUT_TXID or txid.startswith("refund")
+
+    def counted_fee(self, refund):
+        return TERMS.vault_sats - int(refund[len("refund-"):]) + self.deltas.get(refund, 0)
+
+    def offer_payout(self):
+        """A peer has the payout with a large child. That pays less per vB than any refund, so the node takes it only if
+        there is none, or one that pays nothing in its own eyes."""
+        refunds = [txid for txid in self.mempool if txid.startswith("refund")]
+        if all(self.counted_fee(txid) == 0 for txid in refunds):
+            self.mempool = [txid for txid in self.mempool if txid not in refunds] + [PAYOUT_TXID]
 
     def call(self, method, *params, wallet=False):
         return getattr(self, method)(*params)
@@ -118,17 +131,14 @@ class FakeBitcoin:
         return {"bestblock": self.getbestblockhash(), "confirmations": len(self.blocks) - height,
                 "value": Decimal(TERMS.vault_sats) / 100_000_000, "scriptPubKey": {"hex": VAULT_SCRIPT}}
 
-    def gettxspendingprevout(self, outputs):
-        assert outputs == [OUTPOINT]
-        spenders = [{"spendingtxid": txid} for txid in self.mempool if self.spends(txid)]
-        return [{**OUTPOINT, **(spenders[0] if spenders else {})}]
-
     def getmempoolentry(self, txid):
         if txid not in self.mempool:
             raise RegtestError("getmempoolentry: RPC error -5")
         return {}
 
     def getrawtransaction(self, txid, verbose, block=None):
+        if txid not in (self.mempool if block is None else self.getblock(block, 1)["tx"]):
+            raise RegtestError("getrawtransaction: RPC error -5")
         return f"raw-{txid}"
 
     def decoderawtransaction(self, raw):
@@ -142,11 +152,21 @@ class FakeBitcoin:
         if self.refusals and self.refusals.pop(0):
             raise RegtestError("sendrawtransaction: RPC error -26")
         if txid not in self.mempool:
+            if txid.startswith("refund") and self.counted_fee(txid) < 129:
+                raise RegtestError("sendrawtransaction: RPC error -26, below the least fee")
             self.sent.append(raw)
             self.mempool.append(txid)
         if txid not in self.announced:
             self.announced.append(txid)
         return txid
+
+    def getprioritisedtransactions(self):
+        return {txid: {"fee_delta": delta, "in_mempool": txid in self.mempool} for txid, delta in self.deltas.items()}
+
+    def prioritisetransaction(self, txid, unused, sats):
+        assert unused == 0
+        self.deltas[txid] = self.deltas.get(txid, 0) + sats
+        return True
 
     def getnewaddress(self, *_):
         return "an-address"

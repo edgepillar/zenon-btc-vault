@@ -343,7 +343,7 @@ def run_competing_refund(rpc):
     block, = rpc.call("generatetoaddress", 1, miner)
     require(set(rpc.call("getblock", block)["tx"][1:]) == package, "Expected the payout and its fee child in the block")
     print(f"PASS: a mature refund took the vault for {fee} sats, the payout needed more than {needed:.0f} to take it "
-          "back, and no refund could outbid all but the least output", flush=True)
+          "back, and no refund alone could outbid all but the least output", flush=True)
 
 
 def main():
