@@ -2,8 +2,10 @@
 
 A runner is behind a NAT and accepts no connections. So each asks STUN servers where others see one of its UDP ports,
 and `open` puts the answer on its card, which the workflow keeps as an artifact. `join` waits for the other's card.
-WireGuard then sends from that same port until its packets pass both NATs. This needs NATs that show every peer the
-same port, as those of GitHub's runners do.
+WireGuard then sends from that same port until its packets pass both NATs.
+
+This needs NATs that show every peer the same port. That of a runner on Azure does, and that of one on AWS does not: on
+2026-12-22 it was so for ten and for six of sixteen runners. `check` finds out before a run has done anything else.
 """
 
 import argparse
@@ -59,7 +61,8 @@ def find_endpoint():
         udp.bind(("0.0.0.0", PORT))
         udp.settimeout(1)
         seen = {seen_address(udp, server) for server in STUN_SERVERS}
-    require(len(seen) == 1 and None not in seen, "The NAT shows this port to each peer as another one")
+    require(None not in seen, "A STUN server does not answer")
+    require(len(seen) == 1, f"The NAT shows this port to each peer as another one: {sorted(seen)}")
     return list(seen.pop())
 
 
@@ -93,13 +96,20 @@ def open_port(card, key_file):
     (card / "tunnel.json").write_text(json.dumps({"public_key": public, "endpoint": find_endpoint()}))
 
 
-def fetch_card(name, own_card, card, seconds=900):
+def has_failed(jobs, name):
+    return any(job["name"] == name and job["conclusion"] not in (None, "success") for job in jobs)
+
+
+def fetch_card(party, own_card, card, seconds=900):
     """Waits for the other machine's card, an artifact of the same workflow run."""
+    run, repository = os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_REPOSITORY"]
     endpoint = json.loads((own_card / "tunnel.json").read_text())["endpoint"]
-    command = ["gh", "run", "download", os.environ["GITHUB_RUN_ID"], "-R", os.environ["GITHUB_REPOSITORY"],
-               "-n", name, "-D", str(card)]
     deadline = time.monotonic() + seconds
-    while subprocess.run(command, stderr=subprocess.DEVNULL).returncode:
+    while subprocess.run(["gh", "run", "download", run, "-R", repository, "-n", f"{party}-card", "-D", str(card)],
+                         stderr=subprocess.DEVNULL).returncode:
+        jobs = subprocess.run(["gh", "api", f"repos/{repository}/actions/runs/{run}/jobs"], stdout=subprocess.PIPE,
+                              check=True).stdout
+        require(not has_failed(json.loads(jobs)["jobs"], party), "The other machine has failed")
         require(time.monotonic() < deadline, "The other machine gave no card")
         time.sleep(5)
         require(find_endpoint() == endpoint, "The NAT has given the port another address")
@@ -107,18 +117,21 @@ def fetch_card(name, own_card, card, seconds=900):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("step", choices=["open", "join"])
+    parser.add_argument("step", choices=["check", "open", "join"])
     parser.add_argument("party", choices=sorted(ADDRESSES))
-    parser.add_argument("key_file", type=Path, help="where this machine keeps its private key")
-    parser.add_argument("own_card", type=Path, help="the directory with what the other machine gets")
+    parser.add_argument("key_file", type=Path, nargs="?", help="where this machine keeps its private key")
+    parser.add_argument("own_card", type=Path, nargs="?", help="the directory with what the other machine gets")
     parser.add_argument("card", type=Path, nargs="?", help="a new directory for what the other machine gave")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.step == "check":
+        find_endpoint()
+        return
     if args.step == "open":
         open_port(args.own_card, args.key_file)
         return
     other, = set(ADDRESSES) - {args.party}
-    fetch_card(f"{other}-card", args.own_card, args.card)
+    fetch_card(other, args.own_card, args.card)
     join(ADDRESSES[args.party], args.key_file, ADDRESSES[other], **json.loads((args.card / "tunnel.json").read_text()))
 
 

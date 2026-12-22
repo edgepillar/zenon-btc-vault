@@ -240,8 +240,15 @@ class TunnelTests(unittest.TestCase):
             with mock.patch.object(tunnel, "STUN_SERVERS", [self.server(0), self.server(0)]):
                 self.assertEqual(tunnel.find_endpoint(), ["127.0.0.1", port])
             with mock.patch.object(tunnel, "STUN_SERVERS", [self.server(0), self.server(1)]):
-                with self.assertRaisesRegex(RegtestError, "to each peer as another one"):
+                with self.assertRaisesRegex(RegtestError, f"to each peer as another one: .*{port}.*{port + 1}"):
                     tunnel.find_endpoint()
+
+    def test_a_job_that_did_not_succeed_ends_the_wait_for_its_card(self):
+        def jobs(conclusion):
+            return [{"name": "depositor", "conclusion": None}, {"name": "counterparty", "conclusion": conclusion}]
+        for conclusion, failed in ((None, False), ("success", False), ("failure", True), ("cancelled", True)):
+            self.assertEqual(tunnel.has_failed(jobs(conclusion), "counterparty"), failed)
+            self.assertFalse(tunnel.has_failed(jobs(conclusion), "depositor"))
 
 
 if __name__ == "__main__":
