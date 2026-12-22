@@ -29,6 +29,8 @@ from regtest_taproot import REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_
 # The signed payout, the fee child that spends it into one Taproot output, and
 # the CSV refund, in virtual bytes.
 PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE = 111, 111, 129
+# The largest child that nodes relay for a transaction of version 3, such as the payout.
+LARGEST_CHILD_VSIZE = 1_000
 MAX_WALLET_LINE = 8_192
 # How many Bitcoin peers have to confirm that the party's node has the latest block, unless its configuration says
 # otherwise. Nodes that are connected ping each other every two minutes.
@@ -67,6 +69,9 @@ class Terms:
         # The payout's first fee is lower than the refund's.
         require(self.fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS),
                 "The vault is too small to pay for its refund")
+        # The depositor would not sign, since a payout with a large child could shut its refund out.
+        require(self.fee_limit >= ceil((PAYOUT_VSIZE + LARGEST_CHILD_VSIZE) * self.feerate),
+                "The vault is too small for the agreed feerate")
 
     @property
     def payout_blocks(self):
@@ -85,6 +90,11 @@ class Terms:
     def fee_limit(self):
         """The most that the payout or the refund pays to get into a block. Both take their fee out of the vault."""
         return self.vault_sats // 2
+
+    @property
+    def last_fee(self):
+        """All but the least output, for a party that would otherwise lose the whole vault to the other one."""
+        return self.vault_sats - TAPROOT_DUST_SATS
 
     @classmethod
     def load(cls, path):
@@ -469,6 +479,11 @@ class ChainWatch:
                 return height, block
         return None
 
+    def rival(self, outpoint, txid):
+        """Whether another transaction than `txid` spends the output in the node's mempool."""
+        spent, = self._rpc.call("gettxspendingprevout", [outpoint])
+        return spent.get("spendingtxid", txid) != txid
+
     def pending(self, txid):
         """Whether the node's mempool holds `txid`."""
         try:
@@ -482,20 +497,20 @@ class ChainWatch:
 def first_fee(rpc, agreed, vsize, blocks):
     """What a payout or a refund starts with: the agreed fee or, if it is higher, the one that the node expects a
     transaction of this size to need for a place in the next `blocks`. A node that has seen too few payments cannot
-    tell."""
-    estimate = rpc.call("estimatesmartfee", blocks)
-    return max(agreed, ceil(vsize * estimate.get("feerate", 0) * COIN / 1_000))
+    tell, and one that takes only blocks from its peers refuses to. Neither may keep a refund back."""
+    try:
+        feerate = rpc.call("estimatesmartfee", blocks).get("feerate", 0)
+    except RegtestError:
+        feerate = 0
+    return max(agreed, ceil(vsize * feerate * COIN / 1_000))
 
 
-def version_to_send(program, name, sign, *, outbid=False):
+def version_to_send(program, name, sign, limit, *, at_once=False):
     """The version of a program's payout or refund that its node should have now, of those that its record holds under
-    `name`. A new one pays twice as much once a block has left the last one out, or at once if a transaction that pays
-    more has taken the vault in the node's mempool. Against that one it can offer all but the least output, so that
-    outbidding it leaves the other party as little as possible."""
-    versions, watch, terms = program.record.get(name) or [], program.watch, program.terms
-    limit = terms.vault_sats - TAPROOT_DUST_SATS if outbid else terms.fee_limit
+    `name`. A new one pays twice as much, up to `limit`, once a block has left the last one out, or `at_once`."""
+    versions, watch = program.record.get(name) or [], program.watch
     fee = min(2 * versions[-1]["fee"] if versions else program.first_fee(), limit)
-    if not versions or ((outbid or watch.left_out(versions[-1])) and fee > versions[-1]["fee"]):
+    if not versions or ((at_once or watch.left_out(versions[-1])) and fee > versions[-1]["fee"]):
         raw = sign(fee)
         versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
                                 "sent_at": watch.tip, "time": time.time()}]

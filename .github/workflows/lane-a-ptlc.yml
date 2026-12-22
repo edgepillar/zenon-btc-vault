@@ -153,6 +153,9 @@ jobs:
           mkdir "$work/bitcoin-restart"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_own_node \
             "$LANE_A_BITCOIND" "$work/bitcoin-restart"
+          mkdir "$work/bitcoin-shut-out"
+          timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_shut_out \
+            "$LANE_A_BITCOIND" "$work/bitcoin-shut-out"
           export LANE_A_REPO="$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE/zenon-source"
           timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \

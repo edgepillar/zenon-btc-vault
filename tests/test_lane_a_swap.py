@@ -41,6 +41,8 @@ class TermsTests(unittest.TestCase):
             ({"disclosure": replace(TERMS.disclosure, bitcoin_wait_seconds=43_000)}, "too short"),
             ({"vault_sats": 2_500}, "too small to pay for its refund"),
             ({"vault_sats": 659, "feerate": 0.25}, "too small to pay for its refund"),
+            # A payout with a child of 1,000 vB would pay more than the refund may.
+            ({"vault_sats": 11_109}, "too small for the agreed feerate"),
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, reason):
                 replace(TERMS, **changes)

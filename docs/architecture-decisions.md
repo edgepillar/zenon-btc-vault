@@ -383,8 +383,7 @@ refund is buried.
 The payout starts at the agreed rate and the refund at twice that. If the
 party's node expects that a place in the planned blocks costs more, the
 transaction starts with that instead. When this first fee would take more than
-half the vault, the depositor does not sign, and the counterparty does not send
-the payout.
+half the vault, the counterparty does not send the payout.
 
 Fees rise when blocks pass without the transaction. Each doubles, up to half the
 vault, when a block from after its last sending leaves it out. A node that was
@@ -392,6 +391,18 @@ away reads many older blocks in a row, and those do not count. If the node
 refuses the payout because the [refund](#lane-a-disclosure) pays more, the
 program does not wait for a block and doubles the fee at each look. Both fees
 come out of the vault, so the counterparty needs no bitcoin of its own.
+
+The counterparty could try to shut the refund out. It holds the payout back
+until the refund opens, and then gives miners one with a child of 1,000 vB, the
+largest that nodes relay. If that child pays more than half the vault, their
+nodes refuse a refund of half the vault, although it offers far more per vB.
+Should no block take the payout before the lock expires, the counterparty
+reclaims the ZNN and has both sides. So the depositor signs only while such a
+payout would pay enough for a place in the next blocks, where it reveals the
+secret. The price of a place can still rise later. So in the last hour before
+the lock expires the refund offers all but the least output, once a block has
+left it out. A payout that still outbids it gains nothing.
+[Check on a real node](../tests/regtest_lane_a_shut_out.py)
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready and has it open the party's wallets again. The

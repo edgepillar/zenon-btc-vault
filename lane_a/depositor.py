@@ -25,10 +25,10 @@ import time
 from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
-    BITCOIN_PEERS, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal,
-    ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, failure, first_fee,
-    hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, taproot_script,
-    transaction_id, version_to_send,
+    BITCOIN_PEERS, LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
+    WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
+    failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
+    require_in_step, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -164,8 +164,8 @@ class Depositor:
         return hexadecimal(ptlc_id, 32, "PTLC ID")
 
     def check_lock(self):
-        """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund. The vault
-        has to be able to pay for that refund."""
+        """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund, which
+        nobody can shut out."""
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
@@ -179,8 +179,16 @@ class Depositor:
             self.rpc, withdrawal, funding, approved_lock=lock, observe_lock=self.zenon.observe,
             agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon.address, self.record["point"]),
             budget=self.terms.refund, genesis=self.terms.bitcoin_genesis)
-        require_by_now(self.first_fee() <= self.terms.fee_limit, "A refund in time would cost more than half the vault")
+        self.require_way_for_the_refund()
         return lock
+
+    def require_way_for_the_refund(self):
+        """The counterparty can hold the payout back until the refund opens, and then give miners one with the largest
+        child that nodes relay. If that pays more than the refund may, they refuse the refund, and after the lock's
+        expiry the counterparty can have both sides. So it has to pay enough for a place in the next blocks, where it
+        reveals the secret."""
+        fee = first_fee(self.rpc, 0, PAYOUT_VSIZE + LARGEST_CHILD_VSIZE, self.terms.refund.refund_inclusion_blocks)
+        require_by_now(fee <= self.terms.fee_limit, "A place in the next blocks costs too much for this vault")
 
     def sign(self):
         self.before_refund(lambda: self.ask("funded", **self.outpoint))
@@ -199,7 +207,7 @@ class Depositor:
             signer("sign", pubnonce=nonce, peer_pubnonce=peer_nonce)
             # From the next request on, a crash must not lose the round. The signer keeps the adaptor signature on
             # disk before it gives this party's partial signature.
-            self.record.update(round=nonce)
+            self.record.update(round=nonce, expiry=lock.expiry)
             partial = signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=hexadecimal(
                 answer["partial_adaptor_sig"], 32, "partial signature"))["partial_adaptor_sig"]
 
@@ -271,8 +279,15 @@ class Depositor:
         address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
         return sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
 
+    def refund_limit(self):
+        """What the refund pays at most. Shortly before the lock expires that is all but the least output: then only a
+        payout that pays even more can still shut the refund out, and that one would gain nothing."""
+        budget, expiry = self.terms.refund, self.record.get("expiry")
+        last_call = budget.refund_inclusion_blocks * budget.bitcoin_block_seconds
+        return self.terms.fee_limit if expiry is None or time.time() < expiry - last_call else self.terms.last_fee
+
     def send_refund(self):
-        refund = version_to_send(self, "refunds", self.sign_refund)
+        refund = version_to_send(self, "refunds", self.sign_refund, self.refund_limit())
         known = self.watch.pending(refund["txid"])
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
         self.rpc.call("sendrawtransaction", refund["raw"], 0)

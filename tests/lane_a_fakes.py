@@ -116,6 +116,11 @@ class FakeBitcoin:
         return {"bestblock": self.getbestblockhash(), "confirmations": len(self.blocks) - height,
                 "value": Decimal(TERMS.vault_sats) / 100_000_000, "scriptPubKey": {"hex": VAULT_SCRIPT}}
 
+    def gettxspendingprevout(self, outputs):
+        assert outputs == [OUTPOINT]
+        spenders = [{"spendingtxid": txid} for txid in self.mempool if self.spends(txid)]
+        return [{**OUTPOINT, **(spenders[0] if spenders else {})}]
+
     def getmempoolentry(self, txid):
         if txid not in self.mempool:
             raise RegtestError("getmempoolentry: RPC error -5")
@@ -160,6 +165,8 @@ class FakeZenon:
 
     def __init__(self):
         self.height, self.lock_height, self.open, self.block = 1_000, 1_000, False, None
+        # The time of the first Momentum. The last one is not older than the real time.
+        self.start = int(time.time()) - 10 * self.height
         # The lock that the wallet has made, while the chain holds it, also after someone has closed it.
         self.ptlc_id = PTLC_ID
         self.closings = 0
@@ -193,7 +200,7 @@ class FakeZenon:
     def timestamp(self):
         if self.down:
             raise WalletUnavailable("The Zenon node is down")
-        return 10 * self.height
+        return self.start + 10 * self.height
 
     def balance(self, token):
         self.timestamp()
@@ -201,7 +208,7 @@ class FakeZenon:
 
     @property
     def expiry(self):
-        return 10 * self.lock_height + TERMS.lock_seconds
+        return self.start + 10 * self.lock_height + TERMS.lock_seconds
 
     def observe(self, ptlc_id):
         lock = {"expiry": self.expiry, "lock_sha256": "1c" * 32, "amount": TERMS.znn_amount, "token": TERMS.znn_token,

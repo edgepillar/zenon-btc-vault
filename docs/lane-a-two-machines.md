@@ -118,7 +118,9 @@ are those of the [Signet pilots](lane-a-signet-pilot.md):
 ```
 
 `feerate` is in sats per vB. The payout and the refund start with it or, if the
-party's node expects a higher one, with that.
+party's node expects a higher one, with that. For a vault of this size the
+depositor signs only while a place in the next blocks costs at most 2.25 sats
+per vB.
 [Lock order](architecture-decisions.md#lane-a-lock-order) and
 [disclosure](architecture-decisions.md#lane-a-disclosure) explain the two
 budgets.

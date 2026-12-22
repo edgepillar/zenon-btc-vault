@@ -275,13 +275,15 @@ class Counterparty:
                     # the depositor can still show that it did.
                     raise
                 return self.reclaim(str(error))
-        self.send_payout(vault is not None)
+        self.send_payout()
         return None
 
-    def send_payout(self, in_reach):
+    def send_payout(self):
         """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
-        its peers. `in_reach` says that the chain has the vault unspent."""
-        child = version_to_send(self, "children", self.sign_child, outbid=self.outbid)
+        its peers. Against a refund that has taken the payout's place in the node's mempool, the fee rises at once and
+        can leave the other party next to nothing."""
+        child = version_to_send(self, "children", self.sign_child,
+                                self.terms.last_fee if self.outbid else self.terms.fee_limit, at_once=self.outbid)
         sent, self.outbid = self.record.get("sent"), False
         if not sent:
             # Recorded first: after a crash the secret counts as public.
@@ -290,7 +292,8 @@ class Counterparty:
             submit_release_package(self.rpc, self.record["payout"], child["raw"], child["fee"])
         except RegtestError:
             if sent:
-                self.outbid = in_reach
+                # The node also refuses a child that hardly pays more than this program's last one.
+                self.outbid = self.watch.rival(self.outpoint, self.payout_txid)
             elif not self.watch.pending(self.payout_txid):
                 # The node has refused it, so the secret is as private as before.
                 self.record.update(sent=None)
