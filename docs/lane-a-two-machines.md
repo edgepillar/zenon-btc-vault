@@ -1,0 +1,294 @@
+# A Lane A swap between two machines
+
+In every recorded swap both parties ran on one machine. This guide is for two
+operators who want to run one between machines of their own: the BTC on the
+default Signet, the ZNN on a private Zenon network. No such run is recorded yet.
+
+The coins have no value, and the programs are an unaudited prototype for test
+networks. The Zenon wallet refuses to sign for Zenon's mainnet. Never use a key
+that also holds real coins.
+
+The guide shows the files of an operator named `operator` who keeps them in
+`~/lane-a`. [How the two programs work](architecture-decisions.md#lane-a-operators)
+
+## What each operator needs
+
+- A Linux machine with a synchronized clock. CI builds and runs everything on
+  Ubuntu 24.04.
+- Bitcoin Core 32.1 with a wallet, in step with Signet. The first sync downloads
+  about 26 GB.
+- Python 3.9 or later with TLS 1.3, OpenSSL, Rust 1.96.0 and Go 1.26.8.
+- The same revision of this repository as the other operator.
+
+The depositor needs no open port. The counterparty needs one for its program and
+here a second one, since it also runs the pillar of the Zenon network.
+
+A swap that pays out takes half an hour to an hour. If it ends in a refund
+instead, the counterparty gets its ZNN back only when the lock expires, twelve
+hours after it was made.
+
+## Build and rehearse
+
+```sh
+git clone https://github.com/edgepillar/zenon-btc-vault
+git clone https://github.com/0x3639/go-zenon-v1
+git -C go-zenon-v1 checkout 124b4ced598e39431c4238c963b331a33f3d1d06
+cp -R zenon-btc-vault/research/lane-a-ptlc/wallet go-zenon-v1/cmd/lane-a-wallet
+mkdir -m 700 ~/lane-a ~/lane-a/bin
+(cd go-zenon-v1 && go build -o ~/lane-a/bin/ ./cmd/lane-a-wallet ./cmd/znnd)
+cargo +1.96.0 install --debug --locked --root ~/lane-a --path zenon-btc-vault/research/lane-a-adaptor
+```
+
+`~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet `lane-a-wallet`
+and the Zenon node `znnd`. All later commands run in `zenon-btc-vault`.
+
+This rehearses a whole swap on one machine, with Bitcoin on regtest. It takes
+about twelve minutes:
+
+```sh
+python3 -B -m tests.regtest_lane_a_operators --zenon-wallet ~/lane-a/bin/lane-a-wallet \
+  --zenon-daemon ~/lane-a/bin/znnd ~/lane-a/bin/lane-a-adaptor "$(command -v bitcoind)" payout
+```
+
+## Each operator's own files
+
+```sh
+umask 077
+mkdir ~/lane-a/state ~/lane-a/zenon
+openssl rand -hex 16 > ~/lane-a/zenon.password
+~/lane-a/bin/lane-a-wallet -create -keyfile ~/lane-a/zenon.key -password-file ~/lane-a/zenon.password
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+  -subj /CN=lane-a-party -keyout ~/lane-a/tls.key -out ~/lane-a/tls.pem
+```
+
+The wallet prints the operator's Zenon address. Of these files only `tls.pem`
+leaves the machine. `state` serves one swap, so the next one needs a new
+directory. `zenon` belongs to the key and stays with it.
+
+## What the operators exchange
+
+- **Certificates.** Each saves the other's `tls.pem` as `~/lane-a/peer.pem`. The
+  program takes whoever holds that certificate's key for the other party, so
+  compare the fingerprints by voice:
+  `openssl x509 -in ~/lane-a/peer.pem -noout -fingerprint -sha256`
+- **Addresses.** Both Zenon addresses, and where the counterparty listens.
+- **Terms.** Both keep the same `~/lane-a/terms.json`. The programs refuse each
+  other if a value differs.
+
+These terms swap 5,000 sats for one ZNN. Apart from the amounts and the fee they
+are those of the [Signet pilots](lane-a-signet-pilot.md):
+
+```json
+{
+  "bitcoin_genesis": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
+  "zenon_chain_id": 1777,
+  "vault_sats": 5000,
+  "znn_amount": "100000000",
+  "znn_token": "zts1znnxxxxxxxxxxxxx9z4ulx",
+  "lock_seconds": 43200,
+  "feerate": 1,
+  "refund": {
+    "lock_confirmations": 31,
+    "refund_inclusion_blocks": 3,
+    "refund_confirmations": 1,
+    "zenon_claim_seconds": 900,
+    "bitcoin_block_seconds": 1200,
+    "tolerance": 1e-6
+  },
+  "disclosure": {
+    "funding_confirmations": 2,
+    "bitcoin_inclusion_blocks": 3,
+    "payout_confirmations": 1,
+    "bitcoin_wait_seconds": 4800,
+    "zenon_claim_seconds": 900,
+    "bitcoin_block_seconds": 1200
+  }
+}
+```
+
+`feerate` is in sats per vB. The payout and the refund start with it or, if the
+party's node expects a higher one, with that.
+[Lock order](architecture-decisions.md#lane-a-lock-order) and
+[disclosure](architecture-decisions.md#lane-a-disclosure) explain the two
+budgets.
+
+## The Zenon network
+
+The counterparty makes a key for the pillar, which prints a third address:
+
+```sh
+umask 077
+openssl rand -hex 16 > ~/lane-a/pillar.password
+~/lane-a/bin/lane-a-wallet -create -keyfile ~/lane-a/pillar.key -password-file ~/lane-a/pillar.password
+```
+
+It then writes the genesis file, with the three addresses in the places of `z1…`:
+
+```sh
+python3 -B -m lane_a.private_zenon --terms ~/lane-a/terms.json \
+  --pillar z1… --depositor z1… --counterparty z1… > ~/lane-a/genesis.json
+```
+
+The depositor gets a copy of `genesis.json`. Whoever runs the pillar decides what
+this chain holds, so a swap on it shows how the programs behave and not that the
+ZNN is safe.
+
+The pillar's node reads `~/lane-a/pillar.json`:
+
+```json
+{
+  "DataPath": "/home/operator/lane-a/pillar",
+  "Name": "lane-a-pillar",
+  "LogLevel": "warn",
+  "GenesisFile": "/home/operator/lane-a/genesis.json",
+  "RPC": {"EnableWS": false, "HTTPHost": "127.0.0.1", "HTTPPort": 35987},
+  "Net": {"ListenHost": "0.0.0.0", "ListenPort": 35985, "Seeders": [], "BootstrapPeers": [], "MinPeers": 0},
+  "Producer": {
+    "Address": "z1…",
+    "Index": 0,
+    "KeyFilePath": "/home/operator/lane-a/pillar.key",
+    "Password": "the content of pillar.password"
+  }
+}
+```
+
+Start it with `~/lane-a/bin/znnd --config ~/lane-a/pillar.json`. The other nodes
+need its public key:
+
+```sh
+curl -s -H 'Content-Type: application/json' http://127.0.0.1:35987 \
+  -d '{"jsonrpc": "2.0", "id": 1, "method": "stats.networkInfo", "params": []}' |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["self"]["publicKey"])'
+```
+
+Each operator then runs a node for its own wallet, with
+`~/lane-a/bin/znnd --config ~/lane-a/znnd.json`. In `Seeders`, `203.0.113.7`
+stands for the counterparty's public address. The counterparty itself puts
+`127.0.0.1` there:
+
+```json
+{
+  "DataPath": "/home/operator/lane-a/znnd",
+  "Name": "lane-a-party",
+  "LogLevel": "warn",
+  "GenesisFile": "/home/operator/lane-a/genesis.json",
+  "RPC": {"EnableWS": false, "HTTPHost": "127.0.0.1", "HTTPPort": 35997},
+  "Net": {
+    "ListenHost": "127.0.0.1",
+    "ListenPort": 35995,
+    "Seeders": ["enode://PUBLIC_KEY@203.0.113.7:35985"],
+    "BootstrapPeers": [],
+    "MinPeers": 1
+  }
+}
+```
+
+## The configuration
+
+The depositor's `~/lane-a/config.json`:
+
+```json
+{
+  "terms": "/home/operator/lane-a/terms.json",
+  "state": "/home/operator/lane-a/state",
+  "signer": "/home/operator/lane-a/bin/lane-a-adaptor",
+  "rpc_port": 38332,
+  "cookie": "/home/operator/.bitcoin/signet/.cookie",
+  "peer": ["203.0.113.7", 9737],
+  "tls": {
+    "certificate": "/home/operator/lane-a/tls.pem",
+    "key": "/home/operator/lane-a/tls.key",
+    "peer": "/home/operator/lane-a/peer.pem"
+  },
+  "zenon_wallet": [
+    "/home/operator/lane-a/bin/lane-a-wallet",
+    "-rpc", "http://127.0.0.1:35997",
+    "-chain", "1777",
+    "-keyfile", "/home/operator/lane-a/zenon.key",
+    "-password-file", "/home/operator/lane-a/zenon.password",
+    "-state", "/home/operator/lane-a/zenon"
+  ]
+}
+```
+
+The counterparty's is the same, except that `"listen": ["0.0.0.0", 9737]` takes
+the place of `peer`. Strangers cannot authenticate on that port, but they can
+keep it busy, so a firewall should admit only the depositor's address.
+
+Three settings are optional:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `poll_seconds` | 5 | How often the program looks at its nodes. |
+| `bitcoin_peers` | 3 | How many peers have to confirm that the Bitcoin node has the latest block. |
+| `zenon_lag_seconds` | 120 | How old the last Momentum may be for the depositor. |
+
+## The swap
+
+The depositor's wallet needs the vault's sats and the funding's fee, which is
+twice the agreed rate. For these terms 6,000 sats are enough. This prints an
+address for them:
+
+```sh
+python3 -B -m lane_a.depositor --config ~/lane-a/config.json --address
+```
+
+When a block holds that coin, start both programs. The depositor's waits up to
+five minutes for the counterparty's:
+
+```sh
+python3 -B -m lane_a.counterparty --config ~/lane-a/config.json 2>> ~/lane-a/swap.log
+```
+
+```sh
+python3 -B -m lane_a.depositor --config ~/lane-a/config.json 2>> ~/lane-a/swap.log
+```
+
+The logs show how far the swap has come:
+
+| When | Depositor | Counterparty |
+| --- | --- | --- |
+| At the start | | `LISTENING` |
+| Some seconds later | `FUNDING_SENT` | |
+| With the next block | `FUNDED` | `VAULT_ACCEPTED` |
+| After one or two Momentums | | `LOCKED` |
+| After 31 Momentums, some five minutes | `LOCK_ACCEPTED`, `SIGNED` | `SIGNED` |
+| When the funding has two confirmations | | `PAYOUT_SENT`, and again with each higher fee |
+| With the next block | | `PAID` |
+| 31 Momentums after the payout appeared | `CLAIMED` | |
+
+`WAITING` gives the reason for a wait. If the depositor does not sign or the
+payout does not come, the depositor's log ends with `REFUND_SENT` and `REFUNDED`,
+and the counterparty's with `WAITING_TO_RECLAIM` and, half a day later,
+`RECLAIMED`.
+
+## If a program or a machine stops
+
+Start the nodes again, and then the program with `--resume`. It goes on from
+`state`, so never delete, copy or restore that directory during a swap. To
+try this out, end a program with `kill -KILL` and its nodes too.
+[What is left to do after a restart](architecture-decisions.md#lane-a-operators)
+
+Both parties have a deadline once they have signed:
+- The counterparty has to get its payout into a block before the depositor's
+  refund, six blocks after the funding.
+- The depositor has to claim the ZNN before the lock expires, twelve hours after
+  it was made.
+
+## The outcome
+
+Each program ends with one line of JSON:
+
+| Status | Meaning |
+| --- | --- |
+| `paid`, `claimed` | The swap went through. |
+| `refunded`, `reclaimed` | Each party has its own coins again. |
+| `nothing_locked`, `never_locked` | The counterparty's ZNN never left its wallet. |
+| `lost` | The party missed its deadline, and the other has both sides. |
+
+The counterparty's sats are in its node's wallet `counterparty`. The depositor's
+change and refund are in `depositor`.
+
+A record of the run needs the revision, `terms.json`, both logs and both
+outcomes. They name transactions but no keys. `state`, `zenon`, the key and
+password files and `pillar.json` stay private.

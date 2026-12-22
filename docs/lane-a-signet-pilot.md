@@ -272,7 +272,8 @@ test took 4,487 seconds, and fees came to 424 sats.
   first pilot the depositor reached the counterparty over plain loopback TCP.
   In the second it used mutual TLS across a network namespace, and from the
   third on the counterparty was also another user. The two still shared a
-  kernel.
+  kernel. A [guide](lane-a-two-machines.md) describes a swap between two
+  machines.
 - **A thin disclosure margin.** The first three runs revealed the secret at the
   funding's first confirmation. In the fourth the counterparty waited for the
   second.

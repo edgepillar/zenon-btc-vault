@@ -11,8 +11,9 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
-from lane_a.peer import MAX_CONNECTIONS, MAX_LINE, PinnedTls, listen_for_peers, request_peer
+from lane_a.peer import MAX_CONNECTIONS, MAX_LINE, PinnedTls, listen_for_peers, open_listener, request_peer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -204,6 +205,12 @@ class ListenTests(unittest.TestCase):
             status, output, error = refused_options("--listen", address)
             self.assertEqual((status, output), (2, ""), address)
             self.assertIn("outside loopback the party listens only with", error)
+
+    def test_a_party_listens_on_either_kind_of_address(self):
+        for host, family in (("192.0.2.1", socket.AF_INET), ("2001:db8::1", socket.AF_INET6)):
+            with patch("lane_a.peer.socket.create_server") as create:
+                open_listener((host, 9_737))
+            create.assert_called_once_with((host, 9_737), family=family)
 
     def test_a_failed_accept_does_not_end_the_listener(self):
         stopped, failures = threading.Event(), [OSError(errno.EMFILE, "Too many open files")]

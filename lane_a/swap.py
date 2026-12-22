@@ -505,4 +505,6 @@ def version_to_send(program, name, sign, *, outbid=False):
 
 
 def log(party, event, **fields):
-    print(f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)
+    """One line with the time in UTC, so that the logs of two machines can be read side by side."""
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)

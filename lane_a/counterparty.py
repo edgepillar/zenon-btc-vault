@@ -22,10 +22,9 @@ from contextlib import suppress
 from dataclasses import replace
 import json
 from pathlib import Path
-import socket
 import threading
 
-from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, refusal
+from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, open_listener, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
     BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
@@ -367,7 +366,7 @@ class Counterparty:
     def serve(self):
         self.check_znn()
         stopped = threading.Event()
-        with socket.create_server(self.listen) as listener:
+        with open_listener(self.listen) as listener:
             threading.Thread(target=listen_for_peers, args=(self.respond, listener, stopped),
                              kwargs={"tls": self.tls}, daemon=True).start()
             log("counterparty", "LISTENING", port=listener.getsockname()[1])

@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 
+from lane_a.private_zenon import ZNN
 from lane_a.swap import payout_policy
 from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
@@ -40,7 +41,6 @@ from withdrawal_authorization import REGTEST_GENESIS
 
 # The payout's fee child, and the one that takes its place after the reorganization.
 CHILD_FEE_SATS, RAISED_FEE_SATS = 5_000, 10_000
-ZNN = "zts1znnxxxxxxxxxxxxx9z4ulx"
 # The depositor's Zenon address, that of the Go fixture's recipient key, and what the locker owes it.
 DEPOSITOR_ADDRESS = "z1qqld5ylup4qfgkjhvfk8j6ezen2d70st96f2pc"
 AGREED_AMOUNT = "12345"
