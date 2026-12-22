@@ -33,7 +33,7 @@ def read_answer(answer, number):
     while start + 4 <= len(answer):
         kind, size = struct.unpack("!HH", answer[start:start + 4])
         value = answer[start + 4:start + 4 + size]
-        if kind == XOR_MAPPED_ADDRESS and size == 8:
+        if kind == XOR_MAPPED_ADDRESS and len(value) == 8:
             port, address = struct.unpack("!HI", value[2:])
             return socket.inet_ntoa(struct.pack("!I", address ^ STUN_COOKIE)), port ^ STUN_COOKIE >> 16
         start += 4 + size + -size % 4

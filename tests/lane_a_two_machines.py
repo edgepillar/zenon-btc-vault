@@ -58,9 +58,36 @@ def run(block, directory):
 def fill(text, *changes):
     """A file or a block of the guide with an operator's own values, each of which has its one place there."""
     for place, value in changes:
-        require(text.count(place) == 1, f"The guide has {text.count(place)} places for {value}")
+        require(text.count(place) == 1, f"The guide has {place} {text.count(place)} times")
         text = text.replace(place, value)
     return text.replace(HOME, str(Path.home()))
+
+
+def terms_of(network):
+    """The guide's terms, with the amounts and the fee of the Signet pilots."""
+    agreed = {name: getattr(network.terms, name) for name in ("bitcoin_genesis", "vault_sats", "feerate")}
+    return json.dumps({**json.loads(TERMS), **agreed}, indent=2)
+
+
+def genesis_command(accounts):
+    return fill(GENESIS, *((f"--{name} z1…", f"--{name} {account}") for name, account in accounts.items()))
+
+
+def pillar_node(account, password):
+    return fill(PILLAR_NODE, ("z1…", account), ("the content of pillar.password", password))
+
+
+def party_node(party, seeder):
+    host = "127.0.0.1" if party == "counterparty" else ADDRESSES["counterparty"]
+    return fill(PARTY_NODE, ("PUBLIC_KEY", seeder), (COUNTERPARTY_ADDRESS, host))
+
+
+def configuration(party, network):
+    peer = f'"peer": ["{COUNTERPARTY_ADDRESS}", 9737]'
+    own = LISTEN if party == "counterparty" else peer.replace(COUNTERPARTY_ADDRESS, ADDRESSES["counterparty"])
+    return fill(CONFIG, (peer, own), ("38332", str(RPC_PORTS[network.chain])),
+                ("signet/.cookie", f"{network.chain}/.cookie"),
+                ('"tls": {', f'"bitcoin_peers": {network.bitcoin_peers},\n  "tls": {{'))
 
 
 def until(look, seconds, reason):
@@ -110,8 +137,8 @@ class Machine:
     def time_left(self):
         return self._deadline - time.monotonic()
 
-    def write(self, name, text, *changes):
-        (self.files / name).write_text(fill(text, *changes), encoding="utf-8")
+    def write(self, name, text):
+        (self.files / name).write_text(text, encoding="utf-8")
 
     def start(self, name, command, output=None):
         """Starts a program that runs until the machine is done or loses its power."""
@@ -163,21 +190,24 @@ class Machine:
         log.touch()
         self.running["tail"] = subprocess.Popen(["tail", "-n", "+1", "-F", str(log)])
 
-        def play(command, event):
-            """Starts the program, and waits until it has ended or has logged the event."""
+        def logged(event):
+            return f" {event} " in log.read_text(encoding="utf-8")
+
+        def play(command, *events):
+            """Starts the program, and waits until it has ended or has logged one of the events."""
             program = self.start("program", command, subprocess.PIPE)
-            until(lambda: program.poll() is not None or f" {event} " in log.read_text(encoding="utf-8"),
-                  self.time_left(), "The swap took too long")
+            until(lambda: program.poll() is not None or any(map(logged, events)), self.time_left(),
+                  "The swap took too long")
             return program
-        program = play(command, "SIGNED")
-        if program.poll() is None:
+        # Without a payout the counterparty would wait for half a day.
+        program = play(command, "SIGNED", "WAITING_TO_RECLAIM")
+        if program.poll() is None and logged("SIGNED"):
             for name in ("program", "znnd", "bitcoind"):
                 self.running[name].kill()
                 self.running[name].wait()
             note("MACHINE_OFF", party=self.party, seconds=SECONDS_OFF[self.party])
             time.sleep(SECONDS_OFF[self.party])
             self.start_nodes()
-            # Without a payout the counterparty would wait for half a day.
             program = play(fill(command, (" 2>>", " --resume 2>>")), "WAITING_TO_RECLAIM")
         require(program.poll() == 0, "The program has no outcome")
         outcome = json.loads(program.stdout.read())
@@ -194,16 +224,12 @@ def take_part(machine, own_card, card):
     shutil.copy(card / "tls.pem", files / "peer.pem")
     note("CERTIFICATES", own=run(FINGERPRINT.replace("peer.pem", "tls.pem"), machine.clone),
          peer=run(FINGERPRINT, machine.clone))
-    agreed = {name: getattr(network.terms, name) for name in ("bitcoin_genesis", "vault_sats", "feerate")}
-    machine.write("terms.json", json.dumps({**json.loads(TERMS), **agreed}, indent=2))
+    machine.write("terms.json", terms_of(network))
 
     if party == "counterparty":
-        genesis = GENESIS
-        for name in ("pillar", "depositor", "counterparty"):
-            genesis = fill(genesis, (f"--{name} z1…", f"--{name} {accounts[name]}"))
-        run(genesis, machine.clone)
-        machine.write("pillar.json", PILLAR_NODE, ("z1…", accounts["pillar"]), (
-            "the content of pillar.password", (files / "pillar.password").read_text(encoding="ascii").strip()))
+        run(genesis_command(accounts), machine.clone)
+        password = (files / "pillar.password").read_text(encoding="ascii").strip()
+        machine.write("pillar.json", pillar_node(accounts["pillar"], password))
         machine.start("pillar", machine.nodes["pillar"])
         seeder = until(lambda: run(PUBLIC_KEY, machine.clone), 60, "The pillar's node gives no public key")
         machine.give("genesis.json", (files / "genesis.json").read_text(encoding="utf-8"))
@@ -217,28 +243,25 @@ def take_part(machine, own_card, card):
             machine.start("miner", shlex.join([
                 "bitcoind", "-regtest", f"-datadir={machine.work}/miner", f"-rpcport={MINER_RPC_PORT}",
                 "-printtoconsole=0", "-listenonion=0", "-disablewallet=1", *network.outsider_options(both)]))
-    peer = ("127.0.0.1", LISTEN) if party == "counterparty" else (
-        ADDRESSES["counterparty"], f'"peer": ["{ADDRESSES["counterparty"]}", 9737]')
-    machine.write("znnd.json", PARTY_NODE, ("PUBLIC_KEY", seeder), (COUNTERPARTY_ADDRESS, peer[0]))
+    machine.write("znnd.json", party_node(party, seeder))
+    machine.write("config.json", configuration(party, network))
     machine.start_nodes()
-    machine.write("config.json", CONFIG, (f'"peer": ["{COUNTERPARTY_ADDRESS}", 9737]', peer[1]),
-                  ('"rpc_port": 38332', f'"rpc_port": {machine.rpc.port}'),
-                  ("signet/.cookie", f"{network.chain}/.cookie"),
-                  ('"tls": {', f'"bitcoin_peers": {network.bitcoin_peers},\n  "tls": {{'))
 
     if party == "depositor":
         miner = BitcoinRPC(MINER_RPC_PORT, machine.work / "miner/regtest/.cookie")
         network.open(miner if network.chain == "regtest" else machine.rpc)
         threading.Thread(target=network.run, daemon=True).start()
+        machine.take("ready", machine.time_left())
         network.purse.pay({run(ADDRESS, machine.clone): COINS[party]})
         until(lambda: machine.sats() == COINS[party], machine.time_left(), "No block holds the depositor's coin")
         machine.give("purse", network.purse.address)
     else:
         network.join(machine.rpc)
+        machine.give("ready", "yes")
         purse = machine.take("purse", machine.time_left())
         network.rpc, network.purse = machine.rpc, SimpleNamespace(address=purse)
 
-    network.hurried, returned = False, None
+    network.hurried = False
     try:
         outcome = machine.swap()
         require(outcome["status"] == ("claimed" if party == "depositor" else "paid"), "The swap ended in another way")
@@ -275,21 +298,17 @@ def main():
     os.umask(0o077)
     # Nothing that starts from here inherits the key.
     key = os.environ.pop("LANE_A_SIGNET_FUNDING", "")
-    try:
-        if args.step == "prepare":
-            prepare(args.party, args.work.resolve(), args.own_card)
-            return
-        network = Signet(None, key) if args.network == "signet" else Regtest(
-            delay_first_fee=False, real_momentums=True)
-        network.port = MINER_PORT
-        with ExitStack() as stack:
-            machine = Machine(args.party, network, args.work.resolve())
-            stack.callback(machine.stop)
-            machine.start("mail", shlex.join(["python3", "-m", "http.server", str(MAIL_PORTS[args.party]), "--bind",
-                                              ADDRESSES[args.party], "--directory", str(machine.mail)]))
-            take_part(machine, args.own_card, args.card)
-    except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-        parser.exit(1, f"The {args.party}'s part failed: {type(error).__name__}: {error}\n")
+    if args.step == "prepare":
+        prepare(args.party, args.work.resolve(), args.own_card)
+        return
+    network = Signet(None, key) if args.network == "signet" else Regtest(delay_first_fee=False, real_momentums=True)
+    network.port = MINER_PORT
+    with ExitStack() as stack:
+        machine = Machine(args.party, network, args.work.resolve())
+        stack.callback(machine.stop)
+        machine.start("mail", shlex.join(["python3", "-m", "http.server", str(MAIL_PORTS[args.party]), "--bind",
+                                          ADDRESSES[args.party], "--directory", str(machine.mail)]))
+        take_part(machine, args.own_card, args.card)
 
 
 if __name__ == "__main__":
