@@ -16,9 +16,9 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,8 +29,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -52,9 +55,10 @@ const (
 	maxCalls            = 16 // how many of the contract's blocks to ask for at a time
 	amountDigits        = 77
 	nodeTimeout         = 15 * time.Second
-	stopSeconds         = 5  // how long the last wallet may take to stop
-	maxWait             = 5  // how many Momentums may leave a block out, although the first one usually takes it
-	maxBelow            = 16 // how many blocks to look at below those of a job, as they may be pending too
+	stopSeconds         = 5       // how long the last wallet may take to stop
+	maxWait             = 5       // how many Momentums may leave a block out, although the first one usually takes it
+	maxBelow            = 16      // how many blocks to look at below those of a job, as they may be pending too
+	stretch      uint64 = 1 << 12 // how many nonces a processor tries before it looks up
 )
 
 // later is an error that waiting can cure.
@@ -178,10 +182,17 @@ type account struct {
 	key   *wallet.KeyPair
 	chain uint64
 	state string
-	// How often to look, and how long one request may wait for Momentums.
+	// How often to look, and how long one request may wait for Momentums, or work.
 	poll, patience time.Duration
 	// waiting has the height at which the wallet first saw a block of its own pending, after it gave the node the block.
 	waiting map[types.Hash]uint64
+	effort  effort
+}
+
+// effort is how many nonces the wallet has tried for the block after another one.
+type effort struct {
+	previous types.Hash
+	tried    uint64
 }
 
 func (p *account) frontier() (momentum, error) {
@@ -437,6 +448,62 @@ func (p *account) publish(block *nom.AccountBlock) error {
 	return p.node.ask(&nothing, "ledger.publishRawTransaction", block)
 }
 
+// price is what the node asks for one block of the account at the moment, and
+// the plasma that the account has for it.
+type price struct {
+	Base       uint64 `json:"basePlasma"`
+	Available  uint64 `json:"availablePlasma"`
+	Fused      uint64 `json:"requiredFusedPlasma"`
+	Difficulty uint64 `json:"requiredDifficulty"`
+}
+
+func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
+	err = p.node.read(&asked, "embedded.plasma.getRequiredPoWForAccountBlock", map[string]any{
+		"address": p.key.Address, "blockType": block.BlockType, "toAddress": block.ToAddress, "data": block.Data,
+	})
+	return asked, err
+}
+
+// work finds the nonce for a block that the account lacks plasma for, on all
+// processors but one. It takes no longer than p.patience, so that the program
+// can do something else in between, and the next request goes on from there.
+// The price can have changed by then, but earlier nonces are no more likely to
+// fit than later ones.
+func (p *account) work(block *nom.AccountBlock) (nom.Nonce, error) {
+	if p.effort.previous != block.PreviousHash {
+		p.effort = effort{previous: block.PreviousHash}
+	}
+	data := pow.GetDataHash(block.Address, block.PreviousHash)
+	target := pow.GetTargetByDifficulty(block.Difficulty)
+	var found atomic.Pointer[nom.Nonce]
+	var next atomic.Uint64
+	next.Store(p.effort.tried)
+	end := time.Now().Add(p.patience)
+	var workers sync.WaitGroup
+	for range max(1, runtime.GOMAXPROCS(0)-1) {
+		workers.Go(func() {
+			for found.Load() == nil && time.Now().Before(end) {
+				last := next.Add(stretch)
+				for number := last - stretch; number < last; number++ {
+					var nonce nom.Nonce
+					binary.LittleEndian.PutUint64(nonce.Data[:], number)
+					digest := pow.GetPoWDigest(nonce, data)
+					if binary.LittleEndian.Uint64(digest[:8]) >= target {
+						found.Store(&nonce)
+						return
+					}
+				}
+			}
+		})
+	}
+	workers.Wait()
+	p.effort.tried = next.Load()
+	if nonce := found.Load(); nonce != nil {
+		return *nonce, nil
+	}
+	return nom.Nonce{}, later{"the account lacks plasma, and the work in its place is not done yet"}
+}
+
 // sign completes a draft, or a copy of an earlier block, as the next block of
 // the account. Work makes up for plasma that the account lacks.
 func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*nom.AccountBlock, error) {
@@ -445,31 +512,22 @@ func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*n
 	block.Address, block.PublicKey = p.key.Address, bytes.Clone(p.key.Public)
 	block.Height, block.PreviousHash = at.after.Height+1, at.after.Hash
 	block.MomentumAcknowledged = types.HashHeight{Hash: frontier.Hash, Height: frontier.Height}
-	var price struct {
-		Base       uint64 `json:"basePlasma"`
-		Available  uint64 `json:"availablePlasma"`
-		Fused      uint64 `json:"requiredFusedPlasma"`
-		Difficulty uint64 `json:"requiredDifficulty"`
-	}
-	if err := p.node.read(&price, "embedded.plasma.getRequiredPoWForAccountBlock", map[string]any{
-		"address": block.Address, "blockType": block.BlockType, "toAddress": block.ToAddress, "data": block.Data,
-	}); err != nil {
+	asked, err := p.price(block)
+	if err != nil {
 		return nil, err
 	}
-	block.FusedPlasma, block.Difficulty = min(price.Fused, price.Available), price.Difficulty
+	block.FusedPlasma, block.Difficulty = min(asked.Fused, asked.Available), asked.Difficulty
 	if at.stuck != nil {
 		// The node compares what two blocks for one place pay for each unit of their base plasma.
-		if more := at.stuck.Plasma*price.Base/max(1, at.stuck.BasePlasma) + 1; more > price.Fused {
-			block.Difficulty += (more - price.Fused) * pow.PoWDifficultyPerPlasma
+		if more := at.stuck.Plasma*asked.Base/max(1, at.stuck.BasePlasma) + 1; more > asked.Fused {
+			block.Difficulty += (more - asked.Fused) * pow.PoWDifficultyPerPlasma
 		}
 	}
 	block.Nonce = nom.Nonce{}
 	if block.Difficulty > 0 {
-		nonce, err := pow.MinePoWNonce(context.Background(), block.Address, block.PreviousHash, block.Difficulty)
-		if err != nil {
+		if block.Nonce, err = p.work(block); err != nil {
 			return nil, err
 		}
-		block.Nonce = nonce
 	}
 	block.Hash = block.ComputeHash()
 	signature, err := p.key.Sign(block.Hash[:])
@@ -537,7 +595,7 @@ func (p *account) answer(line []byte) answer {
 		return answer{"error": "invalid request"}
 	}
 	operations := map[string]func(request) (answer, error){
-		"balance": p.balance, "frontier": p.now, "observe": p.observe,
+		"balance": p.balance, "plasma": p.plasma, "frontier": p.now, "observe": p.observe,
 		"lock": p.lock, "find_lock": p.findLock, "unlock": p.unlock, "reclaim": p.reclaim,
 	}
 	operation := operations[asked.Op]
@@ -572,6 +630,20 @@ func (p *account) balance(asked request) (answer, error) {
 		amount = "0"
 	}
 	return answer{"amount": amount}, nil
+}
+
+// plasma is what the account can use now, and what a call that opens a lock
+// costs of it.
+func (p *account) plasma(request) (answer, error) {
+	if _, err := p.frontier(); err != nil {
+		return nil, err
+	}
+	unlock, err := call(types.ZnnTokenStandard, common.ZeroUint256(), "Unlock", types.ZeroHash, make([]byte, 64))
+	if err != nil {
+		return nil, err
+	}
+	asked, err := p.price(unlock)
+	return answer{"available": asked.Available, "unlock": asked.Fused}, err
 }
 
 func (p *account) now(request) (answer, error) {
@@ -878,7 +950,7 @@ func run() error {
 	create := flag.Bool("create", false, "make the key file, print its address and stop")
 	payment := flag.String("receive", "", "add the payment with this hash to the account, however long that takes, and stop")
 	poll := flag.Duration("poll", time.Second, "how often to look at the node")
-	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums")
+	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums, or work")
 	flag.Parse()
 
 	password, err := os.ReadFile(*passwordFile)
@@ -913,7 +985,7 @@ func run() error {
 		}
 	}
 	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience,
-		map[types.Hash]uint64{}}
+		map[types.Hash]uint64{}, effort{}}
 	if *payment != "" {
 		hash, err := types.ParseHash(*payment)
 		if err != nil {

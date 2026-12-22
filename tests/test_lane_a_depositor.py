@@ -50,9 +50,9 @@ class DepositorTestCase(ProgramTestCase):
             **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
             outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
 
-    def start(self, record, *, lag=None, terms=TERMS):
+    def start(self, record, *, lag=None, terms=TERMS, **options):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
-                  "bitcoin_peers": 1, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
+                  "bitcoin_peers": 1, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}, **options}
         return Depositor(config, terms, self.zenon, record)
 
     def pay_out(self):
@@ -207,6 +207,22 @@ class DepositorTests(DepositorTestCase):
                 self.assertEqual((self.program().run()["status"], "round" in self.asked),
                                  ("claimed", True) if falls else ("refunded", False))
                 self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
+
+    def test_without_the_plasma_for_its_claim_it_does_not_sign(self):
+        """On a network with Dynamic Plasma the price can rise at any time."""
+        for falls in (True, False):
+            with self.subTest(falls=falls):
+                self.again()
+                # Twice this is a little more than the account has.
+                self.zenon.price = 110_251
+                if falls:
+                    self.steps = [None, lambda: setattr(self.zenon, "price", 110_250), self.pay_out,
+                                  lambda: self.zenon.advance(30)]
+                else:
+                    self.steps = [None, *self.refund_steps()]
+                self.assertEqual((self.program().run()["status"], "round" in self.asked),
+                                 ("claimed", True) if falls else ("refunded", False))
+                self.assertEqual(self.reasons("WAITING"), ["The Zenon account has too little plasma for the claim"])
 
     def test_before_the_lock_expires_the_refund_offers_all_but_the_least_output(self):
         """The counterparty has both signatures and shuts the refund out until it can have its ZNN back."""
@@ -609,6 +625,19 @@ class FundingTests(DepositorTestCase):
         self.answers["hello"] = lambda: self.assertEqual(self.bitcoin.feerates, {}) or HELLO
         self.assertEqual(self.start(self.record()).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
+
+    def test_an_operator_can_ask_for_more_plasma_than_a_claim_costs_now(self):
+        """The account has the plasma of three claims."""
+        def fuse():
+            self.assertEqual(self.asked, [])
+            self.zenon.available = 4 * self.zenon.price
+        for margin, waits in ((0, 0), (3, 0), (4, 1)):
+            with self.subTest(margin=margin):
+                self.again()
+                self.steps = [*[fuse] * waits, self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
+                self.assertEqual(self.start(self.record(), plasma_margin=margin).run()["status"], "claimed")
+                self.assertEqual(self.reasons("WAITING"),
+                                 ["The Zenon account has too little plasma for the claim"] * waits)
 
     def test_an_invalid_introduction_costs_nothing(self):
         for name, value, reason in (

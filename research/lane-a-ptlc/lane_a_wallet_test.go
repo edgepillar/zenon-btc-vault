@@ -808,9 +808,42 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	}
 	t.Parallel()
 	chain := newOperatorsChain(t.Context(), t, laneAPace)
-	// A lock takes the plasma of 25 QSR.
-	poor := newLaneAWallet(chain, operatorsAmount, 24)
-	if answer := poor.insist("lock", newLaneALock(chain, "poor", poor).fields); answer["ptlc_id"] == nil {
+	// A lock takes the plasma of 25 QSR, and a call that opens one that of 35.
+	poor := newLaneAWallet(chain, operatorsAmount, 20)
+	if answer := poor.insist("plasma", nil); answer["available"] != float64(20*pow.PlasmaPerFusionUnit) ||
+		answer["unlock"] != float64(pow.EmbeddedWResponsePlasma) {
+		t.Fatalf("the wallet says of its plasma: %v", answer)
+	}
+	// Each request leaves the work after a moment, even if the price is so high that it would never be done, and the
+	// next one goes on with it.
+	poor.restart("-patience", "300ms")
+	work := func(fields laneAFields) (answer laneAFields) {
+		for range 600 {
+			if answer = poor.ask("lock", fields); answer["unavailable"] == nil {
+				break
+			}
+		}
+		return answer
+	}
+	fields := newLaneALock(chain, "poor", poor).fields
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method != "embedded.plasma.getRequiredPoWForAccountBlock" {
+			node(answer)
+			return
+		}
+		_, _ = io.WriteString(answer, `{"jsonrpc": "2.0", "id": 1, "result": {"basePlasma": 52500,
+			"availablePlasma": 0, "requiredFusedPlasma": 52500, "requiredDifficulty": 1000000000000000000}}`)
+	})
+	select {
+	case answer := <-poor.send("lock", fields):
+		if answer["unavailable"] == nil {
+			t.Fatalf("the wallet did work without end and says: %v", answer)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the wallet works without end")
+	}
+	chain.gate.set(nil)
+	if answer := work(fields); answer["ptlc_id"] == nil {
 		t.Fatalf("the lock ended as %v", answer)
 	}
 	if calls := chain.calls(); len(calls) != 1 || calls[0].send.Difficulty == 0 {
@@ -818,7 +851,7 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	}
 	// The ZNN is spent.
 	unpaid := newLaneALock(chain, "too much", poor)
-	if answer := poor.insist("lock", unpaid.fields); answer["error"] == nil {
+	if answer := work(unpaid.fields); answer["error"] == nil {
 		t.Fatalf("a lock of ZNN that the account lacks: %v", answer)
 	}
 	if found := poor.settle("find_lock", unpaid.fields); found["ptlc_id"] != nil {

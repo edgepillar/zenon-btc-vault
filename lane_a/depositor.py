@@ -41,6 +41,8 @@ WALLET, REFUND_WALLET = "depositor", "depositor-refund"
 MEET_SECONDS = 300
 # A Zenon node whose frontier is older than this many seconds is not in step with its chain.
 ZENON_LAG_SECONDS = 120
+# How many times the plasma that a claim costs now the account needs before this party signs.
+PLASMA_MARGIN = 2
 
 
 class PeerRefusal(RegtestError):
@@ -53,6 +55,7 @@ class Depositor:
         self.terms, self.zenon, self.record = terms, zenon, record
         self.state, self.signer_path = Path(config["state"]), config["signer"]
         self.zenon_lag = config.get("zenon_lag_seconds", ZENON_LAG_SECONDS)
+        self.plasma_margin = config.get("plasma_margin", PLASMA_MARGIN)
         self.address = tuple(config["peer"])
         identity = config["tls"]
         self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False)
@@ -85,12 +88,19 @@ class Depositor:
                        "The Zenon node is behind its chain")
         return True
 
+    def require_plasma(self):
+        """The claim has to be on the Zenon chain before the lock expires. An account that lacks the plasma for it has to
+        work instead, and on a network with Dynamic Plasma others can raise the price of that for hours."""
+        available, needed = self.zenon.plasma()
+        require_by_now(available >= self.plasma_margin * needed, "The Zenon account has too little plasma for the claim")
+
     def meet(self):
         """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
         if "point" in self.record:
             return
         def could_sign():
             self.require_way_for_the_refund()
+            self.require_plasma()
             return self.require_zenon_in_step(self.zenon.timestamp())
         # Otherwise the BTC would only go into the vault to come back with the refund.
         self.patience.until(could_sign, (NotYet, OSError))
@@ -201,6 +211,7 @@ class Depositor:
             agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon.address, self.record["point"]),
             budget=self.terms.refund, genesis=self.terms.bitcoin_genesis)
         self.require_way_for_the_refund()
+        self.require_plasma()
         return lock
 
     def require_way_for_the_refund(self):

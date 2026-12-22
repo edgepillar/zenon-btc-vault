@@ -578,8 +578,19 @@ Momentums.
 A Zenon node can keep a pending block even when the chain drops the Momentum
 that the block builds on. It can then never include that block, nor any later
 one of the account. The wallet recognizes this and signs a block for the same
-place that pays more plasma, which the node prefers. Where the account lacks
-plasma, the wallet works for it.
+place that pays more plasma, which the node prefers.
+
+Where the account lacks plasma, the wallet works for it. A request takes that no
+longer than a minute, and the next one goes on with the search, so that the
+program can look after its refund in between. But a depositor cannot rely on
+work for its claim, which has to be on the chain before the lock expires. With
+Dynamic Plasma whoever buys much work raises its price for everybody. By our
+estimate a few dozen graphics cards could make the work for one claim take half
+a day on a processor core. So the depositor pays for the vault and signs only
+while its account has twice the plasma that a claim costs at the time. Anyone
+with enough fused QSR can raise the price of plasma as well. On a public network
+an operator would fuse much more, and ask for a larger margin in the
+[configuration](lane-a-two-machines.md).
 
 A node sends a block to its peers when it gets the block. Before go-zenon-v1's
 v0.1.0-rc2 that was the only time. If the node had no peers at that moment, the
