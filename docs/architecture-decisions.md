@@ -427,8 +427,8 @@ runs at the same time.
 
 After a crash a program asks for the same operation again. A second lock would
 tie up the same amount once more until it expires. So the wallet writes every
-block to that directory before it sends it, and before it signs another it looks
-for those that it has:
+block to a private directory before it sends it, and before it signs another it
+looks for those that it has:
 
 | The wallet finds | Then |
 | --- | --- |
