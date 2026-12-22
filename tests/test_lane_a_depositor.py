@@ -179,6 +179,30 @@ class DepositorTests(DepositorTestCase):
         fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000]
         self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
 
+    def test_the_refund_starts_at_the_rate_that_the_next_blocks_ask_for(self):
+        for rate, fee in (("0.0001", FIRST_FEE), ("0.00010001", FIRST_FEE + 1), ("0.001", 12_900), ("0.01", 50_000)):
+            with self.subTest(rate=rate):
+                self.again()
+                self.answers["lock"] = OSError("gone")
+                self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: rate}
+                self.steps = [self.mature, lambda: self.bitcoin.mine(refund(fee))]
+                self.assertEqual(self.program().run()["txid"], refund(fee))
+
+    def test_while_the_vault_cannot_pay_for_the_refund_it_does_not_sign(self):
+        for falls in (True, False):
+            with self.subTest(falls=falls):
+                self.again()
+                # 129 vB at this rate cost one sat more than half the vault.
+                self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.00387597"}
+                if falls:
+                    self.steps = [None, lambda: self.bitcoin.feerates.update({3: "0.00387596"}), self.pay_out,
+                                  lambda: self.zenon.advance(30)]
+                else:
+                    self.steps = [None, self.mature, lambda: self.bitcoin.mine(refund(50_000))]
+                self.assertEqual((self.program().run()["status"], "round" in self.asked),
+                                 ("claimed", True) if falls else ("refunded", False))
+                self.assertEqual(self.reasons("WAITING"), ["A refund in time would cost more than half the vault"])
+
     def test_blocks_from_before_the_refund_do_not_raise_its_fee(self):
         """The node was away for half a day, and reads the blocks of that time one after the other."""
         self.answers["lock"] = OSError("gone")

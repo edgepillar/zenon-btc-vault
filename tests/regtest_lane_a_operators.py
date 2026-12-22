@@ -16,7 +16,7 @@ import time
 
 from regtest import COIN, RegtestError, bitcoin_amount, require, synthetic_wif
 from tests.lane_a_operators import (
-    RECLAIMED, SCENARIOS, Network, Purse, Zenon, agreed_terms, free_port, note, run_swap, wait_until,
+    RECLAIMED, SCENARIOS, Network, Purse, Zenon, agreed_terms, free_port, note, rising, run_swap, wait_until,
 )
 from tests.lane_a_zenon_daemons import ZenonDaemons
 from withdrawal_authorization import REGTEST_GENESIS
@@ -75,8 +75,9 @@ class Regtest(Network):
         if self.delay_first_fee and party.name == "counterparty":
             self.sender = party.bitcoin
 
-    def payout_fees(self, fees):
-        return fees[1:] if self.delay_first_fee else fees
+    def possible_fees(self, first):
+        """These nodes never expect more than the agreed rate."""
+        return rising(first, self.terms.fee_limit)[self.delay_first_fee:]
 
     def mine(self):
         fees = [round(entry["fees"]["base"] * COIN) for entry in self.rpc.call("getrawmempool", True).values()]
