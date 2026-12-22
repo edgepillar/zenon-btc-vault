@@ -92,6 +92,22 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(Terms.load(path), replace(
             agreed_terms(SIGNET_GENESIS), vault_sats=5_000, znn_amount="100000000", feerate=1))
 
+    def test_a_program_names_the_file_that_is_missing(self):
+        home = self.directory / "lane-a"
+        home.mkdir()
+        (home / "terms.json").write_text(json.dumps(TERMS), encoding="ascii")
+        (home / "config.json").write_text(json.dumps(CONFIG).replace("/home/operator", str(self.directory)),
+                                          encoding="ascii")
+        for missing in ("state/swap.pid", "bin/lane-a-wallet"):
+            for program in ("depositor", "counterparty"):
+                ended = subprocess.run([sys.executable, "-B", "-m", f"lane_a.{program}", "--config",
+                                        str(home / "config.json")], cwd=ROOT, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, text=True, timeout=30)
+                self.assertEqual((ended.returncode, ended.stdout), (1, ""))
+                self.assertIn(f"{program} failed: FileNotFoundError", ended.stderr)
+                self.assertIn(str(home / missing), ended.stderr)
+            (home / "state").mkdir(mode=0o700, exist_ok=True)
+
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl")
     def test_the_configuration_has_the_settings_of_the_recorded_swaps(self):
         parties = [Party(name, Operator(self.directory), (), ROOT, "signer", "wallet")
@@ -145,7 +161,7 @@ class GuideTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/lane-a-ptlc.yml").read_text(encoding="utf-8")
         bitcoind = (ROOT / ".github/scripts/install-bitcoind.sh").read_text(encoding="utf-8")
         for source, pattern, text in ((workflow, r"ZENON_SOURCE: (\w{40})", "checkout {}\n"),
-                                      (workflow, r"go-version: '([\d.]+)'", "Go {}."),
+                                      (workflow, r"go-version: '([\d.]+)'", "Go {},"),
                                       (workflow, r"cargo \+([\d.]+) build", "cargo +{} install"),
                                       (bitcoind, r"bitcoin-core-([\d.]+)/", "Bitcoin Core {} ")):
             version = re.search(pattern, source).group(1)

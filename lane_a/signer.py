@@ -20,8 +20,8 @@ class SignerProcess:
 
     def __init__(self, executable, role=None, state=None):
         party = () if role is None else (role, str(state))
-        self._process = subprocess.Popen([str(executable), *party], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=subprocess.DEVNULL)
+        # A signer that cannot start says why on standard error, which is the operator's log.
+        self._process = subprocess.Popen([str(executable), *party], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self._signer = Signer(self._process)
 
     def __call__(self, op, **fields):

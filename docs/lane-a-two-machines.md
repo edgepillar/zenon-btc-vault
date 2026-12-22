@@ -5,8 +5,8 @@ operators who want to run one between machines of their own: the BTC on the
 default Signet, the ZNN on a private Zenon network. No such run is recorded yet.
 
 The coins have no value, and the programs are an unaudited prototype for test
-networks. The Zenon wallet refuses to sign for Zenon's mainnet. Never use a key
-that also holds real coins.
+networks. The Zenon wallet refuses to sign for Zenon's mainnet. Run everything on
+machines that hold no real coins.
 
 The guide shows the files of an operator named `operator` who keeps them in
 `~/lane-a`. [How the two programs work](architecture-decisions.md#lane-a-operators)
@@ -17,7 +17,8 @@ The guide shows the files of an operator named `operator` who keeps them in
   Ubuntu 24.04.
 - Bitcoin Core 32.1 with a wallet, in step with Signet. The first sync downloads
   about 26 GB.
-- Python 3.9 or later with TLS 1.3, OpenSSL, Rust 1.96.0 and Go 1.26.8.
+- Python 3.9 or later with TLS 1.3, OpenSSL, Go 1.26.8, and Rust 1.96.0 from
+  rustup.
 - The same revision of this repository as the other operator.
 
 The depositor needs no open port. The counterparty needs one for its program and
@@ -63,7 +64,8 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
 
 The wallet prints the operator's Zenon address. Of these files only `tls.pem`
 leaves the machine. `state` serves one swap, so the next one needs a new
-directory. `zenon` belongs to the key and stays with it.
+directory. `zenon` records what the wallet has signed with `zenon.key`, so it
+stays as long as that key is in use.
 
 ## What the operators exchange
 
@@ -213,7 +215,8 @@ The depositor's `~/lane-a/config.json`:
 
 The counterparty's is the same, except that `"listen": ["0.0.0.0", 9737]` takes
 the place of `peer`. Strangers cannot authenticate on that port, but they can
-keep it busy, so a firewall should admit only the depositor's address.
+keep it busy. A firewall should admit only the depositor's address there and on
+the pillar's port 35985.
 
 Three settings are optional:
 
@@ -268,6 +271,10 @@ Start the nodes again, and then the program with `--resume`. It goes on from
 `state`, so never delete, copy or restore that directory during a swap. To
 try this out, end a program with `kill -KILL` and its nodes too.
 [What is left to do after a restart](architecture-decisions.md#lane-a-operators)
+
+A program that fails before `state/swap.json` exists has not begun the swap. Its
+last line names the cause, such as a missing file. Put that right and start it
+without `--resume`.
 
 Both parties have a deadline once they have signed:
 - The counterparty has to get its payout into a block before the depositor's

@@ -26,9 +26,9 @@ from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal,
-    ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, first_fee, hexadecimal, log,
-    open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, taproot_script, transaction_id,
-    version_to_send,
+    ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, failure, first_fee,
+    hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, taproot_script,
+    transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -312,8 +312,7 @@ def main():
         with ZenonWallet(config["zenon_wallet"], terms.zenon_chain_id) as zenon:
             outcome = Depositor(config, terms, zenon, record).run()
     except (RegtestError, SignerStopped, WalletClosed, OSError, ValueError, KeyError) as error:
-        detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
-        parser.exit(1, f"Lane A depositor failed: {detail}\n")
+        parser.exit(1, f"Lane A depositor failed: {failure(error)}\n")
     print(json.dumps(outcome), flush=True)
 
 

@@ -28,9 +28,9 @@ from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, li
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
     BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
-    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, first_fee,
-    hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, transaction_id,
-    version_to_send,
+    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, failure,
+    first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step,
+    transaction_id, version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -391,8 +391,7 @@ def main():
         with ZenonWallet(config["zenon_wallet"], terms.zenon_chain_id) as zenon:
             outcome = Counterparty(config, terms, zenon, record).run(args.resume)
     except (RegtestError, SignerStopped, WalletClosed, OSError, ValueError, KeyError) as error:
-        detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
-        parser.exit(1, f"Lane A counterparty failed: {detail}\n")
+        parser.exit(1, f"Lane A counterparty failed: {failure(error)}\n")
     print(json.dumps(outcome), flush=True)
 
 
