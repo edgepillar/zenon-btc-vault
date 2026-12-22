@@ -1,19 +1,17 @@
-"""Run a Lane A swap between the two operators' own programs, each with its own Bitcoin node.
+"""Run a Lane A swap between the two operators' own programs, each with its own Bitcoin node and Zenon wallet.
 
 `tests.regtest_lane_a_operators` runs one on a private regtest network and
-`tests.signet_lane_a_operators` on the public Signet. Three nodes take part.
-One belongs to neither party: it pays both, and it has the last word on what
-the chain holds. Nothing but the network joins the parties' nodes, so a
+`tests.signet_lane_a_operators` on the public Signet. Three Bitcoin nodes take
+part. One belongs to neither party: it pays both, and it has the last word on
+what the chain holds. Nothing but the network joins the parties' nodes, so a
 program learns of the other's transactions as it would on a public chain. On a
 runner that `.github/scripts/lane-a-peer-host.sh` prepared, the counterparty's
-program, signer, node and files belong to another user in another network
-namespace.
+programs, node and files belong to another user in another network namespace.
 
-The Go test runs the isolated Zenon node and starts one of the two modules. It
-plays both parties' Zenon wallets, and this module hands each program's
-requests on to it. A scenario can kill a program at one of its requests, after
-the Zenon side has carried it out and before the program has the answer, and
-start it again with `--resume`.
+The Go test runs the isolated Zenon node that both wallets ask, and starts one
+of the two modules. It gives each new Zenon account what the swap needs. A
+scenario can kill a program when its wallet has carried out a request and
+before the program has the answer, and start it again with `--resume`.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -22,6 +20,7 @@ from dataclasses import asdict
 from decimal import Decimal
 import json
 from math import ceil
+import secrets
 import socket
 import subprocess
 import sys
@@ -35,11 +34,11 @@ from lane_a.timing import (
 )
 from regtest import COIN, BitcoinRPC, bitcoin_amount, require
 from tests.lane_a_counterparty import ROOT, Operator, PeerHost, require_apart
-from tests.regtest_lane_a_adaptor import AGREED_AMOUNT, DEPOSITOR_ADDRESS, ZNN
+from tests.regtest_lane_a_adaptor import AGREED_AMOUNT, ZNN
 
-# Where a scenario kills each program: at its first request of this kind. The counterparty locks once, and it first
-# observes the lock when both have signed and before it sends the payout. The depositor unlocks with the secret.
-# In "refund" the counterparty comes back only after the depositor has its BTC again.
+# Where a scenario kills each program: when its wallet first carries out a request of this kind. The counterparty locks
+# once, and it first observes the lock when both have signed and before it sends the payout. The depositor unlocks with
+# the secret. In "refund" the counterparty comes back only after the depositor has its BTC again.
 SCENARIOS = {
     "payout": {},
     "restarts": {"counterparty": "observe", "depositor": "unlock"},
@@ -52,8 +51,26 @@ RECLAIMED = {
     "refund": "The depositor's refund has taken the vault",
     "lost_lock": "The secret was lost in a restart",
 }
-
-
+# Runs between a program and its wallet, as the program's user. It leaves a mark before it kills the program, so it does
+# that once.
+TAP = """
+import json, os, pathlib, signal, subprocess, sys
+kind, mark, *command = sys.argv[1:]
+mark = pathlib.Path(mark)
+with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as wallet:
+    answer = wallet.stdout.readline()
+    while answer:
+        print(answer, end="", flush=True)
+        request = sys.stdin.readline()
+        if not request:
+            break
+        print(request, end="", file=wallet.stdin, flush=True)
+        answer = wallet.stdout.readline()
+        if json.loads(request)["op"] == kind and "unavailable" not in json.loads(answer) and not mark.exists():
+            mark.touch()
+            os.kill(os.getppid(), signal.SIGKILL)
+            break
+"""
 # What the purse pays each party: the vault with the fee of its funding, and a little more than the least coin that can
 # outbid a hostile fee child, 1,045 sats. The amounts are small because a coin from a Signet faucet has to last.
 COINS = {"depositor": 983, "counterparty": 1_100}
@@ -102,6 +119,8 @@ class Network:
 
     # Nobody races against the next blocks, so a network that makes its own can hurry.
     hurried = True
+    # How the Zenon wallets look at the chain, if its Momentums come faster than usual.
+    wallet_options = ()
 
     def __init__(self):
         self.stopped = threading.Event()
@@ -175,13 +194,29 @@ class Purse:
 
 
 class Party:
-    """One operator: its files, its node and its program."""
+    """One operator: its files, its node, its Zenon wallet and its program."""
 
-    def __init__(self, name, operator, enter, install, signer):
-        self.name, self.operator, self.enter, self.install, self.signer = name, operator, enter, install, signer
-        self.state = operator.home / "state"
+    def __init__(self, name, operator, enter, install, signer, wallet):
+        self.name, self.operator, self.enter, self.install = name, operator, enter, install
+        self.signer, self.wallet = signer, wallet
+        self.state, self.mark = operator.home / "state", operator.home / "killed"
         operator.run("mkdir", "-m", "700", str(self.state))
         self.certificate, self.key = operator.make_identity(name)
+
+    def open_account(self, network, zenon, amount, kill_at):
+        """Makes a Zenon key and sees the amount arrive in its account. Returns the command that starts the wallet for
+        the party's program."""
+        journal = self.operator.home / "zenon"
+        self.operator.run("mkdir", "-m", "700", str(journal))
+        key = ["-keyfile", str(self.operator.home / "zenon.key"),
+               "-password-file", str(self.operator.write("zenon.password", secrets.token_hex(16)))]
+        address = self._output([*self.enter, str(self.wallet), "-create", *key], "Zenon wallet")
+        command = [str(self.wallet), "-rpc", zenon.rpc, "-chain", str(network.terms.zenon_chain_id), *key,
+                   "-state", str(journal), *network.wallet_options]
+        payment = zenon.ask("fund", party=self.name, address=address, amount=amount)["payment"]
+        if payment is not None:
+            self._output([*self.enter, *command, "-receive", payment], "Zenon wallet")
+        return command if kill_at is None else self.python("-c", TAP, kill_at, str(self.mark), *command)
 
     def configure(self, network, node, other, **settings):
         """The operator's files. From the other operator come only its certificate and the terms."""
@@ -195,13 +230,17 @@ class Party:
                 "peer": str(write("peer.pem", other.operator.read(other.certificate.name)))}, **settings}))
 
     def python(self, *arguments):
-        return [*self.enter, sys.executable, "-B", *arguments]
+        return [sys.executable, "-B", *arguments]
 
     def program(self, *options):
-        return self.python("-m", f"lane_a.{self.name}", "--config", str(self.config), *options)
+        return [*self.enter, *self.python("-m", f"lane_a.{self.name}", "--config", str(self.config), *options)]
 
     def end_program(self):
         kill(self.operator, self.state / "swap.pid", "KILL")
+
+    def was_killed(self):
+        """Whether the scenario has killed the party's program."""
+        return self.operator.reads(self.mark)
 
     def _output(self, command, what):
         done = subprocess.run(command, cwd=self.install, stdout=subprocess.PIPE, text=True, timeout=180)
@@ -220,24 +259,38 @@ class Party:
                   "result = BitcoinRPC(port, pathlib.Path(cookie)).call(method, *params, **options);"
                   "print(json.dumps(result, default=str))")
         request = json.dumps([self.rpc_port, str(self.cookie), method, params, {"timeout": 60, **options}])
-        return json.loads(self._output(self.python("-c", script, request), "node"))
+        return json.loads(self._output([*self.enter, *self.python("-c", script, request)], "node"))
 
     def balance(self):
         """The confirmed sats in the party's wallet, by its own node."""
         return int(Decimal(self.call("getbalances", wallet=self.name)["mine"]["trusted"]) * COIN)
 
 
+class Zenon:
+    """The isolated node that both wallets ask over its RPC. Its operator is the Go test, which takes one request at a
+    time on standard output and answers on standard input."""
+
+    def __init__(self, wallet, rpc):
+        self.wallet, self.rpc = wallet, rpc
+
+    def ask(self, op, **fields):
+        print(json.dumps({"op": op, **fields}), flush=True)
+        line = sys.stdin.readline(16_385)
+        require(line.endswith("\n"), "The Zenon side has ended")
+        return json.loads(line)
+
+
 @contextmanager
-def operators(network, signer, bitcoind):
-    """The depositor and the counterparty, each ready to run its program. Their nodes and that of the third operator
-    follow the network."""
+def operators(network, signer, bitcoind, zenon=None, kills=None):
+    """The depositor and the counterparty, each ready to run its program, or without a Zenon node only its Bitcoin
+    wallet. Their Bitcoin nodes and that of the third operator follow the network."""
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
-        host = PeerHost.find(signer, directory, bitcoind)
+        host = PeerHost.find(signer, directory, bitcoind, zenon and zenon.wallet)
         owners = [Operator(directory), Operator(directory), Operator(host.home, host.prefix)]
         for owner in owners:
             stack.callback(owner.close)
-        depositor = Party("depositor", owners[1], (), ROOT, signer)
-        counterparty = Party("counterparty", owners[2], host.enter, host.install, host.signer)
+        depositor = Party("depositor", owners[1], (), ROOT, signer, zenon and zenon.wallet)
+        counterparty = Party("counterparty", owners[2], host.enter, host.install, host.signer, host.wallet)
         if host.user:
             require_apart(depositor.operator, counterparty.operator, depositor.state)
 
@@ -248,52 +301,30 @@ def operators(network, signer, bitcoind):
         nodes = [node(owners[1], (), bitcoind, network.party_options("127.0.0.1")),
                  node(owners[2], host.enter, host.bitcoind, network.party_options(host.runner))]
         address = [host.address, free_port()]
-        depositor.configure(network, nodes[0], counterparty, zenon_address=DEPOSITOR_ADDRESS, peer=address)
-        counterparty.configure(network, nodes[1], depositor, listen=address)
+        wallets = [None if zenon is None else party.open_account(network, zenon, amount, kills.get(party.name))
+                   for party, amount in ((depositor, 0), (counterparty, int(network.terms.znn_amount)))]
+        depositor.configure(network, nodes[0], counterparty, peer=address, zenon_wallet=wallets[0])
+        counterparty.configure(network, nodes[1], depositor, listen=address, zenon_wallet=wallets[1])
         for party in (depositor, counterparty):
             network.join(party)
         note("OPERATORS", counterparty=host.address, user=host.user)
         yield depositor, counterparty
 
 
-class ZenonSide:
-    """The Go test, which takes one request at a time on standard output and answers on standard input."""
-
-    def __init__(self):
-        self._lock = threading.Lock()
-
-    def ask(self, party, request):
-        with self._lock:
-            print(json.dumps({"party": party, **request}), flush=True)
-            line = sys.stdin.readline(16_385)
-        require(line.endswith("\n"), "The Zenon side has ended")
-        return line
-
-
-def run_program(party, zenon, deadline, *options, kill_at=None):
-    """Runs a party's program and hands its wallet requests on. Returns its outcome, or None if it was killed."""
-    outcome, killed = None, False
+def run_program(party, deadline, *options):
+    """Runs a party's program to its end. Returns the outcome, or None if the scenario has killed it."""
     alarm = threading.Timer(max(1, deadline - time.monotonic()), party.end_program)
-    with subprocess.Popen(party.program(*options), cwd=party.install, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True) as process:
-        alarm.start()
-        for line in process.stdout:
-            request = json.loads(line)
-            if request["op"] == "outcome":
-                outcome = request
-                break
-            answer = zenon.ask(party.name, request)
-            if request["op"] == kill_at:
-                party.end_program()
-                note("PROGRAM_KILLED", party=party.name, at=kill_at)
-                killed = True
-                break
-            process.stdin.write(answer)
-            process.stdin.flush()
-        status = process.wait(timeout=30)
+    alarm.start()
+    try:
+        done = subprocess.run(party.program(*options), cwd=party.install, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True)
+    finally:
         alarm.cancel()
-    require(killed or (status == 0 and outcome is not None), f"The {party.name}'s program failed")
-    return outcome
+    if done.returncode == 0:
+        return json.loads(done.stdout)
+    # A scenario kills a program in its first run alone.
+    require(not options and party.was_killed(), f"The {party.name}'s program failed")
+    return None
 
 
 def run_programs(network, pool, zenon, scenario, deadline, depositor, counterparty):
@@ -301,15 +332,16 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
     network.hurried = False
 
     def play(party):
-        kill_at = SCENARIOS[scenario].get(party.name)
-        outcome = run_program(party, zenon, deadline, kill_at=kill_at)
+        kill_at, outcome = SCENARIOS[scenario].get(party.name), run_program(party, deadline)
+        require((outcome is None) == (kill_at is not None), f"The {party.name}'s program outlived the scenario's kill")
         if outcome is None:
+            note("PROGRAM_KILLED", party=party.name, at=kill_at)
             if scenario in RECLAIMED:
                 # Nobody can complete the payout now. What is left is to wait for blocks.
                 network.hurried = True
             if scenario == "refund":
                 wait([deposit])
-            outcome = run_program(party, zenon, deadline, "--resume")
+            outcome = run_program(party, deadline, "--resume")
         return outcome
 
     deposit, payout = pool.submit(play, depositor), pool.submit(play, counterparty)
@@ -317,7 +349,7 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
     if deposit.exception() or deposit.result()["status"] != "claimed":
         # The counterparty waits half a day for the lock to expire. That can happen in any scenario, if blocks come
         # too fast for the payout or the depositor's program fails.
-        zenon.ask("network", {"op": "skip", "seconds": network.terms.lock_seconds})
+        zenon.ask("skip", seconds=network.terms.lock_seconds)
     if deposit.exception() and wait([payout], timeout=240 * network.poll_seconds).not_done:
         # It waits for something that only the depositor can do.
         counterparty.end_program()
@@ -364,14 +396,14 @@ def give_back(network, party):
         note("RETURNED", party=party.name, txid=txid)
 
 
-def run_swap(network, signer, bitcoind, scenario):
-    """One swap, from the parties' empty wallets to the return of all that is left in them."""
-    zenon, deadline = ZenonSide(), time.monotonic() + network.timeout_seconds
+def run_swap(network, signer, bitcoind, zenon, scenario):
+    """One swap, from the parties' empty wallets to the return of the BTC that is left in them."""
+    deadline = time.monotonic() + network.timeout_seconds
 
     def until(condition, reason):
         wait_until(condition, deadline, network.poll_seconds, reason)
 
-    with operators(network, signer, bitcoind) as parties, ThreadPoolExecutor() as pool:
+    with operators(network, signer, bitcoind, zenon, SCENARIOS[scenario]) as parties, ThreadPoolExecutor() as pool:
         blocks = pool.submit(network.run)
         try:
             network.purse.pay({party.address(): COINS[party.name] for party in parties})
@@ -390,4 +422,4 @@ def run_swap(network, signer, bitcoind, scenario):
             returns = [pool.submit(give_back, network, party) for party in parties]
         for task in (blocks, *returns):
             task.result()
-    print(json.dumps({"party": "network", "op": "result", **outcomes}), flush=True)
+    print(json.dumps({"op": "result", **outcomes}), flush=True)

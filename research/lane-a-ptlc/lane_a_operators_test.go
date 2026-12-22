@@ -1,27 +1,30 @@
 // Lane A's two operators each run a program of their own, lane_a/depositor.py
-// and lane_a/counterparty.py, with a Bitcoin node of their own. These tests run
-// the isolated Zenon node and are both parties' wallet on it.
-// tests/lane_a_operators.py starts the programs and hands their wallet requests
-// on, one JSON line each way.
+// and lane_a/counterparty.py, with a Bitcoin node and a Zenon wallet of their
+// own. These tests run the isolated Zenon node that both wallets ask.
+// tests/lane_a_operators.py starts all the rest.
 package node
 
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/0x3639/go-zenon-v1/internal/common"
-	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/0x3639/go-zenon-v1/internal/nom"
 	"github.com/0x3639/go-zenon-v1/internal/pow"
 	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/plasma"
 	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
 	"github.com/0x3639/go-zenon-v1/internal/wallet"
 )
@@ -29,6 +32,8 @@ import (
 const (
 	operatorsChainID uint64 = 1777
 	operatorsAmount  uint64 = 12_345
+	// Enough fused QSR for the plasma of any three blocks of a wallet.
+	operatorsQSR uint64 = 105
 )
 
 // operatorsScenarios says for each scenario whether it pays out.
@@ -41,17 +46,17 @@ type operatorsSpeed struct {
 	momentum, limit time.Duration
 }
 
-// The swaps on a private regtest network, whose blocks come more than a
-// hundred times too fast as well.
+// The swaps on a private regtest network. Blocks and Momentums come about a
+// hundred times too fast.
 func TestVaultLaneAOperators(t *testing.T) {
 	repo, cli, bitcoind := os.Getenv("LANE_A_REPO"), os.Getenv("LANE_A_ADAPTOR_CLI"), os.Getenv("LANE_A_BITCOIND")
-	if repo == "" || cli == "" || bitcoind == "" {
-		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI and LANE_A_BITCOIND")
+	if repo == "" || cli == "" || bitcoind == "" || os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI, LANE_A_BITCOIND and LANE_A_WALLET")
 	}
 	for scenario := range operatorsScenarios {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			runLaneAOperators(t, scenario, operatorsSpeed{50 * time.Millisecond, 150 * time.Second}, repo,
+			runLaneAOperators(t, scenario, operatorsSpeed{100 * time.Millisecond, 150 * time.Second}, repo,
 				"tests.regtest_lane_a_operators", cli, bitcoind, scenario)
 		})
 	}
@@ -62,26 +67,22 @@ func TestVaultLaneAOperators(t *testing.T) {
 func TestVaultLaneASignetPilot(t *testing.T) {
 	repo, cli, bitcoind := os.Getenv("LANE_A_REPO"), os.Getenv("LANE_A_ADAPTOR_CLI"), os.Getenv("LANE_A_BITCOIND")
 	synced, scenario := os.Getenv("LANE_A_SIGNET_DATA"), os.Getenv("LANE_A_SIGNET_SCENARIO")
-	if repo == "" || cli == "" || bitcoind == "" || synced == "" || scenario == "" {
-		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI, LANE_A_BITCOIND, LANE_A_SIGNET_DATA and LANE_A_SIGNET_SCENARIO")
+	if repo == "" || cli == "" || bitcoind == "" || os.Getenv("LANE_A_WALLET") == "" || synced == "" || scenario == "" {
+		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI, LANE_A_BITCOIND, LANE_A_WALLET, LANE_A_SIGNET_DATA and " +
+			"LANE_A_SIGNET_SCENARIO")
 	}
 	runLaneAOperators(t, scenario, operatorsSpeed{10 * time.Second, 320 * time.Minute}, repo,
 		"tests.signet_lane_a_operators", cli, bitcoind, synced, scenario)
 }
 
-// operatorsRequest is what a party's program asks of its wallet, or what the
-// fixture itself, as the party "network", says about the swap.
+// operatorsRequest is what the fixture asks of the Zenon node's operator, and
+// at the end how the swap went.
 type operatorsRequest struct {
-	Party     string                   `json:"party"`
-	Op        string                   `json:"op"`
-	PtlcID    types.Hash               `json:"ptlc_id"`
-	Amount    string                   `json:"amount"`
-	Token     types.ZenonTokenStandard `json:"token"`
-	Recipient types.Address            `json:"recipient"`
-	Point     string                   `json:"point"`
-	Expiry    int64                    `json:"expiry"`
-	Secret    string                   `json:"secret"`
-	Seconds   uint64                   `json:"seconds"`
+	Op        string        `json:"op"`
+	Party     string        `json:"party"`
+	Address   types.Address `json:"address"`
+	Amount    uint64        `json:"amount"`
+	Seconds   uint64        `json:"seconds"`
 	Depositor struct {
 		Unlock types.Hash `json:"zenon_unlock"`
 	} `json:"depositor"`
@@ -89,8 +90,6 @@ type operatorsRequest struct {
 		Reclaim types.Hash `json:"zenon_reclaim"`
 	} `json:"counterparty"`
 }
-
-type operatorsAnswer map[string]any
 
 // operatorsLog passes on what the programs report, as they report it.
 type operatorsLog struct{ t *testing.T }
@@ -108,14 +107,12 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), speed.limit)
 	defer cancel()
-	locker, recipient := NewDeterministicKeyPair(0x73), NewDeterministicKeyPair(0x74)
-	chain := newOperatorsChain(ctx, t, speed.momentum, locker, recipient)
-	counterparty, depositor := newOperatorsWallet(chain, locker), newOperatorsWallet(chain, recipient)
-	wallets := map[string]*operatorsWallet{"counterparty": counterparty, "depositor": depositor}
-	lockerStart, recipientStart := chain.balance(locker.Address), chain.balance(recipient.Address)
+	chain := newOperatorsChain(ctx, t, speed.momentum)
 	contractStart := chain.balance(types.PtlcContract)
 
-	fixture := exec.CommandContext(ctx, "python3", append([]string{"-B", "-m", module}, arguments...)...)
+	command := append([]string{"-B", "-m", module, "--zenon-wallet", os.Getenv("LANE_A_WALLET"), "--zenon-rpc", chain.url},
+		arguments...)
+	fixture := exec.CommandContext(ctx, "python3", command...)
 	// An interrupt lets the fixture stop the nodes and programs that it started.
 	fixture.Cancel = func() error { return fixture.Process.Signal(os.Interrupt) }
 	fixture.WaitDelay = 20 * time.Second
@@ -154,8 +151,7 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 		}
 	}()
 
-	// One goroutine makes the Momentums and answers the wallets' requests, so
-	// each answer comes from one state of the chain.
+	accounts, funded := map[string]types.Address{}, map[string]uint64{}
 	var result *operatorsRequest
 	for open := true; open; {
 		var request operatorsRequest
@@ -168,162 +164,114 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 		if !open || result != nil {
 			break
 		}
-		var answer operatorsAnswer
-		switch {
-		case wallets[request.Party] != nil:
-			answer = wallets[request.Party].answer(request)
-		case request.Op == "skip":
+		answer := map[string]any{}
+		switch request.Op {
+		case "fund":
+			accounts[request.Party], funded[request.Party] = request.Address, request.Amount
+			answer["payment"] = chain.fund(request.Address, request.Amount, operatorsQSR)
+		case "skip":
 			chain.produce(request.Seconds)
-			answer = operatorsAnswer{"skipped": request.Seconds}
-		case request.Op == "result":
+		case "result":
 			result = &request
 			continue
 		default:
-			t.Fatalf("unexpected request %q of %q", request.Op, request.Party)
+			t.Fatalf("unexpected request %q", request.Op)
 		}
 		if err := json.NewEncoder(answers).Encode(answer); err != nil {
-			t.Fatalf("answer %s to the %s: %v", request.Op, request.Party, err)
+			t.Fatalf("answer %s: %v", request.Op, err)
 		}
 	}
 	if err := fixture.Wait(); err != nil || result == nil {
 		t.Fatalf("the operators' programs did not finish the swap: %v", err)
 	}
 
-	if len(counterparty.locks) != 1 || len(depositor.locks) != 0 {
-		t.Fatal("the counterparty must lock its ZNN exactly once")
-	}
-	for _, id := range counterparty.locks {
-		unlock, reclaim := depositor.closed[id], counterparty.closed[id]
-		if unlock.IsZero() == paidOut || reclaim.IsZero() != paidOut ||
-			result.Depositor.Unlock != unlock || result.Counterparty.Reclaim != reclaim {
-			t.Fatal("the outcome must name the block that closed the lock")
-		}
-		if chain.lockEntry(id) != nil {
-			t.Fatal("the lock must be gone")
-		}
-	}
-	wantLocker, wantRecipient := lockerStart, recipientStart
+	// The contract has seen one lock, and one call that closed it.
+	closer, method, named := "counterparty", ptlc.SelectorReclaim, result.Counterparty.Reclaim
 	if paidOut {
-		var underflow, overflow bool
-		wantLocker, underflow = lockerStart.Sub(common.FromUint64(operatorsAmount))
-		wantRecipient, overflow = recipientStart.Add(common.FromUint64(operatorsAmount))
-		if underflow || overflow {
-			t.Fatal("the parties' balances cannot hold the agreed ZNN")
+		closer, method, named = "depositor", ptlc.SelectorUnlock, result.Depositor.Unlock
+		funded["counterparty"] -= operatorsAmount
+		funded["depositor"] += operatorsAmount
+	}
+	calls := chain.calls()
+	if len(calls) != 2 || !calls[0].is(accounts["counterparty"], ptlc.SelectorCreate, 0) ||
+		calls[0].send.Amount != common.FromUint64(operatorsAmount) || !calls[1].is(accounts[closer], method, 1) {
+		t.Fatalf("the contract has seen other calls than the outcome says: %v", calls)
+	}
+	if calls[1].answer.Hash != named {
+		t.Fatal("the outcome must name the block that closed the lock")
+	}
+	for party, address := range accounts {
+		if chain.balance(address) != common.FromUint64(funded[party]) {
+			t.Fatalf("the %s's final ZNN balance must follow from the outcome", party)
 		}
 	}
-	if chain.balance(locker.Address) != wantLocker || chain.balance(recipient.Address) != wantRecipient ||
-		chain.balance(types.PtlcContract) != contractStart {
-		t.Fatal("the final ZNN balances must follow from the outcome")
+	if len(accounts) != 2 || chain.balance(types.PtlcContract) != contractStart {
+		t.Fatal("the contract must keep nothing")
 	}
 	t.Logf("the final ZNN balances match the outcome at momentum %d", chain.MomentumPool().Height())
 }
 
-// operatorsWallet answers the requests of ZenonWallet in lane_a/swap.py for
-// one party. It knows the locks that it created and closed.
-type operatorsWallet struct {
-	chain  *operatorsChain
-	key    *wallet.KeyPair
-	locks  map[string]types.Hash     // point to PTLC ID
-	closed map[types.Hash]types.Hash // PTLC ID to the contract's block that closed it
+// operatorsGate stands between the wallets and the node's RPC.
+type operatorsGate struct {
+	node  http.Handler
+	mutex sync.Mutex
+	fault operatorsFault
 }
 
-func newOperatorsWallet(chain *operatorsChain, key *wallet.KeyPair) *operatorsWallet {
-	return &operatorsWallet{chain, key, map[string]types.Hash{}, map[types.Hash]types.Hash{}}
+// operatorsFault sees each request before the node does. It can pass it on
+// itself, and tells whether the request goes its usual way. If not, the wallet
+// gets no answer.
+type operatorsFault func(method string, pass func()) bool
+
+func (g *operatorsGate) set(fault operatorsFault) {
+	g.mutex.Lock()
+	defer g.mutex.Unlock()
+	g.fault = fault
 }
 
-func (w *operatorsWallet) answer(request operatorsRequest) operatorsAnswer {
-	t := w.chain.t
-	t.Helper()
-	switch request.Op {
-	case "frontier":
-		return w.chain.frontier()
-	case "observe":
-		return w.chain.observe(request.PtlcID)
-	case "find_lock":
-		if id, known := w.locks[request.Point]; known {
-			return operatorsAnswer{"ptlc_id": id}
-		}
-		return operatorsAnswer{"ptlc_id": nil}
-	case "lock":
-		point, err := hex.DecodeString(request.Point)
-		if err != nil || len(point) != 32 {
-			t.Fatal("expected a 32-byte BIP-340 point")
-		}
-		amount, err := common.ParseDecimal(request.Amount, len(request.Amount))
-		if err != nil || amount != common.FromUint64(operatorsAmount) || request.Token != types.ZnnTokenStandard {
-			t.Fatalf("expected a lock of %d ZNN units", operatorsAmount)
-		}
-		if _, known := w.locks[request.Point]; known {
-			t.Fatal("a second lock for the same point")
-		}
-		send, _ := w.chain.call(w.key, amount, pow.EmbeddedSimplePlasma,
-			"Create", request.Expiry, ptlc.PointTypeBIP340, point, request.Recipient)
-		if w.chain.lockEntry(send.Hash) == nil {
-			return operatorsAnswer{"error": "the contract refused the lock"}
-		}
-		w.locks[request.Point] = send.Hash
-		t.Logf("momentum %d: lock %s", w.chain.MomentumPool().Height(), send.Hash)
-		return operatorsAnswer{"ptlc_id": send.Hash}
-	case "unlock":
-		secret, err := hex.DecodeString(request.Secret)
-		if err != nil {
-			t.Fatal("expected the secret in hexadecimal")
-		}
-		defer clear(secret)
-		message := ptlc.UnlockMessageHash(operatorsChainID, ptlc.PointTypeBIP340, request.PtlcID, w.key.Address)
-		var aux [32]byte
-		if _, err := rand.Read(aux[:]); err != nil {
-			t.Fatal(err)
-		}
-		witness, err := crypto.SignBIP340(secret, message[:], aux[:])
-		if err != nil {
-			t.Fatalf("sign with the secret: %v", err)
-		}
-		return w.close(request.PtlcID, "Unlock", request.PtlcID, witness[:])
-	case "reclaim":
-		return w.close(request.PtlcID, "Reclaim", request.PtlcID)
+func (g *operatorsGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mutex.Lock()
+	fault := g.fault
+	g.mutex.Unlock()
+	body, err := io.ReadAll(r.Body)
+	var request struct {
+		Method string `json:"method"`
 	}
-	t.Fatalf("unknown wallet request %q", request.Op)
-	return nil
-}
-
-// close has the contract close a lock and receives the ZNN. The same request
-// again gets the same block.
-func (w *operatorsWallet) close(id types.Hash, method string, args ...any) operatorsAnswer {
-	t := w.chain.t
-	t.Helper()
-	if block, known := w.closed[id]; known {
-		return operatorsAnswer{"block": block}
+	if err != nil || json.Unmarshal(body, &request) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
-	_, execution := w.chain.call(w.key, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, method, args...)
-	if len(execution.DescendantBlocks) == 0 {
-		return operatorsAnswer{"error": "the contract refused " + method}
+	forward := func(w http.ResponseWriter) {
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		g.node.ServeHTTP(w, r)
 	}
-	w.chain.receive(w.key, execution.DescendantBlocks[0])
-	w.closed[id] = execution.Hash
-	t.Logf("momentum %d: %s of lock %s in block %s", w.chain.MomentumPool().Height(), method, id, execution.Hash)
-	return operatorsAnswer{"block": execution.Hash}
+	if fault == nil || fault(request.Method, func() { forward(httptest.NewRecorder()) }) {
+		forward(w)
+		return
+	}
+	w.WriteHeader(http.StatusBadGateway)
 }
 
 // operatorsChain is an isolated node with PTLC active. Its clock moves only
 // with its Momentums, from the present on: the depositor's program does not
-// sign while its Zenon node is behind.
+// begin while its Zenon node is behind. The bank pays for what the wallets need.
 type operatorsChain struct {
 	*MockNode
 	t     *testing.T
 	ctx   context.Context
 	clock *common.MockClock
 	slot  uint64
+	bank  *wallet.KeyPair
+	gate  *operatorsGate
+	url   string
 	// The next Momentum's time on the wall clock, and the time between two.
 	due  time.Time
 	pace time.Duration
 }
 
-func newOperatorsChain(
-	ctx context.Context, t *testing.T, pace time.Duration, users ...*wallet.KeyPair,
-) *operatorsChain {
+func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *operatorsChain {
 	t.Helper()
-	producer, sporkKey := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72)
+	producer, sporkKey, bank := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72), NewDeterministicKeyPair(0x73)
 	genesis := time.Now().Unix()
 	cfg := common.AlphanetParams().Config()
 	cfg.ChainIdentifier = operatorsChainID
@@ -334,7 +282,8 @@ func newOperatorsChain(
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey, users, params)
+	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey, []*wallet.KeyPair{bank},
+		params)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +301,8 @@ func newOperatorsChain(
 		}
 	})
 	c := &operatorsChain{
-		MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis), due: time.Unix(genesis, 0).Add(pace), pace: pace,
+		MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis), bank: bank,
+		due: time.Unix(genesis, 0).Add(pace), pace: pace,
 	}
 	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
 	if err != nil {
@@ -365,12 +315,32 @@ func newOperatorsChain(
 	if !c.ptlcActive() {
 		t.Fatal("PTLC spork did not become active")
 	}
+	c.serve()
 	return c
+}
+
+// serve opens the gate at an address that the counterparty reaches from its
+// own network namespace, if it has one.
+func (c *operatorsChain) serve() {
+	c.t.Helper()
+	host := os.Getenv("LANE_A_RUNNER_HOST")
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.gate = &operatorsGate{node: httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: c.HTTPAddr()})}
+	c.url = "http://" + listener.Addr().String()
+	server := &http.Server{Handler: c.gate}
+	go func() { _ = server.Serve(listener) }()
+	c.t.Cleanup(func() { _ = server.Close() })
 }
 
 // produce waits until the next Momentum is due and commits it. With `skip` its
 // slot is that many seconds later than its turn.
-func (c *operatorsChain) produce(skip uint64) *nom.DetailedMomentum {
+func (c *operatorsChain) produce(skip uint64) {
 	c.t.Helper()
 	time.Sleep(time.Until(c.due))
 	c.due = c.due.Add(c.pace)
@@ -381,7 +351,6 @@ func (c *operatorsChain) produce(skip uint64) *nom.DetailedMomentum {
 	if err != nil || result.Detailed == nil || c.MomentumPool().Height() != before+1 {
 		c.t.Fatalf("slot %d did not commit one momentum: %v", c.slot, err)
 	}
-	return result.Detailed
 }
 
 func (c *operatorsChain) ptlcActive() bool {
@@ -401,140 +370,61 @@ func (c *operatorsChain) balance(address types.Address) common.Uint256 {
 	return value
 }
 
-// confirmed is the stored form of a block that a Momentum holds.
-func (c *operatorsChain) confirmed(block *nom.AccountBlock) *nom.AccountBlock {
-	c.t.Helper()
-	store, release := c.MomentumPool().GetFrontierMomentumStore()
-	defer release()
-	height, ok, err := store.GetBlockConfirmationHeight(block.Hash)
-	if err != nil || !ok || height == 0 {
-		c.t.Fatalf("block type %d is not confirmed: %v", block.BlockType, err)
-	}
-	stored, err := store.GetAccountBlockByHash(block.Hash)
-	if err != nil || stored == nil || stored.Hash != block.Hash {
-		c.t.Fatalf("confirmed account block lookup: %v", err)
-	}
-	return stored
-}
-
+// publish hands a block to the node, and a Momentum holds it afterwards.
 func (c *operatorsChain) publish(block *nom.AccountBlock) {
 	c.t.Helper()
 	if _, err := c.HTTPCall("ledger.publishRawTransaction", []any{block}); err != nil {
 		c.t.Fatalf("publish block type %d: %v", block.BlockType, err)
 	}
 	c.produce(0)
-	c.confirmed(block)
-}
-
-// call sends a signed call to the PTLC contract and returns it with the
-// contract's receive block, which carries out the call or refuses it.
-func (c *operatorsChain) call(
-	signer *wallet.KeyPair, amount common.Uint256, plasma uint64, method string, args ...any,
-) (*nom.AccountBlock, *nom.AccountBlock) {
-	c.t.Helper()
-	data, err := ptlc.ABI().PackMethod(method, args...)
-	if err != nil {
-		c.t.Fatalf("pack %s: %v", method, err)
-	}
-	send, err := c.BuildSignedUserSend(signer, types.PtlcContract, types.ZnnTokenStandard, amount, data, plasma)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	c.publish(send)
-	for _, block := range c.produce(0).AccountBlocks {
-		if block.Address == types.PtlcContract && block.BlockType == nom.BlockTypeContractReceive &&
-			block.FromBlockHash == send.Hash {
-			return send, c.confirmed(block)
-		}
-	}
-	c.t.Fatalf("the contract did not receive %s", method)
-	return nil, nil
-}
-
-// receive adds a payment of the contract to the payee's account.
-func (c *operatorsChain) receive(payee *wallet.KeyPair, payment *nom.AccountBlock) {
-	c.t.Helper()
-	payment = c.confirmed(payment)
-	if payment.BlockType != nom.BlockTypeContractSend || payment.ToAddress != payee.Address ||
-		payment.TokenStandard != types.ZnnTokenStandard {
-		c.t.Fatal("the contract paid someone else")
-	}
-	account, release := c.AccountPool().GetFrontierAccountStore(payee.Address)
-	previous, err := account.Identifier()
-	release()
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	momentum, err := c.MomentumPool().Frontier()
-	if err != nil || momentum == nil {
-		c.t.Fatalf("frontier: %v", err)
-	}
-	receive := &nom.AccountBlock{
-		Version: c.Params().Config().AccountBlockVersion, ChainIdentifier: operatorsChainID,
-		BlockType: nom.BlockTypeUserReceive, PreviousHash: previous.Hash, Height: previous.Height + 1,
-		MomentumAcknowledged: momentum.Identifier(), Address: payee.Address, FromBlockHash: payment.Hash,
-		FusedPlasma: pow.AccountBlockBasePlasma, PublicKey: payee.Public,
-	}
-	receive.Hash = receive.ComputeHash()
-	signature, err := payee.Sign(receive.Hash[:])
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	receive.Signature = signature[:]
-	c.publish(receive)
-}
-
-// lockEntry is the contract's stored entry of a lock, or nil without one.
-func (c *operatorsChain) lockEntry(id types.Hash) []byte {
-	c.t.Helper()
 	store, release := c.MomentumPool().GetFrontierMomentumStore()
 	defer release()
-	key := ptlc.PtlcInfoKey(id)
-	value, present, err := store.GetAccountStore(types.PtlcContract).GetStorage(key[:])
+	if height, ok, err := store.GetBlockConfirmationHeight(block.Hash); err != nil || !ok || height == 0 {
+		c.t.Fatalf("block type %d is not confirmed: %v", block.BlockType, err)
+	}
+}
+
+// fund fuses QSR for the plasma of an account's blocks, and sends it ZNN if it
+// asks for any. The account still has to receive that payment.
+func (c *operatorsChain) fund(address types.Address, znn, qsr uint64) *types.Hash {
+	c.t.Helper()
+	data, err := plasma.ABI().PackMethod("Fuse", address)
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	if !present {
-		return nil
-	}
-	return bytes.Clone(value)
-}
-
-func (c *operatorsChain) frontier() operatorsAnswer {
-	c.t.Helper()
-	momentum, err := c.MomentumPool().Frontier()
-	if err != nil || momentum == nil {
-		c.t.Fatalf("frontier: %v", err)
-	}
-	return operatorsAnswer{"chain_id": momentum.ChainIdentifier, "momentum_hash": momentum.Hash,
-		"height": momentum.Height, "timestamp": momentum.TimestampUnix}
-}
-
-// observe adds a lock to the frontier. No Momentum can come between the two.
-func (c *operatorsChain) observe(id types.Hash) operatorsAnswer {
-	c.t.Helper()
-	answer := c.frontier()
-	answer["ptlc_id"] = id
-	value := c.lockEntry(id)
-	if value == nil {
-		return answer
-	}
-	var stored ptlc.PtlcInfo
-	if err := ptlc.ABI().UnpackVariable(&stored, "ptlcInfo", value); err != nil {
+	fuse, err := c.BuildSignedUserSend(c.bank, types.PlasmaContract, types.QsrTokenStandard,
+		common.FromUint64(qsr*pow.CostPerFusionUnit), data, pow.EmbeddedSimplePlasma)
+	if err != nil {
 		c.t.Fatal(err)
 	}
-	digest := sha256.Sum256(value)
-	answer["expiry"], answer["lock_height"] = stored.ExpirationTime, c.lockHeight(id)
-	answer["lock_sha256"] = hex.EncodeToString(digest[:])
-	answer["amount"], answer["token"] = stored.Amount.String(), stored.TokenStandard
-	answer["recipient"], answer["point_type"] = stored.Destination, stored.PointType
-	answer["point"] = hex.EncodeToString(stored.PointLock)
-	return answer
+	c.publish(fuse)
+	c.produce(0)
+	if znn == 0 {
+		return nil
+	}
+	payment, err := c.BuildSignedUserSend(c.bank, address, types.ZnnTokenStandard, common.FromUint64(znn), nil,
+		pow.AccountBlockBasePlasma)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.publish(payment)
+	return &payment.Hash
 }
 
-// lockHeight is the Momentum with the contract's receive of the lock's send
-// block. That receive created the lock.
-func (c *operatorsChain) lockHeight(id types.Hash) uint64 {
+// operatorsCall is a call to the PTLC contract with the contract's answer.
+type operatorsCall struct {
+	send, answer *nom.AccountBlock
+}
+
+// is tells who made the call, which one it was, and how often the contract
+// paid in answer.
+func (c operatorsCall) is(caller types.Address, method [4]byte, payments int) bool {
+	return c.send.Address == caller && bytes.HasPrefix(c.send.Data, method[:]) &&
+		len(c.answer.DescendantBlocks) == payments
+}
+
+// calls lists all calls that the contract has answered on this chain.
+func (c *operatorsChain) calls() []operatorsCall {
 	c.t.Helper()
 	store, release := c.MomentumPool().GetFrontierMomentumStore()
 	defer release()
@@ -543,19 +433,20 @@ func (c *operatorsChain) lockHeight(id types.Hash) uint64 {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	for height := tip.Height; height > 0; height-- {
-		block, err := contract.ByHeight(height)
+	var calls []operatorsCall
+	for height := uint64(1); height <= tip.Height; height++ {
+		answer, err := contract.ByHeight(height)
 		if err != nil {
 			c.t.Fatal(err)
 		}
-		if block != nil && block.FromBlockHash == id {
-			created, confirmed, err := store.GetBlockConfirmationHeight(block.Hash)
-			if err != nil || !confirmed {
-				c.t.Fatalf("the contract's receive of the lock is not confirmed: %v", err)
-			}
-			return created
+		if answer == nil || answer.BlockType != nom.BlockTypeContractReceive {
+			continue
 		}
+		send, err := store.GetAccountBlockByHash(answer.FromBlockHash)
+		if err != nil || send == nil {
+			c.t.Fatalf("the contract has answered an unknown call: %v", err)
+		}
+		calls = append(calls, operatorsCall{send, answer})
 	}
-	c.t.Fatal("the contract has not received the lock's send block")
-	return 0
+	return calls
 }

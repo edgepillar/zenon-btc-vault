@@ -1,15 +1,15 @@
 from dataclasses import replace
-import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from lane_a.swap import (
-    ChainWatch, Patience, SwapRecord, Terms, WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key,
-    hexadecimal, payout_transaction, taproot_script, transaction_id,
+    ChainWatch, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet, close_lock,
+    compressed_key, hexadecimal, payout_transaction, taproot_script, transaction_id,
 )
 from regtest import RegtestError
 from tests.lane_a_fakes import OUTPOINT, PTLC_ID, TERMS, FakeBitcoin, FakeZenon
@@ -39,7 +39,6 @@ class TermsTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, reason):
                 replace(TERMS, **changes)
-
 
     def test_a_feerate_below_one_sat_still_pays_whole_sats(self):
         terms = replace(TERMS, feerate=0.3)
@@ -100,23 +99,59 @@ class SwapRecordTests(unittest.TestCase):
         self.assertEqual((record["point"], json.loads((self.state / "swap.json").read_text())), ("p", {"point": "p"}))
 
 
+# A wallet that has its answers ready, writes each request to a file and ends with the last answer.
+WALLET = """
+import sys
+name, *answers = sys.argv[1:]
+print(answers.pop(0), end="", flush=True)
+with open(name, "w") as requests:
+    while answers:
+        print(sys.stdin.readline(), end="", file=requests, flush=True)
+        print(answers.pop(0), end="", flush=True)
+"""
+ACCOUNT = '{"chain_id": 1777, "address": "z1"}\n'
+
+
 class ZenonWalletTests(unittest.TestCase):
-    def wallet(self, *answers):
-        self.requests = io.StringIO()
-        return ZenonWallet(self.requests, io.StringIO("".join(answers)))
+    def wallet(self, *answers, account=ACCOUNT):
+        requests = tempfile.NamedTemporaryFile("r")
+        self.addCleanup(requests.close)
+        self.requests = requests
+        wallet = ZenonWallet([sys.executable, "-c", WALLET, requests.name, account, *answers], 1777)
+        self.addCleanup(wallet.close)
+        return wallet
 
     def test_one_line_each_way(self):
-        wallet = self.wallet('{"timestamp": 7}\n', '{"block": "ab"}\n', '{"ptlc_id": null}\n')
-        self.assertEqual((wallet.timestamp(), wallet.unlock(PTLC_ID, "5e"), wallet.find_lock("7a")), (7, "ab", None))
-        self.assertEqual([json.loads(line)["op"] for line in self.requests.getvalue().splitlines()],
-                         ["frontier", "unlock", "find_lock"])
+        wallet = self.wallet('{"timestamp": 7}\n', '{"block": "ab"}\n', '{"ptlc_id": null}\n', '{"amount": "9"}\n')
+        self.assertEqual((wallet.address, wallet.timestamp(), wallet.unlock(PTLC_ID, "5e"), wallet.find_lock("7a"),
+                          wallet.balance("zts1")), ("z1", 7, "ab", None, 9))
+        self.assertEqual([json.loads(line)["op"] for line in self.requests], ["frontier", "unlock", "find_lock", "balance"])
 
-    def test_a_refusal_is_not_the_end_but_a_cut_line_is(self):
+    def test_a_refusal_or_an_outage_is_not_the_end_but_a_cut_line_is(self):
         with self.assertRaisesRegex(ZenonRefusal, "refused reclaim: too early"):
             self.wallet('{"error": "too early"}\n').reclaim(PTLC_ID)
+        with self.assertRaisesRegex(WalletUnavailable, "cannot answer reclaim: no node"):
+            self.wallet('{"unavailable": "no node"}\n').reclaim(PTLC_ID)
+        # The programs wait out an `OSError`.
+        self.assertTrue(issubclass(WalletUnavailable, OSError) and not issubclass(WalletClosed, OSError))
         for answers in ((), ('{"timestamp": 7}',), ('{"timestamp": ' + "1" * 9_000 + "}\n",)):
             with self.subTest(answers=len(answers)), self.assertRaises(WalletClosed):
                 self.wallet(*answers).timestamp()
+
+    def test_a_wallet_that_does_not_start_or_signs_for_another_chain_is_not_used(self):
+        for account, error, reason in (("", WalletClosed, ""),
+                                       ('{"chain_id": 1, "address": "z1"}\n', RegtestError, "another chain")):
+            with self.subTest(account=account), self.assertRaisesRegex(error, reason), \
+                    patch.object(ZenonWallet, "close", autospec=True, side_effect=ZenonWallet.close) as close:
+                self.wallet(account=account)
+            close.assert_called_once()
+
+    def test_a_wallet_that_has_died_is_noticed(self):
+        wallet = self.wallet('{"timestamp": 7}\n')
+        wallet.timestamp()
+        for _ in range(2):
+            with self.assertRaises(WalletClosed):
+                wallet.timestamp()
 
 
 class PatienceTests(unittest.TestCase):

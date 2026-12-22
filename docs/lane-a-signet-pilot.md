@@ -235,7 +235,9 @@ to 760 sats.
   outbid any child at the agreed 0.5 sat/vB.
 - **One test plays both Zenon wallets.** In the first three runs a single
   program played both parties and all of the wallets. In the fourth the parties
-  were apart, but the Go test still answered for their Zenon wallets.
+  were apart, but the Go test still answered for their Zenon wallets. The
+  [wallet program](architecture-decisions.md#lane-a-zenon-wallet) that each
+  party has since then has run only on regtest.
 - **No refund between the operators.** On Signet the two programs have only
   paid out. Their refund and reclaim ran on regtest.
 

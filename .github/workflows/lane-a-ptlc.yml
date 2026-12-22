@@ -7,6 +7,7 @@ on:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
       - .github/scripts/lane-a-peer-host.sh
+      - .github/scripts/lane-a-wallet.sh
       - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
@@ -25,6 +26,7 @@ on:
       - .github/workflows/lane-a-ptlc.yml
       - .github/scripts/install-bitcoind.sh
       - .github/scripts/lane-a-peer-host.sh
+      - .github/scripts/lane-a-wallet.sh
       - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
@@ -95,6 +97,10 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
           bash .github/scripts/install-bitcoind.sh "$work"
           printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
+      - name: Build the parties' Zenon wallet
+        timeout-minutes: 8
+        working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh
       - name: Give the counterparty its own user, install and network
         run: bash .github/scripts/lane-a-peer-host.sh
       - name: Check the PTLC contract, recovery and disclosure window
@@ -109,7 +115,7 @@ jobs:
           (( free_bytes >= 12 * 1024 * 1024 * 1024 ))
           work="$(mktemp -d "$RUNNER_TEMP/lane-a-ptlc.XXXXXX")"
           mkdir "$work/go-tmp" "$work/node-tmp"
-          export GOCACHE="$work/go-cache" GOMODCACHE="$work/go-modules" GOTMPDIR="$work/go-tmp"
+          export GOTMPDIR="$work/go-tmp"
           fixture=internal/vm/contracts/ptlc/lane_a_vault_test.go
           test ! -e "$fixture"
           cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_ptlc_test.go" "$fixture"
@@ -154,12 +160,25 @@ jobs:
                "TestVaultLaneAAdaptor/lock_rollback", "TestVaultLaneAAdaptor/odd",
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
-          # Each party's own program with its own Bitcoin node, killed at the
-          # worst moments. The four swaps run side by side, with the amounts of
-          # the Signet pilot.
-          fixture=internal/node/lane_a_vault_operators_test.go
-          test ! -e "$fixture"
-          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_operators_test.go" "$fixture"
+          # A party's Zenon wallet, killed at the worst moments, cut off from its
+          # node, and on a chain that drops its blocks.
+          for name in operators wallet; do
+            fixture="internal/node/lane_a_vault_${name}_test.go"
+            test ! -e "$fixture"
+            cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_${name}_test.go" "$fixture"
+          done
+          timeout --kill-after=10s 4m go test -mod=readonly -count=1 -json -timeout=3m -parallel=4 \
+            -run '^TestVaultLaneAWallet' ./internal/node | tee "$work/wallet-tests.jsonl"
+          jq -e -s '
+            [.[] | select(.Action == "pass" and .Test != null) | .Test] | sort ==
+              ["TestVaultLaneAWallet", "TestVaultLaneAWallet/answer_lost",
+               "TestVaultLaneAWallet/killed_before_the_node_has_the_block",
+               "TestVaultLaneAWallet/killed_before_the_nodes_answer", "TestVaultLaneAWallet/node_away",
+               "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletReorg"]
+          ' "$work/wallet-tests.jsonl"
+          # Each party's own program with its own Bitcoin node and Zenon wallet,
+          # killed at the worst moments. The four swaps run side by side, with
+          # the amounts of the Signet pilot.
           timeout --kill-after=10s 5m go test -mod=readonly -count=1 -json -timeout=4m -parallel=4 \
             -run '^TestVaultLaneAOperators$' ./internal/node | tee "$work/operators-tests.jsonl"
           jq -e -s '

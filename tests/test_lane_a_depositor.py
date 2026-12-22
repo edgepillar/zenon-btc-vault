@@ -7,7 +7,7 @@ from lane_a.swap import Vault, WalletClosed, ZenonRefusal
 from regtest import RegtestError
 from tests.lane_a_fakes import (
     COUNTERPARTY_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS, VAULT_SCRIPT,
-    ZENON_ADDRESS, ProgramTestCase,
+    ProgramTestCase,
 )
 
 HELLO = {"counterparty_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT}
@@ -49,8 +49,8 @@ class DepositorTestCase(ProgramTestCase):
             funding_tx="raw-funding", funded_at=101, **values), lag=lag)
 
     def start(self, record, *, lag=None):
-        config = {"state": str(self.state), "signer": "signer", "zenon_address": ZENON_ADDRESS, "peer": ["host", 1],
-                  "zenon_lag_seconds": lag, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
+        config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
+                  "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
         return Depositor(config, TERMS, self.zenon, record)
 
     def pay_out(self):
@@ -202,6 +202,18 @@ class DepositorTests(DepositorTestCase):
                 self.assertEqual(self.program().run()["status"], status)
                 self.assertEqual(self.reasons("WAITING"), ["sendrawtransaction: RPC error -26"])
 
+    def test_it_waits_for_its_zenon_node_with_the_claim_but_not_with_the_refund(self):
+        # A block holds the payout, so only the ZNN is left to get.
+        self.steps = [lambda: (self.bitcoin.mine(PAYOUT_TXID), self.zenon.go_down()), self.mature,
+                      self.zenon.come_back, lambda: self.zenon.advance(30)]
+        self.assertEqual((self.program().run()["status"], self.bitcoin.sent), ("claimed", []))
+        # The payout stays in the mempool until the refund can be sent.
+        self.again()
+        self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
+                      lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
+                         ("refunded", ["The Zenon node is down"]))
+
     def test_without_its_zenon_wallet_it_stops(self):
         with patch.object(self.zenon, "observe", side_effect=WalletClosed), self.assertRaises(WalletClosed):
             self.program().run()
@@ -243,6 +255,15 @@ class FundingTests(DepositorTestCase):
         self.steps = [self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.reopened()).run()["status"], "claimed")
         self.assertEqual((self.bitcoin.sent, self.asked.count("hello")), (["raw-funding"], 1))
+
+    def test_without_a_view_of_the_zenon_chain_it_does_not_begin(self):
+        self.zenon.go_down()
+        self.steps = [self.zenon.come_back, lambda: self.assertEqual(self.asked, []),
+                      lambda: setattr(self.zenon, "height", 10**10), self.confirm, self.pay_out,
+                      lambda: self.zenon.advance(30)]
+        self.zenon.lock_height = 10**10 - 30
+        self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
+        self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
 
     def test_an_invalid_introduction_costs_nothing(self):
         for name, value in (("counterparty_key", "04" + "c0" * 32), ("point", "7a" * 31),

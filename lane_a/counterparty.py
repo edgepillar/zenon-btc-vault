@@ -10,11 +10,11 @@ payout still fits before the refund, and only with a coin set aside whose fee
 can outbid any other child. Otherwise it takes the ZNN back once the lock
 expires.
 
-The Zenon wallet answers on standard input and output, the log goes to
-standard error, and the last line of output is the outcome. After a crash
-`--resume` carries on from the private directory: with the payout if both had
-signed, and with the reclaim if not, since the secret is then lost.
-`--address` prints an address of the wallet that pays the fees.
+The configuration names the command that starts this party's Zenon wallet.
+The log goes to standard error, and the only line of output is the outcome.
+After a crash `--resume` carries on from the private directory: with the
+payout if both had signed, and with the reclaim if not, since the secret is
+then lost. `--address` prints an address of the wallet that pays the fees.
 """
 
 import argparse
@@ -172,6 +172,11 @@ class Counterparty:
                 return
         raise RegtestError("The wallet has no coin that could outbid a hostile fee child")
 
+    def check_znn(self):
+        """The depositor pays for the vault first, so this party does not listen before it holds its own side."""
+        balance = self.patience.until(lambda: self.zenon.balance(self.terms.znn_token), OSError)
+        require(balance >= int(self.terms.znn_amount), "The Zenon wallet does not hold the agreed ZNN")
+
     def prepare(self):
         """The vault and the payout, from this party's own node and the terms."""
         depositor = self.record["depositor"]
@@ -195,12 +200,12 @@ class Counterparty:
         log("counterparty", "VAULT_ACCEPTED", height=funding.height, **self.outpoint)
 
     def lock_znn(self):
-        expiry = self.zenon.timestamp() + self.terms.lock_seconds
+        expiry = self.patience.until(self.zenon.timestamp, OSError) + self.terms.lock_seconds
         # Recorded first, so that after a crash the wallet is asked for a lock on this swap's point.
         self.record.update(expiry=expiry)
-        ptlc_id = self.zenon.lock(amount=self.terms.znn_amount, token=self.terms.znn_token,
-                                  recipient=self.record["depositor"]["zenon_address"], point=self.record["point"],
-                                  expiry=expiry)
+        ptlc_id = self.patience.until(lambda: self.zenon.lock(
+            amount=self.terms.znn_amount, token=self.terms.znn_token,
+            recipient=self.record["depositor"]["zenon_address"], point=self.record["point"], expiry=expiry), OSError)
         self.record.update(ptlc_id=ptlc_id)
         log("counterparty", "LOCKED", ptlc_id=ptlc_id, expiry=expiry)
 
@@ -233,6 +238,17 @@ class Counterparty:
         self.watch = ChainWatch(self.rpc, self.record["funded_at"])
         return self.patience.until(self.push, (OSError, RegtestError))
 
+    def lock_state(self):
+        """Whether the lock is open, expired or gone, or unknown while the Zenon node is down: once the payout is out, its
+        way into a block must not depend on that node. The check before the disclosure still needs it."""
+        try:
+            lock = self.zenon.observe(self.record["ptlc_id"])
+        except OSError:
+            return "unknown"
+        if lock.expiry is None:
+            return "gone"
+        return "expired" if lock.timestamp >= lock.expiry else "open"
+
     def push(self):
         tip = self.rpc.call("getbestblockhash")
         vault = confirmed_output(self.rpc, self.outpoint)
@@ -253,14 +269,14 @@ class Counterparty:
                            "The depositor's refund is not buried yet")
             return self.reclaim("The depositor's refund has taken the vault")
         self.spent_at = None
-        lock = self.zenon.observe(self.record["ptlc_id"])
-        if lock.expiry is not None and lock.timestamp >= lock.expiry:
+        lock = self.lock_state()
+        if lock == "expired":
             return self.reclaim("The payout did not confirm before the lock expired")
 
         fee, pending = self.record.get("fee"), self.watch.pending(self.payout_txid)
         # A lock that is gone after a first attempt to send the payout is one that the depositor has opened. The BTC
         # is then due, however late it is.
-        opened = self.record.get("sent") and lock.expiry is None
+        opened = self.record.get("sent") and lock == "gone"
         # A block has passed without the payout. Another child may hold it back where this node cannot see it, and
         # the full fee outbids any.
         stalled = fee is not None and self.watch.tip > self.record["sent_at"]
@@ -321,7 +337,7 @@ class Counterparty:
             self.record.update(payout=None, gave_up=reason)
         ptlc_id, expiry = self.record["ptlc_id"], self.record["expiry"]
         log("counterparty", "WAITING_TO_RECLAIM", reason=reason, ptlc_id=ptlc_id, expiry=expiry)
-        self.patience.until(lambda: True if self.zenon.timestamp() >= expiry else None)
+        self.patience.until(lambda: True if self.zenon.timestamp() >= expiry else None, OSError)
 
         def close():
             try:
@@ -334,7 +350,7 @@ class Counterparty:
                 # Only the depositor could open the lock, with the secret of a payout that was sent. Without one,
                 # the Zenon chain has dropped the lock, and the ZNN never left this wallet.
                 return {"status": "lost" if self.record.get("sent") else "never_locked"}
-        outcome = {**self.patience.until(close, ZenonRefusal), "ptlc_id": ptlc_id, "reason": reason}
+        outcome = {**self.patience.until(close, (OSError, ZenonRefusal)), "ptlc_id": ptlc_id, "reason": reason}
         log("counterparty", outcome["status"].upper(), **outcome)
         return outcome
 
@@ -350,7 +366,9 @@ class Counterparty:
 
     def recover(self):
         if "ptlc_id" not in self.record:
-            ptlc_id = self.zenon.find_lock(self.record["point"]) if "expiry" in self.record else None
+            ptlc_id = None
+            if "expiry" in self.record:
+                ptlc_id, = self.patience.until(lambda: (self.zenon.find_lock(self.record["point"]),), OSError)
             if ptlc_id is None:
                 return {"status": "nothing_locked"}
             self.record.update(ptlc_id=ptlc_id)
@@ -360,6 +378,7 @@ class Counterparty:
         return self.pay_out()
 
     def serve(self):
+        self.check_znn()
         self.pick_sponsor()
         stopped = threading.Event()
         with socket.create_server(self.listen) as listener:
@@ -396,11 +415,12 @@ def main():
             print(rpc.call("getnewaddress", "", "bech32m", wallet=WALLET))
             return
         record = SwapRecord(Path(config["state"]), resume=args.resume)
-        outcome = Counterparty(config, terms, ZenonWallet(), record).run(args.resume)
+        with ZenonWallet(config["zenon_wallet"], terms.zenon_chain_id) as zenon:
+            outcome = Counterparty(config, terms, zenon, record).run(args.resume)
     except (RegtestError, SignerStopped, WalletClosed, OSError, ValueError, KeyError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A counterparty failed: {detail}\n")
-    print(json.dumps({"op": "outcome", **outcome}), flush=True)
+    print(json.dumps(outcome), flush=True)
 
 
 if __name__ == "__main__":

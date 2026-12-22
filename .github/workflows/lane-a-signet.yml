@@ -8,7 +8,8 @@ name: Lane A Signet pilot
 # Then the swap's operators each get a node that starts from a copy and finds
 # peers of its own. `check` stops there. Each other mode runs one Lane A swap
 # between the two operators' programs: its Bitcoin side on Signet, paid from
-# the pilot's coins, and its Zenon side on an isolated go-zenon-v1 node.
+# the pilot's coins, and its Zenon side on an isolated go-zenon-v1 node, which
+# each party asks through a wallet of its own.
 on:
   workflow_dispatch:
     inputs:
@@ -64,6 +65,11 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - name: Build the parties' Zenon wallet
+        if: inputs.mode != 'check'
+        timeout-minutes: 8
+        working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh
       - name: Prepare the Signet data directory
         shell: bash
         run: |
@@ -120,7 +126,6 @@ jobs:
           umask 077
           test "$(git rev-parse HEAD)" = "$ZENON_SOURCE"
           mkdir -p "$RUNNER_TEMP/pilot/go-tmp" "$RUNNER_TEMP/pilot/node-tmp"
-          export GOCACHE="$RUNNER_TEMP/pilot/go-cache" GOMODCACHE="$RUNNER_TEMP/pilot/go-modules"
           export GOTMPDIR="$RUNNER_TEMP/pilot/go-tmp" TMPDIR="$RUNNER_TEMP/pilot/node-tmp"
           fixture=internal/node/lane_a_vault_operators_test.go
           test ! -e "$fixture"

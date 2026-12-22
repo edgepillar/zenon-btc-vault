@@ -1,15 +1,22 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from decimal import Decimal
-from types import SimpleNamespace
+import json
+import os
+from pathlib import Path
+import signal
+import sys
+import tempfile
 import threading
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from lane_a.timing import require_fee_reserve
 from regtest import COIN, RegtestError
-from tests.lane_a_operators import COINS, Purse, run_programs, run_swap
+from tests.lane_a_operators import COINS, TAP, Purse, run_program, run_programs, run_swap
 from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
@@ -117,7 +124,7 @@ class FailureTests(unittest.TestCase):
         with patch("tests.lane_a_operators.operators", return_value=nullcontext(parties)), \
                 patch("tests.lane_a_operators.run_programs", side_effect=error, return_value=outcomes), \
                 patch("tests.lane_a_operators.check_bitcoin"), patch("builtins.print"):
-            run_swap(self.network, None, None, "payout")
+            run_swap(self.network, None, None, None, "payout")
 
     def test_the_coins_go_back_after_a_failure_too(self):
         for error in (None, RegtestError("a program failed")):
@@ -133,11 +140,11 @@ class FailureTests(unittest.TestCase):
             self.swap(FakeParty("depositor", answers=False), counterparty)
         self.assertEqual(counterparty.sent, [ADDRESS])
 
-    def programs(self, play):
+    def programs(self, play, scenario="payout"):
         self.parties = FakeParty("depositor"), FakeParty("counterparty")
         with ThreadPoolExecutor() as pool, \
-                patch("tests.lane_a_operators.run_program", side_effect=lambda party, *_, **__: play(party)):
-            return run_programs(self.network, pool, self.zenon, "payout", 0, *self.parties)
+                patch("tests.lane_a_operators.run_program", side_effect=lambda party, *_: play(party)):
+            return run_programs(self.network, pool, self.zenon, scenario, 0, *self.parties)
 
     def test_the_lock_expires_at_once_when_the_depositor_took_a_refund(self):
         # Also in a scenario that should have paid out: blocks can come too fast for the payout.
@@ -155,6 +162,75 @@ class FailureTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
             self.programs(play)
         self.zenon.ask.assert_called_once()
+
+    def test_a_scenario_whose_kill_did_not_happen_proves_nothing(self):
+        with self.assertRaisesRegex(RegtestError, "outlived the scenario's kill"):
+            self.programs(lambda party: {"status": "claimed"}, "restarts")
+
+
+# A wallet that answers each request with its kind. It cannot tell yet at the first `lock`.
+WALLET = """
+import json, sys
+print(json.dumps({"address": "z1"}), flush=True)
+early = True
+for line in sys.stdin:
+    op = json.loads(line)["op"]
+    print(json.dumps({"unavailable": "busy"} if op == "lock" and early else {"done": op}), flush=True)
+    early = early and op != "lock"
+"""
+# A program that asks for these operations, keeps the answers in a file and prints its outcome.
+PROGRAM = """
+import json, subprocess, sys
+answers, *wallet = sys.argv[1:]
+with subprocess.Popen(wallet, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as wallet, \\
+        open(answers, "a", encoding="ascii") as kept:
+    print(wallet.stdout.readline(), end="", file=kept, flush=True)
+    for op in ("frontier", "lock", "lock", "unlock"):
+        print(json.dumps({"op": op}), file=wallet.stdin, flush=True)
+        print(wallet.stdout.readline(), end="", file=kept, flush=True)
+    wallet.stdin.close()
+print(json.dumps({"status": "claimed"}))
+"""
+
+
+class TapTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.answers, self.mark = Path(directory.name, "answers"), Path(directory.name, "killed")
+        self.party = Mock(install=directory.name, was_killed=self.mark.exists)
+        self.party.name = "depositor"
+
+    def run_with_a_tap_at(self, kind, *options):
+        self.answers.write_text("", encoding="ascii")
+        self.party.program = lambda *_: [
+            sys.executable, "-B", "-c", PROGRAM, str(self.answers), sys.executable, "-B", "-c", TAP, kind,
+            str(self.mark), sys.executable, "-B", "-c", WALLET]
+        outcome = run_program(self.party, time.monotonic() + 60, *options)
+        return outcome, [json.loads(line) for line in self.answers.read_text(encoding="ascii").splitlines()]
+
+    def test_it_kills_the_program_once_when_the_wallet_has_done_its_work(self):
+        account, frontier, busy = {"address": "z1"}, {"done": "frontier"}, {"unavailable": "busy"}
+        self.assertEqual(self.run_with_a_tap_at("lock"), (None, [account, frontier, busy]))
+        self.assertEqual(self.run_with_a_tap_at("lock", "--resume"), (
+            {"status": "claimed"}, [account, frontier, busy, {"done": "lock"}, {"done": "unlock"}]))
+
+    def test_only_the_scenario_may_end_a_program_early(self):
+        self.party.program = lambda *_: [sys.executable, "-c", "raise SystemExit(1)"]
+        with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
+            run_program(self.party, time.monotonic() + 60)
+        # Its mark does not excuse the next run.
+        self.mark.touch()
+        with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
+            run_program(self.party, time.monotonic() + 60, "--resume")
+
+    def test_a_program_that_takes_too_long_is_ended(self):
+        self.party.program = lambda *_: [
+            sys.executable, "-c", "import os, sys, time; print(os.getpid(), file=open(sys.argv[1], 'w'), flush=True);"
+            "time.sleep(60)", str(self.answers)]
+        self.party.end_program = lambda: os.kill(int(self.answers.read_text(encoding="ascii")), signal.SIGKILL)
+        with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
+            run_program(self.party, time.monotonic())
 
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)

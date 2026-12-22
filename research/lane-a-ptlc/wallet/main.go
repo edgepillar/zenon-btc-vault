@@ -1,0 +1,840 @@
+// Command lane-a-wallet is the Zenon wallet of one party in a Lane A swap. It
+// answers the requests of ZenonWallet in lane_a/swap.py over the JSON-RPC of
+// the party's own node, one JSON object per line, and signs with the first
+// account of a Zenon key file. Its first line names that account. It is built
+// inside go-zenon-v1.
+//
+// Each block goes to disk before it goes to the node. A request that comes
+// again, also after a crash, finds the blocks that it has led to and waits for
+// the one that stands. The wallet signs another only when no chain could hold
+// both, or when the contract would not close a lock yet.
+//
+// An answer has the field "error" if the node or the contract refuses, and
+// "unavailable" if only time can tell.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/0x3639/go-zenon-v1/internal/nom"
+	"github.com/0x3639/go-zenon-v1/internal/pow"
+	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+	"github.com/0x3639/go-zenon-v1/internal/vm/vmerr"
+	"github.com/0x3639/go-zenon-v1/internal/wallet"
+)
+
+const (
+	mainnet      uint64 = 1
+	maxRequest          = 16 << 10
+	maxResponse         = 4 << 20
+	maxBlocks           = 1024
+	amountDigits        = 77
+	nodeTimeout         = 15 * time.Second
+	stopSeconds         = 5 // how long the last wallet may take to stop
+)
+
+// later is an error that waiting can cure.
+type later struct{ reason string }
+
+func (l later) Error() string { return l.reason }
+
+// refusal is the node's own reason for not doing something.
+type refusal struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (r *refusal) Error() string { return r.Message }
+
+var errRefused = errors.New("the contract refused the call")
+
+// node is the party's own Zenon node.
+type node struct {
+	url    string
+	client http.Client
+}
+
+// ask calls a method. After any error but a refusal the call may still have
+// taken effect.
+func (n *node) ask(result any, method string, params ...any) error {
+	if params == nil {
+		params = []any{}
+	}
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+	if err != nil {
+		return err
+	}
+	response, err := n.client.Post(n.url, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return later{"the Zenon node does not answer"}
+	}
+	defer response.Body.Close()
+	var answer struct {
+		Result json.RawMessage `json:"result"`
+		Error  *refusal        `json:"error"`
+	}
+	if response.StatusCode != http.StatusOK ||
+		json.NewDecoder(io.LimitReader(response.Body, maxResponse)).Decode(&answer) != nil {
+		return later{fmt.Sprintf("the Zenon node gave no answer to %s", method)}
+	}
+	if answer.Error != nil {
+		return answer.Error
+	}
+	if err := json.Unmarshal(answer.Result, result); err != nil {
+		return later{fmt.Sprintf("the Zenon node gave an invalid answer to %s", method)}
+	}
+	return nil
+}
+
+// read calls a method that changes nothing, so it can always be tried again.
+func (n *node) read(result any, method string, params ...any) error {
+	err := n.ask(result, method, params...)
+	if refused := new(refusal); errors.As(err, &refused) {
+		return later{fmt.Sprintf("the Zenon node refused %s: %s", method, refused.Message)}
+	}
+	return err
+}
+
+type momentum struct {
+	Chain     uint64     `json:"chainIdentifier"`
+	Hash      types.Hash `json:"hash"`
+	Height    uint64     `json:"height"`
+	Timestamp int64      `json:"timestamp"`
+}
+
+// remote is what the node knows about an account's block. Without a
+// confirmation no Momentum holds it yet. The counterpart of a call is the
+// contract's answer, whose payments are its descendants.
+type remote struct {
+	Hash         types.Hash       `json:"hash"`
+	Height       uint64           `json:"height"`
+	Previous     types.Hash       `json:"previousHash"`
+	Acknowledged types.HashHeight `json:"momentumAcknowledged"`
+	BasePlasma   uint64           `json:"basePlasma"`
+	Plasma       uint64           `json:"usedPlasma"`
+	To           types.Address    `json:"toAddress"`
+	Confirmation *struct {
+		Height uint64 `json:"momentumHeight"`
+	} `json:"confirmationDetail"`
+	Counterpart *remote  `json:"pairedAccountBlock"`
+	Payments    []remote `json:"descendantBlocks"`
+}
+
+// job is something that the wallet does once. Its name is that of the file
+// with its blocks. The draft says what a new block does, and without one the
+// wallet signs none.
+type job struct {
+	name  string
+	draft *nom.AccountBlock
+	// payments is what the contract pays out if it accepts the call. It pays
+	// back what came with a call that it refuses.
+	payments int
+	// again allows another block after a refusal.
+	again bool
+}
+
+// settled tells whether Momentums hold all that a block leads to.
+func (j job) settled(block *remote) (bool, error) {
+	if j.draft != nil && j.draft.BlockType == nom.BlockTypeUserReceive {
+		return block.Confirmation != nil, nil
+	}
+	switch answer := block.Counterpart; {
+	case block.Confirmation == nil || answer == nil || answer.Confirmation == nil:
+		return false, nil
+	case len(answer.Payments) != j.payments:
+		return true, errRefused
+	}
+	return true, nil
+}
+
+// account is the party's account on the chain that its node follows.
+type account struct {
+	node  node
+	key   *wallet.KeyPair
+	chain uint64
+	state string
+	// How often to look, and how long one request may wait for Momentums.
+	poll, patience time.Duration
+}
+
+func (p *account) frontier() (momentum, error) {
+	var frontier momentum
+	if err := p.node.read(&frontier, "ledger.getFrontierMomentum"); err != nil {
+		return frontier, err
+	}
+	if frontier.Chain != p.chain {
+		return frontier, fmt.Errorf("the Zenon node follows chain %d", frontier.Chain)
+	}
+	return frontier, nil
+}
+
+// dropped tells whether a Momentum is not on the node's chain.
+func (p *account) dropped(id types.HashHeight) (bool, error) {
+	var known *momentum
+	err := p.node.read(&known, "ledger.getMomentumByHash", id.Hash)
+	return known == nil, err
+}
+
+// place is where the account's next block goes.
+type place struct {
+	// before are the account's blocks up to there, each on top of the one
+	// before it. The last ones can still wait for a Momentum.
+	before []remote
+	after  types.HashHeight
+	// stuck is a block that sits in the place for nothing: the chain has
+	// dropped the Momentum that it acknowledges. The node keeps it, and
+	// includes no later block of the account, until another block outbids it.
+	stuck *remote
+}
+
+var errMoved = later{"the account's chain has just changed"}
+
+// nextPlace takes one look at the account's blocks from a height on, or at the
+// last block alone if the account ends below.
+func (p *account) nextPlace(from uint64) (at place, err error) {
+	var page struct {
+		List   []remote `json:"list"`
+		Height uint64   `json:"count"`
+	}
+	if err := p.node.read(&page, "ledger.getAccountBlocksByHeight", p.key.Address, from, maxBlocks); err != nil {
+		return at, err
+	}
+	if 0 < page.Height && page.Height < from {
+		return p.nextPlace(page.Height)
+	}
+	for i, block := range page.List {
+		if block.Height != from+uint64(i) || i > 0 && block.Previous != page.List[i-1].Hash {
+			return at, errMoved
+		}
+		if block.Confirmation == nil {
+			if gone, err := p.dropped(block.Acknowledged); err != nil {
+				return at, err
+			} else if gone {
+				at.after, at.stuck = types.HashHeight{Hash: block.Previous, Height: block.Height - 1}, &page.List[i]
+				break
+			}
+		}
+		at.before, at.after = page.List[:i+1], types.HashHeight{Hash: block.Hash, Height: block.Height}
+	}
+	return at, nil
+}
+
+// confirmed is a block that a Momentum holds, or nil.
+func (p *account) confirmed(hash types.Hash) (*remote, error) {
+	var held *remote
+	err := p.node.read(&held, "ledger.getAccountBlockByHash", hash)
+	return held, err
+}
+
+// carryOut sees one of the job's blocks through, up to the contract's answer.
+// It sends at most one block. If none stands and there is no draft for
+// another, it returns nil.
+func (p *account) carryOut(work job) (*remote, error) {
+	blocks, err := p.kept(work.name)
+	if err != nil {
+		return nil, err
+	}
+	var awaited types.Hash
+	for end := time.Now().Add(p.patience); time.Now().Before(end); time.Sleep(p.poll) {
+		frontier, err := p.frontier()
+		if err != nil {
+			return nil, err
+		}
+		from := uint64(math.MaxInt64)
+		for _, block := range blocks {
+			from = min(from, block.Height)
+		}
+		if n := len(blocks); n > 0 && frontier.Height < blocks[n-1].MomentumAcknowledged.Height {
+			continue // The node still lacks Momentums that this wallet has seen, and maybe those with its blocks.
+		}
+		at, err := p.nextPlace(from)
+		if err == errMoved {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, block := range at.before {
+			if !slices.ContainsFunc(blocks, func(own *nom.AccountBlock) bool { return own.Hash == block.Hash }) {
+				continue
+			}
+			switch done, err := work.settled(&block); {
+			case !done:
+				awaited = block.Hash
+			case err == nil || !work.again || awaited == block.Hash:
+				return &block, err
+			}
+		}
+		if awaited != types.ZeroHash {
+			continue
+		}
+		// Nothing is on its way, unless a new Momentum took it out of the node's pool during that look.
+		switch now, err := p.frontier(); {
+		case err != nil:
+			return nil, err
+		case now != frontier:
+			continue
+		}
+		if awaited, err = p.sendAgain(blocks, at.after); err != nil {
+			return nil, err
+		}
+		if awaited != types.ZeroHash {
+			continue
+		}
+		if work.draft == nil {
+			return nil, p.surelyNone(blocks, at.after)
+		}
+		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
+		// refused. They are older than the new block, so no chain can hold one of them after it either.
+		block, err := p.sign(work.draft, at, frontier)
+		if err != nil {
+			return nil, err
+		}
+		blocks = append(blocks, block)
+		if err := p.keep(work.name, blocks); err != nil {
+			return nil, err
+		}
+		if err := p.publish(block); err != nil {
+			return nil, err
+		}
+		awaited = block.Hash
+	}
+	return nil, later{"the Zenon chain does not hold the block yet"}
+}
+
+// sendAgain gives the node a block that has never reached it, or that it has
+// lost, if the block's place is still free. It returns the block's hash, or
+// zero if the node takes none.
+func (p *account) sendAgain(blocks []*nom.AccountBlock, after types.HashHeight) (types.Hash, error) {
+	for _, block := range slices.Backward(blocks) {
+		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
+			continue
+		}
+		err := p.publish(block)
+		if err == nil {
+			return block.Hash, nil
+		}
+		if errors.As(err, new(later)) {
+			return types.ZeroHash, err
+		}
+	}
+	return types.ZeroHash, nil
+}
+
+// surelyNone is an error if one of the blocks could still appear, because the
+// chain may get back the blocks below it. The node has just refused those
+// whose place is free.
+func (p *account) surelyNone(blocks []*nom.AccountBlock, after types.HashHeight) error {
+	for _, block := range blocks {
+		if block.Height <= after.Height+1 {
+			continue
+		}
+		if gone, err := p.dropped(block.MomentumAcknowledged); err != nil {
+			return err
+		} else if !gone {
+			return later{"a block of this wallet could still appear"}
+		}
+	}
+	return nil
+}
+
+func (p *account) publish(block *nom.AccountBlock) error {
+	var nothing any
+	return p.node.ask(&nothing, "ledger.publishRawTransaction", block)
+}
+
+// sign completes a draft as the next block of the account. Work makes up for
+// plasma that the account lacks.
+func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*nom.AccountBlock, error) {
+	block := draft.Copy()
+	block.Version, block.ChainIdentifier = 1, p.chain
+	block.Address, block.PublicKey = p.key.Address, bytes.Clone(p.key.Public)
+	block.Height, block.PreviousHash = at.after.Height+1, at.after.Hash
+	block.MomentumAcknowledged = types.HashHeight{Hash: frontier.Hash, Height: frontier.Height}
+	var price struct {
+		Base       uint64 `json:"basePlasma"`
+		Available  uint64 `json:"availablePlasma"`
+		Fused      uint64 `json:"requiredFusedPlasma"`
+		Difficulty uint64 `json:"requiredDifficulty"`
+	}
+	if err := p.node.read(&price, "embedded.plasma.getRequiredPoWForAccountBlock", map[string]any{
+		"address": block.Address, "blockType": block.BlockType, "toAddress": block.ToAddress, "data": block.Data,
+	}); err != nil {
+		return nil, err
+	}
+	block.FusedPlasma, block.Difficulty = min(price.Fused, price.Available), price.Difficulty
+	if at.stuck != nil {
+		// The node compares what two blocks for one place pay for each unit of their base plasma.
+		if more := at.stuck.Plasma*price.Base/max(1, at.stuck.BasePlasma) + 1; more > price.Fused {
+			block.Difficulty += (more - price.Fused) * pow.PoWDifficultyPerPlasma
+		}
+	}
+	if block.Difficulty > 0 {
+		nonce, err := pow.MinePoWNonce(context.Background(), block.Address, block.PreviousHash, block.Difficulty)
+		if err != nil {
+			return nil, err
+		}
+		block.Nonce = nonce
+	}
+	block.Hash = block.ComputeHash()
+	signature, err := p.key.Sign(block.Hash[:])
+	if err != nil {
+		return nil, err
+	}
+	block.Signature = signature[:]
+	return block, nil
+}
+
+func (p *account) kept(name string) ([]*nom.AccountBlock, error) {
+	data, err := os.ReadFile(filepath.Join(p.state, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var blocks []*nom.AccountBlock
+	return blocks, json.Unmarshal(data, &blocks)
+}
+
+// keep writes a job's blocks so that a crash leaves the old file or the new one.
+func (p *account) keep(name string, blocks []*nom.AccountBlock) error {
+	data, err := json.Marshal(blocks)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(p.state, name)
+	file, err := os.OpenFile(path+".new", os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Sync(), file.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		return err
+	}
+	directory, err := os.Open(p.state)
+	if err != nil {
+		return err
+	}
+	return errors.Join(directory.Sync(), directory.Close())
+}
+
+// request is one line of a program.
+type request struct {
+	Op        string                   `json:"op"`
+	PtlcID    types.Hash               `json:"ptlc_id"`
+	Amount    string                   `json:"amount"`
+	Token     types.ZenonTokenStandard `json:"token"`
+	Recipient types.Address            `json:"recipient"`
+	Point     string                   `json:"point"`
+	Expiry    int64                    `json:"expiry"`
+	Secret    string                   `json:"secret"`
+}
+
+type answer map[string]any
+
+func (p *account) answer(line []byte) answer {
+	var asked request
+	if err := json.Unmarshal(line, &asked); err != nil {
+		return answer{"error": "invalid request"}
+	}
+	operations := map[string]func(request) (answer, error){
+		"balance": p.balance, "frontier": p.now, "observe": p.observe,
+		"lock": p.lock, "find_lock": p.findLock, "unlock": p.unlock, "reclaim": p.reclaim,
+	}
+	operation := operations[asked.Op]
+	if operation == nil {
+		return answer{"error": "unknown request"}
+	}
+	result, err := operation(asked)
+	if errors.As(err, new(later)) {
+		return answer{"unavailable": err.Error()}
+	}
+	if err != nil {
+		return answer{"error": err.Error()}
+	}
+	return result
+}
+
+// balance is what the account holds of a token.
+func (p *account) balance(asked request) (answer, error) {
+	if _, err := p.frontier(); err != nil {
+		return nil, err
+	}
+	var info struct {
+		Balances map[string]struct {
+			Balance string `json:"balance"`
+		} `json:"balanceInfoMap"`
+	}
+	if err := p.node.read(&info, "ledger.getAccountInfoByAddress", p.key.Address); err != nil {
+		return nil, err
+	}
+	amount := info.Balances[asked.Token.String()].Balance
+	if amount == "" {
+		amount = "0"
+	}
+	return answer{"amount": amount}, nil
+}
+
+func (p *account) now(request) (answer, error) {
+	frontier, err := p.frontier()
+	return answer{"chain_id": frontier.Chain, "momentum_hash": frontier.Hash, "height": frontier.Height,
+		"timestamp": frontier.Timestamp}, err
+}
+
+// observe gives a lock and the frontier from one view of the chain. The node
+// answers one question at a time, so the frontier has to be the same before
+// and after the others.
+func (p *account) observe(asked request) (answer, error) {
+	for end := time.Now().Add(p.patience); time.Now().Before(end); {
+		before, err := p.now(asked)
+		if err != nil {
+			return nil, err
+		}
+		lock, err := p.entry(asked.PtlcID)
+		if err != nil {
+			return nil, err
+		}
+		after, err := p.now(asked)
+		if err != nil {
+			return nil, err
+		}
+		if before["momentum_hash"] != after["momentum_hash"] {
+			continue
+		}
+		after["ptlc_id"] = asked.PtlcID
+		for name, value := range lock {
+			after[name] = value
+		}
+		return after, nil
+	}
+	return nil, later{"the Zenon chain moves too fast for one view of it"}
+}
+
+// entry is what the contract holds for a lock, or nil, with the Momentum whose
+// block created it.
+func (p *account) entry(id types.Hash) (answer, error) {
+	var raw json.RawMessage
+	err := p.node.ask(&raw, "embedded.ptlc.getById", id)
+	if refused := new(refusal); errors.As(err, &refused) {
+		if refused.Message == vmerr.ErrDataNonExistent.Error() {
+			return nil, nil
+		}
+		return nil, later{"the Zenon node refused to show the lock: " + refused.Message}
+	}
+	if err != nil {
+		return nil, err
+	}
+	var entry struct {
+		Amount      string                   `json:"amount"`
+		Token       types.ZenonTokenStandard `json:"tokenStandard"`
+		Expiry      int64                    `json:"expirationTime"`
+		PointType   uint8                    `json:"pointType"`
+		Point       []byte                   `json:"pointLock"`
+		Destination types.Address            `json:"destination"`
+	}
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return nil, later{"the Zenon node gave an invalid lock"}
+	}
+	created, err := p.confirmed(id)
+	if err != nil {
+		return nil, err
+	}
+	if created == nil || created.Counterpart == nil || created.Counterpart.Confirmation == nil {
+		return nil, later{"the Zenon node does not hold the block that created the lock"}
+	}
+	digest := sha256.Sum256(raw)
+	return answer{
+		"expiry": entry.Expiry, "lock_height": created.Counterpart.Confirmation.Height,
+		"lock_sha256": hex.EncodeToString(digest[:]), "amount": entry.Amount, "token": entry.Token,
+		"recipient": entry.Destination, "point_type": entry.PointType, "point": hex.EncodeToString(entry.Point),
+	}, nil
+}
+
+// call is a call to the PTLC contract that still lacks its place on the chain.
+func call(
+	token types.ZenonTokenStandard, amount common.Uint256, method string, args ...any,
+) (*nom.AccountBlock, error) {
+	data, err := ptlc.ABI().PackMethod(method, args...)
+	return &nom.AccountBlock{BlockType: nom.BlockTypeUserSend, ToAddress: types.PtlcContract, TokenStandard: token,
+		Amount: amount, Data: data}, err
+}
+
+// execute carries a call out, and adds to the account what the contract pays
+// in answer. Once the contract has paid, a failure to collect is no refusal.
+func (p *account) execute(work job) (*remote, error) {
+	held, refused := p.carryOut(work)
+	if held == nil {
+		return nil, refused
+	}
+	for _, payment := range held.Counterpart.Payments {
+		if _, err := p.receive(payment.Hash); err != nil {
+			return nil, later{err.Error()}
+		}
+	}
+	return held, refused
+}
+
+// lockJob makes at most one lock for a point, whatever becomes of it.
+func lockJob(point []byte, draft *nom.AccountBlock) job {
+	return job{name: "lock-" + hex.EncodeToString(point), draft: draft}
+}
+
+func (p *account) lock(asked request) (answer, error) {
+	point, err := scalarBytes(asked.Point)
+	if err != nil {
+		return nil, err
+	}
+	amount, err := common.ParseDecimal(asked.Amount, amountDigits)
+	if err != nil {
+		return nil, err
+	}
+	draft, err := call(asked.Token, amount, "Create", asked.Expiry, ptlc.PointTypeBIP340, point, asked.Recipient)
+	if err != nil {
+		return nil, err
+	}
+	work := lockJob(point, draft)
+	blocks, err := p.kept(work.name)
+	if err != nil {
+		return nil, err
+	}
+	for _, block := range blocks {
+		if !bytes.Equal(block.Data, draft.Data) || block.Amount != amount || block.TokenStandard != asked.Token {
+			return nil, errors.New("the wallet has made another lock for this point")
+		}
+	}
+	held, err := p.execute(work)
+	if err != nil {
+		return nil, err
+	}
+	return answer{"ptlc_id": held.Hash}, nil
+}
+
+// findLock is the lock that this wallet made for a point. If the wallet signed
+// one before a crash, the lock could still appear, so findLock sees it through.
+func (p *account) findLock(asked request) (answer, error) {
+	point, err := scalarBytes(asked.Point)
+	if err != nil {
+		return nil, err
+	}
+	held, err := p.execute(lockJob(point, nil))
+	switch {
+	case errors.Is(err, errRefused) || err == nil && held == nil:
+		return answer{"ptlc_id": nil}, nil
+	case err != nil:
+		return nil, err
+	}
+	return answer{"ptlc_id": held.Hash}, nil
+}
+
+func (p *account) unlock(asked request) (answer, error) {
+	secret, err := scalarBytes(asked.Secret)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(secret)
+	var aux [32]byte
+	if _, err := rand.Read(aux[:]); err != nil {
+		return nil, err
+	}
+	message := ptlc.UnlockMessageHash(p.chain, ptlc.PointTypeBIP340, asked.PtlcID, p.key.Address)
+	witness, err := crypto.SignBIP340(secret, message[:], aux[:])
+	if err != nil {
+		return nil, err
+	}
+	return p.closeLock("Unlock", asked.PtlcID, asked.PtlcID, witness[:])
+}
+
+func (p *account) reclaim(asked request) (answer, error) {
+	return p.closeLock("Reclaim", asked.PtlcID, asked.PtlcID)
+}
+
+// closeLock has the contract pay out a lock to this account.
+func (p *account) closeLock(method string, id types.Hash, args ...any) (answer, error) {
+	draft, err := call(types.ZnnTokenStandard, common.ZeroUint256(), method, args...)
+	if err != nil {
+		return nil, err
+	}
+	held, err := p.execute(job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: true})
+	if err != nil {
+		return nil, err
+	}
+	return answer{"block": held.Counterpart.Hash}, nil
+}
+
+// receive adds a payment to the account, unless another wallet with the same
+// key has done so.
+func (p *account) receive(payment types.Hash) (types.Hash, error) {
+	sent, err := p.confirmed(payment)
+	if err != nil {
+		return types.ZeroHash, err
+	}
+	switch {
+	case sent == nil:
+		return types.ZeroHash, later{"no Momentum holds the payment yet"}
+	case sent.To != p.key.Address:
+		return types.ZeroHash, errors.New("the payment is for another account")
+	case sent.Counterpart != nil:
+		return sent.Counterpart.Hash, nil
+	}
+	held, err := p.carryOut(job{name: "receive-" + payment.String(),
+		draft: &nom.AccountBlock{BlockType: nom.BlockTypeUserReceive, FromBlockHash: payment}})
+	if err != nil {
+		return types.ZeroHash, err
+	}
+	return held.Hash, nil
+}
+
+func scalarBytes(text string) ([]byte, error) {
+	value, err := hex.DecodeString(text)
+	if err != nil || len(value) != 32 {
+		return nil, errors.New("expected 32 bytes in hexadecimal")
+	}
+	return value, nil
+}
+
+// serve introduces the account and answers until the program closes its end.
+// The wallet then stops at once: what is on its way is on disk.
+func (p *account) serve(in io.Reader, out io.Writer) error {
+	answers := json.NewEncoder(out)
+	if err := answers.Encode(answer{"chain_id": p.chain, "address": p.key.Address}); err != nil {
+		return err
+	}
+	requests := make(chan []byte)
+	go func() {
+		lines := bufio.NewScanner(in)
+		lines.Buffer(nil, maxRequest)
+		for lines.Scan() {
+			requests <- bytes.Clone(lines.Bytes())
+		}
+		os.Exit(0)
+	}()
+	for line := range requests {
+		if err := answers.Encode(p.answer(line)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func run() error {
+	url := flag.String("rpc", "http://127.0.0.1:35997", "the JSON-RPC of the party's own node")
+	chain := flag.Uint64("chain", 0, "the chain identifier that the node has to follow")
+	keyFile := flag.String("keyfile", "", "the Zenon key file")
+	passwordFile := flag.String("password-file", "", "a file with the key file's password")
+	state := flag.String("state", "", "a private directory for the blocks that the wallet signs")
+	create := flag.Bool("create", false, "make the key file, print its address and stop")
+	payment := flag.String("receive", "", "add the payment with this hash to the account and stop")
+	poll := flag.Duration("poll", time.Second, "how often to look at the node")
+	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums")
+	flag.Parse()
+
+	password, err := os.ReadFile(*passwordFile)
+	if err != nil {
+		return err
+	}
+	secret := strings.TrimRight(string(password), "\r\n")
+	if *create {
+		return createKey(*keyFile, secret)
+	}
+	if *chain == 0 || *chain == mainnet {
+		return errors.New("name a test network with -chain: this prototype does not sign for Zenon's mainnet")
+	}
+	key, err := openKey(*keyFile, secret)
+	if err != nil {
+		return err
+	}
+	defer key.Zeroize()
+
+	// Two wallets with one key would take each other's place on the chain.
+	owner, err := os.OpenFile(filepath.Join(*state, "owner"), os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if err := syscall.Flock(int(owner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("another wallet uses %s", *state)
+		}
+	}
+	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience}
+	if *payment != "" {
+		hash, err := types.ParseHash(*payment)
+		if err != nil {
+			return err
+		}
+		received, err := p.receive(hash)
+		if err == nil {
+			fmt.Println(received)
+		}
+		return err
+	}
+	return p.serve(os.Stdin, os.Stdout)
+}
+
+func createKey(path, password string) error {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s is in the way", path)
+	}
+	keys, err := wallet.NewRandomKeyStore()
+	if err != nil {
+		return err
+	}
+	defer keys.Zeroize()
+	file, err := keys.Encrypt(password)
+	if err != nil {
+		return err
+	}
+	if err := file.Write(path); err != nil {
+		return err
+	}
+	fmt.Println(keys.BaseAddress)
+	return nil
+}
+
+func openKey(path, password string) (*wallet.KeyPair, error) {
+	file, err := wallet.ReadKeyFile(path)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := file.Decrypt(password)
+	if err != nil {
+		return nil, err
+	}
+	defer keys.Zeroize()
+	return keys.DeriveForIndexPath(0)
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "lane-a-wallet:", err)
+		os.Exit(1)
+	}
+}

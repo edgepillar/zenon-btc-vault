@@ -11,7 +11,9 @@ import subprocess
 import time
 
 from regtest import COIN, RegtestError, bitcoin_amount, synthetic_wif
-from tests.lane_a_operators import SCENARIOS, Network, Purse, agreed_terms, free_port, note, run_swap, wait_until
+from tests.lane_a_operators import (
+    SCENARIOS, Network, Purse, Zenon, agreed_terms, free_port, note, run_swap, wait_until,
+)
 from withdrawal_authorization import REGTEST_GENESIS
 
 BLOCK_SECONDS = 5
@@ -25,7 +27,7 @@ def without_delay(direction, address):
 
 
 class Regtest(Network):
-    chain, poll_seconds, timeout_seconds = "regtest", 0.2, 130
+    chain, poll_seconds, timeout_seconds, wallet_options = "regtest", 0.2, 130, ("-poll", "50ms")
     terms = agreed_terms(REGTEST_GENESIS)
 
     def __init__(self, *, delay_first_fee):
@@ -76,12 +78,15 @@ class Regtest(Network):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--zenon-wallet", type=Path, required=True, help="the parties' wallet program")
+    parser.add_argument("--zenon-rpc", required=True, help="the URL of the isolated Zenon node")
     parser.add_argument("signer", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("scenario", choices=SCENARIOS)
     args = parser.parse_args()
     try:
-        run_swap(Regtest(delay_first_fee=args.scenario == "payout"), args.signer, args.bitcoind, args.scenario)
+        run_swap(Regtest(delay_first_fee=args.scenario == "payout"), args.signer, args.bitcoind,
+                 Zenon(args.zenon_wallet, args.zenon_rpc), args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A operators failed: {detail}\n")
