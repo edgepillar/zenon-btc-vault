@@ -8,6 +8,9 @@ name: Lane A swap between two machines
 #
 # On `signet` the swap is paid from the pilot's coins, as in lane-a-signet.yml,
 # whose latest synced node both machines start from.
+#
+# Some runners sit behind a NAT that lets no other machine in. A run that gets one
+# fails in its first minute, before it has built or paid anything. Start it again.
 on:
   workflow_dispatch:
     inputs:
@@ -48,6 +51,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: See whether the other machine can reach this one
+        timeout-minutes: 2
+        run: python3 -B -m tests.tunnel check "$PARTY"
       - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.8'
