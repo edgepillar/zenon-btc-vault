@@ -7,8 +7,9 @@ from mock_release import Withdrawal
 from regtest import RegtestError
 from regtest_taproot import FundingBlock
 from vault_evidence.lane_a_timing import (
-    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds, late_probability,
-    require_agreed_lock, require_disclosure_window, require_fee_reserve, require_refund_first, unpinnable_fee,
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds,
+    late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window, require_fee_reserve,
+    require_refund_first, unpinnable_fee,
 )
 
 
@@ -36,7 +37,7 @@ class DisclosureBudgetTests(unittest.TestCase):
 
 
 LOCK = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32, 1_043_200, "ef" * 32, "12345", "zts1znn", "z1me",
-                            1, "77" * 32)
+                            1, "77" * 32, 9)
 
 
 class AgreedLockTests(unittest.TestCase):
@@ -57,14 +58,28 @@ class AgreedLockTests(unittest.TestCase):
         absent = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32)
         with self.assertRaisesRegex(RegtestError, "absent"):
             require_agreed_lock(absent, self.AGREED)
-        for name in ("expiry", "lock_sha256", "amount", "token", "recipient", "point_type", "point"):
+        for name in ("expiry", "lock_sha256", "amount", "token", "recipient", "point_type", "point", "lock_height"):
             with self.subTest(name=name), self.assertRaisesRegex(RegtestError, "Incomplete"):
                 replace(LOCK, **{name: None})
 
 
+class BuriedLockTests(unittest.TestCase):
+    def test_a_lock_that_the_chain_can_still_drop_is_refused(self):
+        # A node drops at most thirty Momentums, so the thirtieth on top of the lock's own makes it permanent.
+        young, buried = (replace(LOCK, height=height, lock_height=100) for height in (129, 130))
+        with self.assertRaisesRegex(RegtestError, "not buried deeply enough to sign"):
+            require_buried_lock(young, ZENON_REORG_MOMENTUMS + 1)
+        require_buried_lock(buried, ZENON_REORG_MOMENTUMS + 1)
+
+    def test_a_lock_is_no_newer_than_the_frontier(self):
+        for height in (0, 10, True):
+            with self.subTest(height=height), self.assertRaisesRegex(RegtestError, "newer than the frontier"):
+                replace(LOCK, lock_height=height)
+
+
 class RefundFirstTests(unittest.TestCase):
-    BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
-                          bitcoin_block_seconds=1_200, tolerance=1e-6)
+    BUDGET = RefundBudget(lock_confirmations=31, refund_inclusion_blocks=3, refund_confirmations=1,
+                          zenon_claim_seconds=900, bitcoin_block_seconds=1_200, tolerance=1e-6)
 
     def test_waits_are_the_tail_of_independent_blocks(self):
         # One block outlasts t with chance exp(-t / interval).

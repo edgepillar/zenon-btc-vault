@@ -284,10 +284,21 @@ token, its own address as the recipient, and the point whose scalar the payout
 reveals. A lock that differs in one of them pays the depositor less than it
 signed for, or nothing.
 
-The check of the order is a probability, not a guarantee. The depositor must also stay
-online, send its refund at maturity with a fee that confirms, and claim the ZNN
-as soon as a payout appears in the mempool. A longer lock costs the
-counterparty time, since its ZNN stays locked if the swap fails.
+The lock must also be buried. A Zenon node drops up to 30 Momentums to follow a
+longer chain. If the depositor signed under a younger lock and the chain
+dropped it, the counterparty could spend the same ZNN elsewhere on the other
+branch and still complete the payout, as the regtest's `lock_rollback` scenario
+shows. So the depositor waits for 31 confirmations, about five minutes, which
+its own node no longer undoes. That is the node's rule and no proof of finality:
+producers who control the chain together could still leave that node on a branch
+that the others abandon.
+[Scenario](../tests/regtest_lane_a_adaptor.py)
+
+The check of the order is a probability, not a guarantee. The depositor must
+also stay online, send its refund at maturity with a fee that confirms, claim
+the ZNN as soon as a payout appears in the mempool, and claim it again if the
+Zenon chain drops the claim. A longer lock costs the counterparty time, since
+its ZNN stays locked if the swap fails.
 
 ## Lane A disclosure
 

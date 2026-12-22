@@ -18,6 +18,7 @@ import (
 
 	"github.com/0x3639/go-zenon-v1/internal/chain"
 	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
 	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/0x3639/go-zenon-v1/internal/nom"
 	"github.com/0x3639/go-zenon-v1/internal/pow"
@@ -36,7 +37,7 @@ func TestVaultLaneAUnlockReorg(t *testing.T) {
 }
 
 func TestVaultLaneAAdaptor(t *testing.T) {
-	for _, scenario := range []string{"even", "odd", "refund", "late_completion", "reorg_after_disclosure"} {
+	for _, scenario := range []string{"even", "odd", "refund", "late_completion", "lock_rollback", "reorg_after_disclosure"} {
 		t.Run(scenario, func(t *testing.T) {
 			runLaneANode(t, t.TempDir(), nil, "", false, scenario)
 		})
@@ -96,10 +97,13 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 	const (
 		chainID uint64 = 1777
 		genesis int64  = 1_700_000_000
-		// Long enough for the depositor's refund to confirm first, which the
-		// Bitcoin leg checks before the depositor signs.
-		expiresAt int64 = genesis + 600
 	)
+	expiresAt := genesis + 600
+	if adaptorScenario != "" {
+		// Long enough to bury the lock and then for the depositor's refund to
+		// confirm first. The Bitcoin leg checks both before the depositor signs.
+		expiresAt += 300
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
@@ -279,6 +283,32 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		Recipient    string `json:"recipient,omitempty"`
 		PointType    uint8  `json:"point_type,omitempty"`
 		Point        string `json:"point,omitempty"`
+		LockHeight   uint64 `json:"lock_height,omitempty"`
+	}
+	// createdAt is the Momentum with the contract's receive of the lock's send
+	// block. That receive created the lock.
+	createdAt := func(store *chain.MomentumStore, id types.Hash) uint64 {
+		t.Helper()
+		contract := store.GetAccountStore(types.PtlcContract)
+		tip, err := contract.Identifier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for height := tip.Height; height > 0; height-- {
+			block, err := contract.ByHeight(height)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if block != nil && block.FromBlockHash == id {
+				created, confirmed, err := store.GetBlockConfirmationHeight(block.Hash)
+				if err != nil || !confirmed {
+					t.Fatalf("the contract's receive of the lock is not confirmed: %v", err)
+				}
+				return created
+			}
+		}
+		t.Fatal("the contract has not received the lock's send block")
+		return 0
 	}
 	observeTiming := func(id types.Hash) timingObservation {
 		t.Helper()
@@ -311,6 +341,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		observation.Recipient = stored.Destination.String()
 		observation.PointType = stored.PointType
 		observation.Point = hex.EncodeToString(stored.PointLock)
+		observation.LockHeight = createdAt(store, id)
 		return observation
 	}
 	writeTiming := func(name string, observations ...timingObservation) {
@@ -456,16 +487,49 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 				!bytes.Equal(stored.PointLock, point) {
 				t.Fatal("the selected adaptor lock differs from the confirmed Zenon terms")
 			}
-			if err := json.NewEncoder(request).Encode(observeTiming(lock.Hash)); err != nil {
+			if adaptorScenario != "lock_rollback" {
+				// A node that has this many Momentums after the lock keeps it.
+				for range engine.LegacyMaxReorgDepth {
+					produce()
+				}
+			}
+			offered := observeTiming(lock.Hash)
+			if err := json.NewEncoder(request).Encode(offered); err != nil {
 				t.Fatal(err)
 			}
-			if adaptorScenario == "late_completion" {
+			awaitSignature := func() {
+				t.Helper()
 				var presigned struct {
 					Status string `json:"status"`
 				}
 				if err := decoder.Decode(&presigned); err != nil || presigned.Status != "presigned" {
 					t.Fatalf("read the depositor's presignature: %q %v", presigned.Status, err)
 				}
+			}
+			if adaptorScenario == "lock_rollback" {
+				awaitSignature()
+				// The other branch starts before the lock's send, and in it the
+				// locker spends the same ZNN elsewhere. Both sends take one place
+				// in the locker's chain, so the lock cannot return.
+				if err := n.MomentumPool().RollbackTo(offered.LockHeight - 2); err != nil {
+					t.Fatalf("drop the young lock: %v", err)
+				}
+				restart()
+				spend, err := n.BuildSignedUserSend(locker, sporkKey.Address, types.ZnnTokenStandard, firstAmount, nil,
+					pow.EmbeddedSimplePlasma)
+				if err != nil || spend.Height != lock.Height || spend.PreviousHash != lock.PreviousHash {
+					t.Fatalf("spend the locked ZNN on the other branch: %v", err)
+				}
+				publish(spend)
+				for n.MomentumPool().Height() <= offered.Height {
+					produce()
+				}
+				if err := json.NewEncoder(request).Encode(map[string]string{"rolled_back": spend.Hash.String()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if adaptorScenario == "late_completion" {
+				awaitSignature()
 				for produce().Momentum.TimestampUnix < uint64(expiresAt) {
 				}
 				_, reclaim := ptlcCall(locker, common.ZeroUint256(), pow.EmbeddedWResponsePlasma, pack("Reclaim", lock.Hash))
@@ -521,6 +585,15 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 			extractedPoint, err := crypto.BIP340Pubkey(secret)
 			if err != nil || !bytes.Equal(extractedPoint[:], stored.PointLock) {
 				t.Fatal("the confirmed Bitcoin witness did not open the selected Zenon point")
+			}
+			if adaptorScenario == "lock_rollback" {
+				wantLocker, underflow := lockerStart.Sub(firstAmount)
+				if underflow || entry(lock.Hash) != nil || balance(locker.Address) != wantLocker ||
+					balance(recipient.Address) != recipientStart || balance(types.PtlcContract) != contractStart {
+					t.Fatal("the other branch must hold the locker's spend and no lock for the depositor")
+				}
+				t.Logf("the chain dropped the young lock: the counterparty spent the ZNN elsewhere and then took the BTC in %s", result.Txid)
+				return
 			}
 			if adaptorScenario == "late_completion" {
 				// The depositor learns the scalar, but the lock that it opens is gone.
@@ -745,7 +818,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 	if err != nil {
 		t.Fatal(err)
 	}
-	const budgetCutoff = uint64(expiresAt - 60)
+	budgetCutoff := uint64(expiresAt - 60)
 	if frontier.TimestampUnix >= budgetCutoff {
 		t.Fatal("fixture must finish the unlock before the disclosure budget cutoff")
 	}

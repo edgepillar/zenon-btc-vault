@@ -53,8 +53,8 @@ from tests.regtest_lane_a_adaptor import (
 )
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
-    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
-    require_fee_reserve,
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation,
+    require_disclosure_window, require_fee_reserve,
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -94,12 +94,14 @@ REHEARSAL_COINS = (476, 900, 976, 10_000)
 # quarter of an hour for the Zenon unlock.
 BUDGET = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
                           bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
-# What the depositor plans for before it signs: its refund confirms in one of
-# its first three valid blocks, blocks come every twenty minutes on average,
-# and in one case of a million they take still longer. That comes to about
-# ten hours, and the Zenon side locks for twelve.
-REFUND_BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
-                             bitcoin_block_seconds=1_200, tolerance=1e-6)
+# What the depositor plans for before it signs. The lock is buried, about five
+# minutes after its creation. The refund confirms in one of its first three
+# valid blocks, blocks come every twenty minutes on average, and in one case of
+# a million they take still longer. That comes to about ten hours, and the
+# Zenon side locks for twelve.
+REFUND_BUDGET = RefundBudget(lock_confirmations=ZENON_REORG_MOMENTUMS + 1, refund_inclusion_blocks=3,
+                             refund_confirmations=1, zenon_claim_seconds=900, bitcoin_block_seconds=1_200,
+                             tolerance=1e-6)
 FUNDING_TIMEOUT_SECONDS = 2 * 60 * 60
 REFUND_TIMEOUT_SECONDS = 3 * 60 * 60
 POLL_SECONDS = 15

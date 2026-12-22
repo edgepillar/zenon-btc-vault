@@ -13,6 +13,8 @@ from .proofs import digest32
 
 # The PTLC contract's point type for a BIP 340 key, which a Schnorr signature by the scalar opens.
 BIP340_POINT = 1
+# A Zenon node drops at most this many Momentums to follow a longer chain, LegacyMaxReorgDepth in go-zenon-v1.
+ZENON_REORG_MOMENTUMS = 30
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,8 @@ class ZenonLockObservation:
     recipient: Optional[str] = None
     point_type: Optional[int] = None
     point: Optional[str] = None
+    # The Momentum in which the contract created the lock.
+    lock_height: Optional[int] = None
 
     def __post_init__(self):
         require(all(type(value) is int and 0 < value <= (1 << 64) - 1
@@ -46,11 +50,14 @@ class ZenonLockObservation:
                 "Lane A requires a positive Zenon frontier")
         digest32(self.momentum_hash)
         digest32(self.ptlc_id)
-        lock = (self.expiry, self.lock_sha256, self.amount, self.token, self.recipient, self.point_type, self.point)
+        lock = (self.expiry, self.lock_sha256, self.amount, self.token, self.recipient, self.point_type, self.point,
+                self.lock_height)
         require(len({value is None for value in lock}) == 1, "Incomplete Zenon PTLC observation")
         if self.expiry is not None:
             require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1,
                     "Lane A requires a positive Zenon expiration")
+            require(type(self.lock_height) is int and 0 < self.lock_height <= self.height,
+                    "The Zenon lock is newer than the frontier")
             digest32(self.lock_sha256)
 
 
@@ -131,13 +138,14 @@ def block_wait_seconds(blocks, block_seconds, tolerance):
 
 @dataclass(frozen=True)
 class RefundBudget:
-    """What the depositor assumes about its CSV refund before it signs.
+    """What the depositor assumes about the Zenon lock and its CSV refund before it signs.
 
-    The refund confirms in one of its first `refund_inclusion_blocks` valid blocks and needs
-    `refund_confirmations`. `bitcoin_block_seconds` is the slowest average interval to plan for, and `tolerance`
-    the accepted chance that the blocks still take longer.
+    The lock has `lock_confirmations`, counting the Momentum that created it. The refund confirms in one of its
+    first `refund_inclusion_blocks` valid blocks and needs `refund_confirmations`. `bitcoin_block_seconds` is the
+    slowest average interval to plan for, and `tolerance` the accepted chance that the blocks still take longer.
     """
 
+    lock_confirmations: int
     refund_inclusion_blocks: int
     refund_confirmations: int
     zenon_claim_seconds: int
@@ -146,7 +154,7 @@ class RefundBudget:
 
     def __post_init__(self):
         require(all(type(value) is int and value > 0 for value in (
-            self.refund_inclusion_blocks, self.refund_confirmations,
+            self.lock_confirmations, self.refund_inclusion_blocks, self.refund_confirmations,
             self.zenon_claim_seconds, self.bitcoin_block_seconds,
         )), "Lane A refund budgets must be positive integers")
         require(type(self.tolerance) is float and 1e-12 <= self.tolerance <= 1e-3,
@@ -187,11 +195,21 @@ def require_agreed_lock(lock, agreed):
     require((lock.token, lock.amount) == (agreed.token, agreed.amount), "The Zenon lock holds another amount or token")
 
 
+def require_buried_lock(lock, confirmations):
+    """The Zenon chain can no longer drop the lock.
+
+    If it did, the counterparty could spend the same ZNN elsewhere on the other branch and still complete the
+    payout. A node keeps every Momentum that has `ZENON_REORG_MOMENTUMS` others on top.
+    """
+    require(lock.height - lock.lock_height + 1 >= confirmations, "The Zenon lock is not buried deeply enough to sign")
+
+
 def require_lock_before_signing(rpc, withdrawal, funding, *, approved_lock, observe_lock, agreed, budget,
                                 genesis=REGTEST_GENESIS):
-    """All that the depositor checks about the Zenon lock before it signs: its terms, then that it outlasts the
-    depositor's refund."""
+    """All that the depositor checks about the Zenon lock before it signs: its terms, then its depth, then that it
+    outlasts the depositor's refund."""
     require_agreed_lock(approved_lock, agreed)
+    require_buried_lock(approved_lock, budget.lock_confirmations)
     return require_refund_first(rpc, withdrawal, funding, approved_lock=approved_lock, observe_lock=observe_lock,
                                 budget=budget, genesis=genesis)
 
