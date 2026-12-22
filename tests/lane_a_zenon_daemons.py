@@ -14,58 +14,16 @@ import subprocess
 import sys
 import time
 
+from lane_a.private_zenon import PTLC_CONTRACT, ZNN, genesis
 from regtest import RegtestError, require
 from tests.lane_a_operators import Service, free_port, note, wait_until
-from tests.regtest_lane_a_adaptor import ZNN
 
-QSR = "zts1qsrxxxxxxxxxxxxxmrhjll"
-PILLAR_CONTRACT = "z1qxemdeddedxpyllarxxxxxxxxxxxxxxxsy3fmg"
-PLASMA_CONTRACT = "z1qxemdeddedxplasmaxxxxxxxxxxxxxxxxsctrp"
-PTLC_CONTRACT = "z1qxemdeddedxptlcxxxxxxxxxxxxxxxxx6lqady"
-TOKEN_CONTRACT = "z1qxemdeddedxt0kenxxxxxxxxxxxxxxxxh9amk0"
-PTLC_SPORK = "e59f1e97f1096a18c2bc8421345b2633b11b839adb153e96dc65034c95f83f8d"
-UNIT = 10 ** 8
-# What every pillar stakes, and enough fused QSR for the plasma of any three blocks of a wallet.
-PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT
 # Calls a node, as its operator's user and in that user's network.
 ASK = """
 import sys, urllib.request
 request = urllib.request.Request(sys.argv[1], sys.argv[2].encode(), {"Content-Type": "application/json"})
 print(urllib.request.urlopen(request, timeout=15).read().decode())
 """
-
-
-def genesis(chain_id, pillar, funds):
-    """The start of a network whose only pillar has the address `pillar`. `funds` has the ZNN of each party's address.
-    A daemon refuses the file unless the accounts hold every token that it declares."""
-    # The first Momentum has to be later than this.
-    timestamp = int(time.time()) - 10
-    fused = {pillar: 5_000 * UNIT, **dict.fromkeys(funds, WALLET_QSR)}
-    balances = {
-        pillar: {ZNN: UNIT}, PILLAR_CONTRACT: {ZNN: PILLAR_ZNN}, PLASMA_CONTRACT: {QSR: sum(fused.values())},
-        **{address: {ZNN: amount} for address, amount in funds.items() if amount}}
-    return {
-        "ChainIdentifier": chain_id, "ExtraData": "zenon-btc-vault lane A", "GenesisTimestampSec": timestamp,
-        "SporkAddress": pillar,
-        "SporkConfig": {"Sporks": [{
-            "Id": PTLC_SPORK, "Name": "PtlcSpork", "Description": "Active from the start", "Activated": True,
-            "EnforcementHeight": 1}]},
-        "PillarConfig": {
-            "Pillars": [{
-                "Name": "lane-a", "BlockProducingAddress": pillar, "RewardWithdrawAddress": pillar,
-                "StakeAddress": pillar, "Amount": PILLAR_ZNN, "RegistrationTime": timestamp,
-                "GiveDelegateRewardPercentage": 100, "PillarType": 1}],
-            "Delegations": [{"Name": "lane-a", "Backer": pillar}]},
-        "PlasmaConfig": {"Fusions": [
-            {"Owner": pillar, "Id": f"{number:064x}", "Amount": amount, "withdrawHeight": 1,
-             "beneficiaryAddress": address} for number, (address, amount) in enumerate(fused.items(), 1)]},
-        "SwapConfig": {"Entries": []},
-        "TokenConfig": {"Tokens": [
-            {"Owner": TOKEN_CONTRACT, "TokenName": symbol, "TokenSymbol": symbol, "TokenDomain": "zenon.network",
-             "TotalSupply": sum(held.get(token, 0) for held in balances.values()), "MaxSupply": 10 ** 9 * UNIT,
-             "Decimals": 8, "IsMintable": True, "IsBurnable": True, "IsUtility": True, "TokenStandard": token}
-            for symbol, token in (("ZNN", ZNN), ("QSR", QSR))]},
-        "GenesisBlocks": [{"Address": address, "BalanceList": held} for address, held in balances.items()]}
 
 
 class Daemon(Service):

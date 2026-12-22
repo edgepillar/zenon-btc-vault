@@ -243,6 +243,11 @@ def serve_peer(respond, connection, timeout=PEER_TIMEOUT):
                 return
 
 
+def open_listener(address):
+    """A listening socket on an IPv4 or IPv6 address."""
+    return socket.create_server(address, family=socket.AF_INET6 if ":" in address[0] else socket.AF_INET)
+
+
 def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None):
     """Serve one peer connection at a time.
 
@@ -342,8 +347,7 @@ def run(cli, role, state, address, requests, responses, peer_timeout=PEER_TIMEOU
                           stderr=subprocess.DEVNULL) as process:
         signer = Signer(process)
         stopped = threading.Event()
-        family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
-        with socket.create_server(address, family=family) as listener:
+        with open_listener(address) as listener:
             responses.write((json.dumps({"port": listener.getsockname()[1]}) + "\n").encode("ascii"))
             responses.flush()
             peers = threading.Thread(target=listen_for_peers, daemon=True,

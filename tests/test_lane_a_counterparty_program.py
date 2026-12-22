@@ -169,7 +169,7 @@ class SwapTests(CounterpartyTestCase):
         program.check_znn()
         self.assertEqual((self.steps, self.reasons("WAITING")), ([], ["The Zenon node is down"]))
         self.zenon.znn -= 1
-        with patch("lane_a.counterparty.socket.create_server") as listen, \
+        with patch("lane_a.counterparty.open_listener") as listen, \
                 self.assertRaisesRegex(RegtestError, "does not hold the agreed ZNN"):
             program.run(resume=False)
         listen.assert_not_called()

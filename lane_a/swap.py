@@ -504,5 +504,15 @@ def version_to_send(program, name, sign, *, outbid=False):
     return versions[-1]
 
 
+def failure(error):
+    """Why a program ends without an outcome, such as the name of a file that is missing."""
+    reason = str(error)
+    if isinstance(error, RegtestError):
+        return reason
+    return f"{type(error).__name__}: {reason}" if reason else type(error).__name__
+
+
 def log(party, event, **fields):
-    print(f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)
+    """One line with the time in UTC, so that the logs of two machines can be read side by side."""
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)

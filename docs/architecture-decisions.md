@@ -177,7 +177,7 @@ still needs a firewall. In CI the counterparty is
 of the signer, its own keys and its own network namespace, and the two parties
 meet over a virtual link. They exchange only their certificates, and each run
 checks that neither can read the other's private files. They still share a
-kernel, so a run between two machines remains open. The
+kernel, so a run [between two machines](lane-a-two-machines.md) remains open. The
 [Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
 Signet on 2026-12-21 and 2026-12-22, all but the first over this connection,
 against an isolated Zenon node; a public Zenon network remains
@@ -361,6 +361,7 @@ terms, and they meet only on the counterparty's mutual TLS port. What one says
 about a chain, such as where the vault or the lock is, is a hint that the other
 looks up for itself. Each builds the payout from the terms and the funded
 output, so neither has to judge a transaction that the other proposes.
+[Guide for two operators](lane-a-two-machines.md)
 
 A program notes each step before it takes the next one, and after a crash it
 goes on from there. What is left to do depends on how far the swap had come:
@@ -485,12 +486,13 @@ Momentum.
 The swaps with a payout also run on a
 [private network](../tests/lane_a_zenon_daemons.py) of go-zenon-v1's own daemon,
 `znnd`. One makes a Momentum every ten seconds, as the public network does, and
-each party runs another as its own user. The genesis file activates the PTLC
-contract, holds the counterparty's ZNN and fuses the QSR for both parties'
-plasma. A daemon that loses its peer looks for it again by itself. A scenario
-that kills a party's program kills its daemon too, and both go on from what is
-on their disks. A lock takes half a day to expire on this network, so the refund
-and the reclaim run only on the tests' nodes, whose clock can skip that time.
+each party runs another as its own user. The
+[genesis file](../lane_a/private_zenon.py) activates the PTLC contract, holds the
+counterparty's ZNN and fuses the QSR for both parties' plasma. A daemon that
+loses its peer looks for it again by itself. A scenario that kills a party's
+program kills its daemon too, and both go on from what is on their disks. A lock
+takes half a day to expire on this network, so the refund and the reclaim run
+only on the tests' nodes, whose clock can skip that time.
 
 ## Lane A adaptor backend
 

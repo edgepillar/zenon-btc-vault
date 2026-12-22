@@ -6,14 +6,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from lane_a.private_zenon import PTLC_CONTRACT, ZNN
 from regtest import RegtestError
 from tests.lane_a_counterparty import Operator
-from tests.lane_a_zenon_daemons import (
-    PILLAR_CONTRACT, PLASMA_CONTRACT, PTLC_CONTRACT, PTLC_SPORK, QSR, WALLET_QSR, ZNN, Daemon, ZenonDaemons, genesis,
-)
+from tests.lane_a_zenon_daemons import Daemon, ZenonDaemons
 from tests.regtest_lane_a_operators import Regtest
 
-PILLAR, DEPOSITOR, COUNTERPARTY = "z1pillar", "z1depositor", "z1counterparty"
+DEPOSITOR, COUNTERPARTY = "z1depositor", "z1counterparty"
 # A daemon that is at height 1, answers each other call with its process id, and refuses one.
 DAEMON = """
 import http.server, json, os, sys
@@ -30,29 +29,6 @@ class Rpc(http.server.BaseHTTPRequestHandler):
         pass
 http.server.HTTPServer((config["RPC"]["HTTPHost"], config["RPC"]["HTTPPort"]), Rpc).serve_forever()
 """
-
-
-class GenesisTests(unittest.TestCase):
-    def setUp(self):
-        start = genesis(1777, PILLAR, {DEPOSITOR: 0, COUNTERPARTY: 12_345})
-        self.start = start
-        self.held = {block["Address"]: block["BalanceList"] for block in start["GenesisBlocks"]}
-
-    def test_the_accounts_hold_what_the_tokens_the_pillar_and_the_plasma_need(self):
-        # A daemon refuses to start otherwise.
-        for token in self.start["TokenConfig"]["Tokens"]:
-            held = sum(balances.get(token["TokenStandard"], 0) for balances in self.held.values())
-            self.assertEqual(token["TotalSupply"], held)
-        fused = {fusion["beneficiaryAddress"]: fusion["Amount"] for fusion in self.start["PlasmaConfig"]["Fusions"]}
-        self.assertEqual(self.held[PLASMA_CONTRACT], {QSR: sum(fused.values())})
-        self.assertEqual(self.held[PILLAR_CONTRACT], {ZNN: self.start["PillarConfig"]["Pillars"][0]["Amount"]})
-        self.assertEqual((fused[DEPOSITOR], fused[COUNTERPARTY]), (WALLET_QSR, WALLET_QSR))
-
-    def test_the_parties_start_with_what_the_swap_needs_and_no_more(self):
-        self.assertEqual(self.held[COUNTERPARTY], {ZNN: 12_345})
-        self.assertNotIn(DEPOSITOR, self.held)
-        spork, = self.start["SporkConfig"]["Sporks"]
-        self.assertEqual((spork["Id"], spork["Activated"]), (PTLC_SPORK, True))
 
 
 class DaemonTests(unittest.TestCase):
