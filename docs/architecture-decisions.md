@@ -169,7 +169,9 @@ outside loopback a party refuses to listen without them. The party serves one
 peer connection at a time and closes one whose next request is not whole within
 five minutes, so neither a stalled peer nor one that drips single bytes can hold
 it for good. A connection authenticates beside the one being served, within ten
-seconds, so a stranger does not take the peer's turn, but a flood of connections
+seconds, so a stranger does not take the peer's turn. The party holds at most
+sixteen connections, since the peer could otherwise open so many that the party's
+program can no longer reach its own nodes. A flood of connections from strangers
 still needs a firewall. In CI the counterparty is
 [another system user](../.github/scripts/lane-a-peer-host.sh) with its own copy
 of the signer, its own keys and its own network namespace, and the two parties
