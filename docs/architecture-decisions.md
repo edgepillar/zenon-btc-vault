@@ -368,7 +368,7 @@ agreed rate and goes to the [full fee](#lane-a-disclosure) after one block. The
 refund starts at twice the agreed rate and doubles with each block, up to half
 the vault.
 
-The [regtest](../tests/regtest_lane_a_operators.py) connects three Bitcoin
+The [regtest](../tests/lane_a_operators.py) connects three Bitcoin
 nodes: one mines, and each party has one, the counterparty's as the other user
 in the other network namespace. It kills a program after its Zenon wallet has
 acted and before the program has the answer: the counterparty when it has locked
@@ -376,7 +376,8 @@ the ZNN and before it sends the payout, the depositor when it has claimed the
 ZNN. Each time both parties end with what their outcome says, to the sat. Cases
 that real nodes cannot be made to show on demand, such as a hostile answer or a
 reorganization between two looks, run against
-[nodes in memory](../tests/lane_a_fakes.py).
+[nodes in memory](../tests/lane_a_fakes.py). The same swaps can run
+[on the public Signet](lane-a-signet-pilot.md#next-run).
 
 The test stands in for both Zenon wallets. A real one would have to answer the
 same requests and remember, after a crash of its own, which locks it created and

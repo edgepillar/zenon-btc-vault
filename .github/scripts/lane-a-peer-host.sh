@@ -7,11 +7,17 @@
 # - a network namespace joined to the runner by one virtual link, with no
 #   other route, so the parties share no loopback interface.
 #
+# With `--internet` the runner also forwards the party's own connections, as a
+# home router does, so that its Bitcoin node can find peers for itself. Nobody
+# can connect to it from outside.
+#
 # The two still share a kernel. Later steps find the host through the job's
 # environment. LANE_A_ADAPTOR_CLI names the built signer and LANE_A_BITCOIND
 # the installed node.
 set -euo pipefail
 
+internet="${1:-}"
+[[ "$internet" =~ ^(--internet)?$ ]]
 name=lane-a-peer
 install_dir=/opt/$name
 home=/var/lib/$name
@@ -34,6 +40,14 @@ sudo ip netns exec "$name" ip addr add "$peer_address/30" dev lane-a-peer
 sudo ip netns exec "$name" ip link set lane-a-peer up
 sudo ip netns exec "$name" ip link set lo up
 test "$(sudo ip netns exec "$name" ip -o route | wc -l)" = 1
+if [[ -n "$internet" ]]; then
+  sudo sysctl -q -w net.ipv4.ip_forward=1
+  sudo iptables -t nat -A POSTROUTING -s "$peer_address" ! -o lane-a-runner -j MASQUERADE
+  # Docker's rules drop what they do not know, so these come first.
+  sudo iptables -I FORWARD -i lane-a-runner -j ACCEPT
+  sudo iptables -I FORWARD -o lane-a-runner -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  sudo ip netns exec "$name" ip route add default via "$runner_address"
+fi
 
 {
   printf 'LANE_A_PEER_USER=%s\n' "$name"

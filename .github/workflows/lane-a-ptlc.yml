@@ -11,9 +11,8 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/lane_a_counterparty.py
+      - tests/lane_a_operators.py
       - tests/regtest_lane_a_*.py
-      - tests/signet_lane_a_adaptor.py
-      - signet_node.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -30,9 +29,8 @@ on:
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
       - tests/lane_a_counterparty.py
+      - tests/lane_a_operators.py
       - tests/regtest_lane_a_*.py
-      - tests/signet_lane_a_adaptor.py
-      - signet_node.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -157,7 +155,8 @@ jobs:
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
           # Each party's own program with its own Bitcoin node, killed at the
-          # worst moments. The four swaps run side by side.
+          # worst moments. The four swaps run side by side, with the amounts of
+          # the Signet pilot.
           fixture=internal/node/lane_a_vault_operators_test.go
           test ! -e "$fixture"
           cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_operators_test.go" "$fixture"
@@ -168,13 +167,3 @@ jobs:
               ["TestVaultLaneAOperators", "TestVaultLaneAOperators/lost_lock", "TestVaultLaneAOperators/payout",
                "TestVaultLaneAOperators/refund", "TestVaultLaneAOperators/restarts"]
           ' "$work/operators-tests.jsonl"
-          # The Signet pilot's flow, rehearsed on a private regtest node with
-          # wall-clock Momentums on the isolated Zenon node.
-          fixture=internal/node/lane_a_vault_signet_test.go
-          test ! -e "$fixture"
-          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_signet_test.go" "$fixture"
-          LANE_A_SIGNET_REHEARSAL=1 timeout --kill-after=10s 9m go test -mod=readonly -count=1 -json -timeout=8m \
-            -run '^TestVaultLaneASignetPilot$' ./internal/node | tee "$work/signet-rehearsal.jsonl"
-          jq -e -s '
-            [.[] | select(.Action == "pass" and .Test != null) | .Test] == ["TestVaultLaneASignetPilot"]
-          ' "$work/signet-rehearsal.jsonl"

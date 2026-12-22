@@ -31,13 +31,21 @@ class TermsTests(unittest.TestCase):
         # The depositor plans about ten hours for its refund, so a lock of nine hours can never do.
         for changes, reason in (
             ({"lock_seconds": 9 * 60 * 60}, "too short"), ({"lock_seconds": 0}, "positive"),
-            ({"feerate": 1.5}, "positive"),
+            ({"feerate": 0}, "positive number"), ({"feerate": float("nan")}, "positive number"),
+            ({"feerate": float("inf")}, "positive number"), ({"feerate": "1"}, "positive number"),
             ({"disclosure": replace(TERMS.disclosure, funding_confirmations=4)}, "could not confirm before the refund"),
             ({"disclosure": replace(TERMS.disclosure, bitcoin_wait_seconds=43_000)}, "too short"),
             ({"vault_sats": 2_500}, "too small to pay for its refund"),
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, reason):
                 replace(TERMS, **changes)
+
+
+    def test_a_feerate_below_one_sat_still_pays_whole_sats(self):
+        terms = replace(TERMS, feerate=0.3)
+        # 277 and 258 vB at 0.3 sat/vB are 83.1 and 77.4 sats.
+        self.assertEqual((terms.first_payout_fee, terms.first_refund_fee), (84, 78))
+        self.assertEqual([type(fee) for fee in (terms.first_payout_fee, terms.first_refund_fee)], [int, int])
 
 
 class PayoutTests(unittest.TestCase):

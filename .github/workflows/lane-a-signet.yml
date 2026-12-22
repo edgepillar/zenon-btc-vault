@@ -1,19 +1,22 @@
 name: Lane A Signet pilot
 
-# Runs only on dispatch. `sync` brings a pruned Bitcoin Core node on the
+# Runs only on dispatch. Each run first brings a pruned Bitcoin Core node on the
 # public Signet to the tip and caches its data directory, so that a later run
 # starts near the tip. A run that does not sync in time still caches its
-# progress. `pilot` syncs, caches and then runs the Lane A swap: its Bitcoin
-# leg on Signet, paid from the pilot's coin, and its Zenon leg on an isolated
-# go-zenon-v1 node. The pilot's wallets stay outside the cached directory.
+# progress. The cached directory never holds a wallet.
+#
+# Then the swap's operators each get a node that starts from a copy and finds
+# peers of its own. `check` stops there. Each other mode runs one Lane A swap
+# between the two operators' programs: its Bitcoin side on Signet, paid from
+# the pilot's coins, and its Zenon side on an isolated go-zenon-v1 node.
 on:
   workflow_dispatch:
     inputs:
       mode:
         description: What to run
         type: choice
-        options: [sync, pilot]
-        default: sync
+        options: [check, payout, restarts, refund, lost_lock]
+        default: check
 
 permissions:
   contents: read
@@ -38,20 +41,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: inputs.mode == 'pilot'
+      - if: inputs.mode != 'check'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: 0x3639/go-zenon-v1
           ref: ${{ env.ZENON_SOURCE }}
           path: zenon-source
           persist-credentials: false
-      - if: inputs.mode == 'pilot'
+      - if: inputs.mode != 'check'
         uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
         with:
           go-version: '1.26.8'
           cache: false
       - name: Build the adaptor CLI
-        if: inputs.mode == 'pilot'
         timeout-minutes: 8
         shell: bash
         working-directory: research/lane-a-adaptor
@@ -95,15 +97,24 @@ jobs:
           path: /mnt/signet-node
           key: signet-node-${{ github.run_id }}
       - name: Give the counterparty its own user, install and network
-        if: inputs.mode == 'pilot'
-        run: bash .github/scripts/lane-a-peer-host.sh
-      - name: Run the Lane A Signet pilot
-        if: inputs.mode == 'pilot'
-        timeout-minutes: 290
+        run: bash .github/scripts/lane-a-peer-host.sh --internet
+      - name: Start each operator's own Signet node
+        if: inputs.mode == 'check'
+        timeout-minutes: 60
         shell: bash
         env:
-          # The descriptor of the pilot's Signet coin, with its key.
           LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+        run: |
+          umask 077
+          python3 -B -m tests.signet_lane_a_operators "$LANE_A_ADAPTOR_CLI" "$LANE_A_BITCOIND" "$SIGNET_DATA" check
+      - name: Run the Lane A swap on Signet
+        if: inputs.mode != 'check'
+        timeout-minutes: 335
+        shell: bash
+        env:
+          # The descriptor of the pilot's Signet coins, with their key.
+          LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+          LANE_A_SIGNET_SCENARIO: ${{ inputs.mode }}
         working-directory: zenon-source
         run: |
           umask 077
@@ -111,16 +122,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pilot/go-tmp" "$RUNNER_TEMP/pilot/node-tmp"
           export GOCACHE="$RUNNER_TEMP/pilot/go-cache" GOMODCACHE="$RUNNER_TEMP/pilot/go-modules"
           export GOTMPDIR="$RUNNER_TEMP/pilot/go-tmp" TMPDIR="$RUNNER_TEMP/pilot/node-tmp"
-          fixture=internal/node/lane_a_vault_signet_test.go
+          fixture=internal/node/lane_a_vault_operators_test.go
           test ! -e "$fixture"
-          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_signet_test.go" "$fixture"
+          cp "$GITHUB_WORKSPACE/research/lane-a-ptlc/lane_a_operators_test.go" "$fixture"
           LANE_A_REPO="$GITHUB_WORKSPACE" LANE_A_SIGNET_DATA="$SIGNET_DATA" \
-            timeout --kill-after=30s 285m go test -mod=readonly -count=1 -json -timeout=280m \
+            timeout --kill-after=30s 330m go test -mod=readonly -count=1 -json -timeout=325m \
             -run '^TestVaultLaneASignetPilot$' ./internal/node | tee "$RUNNER_TEMP/pilot/pilot.jsonl"
           jq -e -s '
             [.[] | select(.Action == "pass" and .Test != null) | .Test] == ["TestVaultLaneASignetPilot"]
           ' "$RUNNER_TEMP/pilot/pilot.jsonl"
-      - if: ${{ !cancelled() && inputs.mode == 'pilot' }}
+      - if: ${{ !cancelled() && inputs.mode != 'check' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: lane-a-signet-pilot
