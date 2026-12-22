@@ -84,7 +84,7 @@ def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
     outpoint = fund_depositor_vault(rpc, coin, vault, VAULT_SATS)
     block, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), block, rpc.call("validateaddress", vault)["scriptPubKey"])
-    return outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup
+    return outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup, refund_pubkey[2:]
 
 
 def unsigned_spend(rpc, outpoint, recipient, funding, *, sats=VAULT_SATS, anchor=None):
@@ -96,47 +96,51 @@ def unsigned_spend(rpc, outpoint, recipient, funding, *, sats=VAULT_SATS, anchor
     return {"unsigned_tx": raw, "vault_script": funding.vault_script, "vault_sats": sats}
 
 
-def merkle_root_for(rpc, spend):
-    psbt = rpc.call("converttopsbt", spend["unsigned_tx"], False, False)
-    psbt = rpc.call("walletprocesspsbt", psbt, False, "DEFAULT", True, False, wallet="depositor-refund")["psbt"]
-    signed_input, = rpc.call("decodepsbt", psbt)["inputs"]
-    root = signed_input.get("taproot_merkle_root")
-    require(isinstance(root, str) and len(bytes.fromhex(root)) == 32, "Expected the CSV tapscript Merkle root")
-    return root
-
-
-def exchange_partials(depositor, counterparty, depositor_request, counterparty_request):
+def open_round(depositor, counterparty, depositor_request, counterparty_request):
+    """Both parties exchange nonces and sign. Only the counterparty's partial signature leaves its signer."""
     local = depositor("begin", **depositor_request)["pubnonce"]
     peer = counterparty("begin", **counterparty_request)["pubnonce"]
     require(local != peer, "The two parties must contribute different public nonces")
-    deposit_partial = depositor("sign", pubnonce=local, peer_pubnonce=peer)["partial_adaptor_sig"]
-    counter_partial = counterparty("sign", pubnonce=peer, peer_pubnonce=local)["partial_adaptor_sig"]
-    return (depositor, local, counter_partial), (counterparty, peer, deposit_partial)
+    require(depositor("sign", pubnonce=local, peer_pubnonce=peer) == {"partial_withheld": True},
+            "The depositor's signer gave its partial signature before it had checked the counterparty's")
+    return local, peer, counterparty("sign", pubnonce=peer, peer_pubnonce=local)["partial_adaptor_sig"]
+
+
+def close_round(depositor, counterparty, local, peer, counter_partial):
+    """The depositor checks the counterparty's partial signature, keeps the adaptor signature on disk and only
+    then gives its own. Both parties derive the same adaptor signature."""
+    presigned = depositor("combine", pubnonce=local, peer_partial_adaptor_sig=counter_partial)
+    deposit_partial = presigned.pop("partial_adaptor_sig")
+    other = counterparty("combine", pubnonce=peer, peer_partial_adaptor_sig=deposit_partial)
+    require(presigned == other, "The parties derived different adaptor signatures")
+    depositor("adapt", pubnonce=local, error="wrong_party")
+    return presigned
+
+
+def kept_presignature(state, nonce):
+    """The depositor's record of a round, which survives its process: the observer's `verify` fields."""
+    path = state / f"presignature-{sha256(bytes.fromhex(nonce)).hexdigest()}"
+    require(path.stat().st_mode & 0o777 == 0o600, "The kept adaptor signature is not private")
+    return json.loads(path.read_text(encoding="ascii"))
 
 
 def refuse_crossed_partials(depositor, counterparty, depositor_request, counterparty_request, *, forged=False):
-    for signer, nonce, partial in exchange_partials(depositor, counterparty, depositor_request, counterparty_request):
-        if forged:
-            partial = "00" * 32 if partial != "00" * 32 else "00" * 31 + "01"
-        signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=partial, error="invalid_partial_signature")
+    local, peer, partial = open_round(depositor, counterparty, depositor_request, counterparty_request)
+    wrong = "00" * 31 + "01"
+    for signer, nonce, given in ((depositor, local, wrong if forged else partial), (counterparty, peer, wrong)):
+        signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=given, error="invalid_partial_signature")
         signer("discard", pubnonce=nonce)
 
 
 def begin_with_parity(depositor, counterparty, depositor_request, counterparty_request, odd):
     for _ in range(64):
-        local, peer = exchange_partials(depositor, counterparty, depositor_request, counterparty_request)
-        contributions = (local, peer)
-        presigned, other = [
-            signer("combine", pubnonce=nonce, peer_partial_adaptor_sig=partial)
-            for signer, nonce, partial in contributions
-        ]
-        require(presigned == other, "The parties derived different adaptor signatures")
+        local, peer, partial = open_round(depositor, counterparty, depositor_request, counterparty_request)
+        presigned = close_round(depositor, counterparty, local, peer, partial)
         if presigned["odd_nonce"] == odd:
-            depositor("sign", pubnonce=local[1], peer_pubnonce=peer[1], error="stale_nonce_session")
-            counterparty("sign", pubnonce=peer[1], peer_pubnonce=local[1], error="stale_nonce_session")
-            depositor("adapt", pubnonce=local[1], error="wrong_party")
-            return peer[1], presigned
-        for signer, nonce, _ in contributions:
+            depositor("sign", pubnonce=local, peer_pubnonce=peer, error="stale_nonce_session")
+            counterparty("sign", pubnonce=peer, peer_pubnonce=local, error="stale_nonce_session")
+            return local, peer, presigned
+        for signer, nonce in ((depositor, local), (counterparty, peer)):
             signer("discard", pubnonce=nonce)
     raise RegtestError("No fresh nonce matched the requested parity")
 
@@ -253,7 +257,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         depositor_key = initializer("public_key")["pubkey"]
         initializer("new_secret", error="wrong_party")
     counterparty_key = counterparty("public_key")["pubkey"]
-    outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup = fund_fixture(
+    outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup, refund_key = fund_fixture(
         rpc, depositor_key, counterparty_key, backup_relayer=scenario == "reorg_after_disclosure",
     )
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
@@ -263,13 +267,14 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                             recipient_script_pubkey=recipient_script)
     check_refund_first(rpc, withdrawal, funding, lock, REFUND_BUDGET)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
-    terms = {"merkle_root": merkle_root_for(rpc, spend), "point": point, "spend": spend}
+    terms = {"refund_key": refund_key, "point": point, "spend": spend}
     depositor_request = {**terms, "peer_pubkey": counterparty_key}
     counterparty_request = {**terms, "peer_pubkey": depositor_key}
     if scenario == "even":
         verify_restart(executable, depositor_state, depositor_key, depositor_request,
                        counterparty, counterparty_request)
-    with adaptor_cli(executable, "depositor", depositor_state) as depositor_proc:
+    # In one scenario the depositor's process is killed as soon as it has given its partial signature.
+    with adaptor_cli(executable, "depositor", depositor_state, crash_on_exit=scenario == "odd") as depositor_proc:
         if scenario == "even":
             different_amount = unsigned_spend(rpc, outpoint, recipient, funding, sats=VAULT_SATS - 1)
             different_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
@@ -294,12 +299,18 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                            error="unexpected_release_profile")
             counterparty("begin", **{**counterparty_request, "spend": different_anchor},
                          error="unexpected_release_profile")
+            # Each signer builds the vault's script tree itself, so neither a peer nor a coordinator can pass a vault
+            # with another refund key, another delay or a further script path.
+            for signer, request in ((depositor_proc, depositor_request), (counterparty, counterparty_request)):
+                signer("begin", **{**request, "refund_key": depositor_key[2:]}, error="wrong_spend_key")
+            counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script, refund_delay=REFUND_DELAY + 1)
+            counterparty("begin", **counterparty_request, error="wrong_spend_key")
+            counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
             refuse_crossed_partials(depositor_proc, counterparty, depositor_request, counterparty_request,
                                     forged=True)
-        selected_nonce, signed = begin_with_parity(
+        depositor_nonce, selected_nonce, signed = begin_with_parity(
             depositor_proc, counterparty, depositor_request, counterparty_request, scenario == "odd",
         )
-    presig = signed["presig"]
     parent = rpc.call("decoderawtransaction", spend["unsigned_tx"])["txid"]
     child_fee = 5_000
     child = sign_sponsor(rpc, parent, sponsor, relayer, child_fee)
@@ -316,7 +327,10 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         raise RegtestError("The unfinished adaptor witness passed Bitcoin block consensus checks")
 
     with adaptor_cli(executable) as observer:
-        check = {"point": point, "presig": presig, "spend": spend}
+        # The depositor's process has ended. What it kept on disk is all that the extraction needs.
+        check = kept_presignature(depositor_state, depositor_nonce)
+        require(check == {"point": point, "presig": signed["presig"], "spend": spend},
+                "The kept adaptor signature belongs to another round")
         require(observer("verify", **check) == {"verified": True}, "The selected adaptor signature did not verify")
         changed_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
         changed = unsigned_spend(rpc, outpoint, changed_address, funding)

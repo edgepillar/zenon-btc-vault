@@ -48,7 +48,7 @@ from regtest_taproot import (
 from signet_node import SIGNET_GENESIS, start_signet, wait_synced
 from tests.lane_a_counterparty import counterparty_party
 from tests.regtest_lane_a_adaptor import (
-    adaptor_cli, allow_depositor_payout, check_refund_first, exchange_partials, merkle_root_for, unsigned_spend,
+    adaptor_cli, allow_depositor_payout, check_refund_first, close_round, kept_presignature, open_round, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
@@ -206,14 +206,9 @@ def confirmed_output(rpc, txid, vout):
 
 def presign(depositor, counterparty, depositor_request, counterparty_request):
     """One signing round: both parties derive the same adaptor signature, and
-    only the counterparty can complete it."""
-    (_, local, counter_partial), (_, peer, deposit_partial) = exchange_partials(
-        depositor, counterparty, depositor_request, counterparty_request)
-    presigned = depositor("combine", pubnonce=local, peer_partial_adaptor_sig=counter_partial)
-    other = counterparty("combine", pubnonce=peer, peer_partial_adaptor_sig=deposit_partial)
-    require(presigned == other, "The parties derived different adaptor signatures")
-    depositor("adapt", pubnonce=local, error="wrong_party")
-    return peer, presigned
+    only the counterparty can complete it. Returns both nonces and the round."""
+    local, peer, partial = open_round(depositor, counterparty, depositor_request, counterparty_request)
+    return local, peer, close_round(depositor, counterparty, local, peer, partial)
 
 
 def in_block(rpc, height, *txids):
@@ -288,6 +283,7 @@ class Vault:
     def install(self, rpc):
         refund_key = synthetic_wif()
         refund_pubkey = public_key(rpc, refund_key)
+        self.refund_key = refund_pubkey[2:]
         self.address = vault_address(rpc, vault_descriptor(self.depositor_key, self.counterparty_key, refund_pubkey))
         import_vault_descriptor(rpc, "depositor-refund",
                                 vault_descriptor(self.depositor_key, self.counterparty_key, refund_key), self.address)
@@ -299,7 +295,7 @@ class Vault:
         self.withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
                                      amount_sats=VAULT_SATS, recipient_script_pubkey=script)
         self.spend = unsigned_spend(rpc, self.outpoint, recipient, self.funding, sats=VAULT_SATS)
-        terms = {"merkle_root": merkle_root_for(rpc, self.spend), "point": self.point, "spend": self.spend}
+        terms = {"refund_key": self.refund_key, "point": self.point, "spend": self.spend}
         return {**terms, "peer_pubkey": self.counterparty_key}, {**terms, "peer_pubkey": self.depositor_key}, script
 
 
@@ -322,7 +318,7 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
         counterparty("begin", **{**counterparty_request, "spend": other}, error="amount_not_allowed")
         for op in ("new_secret", "adapt", "abort"):
             counterparty.peer(op, error="not_offered_to_peer")
-        nonce, signed = presign(depositor, counterparty, depositor_request, counterparty_request)
+        kept, nonce, signed = presign(depositor, counterparty, depositor_request, counterparty_request)
     parent = rpc.call("decoderawtransaction", vault.spend["unsigned_tx"])["txid"]
     change = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
     child, bumped = (sign_sponsor(rpc, parent, sponsor, change, fee, sponsor_sats=SPONSOR_SATS)
@@ -331,7 +327,10 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
     require(rpc.call("testmempoolaccept", [signed["invalid_tx"], child])[0].get("allowed") is False,
             "The node accepted the unfinished adaptor witness")
     with adaptor_cli(vault.cli) as observer:
-        check = {"point": vault.point, "presig": signed["presig"], "spend": vault.spend}
+        # The depositor's process has ended. What it kept on disk is all that the extraction needs.
+        check = kept_presignature(vault.depositor_state, kept)
+        require(check == {"point": vault.point, "presig": signed["presig"], "spend": vault.spend},
+                "The kept adaptor signature belongs to another round")
         require(observer("verify", **check) == {"verified": True}, "The adaptor signature did not verify")
         require_disclosure_window(rpc, vault.withdrawal, vault.funding, approved_lock=lock,
                                   observe_lock=lambda _: lock, budget=BUDGET, genesis=blocks.genesis)
@@ -370,7 +369,7 @@ def hold(rpc, blocks, vault, lock, address):
     depositor_request, counterparty_request, _ = vault.terms(rpc, recipient, lock)
     check_refund_first(rpc, vault.withdrawal, vault.funding, lock, REFUND_BUDGET, blocks.genesis)
     with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
-        vault.nonce, _ = presign(depositor, vault.counterparty, depositor_request, counterparty_request)
+        _, vault.nonce, _ = presign(depositor, vault.counterparty, depositor_request, counterparty_request)
     vault.refund = sign_refund(rpc, vault.outpoint, address, VAULT_SATS - REFUND_FEE_SATS)
     vault.maturity = vault.funding.height + REFUND_DELAY
     require(blocks.poll() + 1 < vault.maturity and not mempool_result(rpc, vault.refund)["allowed"],

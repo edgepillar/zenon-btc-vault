@@ -129,7 +129,7 @@ enum Request {
     Abort,
     Begin {
         peer_pubkey: String,
-        merkle_root: String,
+        refund_key: String,
         point: String,
         spend: Spend,
     },
@@ -167,14 +167,14 @@ fn handle(party: &mut Option<Party>, request: Request) -> Result<Value> {
         Request::Abort => Ok(party.as_mut().ok_or("party_required")?.abort()),
         Request::Begin {
             peer_pubkey,
-            merkle_root,
+            refund_key,
             point,
             spend,
         } => {
             party
                 .as_mut()
                 .ok_or("party_required")?
-                .begin(&peer_pubkey, &merkle_root, &point, spend)
+                .begin(&peer_pubkey, &refund_key, &point, spend)
         }
         Request::Sign {
             pubnonce,
