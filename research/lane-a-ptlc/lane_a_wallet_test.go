@@ -276,6 +276,22 @@ func TestVaultLaneAWallet(t *testing.T) {
 			recipient.disturb(fault(recipient), "unlock", unlock)
 			unlocked := recipient.settle("unlock", unlock)["block"]
 
+			// The contract refuses a lock that comes too late, and pays the ZNN back. The wallet tries no other.
+			late := newLaneALock(chain, "late", recipient)
+			late.fields["expiry"] = chain.slot
+			locker.disturb(fault(locker), "lock", late.fields)
+			for range 2 {
+				if answer := locker.insist("lock", late.fields); answer["error"] == nil {
+					t.Fatalf("a lock that comes too late: %v", answer)
+				}
+				if found := locker.settle("find_lock", late.fields); found["ptlc_id"] != nil {
+					t.Fatalf("the wallet found a lock that the contract refused: %v", found)
+				}
+			}
+			if chain.balance(locker.address) != common.FromUint64(2*operatorsAmount) {
+				t.Fatal("the wallet must have collected the ZNN of the refused lock")
+			}
+
 			if found := locker.settle("find_lock", second.fields); found["ptlc_id"] != nil {
 				t.Fatalf("the wallet found a lock that nobody made: %v", found)
 			}
@@ -293,13 +309,17 @@ func TestVaultLaneAWallet(t *testing.T) {
 			}
 
 			calls := chain.calls()
-			if len(calls) != 5 || !calls[0].is(locker.address, ptlc.SelectorCreate, 0) ||
-				!calls[1].is(recipient.address, ptlc.SelectorUnlock, 1) || !calls[2].is(locker.address, ptlc.SelectorCreate, 0) ||
-				!calls[3].is(locker.address, ptlc.SelectorReclaim, 0) || !calls[4].is(locker.address, ptlc.SelectorReclaim, 1) {
+			if len(calls) != 6 || !calls[0].is(locker.address, ptlc.SelectorCreate, 0) ||
+				!calls[1].is(recipient.address, ptlc.SelectorUnlock, 1) || !calls[2].is(locker.address, ptlc.SelectorCreate, 1) ||
+				!calls[3].is(locker.address, ptlc.SelectorCreate, 0) || !calls[4].is(locker.address, ptlc.SelectorReclaim, 0) ||
+				!calls[5].is(locker.address, ptlc.SelectorReclaim, 1) {
 				t.Fatalf("the contract has seen %d calls: %v", len(calls), calls)
 			}
-			if calls[1].answer.Hash.String() != unlocked || calls[4].answer.Hash.String() != reclaimed {
+			if calls[1].answer.Hash.String() != unlocked || calls[5].answer.Hash.String() != reclaimed {
 				t.Fatal("the wallet must name the block that closed the lock")
+			}
+			if height := chain.confirmedAt(calls[0].answer); seen["lock_height"] != float64(height) {
+				t.Fatalf("the lock came with Momentum %d and not %v", height, seen["lock_height"])
 			}
 			held := recipient.insist("balance", laneAFields{"token": types.ZnnTokenStandard})
 			if held["amount"] != first.fields["amount"] ||

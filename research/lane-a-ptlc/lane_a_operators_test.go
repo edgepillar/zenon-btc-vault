@@ -377,11 +377,19 @@ func (c *operatorsChain) publish(block *nom.AccountBlock) {
 		c.t.Fatalf("publish block type %d: %v", block.BlockType, err)
 	}
 	c.produce(0)
+	c.confirmedAt(block)
+}
+
+// confirmedAt is the height of the Momentum that holds a block.
+func (c *operatorsChain) confirmedAt(block *nom.AccountBlock) uint64 {
+	c.t.Helper()
 	store, release := c.MomentumPool().GetFrontierMomentumStore()
 	defer release()
-	if height, ok, err := store.GetBlockConfirmationHeight(block.Hash); err != nil || !ok || height == 0 {
+	height, ok, err := store.GetBlockConfirmationHeight(block.Hash)
+	if err != nil || !ok || height == 0 {
 		c.t.Fatalf("block type %d is not confirmed: %v", block.BlockType, err)
 	}
+	return height
 }
 
 // fund fuses QSR for the plasma of an account's blocks, and sends it ZNN if it
