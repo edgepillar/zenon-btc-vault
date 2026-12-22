@@ -11,7 +11,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -218,10 +217,9 @@ type operatorsGate struct {
 	fault operatorsFault
 }
 
-// operatorsFault sees each request before the node does. It can pass it on
-// itself, and tells whether the request goes its usual way. If not, the wallet
-// gets no answer.
-type operatorsFault func(method string, pass func()) bool
+// operatorsFault takes a request in the node's place. It can still ask the
+// node, and what it writes is the wallet's answer.
+type operatorsFault func(method string, answer http.ResponseWriter, node func(http.ResponseWriter))
 
 func (g *operatorsGate) set(fault operatorsFault) {
 	g.mutex.Lock()
@@ -241,15 +239,15 @@ func (g *operatorsGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	forward := func(w http.ResponseWriter) {
+	node := func(w http.ResponseWriter) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		g.node.ServeHTTP(w, r)
 	}
-	if fault == nil || fault(request.Method, func() { forward(httptest.NewRecorder()) }) {
-		forward(w)
+	if fault == nil {
+		node(w)
 		return
 	}
-	w.WriteHeader(http.StatusBadGateway)
+	fault(request.Method, w, node)
 }
 
 // operatorsChain is an isolated node with PTLC active. Its clock moves only
