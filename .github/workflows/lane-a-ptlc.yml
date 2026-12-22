@@ -193,8 +193,8 @@ jobs:
 
   # The same swap with nothing between the parties' programs and go-zenon-v1's
   # own daemon: one makes the Momentums, at the pace of the public network, and
-  # each party runs another as its own user. A lock takes half a day to expire
-  # here, so only the scenarios with a payout can run.
+  # each party runs another as its own user. Nobody can skip the time until a
+  # lock expires, so the swap without a payout has one of ten minutes.
   daemons:
     if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
@@ -248,6 +248,8 @@ jobs:
           swap payout & payout=$!
           swap restarts & restarts=$!
           swap offline & offline=$!
+          swap refund & refund=$!
           wait "$payout"
           wait "$restarts"
           wait "$offline"
+          wait "$refund"
