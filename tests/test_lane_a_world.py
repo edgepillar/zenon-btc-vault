@@ -83,7 +83,9 @@ class HonestTests(WorldTestCase):
 class HostileCounterpartyTests(WorldTestCase):
     """It has the payout with both signatures and gives it to whom it likes, with a child as large as it likes."""
 
-    def test_unless_fees_rise_almost_fourfold_the_depositor_keeps_one_side(self):
+    def test_the_depositor_keeps_one_side(self):
+        """If the counterparty reaches all miners before any peer of the depositor hears of the payout, that holds only
+        while the price rises less than almost fourfold."""
         self.each_swap(self.play)
 
     def play(self, world):
@@ -92,8 +94,9 @@ class HostileCounterpartyTests(WorldTestCase):
         # The most that the depositor accepts, once the vault is there, and then more.
         price = SIGNING_PRICE * random.uniform(0.5, 1)
         world.when(lambda: world.funded_at() is not None, lambda: world.set_price(price))
-        miners = [world.nodes[name] for name in "abc"]
+        miners, highest = [world.nodes[name] for name in "abc"], 10
         if random.random() < 0.7:
+            highest = 3.6
             # The depositor's only peer is none of the miners' nodes, and has the refund first.
             peer = world.nodes["peer"] = BitcoinNode(world, "peer")
             for miner in miners:
@@ -112,7 +115,7 @@ class HostileCounterpartyTests(WorldTestCase):
         def take_over():
             counterparty.process.kill()
             world.notes.append((world.now, "from now on the counterparty is hostile"))
-            world.set_price(world.price * random.uniform(1, 3.6), full=random.random() < 0.3)
+            world.set_price(world.price * random.uniform(1, highest), full=random.random() < 0.3)
             left = world.contract.expiry - world.now
             world.at(left + 10, reclaim)
             if random.random() < 0.6:
@@ -151,7 +154,8 @@ class HostileDepositorTests(WorldTestCase):
     """It opens the lock when it sees the payout. As soon as it can, it gives everybody a refund with a large and cheap
     child."""
 
-    def test_unless_fees_rise_fourfold_at_once_the_counterparty_keeps_one_side(self):
+    def test_the_counterparty_keeps_one_side(self):
+        """That holds while the price rises at most fourfold just after the payout has been sent."""
         self.each_swap(self.play)
 
     def play(self, world):

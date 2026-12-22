@@ -243,9 +243,9 @@ Three settings are optional:
 
 ## The swap
 
-The depositor's wallet needs the vault's sats and the funding's fee, which is
-twice the agreed rate. For these terms 10,000 sats are enough. This prints an
-address for them:
+The depositor's wallet needs the vault's sats and the funding's fee. That is
+twice the agreed rate, or more if the node expects a higher one. For these terms
+10,000 sats are enough. This prints an address for them:
 
 ```sh
 python3 -B -m lane_a.depositor --config ~/lane-a/config.json --address

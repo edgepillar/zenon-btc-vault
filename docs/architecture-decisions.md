@@ -478,9 +478,10 @@ nodes and connections fail, prices jump, mempools are full, and both chains drop
 their last blocks. In the end both parties must have exchanged their sides or
 kept them. In the two others one party is hostile from the moment when both have
 signed. It gives what it can sign to whom it likes, when that hurts most, while
-the price rises up to fourfold. The other party must keep one side. The programs
-from before the last of the rules above lose about one in 25 of the swaps with a
-hostile counterparty. CI plays 600 swaps of each kind, always the same ones.
+the price rises up to fourfold, and up to tenfold where a miner's node is the
+depositor's peer. The other party must keep one side. The programs from before
+the last of the rules above lose about one in 25 of the swaps with a hostile
+counterparty. CI plays 600 swaps of each kind, always the same ones.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
