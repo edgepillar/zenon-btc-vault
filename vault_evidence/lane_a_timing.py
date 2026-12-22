@@ -11,6 +11,20 @@ from withdrawal_authorization import REGTEST_GENESIS
 from .proofs import digest32
 
 
+# The PTLC contract's point type for a BIP 340 key, which a Schnorr signature by the scalar opens.
+BIP340_POINT = 1
+
+
+@dataclass(frozen=True)
+class AgreedLock:
+    """What the depositor expects of the Zenon lock, from the swap's terms and not from the lock itself."""
+
+    amount: str
+    token: str
+    recipient: str
+    point: str
+
+
 @dataclass(frozen=True)
 class ZenonLockObservation:
     chain_id: int
@@ -20,6 +34,11 @@ class ZenonLockObservation:
     ptlc_id: str
     expiry: Optional[int] = None
     lock_sha256: Optional[str] = None
+    amount: Optional[str] = None
+    token: Optional[str] = None
+    recipient: Optional[str] = None
+    point_type: Optional[int] = None
+    point: Optional[str] = None
 
     def __post_init__(self):
         require(all(type(value) is int and 0 < value <= (1 << 64) - 1
@@ -27,7 +46,8 @@ class ZenonLockObservation:
                 "Lane A requires a positive Zenon frontier")
         digest32(self.momentum_hash)
         digest32(self.ptlc_id)
-        require((self.expiry is None) == (self.lock_sha256 is None), "Incomplete Zenon PTLC observation")
+        lock = (self.expiry, self.lock_sha256, self.amount, self.token, self.recipient, self.point_type, self.point)
+        require(len({value is None for value in lock}) == 1, "Incomplete Zenon PTLC observation")
         if self.expiry is not None:
             require(type(self.expiry) is int and 0 < self.expiry <= (1 << 63) - 1,
                     "Lane A requires a positive Zenon expiration")
@@ -123,6 +143,28 @@ def observed_funding_tip(rpc, withdrawal, funding, approved_lock, observe_lock, 
     tip_height = current_funding_tip(rpc, withdrawal, funding, genesis)
     require_current_lock()
     return tip_height
+
+
+def require_agreed_lock(lock, agreed):
+    """The lock pays the agreed amount of the agreed token to the depositor, for the scalar of the agreed point.
+
+    The payout reveals that one scalar and nothing else, so a lock to another point, to another address or of
+    another amount leaves the depositor with less than it gave its signature for.
+    """
+    require(lock.expiry is not None, "The Zenon PTLC is absent from the current frontier")
+    require(lock.point_type == BIP340_POINT and lock.point == agreed.point,
+            "The Zenon lock opens with another secret than the payout reveals")
+    require(lock.recipient == agreed.recipient, "The Zenon lock pays another address than the depositor's")
+    require((lock.token, lock.amount) == (agreed.token, agreed.amount), "The Zenon lock holds another amount or token")
+
+
+def require_lock_before_signing(rpc, withdrawal, funding, *, approved_lock, observe_lock, agreed, budget,
+                                genesis=REGTEST_GENESIS):
+    """All that the depositor checks about the Zenon lock before it signs: its terms, then that it outlasts the
+    depositor's refund."""
+    require_agreed_lock(approved_lock, agreed)
+    return require_refund_first(rpc, withdrawal, funding, approved_lock=approved_lock, observe_lock=observe_lock,
+                                budget=budget, genesis=genesis)
 
 
 def require_refund_first(rpc, withdrawal, funding, *, approved_lock, observe_lock, budget, genesis=REGTEST_GENESIS):

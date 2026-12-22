@@ -7,7 +7,8 @@ from mock_release import Withdrawal
 from regtest import RegtestError
 from regtest_taproot import FundingBlock
 from vault_evidence.lane_a_timing import (
-    DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds, late_probability, require_refund_first,
+    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds, late_probability,
+    require_agreed_lock, require_refund_first,
 )
 
 
@@ -34,6 +35,33 @@ class DisclosureBudgetTests(unittest.TestCase):
                     self.budget(**{name: value})
 
 
+LOCK = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32, 1_043_200, "ef" * 32, "12345", "zts1znn", "z1me",
+                            1, "77" * 32)
+
+
+class AgreedLockTests(unittest.TestCase):
+    AGREED = AgreedLock("12345", "zts1znn", "z1me", "77" * 32)
+
+    def test_every_term_must_match(self):
+        require_agreed_lock(LOCK, self.AGREED)
+        for changes, reason in (
+            ({"point": "78" * 32}, "another secret"), ({"point_type": 0}, "another secret"),
+            ({"point_type": 2}, "another secret"), ({"recipient": "z1other"}, "another address"),
+            ({"amount": "1234"}, "another amount or token"), ({"amount": "123450"}, "another amount or token"),
+            ({"token": "zts1qsr"}, "another amount or token"),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, reason):
+                require_agreed_lock(replace(LOCK, **changes), self.AGREED)
+
+    def test_an_observation_is_whole_or_without_a_lock(self):
+        absent = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32)
+        with self.assertRaisesRegex(RegtestError, "absent"):
+            require_agreed_lock(absent, self.AGREED)
+        for name in ("expiry", "lock_sha256", "amount", "token", "recipient", "point_type", "point"):
+            with self.subTest(name=name), self.assertRaisesRegex(RegtestError, "Incomplete"):
+                replace(LOCK, **{name: None})
+
+
 class RefundFirstTests(unittest.TestCase):
     BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=900,
                           bitcoin_block_seconds=1_200, tolerance=1e-6)
@@ -52,7 +80,7 @@ class RefundFirstTests(unittest.TestCase):
 
     def test_the_lock_must_outlast_the_refund(self):
         funding = FundingBlock(100, "34" * 32, "5120" + "78" * 32)
-        lock = ZenonLockObservation(1777, "ab" * 32, 9, 1_000_000, "cd" * 32, 1_043_200, "ef" * 32)
+        lock = LOCK
         withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, "12" * 32, 0, 100_000, "5120" + "56" * 32)
 
         def check(tip, lock, observed=None):

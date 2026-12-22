@@ -274,6 +274,11 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		PtlcID       string `json:"ptlc_id"`
 		Expiry       int64  `json:"expiry,omitempty"`
 		LockSHA256   string `json:"lock_sha256,omitempty"`
+		Amount       string `json:"amount,omitempty"`
+		Token        string `json:"token,omitempty"`
+		Recipient    string `json:"recipient,omitempty"`
+		PointType    uint8  `json:"point_type,omitempty"`
+		Point        string `json:"point,omitempty"`
 	}
 	observeTiming := func(id types.Hash) timingObservation {
 		t.Helper()
@@ -301,6 +306,11 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 		observation.Expiry = stored.ExpirationTime
 		digest := sha256.Sum256(value)
 		observation.LockSHA256 = hex.EncodeToString(digest[:])
+		observation.Amount = stored.Amount.String()
+		observation.Token = stored.TokenStandard.String()
+		observation.Recipient = stored.Destination.String()
+		observation.PointType = stored.PointType
+		observation.Point = hex.EncodeToString(stored.PointLock)
 		return observation
 	}
 	writeTiming := func(name string, observations ...timingObservation) {
@@ -446,10 +456,7 @@ func runLaneANode(t *testing.T, dataPath string, recovery *laneARecovery, crashR
 				!bytes.Equal(stored.PointLock, point) {
 				t.Fatal("the selected adaptor lock differs from the confirmed Zenon terms")
 			}
-			if err := json.NewEncoder(request).Encode(struct {
-				timingObservation
-				Point string `json:"point"`
-			}{observeTiming(lock.Hash), offer.Point}); err != nil {
+			if err := json.NewEncoder(request).Encode(observeTiming(lock.Hash)); err != nil {
 				t.Fatal(err)
 			}
 			if adaptorScenario == "late_completion" {

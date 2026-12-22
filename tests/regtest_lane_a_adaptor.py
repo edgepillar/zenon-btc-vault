@@ -35,7 +35,8 @@ from regtest_taproot import (
 from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
-    DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window, require_refund_first,
+    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+    require_lock_before_signing,
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -43,6 +44,10 @@ from withdrawal_authorization import REGTEST_GENESIS
 # and a second relayer re-sponsors the same signed parent with a larger fee.
 SPONSOR_CONFLICT_FEE_SATS = 20_000
 BACKUP_SPONSOR_FEE_SATS = 12_000
+ZNN = "zts1znnxxxxxxxxxxxxx9z4ulx"
+# The depositor's Zenon address, that of the Go fixture's recipient key, and what the locker owes it.
+DEPOSITOR_ADDRESS = "z1qqld5ylup4qfgkjhvfk8j6ezen2d70st96f2pc"
+AGREED_AMOUNT = "12345"
 # The fixture's Bitcoin blocks stand for five seconds each, as in its disclosure budget.
 REFUND_BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=10,
                              bitcoin_block_seconds=5, tolerance=1e-6)
@@ -241,12 +246,21 @@ def allow_depositor_payout(state, outpoint, sats, script):
     path.chmod(0o600)
 
 
-def check_refund_first(rpc, withdrawal, funding, lock, budget, genesis=REGTEST_GENESIS):
-    """The depositor signs only under a lock that outlasts its refund, and refuses one that barely does not."""
+def check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, budget, genesis=REGTEST_GENESIS):
+    """The depositor signs only under a lock on the agreed terms that outlasts its refund. It refuses one that
+    differs in a single term, and one that barely does not last."""
     def check(lock):
-        return require_refund_first(rpc, withdrawal, funding, approved_lock=lock, observe_lock=lambda _: lock,
-                                    budget=budget, genesis=genesis)
+        return require_lock_before_signing(rpc, withdrawal, funding, approved_lock=lock, observe_lock=lambda _: lock,
+                                           agreed=agreed, budget=budget, genesis=genesis)
     tip = check(lock)
+    for changes, reason in (
+        ({"point": withdrawal.txid}, "The Zenon lock opens with another secret than the payout reveals"),
+        ({"point_type": 0}, "The Zenon lock opens with another secret than the payout reveals"),
+        ({"recipient": "z1qxemdeddedxptlcxxxxxxxxxxxxxxxxx6lqady"}, "The Zenon lock pays another address than the depositor's"),
+        ({"amount": agreed.amount[:-1]}, "The Zenon lock holds another amount or token"),
+        ({"token": "zts1qsrxxxxxxxxxxxxxmrhjll"}, "The Zenon lock holds another amount or token"),
+    ):
+        require_refusal(lambda: check(replace(lock, **changes)), reason)
     needed = budget.seconds(funding.height + REFUND_DELAY - tip)
     require_refusal(lambda: check(replace(lock, expiry=lock.timestamp + needed)),
                     "The Zenon lock could expire before the depositor's refund confirms")
@@ -265,7 +279,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
     counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
-    check_refund_first(rpc, withdrawal, funding, lock, REFUND_BUDGET)
+    agreed = AgreedLock(AGREED_AMOUNT, ZNN, DEPOSITOR_ADDRESS, point)
+    check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, REFUND_BUDGET)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
     terms = {"refund_key": refund_key, "point": point, "spend": spend}
     depositor_request = {**terms, "peer_pubkey": counterparty_key}
@@ -409,9 +424,7 @@ def serve(executable, bitcoind, datadir, scenario):
         print(json.dumps({"point": point}), flush=True)
         line = sys.stdin.readline(8_193)
         require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon lock observation")
-        request = json.loads(line)
-        require(request.pop("point") == point, "The confirmed Zenon PTLC uses a different point")
-        lock = ZenonLockObservation(**request)
+        lock = ZenonLockObservation(**json.loads(line))
         require(lock.chain_id == 1777 and lock.expiry is not None, "Expected an open isolated Zenon lock")
         with start_regtest(bitcoind, bitcoin_data) as rpc:
             outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario)
