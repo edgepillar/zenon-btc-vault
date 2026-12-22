@@ -11,8 +11,7 @@ on:
       - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
-      - tests/lane_a_counterparty.py
-      - tests/lane_a_operators.py
+      - tests/lane_a_*.py
       - tests/regtest_lane_a_*.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
@@ -30,8 +29,7 @@ on:
       - lane_a/**
       - research/lane-a-adaptor/**
       - research/lane-a-ptlc/**
-      - tests/lane_a_counterparty.py
-      - tests/lane_a_operators.py
+      - tests/lane_a_*.py
       - tests/regtest_lane_a_*.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
@@ -44,16 +42,18 @@ on:
 permissions:
   contents: read
 
+env:
+  ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
+  GOTOOLCHAIN: local
+  GOWORK: 'off'
+
 jobs:
   lane-a:
     if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      ZENON_SOURCE: 124b4ced598e39431c4238c963b331a33f3d1d06
       ZKP_SOURCE: a2c9ab39ce6125a707bba7a69aac66da275b344e
-      GOTOOLCHAIN: local
-      GOWORK: 'off'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -187,3 +187,62 @@ jobs:
               ["TestVaultLaneAOperators", "TestVaultLaneAOperators/lost_lock", "TestVaultLaneAOperators/payout",
                "TestVaultLaneAOperators/refund", "TestVaultLaneAOperators/restarts"]
           ' "$work/operators-tests.jsonl"
+
+  # The same swap with nothing between the parties' programs and go-zenon-v1's
+  # own daemon: one makes the Momentums, at the pace of the public network, and
+  # each party runs another as its own user. A lock takes half a day to expire
+  # here, so only the scenarios with a payout can run.
+  daemons:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: 0x3639/go-zenon-v1
+          ref: ${{ env.ZENON_SOURCE }}
+          path: zenon-source
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Build the adaptor test CLI
+        timeout-minutes: 8
+        working-directory: research/lane-a-adaptor
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/lane-a-adaptor.XXXXXX")"
+          export CARGO_HOME="$work/cargo" CARGO_TARGET_DIR="$work/target"
+          rustup toolchain install 1.96.0 --profile minimal
+          cargo +1.96.0 build --locked
+          printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
+      - name: Install Bitcoin Core
+        timeout-minutes: 8
+        run: |
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/bitcoin-core.XXXXXX")"
+          bash .github/scripts/install-bitcoind.sh "$work"
+          printf 'LANE_A_BITCOIND=%s\n' "$work/bitcoind" >> "$GITHUB_ENV"
+      - name: Build the parties' Zenon wallet and node
+        timeout-minutes: 10
+        working-directory: zenon-source
+        run: bash ../.github/scripts/lane-a-wallet.sh --daemon
+      - name: Give the counterparty its own user, install and network
+        run: bash .github/scripts/lane-a-peer-host.sh
+      - name: Swap on a network of Zenon daemons
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          umask 077
+          swap() {
+            timeout --kill-after=30s 23m python3 -B -m tests.regtest_lane_a_operators --zenon-wallet "$LANE_A_WALLET" \
+              --zenon-daemon "$LANE_A_ZNND" "$LANE_A_ADAPTOR_CLI" "$LANE_A_BITCOIND" "$1" 2>&1 | sed -u "s/^/$1: /"
+          }
+          swap payout & payout=$!
+          swap restarts & restarts=$!
+          wait "$payout"
+          wait "$restarts"

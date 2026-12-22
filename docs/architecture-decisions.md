@@ -443,6 +443,16 @@ nodes know the network. A node drops the peer that it syncs with if a broadcast
 brings the same Momentum first, so the tests connect each node again after every
 Momentum.
 
+The swaps with a payout also run on a
+[private network](../tests/lane_a_zenon_daemons.py) of go-zenon-v1's own daemon,
+`znnd`. One makes a Momentum every ten seconds, as the public network does, and
+each party runs another as its own user. The genesis file activates the PTLC
+contract, holds the counterparty's ZNN and fuses the QSR for both parties'
+plasma. A daemon that loses its peer looks for it again by itself. A scenario
+that kills a party's program kills its daemon too, and both go on from what is
+on their disks. A lock takes half a day to expire on this network, so the refund
+and the reclaim run only on the tests' nodes, whose clock can skip that time.
+
 ## Lane A adaptor backend
 
 This section evaluates `libsecp256k1-zkp` as a candidate for the
