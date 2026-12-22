@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 import time
 import unittest
@@ -49,10 +50,10 @@ class DepositorTestCase(ProgramTestCase):
             **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
             outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
 
-    def start(self, record, *, lag=None):
+    def start(self, record, *, lag=None, terms=TERMS):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
                   "bitcoin_peers": 1, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
-        return Depositor(config, TERMS, self.zenon, record)
+        return Depositor(config, terms, self.zenon, record)
 
     def pay_out(self):
         self.bitcoin.mempool.append(PAYOUT_TXID)
@@ -276,7 +277,8 @@ class DepositorTests(DepositorTestCase):
         self.steps = [lambda: (self.pay_out(), self.mature()), lambda: (self.zenon.drop_block(), self.zenon.expire()),
                       lambda: self.bitcoin.mine(refund(FIRST_FEE))]
         self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
-        self.assertIsNone(self.reopened()["claimed"])
+        record = self.reopened()
+        self.assertEqual((record["claimed"], record["revealed"]), (None, None))
 
     def test_a_zenon_node_that_takes_no_call_does_not_keep_the_refund_back(self):
         self.zenon.unlock = Mock(side_effect=ZenonRefusal("The node takes no blocks"))
@@ -340,7 +342,7 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual((self.program().run()["txid"], len(self.reasons("REFUND_SENT"))), (refund(FIRST_FEE), 1))
 
     def test_a_refund_that_its_node_has_lost_goes_out_again(self):
-        """The node still counts it as one that pays nothing, and would not take it like that."""
+        """The node may still count it as one that pays nothing, and would not take it like that."""
         self.answers["lock"] = OSError("gone")
 
         def lose_it():
@@ -375,27 +377,64 @@ class DepositorTests(DepositorTestCase):
     def test_a_payout_after_the_lock_expired_leaves_the_refund(self):
         """The counterparty holds the signature back until the lock has expired. The depositor's budget makes that
         unlikely, and the BTC is still the depositor's until a block holds the payout."""
-        for last, status in ((lambda: self.bitcoin.mine(refund(2 * FIRST_FEE)), "refunded"),
-                             (lambda: self.bitcoin.mine(PAYOUT_TXID), "lost")):
+        for last, status, attempts in ((lambda: self.bitcoin.mine(refund(2 * FIRST_FEE)), "refunded", 2),
+                                       (lambda: self.bitcoin.mine(PAYOUT_TXID), "lost", 3)):
             with self.subTest(status=status):
                 self.again()
-                # At first the payout's package pays more than the refund.
-                self.bitcoin.refusals = [True, False]
-                self.steps = [lambda: (self.zenon.expire(), self.mature(), self.pay_out()), self.bitcoin.mine, last]
+                self.zenon.unlock = Mock(side_effect=self.zenon.unlock)
+                self.steps = [lambda: (self.zenon.expire(), self.mature(), self.pay_out()), self.bitcoin.mine,
+                              self.bitcoin.offer_payout, last]
                 self.assertEqual(self.program().run()["status"], status)
-                self.assertEqual(self.reasons("WAITING"), ["sendrawtransaction: RPC error -26"])
+                # The refund takes the payout's place in the party's own mempool, whatever that pays, and each time.
+                self.assertEqual((self.reasons("WAITING"), self.bitcoin.sent), (
+                    [], [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 2 * FIRST_FEE, 2 * FIRST_FEE)]))
+                # Each call to the contract costs plasma, so there is one for each time that the payout shows up.
+                self.assertEqual(self.zenon.unlock.call_count, attempts)
 
     def test_it_waits_for_its_zenon_node_with_the_claim_but_not_with_the_refund(self):
         # A block holds the payout, so only the ZNN is left to get.
         self.steps = [lambda: (self.bitcoin.mine(PAYOUT_TXID), self.zenon.go_down()), self.mature,
                       self.zenon.come_back, lambda: self.zenon.advance(30)]
         self.assertEqual((self.program().run()["status"], self.bitcoin.sent), ("claimed", []))
-        # The payout stays in the mempool until the refund can be sent.
-        self.again()
+        # The payout stays in the mempool until the refund can be sent. That takes the payout's place there, but the
+        # secret is known, and nobody can say which of the two a block will take.
+        for last, status in (([lambda: self.bitcoin.mine(refund(FIRST_FEE))], "refunded"),
+                             ([lambda: self.zenon.come_back(), lambda: self.zenon.advance(30)], "claimed")):
+            with self.subTest(status=status):
+                self.again()
+                self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
+                              lambda: self.assertEqual(self.bitcoin.mempool, [refund(FIRST_FEE)]), *last]
+                self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
+                                 (status, ["The Zenon node is down"]))
+                self.assertEqual(self.bitcoin.sent, [f"raw-{refund(FIRST_FEE)}"])
+
+    def test_with_the_btc_back_it_leaves_the_znn_alone(self):
+        """It knows the secret, and its Zenon node comes back at the same time as the refund's block."""
         self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
-                      lambda: self.bitcoin.mine(refund(FIRST_FEE))]
-        self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
-                         ("refunded", ["The Zenon node is down"]))
+                      lambda: (self.bitcoin.mine(refund(FIRST_FEE)), self.zenon.come_back())]
+        self.assertEqual((self.program().run()["status"], self.zenon.closings), ("refunded", 0))
+        # The same while the refund still lacks confirmations.
+        self.again()
+        terms = replace(TERMS, refund=replace(TERMS.refund, refund_confirmations=2))
+        self.signer.combine("0a" * 66, "b1" * 32)
+        record = self.record(**HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault",
+                             vault_script=VAULT_SCRIPT, outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101,
+                             round="0a" * 66, ptlc_id=PTLC_ID)
+        self.pay_out()
+        self.zenon.go_down()
+        self.mature()
+        self.steps = [lambda: (self.bitcoin.mine(refund(FIRST_FEE)), self.zenon.come_back()), None, self.bitcoin.mine]
+        self.assertEqual((self.start(record, terms=terms).run()["status"], self.zenon.closings), ("refunded", 0))
+        self.assertEqual(self.steps, [])
+
+    def test_a_refund_that_wins_after_the_claim_is_named(self):
+        """It was on its way when the Zenon node came back."""
+        self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature, self.zenon.come_back,
+                      lambda: (self.zenon.go_down(), self.bitcoin.mine(refund(FIRST_FEE))), None, self.zenon.come_back,
+                      lambda: self.zenon.advance(30)]
+        outcome = self.program().run()
+        self.assertEqual((outcome["status"], outcome["refund"], self.bitcoin.sent),
+                         ("claimed", refund(FIRST_FEE), [f"raw-{refund(FIRST_FEE)}"]))
 
     def test_without_its_zenon_wallet_it_stops(self):
         with patch.object(self.zenon, "observe", side_effect=WalletClosed), self.assertRaises(WalletClosed):
@@ -454,6 +493,13 @@ class FundingTests(DepositorTestCase):
                       lambda: self.zenon.advance(100), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
+
+    def test_while_it_would_not_sign_it_does_not_fund_a_vault(self):
+        self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.001"}
+        self.steps = [None, self.bitcoin.feerates.clear, self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
+        self.answers["hello"] = lambda: self.assertEqual(self.bitcoin.feerates, {}) or HELLO
+        self.assertEqual(self.start(self.record()).run()["status"], "claimed")
+        self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
 
     def test_an_invalid_introduction_costs_nothing(self):
         for name, value, reason in (

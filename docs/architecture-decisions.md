@@ -416,6 +416,8 @@ reclaims the ZNN and has both sides. Three rules stand against that:
   a place for the payout with the largest child costs at most a quarter of the
   vault. If the price stays, a payout that keeps out a refund of half the vault
   pays twice what a place costs. It is soon in a block, and reveals the secret.
+  The program looks at the price before it pays for the vault, and again before
+  it signs.
 - **The refund has the last word.** In the last hour before the lock expires it
   offers all but the least output, once a block has left it out. A payout that
   outbids this is in a block by then, unless the price has risen almost
@@ -427,14 +429,16 @@ the depositor loses the vault. The counterparty has its ZNN back and little of
 the vault, unless it can mine a block itself.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
-Once the ZNN are in the depositor's account, the program sends no refund any
-more, also after a crash or while its Zenon node is down.
+The program remembers a payout that its node has shown it. If its Zenon node is
+down at that time, it sends the refund when that opens, and still claims the ZNN
+once the node is back. When the ZNN are in the depositor's account, it sends no
+refund any more, also after a crash.
 
 A party's Bitcoin node can also restart while the program runs. The program then
-waits until the node is ready and has it open the party's wallets again. The
-node may have lost its last blocks and its mempool, and it does not tell its
-peers about the transactions that a wallet gives back to it. So the program
-hands the node its funding, refund or payout again until a block holds it.
+waits until the node is ready. The node may have lost its last blocks and its
+mempool, and it does not tell its peers about the transactions that a wallet
+gives back to it. So the program hands the node its funding, refund or payout
+again until a block holds it.
 [Check on real nodes](../tests/regtest_lane_a_own_node.py)
 
 Before a party signs or reveals the secret, its node has to know the latest
@@ -442,11 +446,15 @@ block. The peers that the node chose itself decide that: most of them must not
 have shown it a longer chain. The node's own count of headers says nothing. On
 Signet anyone can make the header of a block that does not exist, because the
 signature that such a block needs is in the block and not in the header. One
-such header would stop both parties.
+such header would stop both parties. If a node restarts after it has got one,
+its new peers have nothing to tell it before the next block. The program waits
+that long, and the swap can end in the refund.
 
 A party that comes back after days may have a node that has pruned the blocks
 since the funding. As long as the vault is unspent it does not need them, and
-takes its refund or reclaims its ZNN.
+takes its refund or reclaims its ZNN. Its wallets have to see the blocks before
+the node prunes them, or the node cannot open the wallets any more. So it opens
+them at each start.
 
 The [regtest](../tests/lane_a_operators.py) connects three Bitcoin nodes: one
 mines, and each party has one, the counterparty's as the other user in the other

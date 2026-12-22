@@ -87,8 +87,11 @@ class Depositor:
         """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
         if "point" in self.record:
             return
-        # Without a view of the Zenon chain, the BTC would only go into the vault to come back with the refund.
-        self.patience.until(lambda: self.require_zenon_in_step(self.zenon.timestamp()), (NotYet, OSError))
+        def could_sign():
+            self.require_way_for_the_refund()
+            return self.require_zenon_in_step(self.zenon.timestamp())
+        # Otherwise the BTC would only go into the vault to come back with the refund.
+        self.patience.until(could_sign, (NotYet, OSError))
         refund_wif = synthetic_wif()
         refund_key = public_key(self.rpc, refund_wif)
         with self.signer() as signer:
@@ -228,9 +231,26 @@ class Depositor:
         """Claims the ZNN when the payout appears, or takes the BTC back at maturity."""
         return self.patience.until(self.look, (OSError, RegtestError))
 
+    def refunded(self):
+        """The refund that a block holds, and that block, or None."""
+        for refund in self.record.get("refunds") or ():
+            block = self.watch.find(refund["txid"])
+            if block is not None:
+                return refund, block
+        return None
+
     def look(self):
         block, unclaimed = self.payout_block(), None
-        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("claimed"):
+        refunded = self.refunded()
+        if refunded is not None and not self.record.get("claimed"):
+            # The BTC is back, so the ZNN are the other party's, whatever this one knows by now.
+            refund, block = refunded
+            if self.watch.tip - block[0] + 1 < self.terms.refund.refund_confirmations:
+                return None
+            outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
+            log("depositor", "REFUNDED", **outcome)
+            return outcome
+        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("revealed"):
             try:
                 outcome = self.claim(block)
             except OSError as error:
@@ -242,12 +262,6 @@ class Depositor:
             if outcome is not None:
                 return outcome
             # The ZNN is out of reach. Until a block holds the payout, the refund can still win the BTC.
-        for refund in self.record.get("refunds") or ():
-            block = self.watch.find(refund["txid"])
-            if block is not None and self.watch.tip - block[0] + 1 >= self.terms.refund.refund_confirmations:
-                outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
-                log("depositor", "REFUNDED", **outcome)
-                return outcome
         funding = confirmed_output(self.rpc, self.outpoint)
         if funding is None:
             self.watch.require_every_block()
@@ -260,8 +274,11 @@ class Depositor:
     def claim(self, block):
         """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
         expired and the payout is not in a block."""
-        payout = self.record.get("claimed") or self.rpc.call(
-            "getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+        payout = self.record.get("revealed")
+        if payout is None:
+            payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+            # The node can lose the payout again, also to this party's own refund.
+            self.record.update(revealed=payout)
         kept = self.state / f"presignature-{sha256(bytes.fromhex(self.record['round'])).hexdigest()}"
         with SignerProcess(self.signer_path) as observer:
             secret = observer("extract", **json.loads(kept.read_text(encoding="ascii")), confirmed_tx=payout)["secret"]
@@ -270,8 +287,8 @@ class Depositor:
 
         def unlock():
             closed_by = self.zenon.unlock(ptlc_id, secret)
-            # The claim has to be seen through also if the node loses the payout, and it rules out the refund.
-            self.record.update(claimed=payout)
+            # This party has its side of the swap, which rules the refund out.
+            self.record.update(claimed=True)
             return closed_by
         try:
             outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, unlock, self.terms.refund.lock_confirmations,
@@ -281,10 +298,14 @@ class Depositor:
             if lock.expiry is not None and lock.timestamp < lock.expiry:
                 # A node that takes no call is no better than one that is down.
                 raise OSError(str(error)) from None
-            self.record.update(claimed=None)
+            self.record.update(claimed=None, revealed=None)
             if block is None:
                 return None
             outcome.update(status="lost")
+        refunded = self.refunded()
+        if refunded is not None:
+            # A refund that was on its way before the claim has won as well. The operators have to settle that.
+            outcome.update(refund=refunded[0]["txid"])
         log("depositor", outcome["status"].upper(), **outcome)
         return outcome
 
@@ -308,8 +329,9 @@ class Depositor:
     def send_refund(self):
         refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee)
         if not self.watch.pending(refund["txid"]):
-            # The node would refuse it at the fee that it counts below.
-            set_fee_delta(self.rpc, refund["txid"], 0)
+            # The node may have a payout that pays more, while the ZNN are out of reach. It has to take the refund all
+            # the same, or no peer would hear of it. What the refund is worth to them is for them to judge.
+            set_fee_delta(self.rpc, refund["txid"], COIN)
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
         self.rpc.call("sendrawtransaction", refund["raw"], 0)
         # A node keeps the refund, and refuses a payout that pays less per vB, however much that pays. This party would

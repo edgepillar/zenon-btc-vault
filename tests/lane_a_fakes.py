@@ -152,8 +152,11 @@ class FakeBitcoin:
         if self.refusals and self.refusals.pop(0):
             raise RegtestError("sendrawtransaction: RPC error -26")
         if txid not in self.mempool:
-            if txid.startswith("refund") and self.counted_fee(txid) < 129:
-                raise RegtestError("sendrawtransaction: RPC error -26, below the least fee")
+            if txid.startswith("refund"):
+                # A payout in the mempool pays up to the whole vault.
+                if self.counted_fee(txid) < (TERMS.vault_sats if PAYOUT_TXID in self.mempool else 129):
+                    raise RegtestError("sendrawtransaction: RPC error -26, below the least fee")
+                self.mempool = [known for known in self.mempool if not self.spends(known)]
             self.sent.append(raw)
             self.mempool.append(txid)
         if txid not in self.announced:

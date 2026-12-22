@@ -382,7 +382,7 @@ class OwnNode(BitcoinRPC):
         except RegtestError as error:
             if not wallet or not str(error).endswith("RPC error -18"):
                 raise
-        # The node does not open the party's wallets by itself when it starts.
+        # The node may not have opened the party's wallets when it started.
         with suppress(RegtestError):
             self._ask("loadwallet", wallet)
         return self._ask(method, *params, wallet=wallet, **options)
@@ -405,12 +405,14 @@ def connect(config, terms, timeout=120):
 
 
 def open_wallet(rpc, name, *, blank=False):
+    """Opens the wallet, or makes it, and has the node open it at each start. The node could not open it any more once
+    it had pruned blocks that the wallet has not seen."""
     if name in rpc.call("listwallets"):
         return
     if any(wallet["name"] == name for wallet in rpc.call("listwalletdir")["wallets"]):
-        rpc.call("loadwallet", name)
+        rpc.call("loadwallet", name, True)
     else:
-        rpc.call("createwallet", name, False, blank)
+        rpc.call("createwallet", name, False, blank, None, None, None, True)
 
 
 def require_in_step(rpc, wanted):
@@ -454,7 +456,8 @@ class ChainWatch:
 
     def __init__(self, rpc, height):
         self._rpc, self._start = rpc, max(0, height - REFUND_DELAY)
-        self._blocks, self._pruned = [], False
+        # Whether the node has shown only the header of one of the blocks.
+        self._blocks, self.pruned = [], False
 
     @property
     def tip(self):
@@ -492,12 +495,12 @@ class ChainWatch:
             return self._rpc.call("getblock", name, 1)
         except RegtestError as error:
             require(str(error).endswith("RPC error -1"), str(error))
-            self._pruned = True
+            self.pruned = True
             return {**self._rpc.call("getblockheader", name), "tx": ()}
 
     def require_every_block(self):
         """For a vault that is spent, by nothing that `find` has found."""
-        require_by_now(not self._pruned, "The Bitcoin node has pruned the blocks that show what became of the vault")
+        require_by_now(not self.pruned, "The Bitcoin node has pruned the blocks that show what became of the vault")
 
     def find(self, txid):
         """The height and hash of the block that holds `txid`, or None."""

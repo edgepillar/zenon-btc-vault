@@ -3,7 +3,8 @@
 One node makes the blocks. The other belongs to a party and has that peer
 alone. After a shutdown it comes back with the chain of that time, and from its
 first answer on it must not count as up to date before it has every block. It
-opens the party's wallet once the program needs it. After a crash it has the
+opens the party's wallet when it starts, since it could not do so later: by then
+it may have pruned blocks that the wallet has not seen. After a crash it has the
 vault's funding back from that wallet, but its peer hears of the funding only
 when the program looks for it. A header without its block, which anyone can make
 on Signet, does not stop the program.
@@ -23,7 +24,8 @@ from tests.lane_a_counterparty import Operator
 from tests.lane_a_operators import COINS, Bitcoind, wait_until
 from tests.regtest_lane_a_operators import Regtest
 
-MISSED_BLOCKS = 200
+# Bitcoin Core keeps the last 288 blocks.
+MISSED_BLOCKS = 700
 
 
 def in_step(rpc):
@@ -61,11 +63,13 @@ def run(bitcoind, directory):
                 return chain.call("getblockcount")
             except (OSError, RegtestError):
                 return None
-        miner, party = start(network.outsider_options(here)), start(network.party_options("127.0.0.1"))
+        miner = start(network.outsider_options(here))
+        party = start([*network.party_options("127.0.0.1"), "-prune=1", "-fastprune"])
         chain = BitcoinRPC(miner.rpc_port, miner.cookie)
         network.open(chain)
         own = connect({"rpc_port": party.rpc_port, "cookie": party.cookie}, network.terms)
         open_wallet(own, WALLET)
+        own.call("createwallet", "stays-closed")
         address = own.call("getnewaddress", "", "bech32m", wallet=WALLET)
         network.purse.pay({address: COINS["depositor"]})
         network.mine()
@@ -83,6 +87,15 @@ def run(bitcoind, directory):
         require(older, "The node never showed its old chain")
         print(f"PASS: {older} looks at a node that missed {MISSED_BLOCKS} blocks came too early, and none was believed",
               flush=True)
+        own.call("pruneblockchain", answers() - 288)
+        require(own.call("listwallets") == [WALLET], "The node did not open the party's wallet")
+        try:
+            own.call("loadwallet", "stays-closed")
+        except RegtestError as error:
+            require(str(error).endswith("RPC error -4"), str(error))
+        else:
+            raise RegtestError("The node had not pruned the blocks that the other wallet lacks")
+        print("PASS: the node had the party's wallet open, and could not open one that had stayed closed", flush=True)
 
         # The coin has to be on the disk, and nobody may hear of the funding before the crash.
         party.stop()
