@@ -221,6 +221,24 @@ class DepositorTests(DepositorTestCase):
         fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000, TERMS.vault_sats - 330]
         self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
 
+    def test_after_days_away_it_takes_its_refund_without_the_blocks_that_its_node_has_pruned(self):
+        self.signer.combine("0a" * 66, "b1" * 32)
+        self.bitcoin.mine_empty(600)
+        self.bitcoin.pruned = 400
+        self.steps = [lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual(self.program(round="0a" * 66, ptlc_id=PTLC_ID).run()["txid"], refund(FIRST_FEE))
+        # If the vault is spent, the pruned blocks could say by what.
+        self.again()
+        self.signer.combine("0a" * 66, "b1" * 32)
+        self.bitcoin.mine(PAYOUT_TXID)
+        self.bitcoin.mine_empty(600)
+        self.bitcoin.pruned = 400
+        self.steps = [None, None]
+        with self.assertRaisesRegex(AssertionError, "still waits"):
+            self.program(round="0a" * 66, ptlc_id=PTLC_ID).run()
+        self.assertEqual((self.reasons("WAITING"), self.bitcoin.sent),
+                         (["The Bitcoin node has pruned the blocks that show what became of the vault"], []))
+
     def test_a_node_that_does_not_estimate_fees_does_not_keep_the_refund_back(self):
         """With -blocksonly it refuses the question."""
         self.bitcoin.estimatesmartfee = Mock(side_effect=RegtestError("estimatesmartfee: RPC error -32603"))

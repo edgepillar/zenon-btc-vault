@@ -5,7 +5,8 @@ alone. After a shutdown it comes back with the chain of that time, and from its
 first answer on it must not count as up to date before it has every block. It
 opens the party's wallet once the program needs it. After a crash it has the
 vault's funding back from that wallet, but its peer hears of the funding only
-when the program looks for it.
+when the program looks for it. A header without its block, which anyone can make
+on Signet, does not stop the program.
 """
 
 import argparse
@@ -69,6 +70,11 @@ def run(bitcoind, directory):
         network.purse.pay({address: COINS["depositor"]})
         network.mine()
         catch_up(own, answers())
+
+        own.call("submitheader", chain.call("generateblock", "raw(51)", [], False)["hex"][:160])
+        info = own.call("getblockchaininfo")
+        require(info["headers"] == info["blocks"] + 1 and in_step(own), "A header without its block stops the program")
+        print("PASS: the node counts as up to date although it knows a header without its block", flush=True)
 
         party.stop()
         chain.call("generatetodescriptor", MISSED_BLOCKS, "raw(51)", timeout=60)

@@ -402,18 +402,20 @@ def open_wallet(rpc, name, *, blank=False):
 
 
 def require_in_step(rpc, wanted):
-    """The node has every block that its peers know, and `wanted` peers have shown it their chain.
+    """The node has every block that most of its peers know, and `wanted` peers have shown it the same chain.
 
     A node that was off or cut off still shows the chain of that time. It would hide that the refund has become
     possible, or that a block holds it. A peer that the node did not choose itself does not count, since anyone can
-    connect to it and keep newer blocks to themselves.
+    connect to it and keep newer blocks to themselves. A single peer that knows a longer chain does not count either: on
+    Signet anyone can make the header of a block that does not exist, because the signature is in the block.
     """
-    chain, now = rpc.call("getblockchaininfo"), time.time()
-    require_by_now(chain["headers"] == chain["blocks"], "The Bitcoin node lacks the latest blocks")
+    blocks, now = rpc.call("getblockcount"), time.time()
     # A new peer has shown nothing yet. One that got the last blocks from this node does not announce them in return.
-    count = sum(not peer["inbound"] and now - peer["lastrecv"] <= PEER_SILENCE_SECONDS and
-                peer["synced_headers"] >= chain["blocks"] - REFUND_DELAY for peer in rpc.call("getpeerinfo"))
-    require_by_now(count >= wanted, "Too few peers confirm the Bitcoin node's chain")
+    lead = [peer["synced_headers"] - blocks for peer in rpc.call("getpeerinfo")
+            if not peer["inbound"] and now - peer["lastrecv"] <= PEER_SILENCE_SECONDS]
+    ahead, equal = sum(blocks > 0 for blocks in lead), sum(-REFUND_DELAY <= blocks <= 0 for blocks in lead)
+    require_by_now(ahead == 0 or ahead < equal, "The Bitcoin node lacks the latest blocks")
+    require_by_now(equal >= wanted, "Too few peers confirm the Bitcoin node's chain")
 
 
 def confirmed_output(rpc, outpoint):
@@ -440,7 +442,7 @@ class ChainWatch:
 
     def __init__(self, rpc, height):
         self._rpc, self._start = rpc, max(0, height - REFUND_DELAY)
-        self._blocks = []
+        self._blocks, self._pruned = [], False
 
     @property
     def tip(self):
@@ -464,12 +466,26 @@ class ChainWatch:
         while self._blocks and not self._in_chain(self._blocks[-1][0]):
             self._blocks.pop()
         while self.tip < self._rpc.call("getblockcount"):
-            block = self._rpc.call("getblock", self._rpc.call("getblockhash", self.tip + 1), 1)
+            block = self._block(self._rpc.call("getblockhash", self.tip + 1))
             if self._blocks and block["previousblockhash"] != self._blocks[-1][0]:
                 # The chain has changed since the last call.
                 self._blocks.pop()
             else:
                 self._blocks.append((block["hash"], frozenset(block["tx"]), block["time"]))
+
+    def _block(self, name):
+        """A block, or only its header if the node has pruned it. A party that was away for days needs none of these
+        blocks as long as the vault is unspent."""
+        try:
+            return self._rpc.call("getblock", name, 1)
+        except RegtestError as error:
+            require(str(error).endswith("RPC error -1"), str(error))
+            self._pruned = True
+            return {**self._rpc.call("getblockheader", name), "tx": ()}
+
+    def require_every_block(self):
+        """For a vault that is spent, by nothing that `find` has found."""
+        require_by_now(not self._pruned, "The Bitcoin node has pruned the blocks that show what became of the vault")
 
     def find(self, txid):
         """The height and hash of the block that holds `txid`, or None."""
