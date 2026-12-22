@@ -18,7 +18,10 @@ from regtest_taproot import (
     sign_refund,
     sign_sponsor,
 )
-from vault_evidence.lane_a_timing import DisclosureBudget, ZenonLockObservation, require_disclosure_window
+from vault_evidence.lane_a_timing import (
+    TRUC_CHILD_VSIZE, DisclosureBudget, ZenonLockObservation, require_disclosure_window, require_fee_reserve,
+    unpinnable_fee,
+)
 from vault_evidence.proofs import read_json
 from vault_evidence.regtest_release import prepare_taproot_registration
 
@@ -41,7 +44,7 @@ def run_freshness_controls(rpc, withdrawal, funding, observations):
             original.expiry is not None and original.expiry == replacement.expiry and
             original.lock_sha256 == replacement.lock_sha256 and reclaimed.expiry is None,
             "Expected the same lock on competing frontiers followed by its confirmed refund")
-    budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
+    budget = DisclosureBudget(funding_confirmations=3, bitcoin_inclusion_blocks=2, payout_confirmations=2,
                               bitcoin_wait_seconds=20, zenon_claim_seconds=10, bitcoin_block_seconds=5)
 
     def check(approved, observe):
@@ -65,7 +68,7 @@ def run_controls(rpc, zenon_observations, reorg_observations):
             early.height < cutoff.height and early.momentum_hash != cutoff.momentum_hash and
             early.timestamp < cutoff.timestamp < cutoff.expiry,
             "Expected two confirmed observations of the same open PTLC")
-    budget = DisclosureBudget(bitcoin_inclusion_blocks=2, payout_confirmations=2,
+    budget = DisclosureBudget(funding_confirmations=3, bitcoin_inclusion_blocks=2, payout_confirmations=2,
                               bitcoin_wait_seconds=40, zenon_claim_seconds=20, bitcoin_block_seconds=5)
     require(cutoff.expiry - cutoff.timestamp == budget.bitcoin_wait_seconds + budget.zenon_claim_seconds,
             "The Zenon cutoff fixture must land on the exact budget boundary")
@@ -89,7 +92,11 @@ def run_controls(rpc, zenon_observations, reorg_observations):
         return require_disclosure_window(rpc, withdrawal, funding, approved_lock=observation,
                                          observe_lock=lambda _: observation, budget=budget)
 
-    rpc.call("generatetoaddress", 2, miner)
+    # The funding needs three confirmations before the secret may become public.
+    for _ in range(2):
+        require_refusal(lambda: check_window(early),
+                        "The vault's funding is not buried deeply enough to reveal the secret")
+        rpc.call("generatetoaddress", 1, miner)
     require(check_window(early) == funding.height + 2, "Expected an open window on both chains")
     require_refusal(lambda: check_window(cutoff), "Zenon claim budget reaches PTLC expiration")
     print(f"PASS: Zenon refused at {cutoff.expiry - cutoff.timestamp} seconds remaining", flush=True)
@@ -203,6 +210,56 @@ def run_payout_reorganization(rpc):
     print(f"PASS: the depositor refund won at block {bitcoin['refundHeight']} after payout reorganization", flush=True)
 
 
+def run_hostile_anchor(rpc):
+    """A stranger's child on the payout's anchor raises the fee that the counterparty needs, up to a known limit."""
+    registered, bitcoin = prepare_taproot_registration(rpc)
+    withdrawal, miner = registered.withdrawal, bitcoin["miner"]
+    rpc.call("createwallet", "stranger")
+    change = rpc.call("getnewaddress", "", "bech32m", wallet="stranger")
+    coin = fund_vault(rpc, change, amount_sats=SPONSOR_SATS, wallet="miner")
+    rpc.call("generatetoaddress", 1, miner)
+    raw = registered.release_signed_transaction(withdrawal)
+    decoded = rpc.call("decoderawtransaction", raw)
+    parent, parent_vsize = decoded["txid"], decoded["vsize"]
+
+    def vsize(child):
+        return rpc.call("decoderawtransaction", child)["vsize"]
+
+    def own(fee):
+        return sign_sponsor(rpc, parent, bitcoin["sponsor"], bitcoin["relayer"], fee)
+
+    def hostile(fee, padding):
+        return sign_sponsor(rpc, parent, coin, change, fee, wallet="stranger", padding_bytes=padding)
+
+    padding = 700
+    padding += TRUC_CHILD_VSIZE - vsize(hostile(2_000, padding))
+    require(vsize(hostile(2_000, padding)) == TRUC_CHILD_VSIZE, "Expected the largest TRUC child")
+    own_vsize = vsize(own(2_000))
+    # Suppose ten sats per vB confirm in time. The stranger's package reaches the node first and pays just less.
+    feerate = 10
+    hostile_fee = (parent_vsize + TRUC_CHILD_VSIZE) * feerate - 1
+    submit_release_package(rpc, raw, hostile(hostile_fee, padding), hostile_fee)
+    ordinary = 3 * feerate * (parent_vsize + own_vsize)
+    refused = mempool_result(rpc, own(ordinary))
+    require(not refused["allowed"] and refused["reject-reason"].startswith("insufficient fee"),
+            "The node replaced a hostile child for a fee below its own")
+    fee = require_fee_reserve(SPONSOR_SATS, parent_vsize, own_vsize, feerate)
+    ours = rpc.call("sendrawtransaction", own(fee))
+    require(set(rpc.call("getrawmempool")) == {parent, ours}, "Expected our child in the hostile child's place")
+    # Now ours came first. Another child can replace it only by paying the payout's package a better rate.
+    slower = mempool_result(rpc, hostile(2 * fee, padding))
+    require(not slower["allowed"] and slower["reject-reason"].startswith("replacement-failed"),
+            "A child that slows the payout replaced ours")
+    faster = unpinnable_fee(parent_vsize, 0, fee / (parent_vsize + own_vsize), 0) + TRUC_CHILD_VSIZE
+    require(mempool_result(rpc, hostile(faster, padding))["allowed"],
+            "Expected a child that pays the payout more to be free to replace ours")
+    block, = rpc.call("generatetoaddress", 1, miner)
+    require(set(rpc.call("getblock", block)["tx"][1:]) == {parent, ours}, "Expected the payout with our child")
+    require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
+    print(f"PASS: a hostile {TRUC_CHILD_VSIZE} vB child refused an ordinary fee of {ordinary} sats, and "
+          f"{fee} sats outbid it", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bitcoind", type=Path)
@@ -213,14 +270,17 @@ def main():
     require(args.datadir.is_dir() and not any(args.datadir.iterdir()), "Use an existing empty data directory")
     timing = args.datadir / "timing"
     reconciliation = args.datadir / "reconciliation"
-    timing.mkdir(mode=0o700)
-    reconciliation.mkdir(mode=0o700)
+    anchor = args.datadir / "anchor"
+    for directory in (timing, reconciliation, anchor):
+        directory.mkdir(mode=0o700)
     observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_observations, 4_096)]
     reorg_observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_reorg_observations, 4_096)]
     with start_regtest(args.bitcoind, timing) as rpc:
         run_controls(rpc, observations, reorg_observations)
     with start_regtest(args.bitcoind, reconciliation) as rpc:
         run_payout_reorganization(rpc)
+    with start_regtest(args.bitcoind, anchor) as rpc:
+        run_hostile_anchor(rpc)
 
 
 if __name__ == "__main__":

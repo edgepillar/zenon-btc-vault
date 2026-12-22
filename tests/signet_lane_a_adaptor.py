@@ -54,6 +54,7 @@ from tests.regtest_lane_a_adaptor import (
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
     AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+    require_fee_reserve,
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
@@ -66,29 +67,33 @@ AGREED_AMOUNTS = {"payout": "12345", "refund": "23456"}
 # 1 sat/vB, so the pilot pays 2 sat/vB or a little more and keeps every
 # output above the 330-sat dust limit of a Taproot output, also once its
 # return has paid its own fee. One run funds two vaults and the sponsor coin,
-# about 4,800 sats with the fee. All but the fees, which come to about 2,500
-# sats, returns to the pilot's address, so a faucet's coin pays for three runs.
+# about 5,000 sats with the fee. All but the fees, which come to about 2,800
+# sats, returns to the pilot's address.
 VAULT_SATS = 1_200
-SPONSOR_SATS = 1_700
+SPONSOR_SATS = 1_900
 FUNDING_FEE_RATE = 2
-# The package of the TRUC parent and its P2A child is about 280 vB. The first
-# child pays little more than the 1 sat/vB that older nodes ask for, and its
-# replacement more than three times as much.
+# The first child pays little more than the 1 sat/vB that older nodes ask for.
+# Its replacement pays the least fee that no other child on the payout's
+# anchor can outlast at Signet's 1 sat/vB, about four times as much.
+PARENT_VSIZE, CHILD_VSIZE = 124, 153
 CHILD_FEE_SATS = 300
-BUMPED_FEE_SATS = 1_000
+PAYOUT_FEE_RATE = 1
+BUMPED_FEE_SATS = require_fee_reserve(SPONSOR_SATS, PARENT_VSIZE, CHILD_VSIZE, PAYOUT_FEE_RATE)
 # The first package's time to reach the network before the fee bump.
 RELAY_SECONDS = 60
 # The CSV refund's script-path spend is about 130 vB.
 REFUND_FEE_SATS = 300
 FEE_MARGIN_SATS = 900
 NEEDED_SATS = 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS
-# What the second pilot left at its address: relayer, refund and payout.
-REHEARSAL_COINS = (576, 2_200, 2_276)
-# The payout budget: the package should confirm within three Signet blocks,
-# planned at twice the ten-minute target each, and the recipient then has a
+# What the third pilot left at its address, and one faucet's coin.
+REHEARSAL_COINS = (476, 900, 976, 10_000)
+# What the counterparty plans for before it reveals the secret: the funding has
+# two confirmations, and the package then confirms within three Signet blocks.
+# The wait counts from the lock, at the funding's first confirmation, so it
+# covers four blocks at twice the ten-minute target. The recipient then has a
 # quarter of an hour for the Zenon unlock.
-BUDGET = DisclosureBudget(bitcoin_inclusion_blocks=3, payout_confirmations=1, bitcoin_wait_seconds=3_600,
-                          zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
+BUDGET = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=3, payout_confirmations=1,
+                          bitcoin_wait_seconds=4_800, zenon_claim_seconds=900, bitcoin_block_seconds=1_200)
 # What the depositor plans for before it signs: its refund confirms in one of
 # its first three valid blocks, blocks come every twenty minutes on average,
 # and in one case of a million they take still longer. That comes to about
@@ -335,6 +340,10 @@ def pay_out(rpc, blocks, vault, lock, sponsor):
         require(check == {"point": vault.point, "presig": signed["presig"], "spend": vault.spend},
                 "The kept adaptor signature belongs to another round")
         require(observer("verify", **check) == {"verified": True}, "The adaptor signature did not verify")
+        sizes = [rpc.call("decoderawtransaction", tx)["vsize"] for tx in (signed["invalid_tx"], bumped)]
+        require(sizes == [PARENT_VSIZE, CHILD_VSIZE], "The payout package has another size than the fees assume")
+        blocks.wait(lambda tip: tip - vault.funding.height + 1 >= BUDGET.funding_confirmations,
+                    FUNDING_TIMEOUT_SECONDS, "the funding's confirmations")
         require_disclosure_window(rpc, vault.withdrawal, vault.funding, approved_lock=lock,
                                   observe_lock=lambda _: lock, budget=BUDGET, genesis=blocks.genesis)
         raw = counterparty("adapt", pubnonce=nonce)["tx"]

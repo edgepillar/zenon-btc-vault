@@ -173,7 +173,12 @@ the previous one. The test took 5,950 seconds, and fees came to 2,700 sats.
   first pilot the depositor reached the counterparty over plain loopback TCP.
   In the second it used mutual TLS across a network namespace, and in the third
   the counterparty was also another user. The two still shared a kernel.
-- **Next run needs coins.** A run needs 5,000 sats at the pilot's address. It
+- **A thin disclosure margin.** All three runs revealed the secret at the
+  funding's first confirmation. Their fee children paid 600 to 1,200 sats, less
+  than the 1,277 that outbid the largest hostile child at Signet's 1 sat/vB. No
+  such child appeared. The counterparty now
+  [checks both first](architecture-decisions.md#lane-a-disclosure).
+- **Next run needs coins.** A run needs 5,200 sats at the pilot's address. It
   holds 2,352, so the next one needs another faucet coin.
 
 The Lane A workflow rehearses the same flow on a private regtest node on

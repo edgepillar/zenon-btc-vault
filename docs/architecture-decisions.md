@@ -289,6 +289,41 @@ online, send its refund at maturity with a fee that confirms, and claim the ZNN
 as soon as a payout appears in the mempool. A longer lock costs the
 counterparty time, since its ZNN stays locked if the swap fails.
 
+## Lane A disclosure
+
+Completing the payout makes the secret public. The depositor can read it from
+the mempool and claim the ZNN at once, and from then on it gains if the payout
+does not confirm before its refund matures. So the counterparty makes three
+checks before it completes the payout:
+
+- **The funding is buried.** The depositor controls the coins that paid the
+  vault. If the funding block left the chain after the disclosure, it could spend
+  them elsewhere and keep the ZNN as well. The fixtures ask for two or three
+  confirmations.
+- **The payout fits before the refund.** Its planned blocks for inclusion and
+  confirmation must end before the refund can enter a block.
+- **The fee can be raised far enough.** Anyone can spend the payout's anchor, so
+  a stranger, or the depositor, can attach a child of its own.
+
+The third check follows from what Bitcoin Core 32.1 does with two competing
+children. If ours arrives first, another child replaces it only by paying the
+package a better rate, which speeds up the payout. If the other arrives first,
+ours has to pay more sats in all, whatever its rate. A TRUC child can have 1,000
+vB. In the regtest, such a child paid just under 10 sat/vB for its package, and
+the node refused ours at 30 sat/vB, 8,310 sats, but took it at 11,393. The
+counterparty's own node would not show the other child, only blocks without the
+payout.
+
+The sponsor coin must therefore cover a fee for the payout and 1,000 vB at the
+rate that confirms in time, about four times the ordinary fee. Nothing larger
+can hold the payout back: a package that paid that rate would confirm it at the
+stranger's cost.
+[Fee and depth checks](../vault_evidence/lane_a_timing.py) ·
+[Hostile child scenario](../tests/regtest_lane_a_timing.py)
+
+A deeper funding and more time for the payout need a longer CSV delay, and that
+needs a [longer Zenon lock](#lane-a-lock-order).
+
 ## Lane A adaptor backend
 
 This section evaluates `libsecp256k1-zkp` as a candidate for the
