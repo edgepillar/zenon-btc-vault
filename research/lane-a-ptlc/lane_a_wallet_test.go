@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -71,17 +72,24 @@ func newLaneAWallet(chain *operatorsChain, znn, qsr uint64) *laneAWallet {
 		executable, "-rpc", chain.url, "-chain", strconv.FormatUint(operatorsChainID, 10), "-keyfile", key,
 		"-password-file", password, "-state", home, "-poll", "5ms", "-patience", "3s"}}
 	if payment := chain.fund(address, znn, qsr); payment != nil {
-		received := make(chan error, 1)
-		go func() {
-			received <- exec.Command(executable, append(w.command[1:], "-receive", payment.String())...).Run()
-		}()
-		if err := awaitMomentums(chain, received); err != nil {
+		if err := awaitMomentums(chain, w.receive(payment)); err != nil {
 			t.Fatalf("receive the ZNN: %v", err)
 		}
 	}
 	w.start(operatorsChainID)
 	t.Cleanup(func() { w.stop() })
 	return w
+}
+
+// receive adds a payment to the wallet's account, while the wallet itself does
+// not run.
+func (w *laneAWallet) receive(payment *types.Hash) <-chan error {
+	command := exec.CommandContext(w.chain.ctx, w.command[0],
+		append(slices.Clip(w.command[1:]), "-receive", payment.String())...)
+	command.Stderr = operatorsLog{w.chain.t}
+	received := make(chan error, 1)
+	go func() { received <- command.Run() }()
+	return received
 }
 
 // awaitMomentums makes Momentums until the answer is there.
@@ -494,9 +502,29 @@ func TestVaultLaneAWalletPeers(t *testing.T) {
 	}
 	t.Parallel()
 	chain := newOperatorsChain(t.Context(), t, laneAPace)
-	w := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR)
+	w := newLaneAWallet(chain, operatorsAmount, operatorsQSR)
 	own := chain.join("party")
 	w.restart("-rpc", own.url, "-patience", "300ms")
+
+	// The node has no peers when the wallet receives the ZNN for a second lock.
+	payment := chain.fund(w.address, operatorsAmount, operatorsQSR)
+	own.follow(chain)
+	own.restart()
+	w.stop()
+	received := w.receive(payment)
+	for !own.AccountPool().HasUncommittedBlocks(w.address) {
+		select {
+		case err := <-received:
+			t.Fatalf("receive without the network: %v", err)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	own.follow(chain)
+	if err := awaitMomentums(chain, received); err != nil {
+		t.Fatalf("receive what the network has left out: %v", err)
+	}
+	w.start(operatorsChainID)
+
 	// unheard asks for something while the node has no peers, and gives the block that the wallet makes.
 	unheard := func(op string, fields laneAFields) *nom.AccountBlock {
 		t.Helper()
@@ -580,8 +608,8 @@ func TestVaultLaneAWalletView(t *testing.T) {
 		maps.Copy(answer.Header(), late.Header())
 		_, _ = answer.Write(late.Body.Bytes())
 	})
+	views := []laneAFields{locker.insist("observe", laneAFields{"ptlc_id": id})}
 	unlocked := recipient.send("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})
-	var views []laneAFields
 	for open := true; open; {
 		view := locker.insist("observe", laneAFields{"ptlc_id": id})
 		views, open = append(views, view), view["expiry"] != nil
@@ -594,9 +622,6 @@ func TestVaultLaneAWalletView(t *testing.T) {
 		if open := view["expiry"] != nil; open != (view["height"].(float64) < float64(closed)) {
 			t.Fatalf("the lock was closed at %d, and the wallet said: %v", closed, view)
 		}
-	}
-	if len(views) < 2 {
-		t.Fatal("the wallet has not seen the lock open")
 	}
 }
 

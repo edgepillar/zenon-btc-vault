@@ -802,7 +802,7 @@ func run() error {
 	passwordFile := flag.String("password-file", "", "a file with the key file's password")
 	state := flag.String("state", "", "a private directory for the blocks that the wallet signs")
 	create := flag.Bool("create", false, "make the key file, print its address and stop")
-	payment := flag.String("receive", "", "add the payment with this hash to the account and stop")
+	payment := flag.String("receive", "", "add the payment with this hash to the account, however long that takes, and stop")
 	poll := flag.Duration("poll", time.Second, "how often to look at the node")
 	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums")
 	flag.Parse()
@@ -845,13 +845,27 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		received, err := p.receive(hash)
+		return p.await(hash)
+	}
+	return p.serve(os.Stdin, os.Stdout)
+}
+
+// await receives a payment, however long that takes, and says what it waits
+// for. It prints the block that added the payment to the account.
+func (p *account) await(payment types.Hash) error {
+	for reason := ""; ; time.Sleep(p.poll) {
+		received, err := p.receive(payment)
 		if err == nil {
 			fmt.Println(received)
 		}
-		return err
+		if !errors.As(err, new(later)) {
+			return err
+		}
+		if reason != err.Error() {
+			reason = err.Error()
+			fmt.Fprintln(os.Stderr, "lane-a-wallet: waiting:", reason)
+		}
 	}
-	return p.serve(os.Stdin, os.Stdout)
 }
 
 func createKey(path, password string) error {
