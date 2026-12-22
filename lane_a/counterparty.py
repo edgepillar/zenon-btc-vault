@@ -249,7 +249,7 @@ class Counterparty:
             outcome = {"status": "paid", "txid": self.payout_txid, "height": block[0], "block": block[1], "fee": fee}
             log("counterparty", "PAID", **outcome)
             return outcome
-        if vault is None and self.watch.find(self.outpoint["txid"]) is not None:
+        if vault is None and self.watch.find(self.outpoint["txid"]) is not None and not self.watch.pruned:
             # A block that came in between could hold the funding or the payout itself.
             require_by_now(self.rpc.call("getbestblockhash") == tip, "The Bitcoin tip moved during the check")
             # Giving up is final, so the refund first has to be as deep as the funding had to be.

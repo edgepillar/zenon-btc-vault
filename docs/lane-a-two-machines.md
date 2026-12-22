@@ -118,11 +118,11 @@ are those of the [Signet pilots](lane-a-signet-pilot.md):
 ```
 
 `feerate` is in sats per vB. The payout and the refund start with it or, if the
-party's node expects a higher one, with that. The depositor signs only if its
-node expects at most the vault's sats divided by 4,444, here two sats per vB.
-The answer to `bitcoin-cli -signet estimatesmartfee 3` says what it expects, in
-BTC per 1,000 vB. If that is more than 0.00002, choose a larger vault.
-[Lock order](architecture-decisions.md#lane-a-lock-order) and
+party's node expects a higher one, with that. The depositor pays for the vault
+and signs only if its node expects at most the vault's sats divided by 4,444,
+here two sats per vB. The answer to `bitcoin-cli -signet estimatesmartfee 3`
+says what it expects, in BTC per 1,000 vB. If that is more than 0.00002, choose
+a larger vault. [Lock order](architecture-decisions.md#lane-a-lock-order) and
 [disclosure](architecture-decisions.md#lane-a-disclosure) explain the two
 budgets.
 

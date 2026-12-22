@@ -455,6 +455,13 @@ class FundingTests(DepositorTestCase):
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
 
+    def test_while_it_would_not_sign_it_does_not_fund_a_vault(self):
+        self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.001"}
+        self.steps = [None, self.bitcoin.feerates.clear, self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
+        self.answers["hello"] = lambda: self.assertEqual(self.bitcoin.feerates, {}) or HELLO
+        self.assertEqual(self.start(self.record()).run()["status"], "claimed")
+        self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
+
     def test_an_invalid_introduction_costs_nothing(self):
         for name, value, reason in (
             ("counterparty_key", "04" + "c0" * 32, "Invalid"), ("base_point", "7a" * 32, "Invalid"),

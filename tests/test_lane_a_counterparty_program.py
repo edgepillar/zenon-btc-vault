@@ -494,6 +494,24 @@ class PayoutTests(CounterpartyTestCase):
                 self.assertEqual((self.resume(sent=True)["status"], self.bitcoin.sent), ("reclaimed", []))
                 self.assertEqual(self.reasons("WAITING"), reasons)
 
+    def test_a_block_that_its_node_cannot_show_is_no_refund(self):
+        """Nodes write blocks as they arrive, and prune whole files. The funding's block can stay longer."""
+        self.bitcoin.mine()
+        self.bitcoin.mine(PAYOUT_TXID)
+        missing, getblock = self.bitcoin.getbestblockhash(), self.bitcoin.getblock
+
+        def show(block, verbosity):
+            if block == missing:
+                raise RegtestError("getblock: RPC error -1")
+            return getblock(block, verbosity)
+        self.bitcoin.getblock = show
+        self.zenon.vanish()
+        self.steps = [self.bitcoin.mine, None, None]
+        with self.assertRaisesRegex(AssertionError, "still waits"):
+            self.resume(sent=True, fee=FIRST_FEE)
+        self.assertEqual(self.reasons("WAITING"),
+                         ["The Bitcoin node has pruned the blocks that show what became of the vault"])
+
     def test_after_a_crash_while_locking_the_wallet_knows_the_lock(self):
         for down in (False, True):
             with self.subTest(down=down):

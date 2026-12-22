@@ -8,11 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lane_a.swap import (
     ChainWatch, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet,
-    close_lock, compressed_key, hexadecimal, payout_transaction, require_in_step, taproot_script, transaction_id,
+    close_lock, compressed_key, hexadecimal, open_wallet, payout_transaction, require_in_step, taproot_script,
+    transaction_id,
 )
 from lane_a.timing import NotYet
 from regtest import RegtestError
@@ -200,6 +201,22 @@ class CloseLockTests(unittest.TestCase):
         with patch("lane_a.swap.time.sleep", lambda _: steps.pop(0)()):
             block = close_lock(zenon, PTLC_ID, lambda: zenon.unlock(PTLC_ID, "5e"), 31, Patience("depositor", 1))
         self.assertEqual((block, zenon.closings, steps), ("another", 1, []))
+
+
+class OpenWalletTests(unittest.TestCase):
+    def test_the_node_opens_the_wallet_at_each_start_from_then_on(self):
+        for present, known, blank, opened in (
+            (["depositor"], ["depositor"], False, None), ([], ["other", "depositor"], False, ("loadwallet", True)),
+            ([], ["other"], False, ("createwallet", False, False, None, None, None, True)),
+            (["other"], [], True, ("createwallet", False, True, None, None, None, True)),
+        ):
+            with self.subTest(present=present, known=known):
+                rpc = Mock()
+                answers = {"listwallets": present, "listwalletdir": {"wallets": [{"name": name} for name in known]}}
+                rpc.call.side_effect = lambda method, *_: answers.get(method)
+                open_wallet(rpc, "depositor", blank=blank)
+                calls = [call.args for call in rpc.call.call_args_list if call.args[0] not in answers]
+                self.assertEqual(calls, [] if opened is None else [(opened[0], "depositor", *opened[1:])])
 
 
 class OwnNodeTests(unittest.TestCase):

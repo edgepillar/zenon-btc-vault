@@ -87,8 +87,11 @@ class Depositor:
         """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
         if "point" in self.record:
             return
-        # Without a view of the Zenon chain, the BTC would only go into the vault to come back with the refund.
-        self.patience.until(lambda: self.require_zenon_in_step(self.zenon.timestamp()), (NotYet, OSError))
+        def could_sign():
+            self.require_way_for_the_refund()
+            return self.require_zenon_in_step(self.zenon.timestamp())
+        # Otherwise the BTC would only go into the vault to come back with the refund.
+        self.patience.until(could_sign, (NotYet, OSError))
         refund_wif = synthetic_wif()
         refund_key = public_key(self.rpc, refund_wif)
         with self.signer() as signer:
