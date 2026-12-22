@@ -447,6 +447,18 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, *self.reclaim_steps()]
         self.assertEqual((self.resume()["status"], self.opened["payout"]), ("reclaimed", None))
 
+    def test_after_days_away_it_reclaims_the_lock_without_the_blocks_that_its_node_has_pruned(self):
+        for spent, reasons in ((False, [TOO_LATE]), (True, [
+                "The Bitcoin node has pruned the blocks that show what became of the vault"])):
+            with self.subTest(spent=spent):
+                self.again()
+                self.bitcoin.mine(*["refund-1"] * spent)
+                self.bitcoin.mine_empty(600)
+                self.bitcoin.pruned = 400
+                self.steps = [None, *self.reclaim_steps()]
+                self.assertEqual((self.resume(sent=True)["status"], self.bitcoin.sent), ("reclaimed", []))
+                self.assertEqual(self.reasons("WAITING"), reasons)
+
     def test_after_a_crash_while_locking_the_wallet_knows_the_lock(self):
         for down in (False, True):
             with self.subTest(down=down):

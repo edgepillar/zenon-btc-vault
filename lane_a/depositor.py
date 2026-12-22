@@ -245,7 +245,9 @@ class Depositor:
                 log("depositor", "REFUNDED", **outcome)
                 return outcome
         funding = confirmed_output(self.rpc, self.outpoint)
-        if funding is not None and self.watch.tip + 1 >= funding.height + REFUND_DELAY:
+        if funding is None:
+            self.watch.require_every_block()
+        elif self.watch.tip + 1 >= funding.height + REFUND_DELAY:
             self.send_refund()
         if unclaimed is not None:
             raise unclaimed

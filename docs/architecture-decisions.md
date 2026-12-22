@@ -411,6 +411,17 @@ peers about the transactions that a wallet gives back to it. So the program
 hands the node its funding, refund or payout again until a block holds it.
 [Check on real nodes](../tests/regtest_lane_a_own_node.py)
 
+Before a party signs or reveals the secret, its node has to know the latest
+block. The peers that the node chose itself decide that: most of them must not
+have shown it a longer chain. The node's own count of headers says nothing. On
+Signet anyone can make the header of a block that does not exist, because the
+signature that such a block needs is in the block and not in the header. One
+such header would stop both parties.
+
+A party that comes back after days may have a node that has pruned the blocks
+since the funding. As long as the vault is unspent it does not need them, and
+takes its refund or reclaims its ZNN.
+
 The [regtest](../tests/lane_a_operators.py) connects three Bitcoin nodes: one
 mines, and each party has one, the counterparty's as the other user in the other
 network namespace. It cuts a party's power after its

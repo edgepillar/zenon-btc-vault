@@ -39,11 +39,13 @@ class FakeBitcoin:
         self.blocks, self.stale, self.made = [], {}, 0
         # What the node has, what the program gave it first, and what its peers have heard of.
         self.mempool, self.sent, self.announced = [], [], []
-        # How each peer differs from one that follows the chain, and the headers whose blocks the node still lacks.
+        # How each peer differs from one that follows the chain, and how many blocks that chain has more than the node.
         self.peers, self.missing = [{}], 0
         self.refusals = []
         # What the node expects a place in that many blocks to cost, in BTC per 1,000 vB.
         self.feerates = {}
+        # The height below which the node has only the headers.
+        self.pruned = 0
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
@@ -90,9 +92,6 @@ class FakeBitcoin:
     def getbestblockhash(self):
         return self.blocks[-1]["hash"]
 
-    def getblockchaininfo(self):
-        return {"blocks": self.getblockcount(), "headers": self.getblockcount() + self.missing}
-
     def getpeerinfo(self):
         known = self.getblockcount() + self.missing
         return [{"inbound": False, "lastrecv": time.time(), "synced_headers": known, **peer} for peer in self.peers]
@@ -102,11 +101,14 @@ class FakeBitcoin:
             return {"height": -1, "confirmations": -1}
         for height, known in enumerate(self.blocks):
             if known["hash"] == block:
-                return {"height": height, "confirmations": len(self.blocks) - height, "time": known["time"]}
+                return {**known, "height": height, "confirmations": len(self.blocks) - height, "tx": None}
         raise RegtestError("getblockheader: RPC error -5")
 
     def getblock(self, block, verbosity):
-        return next(known for known in self.blocks if known["hash"] == block)
+        known = next(known for known in self.blocks if known["hash"] == block)
+        if self.blocks.index(known) < self.pruned:
+            raise RegtestError("getblock: RPC error -1")
+        return known
 
     def gettxout(self, txid, vout, with_mempool):
         height = self.height_of(txid)

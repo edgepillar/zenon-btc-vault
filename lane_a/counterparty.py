@@ -260,6 +260,8 @@ class Counterparty:
         lock = self.lock_state()
         if lock == "expired":
             return self.reclaim("The payout did not confirm before the lock expired")
+        if vault is None:
+            self.watch.require_every_block()
 
         # A lock that is gone after a first attempt to send the payout is one that the depositor has opened. The BTC
         # is then due, however late it is.

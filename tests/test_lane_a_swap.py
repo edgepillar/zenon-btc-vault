@@ -269,8 +269,13 @@ class OwnNodeTests(unittest.TestCase):
                               (({}, new, silent, stranger), 2)):
             with self.subTest(peers=peers), self.assertRaisesRegex(NotYet, "Too few peers"):
                 check(*peers, wanted=wanted)
-        with self.assertRaisesRegex(NotYet, "lacks the latest blocks"):
-            check({}, {}, missing=1)
+        # Most peers decide what the latest block is. One of them, or a stranger, can show a header without a block.
+        longer = {"synced_headers": 102}
+        check(longer, {}, {}, wanted=2)
+        check({**stranger, **longer}, {**stranger, **longer}, {})
+        for peers, missing in ((({}, {}), 1), ((longer,), 0), ((longer, {}), 0), ((longer, longer, {}, new, silent), 0)):
+            with self.subTest(peers=peers, missing=missing), self.assertRaisesRegex(NotYet, "lacks the latest blocks"):
+                check(*peers, missing=missing)
 
 
 class ChainWatchTests(unittest.TestCase):
@@ -300,6 +305,21 @@ class ChainWatchTests(unittest.TestCase):
         with patch.object(FakeBitcoin, "getblockheader", side_effect=RegtestError("getblockheader: RPC error -1")), \
                 self.assertRaisesRegex(RegtestError, "-1"):
             watch.find("a")
+
+    def test_a_pruned_node_can_tell_nothing_about_a_spent_vault(self):
+        bitcoin = FakeBitcoin()
+        bitcoin.mine("a")
+        bitcoin.mine("b")
+        bitcoin.pruned = 103
+        watch = ChainWatch(bitcoin, 101)
+        self.assertEqual((watch.find("a"), watch.find("b")[0], watch.tip), (None, 103, 103))
+        self.assertTrue(watch.left_out({"sent_at": 102, "time": time.time() - 60}))
+        with self.assertRaisesRegex(NotYet, "has pruned the blocks"):
+            watch.require_every_block()
+        ChainWatch(FakeBitcoin(), 101).require_every_block()
+        with patch.object(FakeBitcoin, "getblock", side_effect=RegtestError("getblock: RPC error -5")), \
+                self.assertRaisesRegex(RegtestError, "-5"):
+            ChainWatch(bitcoin, 101).find("a")
 
     def test_only_a_missing_entry_means_that_nothing_is_pending(self):
         bitcoin = FakeBitcoin()
