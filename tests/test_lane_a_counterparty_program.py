@@ -11,8 +11,8 @@ from tests.lane_a_fakes import (
 )
 
 DEPOSITOR = {"depositor_key": DEPOSITOR_KEY, "refund_key": REFUND_KEY, "zenon_address": ZENON_ADDRESS}
-SPONSOR = {"txid": "5a" * 32, "vout": 0}
-FIRST_FEE, FULL_FEE = 277 * TERMS.feerate, 1_124 * TERMS.feerate + 153
+# The payout and its fee child have 222 vB. Without a rival they pay at most half the vault.
+FIRST_FEE, FEE_LIMIT = 222 * TERMS.feerate, TERMS.vault_sats // 2
 TOO_LATE = "Bitcoin payout confirmation budget reaches CSV maturity"
 REFUNDED, YOUNG_REFUND = "The depositor's refund has taken the vault", "The depositor's refund is not buried yet"
 
@@ -23,25 +23,31 @@ class CounterpartyTestCase(ProgramTestCase):
     def setUp(self):
         super().setUp()
         self.replace(submit_release_package=self.submit,
-                     sign_sponsor=lambda rpc, parent, sponsor, change, fee, **_: f"raw-child-{fee}")
+                     sign_fee_child=lambda rpc, payout, address, fee, **_: f"raw-child-{fee}")
         self.enter(patch("lane_a.counterparty.Vault.derive", return_value=Vault("the-vault", VAULT_SCRIPT)))
-        self.submissions = []
+        # What the node answers to the next attempts, and the fees of all that it was given.
+        self.submissions, self.offered = [], []
 
     def submit(self, rpc, payout, child, fee):
+        """The node takes the payout with its fee child, also again. A new child takes the last one's place."""
+        self.offered.append(fee)
         if self.submissions:
             answer = self.submissions.pop(0)
             if answer is not None:
                 raise answer
-        self.bitcoin.mempool.append(PAYOUT_TXID)
-        self.bitcoin.sent.append(child)
+        self.assertEqual((payout, child), (f"raw-{PAYOUT_TXID}", f"raw-child-{fee}"))
+        self.bitcoin.mempool = [txid for txid in self.bitcoin.mempool if txid in (PAYOUT_TXID, f"child-{fee}")]
+        for raw in (payout, child):
+            self.bitcoin.sendrawtransaction(raw)
 
-    def program(self, record=None, **values):
+    def fees(self):
+        """The fees with which the node took the payout, one after the other."""
+        return [int(raw[len("raw-child-"):]) for raw in self.bitcoin.sent if raw.startswith("raw-child-")]
+
+    def program(self, **values):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
                   "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
-        if record is None:
-            record = self.record(sponsor=SPONSOR, sponsor_sats=20_000, full_fee=FULL_FEE, **values)
-        self.bitcoin.locked_coins = [SPONSOR]
-        return Counterparty(config, TERMS, self.zenon, record)
+        return Counterparty(config, TERMS, self.zenon, self.record(**values))
 
 
 class RequestTests(CounterpartyTestCase):
@@ -202,17 +208,70 @@ class PayoutTests(CounterpartyTestCase):
         return self.program(**fields).run(resume=True)
 
     def confirm(self):
-        self.bitcoin.mine(PAYOUT_TXID)
+        self.bitcoin.mine(PAYOUT_TXID, *[txid for txid in self.bitcoin.mempool if txid.startswith("child-")])
 
     def reclaim_steps(self):
         return [self.zenon.expire, lambda: self.zenon.advance(30)]
 
-    def test_it_waits_for_the_funding_and_raises_the_fee_after_one_block(self):
-        self.steps = [None, self.bitcoin.mine, None, self.bitcoin.mine, None, self.confirm]
+    def test_it_waits_for_the_funding_and_raises_the_fee_with_each_block(self):
+        self.steps = [None, self.bitcoin.mine, None, self.bitcoin.mine, None, *[self.bitcoin.mine] * 7, None,
+                      self.confirm]
         outcome = self.resume()
-        self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", FULL_FEE, 104))
-        self.assertEqual(self.bitcoin.sent, [f"raw-child-{FIRST_FEE}", f"raw-child-{FULL_FEE}"])
-        self.assertEqual(self.bitcoin.locked_coins, [SPONSOR])
+        self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", FEE_LIMIT, 111))
+        self.assertEqual(self.fees(), [FIRST_FEE * 2 ** step for step in range(6)] + [FEE_LIMIT])
+
+    def test_the_outcome_names_the_fee_that_the_block_has_taken(self):
+        """The miner had not heard of the higher fee yet."""
+        self.bitcoin.mine()
+        self.steps = [self.bitcoin.mine, lambda: self.bitcoin.mine(PAYOUT_TXID, f"child-{FIRST_FEE}")]
+        self.assertEqual((self.resume()["fee"], self.fees()), (FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
+
+    def test_the_node_gets_the_payout_again_at_each_look(self):
+        """After a crash it has both transactions back from its wallet, but does not tell its peers."""
+        self.bitcoin.mine()
+        self.steps = [self.bitcoin.announced.clear,
+                      lambda: self.assertEqual(self.bitcoin.announced, [PAYOUT_TXID, f"child-{FIRST_FEE}"]),
+                      self.confirm]
+        self.assertEqual((self.resume()["status"], self.reasons("PAYOUT_SENT")), ("paid", [None]))
+
+    def test_another_transaction_that_pays_more_raises_the_fee_at_once(self):
+        """The refund has taken the payout's place in the mempool, and the node refuses all that pays less."""
+        refusal = RegtestError("Bitcoin Core rejected the release package")
+        self.bitcoin.mine()
+        self.submissions = [None, *[refusal] * 3]
+        self.steps = [self.bitcoin.mempool.clear, None, None, None, self.confirm]
+        self.assertEqual(self.resume()["fee"], 8 * FIRST_FEE)
+        self.assertEqual(self.offered, [FIRST_FEE, FIRST_FEE, 2 * FIRST_FEE, 4 * FIRST_FEE, 8 * FIRST_FEE])
+
+    def test_against_a_rival_it_offers_all_but_the_least_output(self):
+        refusal = RegtestError("Bitcoin Core rejected the release package")
+        self.bitcoin.mine()
+        self.submissions = [None, *[refusal] * 8]
+        self.steps = [self.bitcoin.mempool.clear, *[None] * 8, self.confirm]
+        self.assertEqual(self.resume()["fee"], TERMS.vault_sats - 330)
+        self.assertEqual(self.offered[-4:], [32 * FIRST_FEE, 64 * FIRST_FEE, *[TERMS.vault_sats - 330] * 2])
+
+    def test_a_block_does_not_lower_the_fee_that_a_rival_has_raised(self):
+        refusal = RegtestError("Bitcoin Core rejected the release package")
+        self.bitcoin.mine()
+        self.submissions = [None, *[refusal] * 6]
+        self.steps = [self.bitcoin.mempool.clear, *[None] * 6, self.bitcoin.mine, self.confirm]
+        self.assertEqual(self.resume()["fee"], 64 * FIRST_FEE)
+        self.assertGreater(64 * FIRST_FEE, FEE_LIMIT)
+
+    def test_a_node_that_has_lost_the_vault_does_not_raise_the_fee(self):
+        """It crashed and comes back without the last blocks, so it can take neither payout nor refund."""
+        refusal = RegtestError("Bitcoin Core rejected the release package")
+        self.bitcoin.mine()
+        lost = []
+
+        def crash():
+            self.bitcoin.mempool.clear()
+            lost.extend(self.bitcoin.blocks[-2:])
+            del self.bitcoin.blocks[-2:]
+        self.submissions = [None, *[refusal] * 5]
+        self.steps = [crash, *[None] * 4, lambda: self.bitcoin.blocks.extend(lost), self.confirm]
+        self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 7))
 
     def test_the_way_into_a_block_does_not_depend_on_the_zenon_node(self):
         """Without its Zenon node the program does not begin to pay out, and once it has begun, it does not stop."""
@@ -221,15 +280,14 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, lambda: self.assertEqual(self.bitcoin.sent, []), self.zenon.come_back, self.zenon.go_down,
                       self.bitcoin.mine, lambda: self.bitcoin.mempool.clear(), self.confirm]
         self.assertEqual((self.resume()["status"], self.reasons("WAITING")), ("paid", ["The Zenon node is down"]))
-        self.assertEqual(self.bitcoin.sent,
-                         [f"raw-child-{FIRST_FEE}", f"raw-child-{FULL_FEE}", f"raw-child-{FULL_FEE}"])
+        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 2 * FIRST_FEE])
 
     def test_too_late_it_keeps_the_secret(self):
         self.bitcoin.mine_empty(3)
         self.steps = self.reclaim_steps()
         outcome = self.resume()
         self.assertEqual((outcome["status"], outcome["reason"]), ("reclaimed", TOO_LATE))
-        self.assertEqual((self.bitcoin.sent, self.bitcoin.locked_coins), ([], []))
+        self.assertEqual(self.bitcoin.sent, [])
         # A later start of the program has no payout left that it could send.
         self.assertEqual((self.opened["payout"], self.opened["gave_up"]), (None, TOO_LATE))
 
@@ -248,10 +306,11 @@ class PayoutTests(CounterpartyTestCase):
 
     def test_a_node_that_refuses_the_payout_has_not_spread_the_secret(self):
         self.bitcoin.mine()
-        self.submissions = [RegtestError("Bitcoin Core rejected the release package")]
-        self.steps = [lambda: self.bitcoin.mine_empty(2), *self.reclaim_steps()]
+        self.submissions = [RegtestError("Bitcoin Core rejected the release package")] * 3
+        self.steps = [None, None, lambda: self.bitcoin.mine_empty(2), *self.reclaim_steps()]
         self.assertEqual(self.resume()["reason"], TOO_LATE)
-        self.assertEqual((self.bitcoin.sent, self.opened["sent"]), ([], None))
+        # The program can still walk away, so it does not pay more to get in.
+        self.assertEqual((self.bitcoin.sent, self.offered, self.opened["sent"]), ([], [FIRST_FEE] * 3, None))
 
     def test_a_crash_while_sending_is_taken_for_a_payout_that_went_out(self):
         """The record says that the program was about to send, and nothing says whether the node got it."""
@@ -263,16 +322,15 @@ class PayoutTests(CounterpartyTestCase):
                 self.bitcoin.mempool.append(PAYOUT_TXID)
                 self.zenon.down = down
                 self.steps = [None, self.bitcoin.mine, self.confirm]
-                self.assertEqual((self.resume(sent=True)["fee"], self.bitcoin.sent),
-                                 (FULL_FEE, [f"raw-child-{FULL_FEE}"]))
+                self.assertEqual((self.resume(sent=True)["fee"], self.fees()),
+                                 (2 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
         # It is not in the mempool, and it is too late to send it for the first time. But then the depositor opens the
         # lock, so it knows the secret, and the BTC is due.
         self.again()
         self.bitcoin.mine_empty(3)
         self.steps = [None, self.zenon.vanish, self.confirm]
         self.assertEqual((self.resume(sent=True)["status"], self.reasons("WAITING")), ("paid", [TOO_LATE]))
-        # The refund may compete for the vault by then, so the first attempt pays the full fee.
-        self.assertEqual(self.bitcoin.sent, [f"raw-child-{FULL_FEE}"])
+        self.assertEqual(self.fees(), [FIRST_FEE])
         # The depositor never does.
         self.again()
         self.bitcoin.mine_empty(3)
@@ -291,16 +349,16 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [lambda: (self.zenon.vanish(), self.zenon.expire(), self.bitcoin.mempool.clear()), None,
                       self.confirm]
         self.assertEqual(self.resume()["status"], "paid")
-        self.assertEqual(len(self.bitcoin.sent), 2)
+        self.assertEqual(self.fees(), [FIRST_FEE, FIRST_FEE])
 
     def test_a_payout_that_fell_out_of_the_mempool_goes_out_again(self):
-        for blocks, fee in ((0, FIRST_FEE), (1, FULL_FEE)):
+        for blocks, fee in ((0, FIRST_FEE), (1, 2 * FIRST_FEE)):
             with self.subTest(blocks=blocks):
                 self.again()
                 self.bitcoin.mine()
                 self.steps = [lambda: (self.bitcoin.mempool.clear(), self.bitcoin.mine_empty(blocks)), self.confirm]
                 self.assertEqual(self.resume()["fee"], fee)
-                self.assertEqual(self.bitcoin.sent, [f"raw-child-{FIRST_FEE}", f"raw-child-{fee}"])
+                self.assertEqual(self.fees(), [FIRST_FEE, fee])
 
     def test_a_refund_that_leaves_the_chain_does_not_end_the_payout(self):
         self.bitcoin.mine()
@@ -354,28 +412,11 @@ class PayoutTests(CounterpartyTestCase):
 
     def test_after_a_crash_before_the_lock_there_is_nothing_to_do(self):
         self.assertEqual(self.resume_without("ptlc_id", "payout", "expiry"), {"status": "nothing_locked"})
-        self.assertEqual(self.bitcoin.locked_coins, [])
 
     def resume_without(self, *names):
         self.zenon.open = True
         fields = {"point": POINT, "funded_at": 101, "expiry": self.zenon.expiry, "ptlc_id": PTLC_ID, "payout": "raw"}
         return self.program(**{name: value for name, value in fields.items() if name not in names}).run(resume=True)
-
-
-class SponsorTests(CounterpartyTestCase):
-    def test_it_sets_aside_the_smallest_coin_that_can_pay_any_fee(self):
-        def coin(sats, script="5120", vout=0):
-            return {"txid": "5a" * 32, "vout": vout, "amount": sats / 100_000_000, "scriptPubKey": script + "00" * 32}
-        self.bitcoin.listunspent = lambda *_: [coin(90_000, vout=1), coin(FULL_FEE + 329, vout=2),
-                                               coin(7_000, "0014", vout=3), coin(8_000, vout=4)]
-        program = self.program(record=self.record())
-        program.pick_sponsor()
-        self.assertEqual((self.opened["sponsor"]["vout"], self.opened["sponsor_sats"], self.opened["full_fee"]),
-                         (4, 8_000, FULL_FEE))
-        self.assertEqual(self.bitcoin.locked_coins, [self.opened["sponsor"]])
-        self.bitcoin.listunspent = lambda *_: [coin(FULL_FEE + 329)]
-        with self.assertRaisesRegex(RegtestError, "no coin that could outbid"):
-            program.pick_sponsor()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
 """Evaluate the block and time budgets for the Lane A research profile."""
 
 from dataclasses import dataclass
-from math import ceil, exp
+from math import exp
 from typing import Optional
 
 from regtest import RegtestError, require
@@ -70,32 +70,8 @@ class ZenonLockObservation:
             digest32(self.lock_sha256)
 
 
-# Bitcoin Core's limit on the size of a TRUC child, in virtual bytes, and the least value of a Taproot output.
-TRUC_CHILD_VSIZE = 1_000
+# The least value of a Taproot output, in sats.
 TAPROOT_DUST_SATS = 330
-
-
-def unpinnable_fee(parent_vsize, child_vsize, feerate, increment=1):
-    """The fee, in sats, with which the payout's fee child outbids any other child on the same anchor.
-
-    Anyone can spend the payout's anchor. A node that saw a stranger's child first takes ours only if ours pays more
-    sats than that child did, and `increment` sat/vB for its own size besides. A TRUC child has at most 1,000 vB. If
-    the stranger's package paid `feerate`, the rate that confirms in time, the payout would confirm with it and at the
-    stranger's cost. So the most that ours ever has to outbid is a package of that size that pays just less.
-    """
-    return ceil((parent_vsize + TRUC_CHILD_VSIZE) * feerate) + ceil(child_vsize * increment)
-
-
-def require_fee_reserve(sponsor_sats, parent_vsize, child_vsize, feerate):
-    """The counterparty's check before it reveals the secret: its sponsor coin can pay `unpinnable_fee` and still
-    leave a change output. Returns that fee.
-
-    Once the payout is public the depositor knows the secret, and it gains if the payout does not confirm before the
-    CSV refund. The counterparty's own node would not show a stranger's child that holds the payout back elsewhere.
-    """
-    fee = unpinnable_fee(parent_vsize, child_vsize, feerate)
-    require(sponsor_sats - fee >= TAPROOT_DUST_SATS, "The sponsor coin cannot outbid a hostile fee child")
-    return fee
 
 
 @dataclass(frozen=True)

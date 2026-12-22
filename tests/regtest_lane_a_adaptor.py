@@ -13,27 +13,24 @@ import sys
 from lane_a.swap import payout_policy
 from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
-    require_fee_reserve, require_lock_before_signing,
+    require_lock_before_signing,
 )
 from mock_release import Withdrawal
 from regtest import (
     COIN, VAULT_SATS, RegtestError, bitcoin_amount, fund_vault, mempool_result, public_key, require,
     start_regtest, synthetic_wif,
 )
-from regtest_fee_paths import submit_release_package
+from regtest_fee_paths import sign_fee_child, submit_release_package
 from regtest_taproot import (
     P2A_SCRIPT,
     REFUND_DELAY,
     RELEASE_SEQUENCE,
-    SPONSOR_SATS,
     FundingBlock,
     create_vault_wallets,
     fund_depositor_vault,
     import_vault_descriptor,
-    require_confirmed_payout,
     require_open_window,
     sign_refund,
-    sign_sponsor,
     vault_address,
     vault_descriptor,
 )
@@ -41,10 +38,8 @@ from tests.lane_a_counterparty import ProcessStream, channel, counterparty_party
 from tests.regtest_lane_a_timing import require_refusal
 from withdrawal_authorization import REGTEST_GENESIS
 
-# After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
-# and a second relayer re-sponsors the same signed parent with a larger fee.
-SPONSOR_CONFLICT_FEE_SATS = 20_000
-BACKUP_SPONSOR_FEE_SATS = 12_000
+# The payout's fee child, and the one that takes its place after the reorganization.
+CHILD_FEE_SATS, RAISED_FEE_SATS = 5_000, 10_000
 ZNN = "zts1znnxxxxxxxxxxxxx9z4ulx"
 # The depositor's Zenon address, that of the Go fixture's recipient key, and what the locker owes it.
 DEPOSITOR_ADDRESS = "z1qqld5ylup4qfgkjhvfk8j6ezen2d70st96f2pc"
@@ -70,12 +65,11 @@ def adaptor_cli(executable, *arguments, crash_on_exit=False):
             stop(process, "Adaptor CLI", -signal.SIGKILL if crash_on_exit else 0)
 
 
-def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
+def fund_fixture(rpc, depositor_key, counterparty_key):
     create_vault_wallets(rpc)
     miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     depositor = rpc.call("getnewaddress", "", "bech32", wallet="depositor")
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
-    relayer = rpc.call("getnewaddress", "", "bech32m", wallet="relayer")
     refund_key = synthetic_wif()
     refund_pubkey = public_key(rpc, refund_key)
     vault = vault_address(rpc, vault_descriptor(depositor_key, counterparty_key, refund_pubkey))
@@ -83,26 +77,16 @@ def fund_fixture(rpc, depositor_key, counterparty_key, *, backup_relayer=False):
     import_vault_descriptor(rpc, "depositor-refund", refund_descriptor, vault)
     rpc.call("generatetoaddress", 103, miner)
     coin = fund_vault(rpc, depositor, amount_sats=VAULT_SATS + 25_000, wallet="miner")
-    sponsor = fund_vault(rpc, relayer, amount_sats=SPONSOR_SATS, wallet="miner")
-    backup = None
-    if backup_relayer:
-        # Confirmed before the vault funding, so a reorganization of the payout block keeps it.
-        rpc.call("createwallet", "backup-relayer")
-        change = rpc.call("getnewaddress", "", "bech32m", wallet="backup-relayer")
-        backup = {"sponsor": fund_vault(rpc, change, amount_sats=SPONSOR_SATS, wallet="miner"), "change": change}
     rpc.call("generatetoaddress", 1, miner)
     outpoint = fund_depositor_vault(rpc, coin, vault, VAULT_SATS)
     block, = rpc.call("generatetoaddress", 1, miner)
     funding = FundingBlock(rpc.call("getblockcount"), block, rpc.call("validateaddress", vault)["scriptPubKey"])
-    return outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup, refund_pubkey[2:]
+    return outpoint, funding, miner, depositor, recipient, refund_pubkey[2:]
 
 
-def unsigned_spend(rpc, outpoint, recipient, funding, *, sats=VAULT_SATS, anchor=None):
-    if anchor is None:
-        anchor = rpc.call("decodescript", P2A_SCRIPT)["address"]
+def unsigned_spend(rpc, outpoint, recipient, funding, *further_outputs, sats=VAULT_SATS):
     inputs = [{**outpoint, "sequence": RELEASE_SEQUENCE}]
-    outputs = [{recipient: bitcoin_amount(sats)}, {anchor: 0}]
-    raw = rpc.call("createrawtransaction", inputs, outputs, 0, True, 3)
+    raw = rpc.call("createrawtransaction", inputs, [{recipient: bitcoin_amount(sats)}, *further_outputs], 0, True, 3)
     return {"unsigned_tx": raw, "vault_script": funding.vault_script, "vault_sats": sats}
 
 
@@ -177,20 +161,23 @@ def confirmed_witness(rpc, *, block, txid, funding, child):
     record = rpc.call("getblock", block, 1)
     require(record["confirmations"] == 1 and record["height"] < funding.height + REFUND_DELAY and
             rpc.call("getblockhash", record["height"]) == block and {txid, child} <= set(record["tx"]),
-            "Expected the payout and sponsor on the current pre-CSV branch")
+            "Expected the payout and its fee child on the current pre-CSV branch")
     return rpc.call("getrawtransaction", txid, False, block), record["height"]
 
 
-def conflict_with_sponsor(rpc, sponsor, relayer):
-    """Spend the relayer's original sponsor coin elsewhere at a higher fee."""
-    unsigned = rpc.call("createrawtransaction", [sponsor],
-                        [{relayer: bitcoin_amount(SPONSOR_SATS - SPONSOR_CONFLICT_FEE_SATS)}])
-    signed = rpc.call("signrawtransactionwithwallet", unsigned, [], "DEFAULT", wallet="relayer")
-    require(signed["complete"], "The relayer could not sign the conflicting sponsor spend")
-    return rpc.call("sendrawtransaction", signed["hex"])
+def require_paid(rpc, payout, child, recipient, fee):
+    """The recipient has the whole vault less the fee. The fee child needs no other coin than the payout."""
+    payout, child = (rpc.call("decoderawtransaction", raw) for raw in (payout, child))
+    paid, = payout["vout"]
+    require(paid["value"] * COIN == VAULT_SATS and paid["scriptPubKey"]["address"] == recipient and
+            [(spent["txid"], spent["vout"]) for spent in child["vin"]] == [(payout["txid"], 0)],
+            "The payout or its fee child differs from the agreed one")
+    kept = rpc.call("gettxout", child["txid"], 0, False)
+    require(kept is not None and kept["value"] * COIN == VAULT_SATS - fee and
+            kept["scriptPubKey"]["address"] == recipient, "The recipient does not have the vault less the fee")
 
 
-def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipient, refund, sponsor, relayer, backup):
+def reconfirm_after_disclosure(rpc, *, outcome, raw, child, recipient, funding, refund):
     print(json.dumps(outcome), flush=True)
     line = sys.stdin.readline(8_193)
     require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon unlock")
@@ -208,37 +195,27 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipien
             current == outcome["height"] - 1 and current + 1 < refund_height and
             rpc.call("getblockhash", funding.height) == funding.block_hash,
             "Expected a one-block reorg with the original funding block and an open CSV window")
+    child_id = rpc.call("decoderawtransaction", child)["txid"]
     require(set(rpc.call("getrawmempool")) <= {txid, child_id},
             "Expected at most the disclosed package after the reorganization")
-
-    # The disclosed parent must still confirm before CSV maturity after its first sponsor is lost.
-    conflict_id = conflict_with_sponsor(rpc, sponsor, relayer)
-    pool = set(rpc.call("getrawmempool"))
-    require(conflict_id in pool and child_id not in pool and pool <= {txid, conflict_id},
-            "The conflicting sponsor spend did not evict the original fee child")
     early = mempool_result(rpc, refund)
     require(not early["allowed"] and early.get("reject-reason") == "non-BIP68-final",
-            "The depositor's CSV refund must stay non-final while the parent is re-sponsored")
+            "The depositor's CSV refund must stay non-final while the payout confirms again")
 
-    rescue = sign_sponsor(rpc, txid, backup["sponsor"], backup["change"], BACKUP_SPONSOR_FEE_SATS,
-                          wallet="backup-relayer")
-    rescue_id = rpc.call("decoderawtransaction", rescue)["txid"]
-    if txid in pool:
-        require(rpc.call("sendrawtransaction", rescue) == rescue_id, "The backup relayer's fee child was refused")
-    else:
-        require(submit_release_package(rpc, raw, rescue, BACKUP_SPONSOR_FEE_SATS) == {txid, rescue_id},
-                "Rebroadcast returned a different release package")
-    require(set(rpc.call("getrawmempool")) == {txid, rescue_id, conflict_id},
-            "Expected the disclosed parent, its new fee child and the sponsor conflict")
+    # The disclosed payout must still confirm before CSV maturity. Its recipient alone can give it a fee child.
+    raised = sign_fee_child(rpc, raw, recipient, RAISED_FEE_SATS, wallet="recipient", version=3)
+    raised_id = rpc.call("decoderawtransaction", raised)["txid"]
+    require(submit_release_package(rpc, raw, raised, RAISED_FEE_SATS) == {txid, raised_id} and
+            set(rpc.call("getrawmempool")) == {txid, raised_id},
+            "Expected the disclosed payout with the new fee child in the first one's place")
 
     replacement_miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
     replacement, = rpc.call("generatetoaddress", 1, replacement_miner)
-    confirmed, height = confirmed_witness(rpc, block=replacement, txid=txid, funding=funding, child=rescue_id)
-    mined = set(rpc.call("getblock", replacement)["tx"])
-    require(replacement != outcome["block"] and confirmed == raw and conflict_id in mined and
-            child_id not in mined and rpc.call("getrawtransaction", rescue_id, False, replacement) == rescue,
-            "The replacement branch confirmed different signed bytes or sponsors")
-    require_confirmed_payout(rpc, txid, recipient, VAULT_SATS)
+    confirmed, height = confirmed_witness(rpc, block=replacement, txid=txid, funding=funding, child=raised_id)
+    require(replacement != outcome["block"] and confirmed == raw and
+            child_id not in rpc.call("getblock", replacement)["tx"],
+            "The replacement branch confirmed different signed bytes or the first fee child")
+    require_paid(rpc, raw, raised, recipient, RAISED_FEE_SATS)
     require(not mempool_result(rpc, refund)["allowed"], "The CSV refund stayed valid after the payout reconfirmed")
     return {"status": "reconfirmed", "height": height, "refund_height": refund_height,
             "block": replacement, "txid": txid, "wtxid": outcome["wtxid"]}
@@ -277,9 +254,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         depositor_key = initializer("public_key")["pubkey"]
         initializer("new_secret", error="wrong_party")
     counterparty_key = counterparty("public_key")["pubkey"]
-    outpoint, sponsor, funding, miner, depositor, recipient, relayer, backup, refund_key = fund_fixture(
-        rpc, depositor_key, counterparty_key, backup_relayer=scenario == "reorg_after_disclosure",
-    )
+    outpoint, funding, miner, depositor, recipient, refund_key = fund_fixture(rpc, depositor_key, counterparty_key)
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
     allow_depositor_payout(depositor_state, outpoint, VAULT_SATS, recipient_script)
     counterparty.allow_payout(outpoint, VAULT_SATS, recipient_script)
@@ -306,7 +281,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
             different_amount = unsigned_spend(rpc, outpoint, recipient, funding, sats=VAULT_SATS - 1)
             different_address = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
             different_output = unsigned_spend(rpc, outpoint, different_address, funding)
-            different_anchor = unsigned_spend(rpc, outpoint, recipient, funding, anchor=different_address)
+            anchor = {rpc.call("decodescript", P2A_SCRIPT)["address"]: 0}
+            anchored = unsigned_spend(rpc, outpoint, recipient, funding, anchor)
             # Each signer's payout policy refuses a spend of another value before any nonce.
             depositor_proc("begin", **{**depositor_request, "spend": different_amount},
                            error="amount_not_allowed")
@@ -322,10 +298,9 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                            error="payout_not_allowed")
             counterparty("begin", **{**counterparty_request, "spend": different_output},
                          error="payout_not_allowed")
-            depositor_proc("begin", **{**depositor_request, "spend": different_anchor},
-                           error="unexpected_release_profile")
-            counterparty("begin", **{**counterparty_request, "spend": different_anchor},
-                         error="unexpected_release_profile")
+            # With an output that anyone can spend, the depositor could take the payout's fee away again.
+            depositor_proc("begin", **{**depositor_request, "spend": anchored}, error="unexpected_release_profile")
+            counterparty("begin", **{**counterparty_request, "spend": anchored}, error="unexpected_release_profile")
             # Each signer builds the vault's script tree itself, so neither a peer nor a coordinator can pass a vault
             # with another refund key, another delay or a further script path.
             for signer, request in ((depositor_proc, depositor_request), (counterparty, counterparty_request)):
@@ -339,8 +314,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
             depositor_proc, counterparty, depositor_request, counterparty_request, scenario == "odd",
         )
     parent = rpc.call("decoderawtransaction", spend["unsigned_tx"])["txid"]
-    child_fee = 5_000
-    child = sign_sponsor(rpc, parent, sponsor, relayer, child_fee)
+    child = sign_fee_child(rpc, spend["unsigned_tx"], recipient, CHILD_FEE_SATS, wallet="recipient", version=3)
     child_id = rpc.call("decoderawtransaction", child)["txid"]
     refund = sign_refund(rpc, outpoint, depositor, VAULT_SATS - 1_500)
     require(not rpc.call("getrawmempool"), "Expected a private, initially empty mempool")
@@ -400,14 +374,9 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         require_refusal(check_disclosure, "The vault's funding is not buried deeply enough to reveal the secret")
         rpc.call("generatetoaddress", 1, miner)
         check_disclosure()
-        # The sponsor coin can outbid a hostile child at fifty sats per vB, and not at a hundred.
-        sizes = [rpc.call("decoderawtransaction", tx)["vsize"] for tx in (signed["invalid_tx"], child)]
-        require_fee_reserve(SPONSOR_SATS, *sizes, feerate=50)
-        require_refusal(lambda: require_fee_reserve(SPONSOR_SATS, *sizes, feerate=100),
-                        "The sponsor coin cannot outbid a hostile fee child")
         raw = counterparty("adapt", pubnonce=selected_nonce)["tx"]
         require_open_window(rpc, withdrawal, funding)
-        package = submit_release_package(rpc, raw, child, child_fee)
+        package = submit_release_package(rpc, raw, child, CHILD_FEE_SATS)
         require(package == {parent, child_id}, "The private mempool package differs from the expected payout")
         previous_block = rpc.call("getbestblockhash")
         try:
@@ -418,7 +387,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
             raise RegtestError("A mempool-only spend was accepted by the confirmation reader")
         block, = rpc.call("generatetoaddress", 1, miner)
         confirmed, height = confirmed_witness(rpc, block=block, txid=parent, funding=funding, child=child_id)
-        require_confirmed_payout(rpc, parent, recipient_script, VAULT_SATS)
+        require_paid(rpc, confirmed, child, recipient, CHILD_FEE_SATS)
         wrong_point = depositor_key[2:] if depositor_key[2:] != point else counterparty_key[2:]
         observer("extract", **{**check, "point": wrong_point}, confirmed_tx=confirmed, error="invalid_presignature")
         extracted = observer("extract", **check, confirmed_tx=confirmed)["secret"]
@@ -427,10 +396,8 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
         outcome = {"status": "confirmed", "height": height, "block": block, "txid": parent,
                    "wtxid": wtxid, "secret": extracted, "odd_nonce": signed["odd_nonce"]}
         if scenario == "reorg_after_disclosure":
-            return reconfirm_after_disclosure(
-                rpc, outcome=outcome, raw=confirmed, child_id=child_id, funding=funding,
-                recipient=recipient_script, refund=refund, sponsor=sponsor, relayer=relayer, backup=backup,
-            )
+            return reconfirm_after_disclosure(rpc, outcome=outcome, raw=confirmed, child=child, recipient=recipient,
+                                              funding=funding, refund=refund)
         return outcome
 
 

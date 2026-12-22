@@ -41,7 +41,7 @@ class FakeBitcoin:
         self.mempool, self.sent, self.announced = [], [], []
         # How each peer differs from one that follows the chain, and the headers whose blocks the node still lacks.
         self.peers, self.missing = [{}], 0
-        self.refusals, self.locked_coins = [], []
+        self.refusals = []
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
@@ -123,13 +123,15 @@ class FakeBitcoin:
         return f"raw-{txid}"
 
     def decoderawtransaction(self, raw):
-        return {"txid": raw[len("raw-"):], "vsize": 153}
+        return {"txid": raw[len("raw-"):]}
 
-    def sendrawtransaction(self, raw):
+    def sendrawtransaction(self, raw, maxfeerate=None):
         """Takes a transaction, also again, unless the test has listed a refusal for this attempt."""
+        txid = raw[len("raw-"):]
+        # The node's own limit could be lower than what the refund has to pay.
+        assert maxfeerate == (0 if txid.startswith("refund") else None)
         if self.refusals and self.refusals.pop(0):
             raise RegtestError("sendrawtransaction: RPC error -26")
-        txid = raw[len("raw-"):]
         if txid not in self.mempool:
             self.sent.append(raw)
             self.mempool.append(txid)
@@ -142,12 +144,6 @@ class FakeBitcoin:
 
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}
-
-    def listlockunspent(self):
-        return self.locked_coins
-
-    def lockunspent(self, unlock, coins, *_):
-        self.locked_coins = [] if unlock else coins
 
 
 class FakeZenon:

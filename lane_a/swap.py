@@ -23,12 +23,12 @@ import time
 
 from lane_a.timing import TAPROOT_DUST_SATS, DisclosureBudget, RefundBudget, ZenonLockObservation, require_by_now
 from regtest import BitcoinRPC, RegtestError, require, vault_address
-from regtest_taproot import P2A_SCRIPT, REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
+from regtest_taproot import REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
 
 
-# The signed payout, a fee child that spends one Taproot coin into one Taproot
-# output, and the CSV refund, in virtual bytes.
-PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE = 124, 153, 129
+# The signed payout, the fee child that spends it into one Taproot output, and
+# the CSV refund, in virtual bytes.
+PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE = 111, 111, 129
 MAX_WALLET_LINE = 8_192
 # How many Bitcoin peers have to confirm that the party's node has the latest block, unless its configuration says
 # otherwise. Nodes that are connected ping each other every two minutes.
@@ -64,7 +64,8 @@ class Terms:
                 "The agreed lock is too short for the refund or the claim")
         require(self.disclosure.funding_confirmations <= self.payout_blocks,
                 "The payout could not confirm before the refund")
-        require(self.refund_fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS),
+        # The payout's first fee is lower than the refund's.
+        require(self.fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS),
                 "The vault is too small to pay for its refund")
 
     @property
@@ -81,7 +82,8 @@ class Terms:
         return ceil(2 * REFUND_VSIZE * self.feerate)
 
     @property
-    def refund_fee_limit(self):
+    def fee_limit(self):
+        """The most that the payout or the refund pays to get into a block. Both take their fee out of the vault."""
         return self.vault_sats // 2
 
     @classmethod
@@ -109,17 +111,18 @@ class Vault:
 
 
 def payout_transaction(outpoint, sats, script):
-    """The payout without its signature: the whole vault to the counterparty's script, and a zero-value anchor.
+    """The payout without its signature: the whole vault to the counterparty's script.
 
-    Each party builds it for itself, so neither has to judge a transaction that the other proposes.
+    It pays no fee itself, and nobody else can attach a transaction to it. With an anchor that anyone may spend, the
+    depositor could replace the counterparty's fee child and then take its own away again. Each party builds the
+    payout for itself, so neither has to judge a transaction that the other proposes.
     """
-    script, anchor = bytes.fromhex(script), bytes.fromhex(P2A_SCRIPT)
+    script = bytes.fromhex(script)
     return (
         (3).to_bytes(4, "little")
         + b"\x01" + bytes.fromhex(outpoint["txid"])[::-1] + outpoint["vout"].to_bytes(4, "little")
         + b"\x00" + RELEASE_SEQUENCE.to_bytes(4, "little")
-        + b"\x02" + sats.to_bytes(8, "little") + bytes([len(script)]) + script
-        + bytes(8) + bytes([len(anchor)]) + anchor
+        + b"\x01" + sats.to_bytes(8, "little") + bytes([len(script)]) + script
         + bytes(4)
     ).hex()
 
@@ -434,10 +437,10 @@ class ChainWatch:
         """The height of the last block that `find` read."""
         return self._start + len(self._blocks) - 1
 
-    @property
-    def tip_time(self):
-        """When that block was made, by its miner's clock."""
-        return self._blocks[-1][2]
+    def left_out(self, version):
+        """Whether a block has come that could have held this `version_to_send`. A node that was away reads many older
+        blocks."""
+        return self.tip > version["sent_at"] and self._blocks[-1][2] > version["time"]
 
     def _in_chain(self, block):
         try:
@@ -474,6 +477,23 @@ class ChainWatch:
             require(str(error).endswith("RPC error -5"), str(error))
             return False
         return True
+
+
+def version_to_send(program, name, first_fee, sign, *, outbid=False):
+    """The version of a program's payout or refund that its node should have now, of those that its record holds under
+    `name`. A new one pays twice as much once a block has left the last one out, or at once if a transaction that pays
+    more has taken the vault in the node's mempool. Against that one it can offer all but the least output, so that
+    outbidding it leaves the other party as little as possible."""
+    versions, watch, terms = program.record.get(name) or [], program.watch, program.terms
+    limit = terms.vault_sats - TAPROOT_DUST_SATS if outbid else terms.fee_limit
+    fee = min(2 * versions[-1]["fee"], limit) if versions else first_fee
+    if not versions or ((outbid or watch.left_out(versions[-1])) and fee > versions[-1]["fee"]):
+        raw = sign(fee)
+        versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
+                                "sent_at": watch.tip, "time": time.time()}]
+        # Recorded before it is sent, so that a restart still recognizes it in a block.
+        program.record.update(**{name: versions})
+    return versions[-1]
 
 
 def log(party, event, **fields):

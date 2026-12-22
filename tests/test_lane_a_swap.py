@@ -40,14 +40,15 @@ class TermsTests(unittest.TestCase):
             ({"disclosure": replace(TERMS.disclosure, funding_confirmations=4)}, "could not confirm before the refund"),
             ({"disclosure": replace(TERMS.disclosure, bitcoin_wait_seconds=43_000)}, "too short"),
             ({"vault_sats": 2_500}, "too small to pay for its refund"),
+            ({"vault_sats": 659, "feerate": 0.25}, "too small to pay for its refund"),
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(RegtestError, reason):
                 replace(TERMS, **changes)
 
     def test_a_feerate_below_one_sat_still_pays_whole_sats(self):
         terms = replace(TERMS, feerate=0.3)
-        # 277 and 258 vB at 0.3 sat/vB are 83.1 and 77.4 sats.
-        self.assertEqual((terms.first_payout_fee, terms.first_refund_fee), (84, 78))
+        # 222 and 258 vB at 0.3 sat/vB are 66.6 and 77.4 sats.
+        self.assertEqual((terms.first_payout_fee, terms.first_refund_fee), (67, 78))
         self.assertEqual([type(fee) for fee in (terms.first_payout_fee, terms.first_refund_fee)], [int, int])
 
 
@@ -56,9 +57,9 @@ class PayoutTests(unittest.TestCase):
         # From `createrawtransaction` of Bitcoin Core 32.1, and its `decoderawtransaction` for the txid.
         script = "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
         unsigned = payout_transaction({"txid": "0123456789abcdef" * 4, "vout": 258}, 1_234_567, script)
-        self.assertEqual(unsigned, "0300000001" + "efcdab8967452301" * 4 + "0201000000fdffffff0287d612000000000022" +
-                         script + "00000000000000000451024e7300000000")
-        self.assertEqual(transaction_id(unsigned), "604fc94689fb357c4c128a11cf9e7a11a33f3754d7d865aede3c7a3fd98e438a")
+        self.assertEqual(unsigned, "0300000001" + "efcdab8967452301" * 4 + "0201000000fdffffff0187d612000000000022" +
+                         script + "00000000")
+        self.assertEqual(transaction_id(unsigned), "61c82a52e6fd7d086b331b7be4ff44364b1531457f0bec910a038bc4970e0862")
 
     def test_a_peers_values_have_one_form(self):
         self.assertEqual(hexadecimal("0a" * 32, 32, "txid"), "0a" * 32)

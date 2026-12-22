@@ -10,7 +10,7 @@
 //! libsecp256k1-zkp computes `b` over `(R1 + T, R2)` and signs for
 //! `R1 + T + b*R2`. Partial and final signatures therefore differ.
 
-use crate::{bytes, checked_presig, even_point, handle, write_witness, Request, Spend, P2A};
+use crate::{bytes, checked_presig, even_point, handle, write_witness, Request, Spend};
 use bitcoin::consensus::serialize;
 use bitcoin::hashes::Hash;
 use bitcoin::taproot::{TapNodeHash, TapTweakHash};
@@ -238,13 +238,13 @@ const VECTORS: [Vector; 4] = [
         adaptor_secret: "c61bde325ea46f7d1d36611b786fd2ce5fcd8cf895b52a963b773feec5196676",
         merkle_root: "257a1f6f55e56eb4ef74cb16b21ebc00e6704620e29a3ea65249de680ea809f5",
         nonce_seeds: [
-            "92e6c40cb8127712cae03345ecfdf93dc541e585bd6a982a68b18736eb14deb1",
-            "a9b3cc2b754b99d70ddd8595a2ae3439be0123715e3a6066b8255ff04c9a2864",
+            "9bc0572a492e4f4c6055588b80e4b04f3970ce70a4f50a2cb137e73cdc5e4afe",
+            "8fc2b6559490a04663d5768d7b3cb895b80dfc4cfb20c1287bd12bbdc9d822ed",
         ],
-        cli_sig: "503b6056f7e20f891519499afdfe70e45bf6f9175951ff0dfca288abcd9f5eba\
-                  4c8e5ebcd1e2f952768b174df04f29c8cd1ce12dd5f8f58b15d1be72a640db91",
-        zkp_sig: "08237ec3689780c566f90c4df1e5588b1ba30eb8368d8823e61b2fa7a8dfc68a\
-                  296e86e602d6e293140139d521637d5d775cb6683b8a85e89b951046ca17d00d",
+        cli_sig: "1bfffab6c3a13242209f372a4283c109ba02040cac075566166c9f555c32d635\
+                  c27d554b0d3af3f2ce833a8ef695e55cb493d05d2c8307439a374c015a60d60d",
+        zkp_sig: "81c2430b977e736524350f6037fafc6ba52f2535e930465dc433f18537faa04f\
+                  8420514efc23deb52795ea7ba4eaec28abccdd9f5d887e22c882dacbd769762d",
     },
     Vector {
         seckeys: [
@@ -254,13 +254,13 @@ const VECTORS: [Vector; 4] = [
         adaptor_secret: "5da87afff371094b22f9b1e5214457eca9ed4bf6a84c85496ab3b6c8b5d5b809",
         merkle_root: "d55e60c5fde77eb64a3a5a922401cd3c0d46bf4bf49e2ef7429d535466f4a045",
         nonce_seeds: [
-            "0f8444390363da23b05847a003f83b7cd35a208fa869620bddc41676260a511a",
-            "1bb7ae8ead154d3cd7373ab9a98c0a41b1f9bf4ef6930e1e2d80da370ad741b7",
+            "8813176a46f4d6a8b389a2928683b33c8e787a7fc53671121a53ba63e65f2604",
+            "27900b3ad738604314a42e51a66337ba03b635c6c3cf79ba70731b44381437c7",
         ],
-        cli_sig: "6b5053c8ab033945471e2b9b812ee427e52ac59de5b10acbd17c12bab89cdcb8\
-                  d5537f182a9b87886c9b66ebe9db472265fd8a9278b665127807ab7e8b024b67",
-        zkp_sig: "5022f3436110872c76220981efe06e5d0e9ea1b5fabbfbb41b41000f37af2152\
-                  d5865a7fb31c6899e10a11e385a92c7deadf1eb5c1899dc394af0e9302c563a3",
+        cli_sig: "2dd026668a8940bf8652768d8b5f4ada6e835de8e4e15121c8cafe7cb12bf4bc\
+                  9e375575e87eedd831acbdc97a432edbd99c19a1e0434ba50f1f92c8336ecdc9",
+        zkp_sig: "6aef83bb7fb98f0b3410bec1d22eb5aa32ea78d0e7ef27da1af936a09cd98157\
+                  4c15f2d61db03602c565a80e187da20f323662fcfd74384093ce39565d5c3c73",
     },
     Vector {
         seckeys: [
@@ -270,13 +270,13 @@ const VECTORS: [Vector; 4] = [
         adaptor_secret: "e68c74397d0c631be6f77c01cbeb4063f9e92cd17353e8008ff514777f59f3d4",
         merkle_root: "734f1b38721d28b8b0e2843bd9c8beb2c4fe16e928e67aeeb676adba2185f4dd",
         nonce_seeds: [
-            "cd1a411e2d7d9348ea5bb3bc5e3243dc8e9c27789f8ea4aeda75f505bf6f864e",
-            "9b72654ea7cb7e54dfafad507a92e79255b72dab2adae46253ba012aa81e9256",
+            "5febf9ea09a865db83439a9178e1ddf74ff794b4d90a60ae1627362e7ed7617f",
+            "1740500400a00a3816f69f6847d9bda869c38431fb5bdf5ae882a3c4987c2ffa",
         ],
-        cli_sig: "8c8c0aedbfcf5568decf258d5efe4d87c8bed19644aa1e87c47c55d47e8bd485\
-                  651f0b58874efd29342bb182d0614c8fabebfe23c8adad50e044e33548df1663",
-        zkp_sig: "f7cf130ab0006fd99ce54113fa29d755964698d651a7d569429f0d2fc6f520d1\
-                  3a638b38085962ea276ec9f3c795ca835501eaa51b67c7c136bd59da5b5a2383",
+        cli_sig: "3dcd009c8333681b9c5a5a8058f2cbb2cb8762a5cbb3ce0a6198846ed13c7cbe\
+                  2f1b7af7663e5cf06356d64d7cf214efea05d0989f2d192985d3b11158fcc090",
+        zkp_sig: "0b8e958c67e70b8b7ba2ef6ed7b4d7c000c4db9a7b7eccadecc6877ac591d13e\
+                  bfb2804d32e8705692c26be8adce6b18cde286143cc47717b56a01f22ceaffb9",
     },
     Vector {
         seckeys: [
@@ -286,13 +286,13 @@ const VECTORS: [Vector; 4] = [
         adaptor_secret: "269a8944284af5d483a3e6735f88ceb2972dd2e14655d3ebd00d1f3682045feb",
         merkle_root: "549134d3de623c079bf35c5c3b0f818f1557480814bf13a13001347408187afe",
         nonce_seeds: [
-            "8b2c309a2cf711853e80e8f2f46e26815d252a939bd72cf2338a936ffc24213a",
-            "0a88a2d67df54d111da23b4537071b0a53572cb9e3581bb2693a0497f09410f8",
+            "ba0d3c1f60bd84465504d189eb14701ce895261c3f96840f1e1fe6dd0eb5004c",
+            "57e9848570f4ae9aade10d115049aa4ba5073a90b56159f74d6d76e68dd56a9d",
         ],
-        cli_sig: "c7c9c8668639079c4ea8b8e7f14e720e993a53a0be0199b96acea495171f3817\
-                  84a9054451182b78307ae69dc8005bf938591ee614ccb3dc21f2091f49e7e05b",
-        zkp_sig: "f2552783b3764e63fbfd935ae24a651145aa03efc09ba438feb72bb72630ff24\
-                  ee5e532afd9634ada6cbfd0debdc8b93e160690ae6765155aec7616f39559780",
+        cli_sig: "22b09f8dd83e5ebf4170969fceffeccccce36a93ea010eedb499f51a407a4432\
+                  7c3bdb6933e327545ea87e55b08b4ab596003841ffb90f9d8d406466601c473f",
+        zkp_sig: "a140ef73db721be4c5f0efc4afa053a977c5a3207d902fe156d3d43263c89340\
+                  974a5cc9e7edc757be4beb501929328f2215d122dc393d11f08da5aa2b480caf",
     },
 ];
 
@@ -355,16 +355,10 @@ impl Fixture {
                 sequence: Sequence(0xfffffffd),
                 ..TxIn::default()
             }],
-            output: vec![
-                TxOut {
-                    value: Amount::from_sat(VAULT_SATS),
-                    script_pubkey: ScriptBuf::from_bytes(hex::decode(recipient).unwrap()),
-                },
-                TxOut {
-                    value: Amount::ZERO,
-                    script_pubkey: ScriptBuf::from_bytes(P2A.to_vec()),
-                },
-            ],
+            output: vec![TxOut {
+                value: Amount::from_sat(VAULT_SATS),
+                script_pubkey: ScriptBuf::from_bytes(hex::decode(recipient).unwrap()),
+            }],
         };
         let unsigned_tx = hex::encode(serialize(&unsigned));
         let vault_script = format!("5120{}", hex::encode(output_key.serialize_xonly()));

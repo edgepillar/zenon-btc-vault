@@ -26,7 +26,8 @@ from regtest import (
 from withdrawal_authorization import AuthorizedRelease, WithdrawalSource, encode_authorization
 
 
-def sign_fee_child(rpc, release, destination, fee_sats):
+def sign_fee_child(rpc, release, destination, fee_sats, *, wallet=True, version=2):
+    """The recipient's spend of the release's only output, which pays the fee of both."""
     parent = rpc.call("decoderawtransaction", release)
     payout, = parent["vout"]
     outpoint = {"txid": parent["txid"], "vout": payout["n"]}
@@ -35,19 +36,21 @@ def sign_fee_child(rpc, release, destination, fee_sats):
         "createrawtransaction",
         [outpoint],
         [{destination: bitcoin_amount(amount_sats - fee_sats)}],
+        0, True, version,
     )
     prevout = {
         **outpoint,
         "scriptPubKey": payout["scriptPubKey"]["hex"],
         "amount": bitcoin_amount(amount_sats),
     }
-    signed = rpc.call("signrawtransactionwithwallet", unsigned, [prevout], "ALL", wallet=True)
+    signed = rpc.call("signrawtransactionwithwallet", unsigned, [prevout], "DEFAULT", wallet=wallet)
     require(signed["complete"], "The recipient could not sign the fee child")
     return signed["hex"]
 
 
 def submit_release_package(rpc, release, child, fee_sats):
-    result = rpc.call("submitpackage", [release, child])
+    # The caller limits the fee. The node would refuse more than 10,000 sats per vB by default.
+    result = rpc.call("submitpackage", [release, child], 0)
     require(result["package_msg"] == "success", "Bitcoin Core rejected the release package")
     transactions = result["tx-results"].values()
     fees = sorted(tx["fees"]["base"] for tx in transactions)

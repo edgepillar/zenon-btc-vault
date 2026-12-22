@@ -96,9 +96,10 @@ The Taproot fixture uses a cooperative 2-of-2 MuSig2 key path
 and a depositor-only relative CSV refund. The cooperative
 transaction pays the registered recipient and carries a zero-sat
 P2A anchor. A relayer uses a separate confirmed input to sponsor
-the TRUC package. The release check also verifies the funding
-outpoint and the block that confirmed it before enforcing the CSV
-cutoff. [Withdrawal policy](withdrawal-policy.md#taproot-regtest-profile)
+the TRUC package, and has to repeat it until the package confirms.
+The release check also verifies the funding outpoint and the block
+that confirmed it before enforcing the CSV cutoff.
+[Withdrawal policy](withdrawal-policy.md#taproot-regtest-profile)
 
 ## Release proof boundary
 
@@ -305,7 +306,7 @@ its ZNN stays locked if the swap fails.
 
 Completing the payout makes the secret public. The depositor can read it from
 the mempool and claim the ZNN at once, and from then on it gains if the payout
-does not confirm before its refund matures. So the counterparty makes four
+does not confirm before its refund matures. So the counterparty makes three
 checks before it completes the payout:
 
 - **Its Bitcoin node has the latest block.** After an outage a node still shows
@@ -318,24 +319,25 @@ checks before it completes the payout:
   confirmations.
 - **The payout fits before the refund.** Its planned blocks for inclusion and
   confirmation must end before the refund can enter a block.
-- **The fee can be raised far enough.** Anyone can spend the payout's anchor, so
-  a stranger, or the depositor, can attach a child of its own.
 
-The last check follows from what Bitcoin Core 32.1 does with two competing
-children. If ours arrives first, another child replaces it only by paying the
-package a better rate, which speeds up the payout. If the other arrives first,
-ours has to pay more sats in all, whatever its rate. A TRUC child can have 1,000
-vB. In the regtest, such a child paid just under 10 sat/vB for its package, and
-the node refused ours at 30 sat/vB, 8,310 sats, but took it at 11,393. The
-counterparty's own node would not show the other child, only blocks without the
-payout.
+From then on nobody else may be able to hold the payout back. It pays no fee
+itself. Its only output is the counterparty's, and a fee child that spends this
+output pays for both. The child of anyone else would need the counterparty's
+key, and both signers refuse a payout with another output.
 
-The sponsor coin must therefore cover a fee for the payout and 1,000 vB at the
-rate that confirms in time, about four times the ordinary fee. Nothing larger
-can hold the payout back: a package that paid that rate would confirm it at the
-stranger's cost.
-[Fee and depth checks](../lane_a/timing.py) ·
-[Hostile child scenario](../tests/regtest_lane_a_timing.py)
+An earlier form had an anchor that anyone may spend, as in the
+[Taproot profile](withdrawal-policy.md#taproot-regtest-profile). There the
+depositor could put a child of its own in the place of the counterparty's and
+then spend that child's coin elsewhere. In the regtest the payout stayed in the
+mempool without any fee, and two blocks passed without it until the first child
+was sent again. No fee is high enough to prevent that.
+
+If the payout is still unconfirmed when the refund matures, the two compete for
+the vault by their fees. The payout and its child have 222 vB and the refund has
+129, so the payout needs 1.7 times the refund's fee. The counterparty then
+offers up to the whole vault, except for the 330 sats of the least output. A
+depositor that outbids it keeps at most 42 percent of the vault.
+[Checks](../lane_a/timing.py) · [Both scenarios](../tests/regtest_lane_a_timing.py)
 
 A deeper funding and more time for the payout need a longer CSV delay, and that
 needs a [longer Zenon lock](#lane-a-lock-order).
@@ -368,10 +370,12 @@ late it is, and the program stops only when the lock has expired unopened or the
 refund is buried.
 
 Fees rise when blocks pass without the transaction. The payout starts at the
-agreed rate and goes to the [full fee](#lane-a-disclosure) after one block. The
-refund starts at twice the agreed rate and doubles, up to half the vault, each
-time that a block from after its last sending leaves it out. A node that was
-away reads many older blocks in a row, and those do not count.
+agreed rate and the refund at twice that. Each doubles, up to half the vault,
+when a block from after its last sending leaves it out. A node that was away
+reads many older blocks in a row, and those do not count. If the node refuses
+the payout because the [refund](#lane-a-disclosure) pays more, the program does
+not wait for a block and doubles the fee at each look. Both fees come out of the
+vault, so the counterparty needs no bitcoin of its own.
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready and has it open the party's wallets again. The

@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 
 from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds,
-    late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window, require_fee_reserve,
-    require_refund_first, unpinnable_fee,
+    late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window,
+    require_refund_first,
 )
 from mock_release import Withdrawal
 from regtest import RegtestError
@@ -127,21 +127,6 @@ class RefundFirstTests(unittest.TestCase):
         for tolerance in (0.0, 0.01, 1, float("nan")):
             with self.subTest(tolerance=tolerance), self.assertRaisesRegex(RegtestError, "small chance"):
                 replace(self.BUDGET, tolerance=tolerance)
-
-
-class FeeReserveTests(unittest.TestCase):
-    def test_our_child_outbids_the_largest_hostile_one(self):
-        # On Bitcoin Core 32.1 a 1,000 vB child that paid 1,130 sats needed 1,146 from ours, at its relay increment
-        # of 0.1 sat/vB. The fee here leaves room for the 1 sat/vB of older nodes.
-        self.assertEqual(unpinnable_fee(124, 153, 1), 1_124 + 153)
-        self.assertEqual(unpinnable_fee(124, 153, 10), 11_240 + 153)
-        self.assertEqual(unpinnable_fee(124, 153, 1.5), 1_686 + 153)
-        self.assertGreater(unpinnable_fee(124, 153, 1), 1_146)
-
-    def test_the_sponsor_coin_covers_that_fee_and_its_change(self):
-        self.assertEqual(require_fee_reserve(1_277 + 330, 124, 153, 1), 1_277)
-        with self.assertRaisesRegex(RegtestError, "cannot outbid a hostile fee child"):
-            require_fee_reserve(1_277 + 329, 124, 153, 1)
 
 
 class DisclosureDepthTests(unittest.TestCase):
