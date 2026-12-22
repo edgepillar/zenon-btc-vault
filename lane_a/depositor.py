@@ -322,13 +322,17 @@ class Depositor:
 
     def next_fee(self, last):
         """What the refund offers at first, or once a block has left it out at the fee `last`: twice as much, or what
-        the node now expects, up to half the vault. Shortly before the lock expires it offers all but the least output
-        instead, because a payout with a large child could have shut it out."""
-        budget, expiry = self.terms.refund, self.record.get("expiry")
-        last_call = budget.refund_inclusion_blocks * budget.bitcoin_block_seconds
-        if last and expiry is not None and time.time() >= expiry - last_call:
-            return self.terms.last_fee
-        return min(max(2 * last, self.first_fee()), self.terms.fee_limit)
+        the node now expects, up to half the vault.
+
+        If half the vault was not enough although a place costs less, a payout with a large child has shut the refund
+        out. In the last hour before the lock expires it then offers all but the least output, so that the counterparty
+        gains nothing from that. A party that comes back late has not seen such a payout, and the counterparty may be as
+        honest as it is. It has time, since its refund stays valid after the lock."""
+        budget, limit, expected = self.terms.refund, self.terms.fee_limit, self.first_fee()
+        if last >= limit >= expected and self.record.get("expiry") is not None:
+            if 0 < self.record["expiry"] - time.time() <= budget.refund_inclusion_blocks * budget.bitcoin_block_seconds:
+                return self.terms.last_fee
+        return min(max(2 * last, expected), limit)
 
     def send_refund(self):
         refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee)

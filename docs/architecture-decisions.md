@@ -349,9 +349,22 @@ and can give it a large and cheap child, which the payout then has to outbid
 too. In the regtest a refund of 1,000 sats with such a child kept out every
 payout that a vault of 5,000 sats can pay for, and a block took the refund
 alone. So the payout has to be in a block before that. Four blocks remain after
-its first sending. By the last of them its fee has grown at least eightfold,
-unless they come within seconds of each other. In that block the payout may cost
-all of the vault but the 330 sats of the least output.
+its first sending, or three if the depositor signs as late as it can. With each
+of them that leaves the payout out its fee at least doubles, unless they come
+within seconds of each other. In the last one the payout may cost all of the
+vault but the 330 sats of the least output.
+
+The depositor could also buy these blocks. It has the ZNN as soon as it sees the
+payout, and gains the vault if the refund comes first. What all the places in a
+block cost does not depend on the vault, so for a large one that would pay. In a
+regtest with a vault of 1 BTC the payout offered up to 8 sats per vB, and a
+depositor that offered 5 percent more would have gained a quarter of the vault.
+The payout therefore offers at least a hundredth of the vault for the last block
+before the refund, and a quarter of that with each block more. A block has room
+for some 4,500 payouts, so the places in all of them cost about sixty times the
+vault. A depositor would have to use them against more than a hundred swaps at
+once to gain from that. The first offer is a small share, one part in 6,400
+while four blocks remain.
 [Checks](../lane_a/timing.py) ·
 [Reorganizations](../tests/regtest_lane_a_timing.py) ·
 [A refund with a large child](../tests/regtest_lane_a_shut_out.py)
@@ -394,7 +407,8 @@ half the vault, the counterparty does not send the payout.
 
 Fees rise when blocks pass without the transaction. Each doubles, or follows the
 node's estimate if that is higher, when a block from after its last sending
-leaves it out. The limit is half the vault. A node that was away reads many
+leaves it out. The payout also offers a [share of the vault](#lane-a-disclosure)
+at least. The limit is half the vault. A node that was away reads many
 older blocks in a row, and those do not count. If the node has the payout no
 more, because its mempool is full or because the [refund](#lane-a-disclosure)
 pays more, the program does not wait for a block and doubles the fee at each
@@ -419,16 +433,24 @@ reclaims the ZNN and has both sides. Three rules stand against that:
   pays twice what a place costs. It is soon in a block, and reveals the secret.
   The program looks at the price before it pays for the vault, and again before
   it signs.
-- **The refund has the last word.** In the last hour before the lock expires it
-  offers all but the least output, once a block has left it out. A payout that
-  outbids this is in a block by then, unless the price has risen almost
-  fourfold.
+- **The refund has the last word.** If half the vault was not enough although a
+  place costs less, it offers all but the least output in the last hour before
+  the lock expires. A payout that outbids this is in a block by then, unless the
+  price has risen almost fourfold.
 
 One case remains: the price has risen that much and stays there for hours, the
 payout pays all but the least output, and no peer of the depositor has it. Then
 the depositor loses the vault. The counterparty has its ZNN back and little of
 the vault, unless it can mine a block itself.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
+
+These rules need a depositor that stays. One that is away until the last hours
+starts with an ordinary fee and doubles it like any other. It cannot tell a
+hostile counterparty from an honest one that has stopped, and its refund stays
+valid after the lock has expired. An earlier version offered almost the whole
+vault once a block had left out the refund of a depositor that came back late.
+In a [simulated market](../tests/test_lane_a_world.py) that cost one in seven of
+those that had been away for a day their BTC, with honest counterparties.
 
 A child of fixed size would narrow that further. Both parties would sign it in
 advance, once for each fee, and the payout's output would let the counterparty
@@ -482,12 +504,14 @@ its own, a price for a place in a block, and nodes that tell each other what
 they have. In [one kind](../tests/test_lane_a_world.py) both programs, their
 nodes and connections fail, prices jump, mempools are full, and both chains drop
 their last blocks. In the end both parties must have exchanged their sides or
-kept them. In the two others one party is hostile from the moment when both have
-signed. It gives what it can sign to whom it likes, when that hurts most, while
-the price rises up to fourfold, and up to tenfold where a miner's node is the
-depositor's peer. The other party must keep one side. The programs from before
-the last of the rules above lose about one in 25 of the swaps with a hostile
-counterparty. CI plays 2,000 swaps of each kind, always the same ones.
+kept them. In another the machines are off for up to a day and a half, and
+nobody may pay miners much more than a place costs. In two others one party is
+hostile from the moment when both have signed. It gives what it can sign to whom
+it likes, when that hurts most, while the price rises up to fourfold, and up to
+tenfold where a miner's node is the depositor's peer. The other party must keep
+one side. The programs from before the last of the rules above lose about one in
+25 of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
+always the same ones.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
