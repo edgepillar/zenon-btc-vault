@@ -397,7 +397,50 @@ class DepositorTests(DepositorTestCase):
         self.steps = [self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.program().run()["status"], "claimed")
         self.assertEqual((self.reasons("WAITING"), self.reasons("SIGNING_STOPPED")),
-                         (["No block holds the unspent vault"], []))
+                         (["The funding is in no block any more"], []))
+
+    def test_a_funding_whose_block_has_left_the_chain_is_sent_again(self):
+        """The node has lost it, or keeps it to itself. Then the refund opens six blocks after the new block."""
+        def reorganize():
+            self.bitcoin.reorganize(1, (), ())
+            self.bitcoin.mempool.clear()
+            self.bitcoin.announced.clear()
+
+        def sent_again():
+            self.assertEqual(self.bitcoin.announced, ["funding"])
+            self.bitcoin.mine(OUTPOINT["txid"])
+        for signed, refusals in ((True, []), (False, []), (True, [True]), (False, [True])):
+            with self.subTest(signed=signed, refusals=refusals):
+                self.again()
+                if not signed:
+                    self.answers["lock"] = {"ptlc_id": None}
+
+                def lose_the_block():
+                    reorganize()
+                    self.bitcoin.refusals = list(refusals)
+                self.steps = [lose_the_block, *[None] * len(refusals), sent_again, lambda: self.bitcoin.mine_empty(5),
+                              lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+                self.assertEqual((self.program().run()["txid"], "complete" in self.asked), (refund(FIRST_FEE), signed))
+                self.assertEqual(self.reasons("SIGNING_STOPPED"), [] if signed else ["The refund can be sent"])
+                lost, waits = "The funding is in no block any more", self.reasons("WAITING")
+                refused = f"{lost}, and the node refuses it: sendrawtransaction: RPC error -26"
+                self.assertEqual([reason for reason in waits if reason.startswith(lost)],
+                                 [refused] * len(refusals) + [lost])
+
+    def test_after_a_restart_it_goes_on_with_the_same_terms_and_account_only(self):
+        """The operator has put the next swap's terms into the file, or that swap's wallet."""
+        self.signer.combine("0a" * 66, "b1" * 32)
+        self.program(round="0a" * 66).record.update(ptlc_id=PTLC_ID, expiry=self.zenon.expiry)
+        for change, reason in (({"vault_sats": 60_000}, "The terms have changed since this swap began"),
+                               ({"feerate": 4}, "The terms have changed since this swap began"),
+                               (None, "The Zenon wallet had another account when this swap began")):
+            with self.subTest(change=change), self.assertRaisesRegex(RegtestError, reason):
+                if change is None:
+                    with patch.object(self.zenon, "address", "z1" + "p" * 38):
+                        self.start(self.reopened())
+                self.start(self.reopened(), terms=replace(TERMS, **(change or {})))
+        self.steps = [self.mature, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual(self.start(self.reopened()).run()["txid"], refund(FIRST_FEE))
 
     def test_a_refund_that_came_through_while_the_program_was_down_ends_the_swap(self):
         self.answers["lock"] = OSError("gone")

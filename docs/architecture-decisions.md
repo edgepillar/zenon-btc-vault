@@ -384,7 +384,7 @@ output, so neither has to judge a transaction that the other proposes.
 [Guide for two operators](lane-a-two-machines.md)
 
 A program notes each step before it takes the next one, and after a crash it
-goes on from there. What is left to do depends on how far the swap had come:
+goes on from there, with the same terms and the same Zenon account only. What is left to do depends on how far the swap had come:
 
 | The program stops | After its restart |
 | --- | --- |
@@ -467,7 +467,8 @@ A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its
 mempool, and it does not tell its peers about the transactions that a wallet
 gives back to it. So the program hands the node its funding, refund or payout
-again until a block holds it.
+again until a block holds it, and the funding also when a longer chain lacks that
+block.
 [Check on real nodes](../tests/regtest_lane_a_own_node.py)
 
 Before a party signs or reveals the secret, its node has to know the latest

@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from lane_a.swap import (
     ChainWatch, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet,
-    close_lock, compressed_key, hexadecimal, open_wallet, payout_transaction, require_in_step, taproot_script,
+    close_lock, compressed_key, hexadecimal, log, open_wallet, payout_transaction, require_in_step, taproot_script,
     transaction_id,
 )
 from lane_a.timing import NotYet
@@ -99,6 +99,24 @@ class SwapRecordTests(unittest.TestCase):
         self.assertEqual((resumed["point"], resumed.get("fee"), resumed.get("other")), ("p", None, None))
         self.assertTrue("fee" in resumed and "other" not in resumed)
 
+    def test_a_swap_keeps_its_terms_and_its_account_from_its_first_step_on(self):
+        record = SwapRecord(self.state, resume=False)
+        record.belongs_to(TERMS, "z1a")
+        # Without a first step there is no swap yet, so the next start is free.
+        self.assertFalse((self.state / "swap.json").exists())
+        record.update(point="p")
+        record.close()
+        for terms, account, reason in ((replace(TERMS, feerate=4), "z1a", "The terms have changed"),
+                                       (TERMS, "z1b", "The Zenon wallet had another account")):
+            resumed = SwapRecord(self.state, resume=True)
+            with self.assertRaisesRegex(RegtestError, reason):
+                resumed.belongs_to(terms, account)
+            resumed.close()
+        resumed = SwapRecord(self.state, resume=True)
+        self.addCleanup(resumed.close)
+        resumed.belongs_to(TERMS, "z1a")
+        self.assertEqual(resumed["terms"], TERMS.digest())
+
     def test_a_crash_while_writing_leaves_the_old_record(self):
         record = SwapRecord(self.state, resume=False)
         self.addCleanup(record.close)
@@ -180,6 +198,15 @@ class PatienceTests(unittest.TestCase):
     def test_other_errors_end_the_wait(self):
         with self.assertRaises(KeyError):
             Patience("depositor", 3).until({}.popitem, RegtestError)
+
+
+class LogTests(unittest.TestCase):
+    def test_a_full_disk_does_not_end_a_swap(self):
+        """The log can be on the disk that holds everything else."""
+        errors = Mock(write=Mock(side_effect=OSError(28, "No space left on device")))
+        with patch("sys.stderr", errors):
+            log("depositor", "WAITING", reason="a")
+        errors.write.assert_called()
 
 
 class CloseLockTests(unittest.TestCase):
