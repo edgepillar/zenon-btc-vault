@@ -14,6 +14,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from regtest import COIN, RegtestError, bitcoin_amount, require, synthetic_wif
 from tests.lane_a_operators import (
     SCENARIOS, Network, Purse, agreed_terms, free_port, note, rising, run_swap, wait_until,
@@ -24,6 +25,12 @@ from withdrawal_authorization import REGTEST_GENESIS
 BLOCK_SECONDS = 5
 # What the fifth Signet pilot left. It pays for a swap and leaves a coin.
 PURSE_SATS = (503, 665)
+# In a crowd others pay for places in the blocks, each for 196 vB. They offer more than the payout does at first, and
+# less than it does with twice the fee. Six of them fill a block, whose limit leaves 1,000 vB for transactions. Anyone
+# can spend their coins, without a signature.
+CROWD, CROWD_COINS, CROWD_SATS, CROWD_FEE, CROWD_FEERATE = 6, 24, 10_000, 79, 0.4
+CROWD_ADDRESS, CROWD_DATA = "bcrt1pfeesnyr2tx", "00" * 120
+CROWDED_BLOCKS = ["-blockmaxweight=6000", "-blockreservedweight=2000"]
 
 
 def without_delay(direction, address):
@@ -37,12 +44,12 @@ class Regtest(Network):
     bitcoin_peers = 1
     terms = agreed_terms(REGTEST_GENESIS)
 
-    def __init__(self, *, delay_first_fee, real_momentums=False):
-        """`delay_first_fee` leaves the payout unmined until its fee has been raised, and cuts the power of the
-        counterparty's node before that. With `real_momentums` the lock needs over five minutes for its confirmations,
-        and the refund must not open in that time."""
+    def __init__(self, *, crowded=False, real_momentums=False):
+        """In a `crowded` network the payout finds no place in a block until its fee has been raised, and the
+        counterparty's node loses its power before that. With `real_momentums` the lock needs over five minutes for its
+        confirmations, and the refund must not open in that time."""
         super().__init__()
-        self.delay_first_fee, self.real_momentums = delay_first_fee, real_momentums
+        self.crowded, self.real_momentums = crowded, real_momentums
         self.port, self.sender = free_port(), None
         if real_momentums:
             self.poll_seconds, self.timeout_seconds, self.wallet_options = 1, 20 * 60, ()
@@ -50,7 +57,7 @@ class Regtest(Network):
     def outsider_options(self, host):
         binds = [f"-bind={address}:{self.port}" for address in sorted({"127.0.0.1", host.runner})]
         peers = [without_delay("in", address) for address in sorted({"127.0.0.1", host.address})]
-        return ["-listen=1", "-dnsseed=0", "-fixedseeds=0", *binds, *peers]
+        return ["-listen=1", "-dnsseed=0", "-fixedseeds=0", *binds, *peers, *(CROWDED_BLOCKS if self.crowded else ())]
 
     def party_options(self, address):
         """The party's node knows the network by the mining node alone."""
@@ -64,30 +71,45 @@ class Regtest(Network):
                 return None
         wait_until(answers, time.monotonic() + 30, 0.1, "The mining node is not ready")
         self.rpc, self.purse = rpc, Purse(rpc, f"tr({synthetic_wif()})", self.feerate)
-        blocks = rpc.call("generatetodescriptor", 100 + len(PURSE_SATS), "raw(51)", timeout=60)
-        # Anyone can spend these blocks' rewards. The purse gets a few sats of each, and the miner the rest.
-        rpc.call("generateblock", "raw(51)", [
+        coins = [(self.purse.address, sats) for sats in PURSE_SATS] + [(CROWD_ADDRESS, CROWD_SATS)] * CROWD_COINS
+        blocks = rpc.call("generatetodescriptor", 100 + len(coins), "raw(51)", timeout=60)
+        # Anyone can spend these blocks' rewards. The purse and the crowd get some sats of each, the miner the rest.
+        paid = rpc.call("generateblock", "raw(51)", [
             rpc.call("createrawtransaction", [{"txid": rpc.call("getblock", block, 1)["tx"][0], "vout": 0}],
-                     [{self.purse.address: bitcoin_amount(sats)}])
-            for block, sats in zip(blocks, PURSE_SATS)])
+                     [{address: bitcoin_amount(sats)}])
+            for block, (address, sats) in zip(blocks, coins)])["hash"]
+        self._crowd = rpc.call("getblock", paid, 1)["tx"][-CROWD_COINS:]
 
     def join(self, party):
-        if self.delay_first_fee and party.name == "counterparty":
+        if self.crowded and party.name == "counterparty":
             self.sender = party.bitcoin
 
     def possible_fees(self, first):
-        """These nodes never expect more than the agreed rate."""
-        return rising(first, self.terms.fee_limit)[self.delay_first_fee:]
+        """These nodes never expect more than the agreed rate. In a crowd the payout has to offer more than the
+        others."""
+        least = CROWD_FEERATE * (PAYOUT_VSIZE + FEE_CHILD_VSIZE) if self.crowded else 0
+        return [fee for fee in rising(first, self.terms.fee_limit) if fee > least]
+
+    def waiting(self):
+        """The fees of the transactions that wait for a block."""
+        return [round(entry["fees"]["base"] * COIN) for entry in self.rpc.call("getrawmempool", True).values()]
+
+    def crowd(self):
+        """Others ask for places in the next block."""
+        for _ in range(CROWD):
+            coin = {"txid": self._crowd.pop(), "vout": 0}
+            self.rpc.call("sendrawtransaction", self.rpc.call("createrawtransaction", [coin], [
+                {CROWD_ADDRESS: bitcoin_amount(CROWD_SATS - CROWD_FEE)}, {"data": CROWD_DATA}]))
 
     def mine(self):
-        fees = [round(entry["fees"]["base"] * COIN) for entry in self.rpc.call("getrawmempool", True).values()]
-        if self.delay_first_fee and self.terms.first_payout_fee in fees:
-            self.rpc.call("generateblock", "raw(51)", [])
+        # The payout pays nothing itself.
+        if self.crowded and 0 in self.waiting():
+            self.crowd()
             if self.sender:
                 self.sender.cut_power()
                 self.sender = None
-        else:
-            self.rpc.call("generatetodescriptor", 1, "raw(51)")
+        fees = self.waiting()
+        self.rpc.call("generatetodescriptor", 1, "raw(51)")
         note("NETWORK_BLOCK", height=self.rpc.call("getblockcount"), fees_before=fees)
 
     def run(self):
@@ -111,7 +133,7 @@ def main():
     args = parser.parse_args()
     try:
         zenon = zenon_network(args.zenon_wallet, args.zenon_daemon, args.scenario)
-        run_swap(Regtest(delay_first_fee=args.scenario == "payout", real_momentums=bool(args.zenon_daemon)),
+        run_swap(Regtest(crowded=args.scenario == "payout", real_momentums=bool(args.zenon_daemon)),
                  args.signer, args.bitcoind, zenon, args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__

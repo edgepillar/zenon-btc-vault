@@ -47,7 +47,7 @@ def catch_up(rpc, height):
 
 
 def run(bitcoind, directory):
-    network, here = Regtest(delay_first_fee=False), SimpleNamespace(address="127.0.0.1", runner="127.0.0.1")
+    network, here = Regtest(), SimpleNamespace(address="127.0.0.1", runner="127.0.0.1")
     with ExitStack() as stack:
         def start(options):
             node = Bitcoind(Operator(directory), (), bitcoind, network, options)

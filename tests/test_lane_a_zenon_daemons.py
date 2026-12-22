@@ -133,7 +133,7 @@ class BlockTests(unittest.TestCase):
         pools = [["a"], [], [], [], ["b"], ["c"], [], []]
         for real_momentums, mined in ((True, [0, 1, 4, 5, 6]), (False, list(range(8)))):
             with self.subTest(real_momentums=real_momentums):
-                network, turns, blocks = Regtest(delay_first_fee=False, real_momentums=real_momentums), iter(pools), []
+                network, turns, blocks = Regtest(real_momentums=real_momentums), iter(pools), []
                 network.rpc = Mock(call=lambda method: self.pool)
 
                 def wait(_):

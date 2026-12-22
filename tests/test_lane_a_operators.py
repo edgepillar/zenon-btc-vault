@@ -15,12 +15,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from lane_a.timing import TAPROOT_DUST_SATS
 from regtest import COIN, RegtestError
 from tests.lane_a_operators import (
     COINS, TAP, Cable, Purse, claim_ports, rising, run_program, run_programs, run_swap, unplugged,
 )
-from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
+from tests.regtest_lane_a_operators import CROWD, CROWD_FEE, CROWD_FEERATE, PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
 ADDRESS, KEY = "tb1purse", "tr(secret)"
@@ -329,6 +330,35 @@ class OfflineTests(unittest.TestCase):
         self.assertEqual(added, removed)
         self.assertIn("INPUT -i lo -p tcp -m multiport --ports 1,2 -j DROP", added)
         self.assertIn("OUTPUT -o link -p udp -m multiport --ports 3 -j DROP", added)
+
+
+@patch("tests.regtest_lane_a_operators.note", new=lambda event, **fields: None)
+class CrowdTests(unittest.TestCase):
+    def test_the_crowd_comes_while_the_payout_waits(self):
+        network, mined = Regtest(crowded=True), []
+        network.sender = node = Mock()
+        network._crowd = [f"{number:064x}" for number in range(2 * CROWD)]
+
+        def call(method, *params):
+            if method == "getrawmempool":
+                return {str(number): {"fees": {"base": Decimal(fee) / COIN}} for number, fee in enumerate(self.pool)}
+            if method == "sendrawtransaction":
+                self.pool.append(CROWD_FEE)
+            elif method == "generatetodescriptor":
+                mined.append(self.pool)
+            return len(mined)
+        network.rpc = Mock(call=call)
+        for self.pool, cuts in (([106], 0), ([0, 56], 1), ([0, 112], 1), ([111], 1)):
+            network.mine()
+            self.assertEqual(node.cut_power.call_count, cuts)
+        crowd = [CROWD_FEE] * CROWD
+        self.assertEqual(mined, [[106], [0, 56, *crowd], [0, 112, *crowd], [111]])
+
+    def test_the_payout_outbids_the_crowd_with_twice_the_fee(self):
+        first, vsize = Regtest.terms.first_payout_fee, PAYOUT_VSIZE + FEE_CHILD_VSIZE
+        self.assertTrue(first / vsize < CROWD_FEERATE < 2 * first / vsize)
+        self.assertEqual(Regtest().possible_fees(first), rising(first, Regtest.terms.fee_limit))
+        self.assertEqual(Regtest(crowded=True).possible_fees(first), rising(2 * first, Regtest.terms.fee_limit))
 
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
