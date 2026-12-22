@@ -98,7 +98,7 @@ class GuideTests(unittest.TestCase):
         path = self.directory / "terms.json"
         path.write_text(json.dumps(TERMS), encoding="ascii")
         self.assertEqual(Terms.load(path), replace(
-            agreed_terms(SIGNET_GENESIS), vault_sats=5_000, znn_amount="100000000", feerate=1))
+            agreed_terms(SIGNET_GENESIS), vault_sats=9_000, znn_amount="100000000", feerate=1))
 
     def test_a_program_names_the_file_that_is_missing(self):
         home = self.directory / "lane-a"
@@ -196,7 +196,7 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual(node["Net"]["Seeders"], [f"enode://key@{host}:35985"])
                 self.assertEqual({"peer", "listen"} & set(config), {"peer" if party == "depositor" else "listen"})
                 self.assertEqual(terms, {**TERMS, "bitcoin_genesis": network.terms.bitcoin_genesis,
-                                         "vault_sats": 670, "feerate": 0.25})
+                                         "vault_sats": 5_000, "feerate": 0.25})
 
     def test_a_missing_place_in_the_guide_is_an_error(self):
         with self.assertRaisesRegex(RegtestError, "The guide has place 0 times"):

@@ -24,8 +24,8 @@ from tests.lane_a_zenon_daemons import zenon_network
 from withdrawal_authorization import REGTEST_GENESIS
 
 BLOCK_SECONDS = 5
-# What the fifth Signet pilot left. It pays for a swap and leaves a coin.
-PURSE_SATS = (503, 665)
+# What the seventh Signet pilot left, and a coin as large as the first one from a faucet.
+PURSE_SATS = (446, 10_000)
 # In a crowd others pay for places in the blocks, each for 196 vB. They offer more than the payout does at first, and
 # less than it does with twice the fee. Six of them fill a block, whose limit leaves 1,000 vB for transactions. Anyone
 # can spend their coins, without a signature.

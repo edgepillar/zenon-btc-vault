@@ -83,16 +83,17 @@ with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, te
             break
 """
 # What the purse pays: the vault with the fee of its funding. The counterparty needs no bitcoin, since its fees come out
-# of the payout. The amount is small because a coin from a Signet faucet has to last.
-COINS = {"depositor": 728}
+# of the payout.
+COINS = {"depositor": 5_058}
 
 
 def agreed_terms(genesis):
     """What the operators agreed on. The budgets are those of a public network, where a block comes every ten minutes
     and the parties plan for twenty. Most of Signet's blocks take payments of 0.1 sat/vB. The fullest seldom take any
-    below 1 sat/vB, but the payout's fee doubles whenever a block leaves it out."""
+    below 1 sat/vB, but the payout's fee doubles whenever a block leaves it out. For this vault the depositor signs
+    while a place costs up to 2.25 sat/vB."""
     return Terms(
-        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=670, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
+        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=5_000, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
         lock_seconds=12 * 60 * 60, feerate=0.25,
         refund=RefundBudget(
             lock_confirmations=ZENON_REORG_MOMENTUMS + 1, refund_inclusion_blocks=3, refund_confirmations=1,

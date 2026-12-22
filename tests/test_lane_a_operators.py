@@ -381,7 +381,7 @@ class CrowdTests(unittest.TestCase):
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
 class AmountTests(unittest.TestCase):
-    def test_what_the_fifth_signet_pilot_left_pays_for_a_swap_and_leaves_a_coin(self):
+    def test_the_purse_pays_for_a_swap_and_leaves_a_coin(self):
         purse = Purse(Node(*PURSE_SATS), KEY, Signet(None, KEY).feerate)
         self.assertGreaterEqual(purse.rest(purse.coins(), COINS, change=True), TAPROOT_DUST_SATS)
 
