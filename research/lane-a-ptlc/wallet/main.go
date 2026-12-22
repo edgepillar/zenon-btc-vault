@@ -9,8 +9,8 @@
 // the one that stands. The wallet signs another only when no chain could hold
 // both, or when the contract would not close a lock yet.
 //
-// An answer has the field "error" if the node or the contract refuses, and
-// "unavailable" if only time can tell.
+// An answer has the field "error" if the contract refuses, or the node twice,
+// and "unavailable" if only time can tell.
 package main
 
 import (
@@ -49,6 +49,7 @@ const (
 	maxRequest          = 16 << 10
 	maxResponse         = 4 << 20
 	maxBlocks           = 1024
+	maxCalls            = 16 // how many of the contract's blocks to ask for at a time
 	amountDigits        = 77
 	nodeTimeout         = 15 * time.Second
 	stopSeconds         = 5  // how long the last wallet may take to stop
@@ -136,6 +137,7 @@ type remote struct {
 	BasePlasma   uint64           `json:"basePlasma"`
 	Plasma       uint64           `json:"usedPlasma"`
 	To           types.Address    `json:"toAddress"`
+	Data         []byte           `json:"data"`
 	Confirmation *struct {
 		Height uint64 `json:"momentumHeight"`
 	} `json:"confirmationDetail"`
@@ -282,14 +284,23 @@ func (p *account) confirmed(hash types.Hash) (*remote, error) {
 }
 
 // carryOut sees one of the job's blocks through, up to the contract's answer.
-// It sends at most one block. If none stands and there is no draft for
-// another, it returns nil.
+// It sends another one only if the node refuses the first. If none stands and
+// there is no draft for another, it returns nil.
 func (p *account) carryOut(work job) (*remote, error) {
 	blocks, err := p.kept(work.name)
 	if err != nil {
 		return nil, err
 	}
 	var awaited types.Hash
+	// A node that is stopping, or changing to another chain, refuses what it would take a moment later. So a refusal is
+	// final only if the node refuses again on a longer chain.
+	var refusedAt uint64
+	final := func(height uint64) bool {
+		if refusedAt == 0 {
+			refusedAt = height
+		}
+		return height > refusedAt
+	}
 	for end := time.Now().Add(p.patience); time.Now().Before(end); time.Sleep(p.poll) {
 		frontier, err := p.frontier()
 		if err != nil {
@@ -338,10 +349,11 @@ func (p *account) carryOut(work job) (*remote, error) {
 		case now != frontier:
 			continue
 		}
-		if awaited, err = p.sendAgain(blocks, at.after); err != nil {
+		var refused bool
+		if awaited, refused, err = p.sendAgain(blocks, at.after); err != nil {
 			return nil, err
 		}
-		if awaited != types.ZeroHash {
+		if awaited != types.ZeroHash || refused && !final(frontier.Height) {
 			continue
 		}
 		if work.draft == nil {
@@ -349,7 +361,11 @@ func (p *account) carryOut(work job) (*remote, error) {
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
-		if blocks, err = p.issue(work.name, blocks, work.draft, at, frontier); err != nil {
+		blocks, err = p.issue(work.name, blocks, work.draft, at, frontier)
+		if errors.As(err, new(*refusal)) && !final(frontier.Height) {
+			continue
+		}
+		if err != nil {
 			return nil, err
 		}
 		awaited = blocks[len(blocks)-1].Hash
@@ -374,26 +390,29 @@ func (p *account) issue(
 
 // sendAgain gives the node a block that has never reached it, or that it has
 // lost, if the block's place is still free. It returns the block's hash, or
-// zero if the node takes none.
-func (p *account) sendAgain(blocks []*nom.AccountBlock, after types.HashHeight) (types.Hash, error) {
+// zero if the node takes none, and then whether it has refused one.
+func (p *account) sendAgain(
+	blocks []*nom.AccountBlock, after types.HashHeight,
+) (taken types.Hash, refused bool, err error) {
 	for _, block := range slices.Backward(blocks) {
 		if block.Height != after.Height+1 || block.PreviousHash != after.Hash {
 			continue
 		}
 		err := p.publish(block)
 		if err == nil {
-			return block.Hash, nil
+			return block.Hash, false, nil
 		}
 		if errors.As(err, new(later)) {
-			return types.ZeroHash, err
+			return types.ZeroHash, false, err
 		}
+		refused = true
 	}
-	return types.ZeroHash, nil
+	return types.ZeroHash, refused, nil
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the
 // chain may get back the blocks below it, or the network may prefer it to one
-// that is pending. The node has just refused those whose place is free.
+// that is pending. The node has refused those whose place is free.
 func (p *account) surelyNone(blocks []*nom.AccountBlock, at place) error {
 	taken := at.after.Height + 1
 	if first := firstPending(at.before); first >= 0 {
@@ -639,8 +658,9 @@ func call(
 		Amount: amount, Data: data}, err
 }
 
-// execute carries a call out, and adds to the account what the contract pays
-// in answer. Once the contract has paid, a failure to collect is no refusal.
+// execute carries out a call that makes a lock, and adds to the account what
+// the contract pays back if it refuses the lock. A failure to collect that is
+// no refusal.
 func (p *account) execute(work job) (*remote, error) {
 	held, refused := p.carryOut(work)
 	if held == nil {
@@ -728,17 +748,70 @@ func (p *account) reclaim(asked request) (answer, error) {
 	return p.closeLock("Reclaim", asked.PtlcID, asked.PtlcID)
 }
 
-// closeLock has the contract pay out a lock to this account.
+// closeLock has the contract pay out a lock to this account, unless it has done
+// so already, and adds the payment to the account.
 func (p *account) closeLock(method string, id types.Hash, args ...any) (answer, error) {
 	draft, err := call(types.ZnnTokenStandard, common.ZeroUint256(), method, args...)
 	if err != nil {
 		return nil, err
 	}
-	held, err := p.execute(job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: true})
-	if err != nil {
+	work := job{name: strings.ToLower(method) + "-" + id.String(), draft: draft, payments: 1, again: true}
+	closed, err := p.closing(id)
+	var refused error
+	if err == nil && closed == nil {
+		if _, refused = p.carryOut(work); refused != nil && !errors.Is(refused, errRefused) {
+			return nil, refused
+		}
+		// The contract also refuses if somebody else's call came first.
+		closed, err = p.closing(id)
+	}
+	switch {
+	case err != nil:
+		return nil, err
+	case closed == nil && refused != nil:
+		return nil, refused
+	case closed == nil:
+		return nil, errMoved
+	}
+	if _, err := p.receive(closed.Payments[0].Hash); err != nil {
+		return nil, later{err.Error()}
+	}
+	return answer{"block": closed.Hash}, nil
+}
+
+// closing is the contract's block that paid out a lock to this account, or nil.
+// Anyone who knows the secret can have the contract pay the recipient, so the
+// call need not be this wallet's. After a reorganization another block can have
+// made the payment.
+func (p *account) closing(id types.Hash) (*remote, error) {
+	created, err := p.confirmed(id)
+	if err != nil || created == nil || created.Counterpart == nil {
 		return nil, err
 	}
-	return answer{"block": held.Counterpart.Hash}, nil
+	for from := created.Counterpart.Height + 1; ; from += maxCalls {
+		var page struct {
+			List []remote `json:"list"`
+		}
+		err := p.node.read(&page, "ledger.getAccountBlocksByHeight", types.PtlcContract, from, maxCalls)
+		if err != nil {
+			return nil, err
+		}
+		for _, block := range page.List {
+			if block.Confirmation != nil && block.Counterpart != nil && concerns(block.Counterpart.Data, id) &&
+				len(block.Payments) == 1 && block.Payments[0].To == p.key.Address {
+				return &block, nil
+			}
+		}
+		if len(page.List) < maxCalls {
+			return nil, nil
+		}
+	}
+}
+
+// concerns tells whether a call to the contract is about a lock. All calls that
+// close one name it first, after the method.
+func concerns(data []byte, id types.Hash) bool {
+	return len(data) >= 4+len(id) && bytes.Equal(data[4:4+len(id)], id[:])
 }
 
 // receive adds a payment to the account, unless another wallet with the same

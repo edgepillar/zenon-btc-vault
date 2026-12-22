@@ -180,7 +180,8 @@ jobs:
               ["TestVaultLaneAWallet", "TestVaultLaneAWallet/answer_lost",
                "TestVaultLaneAWallet/killed_before_the_node_has_the_block",
                "TestVaultLaneAWallet/killed_before_the_nodes_answer", "TestVaultLaneAWallet/node_away",
-               "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletPeers",
+               "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletPayment",
+               "TestVaultLaneAWalletPeers", "TestVaultLaneAWalletProxy", "TestVaultLaneAWalletRefusal",
                "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
           ' "$work/wallet-tests.jsonl"
           # Each party's own program with its own Bitcoin node, Zenon node and
