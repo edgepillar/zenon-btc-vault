@@ -150,16 +150,13 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 		}
 	}()
 
-	accounts, funded, nodes := map[string]types.Address{}, map[string]uint64{}, map[string]*operatorsNode{}
+	accounts, funded := map[string]types.Address{}, map[string]uint64{}
 	var result *operatorsRequest
 	for open := true; open; {
 		var request operatorsRequest
 		select {
 		case <-time.After(time.Until(chain.due)):
 			chain.produce(0)
-			for _, node := range nodes {
-				node.dial(chain)
-			}
 			continue
 		case request, open = <-requests:
 		}
@@ -169,8 +166,8 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 		answer := map[string]any{}
 		switch request.Op {
 		case "fund":
+			accounts[request.Party], funded[request.Party] = request.Address, request.Amount
 			node := chain.join(request.Party)
-			accounts[request.Party], funded[request.Party], nodes[request.Party] = request.Address, request.Amount, node
 			answer["rpc"], answer["payment"] = node.url, chain.fund(request.Address, request.Amount, operatorsQSR)
 			node.follow(chain)
 		case "skip":
@@ -212,7 +209,7 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 	if len(accounts) != 2 || chain.balance(types.PtlcContract) != contractStart {
 		t.Fatal("the contract must keep nothing")
 	}
-	for _, node := range nodes {
+	for _, node := range chain.parties {
 		node.follow(chain)
 	}
 	t.Logf("the final ZNN balances match the outcome at momentum %d", chain.MomentumPool().Height())
@@ -266,6 +263,7 @@ type operatorsNode struct {
 	options MockNodeOptions
 	gate    operatorsGate
 	url     string
+	online  bool
 }
 
 // newOperatorsNode starts a node. Its gate has an address that the counterparty
@@ -311,30 +309,47 @@ func (n *operatorsNode) start() {
 // pending blocks.
 func (n *operatorsNode) restart() {
 	n.t.Helper()
+	n.online = false
 	if err := n.Stop(); err != nil {
 		n.t.Fatal(err)
 	}
 	n.start()
 }
 
-// dial connects the node to the network, if it is not connected.
+// dial connects the node to the network if it should be there. A node drops
+// the peer that it syncs with if the same Momentum also reaches it as a
+// broadcast, and a test node does not look for a new peer by itself.
 func (n *operatorsNode) dial(network *operatorsChain) {
-	if n.P2P().PeerCount() == 0 {
+	if n.online && n.P2P().PeerCount() == 0 {
 		_ = n.P2P().AddPeer(network.SelfDialAddr())
 	}
 }
 
-// follow waits until the node has the network's chain.
+// follow puts the node on the network and waits until it has the network's
+// chain. If that takes long, the network goes on: a node gives up a request or
+// a sync only after some time, and its time passes only with Momentums.
 func (n *operatorsNode) follow(network *operatorsChain) {
 	n.t.Helper()
-	for n.MomentumPool().Hash() != network.MomentumPool().Hash() {
+	n.online = true
+	head := network.MomentumPool().Hash()
+	for began := time.Now(); !n.has(head); time.Sleep(5 * time.Millisecond) {
 		if n.ctx.Err() != nil {
 			n.t.Fatalf("%s is at momentum %d and the network at %d", n.options.Name, n.MomentumPool().Height(),
 				network.MomentumPool().Height())
 		}
 		n.dial(network)
-		time.Sleep(5 * time.Millisecond)
+		if time.Since(began) > time.Second {
+			network.produce(0)
+		}
 	}
+}
+
+// has tells whether a Momentum is on the node's chain.
+func (n *operatorsNode) has(momentum types.Hash) bool {
+	store, release := n.MomentumPool().GetFrontierMomentumStore()
+	defer release()
+	known, err := store.ByHash(momentum)
+	return err == nil && known != nil
 }
 
 // operatorsChain is an isolated Zenon network with PTLC active, with the node
@@ -346,6 +361,8 @@ type operatorsChain struct {
 	clock *common.MockClock
 	slot  uint64
 	bank  *wallet.KeyPair
+	// parties are the other nodes.
+	parties []*operatorsNode
 	// The next Momentum's time on the wall clock, and the time between two.
 	due  time.Time
 	pace time.Duration
@@ -397,6 +414,7 @@ func (c *operatorsChain) join(party string) *operatorsNode {
 	n := newOperatorsNode(c.ctx, c.t, MockNodeOptions{
 		Name: "vault-lane-a-" + party, GenesisConfig: c.options.GenesisConfig, Params: c.options.Params, Clock: c.clock,
 	})
+	c.parties = append(c.parties, n)
 	n.follow(c)
 	return n
 }
@@ -413,6 +431,9 @@ func (c *operatorsChain) produce(skip uint64) {
 	result, err := c.ProduceSlotAt(c.ctx, c.slot)
 	if err != nil || result.Detailed == nil || c.MomentumPool().Height() != before+1 {
 		c.t.Fatalf("slot %d did not commit one momentum: %v", c.slot, err)
+	}
+	for _, party := range c.parties {
+		party.dial(c)
 	}
 }
 

@@ -167,12 +167,13 @@ func (w *laneAWallet) ask(op string, fields laneAFields) laneAFields {
 // insist asks again while only time can tell, as the programs do.
 func (w *laneAWallet) insist(op string, fields laneAFields) laneAFields {
 	w.chain.t.Helper()
+	var answer laneAFields
 	for range 10 {
-		if answer := w.ask(op, fields); answer["unavailable"] == nil {
+		if answer = w.ask(op, fields); answer["unavailable"] == nil {
 			return answer
 		}
 	}
-	w.chain.t.Fatalf("the wallet never answers %s", op)
+	w.chain.t.Fatalf("the wallet never answers %s: %v", op, answer)
 	return nil
 }
 
