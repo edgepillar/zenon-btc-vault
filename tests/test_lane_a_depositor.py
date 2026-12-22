@@ -1,10 +1,10 @@
 import json
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lane_a.depositor import Depositor
-from lane_a.swap import Vault, WalletClosed, ZenonRefusal
+from lane_a.swap import LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, Vault, WalletClosed, ZenonRefusal
 from regtest import RegtestError
 from tests.lane_a_fakes import (
     BASE_POINT, COUNTERPARTY_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
@@ -134,6 +134,7 @@ class DepositorTests(DepositorTestCase):
                                  ([reason], ["The refund can be sent"]))
 
     def test_a_zenon_node_that_is_behind_is_not_believed(self):
+        self.zenon.start -= 1_000
         self.steps = self.refund_steps()
         self.assertEqual(self.program(lag=120).run()["status"], "refunded")
         self.assertEqual((self.asked, self.reasons("WAITING")),
@@ -188,20 +189,43 @@ class DepositorTests(DepositorTestCase):
                 self.steps = [self.mature, lambda: self.bitcoin.mine(refund(fee))]
                 self.assertEqual(self.program().run()["txid"], refund(fee))
 
-    def test_while_the_vault_cannot_pay_for_the_refund_it_does_not_sign(self):
+    def test_while_a_payout_with_a_large_child_could_shut_its_refund_out_it_does_not_sign(self):
+        self.assertEqual(PAYOUT_VSIZE + LARGEST_CHILD_VSIZE, 1_111)
         for falls in (True, False):
             with self.subTest(falls=falls):
                 self.again()
-                # 129 vB at this rate cost one sat more than half the vault.
-                self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.00387597"}
+                # 1,111 vB at this rate cost one sat more than the refund may pay.
+                self.bitcoin.feerates = {TERMS.refund.refund_inclusion_blocks: "0.00045005"}
                 if falls:
-                    self.steps = [None, lambda: self.bitcoin.feerates.update({3: "0.00387596"}), self.pay_out,
+                    self.steps = [None, lambda: self.bitcoin.feerates.update({3: "0.00045004"}), self.pay_out,
                                   lambda: self.zenon.advance(30)]
                 else:
-                    self.steps = [None, self.mature, lambda: self.bitcoin.mine(refund(50_000))]
+                    self.steps = [None, self.mature, lambda: self.bitcoin.mine(refund(5_806))]
                 self.assertEqual((self.program().run()["status"], "round" in self.asked),
                                  ("claimed", True) if falls else ("refunded", False))
-                self.assertEqual(self.reasons("WAITING"), ["A refund in time would cost more than half the vault"])
+                self.assertEqual(self.reasons("WAITING"), ["A place in the next blocks costs too much for this vault"])
+
+    def test_before_the_lock_expires_the_refund_offers_all_but_the_least_output(self):
+        """The counterparty has both signatures and shuts the refund out until it can have its ZNN back."""
+        now = [time.time()]
+        self.enter(patch("lane_a.depositor.time.time", side_effect=lambda: now[0]))
+
+        def block_at(seconds_before_expiry):
+            now[0] = self.zenon.expiry - seconds_before_expiry
+            self.bitcoin.mine()
+        blocks = [lambda hour=hour: block_at(3_600 * hour) for hour in range(9, 1, -1)]
+        self.steps = [self.mature, *blocks, lambda: block_at(3_601),
+                      lambda: self.assertEqual(self.bitcoin.sent[-1], f"raw-{refund(50_000)}"), lambda: block_at(3_600),
+                      None, lambda: self.bitcoin.mine(refund(TERMS.vault_sats - 330))]
+        self.assertEqual(self.program().run()["txid"], refund(TERMS.vault_sats - 330))
+        fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000, TERMS.vault_sats - 330]
+        self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
+
+    def test_a_node_that_does_not_estimate_fees_does_not_keep_the_refund_back(self):
+        """With -blocksonly it refuses the question."""
+        self.bitcoin.estimatesmartfee = Mock(side_effect=RegtestError("estimatesmartfee: RPC error -32603"))
+        self.steps = self.refund_steps()
+        self.assertEqual((self.program().run()["txid"], self.asked[-1]), (refund(FIRST_FEE), "complete"))
 
     def test_blocks_from_before_the_refund_do_not_raise_its_fee(self):
         """The node was away for half a day, and reads the blocks of that time one after the other."""
@@ -332,10 +356,9 @@ class FundingTests(DepositorTestCase):
 
     def test_without_a_view_of_the_zenon_chain_it_does_not_begin(self):
         self.zenon.go_down()
+        self.zenon.start -= 1_000
         self.steps = [self.zenon.come_back, lambda: self.assertEqual(self.asked, []),
-                      lambda: setattr(self.zenon, "height", 10**10), self.confirm, self.pay_out,
-                      lambda: self.zenon.advance(30)]
-        self.zenon.lock_height = 10**10 - 30
+                      lambda: self.zenon.advance(100), self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.record(), lag=120).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
 
