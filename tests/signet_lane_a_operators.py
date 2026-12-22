@@ -91,7 +91,6 @@ def check(network, signer, bitcoind):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--zenon-wallet", type=Path, help="the parties' wallet program, for a swap")
-    parser.add_argument("--zenon-rpc", help="the URL of the isolated Zenon node, for a swap")
     parser.add_argument("signer", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("synced", type=Path, help="the data directory of a stopped Signet node that has caught up")
@@ -105,8 +104,8 @@ def main():
         if args.scenario == "check":
             check(network, args.signer, args.bitcoind)
         else:
-            require(args.zenon_wallet and args.zenon_rpc, "A swap needs --zenon-wallet and --zenon-rpc")
-            run_swap(network, args.signer, args.bitcoind, Zenon(args.zenon_wallet, args.zenon_rpc), args.scenario)
+            require(args.zenon_wallet, "A swap needs --zenon-wallet")
+            run_swap(network, args.signer, args.bitcoind, Zenon(args.zenon_wallet), args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A Signet swap failed: {detail}\n")

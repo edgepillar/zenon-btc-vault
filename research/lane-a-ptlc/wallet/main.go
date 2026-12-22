@@ -51,7 +51,9 @@ const (
 	maxBlocks           = 1024
 	amountDigits        = 77
 	nodeTimeout         = 15 * time.Second
-	stopSeconds         = 5 // how long the last wallet may take to stop
+	stopSeconds         = 5  // how long the last wallet may take to stop
+	maxWait             = 5  // how many Momentums may leave a block out, although the first one usually takes it
+	maxBelow            = 16 // how many blocks to look at below those of a job, as they may be pending too
 )
 
 // later is an error that waiting can cure.
@@ -176,6 +178,8 @@ type account struct {
 	state string
 	// How often to look, and how long one request may wait for Momentums.
 	poll, patience time.Duration
+	// waiting has the height at which the wallet first saw a block of its own pending, after it gave the node the block.
+	waiting map[types.Hash]uint64
 }
 
 func (p *account) frontier() (momentum, error) {
@@ -203,16 +207,18 @@ type place struct {
 	before []remote
 	after  types.HashHeight
 	// stuck is a block that sits in the place for nothing: the chain has
-	// dropped the Momentum that it acknowledges. The node keeps it, and
-	// includes no later block of the account, until another block outbids it.
+	// dropped the Momentum that it acknowledges, or the network does not know
+	// the block. The node keeps it, and includes no later block of the
+	// account, until another block outbids it.
 	stuck *remote
 }
 
 var errMoved = later{"the account's chain has just changed"}
 
-// nextPlace takes one look at the account's blocks from a height on, or at the
-// last block alone if the account ends below.
+// nextPlace takes one look at the account's blocks up to the last one, from
+// some below a height on, or below the last one if that is lower.
 func (p *account) nextPlace(from uint64) (at place, err error) {
+	from -= min(from-1, maxBelow)
 	var page struct {
 		List   []remote `json:"list"`
 		Height uint64   `json:"count"`
@@ -238,6 +244,33 @@ func (p *account) nextPlace(from uint64) (at place, err error) {
 		at.before, at.after = page.List[:i+1], types.HashHeight{Hash: block.Hash, Height: block.Height}
 	}
 	return at, nil
+}
+
+// unheard tells, once every few Momentums, that all of them have left out one
+// of the wallet's blocks. A node sends a block to its peers only when it gets
+// it. If it had none then, the network hears of the account again only through
+// another block in the place of its first pending one, which unheard gives.
+func (p *account) unheard(before []remote, block *remote, height uint64) (at place, unheard bool) {
+	if block.Confirmation != nil {
+		return at, false
+	}
+	since, known := p.waiting[block.Hash]
+	if !known {
+		p.waiting[block.Hash], since = height, height
+	}
+	if height < since+maxWait {
+		return at, false
+	}
+	delete(p.waiting, block.Hash)
+	first := firstPending(before)
+	at.before, at.stuck = before[:first], &before[first]
+	at.after = types.HashHeight{Hash: at.stuck.Previous, Height: at.stuck.Height - 1}
+	return at, true
+}
+
+// firstPending is the index of the first block without a Momentum, or -1.
+func firstPending(blocks []remote) int {
+	return slices.IndexFunc(blocks, func(block remote) bool { return block.Confirmation == nil })
 }
 
 // confirmed is a block that a Momentum holds, or nil.
@@ -276,12 +309,20 @@ func (p *account) carryOut(work job) (*remote, error) {
 			return nil, err
 		}
 		for _, block := range at.before {
-			if !slices.ContainsFunc(blocks, func(own *nom.AccountBlock) bool { return own.Hash == block.Hash }) {
+			own := slices.IndexFunc(blocks, func(own *nom.AccountBlock) bool { return own.Hash == block.Hash })
+			if own < 0 {
 				continue
 			}
 			switch done, err := work.settled(&block); {
 			case !done:
 				awaited = block.Hash
+				if first, unheard := p.unheard(at.before, &block, frontier.Height); unheard {
+					// Whatever becomes of the new block, this one can still be the one that the chain holds.
+					if _, err := p.issue(work.name, blocks, blocks[own], first, frontier); err != nil {
+						return nil, later{"a block that the network has left out keeps its place: " + err.Error()}
+					}
+					return nil, later{"another block takes the place of one that the network has left out"}
+				}
 			case err == nil || !work.again || awaited == block.Hash:
 				return &block, err
 			}
@@ -303,24 +344,31 @@ func (p *account) carryOut(work job) (*remote, error) {
 			continue
 		}
 		if work.draft == nil {
-			return nil, p.surelyNone(blocks, at.after)
+			return nil, p.surelyNone(blocks, at)
 		}
 		// The account's chain up to the new block has none of the earlier ones in it, except those that the contract
 		// refused. They are older than the new block, so no chain can hold one of them after it either.
-		block, err := p.sign(work.draft, at, frontier)
-		if err != nil {
+		if blocks, err = p.issue(work.name, blocks, work.draft, at, frontier); err != nil {
 			return nil, err
 		}
-		blocks = append(blocks, block)
-		if err := p.keep(work.name, blocks); err != nil {
-			return nil, err
-		}
-		if err := p.publish(block); err != nil {
-			return nil, err
-		}
-		awaited = block.Hash
+		awaited = blocks[len(blocks)-1].Hash
 	}
 	return nil, later{"the Zenon chain does not hold the block yet"}
+}
+
+// issue signs a job's next block and writes it down before the node gets it.
+func (p *account) issue(
+	name string, blocks []*nom.AccountBlock, draft *nom.AccountBlock, at place, frontier momentum,
+) ([]*nom.AccountBlock, error) {
+	block, err := p.sign(draft, at, frontier)
+	if err != nil {
+		return nil, err
+	}
+	blocks = append(blocks, block)
+	if err := p.keep(name, blocks); err != nil {
+		return nil, err
+	}
+	return blocks, p.publish(block)
 }
 
 // sendAgain gives the node a block that has never reached it, or that it has
@@ -343,11 +391,15 @@ func (p *account) sendAgain(blocks []*nom.AccountBlock, after types.HashHeight) 
 }
 
 // surelyNone is an error if one of the blocks could still appear, because the
-// chain may get back the blocks below it. The node has just refused those
-// whose place is free.
-func (p *account) surelyNone(blocks []*nom.AccountBlock, after types.HashHeight) error {
+// chain may get back the blocks below it, or the network may prefer it to one
+// that is pending. The node has just refused those whose place is free.
+func (p *account) surelyNone(blocks []*nom.AccountBlock, at place) error {
+	taken := at.after.Height + 1
+	if first := firstPending(at.before); first >= 0 {
+		taken = at.before[first].Height - 1
+	}
 	for _, block := range blocks {
-		if block.Height <= after.Height+1 {
+		if block.Height <= taken {
 			continue
 		}
 		if gone, err := p.dropped(block.MomentumAcknowledged); err != nil {
@@ -360,12 +412,13 @@ func (p *account) surelyNone(blocks []*nom.AccountBlock, after types.HashHeight)
 }
 
 func (p *account) publish(block *nom.AccountBlock) error {
+	delete(p.waiting, block.Hash)
 	var nothing any
 	return p.node.ask(&nothing, "ledger.publishRawTransaction", block)
 }
 
-// sign completes a draft as the next block of the account. Work makes up for
-// plasma that the account lacks.
+// sign completes a draft, or a copy of an earlier block, as the next block of
+// the account. Work makes up for plasma that the account lacks.
 func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*nom.AccountBlock, error) {
 	block := draft.Copy()
 	block.Version, block.ChainIdentifier = 1, p.chain
@@ -390,6 +443,7 @@ func (p *account) sign(draft *nom.AccountBlock, at place, frontier momentum) (*n
 			block.Difficulty += (more - price.Fused) * pow.PoWDifficultyPerPlasma
 		}
 	}
+	block.Nonce = nom.Nonce{}
 	if block.Difficulty > 0 {
 		nonce, err := pow.MinePoWNonce(context.Background(), block.Address, block.PreviousHash, block.Difficulty)
 		if err != nil {
@@ -748,7 +802,7 @@ func run() error {
 	passwordFile := flag.String("password-file", "", "a file with the key file's password")
 	state := flag.String("state", "", "a private directory for the blocks that the wallet signs")
 	create := flag.Bool("create", false, "make the key file, print its address and stop")
-	payment := flag.String("receive", "", "add the payment with this hash to the account and stop")
+	payment := flag.String("receive", "", "add the payment with this hash to the account, however long that takes, and stop")
 	poll := flag.Duration("poll", time.Second, "how often to look at the node")
 	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums")
 	flag.Parse()
@@ -784,19 +838,34 @@ func run() error {
 			return fmt.Errorf("another wallet uses %s", *state)
 		}
 	}
-	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience}
+	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience,
+		map[types.Hash]uint64{}}
 	if *payment != "" {
 		hash, err := types.ParseHash(*payment)
 		if err != nil {
 			return err
 		}
-		received, err := p.receive(hash)
+		return p.await(hash)
+	}
+	return p.serve(os.Stdin, os.Stdout)
+}
+
+// await receives a payment, however long that takes, and says what it waits
+// for. It prints the block that added the payment to the account.
+func (p *account) await(payment types.Hash) error {
+	for reason := ""; ; time.Sleep(p.poll) {
+		received, err := p.receive(payment)
 		if err == nil {
 			fmt.Println(received)
 		}
-		return err
+		if !errors.As(err, new(later)) {
+			return err
+		}
+		if reason != err.Error() {
+			reason = err.Error()
+			fmt.Fprintln(os.Stderr, "lane-a-wallet: waiting:", reason)
+		}
 	}
-	return p.serve(os.Stdin, os.Stdout)
 }
 
 func createKey(path, password string) error {

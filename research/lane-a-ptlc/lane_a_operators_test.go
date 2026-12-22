@@ -1,7 +1,8 @@
 // Lane A's two operators each run a program of their own, lane_a/depositor.py
 // and lane_a/counterparty.py, with a Bitcoin node and a Zenon wallet of their
-// own. These tests run the isolated Zenon node that both wallets ask.
-// tests/lane_a_operators.py starts all the rest.
+// own. These tests run an isolated Zenon network: one node that makes the
+// Momentums, and one for each party's wallet to ask. tests/lane_a_operators.py
+// starts all the rest.
 package node
 
 import (
@@ -109,8 +110,7 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 	chain := newOperatorsChain(ctx, t, speed.momentum)
 	contractStart := chain.balance(types.PtlcContract)
 
-	command := append([]string{"-B", "-m", module, "--zenon-wallet", os.Getenv("LANE_A_WALLET"), "--zenon-rpc", chain.url},
-		arguments...)
+	command := append([]string{"-B", "-m", module, "--zenon-wallet", os.Getenv("LANE_A_WALLET")}, arguments...)
 	fixture := exec.CommandContext(ctx, "python3", command...)
 	// An interrupt lets the fixture stop the nodes and programs that it started.
 	fixture.Cancel = func() error { return fixture.Process.Signal(os.Interrupt) }
@@ -167,7 +167,9 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 		switch request.Op {
 		case "fund":
 			accounts[request.Party], funded[request.Party] = request.Address, request.Amount
-			answer["payment"] = chain.fund(request.Address, request.Amount, operatorsQSR)
+			node := chain.join(request.Party)
+			answer["rpc"], answer["payment"] = node.url, chain.fund(request.Address, request.Amount, operatorsQSR)
+			node.follow(chain)
 		case "skip":
 			chain.produce(request.Seconds)
 		case "result":
@@ -207,13 +209,16 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 	if len(accounts) != 2 || chain.balance(types.PtlcContract) != contractStart {
 		t.Fatal("the contract must keep nothing")
 	}
+	for _, node := range chain.parties {
+		node.follow(chain)
+	}
 	t.Logf("the final ZNN balances match the outcome at momentum %d", chain.MomentumPool().Height())
 }
 
-// operatorsGate stands between the wallets and the node's RPC.
+// operatorsGate stands between a node's RPC and the wallets that ask it.
 type operatorsGate struct {
-	node  http.Handler
 	mutex sync.Mutex
+	node  http.Handler
 	fault operatorsFault
 }
 
@@ -229,7 +234,7 @@ func (g *operatorsGate) set(fault operatorsFault) {
 
 func (g *operatorsGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mutex.Lock()
-	fault := g.fault
+	rpc, fault := g.node, g.fault
 	g.mutex.Unlock()
 	body, err := io.ReadAll(r.Body)
 	var request struct {
@@ -241,7 +246,7 @@ func (g *operatorsGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	node := func(w http.ResponseWriter) {
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		g.node.ServeHTTP(w, r)
+		rpc.ServeHTTP(w, r)
 	}
 	if fault == nil {
 		node(w)
@@ -250,18 +255,114 @@ func (g *operatorsGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fault(request.Method, w, node)
 }
 
-// operatorsChain is an isolated node with PTLC active. Its clock moves only
-// with its Momentums, from the present on: the depositor's program does not
-// begin while its Zenon node is behind. The bank pays for what the wallets need.
-type operatorsChain struct {
+// operatorsNode is a Zenon node with a gate in front of its RPC.
+type operatorsNode struct {
 	*MockNode
-	t     *testing.T
-	ctx   context.Context
+	t       *testing.T
+	ctx     context.Context
+	options MockNodeOptions
+	gate    operatorsGate
+	url     string
+	online  bool
+}
+
+// newOperatorsNode starts a node. Its gate has an address that the counterparty
+// reaches from its own network namespace, if it has one.
+func newOperatorsNode(ctx context.Context, t *testing.T, options MockNodeOptions) *operatorsNode {
+	t.Helper()
+	host := os.Getenv("LANE_A_RUNNER_HOST")
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	options.DataPath, options.EnableRPC = t.TempDir(), true
+	n := &operatorsNode{t: t, ctx: ctx, options: options, url: "http://" + listener.Addr().String()}
+	n.start()
+	t.Cleanup(func() {
+		if err := n.Stop(); err != nil {
+			t.Errorf("stop %s: %v", options.Name, err)
+		}
+	})
+	server := &http.Server{Handler: &n.gate}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+	return n
+}
+
+// start runs the node on what its directory holds of the chain.
+func (n *operatorsNode) start() {
+	n.t.Helper()
+	node, err := NewMockNode(n.ctx, n.options)
+	if err != nil {
+		n.t.Fatal(err)
+	}
+	n.MockNode = node
+	n.gate.mutex.Lock()
+	defer n.gate.mutex.Unlock()
+	n.gate.node = httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: node.HTTPAddr()})
+}
+
+// restart stops the node and starts it again. It then has no peers and no
+// pending blocks.
+func (n *operatorsNode) restart() {
+	n.t.Helper()
+	n.online = false
+	if err := n.Stop(); err != nil {
+		n.t.Fatal(err)
+	}
+	n.start()
+}
+
+// dial connects the node to the network if it should be there. A node drops
+// the peer that it syncs with if a broadcast brings the same Momentum first,
+// and a test node does not look for a new peer by itself.
+func (n *operatorsNode) dial(network *operatorsChain) {
+	if n.online && n.P2P().PeerCount() == 0 {
+		_ = n.P2P().AddPeer(network.SelfDialAddr())
+	}
+}
+
+// follow puts the node on the network and waits until it has the network's
+// chain. If that takes long, the network goes on: a node gives up a request or
+// a sync only after some time, and its time passes only with Momentums.
+func (n *operatorsNode) follow(network *operatorsChain) {
+	n.t.Helper()
+	n.online = true
+	head := network.MomentumPool().Hash()
+	for began := time.Now(); !n.has(head); time.Sleep(5 * time.Millisecond) {
+		if n.ctx.Err() != nil {
+			n.t.Fatalf("%s is at momentum %d and the network at %d", n.options.Name, n.MomentumPool().Height(),
+				network.MomentumPool().Height())
+		}
+		n.dial(network)
+		if time.Since(began) > time.Second {
+			network.produce(0)
+		}
+	}
+}
+
+// has tells whether a Momentum is on the node's chain.
+func (n *operatorsNode) has(momentum types.Hash) bool {
+	store, release := n.MomentumPool().GetFrontierMomentumStore()
+	defer release()
+	known, err := store.ByHash(momentum)
+	return err == nil && known != nil
+}
+
+// operatorsChain is an isolated Zenon network with PTLC active, with the node
+// that makes its Momentums. The clock of all its nodes moves only with these,
+// from the present on: the depositor's program does not begin while its Zenon
+// node is behind. The bank pays for what the wallets need.
+type operatorsChain struct {
+	*operatorsNode
 	clock *common.MockClock
 	slot  uint64
 	bank  *wallet.KeyPair
-	gate  *operatorsGate
-	url   string
+	// parties are the other nodes.
+	parties []*operatorsNode
 	// The next Momentum's time on the wall clock, and the time between two.
 	due  time.Time
 	pace time.Duration
@@ -286,21 +387,11 @@ func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *o
 		t.Fatal(err)
 	}
 	clock := common.NewMockClock(time.Unix(genesis, 0).UTC())
-	n, err := NewMockNode(ctx, MockNodeOptions{
-		Name: "vault-lane-a-operators", DataPath: t.TempDir(), GenesisConfig: gen, Params: params,
-		ProducerKey: producer, Clock: clock, DisableP2P: true, EnableRPC: true,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := n.Stop(); err != nil {
-			t.Errorf("stop isolated node: %v", err)
-		}
+	n := newOperatorsNode(ctx, t, MockNodeOptions{
+		Name: "vault-lane-a-network", GenesisConfig: gen, Params: params, ProducerKey: producer, Clock: clock,
 	})
 	c := &operatorsChain{
-		MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis), bank: bank,
-		due: time.Unix(genesis, 0).Add(pace), pace: pace,
+		operatorsNode: n, clock: clock, slot: uint64(genesis), bank: bank, due: time.Unix(genesis, 0).Add(pace), pace: pace,
 	}
 	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
 	if err != nil {
@@ -313,27 +404,19 @@ func newOperatorsChain(ctx context.Context, t *testing.T, pace time.Duration) *o
 	if !c.ptlcActive() {
 		t.Fatal("PTLC spork did not become active")
 	}
-	c.serve()
 	return c
 }
 
-// serve opens the gate at an address that the counterparty reaches from its
-// own network namespace, if it has one.
-func (c *operatorsChain) serve() {
+// join gives a party a node of its own, which has the chain only from the
+// network's node.
+func (c *operatorsChain) join(party string) *operatorsNode {
 	c.t.Helper()
-	host := os.Getenv("LANE_A_RUNNER_HOST")
-	if host == "" {
-		host = "127.0.0.1"
-	}
-	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	c.gate = &operatorsGate{node: httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: c.HTTPAddr()})}
-	c.url = "http://" + listener.Addr().String()
-	server := &http.Server{Handler: c.gate}
-	go func() { _ = server.Serve(listener) }()
-	c.t.Cleanup(func() { _ = server.Close() })
+	n := newOperatorsNode(c.ctx, c.t, MockNodeOptions{
+		Name: "vault-lane-a-" + party, GenesisConfig: c.options.GenesisConfig, Params: c.options.Params, Clock: c.clock,
+	})
+	c.parties = append(c.parties, n)
+	n.follow(c)
+	return n
 }
 
 // produce waits until the next Momentum is due and commits it. With `skip` its
@@ -348,6 +431,9 @@ func (c *operatorsChain) produce(skip uint64) {
 	result, err := c.ProduceSlotAt(c.ctx, c.slot)
 	if err != nil || result.Detailed == nil || c.MomentumPool().Height() != before+1 {
 		c.t.Fatalf("slot %d did not commit one momentum: %v", c.slot, err)
+	}
+	for _, party := range c.parties {
+		party.dial(c)
 	}
 }
 

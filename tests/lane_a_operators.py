@@ -8,10 +8,11 @@ program learns of the other's transactions as it would on a public chain. On a
 runner that `.github/scripts/lane-a-peer-host.sh` prepared, the counterparty's
 programs, node and files belong to another user in another network namespace.
 
-The Go test runs the isolated Zenon node that both wallets ask, and starts one
-of the two modules. It gives each new Zenon account what the swap needs. A
-scenario can kill a program when its wallet has carried out a request and
-before the program has the answer, and start it again with `--resume`.
+The Go test runs an isolated Zenon network and starts one of the two modules.
+It gives each party a Zenon node of its own, and each new Zenon account what
+the swap needs. A scenario can kill a program when its wallet has carried out a
+request and before the program has the answer, and start it again with
+`--resume`.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -224,18 +225,18 @@ class Party:
         self.certificate, self.key = operator.make_identity(name)
 
     def open_account(self, network, zenon, amount, kill_at):
-        """Makes a Zenon key and sees the amount arrive in its account. Returns the command that starts the wallet for
-        the party's program."""
+        """Makes a Zenon key, gets a Zenon node, and sees the amount arrive in the key's account. Returns the command
+        that starts the wallet for the party's program."""
         journal = self.operator.home / "zenon"
         self.operator.run("mkdir", "-m", "700", str(journal))
         key = ["-keyfile", str(self.operator.home / "zenon.key"),
                "-password-file", str(self.operator.write("zenon.password", secrets.token_hex(16)))]
         address = self._output([*self.enter, str(self.wallet), "-create", *key], "Zenon wallet")
-        command = [str(self.wallet), "-rpc", zenon.rpc, "-chain", str(network.terms.zenon_chain_id), *key,
+        account = zenon.ask("fund", party=self.name, address=address, amount=amount)
+        command = [str(self.wallet), "-rpc", account["rpc"], "-chain", str(network.terms.zenon_chain_id), *key,
                    "-state", str(journal), *network.wallet_options]
-        payment = zenon.ask("fund", party=self.name, address=address, amount=amount)["payment"]
-        if payment is not None:
-            self._output([*self.enter, *command, "-receive", payment], "Zenon wallet")
+        if account["payment"] is not None:
+            self._output([*self.enter, *command, "-receive", account["payment"]], "Zenon wallet")
         return command if kill_at is None else self.python("-c", TAP, kill_at, str(self.mark), *command)
 
     def configure(self, network, node, other, **settings):
@@ -287,11 +288,11 @@ class Party:
 
 
 class Zenon:
-    """The isolated node that both wallets ask over its RPC. Its operator is the Go test, which takes one request at a
-    time on standard output and answers on standard input."""
+    """The isolated Zenon network, and the parties' wallet program. The network's operator is the Go test, which takes
+    one request at a time on standard output and answers on standard input."""
 
-    def __init__(self, wallet, rpc):
-        self.wallet, self.rpc = wallet, rpc
+    def __init__(self, wallet):
+        self.wallet = wallet
 
     def ask(self, op, **fields):
         print(json.dumps({"op": op, **fields}), flush=True)
@@ -302,7 +303,7 @@ class Zenon:
 
 @contextmanager
 def operators(network, signer, bitcoind, zenon=None, kills=None):
-    """The depositor and the counterparty, each ready to run its program, or without a Zenon node only its Bitcoin
+    """The depositor and the counterparty, each ready to run its program, or without a Zenon network only its Bitcoin
     wallet. Their Bitcoin nodes and that of the third operator follow the network."""
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
         host = PeerHost.find(signer, directory, bitcoind, zenon and zenon.wallet)

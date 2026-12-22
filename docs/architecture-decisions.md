@@ -397,22 +397,25 @@ for those that it has:
 | The wallet finds | Then |
 | --- | --- |
 | One of its blocks on the account's chain | It waits for the contract's answer. |
+| One that is still pending, though five Momentums have left it out | It signs the same call for the place of the account's first pending block. |
 | One that still fits on top of that chain | It sends the block again. |
-| Neither, because another block has the place | It signs a new block. |
+| None of these, because another block has the place | It signs a new block. |
 
-In the last case no chain can hold both blocks. A block names the one before it,
-so the new block brings along the chain below it, which has none of the older
-blocks, and an older block cannot name a newer one. The exception is a call that
-the contract refused, such as a reclaim before the lock's expiry. The wallet may
-make that call again, since a lock can be closed only once. It does not repeat a
-lock that the contract refused.
+No chain can hold both the new block and an older one. A block names the one
+before it, so the new block brings along the chain below it, which has none of
+the older blocks, and an older block cannot name a newer one. The exception is a
+call that the contract refused, such as a reclaim before the lock's expiry. The
+wallet may make that call again, since a lock can be closed only once. It does
+not repeat a lock that the contract refused.
 
 A node can be down, behind its chain or in the middle of a reorganization. The
-wallet then says that it cannot tell, and the program asks again. What cannot
-wait on the Bitcoin side goes on without it: the depositor takes its BTC back at
-maturity, and the counterparty raises the fee of a payout that its node has
-taken. But the depositor pays for the vault only when its Zenon node is up to
-date, and the counterparty listens only when its wallet holds the ZNN.
+wallet then says that it cannot tell, and the program asks again. It says the
+same of a lock whose place is taken by a pending block, since the network may
+still prefer the lock. What cannot wait on the Bitcoin side goes on without it:
+the depositor takes its BTC back at maturity, and the counterparty raises the
+fee of a payout that its node has taken. But the depositor pays for the vault
+only when its Zenon node is up to date, and the counterparty listens only when
+its wallet holds the ZNN.
 
 A Zenon node keeps a pending block even when the chain drops the Momentum that
 the block builds on. It can then never include that block, nor any later one of
@@ -420,12 +423,25 @@ the account. The wallet recognizes this and signs a block for the same place
 that pays more plasma, which the node prefers. Where the account lacks plasma,
 the wallet works for it.
 
+A node sends a block to its peers only when it gets the block. If it has no
+peers at that moment, the network does not hear of the block later either, and
+the node refuses to take it a second time. This could cost the depositor the
+whole swap: its unlock would wait until the lock has expired, while its
+signature pays out the BTC. So the wallet replaces a block that five Momentums
+have left out. The new block takes the place of the account's first pending one,
+because the network may lack that one too, and it goes to the peers that the
+node has by then.
+
 The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
 before and just after the node gets each kind of block, keep the node's answer
-from it, have the node forget its pending blocks, and roll the chain back below a
-confirmed lock and a pending unlock. Each request still ends in one lock or one
-payment. In the operators' regtest each party has such a wallet with its own key,
-and both ask one isolated node.
+from it, start the node again without its pending blocks, give it blocks while it
+has no peers, and roll the chain back below a confirmed lock and a pending
+unlock. Each request still ends in one lock or one payment. In the operators'
+regtest each party has such a wallet with its own key, and a Zenon node of its
+own. A third node makes the Momentums, and only through that one do the parties'
+nodes know the network. A node drops the peer that it syncs with if a broadcast
+brings the same Momentum first, so the tests connect each node again after every
+Momentum.
 
 ## Lane A adaptor backend
 
