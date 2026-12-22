@@ -19,10 +19,10 @@ from lane_a.swap import connect, open_wallet, require_in_step
 from lane_a.timing import NotYet
 from regtest import BitcoinRPC, RegtestError, bitcoin_amount, require
 from tests.lane_a_counterparty import Operator
-from tests.lane_a_operators import Bitcoind, wait_until
+from tests.lane_a_operators import COINS, Bitcoind, wait_until
 from tests.regtest_lane_a_operators import Regtest
 
-COIN_SATS, VAULT_SATS, MISSED_BLOCKS = 1_400, 1_000, 200
+MISSED_BLOCKS = 200
 
 
 def in_step(rpc):
@@ -66,7 +66,7 @@ def run(bitcoind, directory):
         own = connect({"rpc_port": party.rpc_port, "cookie": party.cookie}, network.terms)
         open_wallet(own, WALLET)
         address = own.call("getnewaddress", "", "bech32m", wallet=WALLET)
-        network.purse.pay({address: COIN_SATS})
+        network.purse.pay({address: COINS["depositor"]})
         network.mine()
         catch_up(own, answers())
 
@@ -83,8 +83,8 @@ def run(bitcoind, directory):
         miner.stop()
         party.start()
         connect({"rpc_port": party.rpc_port, "cookie": party.cookie}, network.terms)
-        funded = own.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(VAULT_SATS)}], 0,
-                          {"fee_rate": 1}, True, wallet=WALLET)
+        funded = own.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(network.terms.vault_sats)}], 0,
+                          {"fee_rate": 2 * network.terms.feerate}, True, wallet=WALLET)
         raw = own.call("walletprocesspsbt", funded["psbt"], wallet=WALLET)["hex"]
         txid = own.call("sendrawtransaction", raw)
         party.cut_power()
