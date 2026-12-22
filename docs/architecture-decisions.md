@@ -466,7 +466,9 @@ whole swap: its unlock would wait until the lock has expired, while its
 signature pays out the BTC. So the wallet replaces a block that five Momentums
 have left out. The new block takes the place of the account's first pending one,
 because the network may lack that one too, and it goes to the peers that the
-node has by then.
+node has by then. If a longer chain brings an older block for a lock back, the
+lock has another ID. A counterparty that has nothing to reclaim under the ID
+that it knows asks its wallet for the lock with its point.
 
 The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
 before and just after the node gets each kind of block, keep the node's answer

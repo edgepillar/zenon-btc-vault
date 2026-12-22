@@ -160,6 +160,8 @@ class FakeZenon:
 
     def __init__(self):
         self.height, self.lock_height, self.open, self.block = 1_000, 1_000, False, None
+        # The lock that the wallet has made, while the chain holds it, also after someone has closed it.
+        self.ptlc_id = PTLC_ID
         self.closings = 0
         self.changes = {}
         self.down, self.znn = False, int(TERMS.znn_amount)
@@ -171,8 +173,12 @@ class FakeZenon:
         self.height = max(self.height, self.lock_height + TERMS.lock_seconds // 10)
 
     def vanish(self):
-        """The other party opens or reclaims the lock, or the chain drops it."""
+        """The other party opens or reclaims the lock."""
         self.open = False
+
+    def drop_lock(self):
+        """A longer chain does not hold the lock."""
+        self.open, self.ptlc_id = False, None
 
     def drop_block(self):
         """A longer chain drops the unlock or the reclaim, and the lock is back."""
@@ -200,17 +206,17 @@ class FakeZenon:
     def observe(self, ptlc_id):
         lock = {"expiry": self.expiry, "lock_sha256": "1c" * 32, "amount": TERMS.znn_amount, "token": TERMS.znn_token,
                 "recipient": ZENON_ADDRESS, "point_type": 1, "point": POINT, "lock_height": self.lock_height,
-                **self.changes} if self.open else {}
+                **self.changes} if self.open and ptlc_id == self.ptlc_id else {}
         return ZenonLockObservation(1777, f"{self.height:064x}", self.height, self.timestamp(), ptlc_id, **lock)
 
     def lock(self, *, amount, token, recipient, point, expiry):
         self.timestamp()
-        self.open, self.lock_height = True, self.height
-        return PTLC_ID
+        self.open, self.lock_height, self.ptlc_id = True, self.height, PTLC_ID
+        return self.ptlc_id
 
     def find_lock(self, point):
         self.timestamp()
-        return PTLC_ID if self.open and point == POINT else None
+        return self.ptlc_id if point == POINT else None
 
     def close(self, allowed, op):
         if self.block is None:
@@ -221,10 +227,10 @@ class FakeZenon:
         return self.block
 
     def unlock(self, ptlc_id, secret):
-        return self.close(self.timestamp() < self.expiry, "unlock")
+        return self.close(self.timestamp() < self.expiry and ptlc_id == self.ptlc_id, "unlock")
 
     def reclaim(self, ptlc_id):
-        return self.close(self.timestamp() >= self.expiry, "reclaim")
+        return self.close(self.timestamp() >= self.expiry and ptlc_id == self.ptlc_id, "reclaim")
 
 
 class FakeSigner:
