@@ -553,7 +553,7 @@ def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
 def give_back(network, party):
     """Sends all that is left in the party's wallet to the purse, and sees it reach the third operator's node. That
     includes a coin that no block holds yet: Signet can stand still for longer than a run, and the wallet ends with
-    the run."""
+    the run. Returns the payment, if there is one."""
     # A run can fail before the counterparty's program has made its wallet.
     wallets = {wallet["name"] for wallet in party.call("listwalletdir")["wallets"]}
     coins = party.call("listunspent", 0, wallet=party.name) if party.name in wallets else []
@@ -565,6 +565,8 @@ def give_back(network, party):
         wait_until(lambda: network.rpc.call("gettxout", txid, 0, True), time.monotonic() + 300, network.poll_seconds,
                    f"The {party.name}'s coins did not come back")
         note("RETURNED", party=party.name, txid=txid)
+        return txid
+    return None
 
 
 def run_swap(network, signer, bitcoind, zenon, scenario):

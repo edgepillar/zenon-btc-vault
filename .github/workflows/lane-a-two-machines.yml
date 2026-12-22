@@ -1,0 +1,120 @@
+name: Lane A swap between two machines
+
+# Runs only on dispatch. Each operator of docs/lane-a-two-machines.md gets a
+# runner of its own, which follows the guide: it builds the programs, makes its
+# own keys, runs its own Bitcoin and Zenon nodes and takes its party's part in one
+# swap. The two exchange certificates and addresses as artifacts of the run, and
+# everything else goes through a WireGuard tunnel between them.
+#
+# On `signet` the swap is paid from the pilot's coins, as in lane-a-signet.yml,
+# whose latest synced node both machines start from.
+on:
+  workflow_dispatch:
+    inputs:
+      network:
+        description: Where the Bitcoin side runs
+        type: choice
+        options: [regtest, signet]
+        default: regtest
+
+permissions:
+  contents: read
+  # To fetch the other machine's card while the run is going on.
+  actions: read
+
+concurrency:
+  # The pilot's coins serve one swap at a time.
+  group: ${{ inputs.network == 'signet' && 'lane-a-signet' || format('lane-a-two-machines-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  operator:
+    if: github.repository == 'edgepillar/zenon-btc-vault'
+    name: ${{ matrix.party }}
+    strategy:
+      # If one machine fails, the other still brings its party's coins home.
+      fail-fast: false
+      matrix:
+        include:
+          - {party: depositor, other: counterparty}
+          - {party: counterparty, other: depositor}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      PARTY: ${{ matrix.party }}
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - name: Install what the guide expects, and WireGuard
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          mkdir -m 700 "$RUNNER_TEMP/bin" "$RUNNER_TEMP/work" "$RUNNER_TEMP/card"
+          bash .github/scripts/install-bitcoind.sh "$RUNNER_TEMP/bin"
+          printf '%s\n' "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          sudo apt-get -o Acquire::Retries=3 update -q
+          sudo apt-get -o Acquire::Retries=3 install -qy --no-install-recommends wireguard-tools
+          wg --version
+      - name: Prepare the Signet data directory
+        if: inputs.network == 'signet'
+        shell: bash
+        run: |
+          sudo install -d -o "$(id -u)" -g "$(id -g)" -m 700 /mnt/signet-node
+          ln -s /mnt/signet-node ~/.bitcoin
+      - name: Restore the Signet node
+        if: inputs.network == 'signet'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /mnt/signet-node
+          key: signet-node-${{ github.run_id }}
+          restore-keys: signet-node-
+          fail-on-cache-miss: true
+      - name: Build and make the operator's own files
+        timeout-minutes: 15
+        run: python3 -B -m tests.lane_a_two_machines prepare "$PARTY" "$RUNNER_TEMP/work" "$RUNNER_TEMP/card"
+      - name: Open a port for the other machine
+        timeout-minutes: 2
+        run: python3 -B -m tests.tunnel open "$PARTY" "$RUNNER_TEMP/tunnel.key" "$RUNNER_TEMP/card"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ matrix.party }}-card
+          path: ${{ runner.temp }}/card
+          if-no-files-found: error
+      - name: Join the two machines
+        timeout-minutes: 20
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B -m tests.tunnel join "$PARTY" "$RUNNER_TEMP/tunnel.key" "$RUNNER_TEMP/card" "$RUNNER_TEMP/other-card"
+      - name: Swap
+        timeout-minutes: 325
+        shell: bash
+        env:
+          NETWORK: ${{ inputs.network }}
+          # The descriptor of the pilot's Signet coins, with their key. Only the depositor's machine pays with them.
+          LANE_A_SIGNET_FUNDING: ${{ inputs.network == 'signet' && matrix.party == 'depositor' && secrets.LANE_A_SIGNET_FUNDING || '' }}
+        run: |
+          python3 -B -m tests.lane_a_two_machines --network "$NETWORK" swap "$PARTY" "$RUNNER_TEMP/work" \
+            "$RUNNER_TEMP/card" "$RUNNER_TEMP/other-card"
+      - name: Show the end of the nodes' logs
+        if: failure()
+        shell: bash
+        run: tail -n 40 "$RUNNER_TEMP"/work/*.log
+      # What the guide asks for in a record of the run.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ matrix.party }}
+          path: |
+            ~/lane-a/terms.json
+            ~/lane-a/swap.log
+            ~/lane-a/outcome.json
+          if-no-files-found: ignore
