@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -494,6 +495,8 @@ func TestVaultLaneAWalletView(t *testing.T) {
 		for chain.MomentumPool().Height() == height && t.Context().Err() == nil {
 			time.Sleep(time.Millisecond)
 		}
+		// The node compresses its answers, and says so in a header.
+		maps.Copy(answer.Header(), late.Header())
 		_, _ = answer.Write(late.Body.Bytes())
 	})
 	unlocked := recipient.send("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})
