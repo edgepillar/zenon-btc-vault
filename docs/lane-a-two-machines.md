@@ -308,9 +308,10 @@ Each program ends with one line of JSON:
 | `nothing_locked`, `never_locked` | The counterparty's ZNN never left its wallet. |
 | `lost` | The party missed its deadline, and the other has both sides. |
 
-If the depositor's `claimed` also names a `refund`, it has both sides. That takes
-two faults at once: no block took the payout before the refund opened, and the
-depositor's Zenon node was down. The operators have to settle it between them.
+If the depositor's `claimed` also names a `refund`, that can bring its BTC back as
+well, and then it has both sides. This takes two faults at once: no block took
+the payout before the refund opened, and the depositor's Zenon node was down. The
+operators have to settle it between them.
 
 The counterparty's sats are in its node's wallet `counterparty`. The depositor's
 change and refund are in `depositor`.
