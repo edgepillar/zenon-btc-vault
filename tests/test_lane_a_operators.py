@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from decimal import Decimal
 import json
 from math import ceil
@@ -17,7 +17,9 @@ from unittest.mock import Mock, patch
 
 from lane_a.timing import TAPROOT_DUST_SATS
 from regtest import COIN, RegtestError
-from tests.lane_a_operators import COINS, TAP, Purse, claim_ports, rising, run_program, run_programs, run_swap
+from tests.lane_a_operators import (
+    COINS, TAP, Cable, Purse, claim_ports, rising, run_program, run_programs, run_swap, unplugged,
+)
 from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
@@ -230,15 +232,15 @@ class TapTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.answers, self.mark = Path(directory.name, "answers"), Path(directory.name, "killed")
+        self.answers, self.mark = Path(directory.name, "answers"), Path(directory.name, "mark")
         self.party = Mock(install=directory.name, was_killed=self.mark.exists)
         self.party.name = "depositor"
 
-    def run_with_a_tap_at(self, kind, *options):
+    def run_with_a_tap_at(self, kind, *options, action="kill"):
         self.answers.write_text("", encoding="ascii")
         self.party.program = lambda *_: [
-            sys.executable, "-B", "-c", PROGRAM, str(self.answers), sys.executable, "-B", "-c", TAP, kind,
-            str(self.mark), sys.executable, "-B", "-c", WALLET]
+            sys.executable, "-B", "-c", PROGRAM, str(self.answers), sys.executable, "-B", "-c", TAP, action,
+            kind, str(self.mark), sys.executable, "-B", "-c", WALLET]
         outcome = run_program(self.party, time.monotonic() + 60, *options)
         return outcome, [json.loads(line) for line in self.answers.read_text(encoding="ascii").splitlines()]
 
@@ -247,6 +249,20 @@ class TapTests(unittest.TestCase):
         self.assertEqual(self.run_with_a_tap_at("lock"), (None, [account, frontier, busy]))
         self.assertEqual(self.run_with_a_tap_at("lock", "--resume"), (
             {"status": "claimed"}, [account, frontier, busy, {"done": "lock"}, {"done": "unlock"}]))
+
+    def test_it_holds_one_request_back_until_the_party_is_unplugged(self):
+        def unplug():
+            while not self.mark.exists():
+                time.sleep(0.01)
+            time.sleep(0.2)
+            self.assertEqual(len(self.answers.read_text(encoding="ascii").splitlines()), 2)
+            self.mark.with_name("mark.done").touch()
+        with ThreadPoolExecutor() as pool:
+            unplugging = pool.submit(unplug)
+            outcome, answers = self.run_with_a_tap_at("lock", action="unplug")
+            unplugging.result()
+        self.assertEqual(outcome, {"status": "claimed"})
+        self.assertEqual(answers[2:], [{"unavailable": "busy"}, {"done": "lock"}, {"done": "unlock"}])
 
     def test_only_the_scenario_may_end_a_program_early(self):
         self.party.program = lambda *_: [sys.executable, "-c", "raise SystemExit(1)"]
@@ -264,6 +280,55 @@ class TapTests(unittest.TestCase):
         self.party.end_program = lambda: os.kill(int(self.answers.read_text(encoding="ascii")), signal.SIGKILL)
         with self.assertRaisesRegex(RegtestError, "depositor's program failed"):
             run_program(self.party, time.monotonic())
+
+
+@patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
+@patch("tests.lane_a_operators.OFFLINE_SECONDS", new=0.01)
+class OfflineTests(unittest.TestCase):
+    def setUp(self):
+        self.steps, self.held, self.free = [], threading.Event(), threading.Event()
+        self.party = Mock(is_held=self.held.is_set, let_go=self.let_go, cable=Mock(pulled=self.pulled))
+        self.party.name = "depositor"
+        self.zenon = Mock(missed=Mock(return_value=6))
+
+    @contextmanager
+    def pulled(self):
+        self.steps.append("pulled")
+        yield
+        self.steps.append("back")
+
+    def let_go(self):
+        self.steps.append("let go")
+        self.free.set()
+
+    def test_the_wallet_signs_when_the_party_is_offline(self):
+        with unplugged(self.party, self.zenon):
+            self.held.set()
+            self.assertTrue(self.free.wait(30))
+        self.assertEqual(self.steps, ["pulled", "let go", "back"])
+
+    def test_a_cut_that_did_not_happen_proves_nothing(self):
+        with self.assertRaisesRegex(RegtestError, "did not lose its network"), unplugged(self.party, self.zenon):
+            pass
+        self.zenon.missed.return_value = 3
+        with self.assertRaisesRegex(RegtestError, "did not lose its network"), unplugged(self.party, self.zenon):
+            self.held.set()
+            self.assertTrue(self.free.wait(30))
+
+    def test_the_programs_own_failure_comes_first(self):
+        with self.assertRaisesRegex(RegtestError, "program failed"), unplugged(self.party, self.zenon):
+            raise RegtestError("The depositor's program failed")
+
+    def test_the_firewall_gets_each_rule_back(self):
+        with patch("tests.lane_a_operators.subprocess.run") as run:
+            with self.assertRaises(ZeroDivisionError), Cable({"lo": [1, 2], "link": [3]}).pulled():
+                raise ZeroDivisionError
+        commands = [" ".join(call.args[0]) for call in run.call_args_list]
+        added, removed = ([command.partition(f"sudo -n iptables -w {action} ")[2] for command in commands[part]]
+                          for action, part in (("-I", slice(8)), ("-D", slice(8, None))))
+        self.assertEqual(added, removed)
+        self.assertIn("INPUT -i lo -p tcp -m multiport --ports 1,2 -j DROP", added)
+        self.assertIn("OUTPUT -o link -p udp -m multiport --ports 3 -j DROP", added)
 
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)

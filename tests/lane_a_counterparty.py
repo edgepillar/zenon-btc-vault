@@ -104,6 +104,7 @@ class PeerHost:
     prefix: tuple = ()
     enter: tuple = ()
     user: Optional[str] = None
+    link: Optional[str] = None
 
     @classmethod
     def find(cls, signer, home, bitcoind=None, wallet=None, daemon=None):
@@ -116,7 +117,7 @@ class PeerHost:
             install, install / "lane-a-adaptor", install / "bitcoind", install / "lane-a-wallet", install / "znnd",
             ("sudo", "-n", "-u", user, "--"),
             ("sudo", "-n", "ip", "netns", "exec", user, "setpriv", f"--reuid={user}", f"--regid={user}",
-             "--init-groups", "--no-new-privs"), user)
+             "--init-groups", "--no-new-privs"), user, os.environ["LANE_A_PEER_LINK"])
 
 
 class Operator:

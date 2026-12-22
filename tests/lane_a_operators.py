@@ -13,11 +13,12 @@ It gives each party a Zenon node of its own, and each new Zenon account what
 the swap needs. `tests.lane_a_zenon_daemons` can do the same without the test. A
 scenario can end everything that a party runs when its wallet has carried out a
 request and before the party's program has the answer, as a power cut does. The
-program then starts again with `--resume`.
+program then starts again with `--resume`. Or it takes the party's network away
+for a while, just before the wallet gets the request.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import asdict
 from decimal import Decimal
 import json
@@ -36,15 +37,19 @@ from regtest import COIN, BitcoinRPC, bitcoin_amount, require
 from tests.lane_a_counterparty import ROOT, Operator, PeerHost, require_apart
 from tests.regtest_lane_a_adaptor import AGREED_AMOUNT, ZNN
 
-# Where a scenario kills each program: when its wallet first carries out a request of this kind. The counterparty locks
-# once, and it first observes the lock when both have signed and before it sends the payout. The depositor unlocks with
-# the secret. In "refund" the counterparty comes back only after the depositor has its BTC again.
+# What a scenario does to a party, and at its wallet's first request of which kind. The counterparty locks once, and it
+# first observes the lock when both have signed and before it sends the payout. The depositor unlocks with the secret.
+# In "refund" the counterparty comes back only after the depositor has its BTC again. In "offline" nobody hears of the
+# block that the wallet signs.
 SCENARIOS = {
     "payout": {},
-    "restarts": {"counterparty": "observe", "depositor": "unlock"},
-    "refund": {"counterparty": "observe"},
-    "lost_lock": {"counterparty": "lock"},
+    "restarts": {"counterparty": ("kill", "observe"), "depositor": ("kill", "unlock")},
+    "refund": {"counterparty": ("kill", "observe")},
+    "lost_lock": {"counterparty": ("kill", "lock")},
+    "offline": {"counterparty": ("unplug", "lock"), "depositor": ("unplug", "unlock")},
 }
+# For how long a party is offline, in seconds. A Zenon node gives its peers up after half a minute of silence.
+OFFLINE_SECONDS = 60
 # The scenarios without a payout, each with the counterparty's reason for taking its ZNN back. In "refund" both have
 # signed, and in "lost_lock" nobody has.
 RECLAIMED = {
@@ -52,11 +57,12 @@ RECLAIMED = {
     "lost_lock": "The secret was lost in a restart",
 }
 # Runs between a program and its wallet, as the program's user. It leaves a mark before it kills the program, so it does
-# that once.
+# that once. Before the harness unplugs the party, the mark tells that the wallet's request is held back, and a second
+# one lets it go.
 TAP = """
-import json, os, pathlib, signal, subprocess, sys
-kind, mark, *command = sys.argv[1:]
-mark = pathlib.Path(mark)
+import json, os, pathlib, signal, subprocess, sys, time
+action, kind, mark, *command = sys.argv[1:]
+mark, unplugged = pathlib.Path(mark), pathlib.Path(mark + ".done")
 with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as wallet:
     answer = wallet.stdout.readline()
     while answer:
@@ -64,9 +70,14 @@ with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, te
         request = sys.stdin.readline()
         if not request:
             break
+        chosen = json.loads(request)["op"] == kind and not mark.exists()
+        if chosen and action == "unplug":
+            mark.touch()
+            while not unplugged.exists():
+                time.sleep(0.1)
         print(request, end="", file=wallet.stdin, flush=True)
         answer = wallet.stdout.readline()
-        if json.loads(request)["op"] == kind and "unavailable" not in json.loads(answer) and not mark.exists():
+        if chosen and action == "kill" and "unavailable" not in json.loads(answer):
             mark.touch()
             os.kill(os.getppid(), signal.SIGKILL)
             break
@@ -185,6 +196,32 @@ class Service:
         self.start()
 
 
+class Cable:
+    """What joins a party to everybody else. While it is pulled, the runner's firewall drops what either side sends, so
+    their connections go silent and nobody gets an error."""
+
+    def __init__(self, ports):
+        """`ports` are those of the party's connections, by the interface of the runner that they use."""
+        self._rules = [
+            [chain, way, interface, "-p", protocol, "-m", "multiport", "--ports", ",".join(map(str, numbers)), "-j",
+             "DROP"]
+            for interface, numbers in ports.items() for chain, way in (("INPUT", "-i"), ("OUTPUT", "-o"))
+            for protocol in ("tcp", "udp")]
+
+    def _change(self, action):
+        for rule in self._rules:
+            # The swaps beside this one change the rules too, so it may have to wait.
+            subprocess.run(["sudo", "-n", "iptables", "-w", action, *rule], check=True)
+
+    @contextmanager
+    def pulled(self):
+        self._change("-I")
+        try:
+            yield
+        finally:
+            self._change("-D")
+
+
 class Bitcoind(Service):
     """One operator's Bitcoin node, with the port and the cookie of its RPC."""
 
@@ -244,7 +281,7 @@ class Party:
     def __init__(self, name, operator, enter, install, signer, wallet):
         self.name, self.operator, self.enter, self.install = name, operator, enter, install
         self.signer, self.wallet = signer, wallet
-        self.state, self.mark = operator.home / "state", operator.home / "killed"
+        self.state, self.mark, self.held = (operator.home / name for name in ("state", "killed", "held"))
         operator.run("mkdir", "-m", "700", str(self.state))
         self.certificate, self.key = operator.make_identity(name)
 
@@ -254,7 +291,7 @@ class Party:
                            "-password-file", str(self.operator.write("zenon.password", secrets.token_hex(16)))]
         self.account = self._output([*self.enter, str(self.wallet), "-create", *self._zenon_key], "Zenon wallet")
 
-    def open_wallet(self, network, node, kill_at):
+    def open_wallet(self, network, node, tap):
         """Receives what the party's Zenon node says is still to come. Returns the command that starts the wallet for
         the party's program."""
         journal = self.operator.home / "zenon"
@@ -263,7 +300,9 @@ class Party:
                    *self._zenon_key, "-state", str(journal), *network.wallet_options]
         if node["payment"] is not None:
             self._output([*self.enter, *command, "-receive", node["payment"]], "Zenon wallet")
-        return command if kill_at is None else self.python("-c", TAP, kill_at, str(self.mark), *command)
+        if tap is None:
+            return command
+        return self.python("-c", TAP, *tap, str(self.mark if tap[0] == "kill" else self.held), *command)
 
     def configure(self, network, other, **settings):
         """The operator's files. From the other operator come only its certificate and the terms."""
@@ -287,6 +326,13 @@ class Party:
     def was_killed(self):
         """Whether the scenario has killed the party's program."""
         return self.operator.reads(self.mark)
+
+    def is_held(self):
+        """Whether the wallet's request waits until the party is unplugged."""
+        return self.operator.reads(self.held)
+
+    def let_go(self):
+        self.operator.write(f"{self.held.name}.done", "")
 
     def _output(self, command, what):
         done = subprocess.run(command, cwd=self.install, stdout=subprocess.PIPE, text=True, timeout=180)
@@ -348,7 +394,7 @@ class Zenon:
 
 
 @contextmanager
-def operators(network, signer, bitcoind, zenon=None, kills=None):
+def operators(network, signer, bitcoind, zenon=None, taps=None):
     """The depositor and the counterparty, each ready to run its program, or without a Zenon network only its Bitcoin
     wallet. Their Bitcoin nodes and that of the third operator follow the network."""
     with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -377,8 +423,14 @@ def operators(network, signer, bitcoind, zenon=None, kills=None):
                 party.make_account()
             funds = [(depositor, 0), (counterparty, int(network.terms.znn_amount))]
             zenon_nodes = stack.enter_context(zenon.nodes(network, owners[0], host, funds))
-            wallets = [party.open_wallet(network, zenon_node, kills.get(party.name))
+            wallets = [party.open_wallet(network, zenon_node, taps.get(party.name))
                        for (party, _), zenon_node in zip(funds, zenon_nodes)]
+            if ("unplug", "unlock") in taps.values():
+                require(host.link, "A party that shares the other's network cannot lose its own")
+                for party, interface in ((depositor, "lo"), (counterparty, host.link)):
+                    ports = {interface: [network.port, *zenon.ports(party)]}
+                    ports.setdefault(host.link, []).append(address[1])
+                    party.cable = Cable(ports)
         depositor.configure(network, counterparty, peer=address, zenon_wallet=wallets[0])
         counterparty.configure(network, depositor, listen=address, zenon_wallet=wallets[1])
         for party in (depositor, counterparty):
@@ -403,15 +455,42 @@ def run_program(party, deadline, *options):
     return None
 
 
+@contextmanager
+def unplugged(party, zenon):
+    """While the party's program runs, pulls the party's cable for a time once the wallet is about to sign."""
+    over = threading.Event()
+
+    def pull():
+        while not party.is_held():
+            if over.wait(1):
+                return 0
+        with party.cable.pulled():
+            party.let_go()
+            over.wait(OFFLINE_SECONDS)
+            missed = zenon.missed(party)
+        note("PARTY_WAS_OFFLINE", party=party.name, seconds=OFFLINE_SECONDS, momentums_missed=missed)
+        return missed
+    with ThreadPoolExecutor(1) as pool:
+        missed = pool.submit(pull)
+        try:
+            yield
+        finally:
+            over.set()
+    # Up to six can come in a minute.
+    require(missed.result() >= 4, f"The {party.name} did not lose its network")
+
+
 def run_programs(network, pool, zenon, scenario, deadline, depositor, counterparty):
     """Both programs until each has its outcome, with the scenario's restarts."""
     network.hurried = False
 
     def play(party):
-        kill_at, outcome = SCENARIOS[scenario].get(party.name), run_program(party, deadline)
-        require((outcome is None) == (kill_at is not None), f"The {party.name}'s program outlived the scenario's kill")
+        action, kind = SCENARIOS[scenario].get(party.name, (None, None))
+        with unplugged(party, zenon) if action == "unplug" else nullcontext():
+            outcome = run_program(party, deadline)
+        require((outcome is None) == (action == "kill"), f"The {party.name}'s program outlived the scenario's kill")
         if outcome is None:
-            note("PROGRAM_KILLED", party=party.name, at=kill_at)
+            note("PROGRAM_KILLED", party=party.name, at=kind)
             party.bitcoin.cut_power()
             zenon.cut_power(party)
             if scenario in RECLAIMED:

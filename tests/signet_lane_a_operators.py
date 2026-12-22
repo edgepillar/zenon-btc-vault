@@ -27,6 +27,8 @@ from tests.lane_a_operators import (
 from tests.lane_a_zenon_daemons import zenon_network
 
 SYNC_SECONDS = 30 * 60
+# Not "offline", as a node has peers all over the world here.
+MODES = ["check", *(scenario for scenario in SCENARIOS if scenario != "offline")]
 
 
 class Signet(Network):
@@ -94,7 +96,7 @@ def main():
     parser.add_argument("signer", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("synced", type=Path, help="the data directory of a stopped Signet node that has caught up")
-    parser.add_argument("scenario", choices=["check", *SCENARIOS])
+    parser.add_argument("scenario", choices=MODES)
     args = parser.parse_args()
     # The programs and nodes do not inherit the key.
     key = os.environ.pop("LANE_A_SIGNET_FUNDING", "")

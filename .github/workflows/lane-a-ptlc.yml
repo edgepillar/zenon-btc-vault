@@ -247,5 +247,7 @@ jobs:
           }
           swap payout & payout=$!
           swap restarts & restarts=$!
+          swap offline & offline=$!
           wait "$payout"
           wait "$restarts"
+          wait "$offline"
