@@ -624,6 +624,18 @@ funding confirmed in block 336,209, the parent and the replacement child in
 [2026-12-22 second pilot manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-second-pilot.json) ·
 [2026-12-22 second pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-second-pilot)
 
+On 2026-12-22 a forty-second supplement added the Lane A run whose
+`late_completion` scenario shows why the Zenon lock must outlast the
+depositor's refund, at `5c36a5c`; the third Signet pilot, the first with
+twelve-hour locks and with the counterparty as another system user, with
+its `go test` output; and the regtest rehearsal at that pilot's revision,
+`902d065`. The funding confirmed in block 336,218, the parent and the
+replacement child in 336,219, and the CSV refund at its maturity height,
+336,224. `architecture-decisions.md` cites the first run and
+`lane-a-signet-pilot.md` the other two.
+[2026-12-22 lock order manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-lock-order.json) ·
+[2026-12-22 lock order checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-lock-order)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

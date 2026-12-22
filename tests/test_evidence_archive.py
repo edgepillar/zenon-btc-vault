@@ -139,6 +139,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-22-lane-a-second-pilot.json":
         ("012bec972ca0764ef54093bf09c460362ea69dcbdc91fc5d40e2fc62ff7190d8",
          "manifest-2026-12-22-lane-a-second-pilot.json", "SHA256SUMS-2026-12-22-lane-a-second-pilot"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-22-lane-a-lock-order.json":
+        ("679192edf5828df48909938c33e0c348c93294a263e3a267e35bbe0938108468",
+         "manifest-2026-12-22-lane-a-lock-order.json", "SHA256SUMS-2026-12-22-lane-a-lock-order"),
 }
 
 

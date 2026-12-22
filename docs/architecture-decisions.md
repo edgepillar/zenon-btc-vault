@@ -175,8 +175,9 @@ meet over a virtual link. They exchange only their certificates, and each run
 checks that neither can read the other's private files. They still share a
 kernel, so a run between two machines remains open. The
 [Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
-Signet on 2026-12-21, the second over this connection and with a fee bump,
-against an isolated Zenon node; a public Zenon network remains open. Each signer writes a durable
+Signet on 2026-12-21 and 2026-12-22, the later ones over this connection and
+with a fee bump, against an isolated Zenon node; a public Zenon network remains
+open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.
@@ -238,6 +239,7 @@ depositor's Bitcoin refund. If it expired first, the counterparty could reclaim
 the ZNN and, until the refund confirms, still take the BTC. The regtest shows
 this in its `late_completion` scenario: Bitcoin stalls, the locker reclaims,
 and the late payout then confirms.
+[Scenario at `5c36a5c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50928945930)
 
 The checks before the payout's completion do not cover this, because the
 counterparty runs them. So the depositor now checks the order itself

@@ -117,9 +117,9 @@ Zenon locker’s reclaim available.
 [Lane A CI on main](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47377699137)
 · [Locked adaptor dependencies](../research/lane-a-adaptor/Cargo.lock)
 
-Two [Signet pilots](lane-a-signet-pilot.md) repeated the payout and the
+Three [Signet pilots](lane-a-signet-pilot.md) repeated the payout and the
 refund with the Bitcoin leg on the public Signet and wall-clock Momentums on
-the isolated node. The second also bumped the payout's fee.
+the isolated node. The later two also bumped the payout's fee.
 
 Before it signs, the depositor checks that the Zenon lock
 [outlasts its refund](architecture-decisions.md#lane-a-lock-order).
