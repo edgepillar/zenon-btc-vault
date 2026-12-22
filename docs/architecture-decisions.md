@@ -429,8 +429,10 @@ the depositor loses the vault. The counterparty has its ZNN back and little of
 the vault, unless it can mine a block itself.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
-Once the ZNN are in the depositor's account, the program sends no refund any
-more, also after a crash or while its Zenon node is down.
+The program remembers a payout that its node has shown it. If its Zenon node is
+down at that time, it sends the refund when that opens, and still claims the ZNN
+once the node is back. When the ZNN are in the depositor's account, it sends no
+refund any more, also after a crash.
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its

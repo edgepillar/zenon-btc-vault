@@ -276,7 +276,8 @@ class DepositorTests(DepositorTestCase):
         self.steps = [lambda: (self.pay_out(), self.mature()), lambda: (self.zenon.drop_block(), self.zenon.expire()),
                       lambda: self.bitcoin.mine(refund(FIRST_FEE))]
         self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
-        self.assertIsNone(self.reopened()["claimed"])
+        record = self.reopened()
+        self.assertEqual((record["claimed"], record["revealed"]), (None, None))
 
     def test_a_zenon_node_that_takes_no_call_does_not_keep_the_refund_back(self):
         self.zenon.unlock = Mock(side_effect=ZenonRefusal("The node takes no blocks"))
@@ -340,7 +341,7 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual((self.program().run()["txid"], len(self.reasons("REFUND_SENT"))), (refund(FIRST_FEE), 1))
 
     def test_a_refund_that_its_node_has_lost_goes_out_again(self):
-        """The node still counts it as one that pays nothing, and would not take it like that."""
+        """The node may still count it as one that pays nothing, and would not take it like that."""
         self.answers["lock"] = OSError("gone")
 
         def lose_it():
@@ -375,27 +376,36 @@ class DepositorTests(DepositorTestCase):
     def test_a_payout_after_the_lock_expired_leaves_the_refund(self):
         """The counterparty holds the signature back until the lock has expired. The depositor's budget makes that
         unlikely, and the BTC is still the depositor's until a block holds the payout."""
-        for last, status in ((lambda: self.bitcoin.mine(refund(2 * FIRST_FEE)), "refunded"),
-                             (lambda: self.bitcoin.mine(PAYOUT_TXID), "lost")):
+        for last, status, attempts in ((lambda: self.bitcoin.mine(refund(2 * FIRST_FEE)), "refunded", 2),
+                                       (lambda: self.bitcoin.mine(PAYOUT_TXID), "lost", 3)):
             with self.subTest(status=status):
                 self.again()
-                # At first the payout's package pays more than the refund.
-                self.bitcoin.refusals = [True, False]
-                self.steps = [lambda: (self.zenon.expire(), self.mature(), self.pay_out()), self.bitcoin.mine, last]
+                self.zenon.unlock = Mock(side_effect=self.zenon.unlock)
+                self.steps = [lambda: (self.zenon.expire(), self.mature(), self.pay_out()), self.bitcoin.mine,
+                              self.bitcoin.offer_payout, last]
                 self.assertEqual(self.program().run()["status"], status)
-                self.assertEqual(self.reasons("WAITING"), ["sendrawtransaction: RPC error -26"])
+                # The refund takes the payout's place in the party's own mempool, whatever that pays, and each time.
+                self.assertEqual((self.reasons("WAITING"), self.bitcoin.sent), (
+                    [], [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 2 * FIRST_FEE, 2 * FIRST_FEE)]))
+                # Each call to the contract costs plasma, so there is one for each time that the payout shows up.
+                self.assertEqual(self.zenon.unlock.call_count, attempts)
 
     def test_it_waits_for_its_zenon_node_with_the_claim_but_not_with_the_refund(self):
         # A block holds the payout, so only the ZNN is left to get.
         self.steps = [lambda: (self.bitcoin.mine(PAYOUT_TXID), self.zenon.go_down()), self.mature,
                       self.zenon.come_back, lambda: self.zenon.advance(30)]
         self.assertEqual((self.program().run()["status"], self.bitcoin.sent), ("claimed", []))
-        # The payout stays in the mempool until the refund can be sent.
-        self.again()
-        self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
-                      lambda: self.bitcoin.mine(refund(FIRST_FEE))]
-        self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
-                         ("refunded", ["The Zenon node is down"]))
+        # The payout stays in the mempool until the refund can be sent. That takes the payout's place there, but the
+        # secret is known, and nobody can say which of the two a block will take.
+        for last, status in (([lambda: self.bitcoin.mine(refund(FIRST_FEE))], "refunded"),
+                             ([lambda: self.zenon.come_back(), lambda: self.zenon.advance(30)], "claimed")):
+            with self.subTest(status=status):
+                self.again()
+                self.steps = [lambda: (self.pay_out(), self.zenon.go_down()), self.mature,
+                              lambda: self.assertEqual(self.bitcoin.mempool, [refund(FIRST_FEE)]), *last]
+                self.assertEqual((self.program().run()["status"], self.reasons("WAITING")),
+                                 (status, ["The Zenon node is down"]))
+                self.assertEqual(self.bitcoin.sent, [f"raw-{refund(FIRST_FEE)}"])
 
     def test_without_its_zenon_wallet_it_stops(self):
         with patch.object(self.zenon, "observe", side_effect=WalletClosed), self.assertRaises(WalletClosed):

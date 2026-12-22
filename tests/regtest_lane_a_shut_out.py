@@ -142,6 +142,10 @@ def check_the_depositors_view(own, others, directory, outpoints, payout, recipie
         return payout_txid in own.call("getrawmempool")
     wait_until(arrives, time.monotonic() + 40, 0.5, "The payout did not reach the depositor's node")
     print("PASS: beside the program's refund the depositor's node took that payout from its peer")
+    # While the ZNN are out of reach, the refund is all that the depositor has.
+    first.send_refund()
+    require(payout_txid not in own.call("getrawmempool"), "The node kept the payout")
+    print("PASS: its node took the refund back when the program sent it again")
 
     second = refunding(own, outpoints[1], directory / "second")
     second.send_refund()

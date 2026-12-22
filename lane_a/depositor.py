@@ -233,7 +233,7 @@ class Depositor:
 
     def look(self):
         block, unclaimed = self.payout_block(), None
-        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("claimed"):
+        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("revealed"):
             try:
                 outcome = self.claim(block)
             except OSError as error:
@@ -263,8 +263,11 @@ class Depositor:
     def claim(self, block):
         """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
         expired and the payout is not in a block."""
-        payout = self.record.get("claimed") or self.rpc.call(
-            "getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+        payout = self.record.get("revealed")
+        if payout is None:
+            payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+            # The node can lose the payout again, also to this party's own refund.
+            self.record.update(revealed=payout)
         kept = self.state / f"presignature-{sha256(bytes.fromhex(self.record['round'])).hexdigest()}"
         with SignerProcess(self.signer_path) as observer:
             secret = observer("extract", **json.loads(kept.read_text(encoding="ascii")), confirmed_tx=payout)["secret"]
@@ -273,8 +276,8 @@ class Depositor:
 
         def unlock():
             closed_by = self.zenon.unlock(ptlc_id, secret)
-            # The claim has to be seen through also if the node loses the payout, and it rules out the refund.
-            self.record.update(claimed=payout)
+            # This party has its side of the swap, which rules the refund out.
+            self.record.update(claimed=True)
             return closed_by
         try:
             outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, unlock, self.terms.refund.lock_confirmations,
@@ -284,7 +287,7 @@ class Depositor:
             if lock.expiry is not None and lock.timestamp < lock.expiry:
                 # A node that takes no call is no better than one that is down.
                 raise OSError(str(error)) from None
-            self.record.update(claimed=None)
+            self.record.update(claimed=None, revealed=None)
             if block is None:
                 return None
             outcome.update(status="lost")
@@ -311,8 +314,9 @@ class Depositor:
     def send_refund(self):
         refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee)
         if not self.watch.pending(refund["txid"]):
-            # The node would refuse it at the fee that it counts below.
-            set_fee_delta(self.rpc, refund["txid"], 0)
+            # The node may have a payout that pays more, while the ZNN are out of reach. It has to take the refund all
+            # the same, or no peer would hear of it. What the refund is worth to them is for them to judge.
+            set_fee_delta(self.rpc, refund["txid"], COIN)
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
         self.rpc.call("sendrawtransaction", refund["raw"], 0)
         # A node keeps the refund, and refuses a payout that pays less per vB, however much that pays. This party would
