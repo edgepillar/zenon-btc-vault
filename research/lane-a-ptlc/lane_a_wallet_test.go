@@ -431,6 +431,9 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 	if closed := only(ptlc.SelectorUnlock); closed.answer.Hash.String() != block || closed.send.Hash == stuck.Hash ||
 		!closed.is(recipient.address, ptlc.SelectorUnlock, 1) {
 		t.Fatalf("the unlock ended as %v", block)
+	} else if closed.send.TotalPlasma <= stuck.TotalPlasma {
+		// Of two that pay the same, the node takes the one with the smaller hash. That would be luck.
+		t.Fatalf("the unlock pays %d plasma, and the one in its place %d", closed.send.TotalPlasma, stuck.TotalPlasma)
 	}
 	if chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
 		t.Fatal("the recipient must have the ZNN once")
