@@ -36,6 +36,7 @@ from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
 from regtest import COIN, RegtestError, require
 from regtest_fee_paths import sign_fee_child, submit_release_package
+from regtest_taproot import REFUND_DELAY
 
 WALLET = "counterparty"
 
@@ -56,7 +57,7 @@ class Counterparty:
         self.lock = threading.RLock()
         self.round = None
         self.closed = False
-        self.spent_at, self.outbid = None, False
+        self.spent_at, self.dropped = None, False
         self.requests = {"hello": self.hello, "funded": self.funded, "lock": self.locked,
                          "round": self.open_round, "complete": self.close_round}
 
@@ -277,16 +278,16 @@ class Counterparty:
                     # the depositor can still show that it did.
                     raise
                 return self.reclaim(str(error))
-        self.send_payout()
+        self.send_payout(vault)
         return None
 
-    def send_payout(self):
+    def send_payout(self, vault):
         """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
-        its peers. Against a refund that has taken the payout's place in the node's mempool, the fee rises at once and
-        can leave the other party next to nothing."""
-        child = version_to_send(self, "children", self.sign_child,
-                                self.terms.last_fee if self.outbid else self.terms.fee_limit, at_once=self.outbid)
-        sent, self.outbid = self.record.get("sent"), False
+        its peers. If it has the payout no more, because its mempool is full or a refund has taken the payout's place,
+        the fee rises at each look."""
+        child = version_to_send(self, "children", self.sign_child, lambda last: self.next_fee(vault, last),
+                                at_once=self.dropped)
+        sent, self.dropped = self.record.get("sent"), False
         if not sent:
             # Recorded first: after a crash the secret counts as public.
             self.record.update(sent=True)
@@ -294,8 +295,9 @@ class Counterparty:
             submit_release_package(self.rpc, self.record["payout"], child["raw"], child["fee"])
         except RegtestError:
             if sent:
-                # The node also refuses a child that hardly pays more than this program's last one.
-                self.outbid = self.watch.rival(self.outpoint, self.payout_txid)
+                # A node that still has the payout refuses a child that hardly pays more than the last one, and one that
+                # lacks the vault can take none.
+                self.dropped = vault is not None and not self.watch.pending(self.payout_txid)
             elif not self.watch.pending(self.payout_txid):
                 # The node has refused it, so the secret is as private as before.
                 self.record.update(sent=None)
@@ -304,9 +306,19 @@ class Counterparty:
             self.record.update(fee=child["fee"])
             log("counterparty", "PAYOUT_SENT", txid=self.payout_txid, fee=child["fee"])
 
-    def first_fee(self):
+    def first_fee(self, blocks=REFUND_DELAY):
+        """What the node expects the payout and its child to need for a place in the planned blocks, or in fewer."""
         return first_fee(self.rpc, self.terms.first_payout_fee, PAYOUT_VSIZE + FEE_CHILD_VSIZE,
-                         self.terms.disclosure.bitcoin_inclusion_blocks)
+                         max(1, min(blocks, self.terms.disclosure.bitcoin_inclusion_blocks)))
+
+    def next_fee(self, vault, last):
+        """What the payout offers at first, or after the fee `last`: twice as much, or what the node expects for a place
+        in the blocks that are left before one can hold the refund. In the last of them the payout can cost all but the
+        least output, because it may not get another chance: the depositor signs the refund alone, and can give it a
+        child so large that no payout outbids both."""
+        left = REFUND_DELAY if vault is None else vault.height + REFUND_DELAY - 1 - self.watch.tip
+        limit = self.terms.fee_limit if left > 1 else self.terms.last_fee
+        return min(max(2 * last, self.first_fee(left)), limit)
 
     def sign_child(self, fee):
         """This party's spend of the payout, which pays for both."""

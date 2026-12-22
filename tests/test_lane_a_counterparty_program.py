@@ -11,8 +11,9 @@ from tests.lane_a_fakes import (
 )
 
 DEPOSITOR = {"depositor_key": DEPOSITOR_KEY, "refund_key": REFUND_KEY, "zenon_address": ZENON_ADDRESS}
-# The payout and its fee child have 222 vB. Without a rival they pay at most half the vault.
+# The payout and its fee child have 222 vB. While the refund is some blocks away, they pay at most half the vault.
 FIRST_FEE, FEE_LIMIT = 222 * TERMS.feerate, TERMS.vault_sats // 2
+REFUSAL = RegtestError("Bitcoin Core rejected the release package")
 TOO_LATE = "Bitcoin payout confirmation budget reaches CSV maturity"
 REFUNDED, YOUNG_REFUND = "The depositor's refund has taken the vault", "The depositor's refund is not buried yet"
 
@@ -217,8 +218,8 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, self.bitcoin.mine, None, self.bitcoin.mine, None, *[self.bitcoin.mine] * 7, None,
                       self.confirm]
         outcome = self.resume()
-        self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", FEE_LIMIT, 111))
-        self.assertEqual(self.fees(), [FIRST_FEE * 2 ** step for step in range(6)] + [FEE_LIMIT])
+        self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", TERMS.last_fee, 111))
+        self.assertEqual(self.fees(), [FIRST_FEE * 2 ** step for step in range(7)] + [TERMS.last_fee])
 
     def test_the_payout_starts_at_the_rate_that_the_next_blocks_ask_for(self):
         for rate, fee in (("0.00004", FIRST_FEE), ("0.00005001", 1_111), ("0.0002", 4_440)):
@@ -228,6 +229,24 @@ class PayoutTests(CounterpartyTestCase):
                 self.bitcoin.mine()
                 self.steps = [self.bitcoin.mine, self.confirm]
                 self.assertEqual((self.resume()["fee"], self.fees()), (2 * fee, [fee, 2 * fee]))
+
+    def test_a_raise_follows_what_the_node_expects_for_the_blocks_that_are_left(self):
+        self.bitcoin.feerates = {2: "0.0003", 1: "0.001"}
+        self.bitcoin.mine()
+        self.steps = [*[self.bitcoin.mine] * 3, lambda: self.bitcoin.feerates.update({1: "0.003"}), self.bitcoin.mine,
+                      self.confirm]
+        self.assertEqual(self.resume()["fee"], 66_600)
+        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 6_660, 22_200, 66_600])
+
+    def test_the_last_block_before_the_refund_can_cost_all_but_the_least_output(self):
+        # 222 vB at this rate cost 30,000 sats.
+        self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: "0.00135135"}
+        self.bitcoin.mine()
+        self.steps = [self.bitcoin.mine, self.bitcoin.mine,
+                      lambda: self.assertEqual(self.offered, [30_000, FEE_LIMIT, FEE_LIMIT]), self.bitcoin.mine,
+                      lambda: self.assertEqual((self.offered[-1], self.bitcoin.getblockcount()), (TERMS.last_fee, 105)),
+                      self.confirm]
+        self.assertEqual(self.resume()["fee"], TERMS.last_fee)
 
     def test_while_the_vault_cannot_pay_for_the_next_blocks_it_keeps_the_secret(self):
         for falls in (True, False):
@@ -260,46 +279,62 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual((self.resume()["status"], self.reasons("PAYOUT_SENT")), ("paid", [None]))
 
     def refund_comes(self):
-        """It takes the payout's place in the node's mempool."""
+        """It opens, and takes the payout's place in the node's mempool."""
+        self.bitcoin.mine_empty(106 - self.bitcoin.getblockcount())
         self.bitcoin.mempool[:] = ["refund-1"]
 
-    def test_another_transaction_that_pays_more_raises_the_fee_at_once(self):
+    def test_against_the_refund_the_fee_rises_at_each_look(self):
         """The refund has taken the payout's place in the mempool, and the node refuses all that pays less."""
-        refusal = RegtestError("Bitcoin Core rejected the release package")
         self.bitcoin.mine()
-        self.submissions = [None, *[refusal] * 3]
-        self.steps = [self.refund_comes, None, None, None, self.confirm]
-        self.assertEqual(self.resume()["fee"], 8 * FIRST_FEE)
-        self.assertEqual(self.offered, [FIRST_FEE, FIRST_FEE, 2 * FIRST_FEE, 4 * FIRST_FEE, 8 * FIRST_FEE])
+        self.submissions = [None, *[REFUSAL] * 3]
+        self.steps = [self.refund_comes, *[None] * 4, self.confirm]
+        self.assertEqual(self.resume()["fee"], 16 * FIRST_FEE)
+        self.assertEqual(self.offered, [*[FIRST_FEE * 2 ** step for step in range(5)], 16 * FIRST_FEE])
 
-    def test_against_a_rival_it_offers_all_but_the_least_output(self):
-        refusal = RegtestError("Bitcoin Core rejected the release package")
+    def test_against_the_refund_it_offers_all_but_the_least_output(self):
         self.bitcoin.mine()
-        self.submissions = [None, *[refusal] * 8]
+        self.submissions = [None, *[REFUSAL] * 8]
         self.steps = [self.refund_comes, *[None] * 8, self.confirm]
-        self.assertEqual(self.resume()["fee"], TERMS.vault_sats - 330)
-        self.assertEqual(self.offered[-4:], [32 * FIRST_FEE, 64 * FIRST_FEE, *[TERMS.vault_sats - 330] * 2])
+        self.assertEqual(self.resume()["fee"], TERMS.last_fee)
+        self.assertEqual(self.offered, [FIRST_FEE * 2 ** step for step in range(7)] + [TERMS.last_fee] * 3)
 
-    def test_a_block_does_not_lower_the_fee_that_a_rival_has_raised(self):
-        refusal = RegtestError("Bitcoin Core rejected the release package")
+    def test_a_payout_that_has_no_place_in_the_mempool_any_more_offers_more_at_each_look(self):
+        """Others have filled the mempool at a higher price, and the secret is public."""
         self.bitcoin.mine()
-        self.submissions = [None, *[refusal] * 6]
-        self.steps = [self.refund_comes, *[None] * 6, self.bitcoin.mine, self.confirm]
-        self.assertEqual(self.resume()["fee"], 64 * FIRST_FEE)
-        self.assertGreater(64 * FIRST_FEE, FEE_LIMIT)
+        self.submissions = [None, *[REFUSAL] * 8]
+        self.steps = [lambda: self.bitcoin.mempool.clear(), *[None] * 7, lambda: self.bitcoin.mine_empty(3),
+                      self.confirm]
+        self.assertEqual(self.resume()["fee"], TERMS.last_fee)
+        # Up to half the vault, and more only for the last block before the refund.
+        self.assertEqual(self.offered, [FIRST_FEE, *[FIRST_FEE * 2 ** step for step in range(6)], FEE_LIMIT, FEE_LIMIT,
+                                        TERMS.last_fee])
 
     def test_it_does_not_bid_against_its_own_last_child(self):
         """The last raise before the limit can be too small for the node, which then keeps the child that it has."""
         # 222 vB at this rate cost 24,999 sats.
         self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: "0.00112608"}
         self.bitcoin.mine()
-        self.submissions = [None, None, *[RegtestError("Bitcoin Core rejected the release package")] * 3]
+        self.submissions = [None, None, *[REFUSAL] * 3]
         self.steps = [self.bitcoin.mine, self.bitcoin.mine, None, None, self.confirm]
         self.assertEqual((self.resume()["fee"], self.offered), (49_998, [24_999, 49_998, *[FEE_LIMIT] * 3]))
 
+    def test_a_refusal_while_the_node_has_the_payout_does_not_raise_the_fee(self):
+        self.bitcoin.mine()
+        self.submissions = [None, REFUSAL, REFUSAL]
+        self.steps = [None, None, None, self.confirm]
+        self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 4))
+
+    def test_while_the_chain_lacks_the_vault_nothing_is_urgent(self):
+        # 222 vB at this rate cost 30,000 sats.
+        self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: "0.00135135"}
+        self.bitcoin.mine()
+        self.submissions = [None, None, *[REFUSAL] * 2]
+        self.steps = [self.bitcoin.mine, lambda: self.bitcoin.reorganize(3, (), (), (), ()), self.bitcoin.mine,
+                      lambda: self.bitcoin.mine(OUTPOINT["txid"]), self.confirm]
+        self.assertEqual((self.resume()["fee"], self.offered), (FEE_LIMIT, [30_000, *[FEE_LIMIT] * 4]))
+
     def test_a_node_that_has_lost_the_vault_does_not_raise_the_fee(self):
         """It crashed and comes back without the last blocks, so it can take neither payout nor refund."""
-        refusal = RegtestError("Bitcoin Core rejected the release package")
         self.bitcoin.mine()
         lost = []
 
@@ -307,7 +342,7 @@ class PayoutTests(CounterpartyTestCase):
             self.bitcoin.mempool.clear()
             lost.extend(self.bitcoin.blocks[-2:])
             del self.bitcoin.blocks[-2:]
-        self.submissions = [None, *[refusal] * 5]
+        self.submissions = [None, *[REFUSAL] * 5]
         self.steps = [crash, *[None] * 4, lambda: self.bitcoin.blocks.extend(lost), self.confirm]
         self.assertEqual((self.resume()["fee"], self.offered), (FIRST_FEE, [FIRST_FEE] * 7))
 

@@ -318,9 +318,9 @@ does not confirm before its refund matures. So the counterparty makes three
 checks before it completes the payout:
 
 - **Its Bitcoin node has the latest block.** After an outage a node still shows
-  the chain of that time, in which the refund can look hours away. So the node
-  must have every block whose header it knows, and three peers must have shown
-  it their chain. Only peers that the node chose itself count.
+  the chain of that time, in which the refund can look hours away. So three
+  peers must have shown the node the same chain, and most must not know a longer
+  one. Only peers that the node chose itself count.
 - **The funding is buried.** The depositor controls the coins that paid the
   vault. If the funding block left the chain after the disclosure, it could spend
   them elsewhere and keep the ZNN as well. The fixtures ask for two or three
@@ -342,12 +342,18 @@ then spend that child's coin elsewhere. In the regtest the payout stayed in the
 mempool without any fee, and two blocks passed without it until the first child
 was sent again. No fee is high enough to prevent that.
 
-If the payout is still unconfirmed when the refund matures, the two compete for
-the vault by their fees. The payout and its child have 222 vB and the refund has
-129, so the payout needs 1.7 times the refund's fee. The counterparty then
-offers up to the whole vault, except for the 330 sats of the least output. A
-depositor that outbids it keeps at most 42 percent of the vault.
-[Checks](../lane_a/timing.py) · [Both scenarios](../tests/regtest_lane_a_timing.py)
+If the payout is still unconfirmed when the refund matures, the counterparty can
+lose the vault. Against an ordinary refund of 129 vB the payout and its child,
+with 222 vB, need 1.7 times the fee. But the depositor signs the refund alone
+and can give it a large and cheap child, which the payout then has to outbid
+too. In the regtest a refund of 1,000 sats with such a child kept out every
+payout that a vault of 5,000 sats can pay for, and a block took the refund
+alone. So the payout has to be in a block before that. Four blocks remain after
+its first sending, and its fee has grown at least eightfold by the last of them.
+For that one it may cost all of the vault but the 330 sats of the least output.
+[Checks](../lane_a/timing.py) ·
+[Reorganizations](../tests/regtest_lane_a_timing.py) ·
+[A refund with a large child](../tests/regtest_lane_a_shut_out.py)
 
 A deeper funding and more time for the payout need a longer CSV delay, and that
 needs a [longer Zenon lock](#lane-a-lock-order).
@@ -385,24 +391,44 @@ party's node expects that a place in the planned blocks costs more, the
 transaction starts with that instead. When this first fee would take more than
 half the vault, the counterparty does not send the payout.
 
-Fees rise when blocks pass without the transaction. Each doubles, up to half the
-vault, when a block from after its last sending leaves it out. A node that was
-away reads many older blocks in a row, and those do not count. If the node
-refuses the payout because the [refund](#lane-a-disclosure) pays more, the
-program does not wait for a block and doubles the fee at each look. Both fees
-come out of the vault, so the counterparty needs no bitcoin of its own.
+Fees rise when blocks pass without the transaction. Each doubles, or follows the
+node's estimate if that is higher, when a block from after its last sending
+leaves it out. The limit is half the vault. A node that was away reads many
+older blocks in a row, and those do not count. If the node has the payout no
+more, because its mempool is full or because the [refund](#lane-a-disclosure)
+pays more, the program does not wait for a block and doubles the fee at each
+look. Both fees come out of the vault, so the counterparty needs no bitcoin of
+its own.
 
 The counterparty could try to shut the refund out. It holds the payout back
 until the refund opens, and then gives miners one with a child of 1,000 vB, the
 largest that nodes relay. If that child pays more than half the vault, their
 nodes refuse a refund of half the vault, although it offers far more per vB.
 Should no block take the payout before the lock expires, the counterparty
-reclaims the ZNN and has both sides. So the depositor signs only while such a
-payout would pay enough for a place in the next blocks, where it reveals the
-secret. The price of a place can still rise later. So in the last hour before
-the lock expires the refund offers all but the least output, once a block has
-left it out. A payout that still outbids it gains nothing.
-[Check on a real node](../tests/regtest_lane_a_shut_out.py)
+reclaims the ZNN and has both sides. Three rules stand against that:
+
+- **The depositor sees the payout.** Beside the refund its own node would refuse
+  the payout, which pays less per vB, and the program would not notice that the
+  secret is public. So it has the node count the refund as one that pays
+  nothing. The node then takes the payout from any peer that has it, and the
+  depositor claims the ZNN.
+- **The vault is large for the price of a place.** The depositor signs only while
+  a place for the payout with the largest child costs at most a quarter of the
+  vault. If the price stays, a payout that keeps out a refund of half the vault
+  pays twice what a place costs. It is soon in a block, and reveals the secret.
+- **The refund has the last word.** In the last hour before the lock expires it
+  offers all but the least output, once a block has left it out. A payout that
+  outbids this is in a block by then, unless the price has risen almost
+  fourfold.
+
+One case remains: the price has risen that much and stays there for hours, the
+payout pays all but the least output, and no peer of the depositor has it. Then
+the depositor loses the vault. The counterparty has its ZNN back and little of
+the vault, unless it can mine a block itself.
+[Check on real nodes](../tests/regtest_lane_a_shut_out.py)
+
+Once the ZNN are in the depositor's account, the program sends no refund any
+more, also after a crash or while its Zenon node is down.
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready and has it open the party's wallets again. The

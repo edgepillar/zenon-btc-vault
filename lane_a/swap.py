@@ -70,7 +70,7 @@ class Terms:
         require(self.fee_limit >= max(self.first_refund_fee, TAPROOT_DUST_SATS),
                 "The vault is too small to pay for its refund")
         # The depositor would not sign, since a payout with a large child could shut its refund out.
-        require(self.fee_limit >= ceil((PAYOUT_VSIZE + LARGEST_CHILD_VSIZE) * self.feerate),
+        require(self.signing_limit >= ceil((PAYOUT_VSIZE + LARGEST_CHILD_VSIZE) * self.feerate),
                 "The vault is too small for the agreed feerate")
 
     @property
@@ -95,6 +95,13 @@ class Terms:
     def last_fee(self):
         """All but the least output, for a party that would otherwise lose the whole vault to the other one."""
         return self.vault_sats - TAPROOT_DUST_SATS
+
+    @property
+    def signing_limit(self):
+        """The most that a place for the payout with the largest child may cost when the depositor signs. The price can
+        then double before such a payout keeps out a refund that costs half the vault, and it has to rise almost
+        fourfold before nothing in the vault can outbid it."""
+        return self.vault_sats // 4
 
     @classmethod
     def load(cls, path):
@@ -500,11 +507,6 @@ class ChainWatch:
                 return height, block
         return None
 
-    def rival(self, outpoint, txid):
-        """Whether another transaction than `txid` spends the output in the node's mempool."""
-        spent, = self._rpc.call("gettxspendingprevout", [outpoint])
-        return spent.get("spendingtxid", txid) != txid
-
     def pending(self, txid):
         """Whether the node's mempool holds `txid`."""
         try:
@@ -526,18 +528,29 @@ def first_fee(rpc, agreed, vsize, blocks):
     return max(agreed, ceil(vsize * feerate * COIN / 1_000))
 
 
-def version_to_send(program, name, sign, limit, *, at_once=False):
+def version_to_send(program, name, sign, next_fee, *, at_once=False):
     """The version of a program's payout or refund that its node should have now, of those that its record holds under
-    `name`. A new one pays twice as much, up to `limit`, once a block has left the last one out, or `at_once`."""
+    `name`. Once a block has left the last one out, or `at_once`, there is a new one if `next_fee` gives a higher fee
+    for it than the last one's."""
     versions, watch = program.record.get(name) or [], program.watch
-    fee = min(2 * versions[-1]["fee"] if versions else program.first_fee(), limit)
-    if not versions or ((at_once or watch.left_out(versions[-1])) and fee > versions[-1]["fee"]):
-        raw = sign(fee)
-        versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
-                                "sent_at": watch.tip, "time": time.time()}]
-        # Recorded before it is sent, so that a restart still recognizes it in a block.
-        program.record.update(**{name: versions})
+    last = versions[-1]["fee"] if versions else 0
+    if not versions or at_once or watch.left_out(versions[-1]):
+        fee = next_fee(last)
+        if fee > last:
+            raw = sign(fee)
+            versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee,
+                                    "raw": raw, "sent_at": watch.tip, "time": time.time()}]
+            # Recorded before it is sent, so that a restart still recognizes it in a block.
+            program.record.update(**{name: versions})
     return versions[-1]
+
+
+def set_fee_delta(rpc, txid, sats):
+    """Has the party's own node count a transaction as one that pays so many sats more. Nobody else hears of that. The
+    node adds the calls up, and keeps the sum also while it does not have the transaction."""
+    known = rpc.call("getprioritisedtransactions").get(txid, {}).get("fee_delta", 0)
+    if known != sats:
+        rpc.call("prioritisetransaction", txid, 0, sats - known)
 
 
 def failure(error):

@@ -28,7 +28,7 @@ from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
     WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
     failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
-    require_in_step, taproot_script, transaction_id, version_to_send,
+    require_in_step, set_fee_delta, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -55,6 +55,7 @@ class Depositor:
         identity = config["tls"]
         self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=False)
         self.patience = Patience("depositor", config.get("poll_seconds", 5))
+        self.logged_refund = None
         self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
         open_wallet(self.rpc, WALLET)
@@ -185,10 +186,10 @@ class Depositor:
     def require_way_for_the_refund(self):
         """The counterparty can hold the payout back until the refund opens, and then give miners one with the largest
         child that nodes relay. If that pays more than the refund may, they refuse the refund, and after the lock's
-        expiry the counterparty can have both sides. So it has to pay enough for a place in the next blocks, where it
-        reveals the secret."""
+        expiry the counterparty can have both sides. That works only while such a payout does not pay enough for a
+        place in a block, where it reveals the secret. So a place has to be cheap for this vault, with a margin."""
         fee = first_fee(self.rpc, 0, PAYOUT_VSIZE + LARGEST_CHILD_VSIZE, self.terms.refund.refund_inclusion_blocks)
-        require_by_now(fee <= self.terms.fee_limit, "A place in the next blocks costs too much for this vault")
+        require_by_now(fee <= self.terms.signing_limit, "A place in the next blocks costs too much for this vault")
 
     def sign(self):
         self.before_refund(lambda: self.ask("funded", **self.outpoint))
@@ -229,10 +230,13 @@ class Depositor:
 
     def look(self):
         block, unclaimed = self.payout_block(), None
-        if block is not None or self.watch.pending(self.payout_txid):
+        if block is not None or self.watch.pending(self.payout_txid) or self.record.get("claimed"):
             try:
                 outcome = self.claim(block)
             except OSError as error:
+                if self.record.get("claimed"):
+                    # This party has the ZNN, so the BTC is the other one's.
+                    raise
                 # While the Zenon node is down, the BTC is all that this party can reach.
                 outcome, unclaimed = None, error
             if outcome is not None:
@@ -256,18 +260,28 @@ class Depositor:
     def claim(self, block):
         """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
         expired and the payout is not in a block."""
-        payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
+        payout = self.record.get("claimed") or self.rpc.call(
+            "getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
         kept = self.state / f"presignature-{sha256(bytes.fromhex(self.record['round'])).hexdigest()}"
         with SignerProcess(self.signer_path) as observer:
             secret = observer("extract", **json.loads(kept.read_text(encoding="ascii")), confirmed_tx=payout)["secret"]
         ptlc_id, seen = self.record["ptlc_id"], "mempool" if block is None else f"block {block[0]}"
         outcome = {"status": "claimed", "txid": self.payout_txid, "seen": seen}
+
+        def unlock():
+            closed_by = self.zenon.unlock(ptlc_id, secret)
+            # The claim has to be seen through also if the node loses the payout, and it rules out the refund.
+            self.record.update(claimed=payout)
+            return closed_by
         try:
-            outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, lambda: self.zenon.unlock(ptlc_id, secret),
-                                                 self.terms.refund.lock_confirmations, self.patience)
+            outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, unlock, self.terms.refund.lock_confirmations,
+                                                 self.patience)
         except ZenonRefusal as error:
             lock = self.zenon.observe(ptlc_id)
-            require(lock.expiry is None or lock.timestamp >= lock.expiry, str(error))
+            if lock.expiry is not None and lock.timestamp < lock.expiry:
+                # A node that takes no call is no better than one that is down.
+                raise OSError(str(error)) from None
+            self.record.update(claimed=None)
             if block is None:
                 return None
             outcome.update(status="lost")
@@ -281,19 +295,29 @@ class Depositor:
         address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
         return sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
 
-    def refund_limit(self):
-        """What the refund pays at most. Shortly before the lock expires that is all but the least output: then only a
-        payout that pays even more can still shut the refund out, and that one would gain nothing."""
+    def next_fee(self, last):
+        """What the refund offers at first, or once a block has left it out at the fee `last`: twice as much, or what
+        the node now expects, up to half the vault. Shortly before the lock expires it offers all but the least output
+        instead, because a payout with a large child could have shut it out."""
         budget, expiry = self.terms.refund, self.record.get("expiry")
         last_call = budget.refund_inclusion_blocks * budget.bitcoin_block_seconds
-        return self.terms.fee_limit if expiry is None or time.time() < expiry - last_call else self.terms.last_fee
+        if last and expiry is not None and time.time() >= expiry - last_call:
+            return self.terms.last_fee
+        return min(max(2 * last, self.first_fee()), self.terms.fee_limit)
 
     def send_refund(self):
-        refund = version_to_send(self, "refunds", self.sign_refund, self.refund_limit())
-        known = self.watch.pending(refund["txid"])
+        refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee)
+        if not self.watch.pending(refund["txid"]):
+            # The node would refuse it at the fee that it counts below.
+            set_fee_delta(self.rpc, refund["txid"], 0)
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
         self.rpc.call("sendrawtransaction", refund["raw"], 0)
-        if not known:
+        # A node keeps the refund, and refuses a payout that pays less per vB, however much that pays. This party would
+        # not see that the secret is public. So its own node counts the refund as one that pays nothing.
+        set_fee_delta(self.rpc, refund["txid"], -refund["fee"])
+        if refund["txid"] != self.logged_refund:
+            # A node whose mempool is full drops it again and again.
+            self.logged_refund = refund["txid"]
             log("depositor", "REFUND_SENT", txid=refund["txid"], fee=refund["fee"])
 
     def run(self):
