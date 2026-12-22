@@ -177,7 +177,7 @@ still needs a firewall. In CI the counterparty is
 of the signer, its own keys and its own network namespace, and the two parties
 meet over a virtual link. They exchange only their certificates, and each run
 checks that neither can read the other's private files. They still share a
-kernel, so a run [between two machines](lane-a-two-machines.md) remains open. The
+kernel, unlike in a [swap between two machines](lane-a-two-machines.md). The
 [Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
 Signet on 2026-12-21 and 2026-12-22, all but the first over this connection,
 against an isolated Zenon node; a public Zenon network remains

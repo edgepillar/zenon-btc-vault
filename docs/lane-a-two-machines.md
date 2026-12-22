@@ -1,8 +1,12 @@
 # A Lane A swap between two machines
 
-In every recorded swap both parties ran on one machine. This guide is for two
-operators who want to run one between machines of their own: the BTC on the
-default Signet, the ZNN on a private Zenon network. No such run is recorded yet.
+This guide is for two operators who want to run a Lane A swap between machines of
+their own: the BTC on the default Signet, the ZNN on a private Zenon network.
+
+A [workflow](../.github/workflows/lane-a-two-machines.yml) follows it with two of
+GitHub's runners, which reach each other at their public addresses. Each takes
+[one operator's part](../tests/lane_a_two_machines.py), so it builds the programs
+and has keys and nodes of its own. No two people have done so yet.
 
 The coins have no value, and the programs are an unaudited prototype for test
 networks. The Zenon wallet refuses to sign for Zenon's mainnet. Run everything on
@@ -22,7 +26,9 @@ The guide shows the files of an operator named `operator` who keeps them in
 - The same revision of this repository as the other operator.
 
 The depositor needs no open port. The counterparty needs one for its program and
-here a second one, since it also runs the pillar of the Zenon network.
+here a second one, since it also runs the pillar of the Zenon network. If nobody
+can connect to its machine from outside, join the two with a VPN such as
+WireGuard, as the workflow does, and use the counterparty's address there.
 
 A swap that pays out takes half an hour to an hour. If it ends in a refund
 instead, the counterparty gets its ZNN back only when the lock expires, twelve
