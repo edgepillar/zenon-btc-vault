@@ -249,10 +249,20 @@ def check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, budget, ge
                     "The Zenon lock could expire before the depositor's refund confirms")
 
 
-def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario):
-    with adaptor_cli(executable, "depositor", depositor_state) as initializer:
-        depositor_key = initializer("public_key")["pubkey"]
-        initializer("new_secret", error="wrong_party")
+def agree_on_point(counterparty, executable, depositor_state):
+    """The depositor's key and what both parties know of the counterparty's secret. The point that the lock names
+    depends on that key, so each signer gets it from the base point."""
+    with adaptor_cli(executable, "depositor", depositor_state) as depositor:
+        depositor_key = depositor("public_key")["pubkey"]
+        depositor("new_secret", peer_pubkey=depositor_key, error="wrong_party")
+        secret = counterparty("new_secret", peer_pubkey=depositor_key)
+        require(depositor("swap_point", base_point=secret["base_point"]) == {"point": secret["point"]},
+                "The parties expect locks on different points")
+    return depositor_key, secret["base_point"], secret["point"]
+
+
+def run_bitcoin(rpc, counterparty, executable, depositor_state, agreed_point, lock, scenario):
+    depositor_key, base_point, point = agreed_point
     counterparty_key = counterparty("public_key")["pubkey"]
     outpoint, funding, miner, depositor, recipient, refund_key = fund_fixture(rpc, depositor_key, counterparty_key)
     recipient_script = rpc.call("validateaddress", recipient)["scriptPubKey"]
@@ -269,7 +279,7 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
     else:
         check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, REFUND_BUDGET)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
-    terms = {"refund_key": refund_key, "point": point, "spend": spend}
+    terms = {"refund_key": refund_key, "base_point": base_point, "spend": spend}
     depositor_request = {**terms, "peer_pubkey": counterparty_key}
     counterparty_request = {**terms, "peer_pubkey": depositor_key}
     if scenario == "even":
@@ -407,17 +417,17 @@ def serve(executable, bitcoind, datadir, scenario):
     for directory in (depositor_state, bitcoin_data):
         directory.mkdir(mode=0o700)
     with counterparty_party(executable, depositor_state) as counterparty:
-        point = counterparty("new_secret")["point"]
+        agreed_point = agree_on_point(counterparty, executable, depositor_state)
         # The depositor's connection cannot make the requests that only the counterparty may make.
         for op in ("new_secret", "adapt", "abort"):
             counterparty.peer(op, error="not_offered_to_peer")
-        print(json.dumps({"point": point}), flush=True)
+        print(json.dumps({"point": agreed_point[2]}), flush=True)
         line = sys.stdin.readline(8_193)
         require(0 < len(line) <= 8_192 and line.endswith("\n"), "Missing confirmed Zenon lock observation")
         lock = ZenonLockObservation(**json.loads(line))
         require(lock.chain_id == 1777 and lock.expiry is not None, "Expected an open isolated Zenon lock")
         with start_regtest(bitcoind, bitcoin_data) as rpc:
-            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, scenario)
+            outcome = run_bitcoin(rpc, counterparty, executable, depositor_state, agreed_point, lock, scenario)
         print(json.dumps(outcome), flush=True)
 
 

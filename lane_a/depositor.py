@@ -102,13 +102,17 @@ class Depositor:
                 raise NotYet(str(error)) from None
         answer = self.patience.until(hello, NotYet)
         counterparty_key = compressed_key(answer["counterparty_key"], "counterparty key")
-        point = hexadecimal(answer["point"], 32, "adaptor point")
+        base_point = compressed_key(answer["base_point"], "base point")
         payout_script = taproot_script(answer["payout_script"], "payout script")
+        with self.signer() as signer:
+            # It depends on this swap's own key, so that a lock for another swap does not fit.
+            point = signer("swap_point", base_point=base_point)["point"]
         vault = Vault.derive(self.rpc, own_key, counterparty_key, refund_key)
         import_vault_descriptor(self.rpc, REFUND_WALLET, vault_descriptor(own_key, counterparty_key, refund_wif),
                                 vault.address)
-        self.record.update(counterparty_key=counterparty_key, point=point, payout_script=payout_script,
-                           refund_key=refund_key, vault_address=vault.address, vault_script=vault.script)
+        self.record.update(counterparty_key=counterparty_key, base_point=base_point, point=point,
+                           payout_script=payout_script, refund_key=refund_key, vault_address=vault.address,
+                           vault_script=vault.script)
 
     def fund(self):
         """Pays the vault, and waits until a block holds the output."""
@@ -184,7 +188,7 @@ class Depositor:
                         payout_policy(self.outpoint, self.terms.vault_sats, self.record["payout_script"]))
         with self.signer() as signer:
             nonce = signer("begin", peer_pubkey=self.record["counterparty_key"],
-                           refund_key=self.record["refund_key"][2:], point=self.record["point"],
+                           refund_key=self.record["refund_key"][2:], base_point=self.record["base_point"],
                            spend={"unsigned_tx": self.payout_tx, "vault_script": self.record["vault_script"],
                                   "vault_sats": self.terms.vault_sats})["pubnonce"]
             answer = self.before_refund(lambda: self.ask("round", pubnonce=nonce))

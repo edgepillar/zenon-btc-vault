@@ -626,8 +626,8 @@ func TestVaultLaneAWalletView(t *testing.T) {
 }
 
 // Without enough plasma the wallet works for its block. It signs for one test
-// network, only one wallet at a time uses a directory, and no new key replaces
-// an old one.
+// network, only one wallet at a time uses a key, and no new key replaces an old
+// one.
 func TestVaultLaneAWalletLimits(t *testing.T) {
 	if os.Getenv("LANE_A_WALLET") == "" {
 		t.Skip("set LANE_A_WALLET")
@@ -653,7 +653,7 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	}
 	for option, refused := range map[string]struct{ value, reason string }{
 		"-chain":         {"1", "mainnet"},
-		"-state":         {poor.command[10], "another wallet uses"},
+		"-state":         {t.TempDir(), "another wallet uses"},
 		"-password-file": {os.DevNull, "decryption failed"},
 		"-create":        {"", "in the way"},
 	} {

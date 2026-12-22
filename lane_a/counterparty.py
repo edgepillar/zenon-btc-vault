@@ -91,13 +91,14 @@ class Counterparty:
                 "Invalid Zenon address")
         if "depositor" not in self.record:
             payout_address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
+            secret = self.signer("new_secret", peer_pubkey=depositor["depositor_key"])
             self.record.update(
                 depositor=depositor, own_key=self.signer("public_key")["pubkey"],
-                point=self.signer("new_secret")["point"],
+                base_point=secret["base_point"], point=secret["point"],
                 payout_script=self.rpc.call("validateaddress", payout_address)["scriptPubKey"])
         elif self.record["depositor"] != depositor:
             raise Refused("another_depositor")
-        return {"counterparty_key": self.record["own_key"], "point": self.record["point"],
+        return {"counterparty_key": self.record["own_key"], "base_point": self.record["base_point"],
                 "payout_script": self.record["payout_script"]}
 
     def funded(self, txid, vout):
@@ -145,7 +146,7 @@ class Counterparty:
         """Opens a signing round for the payout that this party built for itself."""
         depositor = self.record["depositor"]
         return self.signer("begin", peer_pubkey=depositor["depositor_key"], refund_key=depositor["refund_key"][2:],
-                           point=self.record["point"], spend={
+                           base_point=self.record["base_point"], spend={
                                "unsigned_tx": self.payout_tx, "vault_script": self.vault.script,
                                "vault_sats": self.terms.vault_sats})["pubnonce"]
 

@@ -18,7 +18,7 @@ from lane_a.swap import SwapRecord, Terms, WalletUnavailable, ZenonRefusal, payo
 from lane_a.timing import DisclosureBudget, RefundBudget, ZenonLockObservation
 from regtest import RegtestError
 
-GENESIS, POINT, PTLC_ID = "9e" * 32, "7a" * 32, "ce" * 32
+GENESIS, BASE_POINT, POINT, PTLC_ID = "9e" * 32, "03" + "7b" * 32, "7a" * 32, "ce" * 32
 OUTPOINT = {"txid": "f0" * 32, "vout": 1}
 VAULT_SCRIPT, PAYOUT_SCRIPT = "5120" + "aa" * 32, "5120" + "bb" * 32
 DEPOSITOR_KEY, COUNTERPARTY_KEY, REFUND_KEY = "02" + "d0" * 32, "03" + "c0" * 32, "02" + "e0" * 32
@@ -240,15 +240,22 @@ class FakeSigner:
     def public_key(self):
         return {"pubkey": COUNTERPARTY_KEY}
 
-    def new_secret(self):
+    def new_secret(self, peer_pubkey):
+        assert peer_pubkey == DEPOSITOR_KEY
         self.secret = True
+        return {"base_point": BASE_POINT, "point": POINT}
+
+    def swap_point(self, base_point):
+        if base_point != BASE_POINT:
+            raise SignerRefusal("swap_point", "odd_adaptor_point")
         return {"point": POINT}
 
     def abort(self):
         self.secret = False
         return {"aborted": True}
 
-    def begin(self, **_):
+    def begin(self, base_point, **_):
+        assert base_point == BASE_POINT
         self.rounds += 1
         return {"pubnonce": f"{self.rounds:0132x}"}
 

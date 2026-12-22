@@ -6,8 +6,8 @@ from lane_a.counterparty import Counterparty
 from lane_a.swap import Vault, WalletUnavailable
 from regtest import RegtestError
 from tests.lane_a_fakes import (
-    COUNTERPARTY_KEY, DEPOSITOR_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
-    VAULT_SCRIPT, ZENON_ADDRESS, ProgramTestCase,
+    BASE_POINT, COUNTERPARTY_KEY, DEPOSITOR_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY,
+    TERMS, VAULT_SCRIPT, ZENON_ADDRESS, ProgramTestCase,
 )
 
 DEPOSITOR = {"depositor_key": DEPOSITOR_KEY, "refund_key": REFUND_KEY, "zenon_address": ZENON_ADDRESS}
@@ -76,7 +76,7 @@ class RequestTests(CounterpartyTestCase):
     def test_one_depositor_with_the_same_terms(self):
         self.assertEqual(self.ask("funded", **OUTPOINT), "no_depositor")
         self.assertEqual(self.hello(terms="0" * 64), "other_terms")
-        answer = {"counterparty_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT}
+        answer = {"counterparty_key": COUNTERPARTY_KEY, "base_point": BASE_POINT, "payout_script": PAYOUT_SCRIPT}
         # The first answer can get lost, so the same question has the same answer and no second secret.
         self.assertEqual((self.hello(), self.hello(), self.signer.requests.count("new_secret")), (answer, answer, 1))
         self.assertEqual(self.hello(refund_key="03" + "e1" * 32), "another_depositor")
@@ -137,8 +137,8 @@ class SwapTests(CounterpartyTestCase):
 
     def swap(self, **values):
         self.signer.secret = True
-        return self.program(depositor=DEPOSITOR, own_key=COUNTERPARTY_KEY, point=POINT, payout_script=PAYOUT_SCRIPT,
-                            outpoint=OUTPOINT, **values).swap()
+        return self.program(depositor=DEPOSITOR, own_key=COUNTERPARTY_KEY, base_point=BASE_POINT, point=POINT,
+                            payout_script=PAYOUT_SCRIPT, outpoint=OUTPOINT, **values).swap()
 
     def test_only_the_agreed_vault_is_worth_a_lock(self):
         for prepare, reason in (
