@@ -158,9 +158,9 @@ class Network:
         """What the run's own transactions pay, and the depositor's funding too."""
         return 2 * self.terms.feerate
 
-    def payout_fees(self, fees):
-        """Which of these fees, each twice the one before, the payout may have paid."""
-        return fees
+    def possible_fees(self, first):
+        """What a payout or refund may pay that starts with `first` or, if the party's node expects it, with more."""
+        return range(first, self.terms.fee_limit + 1)
 
 
 class Service:
@@ -460,14 +460,14 @@ def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
             last["txid"] in network.rpc.call("getblock", last["block"], 1)["tx"],
             "The network has the last payment in another block")
     # The funding takes the rest of the depositor's coin as its fee.
-    fees = -gains["depositor"] - (terms.vault_sats if paid_out else 0) - (COINS["depositor"] - terms.vault_sats)
-    require(fees in ((0,) if paid_out else rising(terms.first_refund_fee, terms.fee_limit)),
+    paid = -gains["depositor"] - (terms.vault_sats if paid_out else 0) - (COINS["depositor"] - terms.vault_sats)
+    require(paid in ((0,) if paid_out else network.possible_fees(terms.first_refund_fee)),
             "The depositor's wallet holds another amount")
     require(gains["counterparty"] == (terms.vault_sats - counterparty["fee"] if paid_out else 0),
             "The counterparty's wallet holds another amount")
     if paid_out:
         require(depositor["txid"] == counterparty["txid"], "The parties saw different payouts")
-        require(counterparty["fee"] in network.payout_fees(rising(terms.first_payout_fee, terms.fee_limit)),
+        require(counterparty["fee"] in network.possible_fees(terms.first_payout_fee),
                 "The payout confirmed with another fee")
 
 

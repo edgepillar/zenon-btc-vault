@@ -326,7 +326,9 @@ checks before it completes the payout:
   them elsewhere and keep the ZNN as well. The fixtures ask for two or three
   confirmations.
 - **The payout fits before the refund.** Its planned blocks for inclusion and
-  confirmation must end before the refund can enter a block.
+  confirmation must end before the refund can enter a block. By the
+  [node's estimate](#lane-a-operators), a place in them must cost at most half
+  of the vault.
 
 From then on nobody else may be able to hold the payout back. It pays no fee
 itself. Its only output is the counterparty's, and a fee child that spends this
@@ -377,13 +379,18 @@ depositor may hold both the secret and the ZNN, so the payout goes out however
 late it is, and the program stops only when the lock has expired unopened or the
 refund is buried.
 
-Fees rise when blocks pass without the transaction. The payout starts at the
-agreed rate and the refund at twice that. Each doubles, up to half the vault,
-when a block from after its last sending leaves it out. A node that was away
-reads many older blocks in a row, and those do not count. If the node refuses
-the payout because the [refund](#lane-a-disclosure) pays more, the program does
-not wait for a block and doubles the fee at each look. Both fees come out of the
-vault, so the counterparty needs no bitcoin of its own.
+The payout starts at the agreed rate and the refund at twice that. If the
+party's node expects that a place in the planned blocks costs more, the
+transaction starts with that instead. When this first fee would take more than
+half the vault, the depositor does not sign, and the counterparty does not send
+the payout.
+
+Fees rise when blocks pass without the transaction. Each doubles, up to half the
+vault, when a block from after its last sending leaves it out. A node that was
+away reads many older blocks in a row, and those do not count. If the node
+refuses the payout because the [refund](#lane-a-disclosure) pays more, the
+program does not wait for a block and doubles the fee at each look. Both fees
+come out of the vault, so the counterparty needs no bitcoin of its own.
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready and has it open the party's wallets again. The

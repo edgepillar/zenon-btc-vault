@@ -42,6 +42,8 @@ class FakeBitcoin:
         # How each peer differs from one that follows the chain, and the headers whose blocks the node still lacks.
         self.peers, self.missing = [{}], 0
         self.refusals = []
+        # What the node expects a place in that many blocks to cost, in BTC per 1,000 vB.
+        self.feerates = {}
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
@@ -141,6 +143,11 @@ class FakeBitcoin:
 
     def getnewaddress(self, *_):
         return "an-address"
+
+    def estimatesmartfee(self, blocks):
+        if blocks not in self.feerates:
+            return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
+        return {"blocks": blocks, "feerate": Decimal(self.feerates[blocks])}
 
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}

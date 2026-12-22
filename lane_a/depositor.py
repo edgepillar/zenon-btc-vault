@@ -25,9 +25,10 @@ import time
 from lane_a.peer import PinnedTls, SignerStopped, request_peer
 from lane_a.signer import SignerProcess
 from lane_a.swap import (
-    BITCOIN_PEERS, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock,
-    compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet, payout_policy,
-    payout_transaction, replace_private, require_in_step, taproot_script, transaction_id, version_to_send,
+    BITCOIN_PEERS, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal,
+    ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, first_fee, hexadecimal, log,
+    open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, taproot_script, transaction_id,
+    version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -163,7 +164,8 @@ class Depositor:
         return hexadecimal(ptlc_id, 32, "PTLC ID")
 
     def check_lock(self):
-        """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund."""
+        """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund. The vault
+        has to be able to pay for that refund."""
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
@@ -177,6 +179,7 @@ class Depositor:
             self.rpc, withdrawal, funding, approved_lock=lock, observe_lock=self.zenon.observe,
             agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon.address, self.record["point"]),
             budget=self.terms.refund, genesis=self.terms.bitcoin_genesis)
+        require_by_now(self.first_fee() <= self.terms.fee_limit, "A refund in time would cost more than half the vault")
         return lock
 
     def sign(self):
@@ -261,12 +264,15 @@ class Depositor:
         log("depositor", outcome["status"].upper(), **outcome)
         return outcome
 
+    def first_fee(self):
+        return first_fee(self.rpc, self.terms.first_refund_fee, REFUND_VSIZE, self.terms.refund.refund_inclusion_blocks)
+
     def sign_refund(self, fee):
         address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
         return sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
 
     def send_refund(self):
-        refund = version_to_send(self, "refunds", self.terms.first_refund_fee, self.sign_refund)
+        refund = version_to_send(self, "refunds", self.sign_refund)
         known = self.watch.pending(refund["txid"])
         # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
         self.rpc.call("sendrawtransaction", refund["raw"], 0)

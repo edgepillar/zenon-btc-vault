@@ -28,9 +28,10 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock,
-    compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet, payout_policy,
-    payout_transaction, replace_private, require_in_step, transaction_id, version_to_send,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
+    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, first_fee,
+    hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, transaction_id,
+    version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -207,7 +208,8 @@ class Counterparty:
 
     def check_disclosure(self):
         """Once the payout is out, the depositor knows the secret, and gains if the refund comes first. So the funding
-        has to be buried, the payout has to fit before the refund, and the node has to know the latest blocks."""
+        has to be buried, the payout has to fit before the refund, the vault has to be able to pay for that, and the
+        node has to know the latest blocks."""
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         withdrawal = Withdrawal(f"zenon:{self.terms.zenon_chain_id}", "lane-a", self.record["ptlc_id"],
@@ -217,6 +219,7 @@ class Counterparty:
         require_disclosure_window(
             self.rpc, withdrawal, funding, approved_lock=lock, observe_lock=self.zenon.observe,
             budget=self.terms.disclosure, genesis=self.terms.bitcoin_genesis)
+        require_by_now(self.first_fee() <= self.terms.fee_limit, "A payout in time would cost more than half the vault")
 
     def pay_out(self):
         """Sends the payout and sees it confirmed, or takes the ZNN back."""
@@ -279,7 +282,7 @@ class Counterparty:
     def send_payout(self, in_reach):
         """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
         its peers. `in_reach` says that the chain has the vault unspent."""
-        child = version_to_send(self, "children", self.terms.first_payout_fee, self.sign_child, outbid=self.outbid)
+        child = version_to_send(self, "children", self.sign_child, outbid=self.outbid)
         sent, self.outbid = self.record.get("sent"), False
         if not sent:
             # Recorded first: after a crash the secret counts as public.
@@ -296,6 +299,10 @@ class Counterparty:
         if child["fee"] != self.record.get("fee"):
             self.record.update(fee=child["fee"])
             log("counterparty", "PAYOUT_SENT", txid=self.payout_txid, fee=child["fee"])
+
+    def first_fee(self):
+        return first_fee(self.rpc, self.terms.first_payout_fee, PAYOUT_VSIZE + FEE_CHILD_VSIZE,
+                         self.terms.disclosure.bitcoin_inclusion_blocks)
 
     def sign_child(self, fee):
         """This party's spend of the payout, which pays for both."""

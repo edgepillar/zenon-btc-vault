@@ -220,6 +220,31 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", FEE_LIMIT, 111))
         self.assertEqual(self.fees(), [FIRST_FEE * 2 ** step for step in range(6)] + [FEE_LIMIT])
 
+    def test_the_payout_starts_at_the_rate_that_the_next_blocks_ask_for(self):
+        for rate, fee in (("0.00004", FIRST_FEE), ("0.00005001", 1_111), ("0.0002", 4_440)):
+            with self.subTest(rate=rate):
+                self.again()
+                self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: rate}
+                self.bitcoin.mine()
+                self.steps = [self.bitcoin.mine, self.confirm]
+                self.assertEqual((self.resume()["fee"], self.fees()), (2 * fee, [fee, 2 * fee]))
+
+    def test_while_the_vault_cannot_pay_for_the_next_blocks_it_keeps_the_secret(self):
+        for falls in (True, False):
+            with self.subTest(falls=falls):
+                self.again()
+                # 222 vB at this rate cost one sat more than half the vault.
+                self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: "0.00225226"}
+                self.bitcoin.mine()
+                if falls:
+                    self.steps = [None, lambda: self.bitcoin.feerates.update({3: "0.00225225"}), self.confirm]
+                else:
+                    self.steps = [None, lambda: self.bitcoin.mine_empty(2), *self.reclaim_steps()]
+                outcome = self.resume()
+                self.assertEqual((outcome["status"], outcome.get("reason"), self.fees()),
+                                 ("paid", None, [FEE_LIMIT]) if falls else ("reclaimed", TOO_LATE, []))
+                self.assertEqual(self.reasons("WAITING"), ["A payout in time would cost more than half the vault"])
+
     def test_the_outcome_names_the_fee_that_the_block_has_taken(self):
         """The miner had not heard of the higher fee yet."""
         self.bitcoin.mine()

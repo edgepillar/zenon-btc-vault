@@ -22,7 +22,7 @@ import threading
 import time
 
 from lane_a.timing import TAPROOT_DUST_SATS, DisclosureBudget, RefundBudget, ZenonLockObservation, require_by_now
-from regtest import BitcoinRPC, RegtestError, require, vault_address
+from regtest import COIN, BitcoinRPC, RegtestError, require, vault_address
 from regtest_taproot import REFUND_DELAY, RELEASE_SEQUENCE, FundingBlock, vault_descriptor
 
 
@@ -479,14 +479,22 @@ class ChainWatch:
         return True
 
 
-def version_to_send(program, name, first_fee, sign, *, outbid=False):
+def first_fee(rpc, agreed, vsize, blocks):
+    """What a payout or a refund starts with: the agreed fee or, if it is higher, the one that the node expects a
+    transaction of this size to need for a place in the next `blocks`. A node that has seen too few payments cannot
+    tell."""
+    estimate = rpc.call("estimatesmartfee", blocks)
+    return max(agreed, ceil(vsize * estimate.get("feerate", 0) * COIN / 1_000))
+
+
+def version_to_send(program, name, sign, *, outbid=False):
     """The version of a program's payout or refund that its node should have now, of those that its record holds under
     `name`. A new one pays twice as much once a block has left the last one out, or at once if a transaction that pays
     more has taken the vault in the node's mempool. Against that one it can offer all but the least output, so that
     outbidding it leaves the other party as little as possible."""
     versions, watch, terms = program.record.get(name) or [], program.watch, program.terms
     limit = terms.vault_sats - TAPROOT_DUST_SATS if outbid else terms.fee_limit
-    fee = min(2 * versions[-1]["fee"], limit) if versions else first_fee
+    fee = min(2 * versions[-1]["fee"] if versions else program.first_fee(), limit)
     if not versions or ((outbid or watch.left_out(versions[-1])) and fee > versions[-1]["fee"]):
         raw = sign(fee)
         versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
