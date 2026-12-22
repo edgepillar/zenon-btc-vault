@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from decimal import Decimal
 import json
+from math import ceil
 import os
 from pathlib import Path
 import signal
@@ -235,14 +236,14 @@ class TapTests(unittest.TestCase):
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
 class AmountTests(unittest.TestCase):
-    def test_a_swap_costs_what_the_third_signet_pilot_left(self):
+    def test_a_swap_costs_what_the_fourth_signet_pilot_left(self):
         purse = Purse(Node(*PURSE_SATS), KEY, Signet(None, KEY).feerate)
         self.assertEqual(purse.rest(purse.coins(), COINS), 0)
 
     def test_each_partys_coin_covers_what_its_program_needs(self):
         terms = Signet.terms
         # The vault, and its funding with one input and no change, 111 vB at twice the feerate.
-        self.assertGreaterEqual(COINS["depositor"], terms.vault_sats + 111)
+        self.assertGreaterEqual(COINS["depositor"], terms.vault_sats + ceil(111 * 2 * terms.feerate))
         require_fee_reserve(COINS["counterparty"], PAYOUT_VSIZE, FEE_CHILD_VSIZE, terms.feerate)
 
     def test_regtest_rehearses_the_terms_of_signet(self):

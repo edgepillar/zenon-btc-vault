@@ -17,8 +17,8 @@ from tests.lane_a_operators import (
 from withdrawal_authorization import REGTEST_GENESIS
 
 BLOCK_SECONDS = 5
-# What the third Signet pilot left. It pays for one swap to the sat.
-PURSE_SATS = (476, 900, 976)
+# What the fourth Signet pilot left. It pays for one swap to the sat.
+PURSE_SATS = (1_592,)
 
 
 def without_delay(direction, address):

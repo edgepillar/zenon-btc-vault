@@ -72,16 +72,16 @@ with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, te
             break
 """
 # What the purse pays each party: the vault with the fee of its funding, and a little more than the least coin that can
-# outbid a hostile fee child, 1,045 sats. The amounts are small because a coin from a Signet faucet has to last.
-COINS = {"depositor": 983, "counterparty": 1_100}
+# outbid a hostile fee child, 764 sats. The amounts are small because a coin from a Signet faucet has to last.
+COINS = {"depositor": 738, "counterparty": 777}
 
 
 def agreed_terms(genesis):
     """What the operators agreed on. The budgets are those of a public network, where a block comes every ten minutes
-    and the parties plan for twenty. Signet's blocks take payments of 0.1 sat/vB, so 0.5 confirms in time."""
+    and the parties plan for twenty. Signet's blocks take payments of 0.1 sat/vB, so 0.25 confirms in time."""
     return Terms(
-        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=800, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
-        lock_seconds=12 * 60 * 60, feerate=0.5,
+        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=680, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
+        lock_seconds=12 * 60 * 60, feerate=0.25,
         refund=RefundBudget(
             lock_confirmations=ZENON_REORG_MOMENTUMS + 1, refund_inclusion_blocks=3, refund_confirmations=1,
             zenon_claim_seconds=900, bitcoin_block_seconds=1_200, tolerance=1e-6),
@@ -389,7 +389,8 @@ def give_back(network, party):
     # A program that did not end by itself leaves its coin locked.
     party.call("lockunspent", True, wallet=party.name)
     if party.balance():
-        txid = party.call("sendall", [network.purse.address], None, "unset", network.feerate,
+        # Bitcoin Core's wallet refuses `sendall` below 1 sat/vB.
+        txid = party.call("sendall", [network.purse.address], None, "unset", max(1, network.feerate),
                           wallet=party.name)["txid"]
         wait_until(lambda: network.rpc.call("gettxout", txid, 0, True), time.monotonic() + 300, network.poll_seconds,
                    f"The {party.name}'s coins did not come back")

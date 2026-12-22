@@ -249,7 +249,7 @@ gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mo
 
 The mode `payout` runs a swap without a crash. `restarts`, `refund` and
 `lost_lock` kill a program on the way, and `check` starts the nodes and spends
-nothing. A swap needs 2,352 sats at the pilot's address. That address now holds
-1,592, so the next run needs another coin or smaller amounts. The
-[regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
+nothing. A swap needs 1,592 sats at the pilot's address, which is what the fourth
+run left there. It has a vault of 680 sats and an agreed feerate of 0.25 sat/vB.
+The [regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
 same amounts on each pull request that touches them.
