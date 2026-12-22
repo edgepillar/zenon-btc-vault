@@ -125,7 +125,10 @@ budgets.
 
 ## The Zenon network
 
-The counterparty makes a key for the pillar, which prints a third address:
+The PTLC contract is not active on Zenon's
+[public testnet](https://testnet.zenon.info/llms.txt), so the operators run a
+network of their own. The counterparty makes a key for its pillar, which prints a
+third address:
 
 ```sh
 umask 077
