@@ -395,10 +395,11 @@ running program, before the refund and before the payout's fee is raised. Each
 time both parties end with what their outcome says, to the sat. Cases that real
 nodes cannot be made to show on demand, such as a hostile answer or a
 reorganization between two looks, run against
-[nodes in memory](../tests/lane_a_fakes.py). The swap in which both programs
-restart has also run
-[on the public Signet](lane-a-signet-pilot.md#fourth-pilot), while a test still
-answered for both Zenon wallets.
+[nodes in memory](../tests/lane_a_fakes.py). Two of these swaps have also run on
+the public Signet: the one in which
+[both programs restart](lane-a-signet-pilot.md#fourth-pilot), while a test still
+answered for both Zenon wallets, and the one that ends in the
+[refund](lane-a-signet-pilot.md#fifth-pilot).
 
 ## Lane A Zenon wallet
 

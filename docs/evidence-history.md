@@ -647,6 +647,16 @@ cites both runs.
 [2026-12-22 fourth pilot manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-fourth-pilot.json) ·
 [2026-12-22 fourth pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-fourth-pilot)
 
+On 2026-12-22 a forty-fourth supplement added the fifth Lane A Signet pilot
+with its `go test` output, and the regtest run at its revision, `1a1bade`.
+Each party also had a Zenon wallet program and a Zenon node of its own. The
+funding confirmed in block 336,257. The counterparty's program was killed
+when both had signed, before it could send the payout. The CSV refund
+confirmed at its maturity height, 336,263, and the restarted program
+reclaimed the ZNN. `lane-a-signet-pilot.md` cites both runs.
+[2026-12-22 fifth pilot manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-fifth-pilot.json) ·
+[2026-12-22 fifth pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-fifth-pilot)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
