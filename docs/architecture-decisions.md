@@ -490,9 +490,13 @@ each party runs another as its own user. The
 [genesis file](../lane_a/private_zenon.py) activates the PTLC contract, holds the
 counterparty's ZNN and fuses the QSR for both parties' plasma. A daemon that
 loses its peer looks for it again by itself. A scenario that kills a party's
-program kills its daemon too, and both go on from what is on their disks. A lock
-takes half a day to expire on this network, so the refund and the reclaim run
-only on the tests' nodes, whose clock can skip that time.
+program kills its daemon too, and both go on from what is on their disks. In
+another swap each party is offline for a minute, from just before its wallet
+signs the lock or the unlock. Its daemon takes that block but cannot pass it on,
+and gives up its silent peers. Back online it finds the network and catches up,
+the wallet replaces the block, and the swap goes on. A lock takes half a day to
+expire on this network, so the refund and the reclaim run only on the tests'
+nodes, whose clock can skip that time.
 
 ## Lane A adaptor backend
 
