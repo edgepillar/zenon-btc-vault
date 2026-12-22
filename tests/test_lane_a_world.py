@@ -114,15 +114,20 @@ class AwayTests(WorldTestCase):
                     party.crash(3_600 * away, with_nodes=random.random() < 0.7)
         world.at(0, wander)
         world.when(lambda: depositor.logged("SIGNED"), leave)
-        if random.random() < 0.4:
+        dear = random.random() < 0.4
+        if dear:
             world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
         world.run(lambda: depositor.over and counterparty.over, hours=80)
         end = world.btc(), world.contract.holder, depositor.status, counterparty.status
         ends = [("counterparty", "depositor", "claimed", "paid"),
                 ("depositor", "counterparty", "refunded", "reclaimed")]
         if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200:
-            # The lock has expired since. The payout has come through before that, or afterwards.
-            ends += [("counterparty", "lock", "lost", "paid"), ("counterparty", "counterparty", "lost", "reclaimed")]
+            # The payout has come through, and the lock has expired since.
+            ends.append(("counterparty", "lock", "lost", "paid"))
+        if dear and hours[depositor]:
+            # The payout came through only after the lock had expired. The depositor's node had lost it in the meantime,
+            # and no peer tells a node of an old payment again.
+            ends.append(("counterparty", "counterparty", "lost", "reclaimed"))
         self.assertIn(end, ends)
         if end[:2] == ("counterparty", "counterparty"):
             # An honest operator then learns that it owes something.

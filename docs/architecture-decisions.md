@@ -441,7 +441,11 @@ reclaims the ZNN and has both sides. Three rules stand against that:
 One case remains: the price has risen that much and stays there for hours, the
 payout pays all but the least output, and no peer of the depositor has it. Then
 the depositor loses the vault. The counterparty has its ZNN back and little of
-the vault, unless it can mine a block itself.
+the vault, unless it can mine a block itself. An honest counterparty can end
+there too. The whole vault does not pay for a place until the lock has expired,
+and a crash has cost the depositor's node its mempool, since peers do not tell a
+node about an old payment again. The outcome of the counterparty then names the
+payout, and the operators have to settle that.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
 These rules need a depositor that stays. One that is away until the last hours
