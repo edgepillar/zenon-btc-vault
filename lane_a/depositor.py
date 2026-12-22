@@ -19,6 +19,7 @@ import argparse
 from dataclasses import replace
 from hashlib import sha256
 import json
+from math import ceil
 from pathlib import Path
 import time
 
@@ -123,8 +124,11 @@ class Depositor:
         """Pays the vault, and waits until a block holds the output."""
         if "outpoint" not in self.record:
             address = self.record["vault_address"]
+            # A higher fee later would make another vault of it, so this one follows the node's estimate from the start.
+            fee = first_fee(self.rpc, ceil(2_000 * self.terms.feerate), 1_000,
+                            self.terms.refund.refund_inclusion_blocks)
             funded = self.rpc.call("walletcreatefundedpsbt", [], [{address: bitcoin_amount(self.terms.vault_sats)}], 0,
-                                   {"fee_rate": 2 * self.terms.feerate}, True, wallet=WALLET)
+                                   {"fee_rate": fee / 1_000}, True, wallet=WALLET)
             signed = self.rpc.call("walletprocesspsbt", funded["psbt"], True, "DEFAULT", True, True, wallet=WALLET)
             require(signed["complete"], "The wallet could not sign the funding")
             decoded = self.rpc.call("decoderawtransaction", signed["hex"])
@@ -345,7 +349,8 @@ class Depositor:
     def run(self):
         self.meet()
         self.fund()
-        if "round" not in self.record:
+        # A refund that has been sent rules the signature out. It can be in a block by now.
+        if "round" not in self.record and not self.record.get("refunds"):
             try:
                 self.sign()
             except WalletClosed:

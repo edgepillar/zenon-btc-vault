@@ -13,6 +13,7 @@ on:
       - research/lane-a-ptlc/**
       - tests/lane_a_*.py
       - tests/regtest_lane_a_*.py
+      - tests/test_lane_a_world.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -31,6 +32,7 @@ on:
       - research/lane-a-ptlc/**
       - tests/lane_a_*.py
       - tests/regtest_lane_a_*.py
+      - tests/test_lane_a_world.py
       - vault_evidence/proofs.py
       - vault_evidence/regtest_capture.py
       - vault_evidence/regtest_release.py
@@ -156,6 +158,8 @@ jobs:
           mkdir "$work/bitcoin-shut-out"
           timeout --kill-after=10s 2m python3 -B -m tests.regtest_lane_a_shut_out \
             "$LANE_A_BITCOIND" "$work/bitcoin-shut-out"
+          # Always the same swaps, but more of them than among the unit tests.
+          LANE_A_SWAPS=600 timeout --kill-after=10s 8m python3 -B -m unittest tests.test_lane_a_world
           export LANE_A_REPO="$GITHUB_WORKSPACE"
           cd "$GITHUB_WORKSPACE/zenon-source"
           timeout --kill-after=10s 3m go test -mod=readonly -count=1 -json -timeout=150s \
