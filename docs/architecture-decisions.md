@@ -305,9 +305,13 @@ its ZNN stays locked if the swap fails.
 
 Completing the payout makes the secret public. The depositor can read it from
 the mempool and claim the ZNN at once, and from then on it gains if the payout
-does not confirm before its refund matures. So the counterparty makes three
+does not confirm before its refund matures. So the counterparty makes four
 checks before it completes the payout:
 
+- **Its Bitcoin node has the latest block.** After an outage a node still shows
+  the chain of that time, in which the refund can look hours away. So the node
+  must have every block whose header it knows, and three peers must have shown
+  it their chain. Only peers that the node chose itself count.
 - **The funding is buried.** The depositor controls the coins that paid the
   vault. If the funding block left the chain after the disclosure, it could spend
   them elsewhere and keep the ZNN as well. The fixtures ask for two or three
@@ -317,7 +321,7 @@ checks before it completes the payout:
 - **The fee can be raised far enough.** Anyone can spend the payout's anchor, so
   a stranger, or the depositor, can attach a child of its own.
 
-The third check follows from what Bitcoin Core 32.1 does with two competing
+The last check follows from what Bitcoin Core 32.1 does with two competing
 children. If ours arrives first, another child replaces it only by paying the
 package a better rate, which speeds up the payout. If the other arrives first,
 ours has to pay more sats in all, whatever its rate. A TRUC child can have 1,000
@@ -365,19 +369,30 @@ refund is buried.
 
 Fees rise when blocks pass without the transaction. The payout starts at the
 agreed rate and goes to the [full fee](#lane-a-disclosure) after one block. The
-refund starts at twice the agreed rate and doubles with each block, up to half
-the vault.
+refund starts at twice the agreed rate and doubles, up to half the vault, each
+time that a block from after its last sending leaves it out. A node that was
+away reads many older blocks in a row, and those do not count.
 
-The [regtest](../tests/lane_a_operators.py) connects three Bitcoin
-nodes: one mines, and each party has one, the counterparty's as the other user
-in the other network namespace. It kills a program after its
+A party's Bitcoin node can also restart while the program runs. The program then
+waits until the node is ready and has it open the party's wallets again. The
+node may have lost its last blocks and its mempool, and it does not tell its
+peers about the transactions that a wallet gives back to it. So the program
+hands the node its funding, refund or payout again until a block holds it.
+[Check on real nodes](../tests/regtest_lane_a_own_node.py)
+
+The [regtest](../tests/lane_a_operators.py) connects three Bitcoin nodes: one
+mines, and each party has one, the counterparty's as the other user in the other
+network namespace. It cuts a party's power after its
 [Zenon wallet](#lane-a-zenon-wallet) has acted and before the program has the
-answer: the counterparty when it has locked the ZNN and before it sends the
-payout, the depositor when it has claimed the ZNN. Each time both parties end
-with what their outcome says, to the sat. Cases that real nodes cannot be made
-to show on demand, such as a hostile answer or a reorganization between two
-looks, run against [nodes in memory](../tests/lane_a_fakes.py). The swap in
-which both programs restart has also run
+answer: the counterparty's when it has locked the ZNN and before it sends the
+payout, the depositor's when it has claimed the ZNN. The party's Bitcoin node
+ends as abruptly as its program. The node of each party also restarts under a
+running program, before the refund and before the payout's fee is raised. Each
+time both parties end with what their outcome says, to the sat. Cases that real
+nodes cannot be made to show on demand, such as a hostile answer or a
+reorganization between two looks, run against
+[nodes in memory](../tests/lane_a_fakes.py). The swap in which both programs
+restart has also run
 [on the public Signet](lane-a-signet-pilot.md#fourth-pilot), while a test still
 answered for both Zenon wallets.
 

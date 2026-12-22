@@ -15,7 +15,7 @@ import sys
 import time
 
 from regtest import RegtestError, require
-from tests.lane_a_operators import free_port, kill, note, wait_until
+from tests.lane_a_operators import Service, free_port, note, wait_until
 from tests.regtest_lane_a_adaptor import ZNN
 
 QSR = "zts1qsrxxxxxxxxxxxxxmrhjll"
@@ -68,12 +68,11 @@ def genesis(chain_id, pillar, funds):
         "GenesisBlocks": [{"Address": address, "BalanceList": held} for address, held in balances.items()]}
 
 
-class Daemon:
+class Daemon(Service):
     """One `znnd`, with the files and the user of the operator that it belongs to."""
 
     def __init__(self, name, operator, enter, program, start, *, address="127.0.0.1", seeders=(), **settings):
-        self._name, self._operator, self._enter = name, operator, enter
-        self._pid_file, port, rpc_port = operator.home / "znnd.pid", free_port(), free_port()
+        self._name, self._enter, port, rpc_port = name, enter, free_port(), free_port()
         self.address, self.url = f"{address}:{port}", f"http://127.0.0.1:{rpc_port}"
         config = operator.write("znnd.json", json.dumps({
             "DataPath": str(operator.home / "znnd"), "Name": f"lane-a-{name}", "LogLevel": "warn",
@@ -82,16 +81,7 @@ class Daemon:
             # The default seeders are those of the public network.
             "Net": {"ListenHost": address, "ListenPort": port, "Seeders": list(seeders), "BootstrapPeers": [],
                     "MinPeers": len(seeders)}, **settings}))
-        self._command = [*enter, "sh", "-c", 'echo $$ > "$1" && exec "$2" --config "$3"', "sh", str(self._pid_file),
-                         str(program), str(config)]
-
-    def start(self):
-        self._process = subprocess.Popen(self._command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
-
-    def stop(self, signal="TERM"):
-        if self._process.poll() is None:
-            kill(self._operator, self._pid_file, signal)
-        self._process.wait(timeout=60)
+        super().__init__("znnd", operator, enter, [str(program), "--config", str(config)])
 
     def ask(self, method, *params):
         request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
@@ -104,7 +94,7 @@ class Daemon:
     def wait_for(self, height):
         """Waits until the node answers, and has that many Momentums. The first is in its genesis file."""
         def reached():
-            require(self._process.poll() is None, f"The {self._name}'s Zenon node has ended")
+            require(self.process.poll() is None, f"The {self._name}'s Zenon node has ended")
             try:
                 return self.ask("ledger.getFrontierMomentum")["height"] >= height
             except (RegtestError, subprocess.TimeoutExpired):
@@ -146,13 +136,8 @@ class ZenonDaemons:
             note("ZENON_DAEMONS", peer=seeder, **self._network.ask("stats.processInfo"))
             yield [{"rpc": node.url, "payment": None} for node in self._parties.values()]
 
-    def restart(self, party):
-        """The party's node ends as abruptly as its program, and starts again on what its disk holds."""
-        node = self._parties[party.name]
-        node.stop("KILL")
-        node.start()
-        node.wait_for(1)
-        note("ZENON_DAEMON_RESTARTED", party=party.name)
+    def cut_power(self, party):
+        self._parties[party.name].cut_power()
 
     def skip(self, seconds):
         return False

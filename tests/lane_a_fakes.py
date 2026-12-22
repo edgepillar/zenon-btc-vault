@@ -9,6 +9,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -36,15 +37,18 @@ class FakeBitcoin:
 
     def __init__(self):
         self.blocks, self.stale, self.made = [], {}, 0
-        self.mempool, self.sent, self.peers = [], [], 1
+        # What the node has, what the program gave it first, and what its peers have heard of.
+        self.mempool, self.sent, self.announced = [], [], []
+        # How each peer differs from one that follows the chain, and the headers whose blocks the node still lacks.
+        self.peers, self.missing = [{}], 0
         self.refusals, self.locked_coins = [], []
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
 
-    def mine(self, *txids):
+    def mine(self, *txids, at=None):
         self.made += 1
-        self.blocks.append({"hash": f"{self.made:064x}", "tx": list(txids),
+        self.blocks.append({"hash": f"{self.made:064x}", "tx": list(txids), "time": time.time() if at is None else at,
                             "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
         self.mempool = [txid for txid in self.mempool if txid not in txids]
 
@@ -58,6 +62,13 @@ class FakeBitcoin:
             self.stale[block["hash"]] = block
         for txids in blocks:
             self.mine(*txids)
+
+    def crash(self):
+        """The node comes back without its last block. The transactions of its wallet are in its mempool again, but it
+        does not tell its peers. Returns a function that brings the block back."""
+        self.announced.clear()
+        block = self.blocks.pop()
+        return lambda: self.blocks.append(block)
 
     def height_of(self, txid):
         return next((height for height, block in enumerate(self.blocks) if txid in block["tx"]), None)
@@ -77,14 +88,20 @@ class FakeBitcoin:
     def getbestblockhash(self):
         return self.blocks[-1]["hash"]
 
-    def getconnectioncount(self):
-        return self.peers
+    def getblockchaininfo(self):
+        return {"blocks": self.getblockcount(), "headers": self.getblockcount() + self.missing}
+
+    def getpeerinfo(self):
+        known = self.getblockcount() + self.missing
+        return [{"inbound": False, "lastrecv": time.time(), "synced_headers": known, **peer} for peer in self.peers]
 
     def getblockheader(self, block):
         if block in self.stale:
             return {"height": -1, "confirmations": -1}
-        height = next(height for height, known in enumerate(self.blocks) if known["hash"] == block)
-        return {"height": height, "confirmations": len(self.blocks) - height}
+        for height, known in enumerate(self.blocks):
+            if known["hash"] == block:
+                return {"height": height, "confirmations": len(self.blocks) - height, "time": known["time"]}
+        raise RegtestError("getblockheader: RPC error -5")
 
     def getblock(self, block, verbosity):
         return next(known for known in self.blocks if known["hash"] == block)
@@ -109,12 +126,16 @@ class FakeBitcoin:
         return {"txid": raw[len("raw-"):], "vsize": 153}
 
     def sendrawtransaction(self, raw):
-        """Takes a transaction unless the test has listed a refusal for this attempt."""
+        """Takes a transaction, also again, unless the test has listed a refusal for this attempt."""
         if self.refusals and self.refusals.pop(0):
             raise RegtestError("sendrawtransaction: RPC error -26")
-        self.sent.append(raw)
-        self.mempool.append(raw[len("raw-"):])
-        return self.mempool[-1]
+        txid = raw[len("raw-"):]
+        if txid not in self.mempool:
+            self.sent.append(raw)
+            self.mempool.append(txid)
+        if txid not in self.announced:
+            self.announced.append(txid)
+        return txid
 
     def getnewaddress(self, *_):
         return "an-address"

@@ -28,9 +28,9 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal,
-    ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet,
-    payout_policy, payout_transaction, replace_private, require_peers, transaction_id,
+    BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
+    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, hexadecimal, log,
+    open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, transaction_id,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window, require_fee_reserve
 from mock_release import Withdrawal
@@ -49,6 +49,7 @@ class Counterparty:
         identity = config["tls"]
         self.tls = PinnedTls(identity["certificate"], identity["key"], identity["peer"], server_side=True)
         self.patience = Patience("counterparty", config.get("poll_seconds", 5))
+        self.bitcoin_peers = config.get("bitcoin_peers", BITCOIN_PEERS)
         self.rpc = connect(config, terms)
         open_wallet(self.rpc, WALLET)
         self.signer = SignerProcess(config["signer"], "counterparty", self.state)
@@ -222,8 +223,8 @@ class Counterparty:
 
     def check_disclosure(self):
         """Once the payout is out, the depositor knows the secret, and gains if the refund comes first. So the funding
-        has to be buried, the payout has to fit before the refund, and the node has to have peers to send it to."""
-        require_peers(self.rpc)
+        has to be buried, the payout has to fit before the refund, and the node has to know the latest blocks."""
+        require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         withdrawal = Withdrawal(f"zenon:{self.terms.zenon_chain_id}", "lane-a", self.record["ptlc_id"],
                                 **self.outpoint, amount_sats=self.terms.vault_sats,
@@ -239,8 +240,8 @@ class Counterparty:
         return self.patience.until(self.push, (OSError, RegtestError))
 
     def lock_state(self):
-        """Whether the lock is open, expired or gone, or unknown while the Zenon node is down: once the payout is out, its
-        way into a block must not depend on that node. The check before the disclosure still needs it."""
+        """Whether the lock is open, expired or gone, or unknown while the Zenon node is down: once the payout is out,
+        its way into a block must not depend on that node. The check before the disclosure still needs it."""
         try:
             lock = self.zenon.observe(self.record["ptlc_id"])
         except OSError:
