@@ -176,8 +176,8 @@ meet over a virtual link. They exchange only their certificates, and each run
 checks that neither can read the other's private files. They still share a
 kernel, so a run between two machines remains open. The
 [Signet pilots](lane-a-signet-pilot.md) ran the Bitcoin leg on the public
-Signet on 2026-12-21 and 2026-12-22, the later ones over this connection and
-with a fee bump, against an isolated Zenon node; a public Zenon network remains
+Signet on 2026-12-21 and 2026-12-22, all but the first over this connection,
+against an isolated Zenon node; a public Zenon network remains
 open. Each signer writes a durable
 marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
@@ -376,8 +376,8 @@ the ZNN and before it sends the payout, the depositor when it has claimed the
 ZNN. Each time both parties end with what their outcome says, to the sat. Cases
 that real nodes cannot be made to show on demand, such as a hostile answer or a
 reorganization between two looks, run against
-[nodes in memory](../tests/lane_a_fakes.py). The same swaps can run
-[on the public Signet](lane-a-signet-pilot.md#next-run).
+[nodes in memory](../tests/lane_a_fakes.py). The swap in which both programs
+restart has also run [on the public Signet](lane-a-signet-pilot.md#fourth-pilot).
 
 The test stands in for both Zenon wallets. A real one would have to answer the
 same requests and remember, after a crash of its own, which locks it created and
