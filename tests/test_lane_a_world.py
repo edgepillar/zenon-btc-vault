@@ -80,6 +80,39 @@ class HonestTests(WorldTestCase):
             ("depositor", "counterparty", "refunded", None)])
 
 
+class HardLuckTests(WorldTestCase):
+    """Both parties are honest, but the price rises just when the payout has been sent, and then both sides fail."""
+
+    def test_every_outcome_is_true_and_the_depositor_keeps_a_side(self):
+        self.each_swap(self.play)
+
+    def play(self, world):
+        random, (depositor, counterparty) = world.random, world.parties.values()
+        world.poll_seconds = random.choice([5, 30])
+
+        def rise():
+            world.set_price(world.price * random.uniform(5, 500), full=random.random() < 0.3)
+            world.at(random.uniform(1_800, 14_400), lambda: world.set_price(random.uniform(1, 10)))
+            depositor.lose_zenon(random.choice([0, random.uniform(0, 14_400)]))
+            if random.random() < 0.5:
+                counterparty.crash(random.uniform(0, 14_400), with_nodes=random.random() < 0.5)
+            for _ in range(random.randrange(4)):
+                world.at(random.uniform(0, 10_800), lambda: disturb(
+                    world, depositor, [*OWN_FAULTS, "zenon", "zenon", "mempool", "block", "momentum"]))
+        world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
+        world.run(lambda: depositor.over and counterparty.over)
+        btc, znn = world.btc(), world.contract.holder
+        self.assertIn((depositor.status, znn, btc), [
+            # The payout can still be on its way, since the depositor is done when it has the ZNN.
+            ("claimed", "depositor", "counterparty"), ("refunded", "counterparty", "depositor"),
+            # Without a view of the Zenon chain it sent its refund, and got the ZNN before that was in a block.
+            ("claimed", "depositor", "depositor")])
+        self.assertEqual(counterparty.status, {("depositor", "counterparty"): "paid", ("counterparty", "depositor"):
+                                               "reclaimed", ("depositor", "depositor"): "lost"}[znn, btc])
+        # An honest operator then learns that it owes something.
+        self.assertTrue((znn, btc) != ("depositor", "depositor") or "refund" in depositor.process.outcome)
+
+
 class HostileCounterpartyTests(WorldTestCase):
     """It has the payout with both signatures and gives it to whom it likes, with a child as large as it likes."""
 

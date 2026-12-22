@@ -306,10 +306,10 @@ class Depositor:
             if block is None:
                 return None
             outcome.update(status="lost")
-        refunded = self.refunded()
-        if refunded is not None:
-            # A refund that was on its way before the claim has won as well. The operators have to settle that.
-            outcome.update(refund=refunded[0]["txid"])
+        if self.record.get("refunds") and self.payout_block() is None:
+            # One that was on its way before the claim has won as well, or still can. The operators have to settle that.
+            refund, _ = self.refunded() or (self.record["refunds"][-1], None)
+            outcome.update(refund=refund["txid"])
         log("depositor", outcome["status"].upper(), **outcome)
         return outcome
 

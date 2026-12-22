@@ -430,6 +430,12 @@ the depositor loses the vault. The counterparty has its ZNN back and little of
 the vault, unless it can mine a block itself.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
+A child of fixed size would narrow that further. Both parties would sign it in
+advance, once for each fee, and the payout's output would let the counterparty
+spend it alone only after a block. The package would then have 222 vB instead of
+1,111, and a refund at 1.7 times the price of a place would win. That takes
+about a dozen more signatures for each swap, and the prototype does without it.
+
 The program remembers a payout that its node has shown it. If its Zenon node is
 down at that time, it sends the refund when that opens, and still claims the ZNN
 once the node is back. When the ZNN are in the depositor's account, it sends no
@@ -481,7 +487,7 @@ signed. It gives what it can sign to whom it likes, when that hurts most, while
 the price rises up to fourfold, and up to tenfold where a miner's node is the
 depositor's peer. The other party must keep one side. The programs from before
 the last of the rules above lose about one in 25 of the swaps with a hostile
-counterparty. CI plays 600 swaps of each kind, always the same ones.
+counterparty. CI plays 2,000 swaps of each kind, always the same ones.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
