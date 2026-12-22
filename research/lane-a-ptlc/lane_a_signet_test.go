@@ -44,6 +44,10 @@ type signetPilotObservation struct {
 	PtlcID       string `json:"ptlc_id"`
 	Expiry       int64  `json:"expiry"`
 	LockSHA256   string `json:"lock_sha256"`
+	Amount       string `json:"amount"`
+	Token        string `json:"token"`
+	Recipient    string `json:"recipient"`
+	PointType    uint8  `json:"point_type"`
 	Point        string `json:"point"`
 }
 
@@ -238,7 +242,7 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 		publish(receive)
 	}
 	// observe reads the lock and the frontier from one state view.
-	observe := func(id types.Hash, point string, expiry int64) signetPilotObservation {
+	observe := func(id types.Hash, expiry int64) signetPilotObservation {
 		t.Helper()
 		s, release := n.MomentumPool().GetFrontierMomentumStore()
 		defer release()
@@ -256,7 +260,9 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 		return signetPilotObservation{
 			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(), Height: frontier.Height,
 			Timestamp: frontier.TimestampUnix, PtlcID: id.String(), Expiry: expiry,
-			LockSHA256: hex.EncodeToString(digest[:]), Point: point,
+			LockSHA256: hex.EncodeToString(digest[:]), Amount: stored.Amount.String(),
+			Token: stored.TokenStandard.String(), Recipient: stored.Destination.String(),
+			PointType: stored.PointType, Point: hex.EncodeToString(stored.PointLock),
 		}
 	}
 
@@ -346,8 +352,8 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 	}
 	payoutLock, refundLock := lock(offer.Payout, payoutAmount), lock(offer.Refund, refundAmount)
 	if err := encoder.Encode(map[string]signetPilotObservation{
-		"payout": observe(payoutLock.hash, offer.Payout.Point, payoutLock.expiry),
-		"refund": observe(refundLock.hash, offer.Refund.Point, refundLock.expiry),
+		"payout": observe(payoutLock.hash, payoutLock.expiry),
+		"refund": observe(refundLock.hash, refundLock.expiry),
 	}); err != nil {
 		t.Fatal(err)
 	}

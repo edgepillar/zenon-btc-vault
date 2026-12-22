@@ -215,8 +215,8 @@ def main():
     reconciliation = args.datadir / "reconciliation"
     timing.mkdir(mode=0o700)
     reconciliation.mkdir(mode=0o700)
-    observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_observations, 2_048)]
-    reorg_observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_reorg_observations, 2_048)]
+    observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_observations, 4_096)]
+    reorg_observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_reorg_observations, 4_096)]
     with start_regtest(args.bitcoind, timing) as rpc:
         run_controls(rpc, observations, reorg_observations)
     with start_regtest(args.bitcoind, reconciliation) as rpc:

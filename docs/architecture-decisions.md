@@ -279,7 +279,12 @@ case in a million:
 | 36 blocks | 12.7 hours | 25.2 hours |
 | 144 blocks | 35.4 hours | 70.5 hours |
 
-The check is a probability, not a guarantee. The depositor must also stay
+Before that it checks the lock's terms against the swap's: the amount, the
+token, its own address as the recipient, and the point whose scalar the payout
+reveals. A lock that differs in one of them pays the depositor less than it
+signed for, or nothing.
+
+The check of the order is a probability, not a guarantee. The depositor must also stay
 online, send its refund at maturity with a fee that confirms, and claim the ZNN
 as soon as a payout appears in the mempool. A longer lock costs the
 counterparty time, since its ZNN stays locked if the swap fails.

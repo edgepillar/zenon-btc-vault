@@ -48,17 +48,20 @@ from regtest_taproot import (
 from signet_node import SIGNET_GENESIS, start_signet, wait_synced
 from tests.lane_a_counterparty import counterparty_party
 from tests.regtest_lane_a_adaptor import (
-    adaptor_cli, allow_depositor_payout, check_refund_first, close_round, kept_presignature, open_round, unsigned_spend,
+    DEPOSITOR_ADDRESS, ZNN, adaptor_cli, allow_depositor_payout, check_lock_before_signing, close_round,
+    kept_presignature, open_round, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
-    DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
 )
 from withdrawal_authorization import REGTEST_GENESIS
 
 
 # The isolated Zenon node's chain ID, as for the regtest qualification.
 ZENON_CHAIN_ID = 1777
+# The ZNN, in its smallest unit, that the locker owes for each vault.
+AGREED_AMOUNTS = {"payout": "12345", "refund": "23456"}
 # A Signet faucet hands out about 10,000 sats, and Signet's fees stay near
 # 1 sat/vB, so the pilot pays 2 sat/vB or a little more and keeps every
 # output above the 330-sat dust limit of a Taproot output, also once its
@@ -300,7 +303,6 @@ class Vault:
 
 
 def observed(lock, vault):
-    require(lock.pop("point") == vault.point, f"The {vault.name} lock uses a different point")
     lock = ZenonLockObservation(**lock)
     require(lock.chain_id == ZENON_CHAIN_ID and lock.expiry is not None, f"Expected an open {vault.name} lock")
     return lock
@@ -309,7 +311,8 @@ def observed(lock, vault):
 def pay_out(rpc, blocks, vault, lock, sponsor):
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     depositor_request, counterparty_request, script = vault.terms(rpc, recipient, lock)
-    check_refund_first(rpc, vault.withdrawal, vault.funding, lock, REFUND_BUDGET, blocks.genesis)
+    agreed = AgreedLock(AGREED_AMOUNTS[vault.name], ZNN, DEPOSITOR_ADDRESS, vault.point)
+    check_lock_before_signing(rpc, vault.withdrawal, vault.funding, lock, agreed, REFUND_BUDGET, blocks.genesis)
     counterparty = vault.counterparty
     with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
         # Each signer's payout policy refuses a spend of another value before any nonce.
@@ -367,7 +370,8 @@ def hold(rpc, blocks, vault, lock, address):
     matures."""
     recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
     depositor_request, counterparty_request, _ = vault.terms(rpc, recipient, lock)
-    check_refund_first(rpc, vault.withdrawal, vault.funding, lock, REFUND_BUDGET, blocks.genesis)
+    agreed = AgreedLock(AGREED_AMOUNTS[vault.name], ZNN, DEPOSITOR_ADDRESS, vault.point)
+    check_lock_before_signing(rpc, vault.withdrawal, vault.funding, lock, agreed, REFUND_BUDGET, blocks.genesis)
     with adaptor_cli(vault.cli, "depositor", vault.depositor_state) as depositor:
         _, vault.nonce, _ = presign(depositor, vault.counterparty, depositor_request, counterparty_request)
     vault.refund = sign_refund(rpc, vault.outpoint, address, VAULT_SATS - REFUND_FEE_SATS)
