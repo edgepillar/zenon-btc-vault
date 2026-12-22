@@ -455,22 +455,24 @@ fee of a payout that its node has taken. But the depositor pays for the vault
 only when its Zenon node is up to date, and the counterparty listens only when
 its wallet holds the ZNN.
 
-A Zenon node keeps a pending block even when the chain drops the Momentum that
-the block builds on. It can then never include that block, nor any later one of
-the account. The wallet recognizes this and signs a block for the same place
-that pays more plasma, which the node prefers. Where the account lacks plasma,
-the wallet works for it.
+A Zenon node can keep a pending block even when the chain drops the Momentum
+that the block builds on. It can then never include that block, nor any later
+one of the account. The wallet recognizes this and signs a block for the same
+place that pays more plasma, which the node prefers. Where the account lacks
+plasma, the wallet works for it.
 
-A node sends a block to its peers only when it gets the block. If it has no
-peers at that moment, the network does not hear of the block later either, and
-the node refuses to take it a second time. This could cost the depositor the
-whole swap: its unlock would wait until the lock has expired, while its
-signature pays out the BTC. So the wallet replaces a block that five Momentums
-have left out. The new block takes the place of the account's first pending one,
-because the network may lack that one too, and it goes to the peers that the
-node has by then. If a longer chain brings an older block for a lock back, the
-lock has another ID. A counterparty that has nothing to reclaim under the ID
-that it knows asks its wallet for the lock with its point.
+A node sends a block to its peers when it gets the block. Before go-zenon-v1's
+v0.1.0-rc2 that was the only time. If the node had no peers at that moment, the
+network did not hear of the block later either, and the node refused to take it
+a second time. This could cost the depositor the whole swap: its unlock would
+wait until the lock has expired, while its signature pays out the BTC. Since
+then a node sends a block again when six Momentums have left it out. The wallet
+does not rely on that, and replaces a block that five Momentums have left out.
+The new block takes the place of the account's first pending one, because the
+network may lack that one too, and it goes to the peers that the node has by
+then. If a longer chain brings an older block for a lock back, the lock has
+another ID. A counterparty that has nothing to reclaim under the ID that it
+knows asks its wallet for the lock with its point.
 
 The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
 before and just after the node gets each kind of block, keep the node's answer
@@ -479,9 +481,7 @@ has no peers, and roll the chain back below a confirmed lock and a pending
 unlock. Each request still ends in one lock or one payment. In the operators'
 regtest each party has such a wallet with its own key, and a Zenon node of its
 own. A third node makes the Momentums, and only through that one do the parties'
-nodes know the network. A node drops the peer that it syncs with if a broadcast
-brings the same Momentum first, so the tests connect each node again after every
-Momentum.
+nodes know the network.
 
 The swaps with a payout also run on a
 [private network](../tests/lane_a_zenon_daemons.py) of go-zenon-v1's own daemon,

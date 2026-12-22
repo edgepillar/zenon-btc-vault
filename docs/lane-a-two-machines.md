@@ -39,13 +39,14 @@ hours after it was made.
 ```sh
 git clone https://github.com/edgepillar/zenon-btc-vault
 git clone https://github.com/0x3639/go-zenon-v1
-git -C go-zenon-v1 checkout 124b4ced598e39431c4238c963b331a33f3d1d06
+git -C go-zenon-v1 checkout 7045ae8d859880c92d33d073da4fd05c2891a592
 cp -R zenon-btc-vault/research/lane-a-ptlc/wallet go-zenon-v1/cmd/lane-a-wallet
 mkdir -m 700 ~/lane-a ~/lane-a/bin
 (cd go-zenon-v1 && go build -o ~/lane-a/bin/ ./cmd/lane-a-wallet ./cmd/znnd)
 cargo +1.96.0 install --debug --locked --root ~/lane-a --path zenon-btc-vault/research/lane-a-adaptor
 ```
 
+The third command picks go-zenon-v1's release candidate v0.1.0-rc2.
 `~/lane-a/bin` then has the signer `lane-a-adaptor`, the wallet `lane-a-wallet`
 and the Zenon node `znnd`. All later commands run in `zenon-btc-vault`.
 
