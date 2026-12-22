@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import patch
 
 from lane_a.counterparty import Counterparty
-from lane_a.swap import Vault
+from lane_a.swap import Vault, WalletUnavailable
 from regtest import RegtestError
 from tests.lane_a_fakes import (
     COUNTERPARTY_KEY, DEPOSITOR_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
@@ -156,6 +156,36 @@ class SwapTests(CounterpartyTestCase):
         self.assertEqual((outcome["status"], outcome["reason"]), ("reclaimed", "The depositor did not sign in time"))
         self.assertEqual((outcome["zenon_reclaim"], self.bitcoin.sent), ("reclaim-1", []))
 
+    def test_it_brings_the_agreed_znn_before_it_listens(self):
+        program = self.program()
+        self.zenon.go_down()
+        self.steps = [None, self.zenon.come_back]
+        program.check_znn()
+        self.assertEqual((self.steps, self.reasons("WAITING")), ([], ["The Zenon node is down"]))
+        self.zenon.znn -= 1
+        with patch("lane_a.counterparty.socket.create_server") as listen, \
+                self.assertRaisesRegex(RegtestError, "does not hold the agreed ZNN"):
+            program.run(resume=False)
+        listen.assert_not_called()
+
+    def test_an_outage_of_the_zenon_node_delays_the_lock_and_the_reclaim(self):
+        lock, answers = self.zenon.lock, []
+
+        def unheard(**fields):
+            # The first answer gets lost, and the wallet has made the lock.
+            answers.append((lock(**fields), fields["expiry"]))
+            if len(answers) == 1:
+                raise WalletUnavailable("no answer")
+            return answers[-1][0]
+        self.zenon.lock = unheard
+        self.zenon.go_down()
+        self.steps = [None, self.zenon.come_back, None, lambda: self.bitcoin.mine_empty(3), self.zenon.go_down,
+                      lambda: (self.zenon.come_back(), self.zenon.expire(), self.zenon.go_down()),
+                      self.zenon.come_back, self.zenon.go_down, self.zenon.come_back, lambda: self.zenon.advance(30)]
+        self.assertEqual((self.swap()["status"], self.zenon.closings, self.steps), ("reclaimed", 1, []))
+        # It asked for the same lock again.
+        self.assertEqual((len(answers), len(set(answers))), (2, 1))
+
     def test_a_funding_that_leaves_the_chain_does_not_hold_the_znn_for_ever(self):
         self.steps = [lambda: self.bitcoin.reorganize(1, ()), self.zenon.expire, lambda: self.zenon.advance(30)]
         self.assertEqual(self.swap()["status"], "reclaimed")
@@ -184,6 +214,16 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual(self.bitcoin.sent, [f"raw-child-{FIRST_FEE}", f"raw-child-{FULL_FEE}"])
         self.assertEqual(self.bitcoin.locked_coins, [SPONSOR])
 
+    def test_the_way_into_a_block_does_not_depend_on_the_zenon_node(self):
+        """Without its Zenon node the program does not begin to pay out, and once it has begun, it does not stop."""
+        self.bitcoin.mine()
+        self.zenon.go_down()
+        self.steps = [None, lambda: self.assertEqual(self.bitcoin.sent, []), self.zenon.come_back, self.zenon.go_down,
+                      self.bitcoin.mine, lambda: self.bitcoin.mempool.clear(), self.confirm]
+        self.assertEqual((self.resume()["status"], self.reasons("WAITING")), ("paid", ["The Zenon node is down"]))
+        self.assertEqual(self.bitcoin.sent,
+                         [f"raw-child-{FIRST_FEE}", f"raw-child-{FULL_FEE}", f"raw-child-{FULL_FEE}"])
+
     def test_too_late_it_keeps_the_secret(self):
         self.bitcoin.mine_empty(3)
         self.steps = self.reclaim_steps()
@@ -202,11 +242,16 @@ class PayoutTests(CounterpartyTestCase):
 
     def test_a_crash_while_sending_is_taken_for_a_payout_that_went_out(self):
         """The record says that the program was about to send, and nothing says whether the node got it."""
-        # The node did. The program goes on with the fee.
-        self.bitcoin.mine()
-        self.bitcoin.mempool.append(PAYOUT_TXID)
-        self.steps = [None, self.bitcoin.mine, self.confirm]
-        self.assertEqual((self.resume(sent=True)["fee"], self.bitcoin.sent), (FULL_FEE, [f"raw-child-{FULL_FEE}"]))
+        # The node did. The program goes on with the fee, whether or not it can see the lock.
+        for down in (False, True):
+            with self.subTest(down=down):
+                self.again()
+                self.bitcoin.mine()
+                self.bitcoin.mempool.append(PAYOUT_TXID)
+                self.zenon.down = down
+                self.steps = [None, self.bitcoin.mine, self.confirm]
+                self.assertEqual((self.resume(sent=True)["fee"], self.bitcoin.sent),
+                                 (FULL_FEE, [f"raw-child-{FULL_FEE}"]))
         # It is not in the mempool, and it is too late to send it for the first time. But then the depositor opens the
         # lock, so it knows the secret, and the BTC is due.
         self.again()
@@ -287,8 +332,12 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual((self.resume()["status"], self.opened["payout"]), ("reclaimed", None))
 
     def test_after_a_crash_while_locking_the_wallet_knows_the_lock(self):
-        self.steps = self.reclaim_steps()
-        self.assertEqual(self.resume_without("ptlc_id", "payout")["reason"], "The secret was lost in a restart")
+        for down in (False, True):
+            with self.subTest(down=down):
+                self.again()
+                self.zenon.down = down
+                self.steps = [*[None, self.zenon.come_back] * down, *self.reclaim_steps()]
+                self.assertEqual(self.resume_without("ptlc_id", "payout")["reason"], "The secret was lost in a restart")
 
     def test_after_a_crash_before_the_lock_there_is_nothing_to_do(self):
         self.assertEqual(self.resume_without("ptlc_id", "payout", "expiry"), {"status": "nothing_locked"})

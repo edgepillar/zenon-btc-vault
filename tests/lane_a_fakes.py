@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from lane_a.signer import SignerRefusal
-from lane_a.swap import SwapRecord, Terms, ZenonRefusal, payout_transaction, transaction_id
+from lane_a.swap import SwapRecord, Terms, WalletUnavailable, ZenonRefusal, payout_transaction, transaction_id
 from lane_a.timing import DisclosureBudget, RefundBudget, ZenonLockObservation
 from regtest import RegtestError
 
@@ -132,10 +132,13 @@ class FakeBitcoin:
 class FakeZenon:
     """One party's wallet on a chain with a Momentum every ten seconds and at most one lock."""
 
+    address = ZENON_ADDRESS
+
     def __init__(self):
         self.height, self.lock_height, self.open, self.block = 1_000, 1_000, False, None
         self.closings = 0
         self.changes = {}
+        self.down, self.znn = False, int(TERMS.znn_amount)
 
     def advance(self, momentums):
         self.height += momentums
@@ -151,8 +154,20 @@ class FakeZenon:
         """A longer chain drops the unlock or the reclaim, and the lock is back."""
         self.open, self.block = True, None
 
+    def go_down(self):
+        self.down = True
+
+    def come_back(self):
+        self.down = False
+
     def timestamp(self):
+        if self.down:
+            raise WalletUnavailable("The Zenon node is down")
         return 10 * self.height
+
+    def balance(self, token):
+        self.timestamp()
+        return self.znn if token == TERMS.znn_token else 0
 
     @property
     def expiry(self):
@@ -165,10 +180,12 @@ class FakeZenon:
         return ZenonLockObservation(1777, f"{self.height:064x}", self.height, self.timestamp(), ptlc_id, **lock)
 
     def lock(self, *, amount, token, recipient, point, expiry):
+        self.timestamp()
         self.open, self.lock_height = True, self.height
         return PTLC_ID
 
     def find_lock(self, point):
+        self.timestamp()
         return PTLC_ID if self.open and point == POINT else None
 
     def close(self, allowed, op):

@@ -1,0 +1,565 @@
+// The Zenon wallet of a Lane A party, research/lane-a-ptlc/wallet, against the
+// isolated node: killed at its worst moments, cut off from the node, and with a
+// node that drops its blocks. Whatever happens, one request leads to one lock
+// or one payment.
+package node
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/0x3639/go-zenon-v1/internal/types"
+	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
+)
+
+const (
+	publishMethod = "ledger.publishRawTransaction"
+	// A Momentum twenty times a second, and a wallet that looks more often.
+	laneAPace = 50 * time.Millisecond
+)
+
+// laneAFields is one request to a wallet, or its answer.
+type laneAFields map[string]any
+
+// laneAWallet is a wallet program that the test asks as a party's program does.
+type laneAWallet struct {
+	chain   *operatorsChain
+	command []string
+	address types.Address
+	process *exec.Cmd
+	in      io.WriteCloser
+	out     *bufio.Reader
+	killed  atomic.Bool
+}
+
+// newLaneAWallet makes a key, funds its account and starts the wallet.
+func newLaneAWallet(chain *operatorsChain, znn, qsr uint64) *laneAWallet {
+	t := chain.t
+	t.Helper()
+	home, executable := t.TempDir(), os.Getenv("LANE_A_WALLET")
+	key, password := filepath.Join(home, "key"), filepath.Join(home, "password")
+	if err := os.WriteFile(password, []byte("a test password\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created, err := exec.Command(executable, "-create", "-keyfile", key, "-password-file", password).Output()
+	if err != nil {
+		t.Fatalf("create the key: %v", err)
+	}
+	address, err := types.ParseAddress(strings.TrimSpace(string(created)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &laneAWallet{chain: chain, address: address, command: []string{
+		executable, "-rpc", chain.url, "-chain", strconv.FormatUint(operatorsChainID, 10), "-keyfile", key,
+		"-password-file", password, "-state", home, "-poll", "5ms", "-patience", "3s"}}
+	if payment := chain.fund(address, znn, qsr); payment != nil {
+		received := make(chan error, 1)
+		go func() {
+			received <- exec.Command(executable, append(w.command[1:], "-receive", payment.String())...).Run()
+		}()
+		if err := awaitMomentums(chain, received); err != nil {
+			t.Fatalf("receive the ZNN: %v", err)
+		}
+	}
+	w.start(operatorsChainID)
+	t.Cleanup(func() { w.stop() })
+	return w
+}
+
+// awaitMomentums makes Momentums until the answer is there.
+func awaitMomentums[T any](chain *operatorsChain, answers <-chan T) T {
+	chain.t.Helper()
+	for {
+		select {
+		case answer := <-answers:
+			return answer
+		case <-time.After(time.Until(chain.due)):
+			chain.produce(0)
+		}
+	}
+}
+
+func (w *laneAWallet) start(chainID uint64) {
+	t := w.chain.t
+	t.Helper()
+	w.killed.Store(false)
+	w.process = exec.Command(w.command[0], w.command[1:]...)
+	w.process.Stderr = operatorsLog{t}
+	in, err := w.process.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := w.process.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.process.Start(); err != nil {
+		t.Fatal(err)
+	}
+	w.in, w.out = in, bufio.NewReader(out)
+	if hello := w.read(); hello["address"] != w.address.String() || hello["chain_id"] != float64(chainID) {
+		t.Fatalf("the wallet introduced itself as %v", hello)
+	}
+}
+
+func (w *laneAWallet) stop() {
+	_ = w.in.Close()
+	_ = w.process.Wait()
+}
+
+func (w *laneAWallet) kill() {
+	w.killed.Store(true)
+	_ = w.process.Process.Kill()
+}
+
+// read gives the wallet's next line, or nil if it has died.
+func (w *laneAWallet) read() (answer laneAFields) {
+	if line, err := w.out.ReadBytes('\n'); err == nil {
+		_ = json.Unmarshal(line, &answer)
+	}
+	return answer
+}
+
+func (w *laneAWallet) send(op string, fields laneAFields) <-chan laneAFields {
+	request := laneAFields{"op": op}
+	for name, value := range fields {
+		request[name] = value
+	}
+	answers := make(chan laneAFields, 1)
+	go func() {
+		_ = json.NewEncoder(w.in).Encode(request)
+		answers <- w.read()
+	}()
+	return answers
+}
+
+func (w *laneAWallet) ask(op string, fields laneAFields) laneAFields {
+	w.chain.t.Helper()
+	return awaitMomentums(w.chain, w.send(op, fields))
+}
+
+// insist asks again while only time can tell, as the programs do.
+func (w *laneAWallet) insist(op string, fields laneAFields) laneAFields {
+	w.chain.t.Helper()
+	for range 10 {
+		if answer := w.ask(op, fields); answer["unavailable"] == nil {
+			return answer
+		}
+	}
+	w.chain.t.Fatalf("the wallet never answers %s", op)
+	return nil
+}
+
+// disturb asks while the fault is there, and starts the wallet again if the
+// fault has killed it.
+func (w *laneAWallet) disturb(fault operatorsFault, op string, fields laneAFields) {
+	t := w.chain.t
+	t.Helper()
+	w.chain.gate.set(fault)
+	if answer := w.ask(op, fields); (answer == nil) != w.killed.Load() || answer != nil && answer["unavailable"] == nil {
+		t.Fatalf("%s during the fault: %v", op, answer)
+	}
+	w.chain.gate.set(nil)
+	if w.killed.Load() {
+		_ = w.process.Wait()
+		w.start(operatorsChainID)
+	}
+}
+
+// settle asks until the answer is final. Asking once more changes nothing.
+func (w *laneAWallet) settle(op string, fields laneAFields) laneAFields {
+	w.chain.t.Helper()
+	answer := w.insist(op, fields)
+	if again := w.insist(op, fields); answer["error"] != nil || !reflect.DeepEqual(again, answer) {
+		w.chain.t.Fatalf("%s: %v, and then %v", op, answer, again)
+	}
+	return answer
+}
+
+// laneALock is a lock's request, and the secret that opens it.
+type laneALock struct {
+	secret [32]byte
+	fields laneAFields
+}
+
+func newLaneALock(chain *operatorsChain, name string, recipient *laneAWallet) laneALock {
+	secret := sha256.Sum256([]byte(name))
+	point, err := crypto.BIP340Pubkey(secret[:])
+	if err != nil {
+		chain.t.Fatal(err)
+	}
+	return laneALock{secret, laneAFields{
+		"amount": strconv.FormatUint(operatorsAmount, 10), "token": types.ZnnTokenStandard, "recipient": recipient.address,
+		"point": hex.EncodeToString(point[:]), "expiry": chain.slot + 86_400}}
+}
+
+// whenPublishing has the connection break when the wallet publishes a block.
+func whenPublishing(first func(node func(http.ResponseWriter))) operatorsFault {
+	return func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method != publishMethod {
+			node(answer)
+			return
+		}
+		first(node)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func TestVaultLaneAWallet(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	// Each fault hits every kind of block that the wallet publishes for a swap.
+	for name, fault := range map[string]func(*laneAWallet) operatorsFault{
+		"killed_before_the_node_has_the_block": func(w *laneAWallet) operatorsFault {
+			return whenPublishing(func(func(http.ResponseWriter)) { w.kill() })
+		},
+		"killed_before_the_nodes_answer": func(w *laneAWallet) operatorsFault {
+			return whenPublishing(func(node func(http.ResponseWriter)) {
+				node(httptest.NewRecorder())
+				w.kill()
+			})
+		},
+		"answer_lost": func(*laneAWallet) operatorsFault {
+			return whenPublishing(func(node func(http.ResponseWriter)) { node(httptest.NewRecorder()) })
+		},
+		"node_away": func(*laneAWallet) operatorsFault {
+			return func(_ string, answer http.ResponseWriter, _ func(http.ResponseWriter)) {
+				answer.WriteHeader(http.StatusBadGateway)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			chain := newOperatorsChain(t.Context(), t, laneAPace)
+			locker := newLaneAWallet(chain, 3*operatorsAmount, operatorsQSR)
+			recipient := newLaneAWallet(chain, 0, operatorsQSR)
+			first, second := newLaneALock(chain, "first", recipient), newLaneALock(chain, "second", recipient)
+
+			locker.disturb(fault(locker), "lock", first.fields)
+			// After a crash the program only looks for the lock. If the wallet has signed one, it has to appear.
+			found := locker.settle("find_lock", first.fields)["ptlc_id"]
+			id := locker.settle("lock", first.fields)["ptlc_id"]
+			if signed := name != "node_away"; signed && found != id || !signed && found != nil {
+				t.Fatalf("the wallet found %v and made %v", found, id)
+			}
+			seen := recipient.insist("observe", laneAFields{"ptlc_id": id})
+			for name, value := range map[string]any{
+				"amount": first.fields["amount"], "token": types.ZnnTokenStandard.String(), "point": first.fields["point"],
+				"recipient": recipient.address.String(), "expiry": float64(first.fields["expiry"].(uint64)),
+				"point_type": float64(ptlc.PointTypeBIP340), "chain_id": float64(operatorsChainID), "ptlc_id": id,
+			} {
+				if seen[name] != value {
+					t.Fatalf("the lock's %s is %v and not %v", name, seen[name], value)
+				}
+			}
+			// A second lock for the point, on other terms, is none that a program should get.
+			other := newLaneALock(chain, "first", recipient)
+			other.fields["amount"] = "1"
+			if answer := locker.ask("lock", other.fields); answer["error"] == nil {
+				t.Fatalf("a second lock for one point: %v", answer)
+			}
+			unlock := laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(first.secret[:])}
+			recipient.disturb(fault(recipient), "unlock", unlock)
+			unlocked := recipient.settle("unlock", unlock)["block"]
+
+			// The contract refuses a lock that comes too late, and pays the ZNN back. The wallet tries no other.
+			late := newLaneALock(chain, "late", recipient)
+			late.fields["expiry"] = chain.slot
+			locker.disturb(fault(locker), "lock", late.fields)
+			for range 2 {
+				if answer := locker.insist("lock", late.fields); answer["error"] == nil {
+					t.Fatalf("a lock that comes too late: %v", answer)
+				}
+				if found := locker.settle("find_lock", late.fields); found["ptlc_id"] != nil {
+					t.Fatalf("the wallet found a lock that the contract refused: %v", found)
+				}
+			}
+			if chain.balance(locker.address) != common.FromUint64(2*operatorsAmount) {
+				t.Fatal("the wallet must have collected the ZNN of the refused lock")
+			}
+
+			if found := locker.settle("find_lock", second.fields); found["ptlc_id"] != nil {
+				t.Fatalf("the wallet found a lock that nobody made: %v", found)
+			}
+			id = locker.insist("lock", second.fields)["ptlc_id"]
+			reclaim := laneAFields{"ptlc_id": id}
+			if answer := locker.insist("reclaim", reclaim); answer["error"] == nil {
+				t.Fatalf("a reclaim before the lock expired: %v", answer)
+			}
+			chain.produce(86_400)
+			locker.disturb(fault(locker), "reclaim", reclaim)
+			reclaimed := locker.settle("reclaim", reclaim)["block"]
+			gone := locker.insist("observe", reclaim)
+			if gone["expiry"] != nil || gone["height"] == nil {
+				t.Fatalf("the lock is still there: %v", gone)
+			}
+
+			calls := chain.calls()
+			if len(calls) != 6 || !calls[0].is(locker.address, ptlc.SelectorCreate, 0) ||
+				!calls[1].is(recipient.address, ptlc.SelectorUnlock, 1) || !calls[2].is(locker.address, ptlc.SelectorCreate, 1) ||
+				!calls[3].is(locker.address, ptlc.SelectorCreate, 0) || !calls[4].is(locker.address, ptlc.SelectorReclaim, 0) ||
+				!calls[5].is(locker.address, ptlc.SelectorReclaim, 1) {
+				t.Fatalf("the contract has seen %d calls: %v", len(calls), calls)
+			}
+			if calls[1].answer.Hash.String() != unlocked || calls[5].answer.Hash.String() != reclaimed {
+				t.Fatal("the wallet must name the block that closed the lock")
+			}
+			if height := chain.confirmedAt(calls[0].answer); seen["lock_height"] != float64(height) {
+				t.Fatalf("the lock came with Momentum %d and not %v", height, seen["lock_height"])
+			}
+			held := recipient.insist("balance", laneAFields{"token": types.ZnnTokenStandard})
+			if held["amount"] != first.fields["amount"] ||
+				chain.balance(locker.address) != common.FromUint64(2*operatorsAmount) {
+				t.Fatalf("the ZNN must be with the two accounts: %v", held)
+			}
+		})
+	}
+}
+
+// A longer chain can drop a block that a Momentum held, and the Momentum that
+// the block acknowledges.
+func TestVaultLaneAWalletReorg(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, 3*operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	// apart puts some Momentums between the last step and the next one, so that a rollback drops the next one alone.
+	apart := func() {
+		for range 3 {
+			chain.produce(0)
+		}
+	}
+	rollBack := func(height uint64) {
+		t.Helper()
+		if err := chain.MomentumPool().RollbackTo(height); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// only gives the contract's last call, after a check that it had no other of its kind.
+	only := func(method [4]byte) operatorsCall {
+		t.Helper()
+		calls := chain.calls()
+		last := calls[len(calls)-1]
+		for _, call := range calls[:len(calls)-1] {
+			if call.is(last.send.Address, method, len(last.answer.DescendantBlocks)) {
+				t.Fatalf("the contract has seen a second call: %v", calls)
+			}
+		}
+		return last
+	}
+
+	apart()
+	lock := newLaneALock(chain, "dropped", recipient)
+	first := locker.insist("lock", lock.fields)["ptlc_id"]
+	acknowledged := only(ptlc.SelectorCreate).send.MomentumAcknowledged.Height
+	// The Momentum that the block acknowledges stays, and so the same block comes back.
+	rollBack(acknowledged)
+	if again := locker.insist("lock", lock.fields)["ptlc_id"]; again != first ||
+		only(ptlc.SelectorCreate).send.Hash.String() != first {
+		t.Fatalf("lock %v has become %v", first, again)
+	}
+	// Without that Momentum the block is void. But the node could also be behind its chain, so the wallet waits for more
+	// Momentums before it says that there is no lock. The chain changes while the wallet looks at it.
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method == "ledger.getAccountBlocksByHeight" && chain.MomentumPool().Height() >= acknowledged {
+			_ = chain.MomentumPool().RollbackTo(acknowledged - 1)
+		}
+		node(answer)
+	})
+	if answer := <-locker.send("find_lock", lock.fields); answer["unavailable"] == nil ||
+		chain.MomentumPool().Height() != acknowledged-1 {
+		t.Fatalf("the node's chain ends before the lock: %v", answer)
+	}
+	chain.gate.set(nil)
+	if found := locker.settle("find_lock", lock.fields); found["ptlc_id"] != nil {
+		t.Fatalf("the wallet found a lock that the chain has dropped: %v", found)
+	}
+	// Then another block takes its place.
+	second := locker.insist("lock", lock.fields)["ptlc_id"]
+	if second == first || only(ptlc.SelectorCreate).send.Hash.String() != second ||
+		locker.insist("find_lock", lock.fields)["ptlc_id"] != second {
+		t.Fatalf("lock %v has become %v", first, second)
+	}
+
+	// The same happens to a block that still waits for its Momentum. The node goes on holding it, and would include no
+	// later block of the account.
+	apart()
+	unlock := laneAFields{"ptlc_id": second, "secret": hex.EncodeToString(lock.secret[:])}
+	answers := recipient.send("unlock", unlock)
+	for !chain.AccountPool().HasUncommittedBlocks(recipient.address) {
+		time.Sleep(time.Millisecond)
+	}
+	stuck := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address)[0]
+	rollBack(stuck.MomentumAcknowledged.Height - 1)
+	if answer := awaitMomentums(chain, answers); answer["unavailable"] == nil {
+		t.Fatalf("a block without its Momentum: %v", answer)
+	}
+	if left := chain.AccountPool().GetUncommittedAccountBlocksByAddress(recipient.address); len(left) != 1 ||
+		left[0].Hash != stuck.Hash {
+		t.Fatalf("the node has let go of the block: %v", left)
+	}
+	block := recipient.insist("unlock", unlock)["block"]
+	if closed := only(ptlc.SelectorUnlock); closed.answer.Hash.String() != block || closed.send.Hash == stuck.Hash ||
+		!closed.is(recipient.address, ptlc.SelectorUnlock, 1) {
+		t.Fatalf("the unlock ended as %v", block)
+	}
+	if chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
+		t.Fatal("the recipient must have the ZNN once")
+	}
+}
+
+// A node forgets its pending blocks when it stops. The wallet sends them again,
+// each once the one below it is back.
+func TestVaultLaneAWalletNodeLoss(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR)
+	// Without a Momentum the wallet need not wait long.
+	locker.stop()
+	locker.command = append(locker.command, "-patience", "300ms")
+	locker.start(operatorsChainID)
+	nothing := chain.AccountPool().SnapshotUncommitted(locker.address)
+	first, second := newLaneALock(chain, "below", locker), newLaneALock(chain, "above", locker)
+	for _, lock := range []laneALock{first, second} {
+		if answer := <-locker.send("lock", lock.fields); answer["unavailable"] == nil {
+			t.Fatalf("a lock without a Momentum: %v", answer)
+		}
+	}
+	pending := chain.AccountPool().GetUncommittedAccountBlocksByAddress(locker.address)
+	if len(pending) != 2 {
+		t.Fatalf("the node holds %d pending blocks", len(pending))
+	}
+	chain.AccountPool().RestoreUncommitted(nothing)
+	// Neither lock is there. But the node may have the first block when the connection breaks, and then the second one
+	// could follow.
+	chain.gate.set(whenPublishing(func(func(http.ResponseWriter)) {}))
+	for _, lock := range []laneALock{first, second} {
+		if answer := <-locker.send("find_lock", lock.fields); answer["unavailable"] == nil {
+			t.Fatalf("the wallet has signed a lock and says: %v", answer)
+		}
+	}
+	chain.gate.set(nil)
+	for i, lock := range []laneALock{first, second} {
+		if found := locker.insist("find_lock", lock.fields)["ptlc_id"]; found != pending[i].Hash.String() {
+			t.Fatalf("lock %s has become %v", pending[i].Hash, found)
+		}
+	}
+	if calls := chain.calls(); len(calls) != 2 {
+		t.Fatalf("the contract has seen %d calls: %v", len(calls), calls)
+	}
+}
+
+// A Momentum can come while the wallet looks at a lock. What it says must still
+// be true at the height that it names.
+func TestVaultLaneAWalletView(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	lock := newLaneALock(chain, "seen", recipient)
+	id := locker.insist("lock", lock.fields)["ptlc_id"]
+	// Every other answer about the lock reaches the wallet one Momentum late.
+	var looks atomic.Int64
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method != "embedded.ptlc.getById" || looks.Add(1)%2 == 0 {
+			node(answer)
+			return
+		}
+		height, late := chain.MomentumPool().Height(), httptest.NewRecorder()
+		node(late)
+		for chain.MomentumPool().Height() == height && t.Context().Err() == nil {
+			time.Sleep(time.Millisecond)
+		}
+		// The node compresses its answers, and says so in a header.
+		maps.Copy(answer.Header(), late.Header())
+		_, _ = answer.Write(late.Body.Bytes())
+	})
+	unlocked := recipient.send("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})
+	var views []laneAFields
+	for open := true; open; {
+		view := locker.insist("observe", laneAFields{"ptlc_id": id})
+		views, open = append(views, view), view["expiry"] != nil
+	}
+	if answer := awaitMomentums(chain, unlocked); answer["block"] == nil {
+		t.Fatalf("the unlock ended as %v", answer)
+	}
+	closed := chain.confirmedAt(chain.calls()[1].answer)
+	for _, view := range views {
+		if open := view["expiry"] != nil; open != (view["height"].(float64) < float64(closed)) {
+			t.Fatalf("the lock was closed at %d, and the wallet said: %v", closed, view)
+		}
+	}
+	if len(views) < 2 {
+		t.Fatal("the wallet has not seen the lock open")
+	}
+}
+
+// Without enough plasma the wallet works for its block. It signs for one test
+// network, only one wallet at a time uses a directory, and no new key replaces
+// an old one.
+func TestVaultLaneAWalletLimits(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	// A lock takes the plasma of 25 QSR.
+	poor := newLaneAWallet(chain, operatorsAmount, 24)
+	if answer := poor.insist("lock", newLaneALock(chain, "poor", poor).fields); answer["ptlc_id"] == nil {
+		t.Fatalf("the lock ended as %v", answer)
+	}
+	if calls := chain.calls(); len(calls) != 1 || calls[0].send.Difficulty == 0 {
+		t.Fatalf("expected one lock with work: %v", calls)
+	}
+	// The ZNN is spent.
+	if answer := poor.insist("lock", newLaneALock(chain, "too much", poor).fields); answer["error"] == nil {
+		t.Fatalf("a lock of ZNN that the account lacks: %v", answer)
+	}
+
+	alter := func(option, value string) *exec.Cmd {
+		arguments := append([]string{}, poor.command[1:]...)
+		return exec.Command(poor.command[0], append(arguments, option, value)...)
+	}
+	for option, refused := range map[string]struct{ value, reason string }{
+		"-chain":         {"1", "mainnet"},
+		"-state":         {poor.command[10], "another wallet uses"},
+		"-password-file": {os.DevNull, "decryption failed"},
+		"-create":        {"", "in the way"},
+	} {
+		output, err := alter(option, refused.value).CombinedOutput()
+		if err == nil || !strings.Contains(string(output), refused.reason) {
+			t.Fatalf("a wallet with %s %s: %v, %s", option, refused.value, err, output)
+		}
+	}
+	poor.stop()
+	poor.command = append(poor.command, "-chain", "1778")
+	poor.start(1778)
+	if answer := poor.ask("frontier", nil); answer["error"] == nil {
+		t.Fatalf("a wallet for another chain follows this one: %v", answer)
+	}
+}

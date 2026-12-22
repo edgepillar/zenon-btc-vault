@@ -14,6 +14,7 @@ from math import ceil
 import os
 from pathlib import Path
 import string
+import subprocess
 import sys
 import threading
 import time
@@ -210,37 +211,56 @@ class WalletClosed(Exception):
     """The Zenon wallet no longer answers."""
 
 
+class WalletUnavailable(OSError):
+    """The Zenon wallet cannot tell yet, for example while its node is down. Waiting can cure that."""
+
+
 class ZenonRefusal(RegtestError):
     """The Zenon wallet's reason for refusing an operation."""
 
 
 class ZenonWallet:
-    """A party's own Zenon wallet and view of the chain.
+    """A party's own Zenon wallet, which is a program of its own, and the party's view of the chain.
 
-    It answers one JSON request per line on the program's standard input and
-    output. `observe` gives a lock and the frontier from one state view, or
-    the frontier alone if the lock does not exist. `lock`, `unlock` and
-    `reclaim` answer once a Momentum holds the operation. The wallet knows its
-    own history: `find_lock` gives the lock that it created for a point, and
-    `unlock` and `reclaim` give the same block again for a lock that it has
-    already closed.
+    The wallet names its account in its first line, and then answers one JSON
+    request per line. `observe` gives a lock and the frontier from one view of
+    the chain, or the frontier alone if the lock does not exist. `lock`,
+    `unlock` and `reclaim` answer once a Momentum holds the operation. The
+    wallet keeps its own history, so the same request again, also after a
+    crash, leads to one operation and gets its answer. `find_lock` gives the
+    lock that it created for a point.
     """
 
-    def __init__(self, requests=None, answers=None):
-        self._requests, self._answers = requests or sys.stdout, answers or sys.stdin
+    def __init__(self, command, chain_id):
+        self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8")
+        try:
+            account = self._read()
+            require(account["chain_id"] == chain_id, "The Zenon wallet signs for another chain")
+            self.address = account["address"]
+        except BaseException:
+            self.close()
+            raise
+
+    def _read(self):
+        line = self._process.stdout.readline(MAX_WALLET_LINE + 1)
+        if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"):
+            raise WalletClosed
+        return json.loads(line)
 
     def _ask(self, op, **fields):
         try:
-            print(json.dumps({"op": op, **fields}), file=self._requests, flush=True)
-            line = self._answers.readline(MAX_WALLET_LINE + 1)
+            print(json.dumps({"op": op, **fields}), file=self._process.stdin, flush=True)
         except OSError:
             raise WalletClosed from None
-        if not 0 < len(line) <= MAX_WALLET_LINE or not line.endswith("\n"):
-            raise WalletClosed
-        answer = json.loads(line)
+        answer = self._read()
         if "error" in answer:
             raise ZenonRefusal(f"The Zenon wallet refused {op}: {answer['error']}")
+        if "unavailable" in answer:
+            raise WalletUnavailable(f"The Zenon wallet cannot answer {op}: {answer['unavailable']}")
         return answer
+
+    def balance(self, token):
+        return int(self._ask("balance", token=token)["amount"])
 
     def timestamp(self):
         return self._ask("frontier")["timestamp"]
@@ -260,6 +280,17 @@ class ZenonWallet:
 
     def reclaim(self, ptlc_id):
         return self._ask("reclaim", ptlc_id=ptlc_id)["block"]
+
+    def close(self):
+        """Ends the wallet, whatever it is doing. What it has sent is in its own files."""
+        self._process.kill()
+        self._process.communicate()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
 
 
 class Patience:

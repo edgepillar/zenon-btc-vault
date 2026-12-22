@@ -370,18 +370,62 @@ the vault.
 
 The [regtest](../tests/lane_a_operators.py) connects three Bitcoin
 nodes: one mines, and each party has one, the counterparty's as the other user
-in the other network namespace. It kills a program after its Zenon wallet has
-acted and before the program has the answer: the counterparty when it has locked
-the ZNN and before it sends the payout, the depositor when it has claimed the
-ZNN. Each time both parties end with what their outcome says, to the sat. Cases
-that real nodes cannot be made to show on demand, such as a hostile answer or a
-reorganization between two looks, run against
-[nodes in memory](../tests/lane_a_fakes.py). The swap in which both programs
-restart has also run [on the public Signet](lane-a-signet-pilot.md#fourth-pilot).
+in the other network namespace. It kills a program after its
+[Zenon wallet](#lane-a-zenon-wallet) has acted and before the program has the
+answer: the counterparty when it has locked the ZNN and before it sends the
+payout, the depositor when it has claimed the ZNN. Each time both parties end
+with what their outcome says, to the sat. Cases that real nodes cannot be made
+to show on demand, such as a hostile answer or a reorganization between two
+looks, run against [nodes in memory](../tests/lane_a_fakes.py). The swap in
+which both programs restart has also run
+[on the public Signet](lane-a-signet-pilot.md#fourth-pilot), while a test still
+answered for both Zenon wallets.
 
-The test stands in for both Zenon wallets. A real one would have to answer the
-same requests and remember, after a crash of its own, which locks it created and
-closed.
+## Lane A Zenon wallet
+
+Each program starts its party's
+[wallet](../research/lane-a-ptlc/wallet/main.go), which signs with a Zenon key
+file and asks the party's own node over JSON-RPC. It uses internal packages of
+go-zenon-v1, so it is built inside the pinned checkout. It refuses to sign for
+Zenon's mainnet, and only one wallet at a time works from a private directory.
+
+After a crash a program asks for the same operation again. A second lock would
+tie up the same amount once more until it expires. So the wallet writes every
+block to that directory before it sends it, and before it signs another it looks
+for those that it has:
+
+| The wallet finds | Then |
+| --- | --- |
+| One of its blocks on the account's chain | It waits for the contract's answer. |
+| One that still fits on top of that chain | It sends the block again. |
+| Neither, because another block has the place | It signs a new block. |
+
+In the last case no chain can hold both blocks. A block names the one before it,
+so the new block brings along the chain below it, which has none of the older
+blocks, and an older block cannot name a newer one. The exception is a call that
+the contract refused, such as a reclaim before the lock's expiry. The wallet may
+make that call again, since a lock can be closed only once. It does not repeat a
+lock that the contract refused.
+
+A node can be down, behind its chain or in the middle of a reorganization. The
+wallet then says that it cannot tell, and the program asks again. What cannot
+wait on the Bitcoin side goes on without it: the depositor takes its BTC back at
+maturity, and the counterparty raises the fee of a payout that its node has
+taken. But the depositor pays for the vault only when its Zenon node is up to
+date, and the counterparty listens only when its wallet holds the ZNN.
+
+A Zenon node keeps a pending block even when the chain drops the Momentum that
+the block builds on. It can then never include that block, nor any later one of
+the account. The wallet recognizes this and signs a block for the same place
+that pays more plasma, which the node prefers. Where the account lacks plasma,
+the wallet works for it.
+
+The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
+before and just after the node gets each kind of block, keep the node's answer
+from it, have the node forget its pending blocks, and roll the chain back below a
+confirmed lock and a pending unlock. Each request still ends in one lock or one
+payment. In the operators' regtest each party has such a wallet with its own key,
+and both ask one isolated node.
 
 ## Lane A adaptor backend
 

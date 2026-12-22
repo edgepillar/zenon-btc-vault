@@ -9,10 +9,10 @@ When the payout appears, in the mempool already, it extracts the secret and
 claims the ZNN. If the vault is still unspent at maturity, it takes the BTC
 back.
 
-The Zenon wallet answers on standard input and output, the log goes to
-standard error, and the last line of output is the outcome. After a crash
-`--resume` carries on from the private directory. `--address` prints an
-address of the wallet that pays for the vault.
+The configuration names the command that starts this party's Zenon wallet.
+The log goes to standard error, and the only line of output is the outcome.
+After a crash `--resume` carries on from the private directory. `--address`
+prints an address of the wallet that pays for the vault.
 """
 
 import argparse
@@ -49,7 +49,6 @@ class Depositor:
     def __init__(self, config, terms, zenon, record):
         self.terms, self.zenon, self.record = terms, zenon, record
         self.state, self.signer_path = Path(config["state"]), config["signer"]
-        self.zenon_address = config["zenon_address"]
         self.zenon_lag = config.get("zenon_lag_seconds", ZENON_LAG_SECONDS)
         self.address = tuple(config["peer"])
         identity = config["tls"]
@@ -76,10 +75,17 @@ class Depositor:
 
     # Before the signature. Each step leaves its result in the record before the next one starts.
 
+    def require_zenon_in_step(self, timestamp):
+        require_by_now(self.zenon_lag is None or time.time() - timestamp <= self.zenon_lag,
+                       "The Zenon node is behind its chain")
+        return True
+
     def meet(self):
         """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
         if "point" in self.record:
             return
+        # Without a view of the Zenon chain, the BTC would only go into the vault to come back with the refund.
+        self.patience.until(lambda: self.require_zenon_in_step(self.zenon.timestamp()), (NotYet, OSError))
         refund_wif = synthetic_wif()
         refund_key = public_key(self.rpc, refund_wif)
         with self.signer() as signer:
@@ -89,7 +95,7 @@ class Depositor:
         def hello():
             try:
                 return self.ask("hello", terms=self.terms.digest(), depositor_key=own_key, refund_key=refund_key,
-                                zenon_address=self.zenon_address)
+                                zenon_address=self.zenon.address)
             except OSError as error:
                 require(time.monotonic() < deadline, "The counterparty did not answer")
                 raise NotYet(str(error)) from None
@@ -148,8 +154,7 @@ class Depositor:
         require_peers(self.rpc)
         lock = self.zenon.observe(self.record["ptlc_id"])
         require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
-        require_by_now(self.zenon_lag is None or time.time() - lock.timestamp <= self.zenon_lag,
-                       "The Zenon node is behind its chain")
+        self.require_zenon_in_step(lock.timestamp)
         require_by_now(lock.expiry is not None, "The Zenon node does not hold the lock")
         funding = replace(current_funding(self.rpc, self.outpoint), vault_script=self.record["vault_script"])
         withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
@@ -157,7 +162,7 @@ class Depositor:
                                 recipient_script_pubkey=self.record["payout_script"])
         require_lock_before_signing(
             self.rpc, withdrawal, funding, approved_lock=lock, observe_lock=self.zenon.observe,
-            agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon_address, self.record["point"]),
+            agreed=AgreedLock(self.terms.znn_amount, self.terms.znn_token, self.zenon.address, self.record["point"]),
             budget=self.terms.refund, genesis=self.terms.bitcoin_genesis)
         return lock
 
@@ -199,9 +204,13 @@ class Depositor:
         return self.patience.until(self.look, (OSError, RegtestError))
 
     def look(self):
-        block = self.payout_block()
+        block, unclaimed = self.payout_block(), None
         if block is not None or self.watch.pending(self.payout_txid):
-            outcome = self.claim(block)
+            try:
+                outcome = self.claim(block)
+            except OSError as error:
+                # While the Zenon node is down, the BTC is all that this party can reach.
+                outcome, unclaimed = None, error
             if outcome is not None:
                 return outcome
             # The ZNN is out of reach. Until a block holds the payout, the refund can still win the BTC.
@@ -214,6 +223,8 @@ class Depositor:
         funding = confirmed_output(self.rpc, self.outpoint)
         if funding is not None and self.watch.tip + 1 >= funding.height + REFUND_DELAY:
             self.send_refund()
+        if unclaimed is not None:
+            raise unclaimed
         return None
 
     def claim(self, block):
@@ -283,11 +294,12 @@ def main():
             print(rpc.call("getnewaddress", "", "bech32m", wallet=WALLET))
             return
         record = SwapRecord(Path(config["state"]), resume=args.resume)
-        outcome = Depositor(config, terms, ZenonWallet(), record).run()
+        with ZenonWallet(config["zenon_wallet"], terms.zenon_chain_id) as zenon:
+            outcome = Depositor(config, terms, zenon, record).run()
     except (RegtestError, SignerStopped, WalletClosed, OSError, ValueError, KeyError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A depositor failed: {detail}\n")
-    print(json.dumps({"op": "outcome", **outcome}), flush=True)
+    print(json.dumps(outcome), flush=True)
 
 
 if __name__ == "__main__":

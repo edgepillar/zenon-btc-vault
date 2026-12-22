@@ -3,7 +3,8 @@
 #
 # - a system user, whose private directory the runner's user cannot read and
 #   who cannot read the runner's private directories;
-# - its own copy of the signer, of the Python programs and of Bitcoin Core;
+# - its own copy of the signer, of the Zenon wallet, of the Python programs and
+#   of Bitcoin Core;
 # - a network namespace joined to the runner by one virtual link, with no
 #   other route, so the parties share no loopback interface.
 #
@@ -12,8 +13,8 @@
 # can connect to it from outside.
 #
 # The two still share a kernel. Later steps find the host through the job's
-# environment. LANE_A_ADAPTOR_CLI names the built signer and LANE_A_BITCOIND
-# the installed node.
+# environment. LANE_A_ADAPTOR_CLI names the built signer, LANE_A_BITCOIND the
+# installed node and LANE_A_WALLET the built wallet, if the job has one.
 set -euo pipefail
 
 internet="${1:-}"
@@ -29,6 +30,9 @@ sudo install -d -o "$name" -g "$name" -m 700 "$home"
 sudo install -d -m 755 "$install_dir"
 sudo install -m 755 "$LANE_A_ADAPTOR_CLI" "$install_dir/lane-a-adaptor"
 sudo install -m 755 "$LANE_A_BITCOIND" "$install_dir/bitcoind"
+if [[ -n "${LANE_A_WALLET:-}" ]]; then
+  sudo install -m 755 "$LANE_A_WALLET" "$install_dir/lane-a-wallet"
+fi
 sudo cp -R lane_a vault_evidence ./*.py "$install_dir/"
 sudo chmod -R u=rwX,go=rX "$install_dir"
 
