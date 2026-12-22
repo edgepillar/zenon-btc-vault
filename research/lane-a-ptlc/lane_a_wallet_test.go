@@ -563,7 +563,8 @@ func TestVaultLaneAWalletPeers(t *testing.T) {
 	var heard atomic.Bool
 	own.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
 		if method == publishMethod && heard.CompareAndSwap(false, true) {
-			if _, err := chain.HTTPCall(publishMethod, []any{third}); err != nil {
+			// Once it has peers and new Momentums, the node may have sent the block again by itself.
+			if _, err := chain.HTTPCall(publishMethod, []any{third}); err != nil && !chain.knows(third) {
 				t.Errorf("the network refused the unlock: %v", err)
 			}
 			for own.AccountPool().HasUncommittedBlocks(w.address) && t.Context().Err() == nil {

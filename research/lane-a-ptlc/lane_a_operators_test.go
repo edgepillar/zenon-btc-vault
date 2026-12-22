@@ -316,9 +316,8 @@ func (n *operatorsNode) restart() {
 	n.start()
 }
 
-// dial connects the node to the network if it should be there. A node drops
-// the peer that it syncs with if a broadcast brings the same Momentum first,
-// and a test node does not look for a new peer by itself.
+// dial connects the node to the network if it should be there and has no peer,
+// since a test node does not look for one by itself.
 func (n *operatorsNode) dial(network *operatorsChain) {
 	if n.online && n.P2P().PeerCount() == 0 {
 		_ = n.P2P().AddPeer(network.SelfDialAddr())
@@ -513,6 +512,19 @@ type operatorsCall struct {
 func (c operatorsCall) is(caller types.Address, method [4]byte, payments int) bool {
 	return c.send.Address == caller && bytes.HasPrefix(c.send.Data, method[:]) &&
 		len(c.answer.DescendantBlocks) == payments
+}
+
+// knows tells whether the network has a block, in a Momentum or waiting for one.
+func (c *operatorsChain) knows(block *nom.AccountBlock) bool {
+	for _, pending := range c.AccountPool().GetUncommittedAccountBlocksByAddress(block.Address) {
+		if pending.Hash == block.Hash {
+			return true
+		}
+	}
+	store, release := c.MomentumPool().GetFrontierMomentumStore()
+	defer release()
+	known, err := store.GetAccountBlockByHash(block.Hash)
+	return err == nil && known != nil
 }
 
 // calls lists all calls that the contract has answered on this chain.

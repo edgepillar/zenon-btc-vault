@@ -247,9 +247,10 @@ func (p *account) nextPlace(from uint64) (at place, err error) {
 }
 
 // unheard tells, once every few Momentums, that all of them have left out one
-// of the wallet's blocks. A node sends a block to its peers only when it gets
-// it. If it had none then, the network hears of the account again only through
-// another block in the place of its first pending one, which unheard gives.
+// of the wallet's blocks. A node sends a block to its peers when it gets it, and
+// before v0.1.0-rc2 never again. If it had none then, the network hears of the
+// account only through another block in the place of its first pending one, which
+// unheard gives.
 func (p *account) unheard(before []remote, block *remote, height uint64) (at place, unheard bool) {
 	if block.Confirmation != nil {
 		return at, false
