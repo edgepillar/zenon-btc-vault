@@ -17,9 +17,9 @@ gave the counterparty a system user of its own.
 [First pilot, at `91439f6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832829518) ·
 [Second pilot, at `2e67afa`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50901021361) ·
 [Third pilot, at `902d065`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50930884612) ·
-[Bitcoin leg](../tests/signet_lane_a_adaptor.py) ·
-[Zenon leg](../research/lane-a-ptlc/lane_a_signet_test.go) ·
-[Workflow](../.github/workflows/lane-a-signet.yml)
+[Bitcoin leg](https://github.com/edgepillar/zenon-btc-vault/blob/902d06569350177c5e69e16328c64072b8325f28/tests/signet_lane_a_adaptor.py) ·
+[Zenon leg](https://github.com/edgepillar/zenon-btc-vault/blob/902d06569350177c5e69e16328c64072b8325f28/research/lane-a-ptlc/lane_a_signet_test.go) ·
+[Workflow](https://github.com/edgepillar/zenon-btc-vault/blob/902d06569350177c5e69e16328c64072b8325f28/.github/workflows/lane-a-signet.yml)
 
 ## Setup
 
@@ -178,16 +178,27 @@ the previous one. The test took 5,950 seconds, and fees came to 2,700 sats.
   than the 1,277 that outbid the largest hostile child at Signet's 1 sat/vB. No
   such child appeared. The counterparty now
   [checks both first](architecture-decisions.md#lane-a-disclosure).
-- **Next run needs coins.** A run needs 5,200 sats at the pilot's address. It
-  holds 2,352, so the next one needs another faucet coin.
+- **One driver.** A single program played both parties and all of the wallets.
+  Each party now has
+  [a program of its own](architecture-decisions.md#lane-a-operators).
 
-The Lane A workflow rehearses the same flow on a private regtest node on
-each pull request that touches it.
+The Lane A workflow rehearsed each pilot's flow on a private regtest node.
 [Rehearsal at `91439f6`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832836688) ·
 [Rehearsal at `2e67afa`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50901032712) ·
 [Rehearsal at `902d065`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50930955198)
-To rerun the pilot:
+
+## Next run
+
+The [next run](../tests/signet_lane_a_operators.py) is between the two
+operators' programs. Each party's Bitcoin node starts from a copy of the synced
+chain and finds peers of its own, so only the public network joins the two. One
+swap needs 2,352 sats at the pilot's address, which is what it holds. The
+regtest runs the same swaps with the same amounts on each pull request that
+touches them.
 
 ```sh
-gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mode=pilot
+gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mode=payout
 ```
+
+The modes `restarts`, `refund` and `lost_lock` kill a program on the way, and
+`check` starts the nodes and spends nothing.

@@ -29,11 +29,6 @@ class SignetNodeTest(unittest.TestCase):
         self.assertNotIn("-networkactive=0", args)
         self.assertIn("-disablewallet=1", args)
 
-    def test_command_keeps_wallets_in_their_own_directory(self):
-        args = command(Path("/bin/bitcoind"), Path("/data"), 18443, 450, Path("/wallets"))
-        self.assertIn("-walletdir=/wallets", args)
-        self.assertNotIn("-disablewallet=1", args)
-
     def test_progress_stays_off_stdout(self):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

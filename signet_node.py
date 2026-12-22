@@ -47,26 +47,23 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def command(bitcoind, datadir, port, dbcache, walletdir=None):
-    """The node's flags. Without `walletdir` it loads no wallet; the pilot's
-    wallets stay outside the cached data directory."""
-    args = [
+def command(bitcoind, datadir, port, dbcache):
+    """The node's flags. It loads no wallet, so none gets into the cached
+    data directory."""
+    return [
         str(bitcoind), "-signet", f"-datadir={datadir}", "-server", "-listen=0",
         "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}",
-        "-prune=1", f"-dbcache={dbcache}", "-printtoconsole=0",
+        "-prune=1", f"-dbcache={dbcache}", "-printtoconsole=0", "-disablewallet=1",
     ]
-    return args + ([f"-walletdir={walletdir}"] if walletdir else ["-disablewallet=1"])
 
 
 @contextmanager
-def start_signet(bitcoind, datadir, *, dbcache=450, walletdir=None, startup_seconds=600):
+def start_signet(bitcoind, datadir, *, dbcache=450, startup_seconds=600):
     """A running Signet node and its RPC. A node restored from a cache can
     take minutes to load its chain state before it answers."""
     require(datadir.is_dir(), "Expected a Signet data directory")
-    require(walletdir is None or (walletdir.is_dir() and walletdir.resolve() != datadir.resolve()),
-            "Keep the wallets in a directory of their own")
     port = free_port()
-    node = subprocess.Popen(command(bitcoind, datadir, port, dbcache, walletdir), cwd=datadir,
+    node = subprocess.Popen(command(bitcoind, datadir, port, dbcache), cwd=datadir,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     rpc = BitcoinRPC(port, datadir / "signet" / ".cookie")
     try:

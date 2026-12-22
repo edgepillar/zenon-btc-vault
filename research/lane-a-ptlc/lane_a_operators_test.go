@@ -1,8 +1,8 @@
 // Lane A's two operators each run a program of their own, lane_a/depositor.py
-// and lane_a/counterparty.py, with a Bitcoin node of their own. This test runs
-// the isolated Zenon node and is both parties' wallet on it.
-// tests/regtest_lane_a_operators.py starts the programs and hands their wallet
-// requests on, one JSON line each way.
+// and lane_a/counterparty.py, with a Bitcoin node of their own. These tests run
+// the isolated Zenon node and are both parties' wallet on it.
+// tests/lane_a_operators.py starts the programs and hands their wallet requests
+// on, one JSON line each way.
 package node
 
 import (
@@ -29,22 +29,44 @@ import (
 const (
 	operatorsChainID uint64 = 1777
 	operatorsAmount  uint64 = 12_345
-	// Momentums are ten seconds apart on their own clock. The fixture's
-	// Bitcoin blocks come more than a hundred times too fast as well.
-	operatorsMomentumPace = 50 * time.Millisecond
 )
 
+// operatorsScenarios says for each scenario whether it pays out.
+var operatorsScenarios = map[string]bool{"payout": true, "restarts": true, "refund": false, "lost_lock": false}
+
+// operatorsSpeed is how long the node takes for a Momentum, which is always ten
+// seconds later than the last one on its own clock, and how long a swap may
+// take.
+type operatorsSpeed struct {
+	momentum, limit time.Duration
+}
+
+// The swaps on a private regtest network, whose blocks come more than a
+// hundred times too fast as well.
 func TestVaultLaneAOperators(t *testing.T) {
 	repo, cli, bitcoind := os.Getenv("LANE_A_REPO"), os.Getenv("LANE_A_ADAPTOR_CLI"), os.Getenv("LANE_A_BITCOIND")
 	if repo == "" || cli == "" || bitcoind == "" {
 		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI and LANE_A_BITCOIND")
 	}
-	for scenario, paidOut := range map[string]bool{"payout": true, "restarts": true, "refund": false, "lost_lock": false} {
+	for scenario := range operatorsScenarios {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
-			runLaneAOperators(t, paidOut, repo, "-B", "-m", "tests.regtest_lane_a_operators", cli, bitcoind, scenario)
+			runLaneAOperators(t, scenario, operatorsSpeed{50 * time.Millisecond, 150 * time.Second}, repo,
+				"tests.regtest_lane_a_operators", cli, bitcoind, scenario)
 		})
 	}
+}
+
+// One of the swaps on the public Signet, with Momentums that keep to the wall
+// clock.
+func TestVaultLaneASignetPilot(t *testing.T) {
+	repo, cli, bitcoind := os.Getenv("LANE_A_REPO"), os.Getenv("LANE_A_ADAPTOR_CLI"), os.Getenv("LANE_A_BITCOIND")
+	synced, scenario := os.Getenv("LANE_A_SIGNET_DATA"), os.Getenv("LANE_A_SIGNET_SCENARIO")
+	if repo == "" || cli == "" || bitcoind == "" || synced == "" || scenario == "" {
+		t.Skip("set LANE_A_REPO, LANE_A_ADAPTOR_CLI, LANE_A_BITCOIND, LANE_A_SIGNET_DATA and LANE_A_SIGNET_SCENARIO")
+	}
+	runLaneAOperators(t, scenario, operatorsSpeed{10 * time.Second, 320 * time.Minute}, repo,
+		"tests.signet_lane_a_operators", cli, bitcoind, synced, scenario)
 }
 
 // operatorsRequest is what a party's program asks of its wallet, or what the
@@ -70,23 +92,34 @@ type operatorsRequest struct {
 
 type operatorsAnswer map[string]any
 
-func runLaneAOperators(t *testing.T, paidOut bool, repo string, arguments ...string) {
+// operatorsLog passes on what the programs report, as they report it.
+type operatorsLog struct{ t *testing.T }
+
+func (l operatorsLog) Write(lines []byte) (int, error) {
+	l.t.Log(string(bytes.TrimSpace(lines)))
+	return len(lines), nil
+}
+
+func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo, module string, arguments ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	paidOut, known := operatorsScenarios[scenario]
+	if !known {
+		t.Fatalf("unknown scenario %q", scenario)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), speed.limit)
 	defer cancel()
 	locker, recipient := NewDeterministicKeyPair(0x73), NewDeterministicKeyPair(0x74)
-	chain := newOperatorsChain(ctx, t, locker, recipient)
+	chain := newOperatorsChain(ctx, t, speed.momentum, locker, recipient)
 	counterparty, depositor := newOperatorsWallet(chain, locker), newOperatorsWallet(chain, recipient)
 	wallets := map[string]*operatorsWallet{"counterparty": counterparty, "depositor": depositor}
 	lockerStart, recipientStart := chain.balance(locker.Address), chain.balance(recipient.Address)
 	contractStart := chain.balance(types.PtlcContract)
 
-	fixture := exec.CommandContext(ctx, "python3", arguments...)
+	fixture := exec.CommandContext(ctx, "python3", append([]string{"-B", "-m", module}, arguments...)...)
 	// An interrupt lets the fixture stop the nodes and programs that it started.
 	fixture.Cancel = func() error { return fixture.Process.Signal(os.Interrupt) }
 	fixture.WaitDelay = 20 * time.Second
-	var log bytes.Buffer
-	fixture.Dir, fixture.Stderr = repo, &log
+	fixture.Dir, fixture.Stderr = repo, operatorsLog{t}
 	answers, err := fixture.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +137,6 @@ func runLaneAOperators(t *testing.T, paidOut bool, repo string, arguments ...str
 			cancel()
 			_ = fixture.Wait()
 		}
-		t.Logf("the operators' programs and nodes:\n%s", log.String())
 	}()
 	requests := make(chan operatorsRequest)
 	go func() {
@@ -125,12 +157,10 @@ func runLaneAOperators(t *testing.T, paidOut bool, repo string, arguments ...str
 	// One goroutine makes the Momentums and answers the wallets' requests, so
 	// each answer comes from one state of the chain.
 	var result *operatorsRequest
-	pace := time.NewTicker(operatorsMomentumPace)
-	defer pace.Stop()
 	for open := true; open; {
 		var request operatorsRequest
 		select {
-		case <-pace.C:
+		case <-time.After(time.Until(chain.due)):
 			chain.produce(0)
 			continue
 		case request, open = <-requests:
@@ -284,9 +314,14 @@ type operatorsChain struct {
 	ctx   context.Context
 	clock *common.MockClock
 	slot  uint64
+	// The next Momentum's time on the wall clock, and the time between two.
+	due  time.Time
+	pace time.Duration
 }
 
-func newOperatorsChain(ctx context.Context, t *testing.T, users ...*wallet.KeyPair) *operatorsChain {
+func newOperatorsChain(
+	ctx context.Context, t *testing.T, pace time.Duration, users ...*wallet.KeyPair,
+) *operatorsChain {
 	t.Helper()
 	producer, sporkKey := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72)
 	genesis := time.Now().Unix()
@@ -316,7 +351,9 @@ func newOperatorsChain(ctx context.Context, t *testing.T, users ...*wallet.KeyPa
 			t.Errorf("stop isolated node: %v", err)
 		}
 	})
-	c := &operatorsChain{MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis)}
+	c := &operatorsChain{
+		MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis), due: time.Unix(genesis, 0).Add(pace), pace: pace,
+	}
 	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
 	if err != nil {
 		t.Fatal(err)
@@ -331,9 +368,12 @@ func newOperatorsChain(ctx context.Context, t *testing.T, users ...*wallet.KeyPa
 	return c
 }
 
-// produce commits the Momentum of the next slot, or of one `skip` seconds later.
+// produce waits until the next Momentum is due and commits it. With `skip` its
+// slot is that many seconds later than its turn.
 func (c *operatorsChain) produce(skip uint64) *nom.DetailedMomentum {
 	c.t.Helper()
+	time.Sleep(time.Until(c.due))
+	c.due = c.due.Add(c.pace)
 	c.slot += skip + uint64(c.Consensus().EpochTicker().BlockTime)
 	c.clock.SetUnix(int64(c.slot))
 	before := c.MomentumPool().Height()

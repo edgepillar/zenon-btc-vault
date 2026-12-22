@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
 import json
+from math import ceil
 import os
 from pathlib import Path
 import string
@@ -33,7 +34,7 @@ class Terms:
     """What the operators agreed on beforehand. Both programs read the same file.
 
     `lock_seconds` is how long the counterparty locks the ZNN, and `feerate`
-    the sats per vB that both expect to confirm in time.
+    the sats per vB that both expect to confirm in time. It can be a fraction.
     """
 
     bitcoin_genesis: str
@@ -42,14 +43,15 @@ class Terms:
     znn_amount: str
     znn_token: str
     lock_seconds: int
-    feerate: int
+    feerate: float
     refund: RefundBudget
     disclosure: DisclosureBudget
 
     def __post_init__(self):
         require(all(type(value) is int and value > 0 for value in (
-            self.zenon_chain_id, self.vault_sats, self.lock_seconds, self.feerate)),
-                "The swap's terms must be positive integers")
+            self.zenon_chain_id, self.vault_sats, self.lock_seconds)), "The swap's terms must be positive integers")
+        require(type(self.feerate) in (int, float) and 0 < self.feerate < float("inf"),
+                "The feerate must be a positive number")
         # Neither party should pay for a swap that the other's checks are bound to stop.
         claim_seconds = self.disclosure.bitcoin_wait_seconds + self.disclosure.zenon_claim_seconds
         require(self.lock_seconds > max(self.refund.seconds(REFUND_DELAY), claim_seconds),
@@ -66,11 +68,11 @@ class Terms:
 
     @property
     def first_payout_fee(self):
-        return (PAYOUT_VSIZE + FEE_CHILD_VSIZE) * self.feerate
+        return ceil((PAYOUT_VSIZE + FEE_CHILD_VSIZE) * self.feerate)
 
     @property
     def first_refund_fee(self):
-        return 2 * REFUND_VSIZE * self.feerate
+        return ceil(2 * REFUND_VSIZE * self.feerate)
 
     @property
     def refund_fee_limit(self):
