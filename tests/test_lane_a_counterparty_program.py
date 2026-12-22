@@ -1,10 +1,12 @@
+from dataclasses import replace
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
-from lane_a.swap import Vault, WalletUnavailable
+from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, Vault, WalletUnavailable
 from regtest import RegtestError
+from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import (
     BASE_POINT, COUNTERPARTY_KEY, DEPOSITOR_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY,
     TERMS, VAULT_SCRIPT, ZENON_ADDRESS, ProgramTestCase,
@@ -49,6 +51,39 @@ class CounterpartyTestCase(ProgramTestCase):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
                   "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
         return Counterparty(config, TERMS, self.zenon, self.record(**values))
+
+
+class PayoutFeeTests(unittest.TestCase):
+    """What the payout offers for each of the blocks that are left before one can hold the refund, if none takes it."""
+
+    def offers(self, vault_sats, feerate, blocks):
+        program = Counterparty.__new__(Counterparty)
+        program.terms = replace(TERMS, vault_sats=vault_sats, feerate=feerate)
+        program.rpc, fees = Mock(call=Mock(return_value={"feerate": 0})), [0]
+        for left in range(blocks, 0, -1):
+            program.watch = Mock(tip=100 + REFUND_DELAY - left)
+            fees.append(program.next_fee(Mock(height=101), fees[-1]))
+        return fees[1:]
+
+    def test_a_depositor_that_buys_the_blocks_pays_more_than_it_gains(self):
+        """It has the ZNN as soon as it sees the payout, and then only needs the refund to come first."""
+        for vault_sats in (100_000, 1_000_000, 10_000_000, 100_000_000):
+            for feerate in (0.1, 1, 20):
+                # It can give its signature so late that three blocks are left.
+                for blocks in (3, 4):
+                    with self.subTest(vault_sats=vault_sats, feerate=feerate, blocks=blocks):
+                        rates = [fee / (PAYOUT_VSIZE + FEE_CHILD_VSIZE)
+                                 for fee in self.offers(vault_sats, feerate, blocks)]
+                        # A block has room for a million virtual bytes. Even the first one costs more than two fifths
+                        # of the vault, which is what a refund leaves that no payout can outbid.
+                        self.assertGreater(1_000_000 * rates[0], 0.415 * vault_sats)
+                        self.assertGreater(1_000_000 * sum(rates), 14 * vault_sats)
+
+    def test_while_a_place_is_cheap_it_pays_a_share_of_the_vault(self):
+        self.assertEqual(self.offers(100_000_000, 1, 4), [15_625, 62_500, 250_000, 1_000_000])
+        self.assertEqual(self.offers(100_000_000, 1, 3), [62_500, 250_000, 1_000_000])
+        # Against the refund it doubles from there.
+        self.assertEqual(self.offers(100_000, 1, 4), [222, 444, 888, 1_776])
 
 
 class RequestTests(CounterpartyTestCase):

@@ -433,6 +433,7 @@ class World:
         self.now, self.queue, self.scheduled, self.watched = START, [], 0, []
         # The rate that a place in a block costs, the least one that still fits into a mempool, and whether nodes can
         # tell what a place costs.
+        self.highest_price = 0.0
         self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
         self.poll_seconds, self.lost_answers, self.notes = 20, 0.0, []
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
@@ -521,6 +522,23 @@ class World:
     def find(self, txid):
         return next((height for height, block in enumerate(self.blocks[FIRST_BLOCKS:], FIRST_BLOCKS)
                      if txid in block["tx"]), None)
+
+    @property
+    def price(self):
+        return self._price
+
+    @price.setter
+    def price(self, price):
+        self._price, self.highest_price = price, max(self.highest_price, price)
+
+    def fee(self):
+        """What the transaction that has the vault pays, with its child, and the most that its places ever cost."""
+        spender = self.spender()
+        block = self.blocks[self.find(spender)]["tx"]
+        # Nodes relay a refund alone.
+        spend = next((spend for txids, spend in self.spends.items() if spender in txids and set(txids) <= set(block)),
+                     None)
+        return (0, 0) if spend is None else (sum(spend.fees), self.highest_price * sum(spend.sizes))
 
     def set_price(self, price, full=False):
         """What a place costs from now on. A `full` mempool drops what pays much less."""

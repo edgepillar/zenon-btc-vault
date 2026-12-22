@@ -224,19 +224,55 @@ class DepositorTests(DepositorTestCase):
         fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000, TERMS.vault_sats - 330]
         self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
 
-    def test_a_depositor_that_comes_back_in_the_last_hour_has_no_time_to_double_its_fee(self):
-        self.signer.combine("0a" * 66, "b1" * 32)
-        self.bitcoin.mine_empty(40)
-        now = [self.zenon.expiry - 2_700]
+    def test_a_depositor_that_comes_back_late_keeps_its_btc(self):
+        """Nothing shows that the counterparty is to blame when a block or two leave its refund out."""
+        for seconds in (3_599, 2_700, 700, 0, -86_400):
+            with self.subTest(seconds_before_the_expiry=seconds):
+                self.again()
+                self.signer.combine("0a" * 66, "b1" * 32)
+                self.bitcoin.mine_empty(40)
+                now = [self.zenon.expiry - seconds]
+                self.enter(patch("lane_a.depositor.time.time", side_effect=lambda: now[0]))
+
+                def block():
+                    now[0] += 300
+                    self.bitcoin.mine(at=now[0])
+                self.steps = [block, block, lambda: self.bitcoin.mine(refund(4 * FIRST_FEE))]
+                outcome = self.program(round="0a" * 66, ptlc_id=PTLC_ID, expiry=self.zenon.expiry).run()
+                self.assertEqual(outcome["txid"], refund(4 * FIRST_FEE))
+                self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 2 * FIRST_FEE,
+                                                                                      4 * FIRST_FEE)])
+
+    def test_once_the_lock_has_expired_the_refund_offers_half_the_vault_at_most(self):
+        """The counterparty can have its ZNN back by then, so the depositor would gain nothing from more."""
+        now = [time.time()]
         self.enter(patch("lane_a.depositor.time.time", side_effect=lambda: now[0]))
 
-        def block():
-            now[0] += 600
-            self.bitcoin.mine(at=now[0])
-        self.steps = [block, lambda: self.bitcoin.mine(refund(TERMS.last_fee))]
-        outcome = self.program(round="0a" * 66, ptlc_id=PTLC_ID, expiry=self.zenon.expiry).run()
-        self.assertEqual(outcome["txid"], refund(TERMS.last_fee))
-        self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in (FIRST_FEE, TERMS.last_fee)])
+        def block_at(seconds_before_expiry):
+            now[0] = self.zenon.expiry - seconds_before_expiry
+            self.bitcoin.mine()
+        blocks = [lambda hour=hour: block_at(3_600 * hour) for hour in range(9, 1, -1)]
+        self.steps = [self.mature, *blocks, lambda: block_at(0), None, lambda: block_at(-600), None,
+                      lambda: self.bitcoin.mine(refund(50_000))]
+        self.assertEqual(self.program().run()["txid"], refund(50_000))
+        self.assertEqual(self.bitcoin.sent[-1], f"raw-{refund(50_000)}")
+
+    def test_the_price_alone_does_not_make_the_refund_offer_all_but_the_least_output(self):
+        """A place costs more than half the vault, so nobody has to have shut the refund out."""
+        now = [time.time()]
+        self.enter(patch("lane_a.depositor.time.time", side_effect=lambda: now[0]))
+
+        def block_at(seconds_before_expiry):
+            now[0] = self.zenon.expiry - seconds_before_expiry
+            self.bitcoin.mine()
+        # 129 vB at the first rate cost 50,001 sats, and at the second one sat less.
+        self.steps = [self.mature, lambda: self.bitcoin.feerates.update({3: "0.00387598"}), lambda: block_at(3_600),
+                      lambda: block_at(3_000), None,
+                      lambda: self.assertEqual(self.bitcoin.sent[-1], f"raw-{refund(50_000)}"),
+                      lambda: self.bitcoin.feerates.update({3: "0.00387596"}), lambda: block_at(2_400), None,
+                      lambda: self.bitcoin.mine(refund(TERMS.last_fee))]
+        self.assertEqual(self.program().run()["txid"], refund(TERMS.last_fee))
+        self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 50_000, TERMS.last_fee)])
 
     def test_a_raise_follows_what_the_node_expects(self):
         self.answers["lock"] = OSError("gone")

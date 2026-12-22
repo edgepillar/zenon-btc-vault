@@ -313,12 +313,13 @@ class Counterparty:
 
     def next_fee(self, vault, last):
         """What the payout offers at first, or after the fee `last`: twice as much, or what the node expects for a place
-        in the blocks that are left before one can hold the refund. In the last of them the payout can cost all but the
-        least output, because it may not get another chance: the depositor signs the refund alone, and can give it a
-        child so large that no payout outbids both."""
+        in the blocks that are left before one can hold the refund, and never less than a share of the vault that grows
+        towards the last of them. In that one the payout can cost all but the least output, because it may not get
+        another chance: the depositor signs the refund alone, and can give it a child so large that no payout outbids
+        both."""
         left = REFUND_DELAY if vault is None else vault.height + REFUND_DELAY - 1 - self.watch.tip
         limit = self.terms.fee_limit if left > 1 else self.terms.last_fee
-        return min(max(2 * last, self.first_fee(left)), limit)
+        return min(max(2 * last, self.first_fee(left), self.terms.payout_floor(left)), limit)
 
     def sign_child(self, fee):
         """This party's spend of the payout, which pays for both."""

@@ -96,6 +96,13 @@ class Terms:
         """All but the least output, for a party that would otherwise lose the whole vault to the other one."""
         return self.vault_sats - TAPROOT_DUST_SATS
 
+    def payout_floor(self, blocks_left):
+        """The least that the payout offers when so many blocks can still come before one that can hold the refund. The
+        depositor can open the lock as soon as it sees the payout, and gains the vault if none of these blocks takes
+        it. It could buy all other places in them. A block has room for some 4,500 payouts, so these places then cost
+        many times what the vault holds, however large it is."""
+        return self.vault_sats // 100 >> 2 * max(0, blocks_left - 1)
+
     @property
     def signing_limit(self):
         """The most that a place for the payout with the largest child may cost when the depositor signs. The price can

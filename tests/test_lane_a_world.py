@@ -29,6 +29,12 @@ class WorldTestCase(unittest.TestCase):
                 except AssertionError as error:
                     self.fail(f"{error}\n{world.story()}")
 
+    def assert_nobody_overpaid(self, world):
+        """What the party that has the BTC pays for a place is in proportion to what that costs. Blocks that come within
+        seconds of each other can still double it a few times."""
+        paid, cost = world.fee()
+        self.assertLessEqual(paid, 8 * max(cost, TERMS.first_refund_fee))
+
 
 def disturb(world, party, faults):
     """One fault, which lasts forty minutes at most."""
@@ -78,6 +84,38 @@ class HonestTests(WorldTestCase):
             # Its program ends before it locks anything if it finds the vault too late.
             ("depositor", "counterparty", "refunded", "nothing_locked"),
             ("depositor", "counterparty", "refunded", None)])
+        self.assert_nobody_overpaid(world)
+
+
+class AwayTests(WorldTestCase):
+    """Both parties are honest, but once both have signed a machine can be off for up to a day and a half."""
+
+    def test_a_party_that_comes_back_late_does_not_burn_the_vault(self):
+        self.each_swap(self.play)
+
+    def play(self, world):
+        random, (depositor, counterparty) = world.random, world.parties.values()
+        world.poll_seconds, world.price = random.choice([5, 60]), random.choice([0.5, 2, 5])
+        hours = {party: random.choice([0, random.uniform(0, 36)]) for party in (depositor, counterparty)}
+
+        def wander():
+            world.price = min(15, max(0.3, world.price * random.uniform(0.67, 1.5)))
+            world.at(600, wander)
+
+        def leave():
+            for party, away in hours.items():
+                if away:
+                    party.crash(3_600 * away, with_nodes=random.random() < 0.7)
+        world.at(0, wander)
+        world.when(lambda: depositor.logged("SIGNED"), leave)
+        world.run(lambda: depositor.over and counterparty.over, hours=80)
+        ends = [("counterparty", "depositor", "claimed", "paid"),
+                ("depositor", "counterparty", "refunded", "reclaimed")]
+        if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200:
+            # The payout went out, and the lock has expired since.
+            ends.append(("counterparty", "lock", "lost", "paid"))
+        self.assertIn((world.btc(), world.contract.holder, depositor.status, counterparty.status), ends)
+        self.assert_nobody_overpaid(world)
 
 
 class HardLuckTests(WorldTestCase):
