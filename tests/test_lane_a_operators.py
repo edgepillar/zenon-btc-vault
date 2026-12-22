@@ -15,10 +15,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
-from lane_a.timing import require_fee_reserve
+from lane_a.timing import TAPROOT_DUST_SATS
 from regtest import COIN, RegtestError
-from tests.lane_a_operators import COINS, TAP, Purse, claim_ports, run_program, run_programs, run_swap
+from tests.lane_a_operators import COINS, TAP, Purse, claim_ports, rising, run_program, run_programs, run_swap
 from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
@@ -84,29 +83,27 @@ class PurseTests(unittest.TestCase):
 
 
 class FakeParty:
-    """A party whose wallet still holds its coin, locked as a program leaves it that did not end by itself."""
+    """A party with BTC in its wallet, unless its program never made the wallet."""
 
-    def __init__(self, name, *, answers=True):
-        self.name, self.answers, self.locked, self.sent = name, answers, True, None
+    def __init__(self, name, *, answers=True, wallet=True):
+        self.name, self.answers, self.wallets, self.sent = name, answers, [name] * wallet, None
         self.ended = threading.Event()
 
     def address(self):
         return f"{self.name}'s address"
 
     def balance(self):
-        return COINS[self.name]
+        return COINS["depositor"]
 
     def end_program(self):
         self.ended.set()
 
-    def call(self, method, *params, wallet):
-        assert wallet == self.name
+    def call(self, method, *params, wallet=False):
         if not self.answers:
             raise RegtestError("no answer")
-        if method == "lockunspent":
-            self.locked = not params[0]
-            return True
-        assert method == "sendall" and not self.locked
+        if method == "listwalletdir":
+            return {"wallets": [{"name": name, "warnings": []} for name in self.wallets]}
+        assert method == "sendall" and wallet in self.wallets
         self.sent = params[0]
         return {"txid": f"{self.name}'s txid"}
 
@@ -135,6 +132,12 @@ class FailureTests(unittest.TestCase):
                     self.assertRaisesRegex(RegtestError, "a program failed") if error else nullcontext():
                 self.swap(depositor, counterparty, error=error)
             self.assertEqual((depositor.sent, counterparty.sent), ([ADDRESS], [ADDRESS]))
+
+    def test_a_failure_before_the_counterparty_has_a_wallet_is_reported_as_it_is(self):
+        depositor, counterparty = FakeParty("depositor"), FakeParty("counterparty", wallet=False)
+        with self.assertRaisesRegex(RegtestError, "a program failed"):
+            self.swap(depositor, counterparty, error=RegtestError("a program failed"))
+        self.assertEqual((depositor.sent, counterparty.sent), ([ADDRESS], None))
 
     def test_one_partys_node_cannot_keep_the_other_partys_coins(self):
         counterparty = FakeParty("counterparty")
@@ -261,15 +264,16 @@ class TapTests(unittest.TestCase):
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)
 class AmountTests(unittest.TestCase):
-    def test_a_swap_costs_what_the_fourth_signet_pilot_left(self):
+    def test_what_the_fifth_signet_pilot_left_pays_for_a_swap_and_leaves_a_coin(self):
         purse = Purse(Node(*PURSE_SATS), KEY, Signet(None, KEY).feerate)
-        self.assertEqual(purse.rest(purse.coins(), COINS), 0)
+        self.assertGreaterEqual(purse.rest(purse.coins(), COINS, change=True), TAPROOT_DUST_SATS)
 
-    def test_each_partys_coin_covers_what_its_program_needs(self):
-        terms = Signet.terms
+    def test_the_depositors_coin_covers_what_its_program_needs(self):
         # The vault, and its funding with one input and no change, 111 vB at twice the feerate.
-        self.assertGreaterEqual(COINS["depositor"], terms.vault_sats + ceil(111 * 2 * terms.feerate))
-        require_fee_reserve(COINS["counterparty"], PAYOUT_VSIZE, FEE_CHILD_VSIZE, terms.feerate)
+        self.assertGreaterEqual(COINS["depositor"], Signet.terms.vault_sats + ceil(111 * 2 * Signet.terms.feerate))
+
+    def test_a_fee_doubles_up_to_its_limit(self):
+        self.assertEqual((rising(56, 340), rising(340, 340)), ([56, 112, 224, 340], [340]))
 
     def test_regtest_rehearses_the_terms_of_signet(self):
         differing = {name for name, value in vars(Signet.terms).items() if value != getattr(Regtest.terms, name)}

@@ -22,8 +22,8 @@ from tests.lane_a_zenon_daemons import ZenonDaemons
 from withdrawal_authorization import REGTEST_GENESIS
 
 BLOCK_SECONDS = 5
-# What the fourth Signet pilot left. It pays for one swap to the sat.
-PURSE_SATS = (1_592,)
+# What the fifth Signet pilot left. It pays for a swap and leaves a coin.
+PURSE_SATS = (503, 665)
 
 
 def without_delay(direction, address):
@@ -75,8 +75,8 @@ class Regtest(Network):
         if self.delay_first_fee and party.name == "counterparty":
             self.sender = party.bitcoin
 
-    def payout_fees(self, first, full):
-        return (full,) if self.delay_first_fee else (first, full)
+    def payout_fees(self, fees):
+        return fees[1:] if self.delay_first_fee else fees
 
     def mine(self):
         fees = [round(entry["fees"]["base"] * COIN) for entry in self.rpc.call("getrawmempool", True).values()]

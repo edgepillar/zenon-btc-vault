@@ -659,11 +659,7 @@ mod tests {
                 .unwrap()
                 .aggregated_pubkey();
             let recipient = [&[0x51, 0x20][..], &[0x11; 32]].concat();
-            let mut tx = spend(VAULT, 1_000_000, &recipient).tx;
-            tx.output.push(TxOut {
-                value: Amount::ZERO,
-                script_pubkey: ScriptBuf::from_bytes(vec![0x51, 0x02, 0x4e, 0x73]),
-            });
+            let tx = spend(VAULT, 1_000_000, &recipient).tx;
             let policy = json!({"outpoint": VAULT, "sats": 1_000_000, "script": hex::encode(&recipient), "refund_delay": DELAY});
             for directory in &directories {
                 write_policy(directory, &policy.to_string());
@@ -807,6 +803,20 @@ mod tests {
                 .combine(&local, theirs["partial_adaptor_sig"].as_str().unwrap()),
             Err("presignature_journal_unavailable")
         );
+    }
+
+    #[test]
+    fn both_parties_refuse_a_payout_with_an_output_that_anyone_can_spend() {
+        let mut swap = Swap::new("anchor", refund_root(&refund_key(), DELAY).unwrap());
+        let mut tx = crate::tx_from_hex(&swap.unsigned_tx).unwrap();
+        tx.output.push(TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::from_bytes(vec![0x51, 0x02, 0x4e, 0x73]),
+        });
+        swap.unsigned_tx = hex::encode(serialize(&tx));
+        for begun in swap.begin(&refund_key()) {
+            assert_eq!(begun, Err("unexpected_release_profile"));
+        }
     }
 
     #[test]

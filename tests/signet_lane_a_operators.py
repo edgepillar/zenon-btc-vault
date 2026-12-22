@@ -59,7 +59,6 @@ class Signet(Network):
         self._wait_synced("outsider", rpc)
 
     def join(self, party):
-        party.address()
         self._wait_synced(party.name, party)
 
     def _wait_synced(self, name, rpc):
@@ -67,9 +66,6 @@ class Signet(Network):
         require(done, f"The {name}'s node did not catch up with Signet")
         note("SYNCED", node=name, height=info["blocks"], tip=info["bestblockhash"], peers=peers,
              seconds=round(seconds), version=rpc.call("getnetworkinfo")["subversion"])
-
-    def payout_fees(self, first, full):
-        return first, full
 
     def run(self):
         """Logs each block that the third operator's node sees."""

@@ -227,12 +227,13 @@ to 760 sats.
   third on the counterparty was also another user. The two still shared a
   kernel.
 - **A thin disclosure margin.** The first three runs revealed the secret at the
-  funding's first confirmation. Their fee children paid 600 to 1,200 sats, less
-  than the 1,277 that outbid the largest hostile child at Signet's 1 sat/vB. No
-  such child appeared. In the fourth run the counterparty
-  [checked both first](architecture-decisions.md#lane-a-disclosure): it waited
-  for the second confirmation, and its coin could have paid the 715 sats that
-  outbid any child at the agreed 0.5 sat/vB.
+  funding's first confirmation. In the fourth the counterparty waited for the
+  second.
+- **A payout that the depositor could hold back.** The payouts had an anchor that
+  anyone may spend. A hostile depositor could have put its own child in the place
+  of the counterparty's and then withdrawn it, and no run would have sent the
+  first child again. None met such a child. The payout has since
+  [lost that output](architecture-decisions.md#lane-a-disclosure).
 - **One test plays both Zenon wallets.** In the first three runs a single
   program played both parties and all of the wallets. In the fourth the parties
   were apart, but the Go test still answered for their Zenon wallets. The
@@ -249,7 +250,7 @@ gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mo
 
 The mode `payout` runs a swap without a crash. `restarts`, `refund` and
 `lost_lock` kill a program on the way, and `check` starts the nodes and spends
-nothing. A swap needs 1,592 sats at the pilot's address, which is what the fourth
-run left there. It has a vault of 680 sats and an agreed feerate of 0.25 sat/vB.
+nothing. The vault holds 670 sats, and the agreed feerate is 0.25 sat/vB. A swap
+needs about 830 sats at the pilot's address, and most of them come back.
 The [regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
 same amounts on each pull request that touches them.

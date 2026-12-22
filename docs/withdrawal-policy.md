@@ -45,6 +45,12 @@ higher-fee spend of the same anchor using its own confirmed coin. The package
 confirms before the first eligible refund block and pays the full amount to
 the registered recipient.
 
+Anyone can replace a relayer's child in this way, and also take the new child
+away again by spending its coin elsewhere. The parent then stays in the mempool
+without a fee. A relayer therefore cannot send its child once and wait: it has to
+send it again until the package confirms.
+[Scenario](../tests/regtest_lane_a_timing.py)
+
 For a deposit confirmed at height `h`, a valid refund can enter the block at
 `h + 6`. The synthetic release gate checks the original funding block, the
 current unspent output and the current tip. It stops authorizing a new release

@@ -27,7 +27,7 @@ from lane_a.signer import SignerProcess
 from lane_a.swap import (
     BITCOIN_PEERS, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock,
     compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet, payout_policy,
-    payout_transaction, replace_private, require_in_step, taproot_script, transaction_id,
+    payout_transaction, replace_private, require_in_step, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -257,25 +257,17 @@ class Depositor:
         log("depositor", outcome["status"].upper(), **outcome)
         return outcome
 
+    def sign_refund(self, fee):
+        address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
+        return sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
+
     def send_refund(self):
-        """Sends the refund, and doubles its fee when a new block leaves it out."""
-        refunds, tip = self.record.get("refunds") or [], self.watch.tip
-        fee = min(2 * refunds[-1]["fee"] if refunds else self.terms.first_refund_fee, self.terms.refund_fee_limit)
-        # A node that was away reads many older blocks, and those could not hold the refund.
-        if not refunds or (tip > refunds[-1]["sent_at"] and self.watch.tip_time > refunds[-1]["time"] and
-                           fee > refunds[-1]["fee"]):
-            address = self.record.get("refund_address") or self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
-            raw = sign_refund(self.rpc, self.outpoint, address, self.terms.vault_sats - fee)
-            refunds = [*refunds, {"txid": self.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee, "raw": raw,
-                                  "sent_at": tip, "time": time.time()}]
-            # Recorded before it is sent, so that a restart still recognizes it in a block.
-            self.record.update(refund_address=address, refunds=refunds)
-        latest = refunds[-1]
-        known = self.watch.pending(latest["txid"])
-        # As with the funding, the node may have it without telling its peers.
-        self.rpc.call("sendrawtransaction", latest["raw"])
+        refund = version_to_send(self, "refunds", self.terms.first_refund_fee, self.sign_refund)
+        known = self.watch.pending(refund["txid"])
+        # As with the funding, the node may have it without telling its peers. The terms limit the fee, not the node.
+        self.rpc.call("sendrawtransaction", refund["raw"], 0)
         if not known:
-            log("depositor", "REFUND_SENT", txid=latest["txid"], fee=latest["fee"])
+            log("depositor", "REFUND_SENT", txid=refund["txid"], fee=refund["fee"])
 
     def run(self):
         self.meet()

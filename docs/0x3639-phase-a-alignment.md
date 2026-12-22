@@ -106,14 +106,14 @@ of 25 Pillars each proved the same roster with at most 6.04 GiB.
 ## 4. Lane A PTLC and Taproot adaptor
 
 On the isolated `go-zenon-v1@124b4ced` node, a confirmed `PointTypeBIP340`
-lock preceded each Bitcoin spend. Both nonce parities used Taproot MuSig2,
-a TRUC v3 parent and a zero-value P2A anchor. The recipient's separate
-extraction process consumed the active regtest block's raw transaction
-witness and validated the 32-byte scalar against the locked point. The
-node confirmed the recipient's exact ZNN credit. The controls checked
-the unfinished witness, changed sighash, wrong point, and abandoned nonce
-session. A withheld completion left the depositor's CSV refund and the
-Zenon locker’s reclaim available.
+lock preceded each Bitcoin spend. Both nonce parities used Taproot MuSig2 and
+a zero-fee TRUC v3 parent, whose fee child spends the counterparty's own
+output. The recipient's separate extraction process consumed the active
+regtest block's raw transaction witness and validated the 32-byte scalar
+against the locked point. The node confirmed the recipient's exact ZNN credit.
+The controls checked the unfinished witness, changed sighash, wrong point, and
+abandoned nonce session. A withheld completion left the depositor's CSV refund
+and the Zenon locker’s reclaim available.
 [Lane A CI on main](https://github.com/edgepillar/zenon-btc-vault/actions/runs/47377699137)
 · [Locked adaptor dependencies](../research/lane-a-adaptor/Cargo.lock)
 
@@ -124,17 +124,16 @@ Momentums on the isolated node. In the fourth each party ran
 
 Before it signs, the depositor checks that the Zenon lock
 [outlasts its refund](architecture-decisions.md#lane-a-lock-order). Before it
-completes the payout, the counterparty checks that the funding is buried and
-that its fee can [outbid a hostile child](architecture-decisions.md#lane-a-disclosure).
+completes the payout, the counterparty checks that the funding is buried and that
+the payout [fits before the refund](architecture-decisions.md#lane-a-disclosure).
 The harness budgets Bitcoin inclusion and confirmation against CSV and
 time for the Zenon claim against `ExpirationTime`. A completed signature
 can expose the scalar to anyone with the presignature before confirmation.
 The recipient fixture uses a confirmed block lookup and the timing tests
 cover Bitcoin and Zenon branch changes. After the Zenon unlock, the
 `reorg_after_disclosure` scenario of the [Lane A workflow](../.github/workflows/lane-a-ptlc.yml)
-disconnects the payout block and spends the relayer's original sponsor coin
-elsewhere at a higher fee. A second relayer then sponsors the same signed
-parent with a larger P2A fee child. The payout must reconfirm at its original
+disconnects the payout block. The counterparty then sends the same signed parent
+with a fee child that pays more. The payout must reconfirm at its original
 height before CSV maturity, and the depositor's refund must stay non-final
 until then. A deployment needs explicit mempool and reorg assumptions, durable
 signer state policy and independent cryptographic review.

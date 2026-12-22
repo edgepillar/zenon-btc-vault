@@ -3,13 +3,15 @@
 import argparse
 from pathlib import Path
 
+from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE
 from lane_a.timing import (
-    TRUC_CHILD_VSIZE, DisclosureBudget, ZenonLockObservation, require_disclosure_window, require_fee_reserve,
-    unpinnable_fee,
+    TAPROOT_DUST_SATS, DisclosureBudget, ZenonLockObservation, require_disclosure_window,
 )
 from mock_release import Withdrawal
-from regtest import COIN, VAULT_SATS, RegtestError, fund_vault, mempool_result, require, start_regtest
-from regtest_fee_paths import submit_release_package
+from regtest import (
+    COIN, VAULT_SATS, RegtestError, bitcoin_amount, fund_vault, mempool_result, require, start_regtest,
+)
+from regtest_fee_paths import sign_fee_child, submit_release_package
 from regtest_taproot import (
     REFUND_DELAY,
     SPONSOR_SATS,
@@ -19,11 +21,16 @@ from regtest_taproot import (
     install_vault_descriptor,
     require_confirmed_payout,
     require_open_window,
+    sign_key_path,
     sign_refund,
     sign_sponsor,
 )
 from vault_evidence.proofs import read_json
 from vault_evidence.regtest_release import prepare_taproot_registration
+
+# Bitcoin Core's limit on the size of a TRUC child, in vB, and its least step in feerate for a replacement, in sats
+# per vB. Older nodes ask for 1.
+TRUC_CHILD_VSIZE, INCREMENT = 1_000, 1
 
 
 def require_refusal(action, reason):
@@ -211,7 +218,8 @@ def run_payout_reorganization(rpc):
 
 
 def run_hostile_anchor(rpc):
-    """A stranger's child on the payout's anchor raises the fee that the counterparty needs, up to a known limit."""
+    """What a stranger can do to a payout whose anchor anyone may spend. Its child raises the fee that a relayer needs,
+    up to a known limit, and it can take the place of the relayer's child and then leave as well."""
     registered, bitcoin = prepare_taproot_registration(rpc)
     withdrawal, miner = registered.withdrawal, bitcoin["miner"]
     rpc.call("createwallet", "stranger")
@@ -237,27 +245,105 @@ def run_hostile_anchor(rpc):
     own_vsize = vsize(own(2_000))
     # Suppose ten sats per vB confirm in time. The stranger's package reaches the node first and pays just less.
     feerate = 10
-    hostile_fee = (parent_vsize + TRUC_CHILD_VSIZE) * feerate - 1
-    submit_release_package(rpc, raw, hostile(hostile_fee, padding), hostile_fee)
+    most = (parent_vsize + TRUC_CHILD_VSIZE) * feerate
+    submit_release_package(rpc, raw, hostile(most - 1, padding), most - 1)
     ordinary = 3 * feerate * (parent_vsize + own_vsize)
     refused = mempool_result(rpc, own(ordinary))
     require(not refused["allowed"] and refused["reject-reason"].startswith("insufficient fee"),
             "The node replaced a hostile child for a fee below its own")
-    fee = require_fee_reserve(SPONSOR_SATS, parent_vsize, own_vsize, feerate)
+    fee = most + INCREMENT * own_vsize
     ours = rpc.call("sendrawtransaction", own(fee))
     require(set(rpc.call("getrawmempool")) == {parent, ours}, "Expected our child in the hostile child's place")
     # Now ours came first. Another child can replace it only by paying the payout's package a better rate.
     slower = mempool_result(rpc, hostile(2 * fee, padding))
     require(not slower["allowed"] and slower["reject-reason"].startswith("replacement-failed"),
             "A child that slows the payout replaced ours")
-    faster = unpinnable_fee(parent_vsize, 0, fee / (parent_vsize + own_vsize), 0) + TRUC_CHILD_VSIZE
-    require(mempool_result(rpc, hostile(faster, padding))["allowed"],
-            "Expected a child that pays the payout more to be free to replace ours")
+    print(f"PASS: a hostile {TRUC_CHILD_VSIZE} vB child refused an ordinary fee of {ordinary} sats, and "
+          f"{fee} sats outbid it", flush=True)
+
+    # A small child does pay a better rate, and then its coin goes elsewhere. The payout stays behind without a fee.
+    theirs = rpc.call("sendrawtransaction", hostile(2 * fee, 0))
+    require(set(rpc.call("getrawmempool")) == {parent, theirs}, "Expected the hostile child in our child's place")
+    spend = rpc.call("createrawtransaction", [coin], [{change: bitcoin_amount(SPONSOR_SATS - 3 * fee)}])
+    spend = rpc.call("signrawtransactionwithwallet", spend, [], "DEFAULT", wallet="stranger")["hex"]
+    elsewhere = rpc.call("sendrawtransaction", spend)
+    require(set(rpc.call("getrawmempool")) == {parent, elsewhere} and
+            rpc.call("getmempoolentry", parent)["fees"]["descendant"] == 0,
+            "Expected the payout to be left without a fee")
+    for _ in range(2):
+        block, = rpc.call("generatetoaddress", 1, miner)
+        require(parent not in rpc.call("getblock", block)["tx"], "A block took the payout without a fee")
+    require(rpc.call("getrawmempool") == [parent], "Expected the payout still to be pending")
+    # Nothing but the same child again helps, so a relayer cannot send it once and wait.
+    require(rpc.call("sendrawtransaction", own(fee)) == ours, "Expected our first child again")
     block, = rpc.call("generatetoaddress", 1, miner)
     require(set(rpc.call("getblock", block)["tx"][1:]) == {parent, ours}, "Expected the payout with our child")
     require_confirmed_payout(rpc, parent, withdrawal.recipient_script_pubkey, withdrawal.amount_sats)
-    print(f"PASS: a hostile {TRUC_CHILD_VSIZE} vB child refused an ordinary fee of {ordinary} sats, and "
-          f"{fee} sats outbid it", flush=True)
+    print("PASS: a stranger replaced our child and withdrew its own, and two blocks passed without the payout until "
+          "ours was sent again", flush=True)
+
+
+def run_competing_refund(rpc):
+    """Lane A's payout, whose fee child spends its only output, against the depositor's mature refund."""
+    create_vault_wallets(rpc)
+    miner = rpc.call("getnewaddress", "", "bech32", wallet="miner")
+    depositor = rpc.call("getnewaddress", "", "bech32m", wallet="depositor")
+    recipient = rpc.call("getnewaddress", "", "bech32m", wallet="recipient")
+    vault = install_vault_descriptor(rpc)
+    rpc.call("generatetoaddress", 103, miner)
+    # In a vault of this size the parties can offer more than a node takes by default.
+    vault_sats, first_fee = 5_000_000, 2_220
+    coin = fund_vault(rpc, depositor, amount_sats=vault_sats + 25_000, wallet="miner")
+    rpc.call("generatetoaddress", 1, miner)
+    outpoint = fund_depositor_vault(rpc, coin, vault, vault_sats)
+    rpc.call("generatetoaddress", 1, miner)
+    payout = sign_key_path(rpc, outpoint, [{recipient: bitcoin_amount(vault_sats)}])
+
+    def child(fee):
+        return sign_fee_child(rpc, payout, recipient, fee, wallet="recipient", version=3)
+
+    def offer(fee):
+        package = submit_release_package(rpc, payout, child(fee), fee)
+        require(set(rpc.call("getrawmempool")) == package, "Expected the payout and its fee child alone")
+        return package
+
+    def refund(fee):
+        return sign_refund(rpc, outpoint, depositor, vault_sats - fee)
+
+    def refusal(transaction):
+        result, = rpc.call("testmempoolaccept", [transaction], 0)
+        require(not result["allowed"], "Expected the node to refuse the refund")
+        return result["reject-reason"]
+
+    require([rpc.call("decoderawtransaction", raw)["vsize"] for raw in (payout, child(first_fee), refund(first_fee))] ==
+            [PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE], "The transactions have other sizes than the programs assume")
+    offer(first_fee)
+    require(refusal(refund(10 * first_fee)) == "non-BIP68-final", "The refund competed before its time")
+    for _ in range(REFUND_DELAY - 1):
+        rpc.call("generateblock", miner, [])
+    # A few more sats are enough for the refund. The payout needs its rate for the size of both transactions.
+    fee = first_fee + REFUND_VSIZE
+    rival = rpc.call("sendrawtransaction", refund(fee), 0)
+    require(rpc.call("getrawmempool") == [rival], "Expected the mature refund in the payout's place")
+    needed = fee * (PAYOUT_VSIZE + FEE_CHILD_VSIZE) / REFUND_VSIZE
+    for offered, accepted in ((int(needed), False), (2 * fee, True)):
+        try:
+            offer(offered)
+        except RegtestError as error:
+            require(not accepted and str(error) == "Bitcoin Core rejected the release package",
+                    "The payout could not outbid the refund")
+        else:
+            require(accepted, "The payout outbid the refund for a lower rate")
+    most = vault_sats - TAPROOT_DUST_SATS
+    require(rpc.call("submitpackage", [payout, child(most)])["package_msg"] != "success",
+            "Expected the node's default limit to be lower")
+    package = offer(most)
+    require(refusal(refund(most)).startswith("insufficient fee") and refusal(refund(most + 1)) == "dust",
+            "A refund outbid all but the least output")
+    block, = rpc.call("generatetoaddress", 1, miner)
+    require(set(rpc.call("getblock", block)["tx"][1:]) == package, "Expected the payout and its fee child in the block")
+    print(f"PASS: a mature refund took the vault for {fee} sats, the payout needed more than {needed:.0f} to take it "
+          "back, and no refund could outbid all but the least output", flush=True)
 
 
 def main():
@@ -271,7 +357,8 @@ def main():
     timing = args.datadir / "timing"
     reconciliation = args.datadir / "reconciliation"
     anchor = args.datadir / "anchor"
-    for directory in (timing, reconciliation, anchor):
+    competition = args.datadir / "competition"
+    for directory in (timing, reconciliation, anchor, competition):
         directory.mkdir(mode=0o700)
     observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_observations, 4_096)]
     reorg_observations = [ZenonLockObservation(**value) for value in read_json(args.zenon_reorg_observations, 4_096)]
@@ -281,6 +368,8 @@ def main():
         run_payout_reorganization(rpc)
     with start_regtest(args.bitcoind, anchor) as rpc:
         run_hostile_anchor(rpc)
+    with start_regtest(args.bitcoind, competition) as rpc:
+        run_competing_refund(rpc)
 
 
 if __name__ == "__main__":

@@ -1,20 +1,20 @@
 """Run the counterparty of a Lane A swap: ZNN into a point lock, and BTC or the ZNN back out.
 
-    python3 -m lane_a.counterparty --config counterparty.json [--resume | --address]
+    python3 -m lane_a.counterparty --config counterparty.json [--resume]
 
 The program listens for the depositor over mutual TLS. It locks the ZNN once
 its own node has confirmed the vault and its signer has accepted the vault's
 script. When both have signed, it completes the payout and keeps it. It sends
 it, which makes the secret public, only when the funding is buried and the
-payout still fits before the refund, and only with a coin set aside whose fee
-can outbid any other child. Otherwise it takes the ZNN back once the lock
-expires.
+payout still fits before the refund. Otherwise it takes the ZNN back once the
+lock expires. The payout's fee comes out of the vault, so this party needs no
+bitcoin of its own.
 
 The configuration names the command that starts this party's Zenon wallet.
 The log goes to standard error, and the only line of output is the outcome.
 After a crash `--resume` carries on from the private directory: with the
 payout if both had signed, and with the reclaim if not, since the secret is
-then lost. `--address` prints an address of the wallet that pays the fees.
+then lost.
 """
 
 import argparse
@@ -28,15 +28,14 @@ import threading
 from lane_a.peer import PinnedTls, Refused, SignerStopped, canonical_request, listen_for_peers, refusal
 from lane_a.signer import SignerProcess, SignerRefusal
 from lane_a.swap import (
-    BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
-    ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, hexadecimal, log,
-    open_wallet, payout_policy, payout_transaction, replace_private, require_in_step, transaction_id,
+    BITCOIN_PEERS, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed, ZenonRefusal, ZenonWallet, close_lock,
+    compressed_key, confirmed_output, connect, current_funding, hexadecimal, log, open_wallet, payout_policy,
+    payout_transaction, replace_private, require_in_step, transaction_id, version_to_send,
 )
-from lane_a.timing import NotYet, require_by_now, require_disclosure_window, require_fee_reserve
+from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
 from regtest import COIN, RegtestError, require
-from regtest_fee_paths import submit_release_package
-from regtest_taproot import sign_sponsor
+from regtest_fee_paths import sign_fee_child, submit_release_package
 
 WALLET = "counterparty"
 
@@ -57,7 +56,7 @@ class Counterparty:
         self.lock = threading.RLock()
         self.round = None
         self.closed = False
-        self.spent_at = None
+        self.spent_at, self.outbid = None, False
         self.requests = {"hello": self.hello, "funded": self.funded, "lock": self.locked,
                          "round": self.open_round, "complete": self.close_round}
 
@@ -157,22 +156,6 @@ class Counterparty:
                 self.signer("discard", pubnonce=self.round["answer"]["pubnonce"])
             self.round = None
 
-    def pick_sponsor(self):
-        """Sets aside a confirmed coin that can pay for the fee child, whatever else spends the payout's anchor."""
-        coins = self.rpc.call("listunspent", 1, 9_999_999, [], True, wallet=WALLET)
-        for coin in sorted(coins, key=lambda coin: coin["amount"]):
-            sats = int(coin["amount"] * COIN)
-            try:
-                full_fee = require_fee_reserve(sats, PAYOUT_VSIZE, FEE_CHILD_VSIZE, self.terms.feerate)
-            except RegtestError:
-                continue
-            if coin["scriptPubKey"].startswith("5120"):
-                sponsor = {"txid": coin["txid"], "vout": coin["vout"]}
-                self.rpc.call("lockunspent", False, [sponsor], True, wallet=WALLET)
-                self.record.update(sponsor=sponsor, sponsor_sats=sats, full_fee=full_fee)
-                return
-        raise RegtestError("The wallet has no coin that could outbid a hostile fee child")
-
     def check_znn(self):
         """The depositor pays for the vault first, so this party does not listen before it holds its own side."""
         balance = self.patience.until(lambda: self.zenon.balance(self.terms.znn_token), OSError)
@@ -257,8 +240,9 @@ class Counterparty:
         if block is not None:
             if self.watch.tip - block[0] + 1 < self.terms.disclosure.payout_confirmations:
                 return None
-            outcome = {"status": "paid", "txid": self.payout_txid, "height": block[0], "block": block[1],
-                       "fee": self.record.get("fee")}
+            fee = next((child["fee"] for child in self.record.get("children") or () if self.watch.find(child["txid"])),
+                       None)
+            outcome = {"status": "paid", "txid": self.payout_txid, "height": block[0], "block": block[1], "fee": fee}
             log("counterparty", "PAID", **outcome)
             return outcome
         if vault is None and self.watch.find(self.outpoint["txid"]) is not None:
@@ -274,14 +258,10 @@ class Counterparty:
         if lock == "expired":
             return self.reclaim("The payout did not confirm before the lock expired")
 
-        fee, pending = self.record.get("fee"), self.watch.pending(self.payout_txid)
         # A lock that is gone after a first attempt to send the payout is one that the depositor has opened. The BTC
         # is then due, however late it is.
         opened = self.record.get("sent") and lock == "gone"
-        # A block has passed without the payout. Another child may hold it back where this node cannot see it, and
-        # the full fee outbids any.
-        stalled = fee is not None and self.watch.tip > self.record["sent_at"]
-        if fee is None and not pending and not opened:
+        if self.record.get("fee") is None and not opened and not self.watch.pending(self.payout_txid):
             try:
                 self.check_disclosure()
             except NotYet:
@@ -292,42 +272,34 @@ class Counterparty:
                     # the depositor can still show that it did.
                     raise
                 return self.reclaim(str(error))
-        if not pending:
-            self.send_payout(self.record["full_fee"] if opened or stalled else fee or self.terms.first_payout_fee)
-        elif fee is None:
-            # The node had taken the payout, but this program did not live to see the answer.
-            self.record.update(fee=self.terms.first_payout_fee, sent_at=self.watch.tip)
-        elif stalled and fee < self.record["full_fee"]:
-            fee = self.record["full_fee"]
-            child = self.rpc.call("sendrawtransaction", self.fee_child(fee))
-            self.record.update(fee=fee)
-            log("counterparty", "FEE_BUMPED", child=child, fee=fee)
+        self.send_payout(vault is not None)
         return None
 
-    def send_payout(self, fee):
-        """Gives the payout to the node. Recorded first: after a crash the secret counts as public."""
-        child, sent = self.fee_child(fee), self.record.get("sent")
-        self.record.update(sent=True)
+    def send_payout(self, in_reach):
+        """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
+        its peers. `in_reach` says that the chain has the vault unspent."""
+        child = version_to_send(self, "children", self.terms.first_payout_fee, self.sign_child, outbid=self.outbid)
+        sent, self.outbid = self.record.get("sent"), False
+        if not sent:
+            # Recorded first: after a crash the secret counts as public.
+            self.record.update(sent=True)
         try:
-            submit_release_package(self.rpc, self.record["payout"], child, fee)
+            submit_release_package(self.rpc, self.record["payout"], child["raw"], child["fee"])
         except RegtestError:
-            if not self.watch.pending(self.payout_txid):
+            if sent:
+                self.outbid = in_reach
+            elif not self.watch.pending(self.payout_txid):
                 # The node has refused it, so the secret is as private as before.
-                self.record.update(sent=sent)
+                self.record.update(sent=None)
             raise
-        self.record.update(fee=fee, sent_at=self.watch.tip)
-        log("counterparty", "PAYOUT_SENT", txid=self.payout_txid, fee=fee)
+        if child["fee"] != self.record.get("fee"):
+            self.record.update(fee=child["fee"])
+            log("counterparty", "PAYOUT_SENT", txid=self.payout_txid, fee=child["fee"])
 
-    def fee_child(self, fee):
-        change = self.record.get("change_address")
-        if change is None:
-            change = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
-            self.record.update(change_address=change)
-        child = sign_sponsor(self.rpc, self.payout_txid, self.record["sponsor"], change, fee, wallet=WALLET,
-                             sponsor_sats=self.record["sponsor_sats"])
-        require(self.rpc.call("decoderawtransaction", child)["vsize"] == FEE_CHILD_VSIZE,
-                "The fee child has another size than its fee assumes")
-        return child
+    def sign_child(self, fee):
+        """This party's spend of the payout, which pays for both."""
+        address = self.rpc.call("getnewaddress", "", "bech32m", wallet=WALLET)
+        return sign_fee_child(self.rpc, self.record["payout"], address, fee, wallet=WALLET, version=3)
 
     def reclaim(self, reason):
         """Takes the ZNN back once the lock has expired. First the program gives up the secret and the payout, so that
@@ -380,7 +352,6 @@ class Counterparty:
 
     def serve(self):
         self.check_znn()
-        self.pick_sponsor()
         stopped = threading.Event()
         with socket.create_server(self.listen) as listener:
             threading.Thread(target=listen_for_peers, args=(self.respond, listener, stopped),
@@ -392,29 +363,17 @@ class Counterparty:
                 stopped.set()
 
     def run(self, resume):
-        outcome = self.recover() if resume else self.serve()
-        # The coin for the fees is free for the next swap, unless the payout has spent it.
-        sponsor = self.record["sponsor"]
-        if outcome["status"] != "paid" and sponsor in self.rpc.call("listlockunspent", wallet=WALLET):
-            self.rpc.call("lockunspent", True, [sponsor], wallet=WALLET)
-        return outcome
+        return self.recover() if resume else self.serve()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--config", type=Path, required=True)
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--resume", action="store_true", help="carry on with the swap in the private directory")
-    mode.add_argument("--address", action="store_true", help="print an address of the fee wallet and stop")
+    parser.add_argument("--resume", action="store_true", help="carry on with the swap in the private directory")
     args = parser.parse_args()
     config = json.loads(args.config.read_text(encoding="ascii"))
     terms = Terms.load(config["terms"])
     try:
-        if args.address:
-            rpc = connect(config, terms)
-            open_wallet(rpc, WALLET)
-            print(rpc.call("getnewaddress", "", "bech32m", wallet=WALLET))
-            return
         record = SwapRecord(Path(config["state"]), resume=args.resume)
         with ZenonWallet(config["zenon_wallet"], terms.zenon_chain_id) as zenon:
             outcome = Counterparty(config, terms, zenon, record).run(args.resume)

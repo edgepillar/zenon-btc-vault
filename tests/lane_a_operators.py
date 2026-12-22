@@ -30,10 +30,8 @@ import tempfile
 import threading
 import time
 
-from lane_a.swap import BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, Terms
-from lane_a.timing import (
-    TAPROOT_DUST_SATS, ZENON_REORG_MOMENTUMS, DisclosureBudget, RefundBudget, unpinnable_fee,
-)
+from lane_a.swap import BITCOIN_PEERS, Terms
+from lane_a.timing import TAPROOT_DUST_SATS, ZENON_REORG_MOMENTUMS, DisclosureBudget, RefundBudget
 from regtest import COIN, BitcoinRPC, bitcoin_amount, require
 from tests.lane_a_counterparty import ROOT, Operator, PeerHost, require_apart
 from tests.regtest_lane_a_adaptor import AGREED_AMOUNT, ZNN
@@ -73,16 +71,16 @@ with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, te
             os.kill(os.getppid(), signal.SIGKILL)
             break
 """
-# What the purse pays each party: the vault with the fee of its funding, and a little more than the least coin that can
-# outbid a hostile fee child, 764 sats. The amounts are small because a coin from a Signet faucet has to last.
-COINS = {"depositor": 738, "counterparty": 777}
+# What the purse pays: the vault with the fee of its funding. The counterparty needs no bitcoin, since its fees come out
+# of the payout. The amount is small because a coin from a Signet faucet has to last.
+COINS = {"depositor": 728}
 
 
 def agreed_terms(genesis):
     """What the operators agreed on. The budgets are those of a public network, where a block comes every ten minutes
     and the parties plan for twenty. Signet's blocks take payments of 0.1 sat/vB, so 0.25 confirms in time."""
     return Terms(
-        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=680, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
+        bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=670, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
         lock_seconds=12 * 60 * 60, feerate=0.25,
         refund=RefundBudget(
             lock_confirmations=ZENON_REORG_MOMENTUMS + 1, refund_inclusion_blocks=3, refund_confirmations=1,
@@ -159,6 +157,10 @@ class Network:
     def feerate(self):
         """What the run's own transactions pay, and the depositor's funding too."""
         return 2 * self.terms.feerate
+
+    def payout_fees(self, fees):
+        """Which of these fees, each twice the one before, the payout may have paid."""
+        return fees
 
 
 class Service:
@@ -292,19 +294,19 @@ class Party:
         return done.stdout.strip()
 
     def address(self):
-        """An address of the wallet that its program pays from. The program waits for the node first."""
+        """An address of the wallet that the depositor's program pays from."""
         return self._output(self.program("--address"), "wallet")
 
     def call(self, method, *params, **options):
-        """An RPC of the party's own node. Nobody else reaches it, so the call runs as the party's user and in its
-        network."""
-        script = ("import json, pathlib, sys; from regtest import BitcoinRPC;"
-                  "port, cookie, method, params, options = json.loads(sys.argv[1]);"
-                  "result = BitcoinRPC(port, pathlib.Path(cookie)).call(method, *params, **options);"
+        """An RPC of the party's own node, which waits for the node and opens the wallet as the program does. Nobody
+        else reaches the node, so the call runs as the party's user and in its network."""
+        script = ("import json, pathlib, sys; from lane_a.swap import Terms, connect;"
+                  "config = json.loads(pathlib.Path(sys.argv[1]).read_text());"
+                  "method, params, options = json.loads(sys.argv[2]);"
+                  "result = connect(config, Terms.load(config['terms'])).call(method, *params, **options);"
                   "print(json.dumps(result, default=str))")
-        request = json.dumps([self.bitcoin.rpc_port, str(self.bitcoin.cookie), method, params,
-                              {"timeout": 60, **options}])
-        return json.loads(self._output([*self.enter, *self.python("-c", script, request)], "node"))
+        request = json.dumps([method, params, {"timeout": 60, **options}])
+        return json.loads(self._output([*self.enter, *self.python("-c", script, str(self.config), request)], "node"))
 
     def balance(self):
         """The confirmed sats in the party's wallet, by its own node."""
@@ -437,6 +439,14 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
     return outcomes
 
 
+def rising(fee, limit):
+    """The fees that a transaction pays one after the other, for as long as blocks leave it out."""
+    fees = [fee]
+    while fees[-1] < limit:
+        fees.append(min(2 * fees[-1], limit))
+    return fees
+
+
 def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
     """Every sat is where the two outcomes say, by the third operator's chain and by both parties' own wallets."""
     paid_out, terms = scenario not in RECLAIMED, network.terms
@@ -445,28 +455,27 @@ def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
     require(counterparty.get("reason") == RECLAIMED.get(scenario), "The counterparty gave up for another reason")
     last = counterparty if paid_out else depositor
     # The third operator's node may hear of the block later than the party's own.
-    until(lambda: network.rpc.call("gettxout", last["txid"], 0, False), "The network's chain lacks the last payment")
-    require(last["txid"] in network.rpc.call("getblock", last["block"], 1)["tx"],
+    until(lambda: network.rpc.call("getblockcount") >= last["height"], "The network's chain lacks the last payment")
+    require(network.rpc.call("getblockhash", last["height"]) == last["block"] and
+            last["txid"] in network.rpc.call("getblock", last["block"], 1)["tx"],
             "The network has the last payment in another block")
-    # The funding takes the rest of the depositor's coin as its fee. The refund doubles its fee if a block passes
-    # without it.
+    # The funding takes the rest of the depositor's coin as its fee.
     fees = -gains["depositor"] - (terms.vault_sats if paid_out else 0) - (COINS["depositor"] - terms.vault_sats)
-    require(fees in ((0,) if paid_out else (terms.first_refund_fee, 2 * terms.first_refund_fee)),
+    require(fees in ((0,) if paid_out else rising(terms.first_refund_fee, terms.fee_limit)),
             "The depositor's wallet holds another amount")
     require(gains["counterparty"] == (terms.vault_sats - counterparty["fee"] if paid_out else 0),
             "The counterparty's wallet holds another amount")
     if paid_out:
         require(depositor["txid"] == counterparty["txid"], "The parties saw different payouts")
-        full_fee = unpinnable_fee(PAYOUT_VSIZE, FEE_CHILD_VSIZE, terms.feerate)
-        require(counterparty["fee"] in network.payout_fees(terms.first_payout_fee, full_fee),
+        require(counterparty["fee"] in network.payout_fees(rising(terms.first_payout_fee, terms.fee_limit)),
                 "The payout confirmed with another fee")
 
 
 def give_back(network, party):
     """Sends all that is left in the party's wallet to the purse, and sees it reach the third operator's node."""
-    # A program that did not end by itself leaves its coin locked.
-    party.call("lockunspent", True, wallet=party.name)
-    if party.balance():
+    # A run can fail before the counterparty's program has made its wallet.
+    wallets = {wallet["name"] for wallet in party.call("listwalletdir")["wallets"]}
+    if party.name in wallets and party.balance():
         # Bitcoin Core's wallet refuses `sendall` below 1 sat/vB.
         txid = party.call("sendall", [network.purse.address], None, "unset", max(1, network.feerate),
                           wallet=party.name)["txid"]
@@ -485,11 +494,11 @@ def run_swap(network, signer, bitcoind, zenon, scenario):
     with operators(network, signer, bitcoind, zenon, SCENARIOS[scenario]) as parties, ThreadPoolExecutor() as pool:
         blocks = pool.submit(network.run)
         try:
-            network.purse.pay({party.address(): COINS[party.name] for party in parties})
-            until(lambda: all(party.balance() == COINS[party.name] for party in parties),
-                  "A party's node did not see its coin")
+            depositor = parties[0]
+            network.purse.pay({depositor.address(): COINS["depositor"]})
+            until(lambda: depositor.balance() == COINS["depositor"], "The depositor's node did not see its coin")
             outcomes = run_programs(network, pool, zenon, scenario, deadline, *parties)
-            gains = {party.name: party.balance() - COINS[party.name] for party in parties}
+            gains = {party.name: party.balance() - COINS.get(party.name, 0) for party in parties}
             check_bitcoin(network, until, scenario, gains, **outcomes)
             note("SATS_GAINED", **gains)
         except Exception as error:

@@ -17,7 +17,6 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, &'static str>;
 
 const MAX_LINE: u64 = 8192;
-const P2A: [u8; 4] = [0x51, 0x02, 0x4e, 0x73];
 /// The most that a signer spends from one vault, 1 BTC. It is a limit of the
 /// prototype and not a setting: no operator's policy can raise it, and the
 /// code that would has to come with a reviewed adaptor backend.
@@ -60,6 +59,8 @@ fn tx_from_hex(raw: &str) -> Result<Transaction> {
 }
 
 impl Spend {
+    /// The payout has one output, the counterparty's. An anchor that anyone
+    /// may spend would let the depositor take the payout's fee away again.
     fn check(self) -> Result<CheckedSpend> {
         let script = bytes::<34>(&self.vault_script)?;
         if script[..2] != [0x51, 0x20] {
@@ -70,15 +71,13 @@ impl Spend {
         if tx.version.0 != 3
             || tx.lock_time.to_consensus_u32() != 0
             || tx.input.len() != 1
-            || tx.output.len() != 2
+            || tx.output.len() != 1
             || !tx.input[0].script_sig.is_empty()
             || !tx.input[0].witness.is_empty()
             || tx.input[0].sequence.0 != 0xfffffffd
             || !(1..=MAX_VAULT_SATS).contains(&self.vault_sats)
             || !tx.output[0].script_pubkey.is_p2tr()
             || tx.output[0].value.to_sat() != self.vault_sats
-            || tx.output[1].value != Amount::ZERO
-            || tx.output[1].script_pubkey.as_bytes() != P2A
         {
             return Err("unexpected_release_profile");
         }
