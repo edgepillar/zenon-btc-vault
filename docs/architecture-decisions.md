@@ -439,7 +439,9 @@ has no peers, and roll the chain back below a confirmed lock and a pending
 unlock. Each request still ends in one lock or one payment. In the operators'
 regtest each party has such a wallet with its own key, and a Zenon node of its
 own. A third node makes the Momentums, and only through that one do the parties'
-nodes know the network.
+nodes know the network. A node drops the peer that it syncs with if a broadcast
+brings the same Momentum first, so the tests connect each node again after every
+Momentum.
 
 ## Lane A adaptor backend
 

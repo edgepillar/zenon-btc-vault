@@ -317,8 +317,8 @@ func (n *operatorsNode) restart() {
 }
 
 // dial connects the node to the network if it should be there. A node drops
-// the peer that it syncs with if the same Momentum also reaches it as a
-// broadcast, and a test node does not look for a new peer by itself.
+// the peer that it syncs with if a broadcast brings the same Momentum first,
+// and a test node does not look for a new peer by itself.
 func (n *operatorsNode) dial(network *operatorsChain) {
 	if n.online && n.P2P().PeerCount() == 0 {
 		_ = n.P2P().AddPeer(network.SelfDialAddr())
