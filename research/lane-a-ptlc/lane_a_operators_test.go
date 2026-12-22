@@ -28,7 +28,6 @@ import (
 
 const (
 	operatorsChainID uint64 = 1777
-	operatorsGenesis int64  = 1_700_000_000
 	operatorsAmount  uint64 = 12_345
 	// Momentums are ten seconds apart on their own clock. The fixture's
 	// Bitcoin blocks come more than a hundred times too fast as well.
@@ -277,7 +276,8 @@ func (w *operatorsWallet) close(id types.Hash, method string, args ...any) opera
 }
 
 // operatorsChain is an isolated node with PTLC active. Its clock moves only
-// with its Momentums.
+// with its Momentums, from the present on: the depositor's program does not
+// sign while its Zenon node is behind.
 type operatorsChain struct {
 	*MockNode
 	t     *testing.T
@@ -289,20 +289,21 @@ type operatorsChain struct {
 func newOperatorsChain(ctx context.Context, t *testing.T, users ...*wallet.KeyPair) *operatorsChain {
 	t.Helper()
 	producer, sporkKey := NewDeterministicKeyPair(0x71), NewDeterministicKeyPair(0x72)
+	genesis := time.Now().Unix()
 	cfg := common.AlphanetParams().Config()
 	cfg.ChainIdentifier = operatorsChainID
-	cfg.GenesisTimestampSec = operatorsGenesis
+	cfg.GenesisTimestampSec = genesis
 	cfg.SporkEnforcementDelay = 2
 	cfg.SporkAddress = sporkKey.Address
 	params, err := common.NewProtocolParams(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gen, err := BuildTestGenesis(operatorsChainID, operatorsGenesis, []*wallet.KeyPair{producer}, sporkKey, users, params)
+	gen, err := BuildTestGenesis(operatorsChainID, genesis, []*wallet.KeyPair{producer}, sporkKey, users, params)
 	if err != nil {
 		t.Fatal(err)
 	}
-	clock := common.NewMockClock(time.Unix(operatorsGenesis, 0).UTC())
+	clock := common.NewMockClock(time.Unix(genesis, 0).UTC())
 	n, err := NewMockNode(ctx, MockNodeOptions{
 		Name: "vault-lane-a-operators", DataPath: t.TempDir(), GenesisConfig: gen, Params: params,
 		ProducerKey: producer, Clock: clock, DisableP2P: true, EnableRPC: true,
@@ -315,7 +316,7 @@ func newOperatorsChain(ctx context.Context, t *testing.T, users ...*wallet.KeyPa
 			t.Errorf("stop isolated node: %v", err)
 		}
 	})
-	c := &operatorsChain{MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(operatorsGenesis)}
+	c := &operatorsChain{MockNode: n, t: t, ctx: ctx, clock: clock, slot: uint64(genesis)}
 	activation, err := n.BuildActivateSporkSend(sporkKey, types.PtlcSpork, pow.EmbeddedSimplePlasma)
 	if err != nil {
 		t.Fatal(err)

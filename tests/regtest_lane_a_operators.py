@@ -64,7 +64,12 @@ SCENARIOS = {
     "refund": {"counterparty": "observe"},
     "lost_lock": {"counterparty": "lock"},
 }
-PAID_OUT = ("payout", "restarts")
+# The scenarios without a payout, each with the counterparty's reason for taking its ZNN back. In "refund" both have
+# signed, and in "lost_lock" nobody has.
+RECLAIMED = {
+    "refund": "The depositor's refund has taken the vault",
+    "lost_lock": "The secret was lost in a restart",
+}
 
 
 def free_port():
@@ -247,7 +252,7 @@ def run_scenario(shared, depositor, counterparty, zenon, scenario):
     def play(party):
         outcome = run_program(party, zenon, deadline, kill_at=kills.get(party.name))
         if outcome is None:
-            if scenario not in PAID_OUT:
+            if scenario in RECLAIMED:
                 # Nobody can complete the payout now. What is left is to wait for blocks.
                 shared.seconds = 1
             if scenario == "refund":
@@ -261,7 +266,7 @@ def run_scenario(shared, depositor, counterparty, zenon, scenario):
         payout = pool.submit(play, counterparty)
         try:
             outcomes = {"depositor": deposit.result()}
-            if scenario not in PAID_OUT:
+            if scenario in RECLAIMED:
                 # The counterparty waits half a day for the lock to expire.
                 zenon.ask("network", {"op": "skip", "seconds": TERMS["lock_seconds"]})
             outcomes["counterparty"] = payout.result()
@@ -273,9 +278,10 @@ def run_scenario(shared, depositor, counterparty, zenon, scenario):
 
 def check_bitcoin(rpc, scenario, depositor, counterparty, gains):
     """Every sat is where the two outcomes say, by the mining node's chain and by both parties' own wallets."""
-    paid_out = scenario in PAID_OUT
+    paid_out = scenario not in RECLAIMED
     require((depositor["status"], counterparty["status"]) ==
             (("claimed", "paid") if paid_out else ("refunded", "reclaimed")), "The swap ended in another way")
+    require(counterparty.get("reason") == RECLAIMED.get(scenario), "The counterparty gave up for another reason")
     last = counterparty if paid_out else depositor
     block = rpc.call("getblock", last["block"], 1)
     require(block["confirmations"] > 0 and last["txid"] in block["tx"], "The network's chain lacks the last payment")
