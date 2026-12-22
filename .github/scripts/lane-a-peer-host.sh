@@ -23,6 +23,7 @@ internet="${1:-}"
 name=lane-a-peer
 install_dir=/opt/$name
 home=/var/lib/$name
+link=lane-a-runner
 runner_address=10.77.0.1
 peer_address=10.77.0.2
 
@@ -41,19 +42,19 @@ sudo cp -R lane_a vault_evidence ./*.py "$install_dir/"
 sudo chmod -R u=rwX,go=rX "$install_dir"
 
 sudo ip netns add "$name"
-sudo ip link add lane-a-runner type veth peer name lane-a-peer netns "$name"
-sudo ip addr add "$runner_address/30" dev lane-a-runner
-sudo ip link set lane-a-runner up
+sudo ip link add "$link" type veth peer name lane-a-peer netns "$name"
+sudo ip addr add "$runner_address/30" dev "$link"
+sudo ip link set "$link" up
 sudo ip netns exec "$name" ip addr add "$peer_address/30" dev lane-a-peer
 sudo ip netns exec "$name" ip link set lane-a-peer up
 sudo ip netns exec "$name" ip link set lo up
 test "$(sudo ip netns exec "$name" ip -o route | wc -l)" = 1
 if [[ -n "$internet" ]]; then
   sudo sysctl -q -w net.ipv4.ip_forward=1
-  sudo iptables -t nat -A POSTROUTING -s "$peer_address" ! -o lane-a-runner -j MASQUERADE
+  sudo iptables -t nat -A POSTROUTING -s "$peer_address" ! -o "$link" -j MASQUERADE
   # Docker's rules drop what they do not know, so these come first.
-  sudo iptables -I FORWARD -i lane-a-runner -j ACCEPT
-  sudo iptables -I FORWARD -o lane-a-runner -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+  sudo iptables -I FORWARD -i "$link" -j ACCEPT
+  sudo iptables -I FORWARD -o "$link" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   sudo ip netns exec "$name" ip route add default via "$runner_address"
 fi
 
@@ -61,6 +62,7 @@ fi
   printf 'LANE_A_PEER_USER=%s\n' "$name"
   printf 'LANE_A_PEER_HOST=%s\n' "$peer_address"
   printf 'LANE_A_RUNNER_HOST=%s\n' "$runner_address"
+  printf 'LANE_A_PEER_LINK=%s\n' "$link"
   printf 'LANE_A_PEER_INSTALL=%s\n' "$install_dir"
   printf 'LANE_A_PEER_HOME=%s\n' "$home"
 } >> "$GITHUB_ENV"

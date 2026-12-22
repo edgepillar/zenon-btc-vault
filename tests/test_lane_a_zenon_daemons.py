@@ -13,6 +13,7 @@ from tests.lane_a_counterparty import ROOT, Operator
 from tests.lane_a_operators import RECLAIMED, SCENARIOS
 from tests.lane_a_zenon_daemons import Daemon, ZenonDaemons, zenon_network
 from tests.regtest_lane_a_operators import Regtest
+from tests.signet_lane_a_operators import MODES
 
 DEPOSITOR, COUNTERPARTY = "z1depositor", "z1counterparty"
 # A daemon that is at height 1, answers each other call with its process id, and refuses one.
@@ -79,7 +80,11 @@ class ScenarioTests(unittest.TestCase):
     def test_the_daemons_run_only_swaps_with_a_payout(self):
         for scenario in SCENARIOS:
             with self.subTest(scenario=scenario):
-                self.assertIsNone(zenon_network("wallet", None, scenario).daemon)
+                if scenario == "offline":
+                    with self.assertRaisesRegex(RegtestError, "none can be offline"):
+                        zenon_network("wallet", None, scenario)
+                else:
+                    self.assertIsNone(zenon_network("wallet", None, scenario).daemon)
                 if scenario in RECLAIMED:
                     with self.assertRaisesRegex(RegtestError, "No lock can expire"):
                         zenon_network("wallet", "znnd", scenario)
@@ -88,9 +93,9 @@ class ScenarioTests(unittest.TestCase):
 
     def test_the_signet_workflow_runs_each_scenario_on_the_network_that_it_needs(self):
         workflow = (ROOT / ".github" / "workflows" / "lane-a-signet.yml").read_text(encoding="utf-8")
-        self.assertIn(f"options: [{', '.join(['check', *SCENARIOS])}]\n", workflow)
+        self.assertIn(f"options: [{', '.join(MODES)}]\n", workflow)
         steps = workflow.split("\n      - ")
-        for command, scenarios in (("--zenon-daemon", SCENARIOS.keys() - RECLAIMED), ("go test", RECLAIMED)):
+        for command, scenarios in (("--zenon-daemon", {*MODES} - {"check", *RECLAIMED}), ("go test", RECLAIMED)):
             with self.subTest(command=command):
                 step, = (step for step in steps if command in step.partition("run:")[2])
                 self.assertEqual(set(re.findall(r"inputs\.mode == '(\w+)'", step)), set(scenarios))
