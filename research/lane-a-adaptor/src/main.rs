@@ -124,12 +124,17 @@ fn write_witness(mut tx: Transaction, sig: &[u8; 64]) -> String {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     PublicKey,
-    NewSecret,
+    NewSecret {
+        peer_pubkey: String,
+    },
+    SwapPoint {
+        base_point: String,
+    },
     Abort,
     Begin {
         peer_pubkey: String,
         refund_key: String,
-        point: String,
+        base_point: String,
         spend: Spend,
     },
     Sign {
@@ -162,19 +167,26 @@ enum Request {
 fn handle(party: &mut Option<Party>, request: Request) -> Result<Value> {
     match request {
         Request::PublicKey => Ok(party.as_ref().ok_or("party_required")?.public_key()),
-        Request::NewSecret => party.as_mut().ok_or("party_required")?.new_secret(),
+        Request::NewSecret { peer_pubkey } => party
+            .as_mut()
+            .ok_or("party_required")?
+            .new_secret(&peer_pubkey),
+        Request::SwapPoint { base_point } => party
+            .as_ref()
+            .ok_or("party_required")?
+            .swap_point(&base_point),
         Request::Abort => Ok(party.as_mut().ok_or("party_required")?.abort()),
         Request::Begin {
             peer_pubkey,
             refund_key,
-            point,
+            base_point,
             spend,
-        } => {
-            party
-                .as_mut()
-                .ok_or("party_required")?
-                .begin(&peer_pubkey, &refund_key, &point, spend)
-        }
+        } => party.as_mut().ok_or("party_required")?.begin(
+            &peer_pubkey,
+            &refund_key,
+            &base_point,
+            spend,
+        ),
         Request::Sign {
             pubnonce,
             peer_pubnonce,

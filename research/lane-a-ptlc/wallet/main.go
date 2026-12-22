@@ -824,18 +824,18 @@ func run() error {
 	}
 	defer key.Zeroize()
 
-	// Two wallets with one key would take each other's place on the chain.
-	owner, err := os.OpenFile(filepath.Join(*state, "owner"), os.O_RDWR|os.O_CREATE, 0o600)
+	// Two wallets with one key would take each other's place on the chain, also with a directory each.
+	owned, err := os.Open(*keyFile)
 	if err != nil {
 		return err
 	}
-	defer owner.Close()
+	defer owned.Close()
 	for end := time.Now().Add(stopSeconds * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if err := syscall.Flock(int(owner.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		if err := syscall.Flock(int(owned.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
 			break
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("another wallet uses %s", *state)
+			return fmt.Errorf("another wallet uses %s", *keyFile)
 		}
 	}
 	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience,

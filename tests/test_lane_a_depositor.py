@@ -7,11 +7,11 @@ from lane_a.depositor import Depositor
 from lane_a.swap import Vault, WalletClosed, ZenonRefusal
 from regtest import RegtestError
 from tests.lane_a_fakes import (
-    COUNTERPARTY_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS, VAULT_SCRIPT,
-    ProgramTestCase,
+    BASE_POINT, COUNTERPARTY_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
+    VAULT_SCRIPT, ProgramTestCase,
 )
 
-HELLO = {"counterparty_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT}
+HELLO = {"counterparty_key": COUNTERPARTY_KEY, "base_point": BASE_POINT, "payout_script": PAYOUT_SCRIPT}
 YOUNG = "The Zenon lock is not buried deeply enough to sign"
 FIRST_FEE = 2 * 129 * TERMS.feerate
 
@@ -46,8 +46,8 @@ class DepositorTestCase(ProgramTestCase):
     def program(self, *, lag=None, **values):
         """A depositor that has met the counterparty and funded the vault."""
         return self.start(self.record(
-            **HELLO, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT, outpoint=OUTPOINT,
-            funding_tx="raw-funding", funded_at=101, **values), lag=lag)
+            **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
+            outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
 
     def start(self, record, *, lag=None):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
@@ -316,12 +316,14 @@ class FundingTests(DepositorTestCase):
         self.assertEqual(self.reasons("WAITING"), ["The Zenon node is down", "The Zenon node is behind its chain"])
 
     def test_an_invalid_introduction_costs_nothing(self):
-        for name, value in (("counterparty_key", "04" + "c0" * 32), ("point", "7a" * 31),
-                            ("payout_script", "0014" + "bb" * 20)):
+        for name, value, reason in (
+            ("counterparty_key", "04" + "c0" * 32, "Invalid"), ("base_point", "7a" * 32, "Invalid"),
+            ("base_point", "02" + "7b" * 32, "odd_adaptor_point"), ("payout_script", "0014" + "bb" * 20, "Invalid"),
+        ):
             with self.subTest(name=name):
                 self.again()
                 self.answers["hello"] = {**HELLO, name: value}
-                with self.assertRaisesRegex(RegtestError, "Invalid"):
+                with self.assertRaisesRegex(RegtestError, reason):
                     self.start(self.record()).run()
                 self.assertEqual((self.bitcoin.sent, self.imported), ([], []))
 

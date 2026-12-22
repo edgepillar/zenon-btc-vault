@@ -1,6 +1,4 @@
-use crate::{
-    bytes, checked_presig, even_point, write_witness, CheckedSpend, Result, Spend, MAX_VAULT_SATS,
-};
+use crate::{bytes, checked_presig, write_witness, CheckedSpend, Result, Spend, MAX_VAULT_SATS};
 use bitcoin::consensus::serialize;
 use bitcoin::hashes::{sha256, Hash};
 use bitcoin::key::XOnlyPublicKey;
@@ -209,6 +207,32 @@ fn refund_root(refund_key: &str, delay: u16) -> Result<[u8; 32]> {
     Ok(TapNodeHash::from_script(&script, LeafVersion::TapScript).to_byte_array())
 }
 
+fn compressed_point(text: &str, invalid: &'static str) -> Result<Point> {
+    Point::from_slice(&bytes::<33>(text)?).map_err(|_| invalid)
+}
+
+/// The adaptor point of the swap in which the depositor signs with the key
+/// `depositor`, and the scalar that it adds to the counterparty's `base`.
+///
+/// A Zenon lock names an address, an amount and a point, but no vault. If the
+/// counterparty could choose the point, one lock could pay for two vaults of a
+/// depositor that has two swaps at once. The depositor has another key in each
+/// swap, so a lock on this point fits this swap alone.
+fn bound_point(base: Point, depositor: Point) -> Result<(Point, MaybeScalar)> {
+    let mut bound = b"zenon-btc-vault lane-a swap point".to_vec();
+    bound.extend(base.serialize());
+    bound.extend(depositor.serialize());
+    let added = MaybeScalar::reduce_from(&sha256::Hash::hash(&bound).to_byte_array());
+    let point = (base + added.base_point_mul())
+        .not_inf()
+        .map_err(|_| "invalid_base_point")?;
+    Ok((point, added))
+}
+
+fn is_even(point: &Point) -> bool {
+    point.serialize()[0] == 0x02
+}
+
 fn reserve_nonce(directory: &Path, prefix: &str, public_nonce: &PubNonce) -> Result<()> {
     let marker = format!("{prefix}-{}", sha256::Hash::hash(&public_nonce.to_bytes()));
     let file = open_new(directory, &marker).map_err(|error| {
@@ -272,22 +296,51 @@ impl Party {
         json!({"pubkey": hex::encode(self.point.serialize())})
     }
 
-    pub(crate) fn new_secret(&mut self) -> Result<Value> {
+    /// Creates the secret that opens the lock of a swap with the depositor
+    /// whose signing key is `peer_pubkey`.
+    pub(crate) fn new_secret(&mut self, peer_pubkey: &str) -> Result<Value> {
         if self.role != Role::Counterparty {
             return Err("wrong_party");
         }
         if self.secret.is_some() || self.phase.is_some() {
             return Err("session_already_initialized");
         }
+        let depositor = compressed_point(peer_pubkey, "invalid_peer_key")?;
         for _ in 0..64 {
-            let secret = new_key()?;
-            let point = scalar(&secret)?.base_point_mul();
-            if point.serialize()[0] == 0x02 {
-                self.secret = Some(secret);
-                return Ok(json!({"point": hex::encode(point.serialize_xonly())}));
+            let own = new_key()?;
+            let base = scalar(&own)?.base_point_mul();
+            let (point, added) = bound_point(base, depositor)?;
+            // The lock names the point by its X coordinate alone.
+            if is_even(&point) {
+                let secret = (scalar(&own)? + added)
+                    .not_zero()
+                    .map_err(|_| "zero_adaptor_secret")?;
+                self.secret = Some(Zeroizing::new(secret.serialize()));
+                return Ok(json!({
+                    "base_point": hex::encode(base.serialize()),
+                    "point": hex::encode(point.serialize_xonly()),
+                }));
             }
         }
         Err("could_not_select_even_point")
+    }
+
+    /// The point that the lock for this depositor has to name.
+    pub(crate) fn swap_point(&self, base_point: &str) -> Result<Value> {
+        if self.role != Role::Depositor {
+            return Err("wrong_party");
+        }
+        let point = self.adaptor_point(base_point, self.point)?;
+        Ok(json!({"point": hex::encode(point.serialize_xonly())}))
+    }
+
+    fn adaptor_point(&self, base_point: &str, depositor: Point) -> Result<Point> {
+        let base = compressed_point(base_point, "invalid_base_point")?;
+        let (point, _) = bound_point(base, depositor)?;
+        if !is_even(&point) {
+            return Err("odd_adaptor_point");
+        }
+        Ok(point)
     }
 
     pub(crate) fn abort(&mut self) -> Value {
@@ -300,7 +353,7 @@ impl Party {
         &mut self,
         peer_pubkey: &str,
         refund_key: &str,
-        point: &str,
+        base_point: &str,
         spend: Spend,
     ) -> Result<Value> {
         if self.phase.is_some() {
@@ -309,17 +362,19 @@ impl Party {
         let spend = spend.check()?;
         let policy = payout_policy(&self.private_dir)?;
         check_payout(&spend, &policy)?;
-        let adaptor_point = even_point(bytes(point)?)?;
+        let peer_key = compressed_point(peer_pubkey, "invalid_peer_key")?;
+        if peer_key == self.point {
+            return Err("duplicate_signer");
+        }
+        let adaptor_point = match self.role {
+            Role::Depositor => self.adaptor_point(base_point, self.point)?,
+            Role::Counterparty => self.adaptor_point(base_point, peer_key)?,
+        };
         if self.role == Role::Counterparty
             && scalar(self.secret.as_ref().ok_or("unavailable_secret")?)?.base_point_mul()
                 != adaptor_point
         {
             return Err("wrong_adaptor_point");
-        }
-        let peer_key =
-            Point::from_slice(&bytes::<33>(peer_pubkey)?).map_err(|_| "invalid_peer_key")?;
-        if peer_key == self.point {
-            return Err("duplicate_signer");
         }
         // Bitcoin Core's musig() descriptor sorts the compressed keys.
         let mut keys = [self.point, peer_key];
@@ -634,6 +689,7 @@ mod tests {
         depositor: Party,
         counterparty: Party,
         directories: [PathBuf; 2],
+        base_point: String,
         point: String,
         output_key: Point,
         unsigned_tx: String,
@@ -647,10 +703,11 @@ mod tests {
             ];
             let depositor = Party::open(Role::Depositor, directories[0].clone()).unwrap();
             let mut counterparty = Party::open(Role::Counterparty, directories[1].clone()).unwrap();
-            let point = counterparty.new_secret().unwrap()["point"]
-                .as_str()
-                .unwrap()
-                .to_string();
+            let secret = counterparty
+                .new_secret(&hex::encode(depositor.point.serialize()))
+                .unwrap();
+            let [base_point, point] =
+                ["base_point", "point"].map(|name| secret[name].as_str().unwrap().to_string());
             let mut keys = [depositor.point, counterparty.point];
             keys.sort_unstable_by_key(|key| key.serialize());
             let output_key: Point = KeyAggContext::new(keys)
@@ -668,6 +725,7 @@ mod tests {
                 depositor,
                 counterparty,
                 directories,
+                base_point,
                 point,
                 output_key,
                 unsigned_tx: hex::encode(serialize(&tx)),
@@ -691,11 +749,11 @@ mod tests {
             [
                 nonce(
                     self.depositor
-                        .begin(&keys[1], refund_key, &self.point, first),
+                        .begin(&keys[1], refund_key, &self.base_point, first),
                 ),
                 nonce(
                     self.counterparty
-                        .begin(&keys[0], refund_key, &self.point, second),
+                        .begin(&keys[0], refund_key, &self.base_point, second),
                 ),
             ]
         }
@@ -803,6 +861,48 @@ mod tests {
                 .combine(&local, theirs["partial_adaptor_sig"].as_str().unwrap()),
             Err("presignature_journal_unavailable")
         );
+    }
+
+    #[test]
+    fn a_lock_fits_the_swap_of_one_depositor_key() {
+        let mut swap = Swap::new("bound", refund_root(&refund_key(), DELAY).unwrap());
+        let of = |party: &Party, base: &str| {
+            party.swap_point(base).map(|answer| answer["point"].clone())
+        };
+        assert_eq!(
+            of(&swap.depositor, &swap.base_point),
+            Ok(json!(swap.point.clone()))
+        );
+        // Another swap has another key of the depositor, and so another point for the same base.
+        let directory = private_dir("bound-second-depositor");
+        let second = Party::open(Role::Depositor, directory.clone()).unwrap();
+        assert_ne!(of(&second, &swap.base_point), Ok(json!(swap.point.clone())));
+        fs::remove_dir_all(directory).unwrap();
+        // A counterparty could try to make up for the other key in the base, but the base changes the scalar too.
+        let base = compressed_point(&swap.base_point, "").unwrap();
+        let (point, added) = bound_point(base, swap.depositor.point).unwrap();
+        let (_, others) = bound_point(base, second.point).unwrap();
+        let shifted = (base + (added - others).base_point_mul()).unwrap();
+        assert_ne!(bound_point(shifted, second.point).unwrap().0, point);
+        assert_eq!(of(&swap.counterparty, &swap.base_point), Err("wrong_party"));
+
+        // Another base makes a point that this secret does not open, or an odd one, which a lock cannot name.
+        let peer = hex::encode(swap.depositor.point.serialize());
+        let (even, odd): (Vec<Point>, Vec<Point>) = (1..=64)
+            .map(|byte| Scalar::from_slice(&[byte; 32]).unwrap().base_point_mul())
+            .partition(|base| is_even(&bound_point(*base, swap.depositor.point).unwrap().0));
+        for (base, refused) in [
+            (even[0], "wrong_adaptor_point"),
+            (odd[0], "odd_adaptor_point"),
+        ] {
+            let (base, spend) = (hex::encode(base.serialize()), swap.spend());
+            assert_eq!(
+                swap.counterparty.begin(&peer, &refund_key(), &base, spend),
+                Err(refused)
+            );
+        }
+        let odd = hex::encode(odd[0].serialize());
+        assert_eq!(of(&swap.depositor, &odd), Err("odd_adaptor_point"));
     }
 
     #[test]

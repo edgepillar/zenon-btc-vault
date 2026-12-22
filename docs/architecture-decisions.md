@@ -186,7 +186,7 @@ marker for every public nonce it publishes or accepts, and the prototype never
 deletes them. A long-running signer must keep the markers for as long as it uses
 the signing key.
 
-The signer also enforces three things that a careless or hostile coordinator
+The signer also enforces four things that a careless or hostile coordinator
 could otherwise get wrong:
 - **The vault's script tree.** Each signer builds the only allowed tree itself,
   one leaf with the depositor's refund key and the agreed delay, and refuses a
@@ -204,6 +204,11 @@ could otherwise get wrong:
   reads that file, so a depositor that stops after signing still claims the ZNN.
   It must keep the file until the vault output is spent, for a discarded round
   too.
+- **A lock for one swap.** A Zenon lock names an address, an amount and a point,
+  but no vault. A counterparty that used one secret in two swaps with the same
+  depositor could show both the same lock and take both vaults for it. So the
+  counterparty offers only a base point. Both signers derive the point of the
+  lock from it and from the depositor's signing key, which is new in each swap.
 
 `libsecp256k1-zkp` has no tagged release and uses a different adaptor
 construction, so it cannot replace the prototype backend as a drop-in.
@@ -286,7 +291,8 @@ case in a million:
 Before that it checks the lock's terms against the swap's: the amount, the
 token, its own address as the recipient, and the point whose scalar the payout
 reveals. A lock that differs in one of them pays the depositor less than it
-signed for, or nothing.
+signed for, or nothing. The point belongs to this swap alone, so no lock counts
+twice.
 
 The lock must also be buried. A Zenon node drops up to 30 Momentums to follow a
 longer chain. If the depositor signed under a younger lock and the chain
@@ -408,7 +414,9 @@ Each program starts its party's
 [wallet](../research/lane-a-ptlc/wallet/main.go), which signs with a Zenon key
 file and asks the party's own node over JSON-RPC. It uses internal packages of
 go-zenon-v1, so it is built inside the pinned checkout. It refuses to sign for
-Zenon's mainnet, and only one wallet at a time works from a private directory.
+Zenon's mainnet. Only one wallet at a time uses a key, since two would take each
+other's place on the account's chain, so a party needs a key for each swap that
+runs at the same time.
 
 After a crash a program asks for the same operation again. A second lock would
 tie up the same amount once more until it expires. So the wallet writes every
