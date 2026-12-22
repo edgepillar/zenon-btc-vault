@@ -35,7 +35,7 @@ from regtest_taproot import (
 from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
 from vault_evidence.lane_a_timing import (
-    AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
     require_fee_reserve, require_lock_before_signing,
 )
 from withdrawal_authorization import REGTEST_GENESIS
@@ -49,8 +49,12 @@ ZNN = "zts1znnxxxxxxxxxxxxx9z4ulx"
 DEPOSITOR_ADDRESS = "z1qqld5ylup4qfgkjhvfk8j6ezen2d70st96f2pc"
 AGREED_AMOUNT = "12345"
 # The fixture's Bitcoin blocks stand for five seconds each, as in its disclosure budget.
-REFUND_BUDGET = RefundBudget(refund_inclusion_blocks=3, refund_confirmations=1, zenon_claim_seconds=10,
-                             bitcoin_block_seconds=5, tolerance=1e-6)
+REFUND_BUDGET = RefundBudget(lock_confirmations=ZENON_REORG_MOMENTUMS + 1, refund_inclusion_blocks=3,
+                             refund_confirmations=1, zenon_claim_seconds=10, bitcoin_block_seconds=5, tolerance=1e-6)
+
+YOUNG_LOCK = "The Zenon lock is not buried deeply enough to sign"
+# Scenarios in which the lock disappears after the depositor has signed, and how the Zenon side reports it.
+LOCK_GONE = {"late_completion": "reclaimed", "lock_rollback": "rolled_back"}
 
 
 @contextmanager
@@ -247,8 +251,8 @@ def allow_depositor_payout(state, outpoint, sats, script):
 
 
 def check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, budget, genesis=REGTEST_GENESIS):
-    """The depositor signs only under a lock on the agreed terms that outlasts its refund. It refuses one that
-    differs in a single term, and one that barely does not last."""
+    """The depositor signs only under a buried lock on the agreed terms that outlasts its refund. It refuses one that
+    differs in a single term, one that the chain could still drop, and one that barely does not last."""
     def check(lock):
         return require_lock_before_signing(rpc, withdrawal, funding, approved_lock=lock, observe_lock=lambda _: lock,
                                            agreed=agreed, budget=budget, genesis=genesis)
@@ -259,6 +263,7 @@ def check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, budget, ge
         ({"recipient": "z1qxemdeddedxptlcxxxxxxxxxxxxxxxxx6lqady"}, "The Zenon lock pays another address than the depositor's"),
         ({"amount": agreed.amount[:-1]}, "The Zenon lock holds another amount or token"),
         ({"token": "zts1qsrxxxxxxxxxxxxxmrhjll"}, "The Zenon lock holds another amount or token"),
+        ({"lock_height": lock.height - budget.lock_confirmations + 2}, YOUNG_LOCK),
     ):
         require_refusal(lambda: check(replace(lock, **changes)), reason)
     needed = budget.seconds(funding.height + REFUND_DELAY - tip)
@@ -280,7 +285,13 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
     withdrawal = Withdrawal("zenon:1777", "lane-a", lock.ptlc_id, **outpoint, amount_sats=VAULT_SATS,
                             recipient_script_pubkey=recipient_script)
     agreed = AgreedLock(AGREED_AMOUNT, ZNN, DEPOSITOR_ADDRESS, point)
-    check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, REFUND_BUDGET)
+    if scenario == "lock_rollback":
+        # The depositor refuses the new lock. The scenario goes on as if it had signed, to show the consequence.
+        require_refusal(lambda: require_lock_before_signing(
+            rpc, withdrawal, funding, approved_lock=lock, observe_lock=lambda _: lock, agreed=agreed,
+            budget=REFUND_BUDGET), YOUNG_LOCK)
+    else:
+        check_lock_before_signing(rpc, withdrawal, funding, lock, agreed, REFUND_BUDGET)
     spend = unsigned_spend(rpc, outpoint, recipient, funding)
     terms = {"refund_key": refund_key, "point": point, "spend": spend}
     depositor_request = {**terms, "peer_pubkey": counterparty_key}
@@ -371,11 +382,12 @@ def run_bitcoin(rpc, counterparty, executable, depositor_state, point, lock, sce
                     "The confirmed refund differs from the depositor's payout")
             return {"status": "refunded", "height": mined["height"]}
 
-        if scenario == "late_completion":
-            # Bitcoin stalls until the Zenon lock has expired and its locker has reclaimed. Nothing then stops the
-            # counterparty, which still holds the depositor's signature, from taking the BTC as well.
+        if scenario in LOCK_GONE:
+            # Bitcoin stalls until the Zenon lock has expired and its locker has reclaimed, or the Zenon chain drops
+            # the young lock. Nothing then stops the counterparty, which still holds the depositor's signature, from
+            # taking the BTC as well.
             print(json.dumps({"status": "presigned"}), flush=True)
-            require(set(json.loads(sys.stdin.readline(8_193))) == {"reclaimed"}, "Expected the locker's reclaim")
+            require(set(json.loads(sys.stdin.readline(8_193))) == {LOCK_GONE[scenario]}, "Expected the lock to be gone")
         # The private test harness closes the disclosure window before completion.
         # An observer with the final signature can extract from public mempool data.
         budget = DisclosureBudget(funding_confirmations=2, bitcoin_inclusion_blocks=1, payout_confirmations=1,
@@ -446,7 +458,7 @@ def main():
     parser.add_argument("cli", type=Path)
     parser.add_argument("bitcoind", type=Path)
     parser.add_argument("datadir", type=Path)
-    parser.add_argument("scenario", choices=("even", "odd", "refund", "late_completion", "reorg_after_disclosure"))
+    parser.add_argument("scenario", choices=("even", "odd", "refund", *LOCK_GONE, "reorg_after_disclosure"))
     args = parser.parse_args()
     try:
         serve(args.cli, args.bitcoind, args.datadir, args.scenario)

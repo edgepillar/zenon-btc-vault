@@ -19,6 +19,7 @@ import (
 
 	"github.com/0x3639/go-zenon-v1/internal/chain"
 	"github.com/0x3639/go-zenon-v1/internal/common"
+	"github.com/0x3639/go-zenon-v1/internal/consensus/engine"
 	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/0x3639/go-zenon-v1/internal/nom"
 	"github.com/0x3639/go-zenon-v1/internal/pow"
@@ -49,6 +50,7 @@ type signetPilotObservation struct {
 	Recipient    string `json:"recipient"`
 	PointType    uint8  `json:"point_type"`
 	Point        string `json:"point"`
+	LockHeight   uint64 `json:"lock_height"`
 }
 
 type signetPilotOffer struct {
@@ -104,8 +106,9 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 	}()
 
 	// produceAt commits the Momentum of the first slot at or after `at`, once
-	// the wall clock reaches it. Only the refund's reclaim skips ahead; the
-	// isolated node then keeps its own time.
+	// the wall clock reaches it. Only the refund's reclaim skips ahead and, in a
+	// rehearsal, the Momentums that bury the locks; the isolated node then keeps
+	// its own time.
 	step := uint64(n.Consensus().EpochTicker().BlockTime)
 	next := uint64(genesis) + step
 	ahead := false
@@ -256,13 +259,31 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 			stored.ExpirationTime != expiry || stored.Destination != recipient.Address {
 			t.Fatal("the observation must bind the confirmed recipient and expiration")
 		}
+		// The contract's receive of the lock's send block created the lock.
+		contract := s.GetAccountStore(types.PtlcContract)
+		tip, err := contract.Identifier()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var created uint64
+		for height := tip.Height; height > 0 && created == 0; height-- {
+			block, err := contract.ByHeight(height)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if block != nil && block.FromBlockHash == id {
+				if created, _, err = s.GetBlockConfirmationHeight(block.Hash); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		digest := sha256.Sum256(value)
 		return signetPilotObservation{
 			ChainID: frontier.ChainIdentifier, MomentumHash: frontier.Hash.String(), Height: frontier.Height,
 			Timestamp: frontier.TimestampUnix, PtlcID: id.String(), Expiry: expiry,
 			LockSHA256: hex.EncodeToString(digest[:]), Amount: stored.Amount.String(),
 			Token: stored.TokenStandard.String(), Recipient: stored.Destination.String(),
-			PointType: stored.PointType, Point: hex.EncodeToString(stored.PointLock),
+			PointType: stored.PointType, Point: hex.EncodeToString(stored.PointLock), LockHeight: created,
 		}
 	}
 
@@ -351,6 +372,11 @@ func TestVaultLaneASignetPilot(t *testing.T) {
 		return pilotLock{send.Hash, point, expiry, amount}
 	}
 	payoutLock, refundLock := lock(offer.Payout, payoutAmount), lock(offer.Refund, refundAmount)
+	// The depositor signs once no node would drop the locks for a longer chain,
+	// five minutes later. A rehearsal skips the wait.
+	for range engine.LegacyMaxReorgDepth {
+		produceAt(next, rehearsal)
+	}
 	if err := encoder.Encode(map[string]signetPilotObservation{
 		"payout": observe(payoutLock.hash, payoutLock.expiry),
 		"refund": observe(refundLock.hash, refundLock.expiry),
