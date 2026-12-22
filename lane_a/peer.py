@@ -17,8 +17,10 @@ so outside loopback the party listens only with mutual TLS 1.3. Each party
 has a self-signed certificate, the two operators exchange them, and each side
 accepts only the other's exact certificate. A connection authenticates beside
 the one being served and is closed if that takes more than ten seconds, so a
-stranger does not take the peer's turn. Someone who keeps sixteen such
-connections open can still crowd the peer out, which a firewall has to stop.
+stranger does not take the peer's turn. The party holds at most sixteen
+connections, so nobody can use up the files and threads that its own work needs.
+A stranger who keeps that many open can still crowd the peer out, which a
+firewall has to stop.
 `openssl` makes a certificate and its key:
 
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \\
@@ -45,10 +47,11 @@ MAX_LINE = 8_192
 # A peer connection whose next request is not whole after this many seconds
 # is closed.
 PEER_TIMEOUT = 300
-# A connection has this many seconds to authenticate, and the party closes a
-# new one while this many others are still doing so.
+# A connection has this many seconds to authenticate.
 HANDSHAKE_TIMEOUT = 10
-MAX_HANDSHAKES = 16
+# The party closes a new connection while it holds this many, authenticated or
+# not.
+MAX_CONNECTIONS = 16
 PEER_REQUESTS = frozenset({"public_key", "begin", "sign", "combine", "discard"})
 
 
@@ -247,7 +250,7 @@ def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None)
     it waits for its turn, so a stranger cannot take the peer's place.
     """
     serving = threading.Lock()
-    handshakes = threading.BoundedSemaphore(MAX_HANDSHAKES)
+    places = threading.BoundedSemaphore(MAX_CONNECTIONS)
 
     def serve(connection):
         try:
@@ -260,21 +263,23 @@ def listen_for_peers(respond, listener, stopped, timeout=PEER_TIMEOUT, tls=None)
 
     def authenticate(connection):
         try:
-            channel = tls.wrap(connection)
+            serve(tls.wrap(connection))
         except OSError:
-            return
+            pass
         finally:
-            handshakes.release()
-        serve(channel)
+            # Only now, or the peer itself could open any number of connections.
+            places.release()
 
     while not stopped.is_set():
         try:
             connection, _ = listener.accept()
         except OSError:
-            return
+            # Such as too many open files, which can pass. A caller that closes the listener sets `stopped` first.
+            stopped.wait(1)
+            continue
         if tls is None:
             serve(connection)
-        elif handshakes.acquire(blocking=False):
+        elif places.acquire(blocking=False):
             threading.Thread(target=authenticate, args=(connection,), daemon=True).start()
         else:
             connection.close()

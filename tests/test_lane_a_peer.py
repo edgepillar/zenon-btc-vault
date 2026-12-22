@@ -1,3 +1,4 @@
+import errno
 import json
 import os
 from pathlib import Path
@@ -7,10 +8,11 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
-from lane_a.peer import MAX_LINE, PinnedTls, request_peer
+from lane_a.peer import MAX_CONNECTIONS, MAX_LINE, PinnedTls, listen_for_peers, request_peer
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -203,6 +205,29 @@ class ListenTests(unittest.TestCase):
             self.assertEqual((status, output), (2, ""), address)
             self.assertIn("outside loopback the party listens only with", error)
 
+    def test_a_failed_accept_does_not_end_the_listener(self):
+        stopped, failures = threading.Event(), [OSError(errno.EMFILE, "Too many open files")]
+
+        class Listener(socket.socket):
+            def accept(self):
+                if failures:
+                    raise failures.pop()
+                return super().accept()
+
+        with Listener() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            thread = threading.Thread(target=listen_for_peers, args=(lambda line: (line, True), listener, stopped))
+            thread.start()
+            try:
+                self.assertEqual(request_peer(listener.getsockname(), b"answered\n", timeout=10), b"answered\n")
+            finally:
+                stopped.set()
+                # The listener looks at `stopped` after each connection.
+                socket.create_connection(listener.getsockname(), timeout=10).close()
+                thread.join(10)
+        self.assertFalse(thread.is_alive())
+
     def test_a_partial_identity_is_refused(self):
         status, output, error = refused_options("--tls-certificate", "certificate.pem")
         self.assertEqual((status, output), (2, ""))
@@ -279,6 +304,16 @@ class MutualTlsTests(PartyTests):
         started = time.monotonic()
         self.assertEqual(json.loads(self.ask(self.identity("peer")))["result"]["seen"], 1)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_the_peer_cannot_open_any_number_of_connections(self):
+        for connection in [self.dial() for _ in range(MAX_CONNECTIONS)]:
+            self.addCleanup(connection.close)
+        with self.assertRaises(OSError):
+            self.dial()
+
+    def test_a_closed_connection_leaves_its_place_to_the_next(self):
+        for _ in range(MAX_CONNECTIONS + 1):
+            self.assertIn(b"result", self.ask(self.identity("peer")))
 
     def test_a_readable_key_is_refused(self):
         shared = self.keys / "shared.key"
