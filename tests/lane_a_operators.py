@@ -15,7 +15,7 @@ before the program has the answer, and start it again with `--resume`.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import asdict
 from decimal import Decimal
 import json
@@ -90,9 +90,29 @@ def agreed_terms(genesis):
             zenon_claim_seconds=900, bitcoin_block_seconds=1_200))
 
 
+def claim_ports():
+    """Free ports that no other process gets from here. Swaps run side by side, also in the counterparty's network
+    namespace, where this process cannot look. So it keeps the first port of a block bound, and the others belong to it.
+    The blocks lie below the ports that systems use for outgoing connections."""
+    for block in range(20_000, 30_000, 16):
+        with suppress(OSError), socket.socket() as claim:
+            claim.bind(("127.0.0.1", block))
+            for port in range(block + 1, block + 16):
+                if is_free(port):
+                    yield port
+
+
+def is_free(port):
+    with suppress(OSError), socket.create_server(("127.0.0.1", port)):
+        return True
+    return False
+
+
+PORTS = claim_ports()
+
+
 def free_port():
-    with socket.create_server(("127.0.0.1", 0)) as probe:
-        return probe.getsockname()[1]
+    return next(PORTS)
 
 
 def note(event, **fields):
