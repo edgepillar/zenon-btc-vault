@@ -33,14 +33,17 @@ def without_delay(direction, address):
 
 class Regtest(Network):
     chain, poll_seconds, timeout_seconds, wallet_options = "regtest", 0.2, 130, ("-poll", "50ms")
+    # The mining node alone.
+    bitcoin_peers = 1
     terms = agreed_terms(REGTEST_GENESIS)
 
     def __init__(self, *, delay_first_fee, real_momentums=False):
-        """`delay_first_fee` leaves the payout unmined until its fee has been raised. With `real_momentums` the lock
-        needs over five minutes for its confirmations, and the refund must not open in that time."""
+        """`delay_first_fee` leaves the payout unmined until its fee has been raised, and cuts the power of the
+        counterparty's node before that. With `real_momentums` the lock needs over five minutes for its confirmations,
+        and the refund must not open in that time."""
         super().__init__()
         self.delay_first_fee, self.real_momentums = delay_first_fee, real_momentums
-        self.port = free_port()
+        self.port, self.sender = free_port(), None
         if real_momentums:
             self.poll_seconds, self.timeout_seconds, self.wallet_options = 1, 20 * 60, ()
 
@@ -68,6 +71,10 @@ class Regtest(Network):
                      [{self.purse.address: bitcoin_amount(sats)}])
             for block, sats in zip(blocks, PURSE_SATS)])
 
+    def join(self, party):
+        if self.delay_first_fee and party.name == "counterparty":
+            self.sender = party.bitcoin
+
     def payout_fees(self, first, full):
         return (full,) if self.delay_first_fee else (first, full)
 
@@ -75,6 +82,9 @@ class Regtest(Network):
         fees = [round(entry["fees"]["base"] * COIN) for entry in self.rpc.call("getrawmempool", True).values()]
         if self.delay_first_fee and self.terms.first_payout_fee in fees:
             self.rpc.call("generateblock", "raw(51)", [])
+            if self.sender:
+                self.sender.cut_power()
+                self.sender = None
         else:
             self.rpc.call("generatetodescriptor", 1, "raw(51)")
         note("NETWORK_BLOCK", height=self.rpc.call("getblockcount"), fees_before=fees)

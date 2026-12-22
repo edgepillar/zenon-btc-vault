@@ -6,9 +6,11 @@ mutual TLS port. What the other side says about a chain is a hint: each
 program looks it up for itself before it acts on it.
 """
 
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 import fcntl
 import hashlib
+from http.client import HTTPException
 import json
 from math import ceil
 import os
@@ -28,6 +30,9 @@ from regtest_taproot import P2A_SCRIPT, REFUND_DELAY, RELEASE_SEQUENCE, FundingB
 # output, and the CSV refund, in virtual bytes.
 PAYOUT_VSIZE, FEE_CHILD_VSIZE, REFUND_VSIZE = 124, 153, 129
 MAX_WALLET_LINE = 8_192
+# How many Bitcoin peers have to confirm that the party's node has the latest block, unless its configuration says
+# otherwise. Nodes that are connected ping each other every two minutes.
+BITCOIN_PEERS, PEER_SILENCE_SECONDS = 3, 180
 
 
 @dataclass(frozen=True)
@@ -331,9 +336,36 @@ def close_lock(zenon, ptlc_id, act, confirmations, patience):
     return patience.until(step)
 
 
+class OwnNode(BitcoinRPC):
+    """The party's own node. It can restart while the program runs, and until it is ready it counts as down."""
+
+    def _ask(self, method, *params, **options):
+        try:
+            return super().call(method, *params, **options)
+        except (HTTPException, ValueError):
+            raise OSError(f"{method}: the Bitcoin node broke off its answer") from None
+        except RegtestError as error:
+            # A node that stops refuses requests, one that starts first reads its files, and each start makes a new
+            # cookie.
+            if str(error).endswith(("HTTP 401", "HTTP 503", "RPC error -28")):
+                raise OSError(str(error)) from None
+            raise
+
+    def call(self, method, *params, wallet=False, **options):
+        try:
+            return self._ask(method, *params, wallet=wallet, **options)
+        except RegtestError as error:
+            if not wallet or not str(error).endswith("RPC error -18"):
+                raise
+        # The node does not open the party's wallets by itself when it starts.
+        with suppress(RegtestError):
+            self._ask("loadwallet", wallet)
+        return self._ask(method, *params, wallet=wallet, **options)
+
+
 def connect(config, terms, timeout=120):
-    """The party's own node, once it answers, is on the agreed chain and has caught up."""
-    rpc = BitcoinRPC(config["rpc_port"], Path(config["cookie"]))
+    """The party's own node, once it answers and has most of the agreed chain."""
+    rpc = OwnNode(config["rpc_port"], Path(config["cookie"]))
     deadline = time.monotonic() + timeout
     while True:
         try:
@@ -356,9 +388,19 @@ def open_wallet(rpc, name, *, blank=False):
         rpc.call("createwallet", name, False, blank)
 
 
-def require_peers(rpc):
-    """A node without peers neither spreads a transaction nor learns of one."""
-    require_by_now(rpc.call("getconnectioncount") > 0, "The Bitcoin node has no peers")
+def require_in_step(rpc, wanted):
+    """The node has every block that its peers know, and `wanted` peers have shown it their chain.
+
+    A node that was off or cut off still shows the chain of that time. It would hide that the refund has become
+    possible, or that a block holds it. A peer that the node did not choose itself does not count, since anyone can
+    connect to it and keep newer blocks to themselves.
+    """
+    chain, now = rpc.call("getblockchaininfo"), time.time()
+    require_by_now(chain["headers"] == chain["blocks"], "The Bitcoin node lacks the latest blocks")
+    # A new peer has shown nothing yet. One that got the last blocks from this node does not announce them in return.
+    count = sum(not peer["inbound"] and now - peer["lastrecv"] <= PEER_SILENCE_SECONDS and
+                peer["synced_headers"] >= chain["blocks"] - REFUND_DELAY for peer in rpc.call("getpeerinfo"))
+    require_by_now(count >= wanted, "Too few peers confirm the Bitcoin node's chain")
 
 
 def confirmed_output(rpc, outpoint):
@@ -392,8 +434,21 @@ class ChainWatch:
         """The height of the last block that `find` read."""
         return self._start + len(self._blocks) - 1
 
+    @property
+    def tip_time(self):
+        """When that block was made, by its miner's clock."""
+        return self._blocks[-1][2]
+
+    def _in_chain(self, block):
+        try:
+            return self._rpc.call("getblockheader", block)["confirmations"] > 0
+        except RegtestError as error:
+            # A node that crashed can have lost its last blocks. It gets them again from its peers.
+            require(str(error).endswith("RPC error -5"), str(error))
+            return False
+
     def _read_blocks(self):
-        while self._blocks and self._rpc.call("getblockheader", self._blocks[-1][0])["confirmations"] < 1:
+        while self._blocks and not self._in_chain(self._blocks[-1][0]):
             self._blocks.pop()
         while self.tip < self._rpc.call("getblockcount"):
             block = self._rpc.call("getblock", self._rpc.call("getblockhash", self.tip + 1), 1)
@@ -401,12 +456,12 @@ class ChainWatch:
                 # The chain has changed since the last call.
                 self._blocks.pop()
             else:
-                self._blocks.append((block["hash"], frozenset(block["tx"])))
+                self._blocks.append((block["hash"], frozenset(block["tx"]), block["time"]))
 
     def find(self, txid):
         """The height and hash of the block that holds `txid`, or None."""
         self._read_blocks()
-        for height, (block, txids) in enumerate(self._blocks, start=self._start):
+        for height, (block, txids, _) in enumerate(self._blocks, start=self._start):
             if txid in txids:
                 return height, block
         return None

@@ -1,4 +1,5 @@
 import json
+import time
 import unittest
 from unittest.mock import patch
 
@@ -50,7 +51,7 @@ class DepositorTestCase(ProgramTestCase):
 
     def start(self, record, *, lag=None):
         config = {"state": str(self.state), "signer": "signer", "peer": ["host", 1], "zenon_lag_seconds": lag,
-                  "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
+                  "bitcoin_peers": 1, "poll_seconds": 0, "tls": {"certificate": "", "key": "", "peer": ""}}
         return Depositor(config, TERMS, self.zenon, record)
 
     def pay_out(self):
@@ -120,7 +121,7 @@ class DepositorTests(DepositorTestCase):
     def test_a_lock_that_is_gone_or_cannot_be_seen_gets_no_signature(self):
         for problem, reason in (
             (lambda: setattr(self.zenon, "open", False), "The Zenon node does not hold the lock"),
-            (lambda: setattr(self.bitcoin, "peers", 0), "The Bitcoin node has no peers"),
+            (lambda: setattr(self.bitcoin, "peers", []), "Too few peers confirm the Bitcoin node's chain"),
         ):
             with self.subTest(reason=reason):
                 self.again()
@@ -177,6 +178,47 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual(self.program().run()["txid"], refund(50_000))
         fees = [FIRST_FEE * 2 ** step for step in range(6)] + [50_000]
         self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in fees])
+
+    def test_blocks_from_before_the_refund_do_not_raise_its_fee(self):
+        """The node was away for half a day, and reads the blocks of that time one after the other."""
+        self.answers["lock"] = OSError("gone")
+
+        def catch_up():
+            self.bitcoin.mine(at=1_800_000_000)
+        now = 1_800_040_000
+        self.enter(patch("lane_a.depositor.time.time", side_effect=lambda: now))
+        self.steps = [lambda: [self.bitcoin.mine(at=1_800_000_000) for _ in range(5)], *[catch_up] * 60,
+                      lambda: self.bitcoin.mine(at=now + 1), lambda: self.bitcoin.mine(refund(2 * FIRST_FEE))]
+        self.assertEqual(self.program().run()["txid"], refund(2 * FIRST_FEE))
+        self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 2 * FIRST_FEE)])
+
+    def test_a_block_from_the_future_does_not_raise_the_fee_again_and_again(self):
+        """The clock of its miner runs ahead, as the rules of Bitcoin allow."""
+        self.answers["lock"] = OSError("gone")
+
+        def mine_ahead(*txids):
+            self.bitcoin.mine(*txids, at=time.time() + 3_600)
+        self.steps = [lambda: [mine_ahead() for _ in range(5)], None, None, mine_ahead, None, None,
+                      lambda: mine_ahead(refund(2 * FIRST_FEE))]
+        self.assertEqual(self.program().run()["txid"], refund(2 * FIRST_FEE))
+        self.assertEqual(self.bitcoin.sent, [f"raw-{refund(fee)}" for fee in (FIRST_FEE, 2 * FIRST_FEE)])
+
+    def test_after_a_crash_of_its_node_the_peers_hear_of_the_refund_again(self):
+        self.answers["lock"] = OSError("gone")
+        self.steps = [self.mature, self.bitcoin.announced.clear,
+                      lambda: self.assertEqual(self.bitcoin.announced, [refund(FIRST_FEE)]),
+                      lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual((self.program().run()["txid"], len(self.reasons("REFUND_SENT"))), (refund(FIRST_FEE), 1))
+
+    def test_a_crash_of_its_node_does_not_end_the_signing(self):
+        def crash():
+            self.steps.insert(0, self.bitcoin.crash())
+            return {"pubnonce": "b0" * 66, "partial_adaptor_sig": "b1" * 32}
+        self.answers["round"] = crash
+        self.steps = [self.pay_out, lambda: self.zenon.advance(30)]
+        self.assertEqual(self.program().run()["status"], "claimed")
+        self.assertEqual((self.reasons("WAITING"), self.reasons("SIGNING_STOPPED")),
+                         (["No block holds the unspent vault"], []))
 
     def test_an_earlier_refund_counts_too(self):
         self.answers["lock"] = OSError("gone")
@@ -255,6 +297,14 @@ class FundingTests(DepositorTestCase):
         self.steps = [self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.start(self.reopened()).run()["status"], "claimed")
         self.assertEqual((self.bitcoin.sent, self.asked.count("hello")), (["raw-funding"], 1))
+
+    def test_after_a_crash_of_its_node_the_peers_hear_of_the_funding_again(self):
+        # While the node still lacks its last blocks, it refuses the funding.
+        self.bitcoin.refusals = [False, True]
+        self.steps = [self.bitcoin.announced.clear, None,
+                      lambda: self.assertEqual(self.bitcoin.announced, ["funding"]), self.confirm, self.pay_out,
+                      lambda: self.zenon.advance(30)]
+        self.assertEqual((self.start(self.record()).run()["status"], self.bitcoin.sent), ("claimed", ["raw-funding"]))
 
     def test_without_a_view_of_the_zenon_chain_it_does_not_begin(self):
         self.zenon.go_down()

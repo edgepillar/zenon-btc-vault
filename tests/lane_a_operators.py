@@ -11,8 +11,9 @@ programs, node and files belong to another user in another network namespace.
 The Go test runs an isolated Zenon network and starts one of the two modules.
 It gives each party a Zenon node of its own, and each new Zenon account what
 the swap needs. `tests.lane_a_zenon_daemons` can do the same without the test. A
-scenario can kill a program when its wallet has carried out a request and before
-the program has the answer, and start it again with `--resume`.
+scenario can end everything that a party runs when its wallet has carried out a
+request and before the party's program has the answer, as a power cut does. The
+program then starts again with `--resume`.
 """
 
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -29,7 +30,7 @@ import tempfile
 import threading
 import time
 
-from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, Terms
+from lane_a.swap import BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, Terms
 from lane_a.timing import (
     TAPROOT_DUST_SATS, ZENON_REORG_MOMENTUMS, DisclosureBudget, RefundBudget, unpinnable_fee,
 )
@@ -140,6 +141,8 @@ class Network:
 
     # Nobody races against the next blocks, so a network that makes its own can hurry.
     hurried = True
+    # How many peers have to confirm a party's chain.
+    bitcoin_peers = BITCOIN_PEERS
     # How the Zenon wallets look at the chain, if its Momentums come faster than usual.
     wallet_options = ()
 
@@ -158,21 +161,40 @@ class Network:
         return 2 * self.terms.feerate
 
 
-@contextmanager
-def bitcoin_node(operator, enter, bitcoind, network, options):
-    """One operator's node. It yields the node's RPC port and cookie."""
-    datadir, port = operator.home / "bitcoin", free_port()
-    operator.run("mkdir", "-m", "700", str(datadir))
-    network.prepare(operator, datadir)
-    command = [*enter, str(bitcoind), f"-{network.chain}", f"-datadir={datadir}", "-server", "-listenonion=0",
-               "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={port}", "-printtoconsole=0", *options]
-    with subprocess.Popen(command, cwd="/", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
-        try:
-            yield port, datadir / network.chain / ".cookie"
-        finally:
-            if process.poll() is None:
-                kill(operator, datadir / network.chain / "bitcoind.pid", "TERM")
-            process.wait(timeout=300)
+class Service:
+    """A node that an operator runs until the swap is over."""
+
+    def __init__(self, name, operator, enter, command, stderr=None):
+        self._operator, self._pid_file, self._stderr = operator, operator.home / f"{name}.pid", stderr
+        self._command = [*enter, "sh", "-c", 'echo $$ > "$1"; shift; exec "$@"', "sh", str(self._pid_file), *command]
+
+    def start(self):
+        self.process = subprocess.Popen(self._command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                        stderr=self._stderr)
+
+    def stop(self, signal="TERM"):
+        if self.process.poll() is None:
+            kill(self._operator, self._pid_file, signal)
+        self.process.wait(timeout=300)
+
+    def cut_power(self):
+        """Ends the node at once, and starts it again on what its disk holds."""
+        self.stop("KILL")
+        self.start()
+
+
+class Bitcoind(Service):
+    """One operator's Bitcoin node, with the port and the cookie of its RPC."""
+
+    def __init__(self, operator, enter, bitcoind, network, options):
+        datadir, self.rpc_port = operator.home / "bitcoin", free_port()
+        self.cookie = datadir / network.chain / ".cookie"
+        operator.run("mkdir", "-m", "700", str(datadir))
+        network.prepare(operator, datadir)
+        super().__init__("bitcoind", operator, enter, [
+            str(bitcoind), f"-{network.chain}", f"-datadir={datadir}", "-server", "-listenonion=0",
+            "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1", f"-rpcport={self.rpc_port}", "-printtoconsole=0", *options],
+            subprocess.DEVNULL)
 
 
 class Purse:
@@ -241,14 +263,13 @@ class Party:
             self._output([*self.enter, *command, "-receive", node["payment"]], "Zenon wallet")
         return command if kill_at is None else self.python("-c", TAP, kill_at, str(self.mark), *command)
 
-    def configure(self, network, node, other, **settings):
+    def configure(self, network, other, **settings):
         """The operator's files. From the other operator come only its certificate and the terms."""
-        self.rpc_port, self.cookie = node
         write = self.operator.write
         self.config = write("config.json", json.dumps({
             "terms": str(write("terms.json", json.dumps(asdict(network.terms)))), "state": str(self.state),
-            "signer": str(self.signer), "rpc_port": self.rpc_port, "cookie": str(self.cookie),
-            "poll_seconds": network.poll_seconds, "tls": {
+            "signer": str(self.signer), "rpc_port": self.bitcoin.rpc_port, "cookie": str(self.bitcoin.cookie),
+            "poll_seconds": network.poll_seconds, "bitcoin_peers": network.bitcoin_peers, "tls": {
                 "certificate": str(self.certificate), "key": str(self.key),
                 "peer": str(write("peer.pem", other.operator.read(other.certificate.name)))}, **settings}))
 
@@ -281,7 +302,8 @@ class Party:
                   "port, cookie, method, params, options = json.loads(sys.argv[1]);"
                   "result = BitcoinRPC(port, pathlib.Path(cookie)).call(method, *params, **options);"
                   "print(json.dumps(result, default=str))")
-        request = json.dumps([self.rpc_port, str(self.cookie), method, params, {"timeout": 60, **options}])
+        request = json.dumps([self.bitcoin.rpc_port, str(self.bitcoin.cookie), method, params,
+                              {"timeout": 60, **options}])
         return json.loads(self._output([*self.enter, *self.python("-c", script, request)], "node"))
 
     def balance(self):
@@ -310,8 +332,8 @@ class Zenon:
         the account still has to receive."""
         yield [self._ask("fund", party=party.name, address=party.account, amount=amount) for party, amount in funds]
 
-    def restart(self, party):
-        """The node of a party whose program was killed stays up. The Go tests of the wallet take it away."""
+    def cut_power(self, party):
+        """The party's node stays up. The Go tests of the wallet take it away."""
 
     def skip(self, seconds):
         """Lets time pass at once, if it can. Returns whether it did."""
@@ -337,12 +359,15 @@ def operators(network, signer, bitcoind, zenon=None, kills=None):
         if host.user:
             require_apart(depositor.operator, counterparty.operator, depositor.state)
 
-        def node(owner, enter, program, options):
-            return stack.enter_context(bitcoin_node(owner, enter, program, network, options))
-        port, cookie = node(owners[0], (), bitcoind, ["-disablewallet=1", *network.outsider_options(host)])
-        network.open(BitcoinRPC(port, cookie))
-        nodes = [node(owners[1], (), bitcoind, network.party_options("127.0.0.1")),
-                 node(owners[2], host.enter, host.bitcoind, network.party_options(host.runner))]
+        def bitcoin(owner, enter, program, options):
+            node = Bitcoind(owner, enter, program, network, options)
+            node.start()
+            stack.callback(node.stop)
+            return node
+        outsider = bitcoin(owners[0], (), bitcoind, ["-disablewallet=1", *network.outsider_options(host)])
+        network.open(BitcoinRPC(outsider.rpc_port, outsider.cookie))
+        depositor.bitcoin = bitcoin(owners[1], (), bitcoind, network.party_options("127.0.0.1"))
+        counterparty.bitcoin = bitcoin(owners[2], host.enter, host.bitcoind, network.party_options(host.runner))
         address = [host.address, free_port()]
         wallets = [None, None]
         if zenon:
@@ -352,8 +377,8 @@ def operators(network, signer, bitcoind, zenon=None, kills=None):
             zenon_nodes = stack.enter_context(zenon.nodes(network, owners[0], host, funds))
             wallets = [party.open_wallet(network, zenon_node, kills.get(party.name))
                        for (party, _), zenon_node in zip(funds, zenon_nodes)]
-        depositor.configure(network, nodes[0], counterparty, peer=address, zenon_wallet=wallets[0])
-        counterparty.configure(network, nodes[1], depositor, listen=address, zenon_wallet=wallets[1])
+        depositor.configure(network, counterparty, peer=address, zenon_wallet=wallets[0])
+        counterparty.configure(network, depositor, listen=address, zenon_wallet=wallets[1])
         for party in (depositor, counterparty):
             network.join(party)
         note("OPERATORS", counterparty=host.address, user=host.user)
@@ -385,11 +410,14 @@ def run_programs(network, pool, zenon, scenario, deadline, depositor, counterpar
         require((outcome is None) == (kill_at is not None), f"The {party.name}'s program outlived the scenario's kill")
         if outcome is None:
             note("PROGRAM_KILLED", party=party.name, at=kill_at)
-            zenon.restart(party)
+            party.bitcoin.cut_power()
+            zenon.cut_power(party)
             if scenario in RECLAIMED:
                 # Nobody can complete the payout now. What is left is to wait for blocks.
                 network.hurried = True
             if scenario == "refund":
+                # The depositor's program goes on while its node is away.
+                depositor.bitcoin.cut_power()
                 wait([deposit])
             outcome = run_program(party, deadline, "--resume")
         return outcome

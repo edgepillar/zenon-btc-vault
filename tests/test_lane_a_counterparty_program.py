@@ -37,7 +37,7 @@ class CounterpartyTestCase(ProgramTestCase):
 
     def program(self, record=None, **values):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
-                  "tls": {"certificate": "", "key": "", "peer": ""}}
+                  "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
         if record is None:
             record = self.record(sponsor=SPONSOR, sponsor_sats=20_000, full_fee=FULL_FEE, **values)
         self.bitcoin.locked_coins = [SPONSOR]
@@ -232,6 +232,19 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual((self.bitcoin.sent, self.bitcoin.locked_coins), ([], []))
         # A later start of the program has no payout left that it could send.
         self.assertEqual((self.opened["payout"], self.opened["gave_up"]), (None, TOO_LATE))
+
+    def test_after_an_outage_its_node_first_has_to_know_the_latest_blocks(self):
+        """The power went before the payout was out. The node starts with the chain of that time, in which there still
+        is time for the payout, but the refund is in a block by now."""
+        def catch_up():
+            self.bitcoin.peers = [{}]
+            self.bitcoin.mine_empty(4)
+            self.bitcoin.mine("refund-1")
+        self.bitcoin.mine()
+        self.bitcoin.peers = [{"synced_headers": -1}]
+        self.steps = [None, catch_up, self.bitcoin.mine, *self.reclaim_steps()]
+        self.assertEqual((self.resume()["reason"], self.bitcoin.sent, self.opened.get("sent")), (REFUNDED, [], None))
+        self.assertEqual(self.reasons("WAITING"), ["Too few peers confirm the Bitcoin node's chain", YOUNG_REFUND])
 
     def test_a_node_that_refuses_the_payout_has_not_spread_the_secret(self):
         self.bitcoin.mine()

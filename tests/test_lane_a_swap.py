@@ -1,16 +1,20 @@
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from lane_a.swap import (
-    ChainWatch, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet, close_lock,
-    compressed_key, hexadecimal, payout_transaction, taproot_script, transaction_id,
+    ChainWatch, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet,
+    close_lock, compressed_key, hexadecimal, payout_transaction, require_in_step, taproot_script, transaction_id,
 )
+from lane_a.timing import NotYet
 from regtest import RegtestError
 from tests.lane_a_fakes import OUTPOINT, PTLC_ID, TERMS, FakeBitcoin, FakeZenon
 
@@ -186,6 +190,86 @@ class CloseLockTests(unittest.TestCase):
         self.assertEqual((block, zenon.closings, steps), ("unlock-2", 2, []))
 
 
+class OwnNodeTests(unittest.TestCase):
+    def test_a_node_that_restarts_counts_as_down(self):
+        answers = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                status, body = answers.pop(0)
+                self.send_response(status)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(body.encode())
+
+            def log_message(self, *_):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server, tempfile.TemporaryDirectory() as directory:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+            cookie = Path(directory) / ".cookie"
+            node = OwnNode(server.server_port, cookie)
+            # It has not written its cookie yet.
+            with self.assertRaises(OSError):
+                node.call("getblockcount")
+            cookie.write_text("user:password", encoding="ascii")
+            for status, body, error in (
+                (401, "", OSError), (503, "", OSError), (200, '{"error": {"code": -28}}', OSError),
+                (200, '{"result": [1, 2', OSError), (500, "", RegtestError),
+                (200, '{"error": {"code": -5}}', RegtestError),
+            ):
+                with self.subTest(status=status, body=body), self.assertRaises(error):
+                    answers.append((status, body))
+                    node.call("getblockcount")
+            answers.append((200, '{"result": 7}'))
+            self.assertEqual(node.call("getblockcount"), 7)
+            server.shutdown()
+
+    def test_a_wallet_that_the_node_has_not_opened_is_opened_first(self):
+        opened, calls = set(), []
+
+        def answer(_, method, *params, wallet=False):
+            calls.append(method)
+            if method == "loadwallet":
+                if params[0] in opened or params[0] == "missing":
+                    raise RegtestError("loadwallet: RPC error -35")
+                opened.add(params[0])
+            elif wallet and wallet not in opened:
+                raise RegtestError(f"{method}: RPC error -18")
+            elif method == "broken":
+                raise RegtestError("broken: RPC error -4")
+            return method
+        node = OwnNode(1, None)
+        with patch("lane_a.swap.BitcoinRPC.call", answer):
+            for _ in range(2):
+                self.assertEqual(node.call("getnewaddress", wallet="depositor"), "getnewaddress")
+            self.assertEqual(calls, ["getnewaddress", "loadwallet", "getnewaddress", "getnewaddress"])
+            for method, wallet, reason in (("getnewaddress", "missing", "-18"), ("broken", "depositor", "-4")):
+                with self.subTest(method=method), self.assertRaisesRegex(RegtestError, reason):
+                    node.call(method, wallet=wallet)
+            # Another refusal is final, and the node is not asked twice.
+            self.assertEqual(calls.count("broken"), 1)
+
+    def test_peers_that_it_chose_have_to_know_its_chain(self):
+        def check(*peers, wanted=1, missing=0):
+            bitcoin = FakeBitcoin()
+            bitcoin.peers, bitcoin.missing = peers, missing
+            require_in_step(bitcoin, wanted)
+        new, silent, stranger = {"synced_headers": -1}, {"lastrecv": time.time() - 600}, {"inbound": True}
+        check({})
+        check(new, {}, silent, stranger, {}, wanted=2)
+        # This one got the last blocks from the node, and another one is far behind itself.
+        check({"synced_headers": 95})
+        for peers, wanted in (((), 1), ((new,), 1), ((silent,), 1), ((stranger,), 1), (({"synced_headers": 94},), 1),
+                              (({}, new, silent, stranger), 2)):
+            with self.subTest(peers=peers), self.assertRaisesRegex(NotYet, "Too few peers"):
+                check(*peers, wanted=wanted)
+        with self.assertRaisesRegex(NotYet, "lacks the latest blocks"):
+            check({}, {}, missing=1)
+
+
 class ChainWatchTests(unittest.TestCase):
     def test_it_follows_a_reorganization(self):
         bitcoin = FakeBitcoin()
@@ -200,6 +284,19 @@ class ChainWatchTests(unittest.TestCase):
         self.assertEqual((watch.find("a")[0], watch.find("b"), watch.tip), (100, None, 103))
         bitcoin.reorganize(2)
         self.assertEqual((watch.find("a")[0], watch.tip), (100, 101))
+
+    def test_a_node_that_crashed_gets_its_last_block_again(self):
+        bitcoin = FakeBitcoin()
+        bitcoin.mine("a")
+        watch = ChainWatch(bitcoin, 101)
+        self.assertEqual(watch.find("a")[0], 102)
+        restore = bitcoin.crash()
+        self.assertEqual((watch.find("a"), watch.tip), (None, 101))
+        restore()
+        self.assertEqual((watch.find("a")[0], watch.tip), (102, 102))
+        with patch.object(FakeBitcoin, "getblockheader", side_effect=RegtestError("getblockheader: RPC error -1")), \
+                self.assertRaisesRegex(RegtestError, "-1"):
+            watch.find("a")
 
     def test_only_a_missing_entry_means_that_nothing_is_pending(self):
         bitcoin = FakeBitcoin()
