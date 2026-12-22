@@ -452,10 +452,15 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 		t.Fatalf("the node holds %d pending blocks", len(pending))
 	}
 	chain.AccountPool().RestoreUncommitted(nothing)
-	// The second lock has no place yet, but the first block could still come from somewhere.
-	if answer := <-locker.send("find_lock", second.fields); answer["unavailable"] == nil {
-		t.Fatalf("the wallet has signed a lock and says: %v", answer)
+	// Neither lock is there. But the node may have the first block when the connection breaks, and then the second one
+	// could follow.
+	chain.gate.set(whenPublishing(func(func(http.ResponseWriter)) {}))
+	for _, lock := range []laneALock{first, second} {
+		if answer := <-locker.send("find_lock", lock.fields); answer["unavailable"] == nil {
+			t.Fatalf("the wallet has signed a lock and says: %v", answer)
+		}
 	}
+	chain.gate.set(nil)
 	for i, lock := range []laneALock{first, second} {
 		if found := locker.insist("find_lock", lock.fields)["ptlc_id"]; found != pending[i].Hash.String() {
 			t.Fatalf("lock %s has become %v", pending[i].Hash, found)
