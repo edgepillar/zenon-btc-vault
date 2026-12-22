@@ -290,12 +290,17 @@ test took 4,487 seconds, and fees came to 424 sats.
 ## Next run
 
 ```sh
-gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mode=refund
+gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mode=restarts
 ```
 
 The mode `payout` runs a swap without a crash. `restarts`, `refund` and
 `lost_lock` kill a program on the way, and `check` starts the nodes and spends
-nothing. The vault holds 670 sats, and the agreed feerate is 0.25 sat/vB. A swap
-needs about 830 sats at the pilot's address, and most of them come back.
+nothing. In `payout` and `restarts` the Zenon side is now a
+[private network](../tests/lane_a_zenon_daemons.py) of go-zenon-v1's own daemon.
+The other two stay with the Go test, since only that can skip the twelve hours
+until a lock expires.
+
+The vault holds 670 sats, and the agreed feerate is 0.25 sat/vB. A swap needs
+about 830 sats at the pilot's address, and most of them come back.
 The [regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
 same amounts on each pull request that touches them.

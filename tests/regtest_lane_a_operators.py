@@ -16,9 +16,9 @@ import time
 
 from regtest import COIN, RegtestError, bitcoin_amount, require, synthetic_wif
 from tests.lane_a_operators import (
-    RECLAIMED, SCENARIOS, Network, Purse, Zenon, agreed_terms, free_port, note, rising, run_swap, wait_until,
+    SCENARIOS, Network, Purse, agreed_terms, free_port, note, rising, run_swap, wait_until,
 )
-from tests.lane_a_zenon_daemons import ZenonDaemons
+from tests.lane_a_zenon_daemons import zenon_network
 from withdrawal_authorization import REGTEST_GENESIS
 
 BLOCK_SECONDS = 5
@@ -110,10 +110,9 @@ def main():
     parser.add_argument("scenario", choices=SCENARIOS)
     args = parser.parse_args()
     try:
-        require(not args.zenon_daemon or args.scenario not in RECLAIMED, "No lock can expire on a network of daemons")
+        zenon = zenon_network(args.zenon_wallet, args.zenon_daemon, args.scenario)
         run_swap(Regtest(delay_first_fee=args.scenario == "payout", real_momentums=bool(args.zenon_daemon)),
-                 args.signer, args.bitcoind, ZenonDaemons(args.zenon_wallet, args.zenon_daemon) if args.zenon_daemon
-                 else Zenon(args.zenon_wallet), args.scenario)
+                 args.signer, args.bitcoind, zenon, args.scenario)
     except (RegtestError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         detail = str(error) if isinstance(error, RegtestError) else type(error).__name__
         parser.exit(1, f"Lane A operators failed: {detail}\n")

@@ -103,7 +103,11 @@ class FakeParty:
             raise RegtestError("no answer")
         if method == "listwalletdir":
             return {"wallets": [{"name": name, "warnings": []} for name in self.wallets]}
-        assert method == "sendall" and wallet in self.wallets
+        assert wallet in self.wallets
+        if method == "listunspent":
+            # Bitcoin Core's `sendall` takes a coin that no block holds yet only by name.
+            return [{"txid": "coin", "vout": 1, "confirmations": 0, "safe": False}] if params == (0,) else []
+        assert method == "sendall" and params[4] == {"inputs": [{"txid": "coin", "vout": 1}]}
         self.sent = params[0]
         return {"txid": f"{self.name}'s txid"}
 

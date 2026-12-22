@@ -9,7 +9,9 @@ name: Lane A Signet pilot
 # peers of its own. `check` stops there. Each other mode runs one Lane A swap
 # between the two operators' programs: its Bitcoin side on Signet, paid from
 # the pilot's coins, and its Zenon side on an isolated go-zenon-v1 network, where
-# each party has a node and a wallet of its own.
+# each party has a node and a wallet of its own. The swaps with a payout run on
+# go-zenon-v1's own daemons. In the others a lock of twelve hours has to expire,
+# and only a Go test can skip that time.
 on:
   workflow_dispatch:
     inputs:
@@ -65,11 +67,11 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           cargo +1.96.0 build --locked
           printf 'LANE_A_ADAPTOR_CLI=%s\n' "$CARGO_TARGET_DIR/debug/lane-a-adaptor" >> "$GITHUB_ENV"
-      - name: Build the parties' Zenon wallet
+      - name: Build the parties' Zenon wallet and node
         if: inputs.mode != 'check'
-        timeout-minutes: 8
+        timeout-minutes: 10
         working-directory: zenon-source
-        run: bash ../.github/scripts/lane-a-wallet.sh
+        run: bash ../.github/scripts/lane-a-wallet.sh --daemon
       - name: Prepare the Signet data directory
         shell: bash
         run: |
@@ -113,8 +115,23 @@ jobs:
         run: |
           umask 077
           python3 -B -m tests.signet_lane_a_operators "$LANE_A_ADAPTOR_CLI" "$LANE_A_BITCOIND" "$SIGNET_DATA" check
-      - name: Run the Lane A swap on Signet
-        if: inputs.mode != 'check'
+      - name: Run a Lane A swap with a payout on Signet
+        if: inputs.mode == 'payout' || inputs.mode == 'restarts'
+        timeout-minutes: 335
+        shell: bash
+        env:
+          # The descriptor of the pilot's Signet coins, with their key.
+          LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+          LANE_A_SIGNET_SCENARIO: ${{ inputs.mode }}
+        run: |
+          umask 077
+          mkdir -p "$RUNNER_TEMP/pilot/node-tmp"
+          export TMPDIR="$RUNNER_TEMP/pilot/node-tmp"
+          timeout --kill-after=30s 330m python3 -B -m tests.signet_lane_a_operators --zenon-wallet "$LANE_A_WALLET" \
+            --zenon-daemon "$LANE_A_ZNND" "$LANE_A_ADAPTOR_CLI" "$LANE_A_BITCOIND" "$SIGNET_DATA" \
+            "$LANE_A_SIGNET_SCENARIO" 2>&1 | tee "$RUNNER_TEMP/pilot/pilot.log"
+      - name: Run a Lane A swap without a payout on Signet
+        if: inputs.mode == 'refund' || inputs.mode == 'lost_lock'
         timeout-minutes: 335
         shell: bash
         env:
@@ -140,5 +157,5 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: lane-a-signet-pilot
-          path: ${{ runner.temp }}/pilot/pilot.jsonl
+          path: ${{ runner.temp }}/pilot/pilot.*
           if-no-files-found: ignore
