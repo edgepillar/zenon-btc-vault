@@ -1,8 +1,9 @@
 # Lane A Signet pilots
 
-On 21 and 22 December 2026 the Lane A adaptor swap ran its Bitcoin leg on the
-public Signet three times. Bitcoin Core 32.1 followed the default Signet from a CI
-runner. In each run one funding transaction paid two Taproot MuSig2 vaults.
+On 21 and 22 December 2026 the Lane A adaptor swap ran its Bitcoin leg on
+the public Signet three times. Bitcoin Core 32.1 followed the default Signet
+from a CI runner. In each run one funding transaction paid two Taproot
+MuSig2 vaults.
 The first vault paid out through a zero-fee TRUC parent and its P2A fee
 child, and the scalar in the confirmed witness opened the Zenon lock. In the
 second vault the counterparty withheld its completion, and the depositor's
@@ -42,7 +43,7 @@ repository secret `LANE_A_SIGNET_FUNDING`. A faucet paid that coin's address
 The Zenon leg runs on an isolated go-zenon-v1 node at `124b4ced`:
 - chain ID 1777, one producer and no peers;
 - a Momentum at each 10-second slot once the wall clock reaches it;
-- three-hour PTLC locks.
+- PTLC locks of three hours in the first two pilots and twelve in the third.
 
 go-zenon-v1 follows Zenon's mainnet, which has no public testnet, and
 mainnet ZNN is out of scope.
