@@ -61,25 +61,26 @@ from withdrawal_authorization import REGTEST_GENESIS
 ZENON_CHAIN_ID = 1777
 # A Signet faucet hands out about 10,000 sats, and Signet's fees stay near
 # 1 sat/vB, so the pilot pays 2 sat/vB or a little more and keeps every
-# output well above the 330-sat dust limit of a Taproot output. One run
-# funds two vaults and the sponsor coin, about 7,500 sats with the fee, and
-# returns all but the fees to the pilot's coin.
-VAULT_SATS = 2_500
-SPONSOR_SATS = 2_000
+# output above the 330-sat dust limit of a Taproot output, also once its
+# return has paid its own fee. One run funds two vaults and the sponsor coin,
+# about 4,800 sats with the fee. All but the fees, which come to about 2,500
+# sats, returns to the pilot's address, so a faucet's coin pays for three runs.
+VAULT_SATS = 1_200
+SPONSOR_SATS = 1_700
 FUNDING_FEE_RATE = 2
 # The package of the TRUC parent and its P2A child is about 280 vB. The first
 # child pays little more than the 1 sat/vB that older nodes ask for, and its
-# replacement about four times as much.
+# replacement more than three times as much.
 CHILD_FEE_SATS = 300
-BUMPED_FEE_SATS = 1_200
+BUMPED_FEE_SATS = 1_000
 # The first package's time to reach the network before the fee bump.
 RELAY_SECONDS = 60
 # The CSV refund's script-path spend is about 130 vB.
 REFUND_FEE_SATS = 300
-FEE_MARGIN_SATS = 1_000
+FEE_MARGIN_SATS = 900
 NEEDED_SATS = 2 * VAULT_SATS + SPONSOR_SATS + FEE_MARGIN_SATS
-# What the first pilot left at its address: change, payout, relayer and refund.
-REHEARSAL_COINS = (1_518, 2_776, 1_176, 2_700)
+# What the second pilot left at its address: relayer, refund and payout.
+REHEARSAL_COINS = (576, 2_200, 2_276)
 # The payout budget: the package should confirm within three Signet blocks,
 # planned at twice the ten-minute target each, and the recipient then has a
 # quarter of an hour for the Zenon unlock.
