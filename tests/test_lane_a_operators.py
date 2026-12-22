@@ -1,11 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from decimal import Decimal
 import json
 from math import ceil
 import os
 from pathlib import Path
 import signal
+import socket
 import sys
 import tempfile
 import threading
@@ -17,7 +18,7 @@ from unittest.mock import Mock, patch
 from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from lane_a.timing import require_fee_reserve
 from regtest import COIN, RegtestError
-from tests.lane_a_operators import COINS, TAP, Purse, run_program, run_programs, run_swap
+from tests.lane_a_operators import COINS, TAP, Purse, claim_ports, run_program, run_programs, run_swap
 from tests.regtest_lane_a_operators import PURSE_SATS, Regtest
 from tests.signet_lane_a_operators import Signet
 
@@ -167,6 +168,19 @@ class FailureTests(unittest.TestCase):
     def test_a_scenario_whose_kill_did_not_happen_proves_nothing(self):
         with self.assertRaisesRegex(RegtestError, "outlived the scenario's kill"):
             self.programs(lambda party: {"status": "claimed"}, "restarts")
+
+
+class PortTests(unittest.TestCase):
+    def test_swaps_side_by_side_get_different_ports(self):
+        with closing(claim_ports()) as ours, closing(claim_ports()) as theirs:
+            ports = [next(ports) for _ in range(20) for ports in (ours, theirs)]
+        self.assertEqual(len(set(ports)), 40)
+
+    def test_a_port_in_use_is_left_out(self):
+        with closing(claim_ports()) as ports:
+            first = next(ports)
+        with socket.create_server(("127.0.0.1", first)), closing(claim_ports()) as ports:
+            self.assertNotIn(first, [next(ports) for _ in range(20)])
 
 
 # A wallet that answers each request with its kind. It cannot tell yet at the first `lock`.
