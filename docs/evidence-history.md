@@ -657,6 +657,19 @@ reclaimed the ZNN. `lane-a-signet-pilot.md` cites both runs.
 [2026-12-22 fifth pilot manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-fifth-pilot.json) ·
 [2026-12-22 fifth pilot checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-fifth-pilot)
 
+On 2026-12-22 a forty-fifth supplement added the sixth and the seventh Lane
+A Signet pilot, each with the regtest run at its revision, `e1cd2d8` and
+`e374f0c`. In the sixth the payout had no anchor any more, and each program
+was killed together with its Bitcoin node. The funding confirmed in block
+336,278 and the payout in 336,280. In the seventh each operator had a runner
+of its own and followed the guide for two machines, and both machines were
+down for a while after the signatures. The funding confirmed in block 336,292
+and the payout in 336,295. The supplement has the sixth's `go test` output
+and the terms, logs and outcomes of the seventh's operators.
+`lane-a-signet-pilot.md` cites all four runs.
+[2026-12-22 two machines manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-two-machines.json) ·
+[2026-12-22 two machines checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-two-machines)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

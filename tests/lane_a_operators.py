@@ -89,7 +89,8 @@ COINS = {"depositor": 728}
 
 def agreed_terms(genesis):
     """What the operators agreed on. The budgets are those of a public network, where a block comes every ten minutes
-    and the parties plan for twenty. Signet's blocks take payments of 0.1 sat/vB, so 0.25 confirms in time."""
+    and the parties plan for twenty. Most of Signet's blocks take payments of 0.1 sat/vB. The fullest seldom take any
+    below 1 sat/vB, but the payout's fee doubles whenever a block leaves it out."""
     return Terms(
         bitcoin_genesis=genesis, zenon_chain_id=1777, vault_sats=670, znn_amount=AGREED_AMOUNT, znn_token=ZNN,
         lock_seconds=12 * 60 * 60, feerate=0.25,
