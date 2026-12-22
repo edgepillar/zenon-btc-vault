@@ -21,7 +21,7 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$name"
 sudo install -d -o "$name" -g "$name" -m 700 "$home"
 sudo install -d -m 755 "$install_dir"
 sudo install -m 755 "$LANE_A_ADAPTOR_CLI" "$install_dir/lane-a-adaptor"
-sudo install -m 644 vault_evidence/lane_a_peer.py "$install_dir/lane_a_peer.py"
+sudo install -m 644 lane_a/peer.py "$install_dir/peer.py"
 
 sudo ip netns add "$name"
 sudo ip link add lane-a-runner type veth peer name lane-a-peer netns "$name"

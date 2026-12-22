@@ -157,7 +157,7 @@ address. The counterparty keeps the
 adaptor secret only in process memory. If it stops after the Zenon lock exists,
 the swap cannot complete, and both sides recover through the CSV refund and the
 PTLC reclaim after their timeouts. In the Lane A regtest the counterparty runs
-as its own [party process](../vault_evidence/lane_a_peer.py), which the
+as its own [party process](../lane_a/peer.py), which the
 depositor reaches only over mutual TLS 1.3. The connection offers only the
 signing round: the public key, `begin`, `sign`, `combine` and `discard`. Only
 the counterparty's operator can create the secret, adapt or abort, and the
@@ -263,7 +263,7 @@ and the late payout then confirms.
 
 The checks before the payout's completion do not cover this, because the
 counterparty runs them. So the depositor now checks the order itself
-[before it signs](../vault_evidence/lane_a_timing.py). It counts the blocks
+[before it signs](../lane_a/timing.py). It counts the blocks
 until its refund is mature, adds blocks for inclusion and confirmation, and
 asks how long they take in all but a small share of cases, if blocks arrive
 independently at a slow average rate. The lock must run longer than that and
@@ -329,7 +329,7 @@ The sponsor coin must therefore cover a fee for the payout and 1,000 vB at the
 rate that confirms in time, about four times the ordinary fee. Nothing larger
 can hold the payout back: a package that paid that rate would confirm it at the
 stranger's cost.
-[Fee and depth checks](../vault_evidence/lane_a_timing.py) ·
+[Fee and depth checks](../lane_a/timing.py) ·
 [Hostile child scenario](../tests/regtest_lane_a_timing.py)
 
 A deeper funding and more time for the payout need a longer CSV delay, and that

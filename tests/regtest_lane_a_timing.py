@@ -18,7 +18,7 @@ from regtest_taproot import (
     sign_refund,
     sign_sponsor,
 )
-from vault_evidence.lane_a_timing import (
+from lane_a.timing import (
     TRUC_CHILD_VSIZE, DisclosureBudget, ZenonLockObservation, require_disclosure_window, require_fee_reserve,
     unpinnable_fee,
 )

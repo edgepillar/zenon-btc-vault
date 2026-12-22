@@ -8,7 +8,7 @@ from regtest import require
 from regtest_taproot import REFUND_DELAY, current_funding_tip
 from withdrawal_authorization import REGTEST_GENESIS
 
-from .proofs import digest32
+from vault_evidence.proofs import digest32
 
 
 # The PTLC contract's point type for a BIP 340 key, which a Schnorr signature by the scalar opens.

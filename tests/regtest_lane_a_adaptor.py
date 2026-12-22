@@ -34,7 +34,7 @@ from regtest_taproot import (
 )
 from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_timing import (
+from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
     require_fee_reserve, require_lock_before_signing,
 )

@@ -20,8 +20,8 @@ import tempfile
 
 from regtest import RegtestError, require
 from regtest_taproot import REFUND_DELAY
-from vault_evidence import lane_a_peer
-from vault_evidence.lane_a_peer import PEER_REQUESTS, PinnedTls, request_peer
+from lane_a import peer
+from lane_a.peer import PEER_REQUESTS, PinnedTls, request_peer
 
 
 def channel(stream):
@@ -170,12 +170,12 @@ def counterparty_party(executable, depositor_state):
     `depositor_state` is the depositor's private directory, which another user must not be able to read.
     """
     user, host = os.environ.get("LANE_A_PEER_USER"), os.environ.get("LANE_A_PEER_HOST", "127.0.0.1")
-    prefix, enter, server = [], [], Path(lane_a_peer.__file__).resolve()
+    prefix, enter, server = [], [], Path(peer.__file__).resolve()
     with tempfile.TemporaryDirectory() as directory:
         base = directory
         if user:
             install, base = Path(os.environ["LANE_A_PEER_INSTALL"]), os.environ["LANE_A_PEER_HOME"]
-            executable, server = install / "lane-a-adaptor", install / "lane_a_peer.py"
+            executable, server = install / "lane-a-adaptor", install / "peer.py"
             prefix = ["sudo", "-n", "-u", user, "--"]
             enter = ["sudo", "-n", "ip", "netns", "exec", user, "setpriv", f"--reuid={user}", f"--regid={user}",
                      "--init-groups", "--no-new-privs"]

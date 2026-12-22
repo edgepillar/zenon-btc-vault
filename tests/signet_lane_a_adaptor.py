@@ -52,7 +52,7 @@ from tests.regtest_lane_a_adaptor import (
     kept_presignature, open_round, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
-from vault_evidence.lane_a_timing import (
+from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation,
     require_disclosure_window, require_fee_reserve,
 )
