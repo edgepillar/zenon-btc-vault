@@ -86,14 +86,14 @@ stays as long as that key is in use.
 - **Terms.** Both keep the same `~/lane-a/terms.json`. The programs refuse each
   other if a value differs.
 
-These terms swap 5,000 sats for one ZNN. Apart from the amounts and the fee they
+These terms swap 9,000 sats for one ZNN. Apart from the amounts and the fee they
 are those of the [Signet pilots](lane-a-signet-pilot.md):
 
 ```json
 {
   "bitcoin_genesis": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
   "zenon_chain_id": 1777,
-  "vault_sats": 5000,
+  "vault_sats": 9000,
   "znn_amount": "100000000",
   "znn_token": "zts1znnxxxxxxxxxxxxx9z4ulx",
   "lock_seconds": 43200,
@@ -118,9 +118,10 @@ are those of the [Signet pilots](lane-a-signet-pilot.md):
 ```
 
 `feerate` is in sats per vB. The payout and the refund start with it or, if the
-party's node expects a higher one, with that. For a vault of this size the
-depositor signs only while a place in the next blocks costs at most 2.25 sats
-per vB.
+party's node expects a higher one, with that. The depositor signs only if its
+node expects at most the vault's sats divided by 2,222, here four sats per vB.
+The answer to `bitcoin-cli -signet estimatesmartfee 3` says what it expects, in
+BTC per 1,000 vB. If that is more than 0.00004, choose a larger vault.
 [Lock order](architecture-decisions.md#lane-a-lock-order) and
 [disclosure](architecture-decisions.md#lane-a-disclosure) explain the two
 budgets.
@@ -243,7 +244,7 @@ Three settings are optional:
 ## The swap
 
 The depositor's wallet needs the vault's sats and the funding's fee, which is
-twice the agreed rate. For these terms 6,000 sats are enough. This prints an
+twice the agreed rate. For these terms 10,000 sats are enough. This prints an
 address for them:
 
 ```sh

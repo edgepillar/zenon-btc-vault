@@ -412,8 +412,11 @@ nothing. In `payout` and `restarts` the Zenon side is a
 The other two stay with the Go test, since only that can skip the twelve hours
 until a lock expires.
 
-The vault holds 670 sats, and the agreed feerate is 0.25 sat/vB. A swap needs
-about 830 sats at the pilot's address, and most of them come back. The seventh
-pilot left 446, so the next run first needs a new coin there.
+The vault holds 5,000 sats, and the agreed feerate is 0.25 sat/vB. A swap needs
+about 5,200 sats at the pilot's address, and most of them come back. The seventh
+pilot left 446, so the next run first needs a new coin there. The vaults of the
+last two pilots held 670 sats. The depositor has a
+[stricter rule](architecture-decisions.md#lane-a-operators) for the fee since
+then, and for so small a vault it would sign only at 0.3 sat/vB or less.
 The [regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
 same amounts on each pull request that touches them.
