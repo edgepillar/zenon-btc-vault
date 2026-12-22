@@ -478,6 +478,20 @@ fee of a payout that its node has taken. But the depositor pays for the vault
 only when its Zenon node is up to date, and the counterparty listens only when
 its wallet holds the ZNN.
 
+A node that is stopping, or changing to another chain, refuses blocks that it
+would take a moment later. So a refusal is final only if the node refuses again
+on a longer chain. Before that the wallet neither gives up nor says that there
+is no lock.
+
+The ZNN can also come without the wallet's own call. Anyone who knows the secret
+can have the contract pay the depositor, and the contract then refuses the
+depositor's call. After a reorganization the contract can have answered the same
+call with another payment, and what the wallet received before is worth nothing.
+So the wallet looks in the contract's blocks for the one that paid the lock out
+to its account, before it makes a call and after a refusal, and receives that
+payment. The program asks it once more when the lock has been gone for 31
+Momentums.
+
 A Zenon node can keep a pending block even when the chain drops the Momentum
 that the block builds on. It can then never include that block, nor any later
 one of the account. The wallet recognizes this and signs a block for the same
@@ -499,12 +513,13 @@ knows asks its wallet for the lock with its point.
 
 The [wallet's tests](../research/lane-a-ptlc/lane_a_wallet_test.go) kill it just
 before and just after the node gets each kind of block, keep the node's answer
-from it, start the node again without its pending blocks, give it blocks while it
-has no peers, and roll the chain back below a confirmed lock and a pending
-unlock. Each request still ends in one lock or one payment. In the operators'
-regtest each party has such a wallet with its own key, and a Zenon node of its
-own. A third node makes the Momentums, and only through that one do the parties'
-nodes know the network.
+from it, start the node again without its pending blocks, give it blocks while
+it has no peers, have it refuse one, open a lock in the wallet's place, and roll
+the chain back below a confirmed lock, a pending unlock and a payment. Each
+request still ends in one lock or one payment. In the operators' regtest each
+party has such a wallet with its own key, and a Zenon node of its own. A third
+node makes the Momentums, and only through that one do the parties' nodes know
+the network.
 
 Four swaps also run on a [private network](../tests/lane_a_zenon_daemons.py) of
 go-zenon-v1's own daemon, `znnd`. One makes a Momentum every ten seconds, as the

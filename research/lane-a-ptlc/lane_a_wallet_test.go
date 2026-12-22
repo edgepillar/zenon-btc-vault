@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/0x3639/go-zenon-v1/internal/common"
 	"github.com/0x3639/go-zenon-v1/internal/crypto"
 	"github.com/0x3639/go-zenon-v1/internal/nom"
+	"github.com/0x3639/go-zenon-v1/internal/pow"
 	"github.com/0x3639/go-zenon-v1/internal/types"
 	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
 )
@@ -449,6 +451,177 @@ func TestVaultLaneAWalletReorg(t *testing.T) {
 	}
 }
 
+// On a longer chain the contract can answer the same call with another payment.
+// The recipient then has nothing from the first one.
+func TestVaultLaneAWalletPayment(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	lock := newLaneALock(chain, "paid twice", recipient)
+	unlock := laneAFields{"secret": hex.EncodeToString(lock.secret[:])}
+	unlock["ptlc_id"] = locker.insist("lock", lock.fields)["ptlc_id"]
+	for range 3 {
+		chain.produce(0)
+	}
+	first := recipient.settle("unlock", unlock)["block"]
+	send := chain.calls()[1].send
+	if err := chain.MomentumPool().RollbackTo(chain.confirmedAt(send) - 1); err != nil {
+		t.Fatal(err)
+	}
+	// All nodes had the call, so the longer chain has it too.
+	chain.produce(0)
+	if !chain.knows(send) {
+		chain.publish(send)
+	}
+	for range 3 {
+		chain.produce(0)
+	}
+	if calls := chain.calls(); len(calls) != 2 || calls[1].send.Hash != send.Hash ||
+		calls[1].answer.Hash.String() == first || chain.balance(recipient.address) != common.ZeroUint256() {
+		t.Fatalf("expected another payment for the same call: %v", calls)
+	}
+	second := recipient.settle("unlock", unlock)["block"]
+	if calls := chain.calls(); len(calls) != 2 || calls[1].answer.Hash.String() != second ||
+		chain.balance(recipient.address) != common.FromUint64(operatorsAmount) {
+		t.Fatalf("the unlock ended as %v, and the contract has seen %v", second, calls)
+	}
+}
+
+// Anyone who knows the secret can have the contract pay the lock's recipient,
+// before the recipient asks for that or while its own call is on its way. And
+// anyone can make calls about a lock that lead to nothing.
+func TestVaultLaneAWalletProxy(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	early, late := newLaneALock(chain, "opened before", recipient), newLaneALock(chain, "opened meanwhile", recipient)
+	var unlocks [2]laneAFields
+	for i, lock := range []laneALock{early, late} {
+		unlocks[i] = laneAFields{"secret": hex.EncodeToString(lock.secret[:])}
+		unlocks[i]["ptlc_id"] = locker.insist("lock", lock.fields)["ptlc_id"]
+	}
+	// proxy has the bank call the contract to open a lock for the recipient.
+	proxy := func(unlock laneAFields, secret [32]byte) {
+		t.Helper()
+		lock, err := types.ParseHash(unlock["ptlc_id"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := ptlc.UnlockMessageHash(operatorsChainID, ptlc.PointTypeBIP340, lock, recipient.address)
+		var aux [32]byte
+		witness, err := crypto.SignBIP340(secret[:], message[:], aux[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := ptlc.ABI().PackMethod("ProxyUnlock", lock, recipient.address, witness[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, err := chain.BuildSignedUserSend(chain.bank, types.PtlcContract, types.ZnnTokenStandard,
+			common.ZeroUint256(), data, pow.EmbeddedWResponsePlasma)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chain.publish(call)
+	}
+	// The wallet asks for sixteen of the contract's blocks at a time. After these calls the one that pays for the first
+	// lock begins the second sixteen.
+	const useless = 14
+	for range useless {
+		proxy(unlocks[0], late.secret)
+	}
+	proxy(unlocks[0], early.secret)
+	chain.produce(0)
+	first := recipient.settle("unlock", unlocks[0])
+
+	signed, opened := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method == publishMethod {
+			once.Do(func() { close(signed) })
+			<-opened
+		}
+		node(answer)
+	})
+	answers := recipient.send("unlock", unlocks[1])
+	select {
+	case <-signed:
+	case answer := <-answers:
+		t.Fatalf("the unlock of a lock that is still there: %v", answer)
+	}
+	proxy(unlocks[1], late.secret)
+	chain.produce(0)
+	close(opened)
+	second := awaitMomentums(chain, answers)
+	if again := recipient.insist("unlock", unlocks[1]); second["block"] == nil || !reflect.DeepEqual(again, second) {
+		t.Fatalf("the unlock ended as %v, and then as %v", second, again)
+	}
+	// For the locker both locks are gone, and the ZNN with them.
+	if answer := locker.insist("reclaim", unlocks[1]); answer["error"] == nil {
+		t.Fatalf("a reclaim of a lock that the recipient has opened: %v", answer)
+	}
+	calls := chain.calls()
+	if len(calls) != 2+useless+4 {
+		t.Fatalf("the contract has seen %d calls: %v", len(calls), calls)
+	}
+	calls = calls[2+useless:]
+	if !calls[0].is(chain.bank.Address, ptlc.SelectorProxyUnlock, 1) ||
+		!calls[1].is(chain.bank.Address, ptlc.SelectorProxyUnlock, 1) ||
+		!calls[2].is(recipient.address, ptlc.SelectorUnlock, 0) || !calls[3].is(locker.address, ptlc.SelectorReclaim, 0) {
+		t.Fatalf("the contract has seen the calls %v", calls)
+	}
+	if calls[0].answer.Hash.String() != first["block"] || calls[1].answer.Hash.String() != second["block"] {
+		t.Fatal("the wallet must name the block that closed the lock")
+	}
+	if chain.balance(recipient.address) != common.FromUint64(2*operatorsAmount) {
+		t.Fatal("the recipient must have the ZNN of both locks")
+	}
+}
+
+// A node that is stopping, or changing to another chain, refuses a block that it
+// would take a moment later. The wallet then neither gives up nor says that
+// there is no lock.
+func TestVaultLaneAWalletRefusal(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	locker, recipient := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR), newLaneAWallet(chain, 0, operatorsQSR)
+	refuseOnce := func() {
+		var refused atomic.Bool
+		chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+			if method == publishMethod && refused.CompareAndSwap(false, true) {
+				_, _ = io.WriteString(answer, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"retry"}}`)
+				return
+			}
+			node(answer)
+		})
+	}
+
+	lock := newLaneALock(chain, "refused", recipient)
+	refuseOnce()
+	id := locker.settle("lock", lock.fields)["ptlc_id"]
+	refuseOnce()
+	recipient.settle("unlock", laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(lock.secret[:])})
+
+	// After a crash the wallet has the block, and the node may be the one that is not ready.
+	lost := newLaneALock(chain, "refused after a crash", recipient)
+	locker.disturb(whenPublishing(func(func(http.ResponseWriter)) { locker.kill() }), "lock", lost.fields)
+	refuseOnce()
+	found := locker.settle("find_lock", lost.fields)["ptlc_id"]
+	calls := chain.calls()
+	if len(calls) != 3 || calls[0].send.Hash.String() != id || calls[2].send.Hash.String() != found {
+		t.Fatalf("the wallet made %v and found %v, and the contract has seen %v", id, found, calls)
+	}
+}
+
 // A node forgets its pending blocks when it stops. The wallet sends them again,
 // each once the one below it is back.
 func TestVaultLaneAWalletNodeLoss(t *testing.T) {
@@ -644,8 +817,12 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 		t.Fatalf("expected one lock with work: %v", calls)
 	}
 	// The ZNN is spent.
-	if answer := poor.insist("lock", newLaneALock(chain, "too much", poor).fields); answer["error"] == nil {
+	unpaid := newLaneALock(chain, "too much", poor)
+	if answer := poor.insist("lock", unpaid.fields); answer["error"] == nil {
 		t.Fatalf("a lock of ZNN that the account lacks: %v", answer)
+	}
+	if found := poor.settle("find_lock", unpaid.fields); found["ptlc_id"] != nil {
+		t.Fatalf("the wallet found a lock that the node refused: %v", found)
 	}
 
 	alter := func(option, value string) *exec.Cmd {

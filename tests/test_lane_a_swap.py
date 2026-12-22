@@ -192,6 +192,14 @@ class CloseLockTests(unittest.TestCase):
             block = close_lock(zenon, PTLC_ID, lambda: zenon.unlock(PTLC_ID, "5e"), 31, Patience("depositor", 1))
         self.assertEqual((block, zenon.closings, steps), ("unlock-2", 2, []))
 
+    def test_the_wallet_is_asked_again_for_what_a_longer_chain_has_paid(self):
+        zenon = FakeZenon()
+        zenon.open = True
+        steps = [lambda: setattr(zenon, "block", "another"), lambda: zenon.advance(30)]
+        with patch("lane_a.swap.time.sleep", lambda _: steps.pop(0)()):
+            block = close_lock(zenon, PTLC_ID, lambda: zenon.unlock(PTLC_ID, "5e"), 31, Patience("depositor", 1))
+        self.assertEqual((block, zenon.closings, steps), ("another", 1, []))
+
 
 class OwnNodeTests(unittest.TestCase):
     def test_a_node_that_restarts_counts_as_down(self):

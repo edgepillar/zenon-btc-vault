@@ -245,8 +245,9 @@ class ZenonWallet:
     the chain, or the frontier alone if the lock does not exist. `lock`,
     `unlock` and `reclaim` answer once a Momentum holds the operation. The
     wallet keeps its own history, so the same request again, also after a
-    crash, leads to one operation and gets its answer. `find_lock` gives the
-    lock that it created for a point.
+    crash, leads to one operation and gets its answer. `unlock` and `reclaim`
+    also add the lock's ZNN to the account, whoever had the contract pay them.
+    `find_lock` gives the lock that it created for a point.
     """
 
     def __init__(self, command, chain_id):
@@ -335,17 +336,21 @@ class Patience:
 
 def close_lock(zenon, ptlc_id, act, confirmations, patience):
     """Closes the lock with the wallet's `act`, again if the Zenon chain drops that, until the lock has been gone for
-    `confirmations` Momentums. Returns the block that closed it. The caller judges a refusal."""
-    block, gone = act(), None
+    `confirmations` Momentums. Returns the block that closed it. A longer chain can have closed the lock in another
+    block, and then the wallet still has to receive the ZNN. So it is asked once more at the end. The caller judges a
+    refusal."""
+    act()
+    gone = None
 
     def step():
-        nonlocal block, gone
+        nonlocal gone
         lock = zenon.observe(ptlc_id)
         if lock.expiry is not None:
-            block, gone = act(), None
+            act()
+            gone = None
             return None
         gone = gone or lock.height
-        return block if lock.height - gone + 1 >= confirmations else None
+        return act() if lock.height - gone + 1 >= confirmations else None
     return patience.until(step)
 
 
