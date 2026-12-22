@@ -1,8 +1,8 @@
 # Lane A Signet pilots
 
 On 21 and 22 December 2026 the Lane A adaptor swap ran its Bitcoin leg on
-the public Signet five times. Bitcoin Core 32.1 followed the default Signet
-from a CI runner.
+the public Signet seven times. Bitcoin Core 32.1 followed the default Signet
+on CI runners.
 
 In the first three runs a single program played both parties, and one funding
 transaction paid two Taproot MuSig2 vaults.
@@ -24,6 +24,11 @@ In the [fifth](#fifth-pilot) the counterparty's program was killed before it
 could send the payout, and both parties got back what they had put in. Each also
 had its own Zenon wallet and Zenon node.
 
+In the [sixth](#sixth-pilot) both programs were killed together with their
+Bitcoin nodes, and the payout had the form that it has today. In the
+[seventh](#seventh-pilot) each operator had a machine of its own and followed the
+[guide](lane-a-two-machines.md).
+
 | Pilot | Revision | Rehearsal on regtest |
 | --- | --- | --- |
 | [First](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832829518) | `91439f6` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50832836688) |
@@ -31,6 +36,8 @@ had its own Zenon wallet and Zenon node.
 | [Third](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50930884612) | `902d065` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50930955198) |
 | [Fourth](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50974125448) | `d65dbc7` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50973985500) |
 | [Fifth](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50999054577) | `1a1bade` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50998995804) |
+| [Sixth](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51027144483) | `e1cd2d8` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51027073800) |
+| [Seventh](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51052236867) | `e374f0c` | [Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51047791875) |
 
 The code of the first three, as of the third:
 [Bitcoin leg](https://github.com/edgepillar/zenon-btc-vault/blob/902d06569350177c5e69e16328c64072b8325f28/tests/signet_lane_a_adaptor.py) ·
@@ -47,6 +54,17 @@ The code of the fifth:
 [Zenon side](https://github.com/edgepillar/zenon-btc-vault/blob/1a1bade08e33f62bf717f585e9cc3490938f2b71/research/lane-a-ptlc/lane_a_operators_test.go) ·
 [Zenon wallet](https://github.com/edgepillar/zenon-btc-vault/blob/1a1bade08e33f62bf717f585e9cc3490938f2b71/research/lane-a-ptlc/wallet/main.go) ·
 [Workflow](https://github.com/edgepillar/zenon-btc-vault/blob/1a1bade08e33f62bf717f585e9cc3490938f2b71/.github/workflows/lane-a-signet.yml)
+
+The code of the sixth:
+[Bitcoin side](https://github.com/edgepillar/zenon-btc-vault/blob/e1cd2d890a54b6c1fd47f1303ddc91a67eb37fc0/tests/signet_lane_a_operators.py) ·
+[Zenon side](https://github.com/edgepillar/zenon-btc-vault/blob/e1cd2d890a54b6c1fd47f1303ddc91a67eb37fc0/research/lane-a-ptlc/lane_a_operators_test.go) ·
+[Zenon wallet](https://github.com/edgepillar/zenon-btc-vault/blob/e1cd2d890a54b6c1fd47f1303ddc91a67eb37fc0/research/lane-a-ptlc/wallet/main.go) ·
+[Workflow](https://github.com/edgepillar/zenon-btc-vault/blob/e1cd2d890a54b6c1fd47f1303ddc91a67eb37fc0/.github/workflows/lane-a-signet.yml)
+
+The code of the seventh:
+[Guide](https://github.com/edgepillar/zenon-btc-vault/blob/e374f0c649d52fe93e9235603173d9639b3f1fb2/docs/lane-a-two-machines.md) ·
+[Each operator's part](https://github.com/edgepillar/zenon-btc-vault/blob/e374f0c649d52fe93e9235603173d9639b3f1fb2/tests/lane_a_two_machines.py) ·
+[Workflow](https://github.com/edgepillar/zenon-btc-vault/blob/e374f0c649d52fe93e9235603173d9639b3f1fb2/.github/workflows/lane-a-two-machines.yml)
 
 ## Setup
 
@@ -67,12 +85,14 @@ The pilot's wallets live outside the cached directory. Its coin's key is the
 repository secret `LANE_A_SIGNET_FUNDING`. A faucet paid that coin's address
 10,000 sats, `tb1pzhvw538jh4mu22hk58jg67luwz6dd8tcee3mjmsxechqmkv04rfs3yyh4t`.
 
-The Zenon leg runs on an isolated go-zenon-v1 node at `124b4ced`:
-- chain ID 1777, one producer and no peers;
+The Zenon leg ran on an isolated network of go-zenon-v1 at `124b4ced`:
+- chain ID 1777 and one producer;
 - a Momentum at each 10-second slot once the wall clock reaches it;
 - PTLC locks of three hours in the first two pilots and twelve in the others;
 - since the fifth pilot, a node for each party that gets the chain from the
-  producer.
+  producer;
+- in the first six pilots nodes of one Go test, and in the seventh go-zenon-v1's
+  own daemon.
 
 go-zenon-v1 follows Zenon's mainnet, which has no public testnet, and
 mainnet ZNN is out of scope.
@@ -257,50 +277,140 @@ and the counterparty with all that it had. The blocks from 336,257 to 336,263
 came 88, 89, 1,495, 396, 447, 819 and 94 seconds after the previous one. The
 test took 4,487 seconds, and fees came to 424 sats.
 
+## Sixth pilot
+
+The sixth run repeated the fourth's scenario, a swap with a payout in which both
+programs were killed. Three things had changed since. The payout has
+[no anchor](architecture-decisions.md#lane-a-disclosure) any more, so the fee
+child spends the counterparty's own output. Each party made or opened the lock
+with its own Zenon wallet, on a Zenon node of its own. And a party's Bitcoin
+node was killed together with its program.
+
+| Step | Transaction or call | Block |
+| --- | --- | --- |
+| A coin of 728 sats for the depositor, from the two that the fifth pilot left, and 334 sats back; 106 sats for 212 vB | [`6cfcd587…`](https://mempool.space/signet/tx/6cfcd5875356f3df2478a46625a8efbfc1640ae96dc5b37580a499bd0f2333a8) | 336,277 |
+| Funding: the depositor's program pays a 670-sat vault; 58 sats for 111 vB | [`d999f068…`](https://mempool.space/signet/tx/d999f068958060111780dd0f2df65dc86d97026b2fcafb33a3d7d9c4fda6eaa6) | 336,278 |
+| PTLC lock, for twelve hours | `f6bd03c1…` | |
+| Both signatures, once 31 Momentums confirmed the lock. The counterparty's program and node are killed and started again. | | |
+| Payout parent: version 3, no fee, 111 vB, sent once the funding had two confirmations | [`d78056ac…`](https://mempool.space/signet/tx/d78056ac65a779784c6b6e11e21802819851d600b4bba9c98c2f5701f6d7ff65) | 336,280 |
+| Its child, which spends the counterparty's output: 56 sats for 111 vB | [`9471b866…`](https://mempool.space/signet/tx/9471b866e12ea6e8cda8b9b9e4c699781d81337494875f7c7591a96c90bc33dd) | 336,280 |
+| Zenon unlock with the scalar from the payout in the mempool. The depositor's program and node are killed and started again. | `ba95e4f8…` | more than eleven hours before the lock's expiry |
+| What was left, back to the pilot's address, 502 sats; 112 sats for 111 vB | [`bca3ff80…`](https://mempool.space/signet/tx/bca3ff808fdd80356a49dcc20a48d852d3a726af6c555a939c19260fb026de8f) | 336,282 |
+
+**The network relayed the new payout.** Within 38 seconds the depositor's node
+had the package from a public peer, and the depositor's wallet had opened the
+lock with it. A block held the payout 17 minutes later.
+
+**A lost mempool cost time and no coins.** The depositor's node came back
+without the payout, so the program had nothing to read the scalar from until
+block 336,280 brought it. By then the Zenon chain had held the unlock for 17
+minutes, and the wallet named it again.
+
+**Full blocks took nothing cheap.** Signet made no block for half an hour while
+the first payment waited, at 0.5 sat/vB. The block that came then held nothing
+below 1 sat/vB, and the next one took the payment two minutes later, along with
+others of 0.1. Of the seven fullest blocks from 336,251 to 336,283, six held
+nothing below 1 sat/vB, while 25 of the 26 lighter ones did. A payout that such
+a block leaves out
+[doubles its fee](architecture-decisions.md#lane-a-operators).
+
+The counterparty ended with 614 sats more, the vault's 670 less the fee, and the
+depositor with the ZNN. The blocks from 336,276 to 336,280 came 1,800, 133, 60,
+1,307 and 1,094 seconds after the previous one. The test took 4,589 seconds, and
+fees came to 332 sats.
+
+## Seventh pilot
+
+In the seventh run each operator had a machine of its own and followed the
+[guide](lane-a-two-machines.md), whose commands and files the run took from the
+text. Two of GitHub's runners reached each other over a WireGuard tunnel between
+their public addresses. Each built the programs, made its own keys and ran its
+own Signet node and its own `znnd`, go-zenon-v1's daemon. Before that they
+exchanged certificates and Zenon addresses as artifacts of the run. Once a party
+had signed, its program and both of its nodes were ended without notice. The
+counterparty's machine came back after 30 seconds and the depositor's after 90.
+
+| Step | Transaction or call | Block |
+| --- | --- | --- |
+| A coin of 728 sats for the depositor, from the two that were left; 108 sats for 169 vB | [`8df42b4a…`](https://mempool.space/signet/tx/8df42b4ab7b1b7d0167ae97c6a8cf8fc786af3f1a85627a848162475f98b1970) | 336,291 |
+| Funding: the depositor's program pays a 670-sat vault; 58 sats for 111 vB | [`846c1d50…`](https://mempool.space/signet/tx/846c1d50bb52c2cca740632ac817070eb702e0b70897099428d0b58fd9988284) | 336,292 |
+| PTLC lock of one ZNN, for twelve hours | `ea5530f0…` | |
+| Both signatures, once 31 Momentums confirmed the lock. Both machines go down and come back. | | |
+| Payout parent: version 3, no fee, 111 vB, sent before and after that | [`527d96d7…`](https://mempool.space/signet/tx/527d96d7b65859c1b2eef71e97336b448d25bca8bebb79992f02342549c8751e) | 336,295 |
+| Its child, with twice the first fee: 112 sats for 111 vB | [`d72026d0…`](https://mempool.space/signet/tx/d72026d0a10e67f373f8f72e1e82058b0152b2e0e81f14719ee26e36d208a8e4) | 336,295 |
+| Zenon unlock with the scalar from the payout in the block | `6fba7046…` | more than eleven hours before the lock's expiry |
+| What was left, back to the pilot's address, 446 sats; 112 sats for 111 vB | [`12e429f7…`](https://mempool.space/signet/tx/12e429f7d9be1c5d99ce7b13728a3980ac98d495dc316770f8cd337bd1efa932) | 336,296 |
+
+**Both machines were down at once.** The depositor's stopped a second after its
+party had signed, and the counterparty's four seconds later, in the same second
+in which it had sent the payout. Each program went on from its own files.
+
+**A block that came meanwhile doubled the fee.** Block 336,294 followed 18
+seconds after the payout and did not hold it. Whether the network had ever heard
+of the payout, the restarted program could not know. It counted the block and
+doubled the fee, from 56 to 112 sats, which the counterparty paid out of the
+vault.
+
+**The depositor needed the block.** The second package went out while its
+machine was still down. Its node did not hear of the package later, so its
+program found the scalar 16 minutes later in block 336,295, and opened the lock
+then.
+
+The counterparty ended with 558 sats more, the vault's 670 less the fee, and the
+depositor with the ZNN. The blocks from 336,291 to 336,295 came 952, 594, 192,
+163 and 994 seconds after the previous one. The swap took 53 minutes, and fees
+came to 390 sats.
+
 ## Limits
 
-- **Isolated Zenon leg.** The Zenon side was one producer, since the fifth run
-  with two more nodes on the same machine. After each Bitcoin refund confirmed,
-  the network skipped ahead to the lock's expiry for the reclaim. A public Zenon
-  network remains open.
+- **Isolated Zenon leg.** One producer made all Momentums, and since the fifth
+  run each party had a node beside it. In the seventh these were go-zenon-v1's
+  own daemon on two machines, and before that nodes of one Go test. After each
+  Bitcoin refund confirmed, the test skipped ahead to the lock's expiry for the
+  reclaim. A public Zenon network remains open.
 - **Easy Signet conditions.** The vaults held 3,000 sats or less, and
   Signet's mempool was nearly empty. The fee bump replaced a child that would
   have confirmed anyway, so the runs met no fee competition, and they met no
   reorganization. Signet's blocks come from a central signer, whose mempool
   decides inclusion.
-- **One machine.** Both parties shared one runner. In the
-  first pilot the depositor reached the counterparty over plain loopback TCP.
-  In the second it used mutual TLS across a network namespace, and from the
-  third on the counterparty was also another user. The two still shared a
-  kernel. A [guide](lane-a-two-machines.md) describes a swap between two
-  machines.
-- **A thin disclosure margin.** The first three runs revealed the secret at the
-  funding's first confirmation. In the fourth the counterparty waited for the
-  second.
-- **A payout that the depositor could hold back.** The payouts had an anchor that
-  anyone may spend. A hostile depositor could have put its own child in the place
-  of the counterparty's and then withdrawn it, and no run would have sent the
-  first child again. None met such a child. The payout has since
+- **One operator.** The first six runs had one machine for both parties. In the
+  first the depositor reached the counterparty over plain loopback TCP. In the
+  second it used mutual TLS across a network namespace, and from the third on
+  the counterparty was also another user. In the seventh each party had a
+  machine of its own, but one workflow started both. No two people have run a
+  swap yet.
+
+Three limits held only for the earlier runs:
+- The first three revealed the secret at the funding's first confirmation. Since
+  then the counterparty waits for the second.
+- The payouts of the first four had an anchor that anyone may spend. A hostile
+  depositor could have put its own child in the place of the counterparty's and
+  then withdrawn it, and no run would have sent the first child again. None met
+  such a child. The payout has since
   [lost that output](architecture-decisions.md#lane-a-disclosure).
-- **One test played both Zenon wallets.** In the first three runs a single
-  program played both parties and all of the wallets. In the fourth the parties
-  were apart, but the Go test still answered for their Zenon wallets. The fifth
-  had a wallet program for each, and it only locked and reclaimed.
+- In the first three a single program played both parties, and in the fourth the
+  Go test still answered for their Zenon wallets.
 
 ## Next run
 
 ```sh
-gh workflow run lane-a-signet.yml -R edgepillar/zenon-btc-vault --ref main -f mode=restarts
+gh workflow run lane-a-two-machines.yml -R edgepillar/zenon-btc-vault --ref main -f network=signet
 ```
 
-The mode `payout` runs a swap without a crash. `restarts`, `refund` and
+This gives each party a machine of its own, as in the seventh pilot. Some of
+GitHub's runners sit behind a NAT that lets no other machine in. A run that gets
+one ends in its first minute and has to be started again.
+
+[Another workflow](../.github/workflows/lane-a-signet.yml) runs the swaps on one
+machine. Its mode `payout` is a swap without a crash. `restarts`, `refund` and
 `lost_lock` kill a program on the way, and `check` starts the nodes and spends
-nothing. In `payout` and `restarts` the Zenon side is now a
+nothing. In `payout` and `restarts` the Zenon side is a
 [private network](../tests/lane_a_zenon_daemons.py) of go-zenon-v1's own daemon.
 The other two stay with the Go test, since only that can skip the twelve hours
 until a lock expires.
 
 The vault holds 670 sats, and the agreed feerate is 0.25 sat/vB. A swap needs
-about 830 sats at the pilot's address, and most of them come back.
+about 830 sats at the pilot's address, and most of them come back. The seventh
+pilot left 446, so the next run first needs a new coin there.
 The [regtest](../tests/regtest_lane_a_operators.py) runs the same swaps with the
 same amounts on each pull request that touches them.

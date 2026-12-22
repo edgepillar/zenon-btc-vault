@@ -6,7 +6,9 @@ their own: the BTC on the default Signet, the ZNN on a private Zenon network.
 A [workflow](../.github/workflows/lane-a-two-machines.yml) follows it with two of
 GitHub's runners, which reach each other at their public addresses. Each takes
 [one operator's part](../tests/lane_a_two_machines.py), so it builds the programs
-and has keys and nodes of its own. No two people have done so yet.
+and has keys and nodes of its own. The
+[seventh Signet pilot](lane-a-signet-pilot.md#seventh-pilot) was such a run. No
+two people have done so yet.
 
 The coins have no value, and the programs are an unaudited prototype for test
 networks. The Zenon wallet refuses to sign for Zenon's mainnet. Run everything on
