@@ -11,17 +11,20 @@ loopback, with the same commands.
 """
 
 from contextlib import contextmanager
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from typing import Optional
 
-from regtest import RegtestError, require
-from regtest_taproot import REFUND_DELAY
-from lane_a import peer
 from lane_a.peer import PEER_REQUESTS, PinnedTls, request_peer
+from lane_a.swap import payout_policy
+from regtest import RegtestError, require
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def channel(stream):
@@ -86,6 +89,33 @@ def stop(process, name, expected=0):
     require(status == expected, f"{name} exited unexpectedly")
 
 
+@dataclass(frozen=True)
+class PeerHost:
+    """Where the counterparty runs: as another user in a network namespace, or beside the depositor."""
+
+    address: str
+    runner: str
+    home: str
+    install: Path
+    signer: Path
+    bitcoind: Optional[Path] = None
+    prefix: tuple = ()
+    enter: tuple = ()
+    user: Optional[str] = None
+
+    @classmethod
+    def find(cls, signer, home, bitcoind=None):
+        user = os.environ.get("LANE_A_PEER_USER")
+        if not user:
+            return cls("127.0.0.1", "127.0.0.1", str(home), ROOT, Path(signer), bitcoind)
+        install = Path(os.environ["LANE_A_PEER_INSTALL"])
+        return cls(
+            os.environ["LANE_A_PEER_HOST"], os.environ["LANE_A_RUNNER_HOST"], os.environ["LANE_A_PEER_HOME"],
+            install, install / "lane-a-adaptor", install / "bitcoind", ("sudo", "-n", "-u", user, "--"),
+            ("sudo", "-n", "ip", "netns", "exec", user, "setpriv", f"--reuid={user}", f"--regid={user}",
+             "--init-groups", "--no-new-privs"), user)
+
+
 class Operator:
     """Runs one party's commands on its own files, as another user if `prefix` says so."""
 
@@ -131,14 +161,6 @@ def require_apart(depositor, counterparty, depositor_state):
             "One party can read the other's files")
 
 
-def allow_payout(outpoint, sats, script, refund_delay=REFUND_DELAY):
-    """A policy file's text: one agreed vault output, of its whole value, to the agreed recipient, from a vault
-    whose only script path is the depositor's refund after the agreed delay."""
-    policy = {"outpoint": f"{outpoint['txid']}:{outpoint['vout']}", "sats": sats, "script": script,
-              "refund_delay": refund_delay}
-    return json.dumps(policy) + "\n"
-
-
 def refuse_strangers(address, stranger):
     """The party answers neither another certificate nor a connection without TLS."""
     for tls in (stranger, None):
@@ -160,7 +182,7 @@ class Counterparty:
         return (self.peer if op in PEER_REQUESTS else self._own)(op, **fields)
 
     def allow_payout(self, *terms, **changes):
-        self._operator.write("state/payout-policy", allow_payout(*terms, **changes))
+        self._operator.write("state/payout-policy", payout_policy(*terms, **changes))
 
 
 @contextmanager
@@ -169,19 +191,11 @@ def counterparty_party(executable, depositor_state):
 
     `depositor_state` is the depositor's private directory, which another user must not be able to read.
     """
-    user, host = os.environ.get("LANE_A_PEER_USER"), os.environ.get("LANE_A_PEER_HOST", "127.0.0.1")
-    prefix, enter, server = [], [], Path(peer.__file__).resolve()
     with tempfile.TemporaryDirectory() as directory:
-        base = directory
-        if user:
-            install, base = Path(os.environ["LANE_A_PEER_INSTALL"]), os.environ["LANE_A_PEER_HOME"]
-            executable, server = install / "lane-a-adaptor", install / "peer.py"
-            prefix = ["sudo", "-n", "-u", user, "--"]
-            enter = ["sudo", "-n", "ip", "netns", "exec", user, "setpriv", f"--reuid={user}", f"--regid={user}",
-                     "--init-groups", "--no-new-privs"]
-        depositor, counterparty = Operator(directory), Operator(base, prefix)
+        host = PeerHost.find(executable, directory)
+        depositor, counterparty = Operator(directory), Operator(host.home, host.prefix)
         try:
-            if user:
+            if host.user:
                 require_apart(depositor, counterparty, depositor_state)
             counterparty.run("mkdir", "-m", "700", str(counterparty.home / "state"))
             certificate, key = counterparty.make_identity("counterparty")
@@ -190,15 +204,15 @@ def counterparty_party(executable, depositor_state):
             # The operators exchange their certificates and nothing else.
             trusted = counterparty.write("depositor.pem", depositor.read(own_certificate.name))
             pinned = depositor.write("counterparty.pem", counterparty.read(certificate.name))
-            command = [*enter, sys.executable, "-I", "-B", str(server), str(executable), "counterparty",
-                       str(counterparty.home / "state"), "--listen", f"{host}:0", "--tls-certificate",
+            command = [*host.enter, sys.executable, "-B", "-m", "lane_a.peer", str(host.signer), "counterparty",
+                       str(counterparty.home / "state"), "--listen", f"{host.address}:0", "--tls-certificate",
                        str(certificate), "--tls-key", str(key), "--tls-peer", str(trusted)]
-            with subprocess.Popen(command, cwd="/", stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            with subprocess.Popen(command, cwd=host.install, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True) as process:
                 try:
                     announcement = process.stdout.readline(8_193)
                     require(announcement.endswith("\n"), "The counterparty did not announce its port")
-                    address = (host, json.loads(announcement)["port"])
+                    address = (host.address, json.loads(announcement)["port"])
                     refuse_strangers(address, PinnedTls(*stranger, pinned, server_side=False))
                     tls = PinnedTls(own_certificate, own_key, pinned, server_side=False)
                     yield Counterparty(counterparty, channel(PeerStream(address, tls)),

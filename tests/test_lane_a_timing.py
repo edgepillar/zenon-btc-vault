@@ -3,14 +3,14 @@ from math import log
 import unittest
 from unittest.mock import Mock, patch
 
-from mock_release import Withdrawal
-from regtest import RegtestError
-from regtest_taproot import FundingBlock
 from lane_a.timing import (
     ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, block_wait_seconds,
     late_probability, require_agreed_lock, require_buried_lock, require_disclosure_window, require_fee_reserve,
     require_refund_first, unpinnable_fee,
 )
+from mock_release import Withdrawal
+from regtest import RegtestError
+from regtest_taproot import FundingBlock
 
 
 class DisclosureBudgetTests(unittest.TestCase):

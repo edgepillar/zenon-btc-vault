@@ -1,0 +1,320 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from lane_a.counterparty import Counterparty
+from lane_a.swap import Vault
+from regtest import RegtestError
+from tests.lane_a_fakes import (
+    COUNTERPARTY_KEY, DEPOSITOR_KEY, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS,
+    VAULT_SCRIPT, ZENON_ADDRESS, ProgramTestCase,
+)
+
+DEPOSITOR = {"depositor_key": DEPOSITOR_KEY, "refund_key": REFUND_KEY, "zenon_address": ZENON_ADDRESS}
+SPONSOR = {"txid": "5a" * 32, "vout": 0}
+FIRST_FEE, FULL_FEE = 277 * TERMS.feerate, 1_124 * TERMS.feerate + 153
+TOO_LATE = "Bitcoin payout confirmation budget reaches CSV maturity"
+REFUNDED, YOUNG_REFUND = "The depositor's refund has taken the vault", "The depositor's refund is not buried yet"
+
+
+class CounterpartyTestCase(ProgramTestCase):
+    module = "lane_a.counterparty"
+
+    def setUp(self):
+        super().setUp()
+        self.replace(submit_release_package=self.submit,
+                     sign_sponsor=lambda rpc, parent, sponsor, change, fee, **_: f"raw-child-{fee}")
+        self.enter(patch("lane_a.counterparty.Vault.derive", return_value=Vault("the-vault", VAULT_SCRIPT)))
+        self.submissions = []
+
+    def submit(self, rpc, payout, child, fee):
+        if self.submissions:
+            answer = self.submissions.pop(0)
+            if answer is not None:
+                raise answer
+        self.bitcoin.mempool.append(PAYOUT_TXID)
+        self.bitcoin.sent.append(child)
+
+    def program(self, record=None, **values):
+        config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
+                  "tls": {"certificate": "", "key": "", "peer": ""}}
+        if record is None:
+            record = self.record(sponsor=SPONSOR, sponsor_sats=20_000, full_fee=FULL_FEE, **values)
+        self.bitcoin.locked_coins = [SPONSOR]
+        return Counterparty(config, TERMS, self.zenon, record)
+
+
+class RequestTests(CounterpartyTestCase):
+    """What the depositor can ask for, and what it gets."""
+
+    def setUp(self):
+        super().setUp()
+        self.counterparty = self.program()
+
+    def ask(self, op, **fields):
+        response, going_on = self.counterparty.respond((json.dumps({"op": op, **fields}) + "\n").encode())
+        self.assertTrue(going_on)
+        response = json.loads(response)
+        return response["result"] if "result" in response else response["error"]
+
+    def hello(self, **changes):
+        return self.ask("hello", **{"terms": TERMS.digest(), **DEPOSITOR, **changes})
+
+    def lock(self):
+        """The counterparty's own steps between the depositor's requests."""
+        self.hello()
+        self.ask("funded", **OUTPOINT)
+        self.counterparty.prepare()
+        self.counterparty.lock_znn()
+
+    def test_one_depositor_with_the_same_terms(self):
+        self.assertEqual(self.ask("funded", **OUTPOINT), "no_depositor")
+        self.assertEqual(self.hello(terms="0" * 64), "other_terms")
+        answer = {"counterparty_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT}
+        # The first answer can get lost, so the same question has the same answer and no second secret.
+        self.assertEqual((self.hello(), self.hello(), self.signer.requests.count("new_secret")), (answer, answer, 1))
+        self.assertEqual(self.hello(refund_key="03" + "e1" * 32), "another_depositor")
+        self.assertEqual((self.ask("funded", **OUTPOINT), self.ask("funded", **OUTPOINT)), ({"noted": True},) * 2)
+        self.assertEqual(self.ask("funded", txid=OUTPOINT["txid"], vout=0), "another_vault")
+        self.assertEqual(self.ask("lock"), {"ptlc_id": None})
+
+    def test_malformed_requests_are_refused_and_leave_no_trace(self):
+        before = self.counterparty.record.get("depositor")
+        hello = {"terms": TERMS.digest(), **DEPOSITOR}
+        for op, fields, reason in (
+            ("hello", {}, "invalid_request"), ("hello", {**hello, "more": 1}, "invalid_request"),
+            ("hello", {**hello, "depositor_key": "04" + "d0" * 32}, "invalid_request"),
+            ("hello", {**hello, "zenon_address": ["z1"]}, "invalid_request"),
+            ("swap", {}, "unknown_request"), ("abort", {}, "unknown_request"), ("adapt", {}, "unknown_request"),
+        ):
+            with self.subTest(op=op, fields=fields):
+                self.assertEqual(self.ask(op, **fields), reason)
+        self.assertEqual((before, self.counterparty.record.get("depositor")), (None, None))
+        self.assertEqual(self.counterparty.respond(b"half a line"), (b'{"error":"oversize_request"}\n', False))
+        self.hello()
+        for vout in (-1, 2**32, True, "0", None):
+            with self.subTest(vout=vout):
+                self.assertEqual(self.ask("funded", txid=OUTPOINT["txid"], vout=vout), "invalid_request")
+
+    def test_a_round_can_be_asked_for_again_and_started_anew(self):
+        def complete(answer, partial="9b" * 32):
+            return self.ask("complete", pubnonce=answer["pubnonce"], partial_adaptor_sig=partial)
+        self.hello()
+        self.assertEqual(self.ask("round", pubnonce="d1" * 66), "nothing_locked")
+        self.lock()
+        first = self.ask("round", pubnonce="d1" * 66)
+        self.assertEqual((self.ask("round", pubnonce="d1" * 66), self.signer.rounds), (first, 1))
+        self.assertEqual(self.ask("round", pubnonce="00" * 66), "invalid_nonce_contribution")
+        second = self.ask("round", pubnonce="d2" * 66)
+        self.assertEqual(self.signer.requests.count("discard"), 2)
+        self.assertEqual((complete(first), complete(second, "00" * 32)),
+                         ("stale_nonce_session", "invalid_partial_signature"))
+        self.assertIsNone(self.counterparty.record.get("payout"))
+        self.assertEqual((complete(second), complete(second)), ({"signed": True},) * 2)
+        self.assertEqual((self.signer.requests.count("adapt"), self.reopened()["payout"]), (1, f"raw-{PAYOUT_TXID}"))
+        self.assertEqual(self.ask("round", pubnonce="d3" * 66), "already_signed")
+        self.assertEqual(self.ask("round", pubnonce="d2" * 66), second)
+
+    def test_a_swap_that_was_given_up_takes_no_signature(self):
+        self.lock()
+        answer = self.ask("round", pubnonce="d1" * 66)
+        self.zenon.expire()
+        self.steps = [lambda: self.zenon.advance(30)]
+        self.assertEqual(self.counterparty.reclaim("too late")["status"], "reclaimed")
+        self.assertEqual(self.ask("complete", pubnonce=answer["pubnonce"], partial_adaptor_sig="9b" * 32),
+                         "swap_closed")
+        self.assertFalse(self.signer.secret)
+
+
+class SwapTests(CounterpartyTestCase):
+    """The counterparty's own steps up to the depositor's signature."""
+
+    def swap(self, **values):
+        self.signer.secret = True
+        return self.program(depositor=DEPOSITOR, own_key=COUNTERPARTY_KEY, point=POINT, payout_script=PAYOUT_SCRIPT,
+                            outpoint=OUTPOINT, **values).swap()
+
+    def test_only_the_agreed_vault_is_worth_a_lock(self):
+        for prepare, reason in (
+            (lambda: setattr(self.bitcoin, "gettxout", lambda *_: {
+                **type(self.bitcoin).gettxout(self.bitcoin, *_), "value": 1}), "not the agreed vault"),
+            (lambda: self.enter(patch("lane_a.counterparty.Vault.derive", return_value=Vault("v", "5120" + "ab" * 32))),
+             "not the agreed vault"),
+            (lambda: self.bitcoin.mine_empty(3), "could not confirm before the refund"),
+        ):
+            with self.subTest(reason=reason):
+                self.again()
+                prepare()
+                with self.assertRaisesRegex(RegtestError, reason):
+                    self.swap()
+                self.assertFalse(self.zenon.open)
+
+    def test_without_the_depositors_signature_the_znn_comes_back(self):
+        self.steps = [lambda: self.bitcoin.mine_empty(2), self.bitcoin.mine, self.zenon.expire,
+                      lambda: self.zenon.advance(30)]
+        outcome = self.swap()
+        self.assertEqual((outcome["status"], outcome["reason"]), ("reclaimed", "The depositor did not sign in time"))
+        self.assertEqual((outcome["zenon_reclaim"], self.bitcoin.sent), ("reclaim-1", []))
+
+    def test_a_funding_that_leaves_the_chain_does_not_hold_the_znn_for_ever(self):
+        self.steps = [lambda: self.bitcoin.reorganize(1, ()), self.zenon.expire, lambda: self.zenon.advance(30)]
+        self.assertEqual(self.swap()["status"], "reclaimed")
+
+
+class PayoutTests(CounterpartyTestCase):
+    """From the signed payout on, also after a crash: `run(resume=True)` starts here."""
+
+    def resume(self, **values):
+        self.zenon.open = True
+        fields = {"depositor": DEPOSITOR, "own_key": COUNTERPARTY_KEY, "point": POINT, "payout_script": PAYOUT_SCRIPT,
+                  "outpoint": OUTPOINT, "funded_at": 101, "expiry": self.zenon.expiry, "ptlc_id": PTLC_ID,
+                  "payout": f"raw-{PAYOUT_TXID}", **values}
+        return self.program(**fields).run(resume=True)
+
+    def confirm(self):
+        self.bitcoin.mine(PAYOUT_TXID)
+
+    def reclaim_steps(self):
+        return [self.zenon.expire, lambda: self.zenon.advance(30)]
+
+    def test_it_waits_for_the_funding_and_raises_the_fee_after_one_block(self):
+        self.steps = [None, self.bitcoin.mine, None, self.bitcoin.mine, None, self.confirm]
+        outcome = self.resume()
+        self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", FULL_FEE, 104))
+        self.assertEqual(self.bitcoin.sent, [f"raw-child-{FIRST_FEE}", f"raw-child-{FULL_FEE}"])
+        self.assertEqual(self.bitcoin.locked_coins, [SPONSOR])
+
+    def test_too_late_it_keeps_the_secret(self):
+        self.bitcoin.mine_empty(3)
+        self.steps = self.reclaim_steps()
+        outcome = self.resume()
+        self.assertEqual((outcome["status"], outcome["reason"]), ("reclaimed", TOO_LATE))
+        self.assertEqual((self.bitcoin.sent, self.bitcoin.locked_coins), ([], []))
+        # A later start of the program has no payout left that it could send.
+        self.assertEqual((self.opened["payout"], self.opened["gave_up"]), (None, TOO_LATE))
+
+    def test_a_node_that_refuses_the_payout_has_not_spread_the_secret(self):
+        self.bitcoin.mine()
+        self.submissions = [RegtestError("Bitcoin Core rejected the release package")]
+        self.steps = [lambda: self.bitcoin.mine_empty(2), *self.reclaim_steps()]
+        self.assertEqual(self.resume()["reason"], TOO_LATE)
+        self.assertEqual((self.bitcoin.sent, self.opened["sent"]), ([], None))
+
+    def test_a_crash_while_sending_is_taken_for_a_payout_that_went_out(self):
+        """The record says that the program was about to send, and nothing says whether the node got it."""
+        # The node did. The program goes on with the fee.
+        self.bitcoin.mine()
+        self.bitcoin.mempool.append(PAYOUT_TXID)
+        self.steps = [None, self.bitcoin.mine, self.confirm]
+        self.assertEqual((self.resume(sent=True)["fee"], self.bitcoin.sent), (FULL_FEE, [f"raw-child-{FULL_FEE}"]))
+        # It is not in the mempool, and it is too late to send it for the first time. But then the depositor opens the
+        # lock, so it knows the secret, and the BTC is due.
+        self.again()
+        self.bitcoin.mine_empty(3)
+        self.steps = [None, self.zenon.vanish, self.confirm]
+        self.assertEqual((self.resume(sent=True)["status"], self.reasons("WAITING")), ("paid", [TOO_LATE]))
+        # The refund may compete for the vault by then, so the first attempt pays the full fee.
+        self.assertEqual(self.bitcoin.sent, [f"raw-child-{FULL_FEE}"])
+        # The depositor never does.
+        self.again()
+        self.bitcoin.mine_empty(3)
+        self.steps = [None, *self.reclaim_steps()]
+        self.assertEqual((self.resume(sent=True)["status"], self.bitcoin.sent), ("reclaimed", []))
+
+    def test_an_answer_that_never_came_counts_as_sent(self):
+        self.bitcoin.mine()
+        self.submissions = [OSError("timed out"), None]
+        self.steps = [lambda: self.assertTrue(self.opened["sent"]), self.confirm]
+        self.assertEqual(self.resume()["status"], "paid")
+
+    def test_an_opened_lock_makes_the_payout_due_whatever_the_time(self):
+        self.bitcoin.mine()
+        self.zenon.lock_height -= 100
+        self.steps = [lambda: (self.zenon.vanish(), self.zenon.expire(), self.bitcoin.mempool.clear()), None,
+                      self.confirm]
+        self.assertEqual(self.resume()["status"], "paid")
+        self.assertEqual(len(self.bitcoin.sent), 2)
+
+    def test_a_payout_that_fell_out_of_the_mempool_goes_out_again(self):
+        for blocks, fee in ((0, FIRST_FEE), (1, FULL_FEE)):
+            with self.subTest(blocks=blocks):
+                self.again()
+                self.bitcoin.mine()
+                self.steps = [lambda: (self.bitcoin.mempool.clear(), self.bitcoin.mine_empty(blocks)), self.confirm]
+                self.assertEqual(self.resume()["fee"], fee)
+                self.assertEqual(self.bitcoin.sent, [f"raw-child-{FIRST_FEE}", f"raw-child-{fee}"])
+
+    def test_a_refund_that_leaves_the_chain_does_not_end_the_payout(self):
+        self.bitcoin.mine()
+        # When the refund comes back, its depth counts anew.
+        self.steps = [lambda: self.bitcoin.mine("refund-1"), lambda: self.bitcoin.reorganize(1, (), ()),
+                      lambda: self.bitcoin.mine("refund-1"),
+                      lambda: self.bitcoin.reorganize(1, (), (PAYOUT_TXID,))]
+        self.assertEqual((self.resume()["status"], self.reasons("WAITING")), ("paid", [YOUNG_REFUND]))
+
+    def test_a_block_during_the_check_does_not_look_like_a_refund(self):
+        """The funding has left the chain, and a block brings it back between the program's two looks."""
+        look = self.bitcoin.gettxout
+        self.bitcoin.mine()
+
+        def unlucky(*output):
+            self.bitcoin.gettxout = look
+            self.bitcoin.reorganize(2, ())
+            result = look(*output)
+            self.bitcoin.mine(OUTPOINT["txid"])
+            return result
+        self.steps = [lambda: setattr(self.bitcoin, "gettxout", unlucky), None, self.confirm]
+        self.assertEqual((self.resume()["status"], self.reasons("WAITING")),
+                         ("paid", ["The Bitcoin tip moved during the check"]))
+
+    def test_when_the_refund_wins_the_lock_decides_the_rest(self):
+        for opened, status in ((False, "reclaimed"), (True, "lost")):
+            with self.subTest(opened=opened):
+                self.again()
+                self.bitcoin.mine()
+                self.steps = [self.zenon.vanish if opened else None, lambda: self.bitcoin.mine("refund-1"),
+                              self.bitcoin.mine, *self.reclaim_steps()[:1 if opened else 2]]
+                self.assertEqual((self.resume()["status"], self.reasons("WAITING_TO_RECLAIM")), (status, [REFUNDED]))
+
+    def test_a_lock_that_the_chain_dropped_ends_the_swap(self):
+        self.steps = [self.zenon.vanish, self.zenon.expire]
+        outcome = self.resume()
+        self.assertEqual((outcome["status"], self.bitcoin.sent), ("never_locked", []))
+
+    def test_an_expired_lock_is_reclaimed_and_the_payout_forgotten(self):
+        self.bitcoin.mine()
+        self.steps = [None, *self.reclaim_steps()]
+        self.assertEqual((self.resume()["status"], self.opened["payout"]), ("reclaimed", None))
+
+    def test_after_a_crash_while_locking_the_wallet_knows_the_lock(self):
+        self.steps = self.reclaim_steps()
+        self.assertEqual(self.resume_without("ptlc_id", "payout")["reason"], "The secret was lost in a restart")
+
+    def test_after_a_crash_before_the_lock_there_is_nothing_to_do(self):
+        self.assertEqual(self.resume_without("ptlc_id", "payout", "expiry"), {"status": "nothing_locked"})
+        self.assertEqual(self.bitcoin.locked_coins, [])
+
+    def resume_without(self, *names):
+        self.zenon.open = True
+        fields = {"point": POINT, "funded_at": 101, "expiry": self.zenon.expiry, "ptlc_id": PTLC_ID, "payout": "raw"}
+        return self.program(**{name: value for name, value in fields.items() if name not in names}).run(resume=True)
+
+
+class SponsorTests(CounterpartyTestCase):
+    def test_it_sets_aside_the_smallest_coin_that_can_pay_any_fee(self):
+        def coin(sats, script="5120", vout=0):
+            return {"txid": "5a" * 32, "vout": vout, "amount": sats / 100_000_000, "scriptPubKey": script + "00" * 32}
+        self.bitcoin.listunspent = lambda *_: [coin(90_000, vout=1), coin(FULL_FEE + 329, vout=2),
+                                               coin(7_000, "0014", vout=3), coin(8_000, vout=4)]
+        program = self.program(record=self.record())
+        program.pick_sponsor()
+        self.assertEqual((self.opened["sponsor"]["vout"], self.opened["sponsor_sats"], self.opened["full_fee"]),
+                         (4, 8_000, FULL_FEE))
+        self.assertEqual(self.bitcoin.locked_coins, [self.opened["sponsor"]])
+        self.bitcoin.listunspent = lambda *_: [coin(FULL_FEE + 329)]
+        with self.assertRaisesRegex(RegtestError, "no coin that could outbid"):
+            program.pick_sponsor()
+
+
+if __name__ == "__main__":
+    unittest.main()

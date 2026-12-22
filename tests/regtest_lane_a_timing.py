@@ -3,6 +3,10 @@
 import argparse
 from pathlib import Path
 
+from lane_a.timing import (
+    TRUC_CHILD_VSIZE, DisclosureBudget, ZenonLockObservation, require_disclosure_window, require_fee_reserve,
+    unpinnable_fee,
+)
 from mock_release import Withdrawal
 from regtest import COIN, VAULT_SATS, RegtestError, fund_vault, mempool_result, require, start_regtest
 from regtest_fee_paths import submit_release_package
@@ -17,10 +21,6 @@ from regtest_taproot import (
     require_open_window,
     sign_refund,
     sign_sponsor,
-)
-from lane_a.timing import (
-    TRUC_CHILD_VSIZE, DisclosureBudget, ZenonLockObservation, require_disclosure_window, require_fee_reserve,
-    unpinnable_fee,
 )
 from vault_evidence.proofs import read_json
 from vault_evidence.regtest_release import prepare_taproot_registration

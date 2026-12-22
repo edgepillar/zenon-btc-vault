@@ -35,6 +35,10 @@ from pathlib import Path
 import sys
 import time
 
+from lane_a.timing import (
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation,
+    require_disclosure_window, require_fee_reserve,
+)
 from mock_release import Withdrawal
 from regtest import (
     COIN, RegtestError, bitcoin_amount, mempool_result, public_key, require, start_regtest, synthetic_wif,
@@ -52,10 +56,6 @@ from tests.regtest_lane_a_adaptor import (
     kept_presignature, open_round, unsigned_spend,
 )
 from tests.regtest_lane_a_timing import require_refusal
-from lane_a.timing import (
-    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation,
-    require_disclosure_window, require_fee_reserve,
-)
 from withdrawal_authorization import REGTEST_GENESIS
 
 

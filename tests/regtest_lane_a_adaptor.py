@@ -10,6 +10,11 @@ import signal
 import subprocess
 import sys
 
+from lane_a.swap import payout_policy
+from lane_a.timing import (
+    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
+    require_fee_reserve, require_lock_before_signing,
+)
 from mock_release import Withdrawal
 from regtest import (
     COIN, VAULT_SATS, RegtestError, bitcoin_amount, fund_vault, mempool_result, public_key, require,
@@ -32,12 +37,8 @@ from regtest_taproot import (
     vault_address,
     vault_descriptor,
 )
-from tests.lane_a_counterparty import ProcessStream, allow_payout, channel, counterparty_party, stop
+from tests.lane_a_counterparty import ProcessStream, channel, counterparty_party, stop
 from tests.regtest_lane_a_timing import require_refusal
-from lane_a.timing import (
-    ZENON_REORG_MOMENTUMS, AgreedLock, DisclosureBudget, RefundBudget, ZenonLockObservation, require_disclosure_window,
-    require_fee_reserve, require_lock_before_signing,
-)
 from withdrawal_authorization import REGTEST_GENESIS
 
 # After the reorganization, a higher-fee spend of the original sponsor coin evicts the first fee child,
@@ -246,7 +247,7 @@ def reconfirm_after_disclosure(rpc, *, outcome, raw, child_id, funding, recipien
 def allow_depositor_payout(state, outpoint, sats, script):
     """The depositor's own policy; the counterparty's operator writes that party's."""
     path = state / "payout-policy"
-    path.write_text(allow_payout(outpoint, sats, script), encoding="ascii")
+    path.write_text(payout_policy(outpoint, sats, script), encoding="ascii")
     path.chmod(0o600)
 
 

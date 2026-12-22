@@ -3,12 +3,13 @@
 #
 # - a system user, whose private directory the runner's user cannot read and
 #   who cannot read the runner's private directories;
-# - its own copy of the signer and the party server;
+# - its own copy of the signer, of the Python programs and of Bitcoin Core;
 # - a network namespace joined to the runner by one virtual link, with no
 #   other route, so the parties share no loopback interface.
 #
 # The two still share a kernel. Later steps find the host through the job's
-# environment. LANE_A_ADAPTOR_CLI names the built signer.
+# environment. LANE_A_ADAPTOR_CLI names the built signer and LANE_A_BITCOIND
+# the installed node.
 set -euo pipefail
 
 name=lane-a-peer
@@ -21,7 +22,9 @@ sudo useradd --system --no-create-home --shell /usr/sbin/nologin "$name"
 sudo install -d -o "$name" -g "$name" -m 700 "$home"
 sudo install -d -m 755 "$install_dir"
 sudo install -m 755 "$LANE_A_ADAPTOR_CLI" "$install_dir/lane-a-adaptor"
-sudo install -m 644 lane_a/peer.py "$install_dir/peer.py"
+sudo install -m 755 "$LANE_A_BITCOIND" "$install_dir/bitcoind"
+sudo cp -R lane_a vault_evidence ./*.py "$install_dir/"
+sudo chmod -R u=rwX,go=rX "$install_dir"
 
 sudo ip netns add "$name"
 sudo ip link add lane-a-runner type veth peer name lane-a-peer netns "$name"
@@ -29,11 +32,13 @@ sudo ip addr add "$runner_address/30" dev lane-a-runner
 sudo ip link set lane-a-runner up
 sudo ip netns exec "$name" ip addr add "$peer_address/30" dev lane-a-peer
 sudo ip netns exec "$name" ip link set lane-a-peer up
+sudo ip netns exec "$name" ip link set lo up
 test "$(sudo ip netns exec "$name" ip -o route | wc -l)" = 1
 
 {
   printf 'LANE_A_PEER_USER=%s\n' "$name"
   printf 'LANE_A_PEER_HOST=%s\n' "$peer_address"
+  printf 'LANE_A_RUNNER_HOST=%s\n' "$runner_address"
   printf 'LANE_A_PEER_INSTALL=%s\n' "$install_dir"
   printf 'LANE_A_PEER_HOME=%s\n' "$home"
 } >> "$GITHUB_ENV"
