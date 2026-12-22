@@ -236,8 +236,8 @@ to 760 sats.
 - **One test plays both Zenon wallets.** In the first three runs a single
   program played both parties and all of the wallets. In the fourth the parties
   were apart, but the Go test still answered for their Zenon wallets. The
-  [wallet program](architecture-decisions.md#lane-a-zenon-wallet) that each
-  party has since then has run only on regtest.
+  [wallet program](architecture-decisions.md#lane-a-zenon-wallet) and the Zenon
+  node that each party has since then have run only on regtest.
 - **No refund between the operators.** On Signet the two programs have only
   paid out. Their refund and reclaim ran on regtest.
 

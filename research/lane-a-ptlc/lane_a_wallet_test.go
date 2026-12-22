@@ -1,7 +1,7 @@
-// The Zenon wallet of a Lane A party, research/lane-a-ptlc/wallet, against the
-// isolated node: killed at its worst moments, cut off from the node, and with a
-// node that drops its blocks. Whatever happens, one request leads to one lock
-// or one payment.
+// The Zenon wallet of a Lane A party, research/lane-a-ptlc/wallet, on the
+// isolated network: killed at its worst moments, cut off from its node, and
+// with a node that drops its blocks or has no peers. Whatever happens, one
+// request leads to one lock or one payment.
 package node
 
 import (
@@ -25,6 +25,7 @@ import (
 
 	"github.com/0x3639/go-zenon-v1/internal/common"
 	"github.com/0x3639/go-zenon-v1/internal/crypto"
+	"github.com/0x3639/go-zenon-v1/internal/nom"
 	"github.com/0x3639/go-zenon-v1/internal/types"
 	"github.com/0x3639/go-zenon-v1/internal/vm/contracts/ptlc"
 )
@@ -122,6 +123,14 @@ func (w *laneAWallet) start(chainID uint64) {
 func (w *laneAWallet) stop() {
 	_ = w.in.Close()
 	_ = w.process.Wait()
+}
+
+// restart stops the wallet and starts it with more options.
+func (w *laneAWallet) restart(options ...string) {
+	w.chain.t.Helper()
+	w.stop()
+	w.command = append(w.command, options...)
+	w.start(operatorsChainID)
 }
 
 func (w *laneAWallet) kill() {
@@ -438,10 +447,7 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 	chain := newOperatorsChain(t.Context(), t, laneAPace)
 	locker := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR)
 	// Without a Momentum the wallet need not wait long.
-	locker.stop()
-	locker.command = append(locker.command, "-patience", "300ms")
-	locker.start(operatorsChainID)
-	nothing := chain.AccountPool().SnapshotUncommitted(locker.address)
+	locker.restart("-patience", "300ms")
 	first, second := newLaneALock(chain, "below", locker), newLaneALock(chain, "above", locker)
 	for _, lock := range []laneALock{first, second} {
 		if answer := <-locker.send("lock", lock.fields); answer["unavailable"] == nil {
@@ -452,7 +458,11 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 	if len(pending) != 2 {
 		t.Fatalf("the node holds %d pending blocks", len(pending))
 	}
-	chain.AccountPool().RestoreUncommitted(nothing)
+	chain.restart()
+	// The blocks have waited long, but the network gets them only when the node does. So the same ones come back.
+	for range 6 {
+		chain.produce(0)
+	}
 	// Neither lock is there. But the node may have the first block when the connection breaks, and then the second one
 	// could follow.
 	chain.gate.set(whenPublishing(func(func(http.ResponseWriter)) {}))
@@ -469,6 +479,73 @@ func TestVaultLaneAWalletNodeLoss(t *testing.T) {
 	}
 	if calls := chain.calls(); len(calls) != 2 {
 		t.Fatalf("the contract has seen %d calls: %v", len(calls), calls)
+	}
+}
+
+// A node sends a block to its peers only when it gets it. If it has none then,
+// the wallet has to make the network hear of the block later.
+func TestVaultLaneAWalletPeers(t *testing.T) {
+	if os.Getenv("LANE_A_WALLET") == "" {
+		t.Skip("set LANE_A_WALLET")
+	}
+	t.Parallel()
+	chain := newOperatorsChain(t.Context(), t, laneAPace)
+	w := newLaneAWallet(chain, 2*operatorsAmount, operatorsQSR)
+	own := chain.join("party")
+	w.restart("-rpc", own.url, "-patience", "300ms")
+	// unheard asks for something while the node has no peers, and gives the block that the wallet makes.
+	unheard := func(op string, fields laneAFields) *nom.AccountBlock {
+		t.Helper()
+		answer := w.ask(op, fields)
+		pending := own.AccountPool().GetUncommittedAccountBlocksByAddress(w.address)
+		if answer["unavailable"] == nil || len(pending) == 0 {
+			t.Fatalf("%s without the network: %v", op, answer)
+		}
+		return pending[len(pending)-1]
+	}
+
+	own.restart()
+	low, high := newLaneALock(chain, "low", w), newLaneALock(chain, "high", w)
+	first, second := unheard("lock", low.fields), unheard("lock", high.fields)
+	own.follow(chain)
+	// The network lacks both, so the second lock gets the place of the first one. Until a Momentum holds it there, the
+	// first one could still appear.
+	for _, lock := range []laneALock{high, low} {
+		if answer := <-w.send("find_lock", lock.fields); answer["unavailable"] == nil {
+			t.Fatalf("the wallet has signed a lock and says: %v", answer)
+		}
+	}
+	id := w.insist("find_lock", high.fields)["ptlc_id"]
+	if found := w.settle("find_lock", low.fields); found["ptlc_id"] != nil {
+		t.Fatalf("the wallet found a lock whose place another has: %v", found)
+	}
+	other := w.insist("lock", low.fields)["ptlc_id"]
+	if id == nil || id == second.Hash.String() || other == nil || other == first.Hash.String() {
+		t.Fatalf("the locks %s and %s have become %v and %v", first.Hash, second.Hash, other, id)
+	}
+
+	// The network can also hear of a block after all. Here it takes the block just before the node gets the next one.
+	own.restart()
+	unlock := laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(high.secret[:])}
+	third := unheard("unlock", unlock)
+	var heard atomic.Bool
+	own.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method == publishMethod && heard.CompareAndSwap(false, true) {
+			if _, err := chain.HTTPCall(publishMethod, []any{third}); err != nil {
+				t.Errorf("the network refused the unlock: %v", err)
+			}
+			for own.AccountPool().HasUncommittedBlocks(w.address) && t.Context().Err() == nil {
+				time.Sleep(time.Millisecond)
+			}
+		}
+		node(answer)
+	})
+	own.follow(chain)
+	unlocked := w.insist("unlock", unlock)["block"]
+	calls := chain.calls()
+	if len(calls) != 3 || calls[0].send.Hash.String() != id || calls[1].send.Hash.String() != other ||
+		calls[2].send.Hash != third.Hash || calls[2].answer.Hash.String() != unlocked {
+		t.Fatalf("the wallet closed the lock with %v, and the contract has seen %v", unlocked, calls)
 	}
 }
 

@@ -161,7 +161,7 @@ jobs:
                "TestVaultLaneAAdaptor/refund", "TestVaultLaneAAdaptor/reorg_after_disclosure"]
           ' "$work/adaptor-tests.jsonl"
           # A party's Zenon wallet, killed at the worst moments, cut off from its
-          # node, and with a node that drops its blocks.
+          # node, and with a node that drops its blocks or has no peers.
           for name in operators wallet; do
             fixture="internal/node/lane_a_vault_${name}_test.go"
             test ! -e "$fixture"
@@ -174,12 +174,12 @@ jobs:
               ["TestVaultLaneAWallet", "TestVaultLaneAWallet/answer_lost",
                "TestVaultLaneAWallet/killed_before_the_node_has_the_block",
                "TestVaultLaneAWallet/killed_before_the_nodes_answer", "TestVaultLaneAWallet/node_away",
-               "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletReorg",
-               "TestVaultLaneAWalletView"]
+               "TestVaultLaneAWalletLimits", "TestVaultLaneAWalletNodeLoss", "TestVaultLaneAWalletPeers",
+               "TestVaultLaneAWalletReorg", "TestVaultLaneAWalletView"]
           ' "$work/wallet-tests.jsonl"
-          # Each party's own program with its own Bitcoin node and Zenon wallet,
-          # killed at the worst moments. The four swaps run side by side, with
-          # the amounts of the Signet pilot.
+          # Each party's own program with its own Bitcoin node, Zenon node and
+          # Zenon wallet, killed at the worst moments. The four swaps run side by
+          # side, with the amounts of the Signet pilot.
           timeout --kill-after=10s 5m go test -mod=readonly -count=1 -json -timeout=4m -parallel=4 \
             -run '^TestVaultLaneAOperators$' ./internal/node | tee "$work/operators-tests.jsonl"
           jq -e -s '
