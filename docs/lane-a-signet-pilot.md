@@ -370,8 +370,9 @@ came to 390 sats.
   reclaim. A public Zenon network remains open.
 - **Easy Signet conditions.** The vaults held 3,000 sats or less, and
   Signet's mempool was nearly empty. The fee bump replaced a child that would
-  have confirmed anyway, so the runs met no fee competition, and they met no
-  reorganization. Signet's blocks come from a central signer, whose mempool
+  have confirmed anyway, so the runs met no fee competition, unlike
+  [a swap on regtest](architecture-decisions.md#lane-a-operators), and they met
+  no reorganization. Signet's blocks come from a central signer, whose mempool
   decides inclusion.
 - **One operator.** The first six runs had one machine for both parties. In the
   first the depositor reached the counterparty over plain loopback TCP. In the

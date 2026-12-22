@@ -301,7 +301,7 @@ def main():
     if args.step == "prepare":
         prepare(args.party, args.work.resolve(), args.own_card)
         return
-    network = Signet(None, key) if args.network == "signet" else Regtest(delay_first_fee=False, real_momentums=True)
+    network = Signet(None, key) if args.network == "signet" else Regtest(real_momentums=True)
     network.port = MINER_PORT
     with ExitStack() as stack:
         machine = Machine(args.party, network, args.work.resolve())

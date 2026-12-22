@@ -407,12 +407,13 @@ network namespace. It cuts a party's power after its
 answer: the counterparty's when it has locked the ZNN and before it sends the
 payout, the depositor's when it has claimed the ZNN. The party's Bitcoin node
 ends as abruptly as its program. The node of each party also restarts under a
-running program, before the refund and before the payout's fee is raised. Each
-time both parties end with what their outcome says, to the sat. Cases that real
-nodes cannot be made to show on demand, such as a hostile answer or a
-reorganization between two looks, run against
-[nodes in memory](../tests/lane_a_fakes.py). On the public Signet the programs
-have been through a swap in which
+running program, before the refund and before the payout's fee is raised. In
+that swap others offer more than the payout and fill the blocks, until it
+outbids them with twice the fee. Each time both parties end with what their
+outcome says, to the sat. Cases that real nodes cannot be made to show on
+demand, such as a hostile answer or a reorganization between two looks, run
+against [nodes in memory](../tests/lane_a_fakes.py). On the public Signet the
+programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
 [refund](lane-a-signet-pilot.md#fifth-pilot), and one
 [between two machines](lane-a-signet-pilot.md#seventh-pilot).

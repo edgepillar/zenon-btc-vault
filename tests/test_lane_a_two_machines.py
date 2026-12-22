@@ -124,7 +124,7 @@ class GuideTests(unittest.TestCase):
         optional = dict.fromkeys(("poll_seconds", "bitcoin_peers"))
         for party, other, guide, role in zip(parties, parties[::-1], guides, ("peer", "listen")):
             party.bitcoin = SimpleNamespace(rpc_port=1, cookie="cookie")
-            party.configure(Regtest(delay_first_fee=False), other, zenon_wallet=["wallet"], **{role: ["127.0.0.1", 1]})
+            party.configure(Regtest(), other, zenon_wallet=["wallet"], **{role: ["127.0.0.1", 1]})
             self.assertEqual(self.written(party.operator, "config.json"), {**names(guide), **optional}, party.name)
 
     def test_the_nodes_have_the_settings_of_the_recorded_swaps(self):
@@ -183,7 +183,7 @@ class GuideTests(unittest.TestCase):
 class HarnessTests(unittest.TestCase):
     def test_an_operators_files_have_a_value_in_every_place(self):
         accounts = {"pillar": PILLAR, "depositor": DEPOSITOR, "counterparty": COUNTERPARTY}
-        for network in (Regtest(delay_first_fee=False, real_momentums=True), Signet(None, "")):
+        for network in (Regtest(real_momentums=True), Signet(None, "")):
             for party in tunnel.ADDRESSES:
                 files = [lane_a_two_machines.pillar_node(PILLAR, "password"),
                          lane_a_two_machines.party_node(party, "key"),
