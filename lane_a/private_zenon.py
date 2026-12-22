@@ -2,11 +2,12 @@
 
     python3 -m lane_a.private_zenon --terms terms.json --pillar z1… --depositor z1… --counterparty z1…
 
-Zenon has no public testnet, so the parties bring a network of their own. The
-file activates the PTLC contract, holds the counterparty's ZNN, and fuses QSR
-for the plasma of both parties' blocks. Every node of the network needs the same
-file. One pillar makes all Momentums, so its operator decides what the chain
-holds, and the ZNN on it is worth nothing.
+The PTLC contract is not active on Zenon's public testnet, so the parties bring
+a network of their own. The file activates that contract and gives the network
+the testnet's other rules. It holds the counterparty's ZNN, and fuses QSR for the
+plasma of both parties' blocks. Every node of the network needs the same file.
+One pillar makes all Momentums, so its operator decides what the chain holds, and
+the ZNN on it is worth nothing.
 """
 
 import argparse
@@ -22,7 +23,16 @@ PILLAR_CONTRACT = "z1qxemdeddedxpyllarxxxxxxxxxxxxxxxsy3fmg"
 PLASMA_CONTRACT = "z1qxemdeddedxplasmaxxxxxxxxxxxxxxxxsctrp"
 PTLC_CONTRACT = "z1qxemdeddedxptlcxxxxxxxxxxxxxxxxx6lqady"
 TOKEN_CONTRACT = "z1qxemdeddedxt0kenxxxxxxxxxxxxxxxxh9amk0"
-PTLC_SPORK = "e59f1e97f1096a18c2bc8421345b2633b11b839adb153e96dc65034c95f83f8d"
+# What the network has beyond the protocol's first version, each with its spork's ID and the height from which it is
+# active. All but the PTLC contract are those of the public testnet, chain 73404. That one also has libp2p, which
+# changes how nodes reach each other and not what their chain accepts.
+SPORKS = {
+    "PTLC": ("e59f1e97f1096a18c2bc8421345b2633b11b839adb153e96dc65034c95f83f8d", 1),
+    "Accelerator": ("6d2b1e6cb4025f2f45533f0fe22e9b7ce2014d91cc960471045fa64eee5a6ba3", 0),
+    "HTLC": ("ceb7e3808ef17ea910adda2f3ab547be4cdfb54de8400ce3683258d06be1354b", 0),
+    "Bridge and Liquidity": ("ddd43466769461c5b5d109c639da0f50a7eeb96ad6e7274b1928a35c431d7b1b", 0),
+    "Dynamic Plasma": (f"{2:064x}", 10),
+}
 UNIT = 10 ** 8
 # What every pillar stakes, and enough fused QSR for the plasma of any three blocks of a wallet.
 PILLAR_ZNN, WALLET_QSR = 15_000 * UNIT, 105 * UNIT
@@ -40,9 +50,9 @@ def genesis(chain_id, pillar, funds):
     return {
         "ChainIdentifier": chain_id, "ExtraData": "zenon-btc-vault lane A", "GenesisTimestampSec": timestamp,
         "SporkAddress": pillar,
-        "SporkConfig": {"Sporks": [{
-            "Id": PTLC_SPORK, "Name": "PtlcSpork", "Description": "Active from the start", "Activated": True,
-            "EnforcementHeight": 1}]},
+        "SporkConfig": {"Sporks": [
+            {"Id": spork, "Name": name, "Description": name, "Activated": True, "EnforcementHeight": height}
+            for name, (spork, height) in SPORKS.items()]},
         "PillarConfig": {
             "Pillars": [{
                 "Name": "lane-a", "BlockProducingAddress": pillar, "RewardWithdrawAddress": pillar,

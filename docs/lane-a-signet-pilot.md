@@ -94,8 +94,9 @@ The Zenon leg ran on an isolated network of go-zenon-v1 at `124b4ced`:
 - in the first six pilots nodes of one Go test, and in the seventh go-zenon-v1's
   own daemon.
 
-go-zenon-v1 follows Zenon's mainnet, which has no public testnet, and
-mainnet ZNN is out of scope.
+Mainnet ZNN is out of scope. Zenon's
+[public testnet](https://testnet.zenon.info/llms.txt), chain 73404, runs
+go-zenon-v1 too, but on 22 December 2026 the PTLC contract was not active there.
 
 ## First pilot
 
@@ -367,7 +368,8 @@ came to 390 sats.
   run each party had a node beside it. In the seventh these were go-zenon-v1's
   own daemon on two machines, and before that nodes of one Go test. After each
   Bitcoin refund confirmed, the test skipped ahead to the lock's expiry for the
-  reclaim. A public Zenon network remains open.
+  reclaim. A swap on Zenon's public testnet has to wait for the PTLC contract
+  there.
 - **Easy Signet conditions.** The vaults held 3,000 sats or less, and
   Signet's mempool was nearly empty. The fee bump replaced a child that would
   have confirmed anyway, so the runs met no fee competition, unlike

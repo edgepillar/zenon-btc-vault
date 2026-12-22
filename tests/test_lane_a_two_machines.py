@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 from lane_a import counterparty, depositor
-from lane_a.private_zenon import PILLAR_CONTRACT, PLASMA_CONTRACT, PTLC_SPORK, QSR, WALLET_QSR, ZNN, genesis
+from lane_a.private_zenon import PILLAR_CONTRACT, PLASMA_CONTRACT, QSR, SPORKS, WALLET_QSR, ZNN, genesis
 from lane_a.swap import Terms
 from regtest import RegtestError
 from signet_node import SIGNET_GENESIS
@@ -61,8 +61,9 @@ class GenesisTests(unittest.TestCase):
     def test_the_parties_start_with_what_the_swap_needs_and_no_more(self):
         self.assertEqual(self.held[COUNTERPARTY], {ZNN: 12_345})
         self.assertNotIn(DEPOSITOR, self.held)
-        spork, = self.start["SporkConfig"]["Sporks"]
-        self.assertEqual((spork["Id"], spork["Activated"]), (PTLC_SPORK, True))
+        sporks = {spork["Name"]: (spork["Id"], spork["EnforcementHeight"]) for spork in
+                  self.start["SporkConfig"]["Sporks"] if spork["Activated"]}
+        self.assertEqual(sporks, SPORKS)
 
     def test_the_guides_command_writes_it_for_the_terms(self):
         command, = re.findall(r"python3 (-B -m lane_a\.private_zenon .*?) > ", GUIDE, re.S)
