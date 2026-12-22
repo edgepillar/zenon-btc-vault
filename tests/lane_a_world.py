@@ -1,0 +1,614 @@
+"""A small world for random swaps between the two operators' own programs.
+
+It has a Bitcoin chain and a Zenon chain, Bitcoin nodes with mempools of their own, a price for a place in a block, and
+a clock that moves only while every program waits. Each program runs in a thread, but never at the same time as
+anything else, so a seed always leads to the same swap.
+
+The world keeps the rules that a swap depends on: what a node takes into its mempool and tells its peers, what a miner
+takes into a block, when the refund opens, and whom the PTLC contract pays. Keys, signatures and the texts of
+transactions are invented. `tests/regtest_lane_a_shut_out.py` shows the same rules of the mempool on real nodes.
+"""
+
+from contextlib import ExitStack
+from dataclasses import dataclass
+from decimal import Decimal
+from functools import partial
+from heapq import heappop, heappush
+from random import Random
+import threading
+from unittest.mock import Mock, patch
+
+from lane_a.counterparty import Counterparty
+from lane_a.depositor import Depositor
+from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, SwapRecord, Vault, WalletUnavailable, ZenonRefusal
+from lane_a.timing import ZenonLockObservation
+from regtest import RegtestError
+from regtest_taproot import REFUND_DELAY
+from tests.lane_a_fakes import (
+    DEPOSITOR_KEY, GENESIS, OUTPOINT, PAYOUT_SCRIPT, PAYOUT_TXID, POINT, PTLC_ID, REFUND_KEY, TERMS, VAULT_SCRIPT,
+    ZENON_ADDRESS, FakeSigner,
+)
+
+START, FIRST_BLOCKS = 1_800_000_000, 101
+# What nodes ask for at least, in sats per vB, and also for the relay of a replacement.
+RELAY_FEERATE = 0.1
+
+
+class Killed(BaseException):
+    """The process of this program has ended."""
+
+
+class Process:
+    """A program in a thread of its own. It hands over when it sleeps, and nothing else happens before."""
+
+    current = None
+
+    def __init__(self, world, main):
+        self.world, self.main = world, main
+        self.turn, self.rest = threading.Semaphore(0), threading.Semaphore(0)
+        self.alive, self.killed, self.outcome, self.error = True, False, None, None
+        threading.Thread(target=self.body, daemon=True).start()
+        world.at(0, self.go)
+
+    def body(self):
+        self.turn.acquire()
+        try:
+            if not self.killed:
+                self.outcome = self.main()
+        except Killed:
+            pass
+        except BaseException as error:
+            self.error = error
+        self.alive = False
+        self.rest.release()
+
+    def go(self):
+        if self.alive:
+            Process.current = self
+            self.turn.release()
+            self.rest.acquire()
+
+    def sleep(self, seconds):
+        self.world.at(seconds, self.go)
+        self.rest.release()
+        self.turn.acquire()
+        if self.killed:
+            raise Killed
+
+    def kill(self):
+        if self.alive:
+            self.killed = True
+            self.go()
+
+
+@dataclass(frozen=True)
+class Spend:
+    """A transaction that spends the vault, and the child that pays for it if it has one."""
+
+    txids: tuple
+    fees: tuple
+    sizes: tuple
+
+    @property
+    def is_refund(self):
+        return self.txids[0] != PAYOUT_TXID
+
+
+def payout(child, fee, size=FEE_CHILD_VSIZE):
+    return Spend((PAYOUT_TXID, child), (0, fee), (PAYOUT_VSIZE, size))
+
+
+class BitcoinNode:
+    """The chain that all nodes share, and a mempool of its own with at most one transaction that spends the vault."""
+
+    def __init__(self, world, name):
+        self.world, self.name, self.peers, self.up = world, name, [], True
+        self.told = set()
+        self.forget()
+
+    def forget(self):
+        """It has crashed. Its mempool is empty, and its peers take it for a node that they have not met."""
+        self.spend, self.funding, self.deltas, self.refused, self.told = None, False, {}, set(), set()
+        for peer in self.peers:
+            peer.told = {entry for entry in peer.told if entry[0] != self.name}
+
+    # What it takes, and whom it tells.
+
+    def measure(self, spend):
+        """The fee in the node's own eyes, and the best rate that a miner can get for it."""
+        fees = [fee + self.deltas.get(txid, 0) for txid, fee in zip(spend.txids, spend.fees)]
+        return sum(fees), max(fees[0] / spend.sizes[0], sum(fees) / sum(spend.sizes))
+
+    def refusal(self, spend):
+        world = self.world
+        if world.funded_at() is None or world.spender() is not None:
+            return "missing inputs"
+        if spend.is_refund and world.height + 1 < world.funded_at() + REFUND_DELAY:
+            return "non-BIP68-final"
+        fee, rate = self.measure(spend)
+        if rate < max(RELAY_FEERATE, world.floor):
+            return "mempool min fee not met"
+        if self.spend is not None and self.spend.txids != spend.txids:
+            known_fee, known_rate = self.measure(self.spend)
+            if fee < known_fee + RELAY_FEERATE * sum(spend.sizes) or rate <= known_rate:
+                return "insufficient fee"
+        return None
+
+    def offer(self, item):
+        """From its own program, which can also send again what the node has."""
+        if item == "funding":
+            self.funding = self.world.funded_at() is None
+        else:
+            self.world.spends[item.txids] = item
+            reason = self.refusal(item)
+            if reason is not None:
+                raise RegtestError(reason)
+            self.spend = item
+        self.tell(item)
+
+    def hear(self, item):
+        """From a peer. What it has refused once it does not look at again before the next block."""
+        if not self.up or item in self.refused:
+            return
+        if item == "funding":
+            known, self.funding = self.funding, self.world.funded_at() is None
+        else:
+            known = self.spend == item
+            if self.refusal(item) is not None:
+                self.refused.add(item)
+                return
+            self.spend = item
+        if not known:
+            self.tell(item)
+
+    def tell(self, item):
+        for peer in self.peers:
+            if peer.up and (peer.name, item) not in self.told:
+                self.told.add((peer.name, item))
+                peer.told.add((self.name, item))
+                self.world.at(self.world.random.uniform(0.2, 6), partial(peer.hear, item))
+
+    # Its RPC, as far as the programs use it.
+
+    def call(self, method, *params, wallet=False):
+        if not self.up:
+            raise OSError("The Bitcoin node is down")
+        return getattr(self, method)(*params)
+
+    def getblockcount(self):
+        return self.world.height
+
+    def getblockhash(self, height):
+        return GENESIS if height == 0 else self.world.blocks[height]["hash"]
+
+    def getbestblockhash(self):
+        return self.world.blocks[-1]["hash"]
+
+    def getpeerinfo(self):
+        return [{"inbound": False, "lastrecv": self.world.now, "synced_headers": self.world.height}
+                for peer in self.peers if peer.up]
+
+    def getblockheader(self, name):
+        if name in self.world.stale:
+            return {"height": -1, "confirmations": -1}
+        height = self.world.heights[name]
+        return {**self.world.blocks[height], "height": height, "confirmations": self.world.height - height + 1}
+
+    def getblock(self, name, verbosity):
+        return self.world.blocks[self.world.heights[name]]
+
+    def gettxout(self, txid, vout, with_mempool):
+        height = self.world.funded_at()
+        if height is None or self.world.spender() is not None or with_mempool and self.spend is not None:
+            return None
+        return {"bestblock": self.getbestblockhash(), "confirmations": self.world.height - height + 1,
+                "value": Decimal(TERMS.vault_sats) / 100_000_000, "scriptPubKey": {"hex": VAULT_SCRIPT}}
+
+    def getmempoolentry(self, txid):
+        if self.spend is None or txid not in self.spend.txids:
+            raise RegtestError("getmempoolentry: RPC error -5")
+        return {}
+
+    def getrawtransaction(self, txid, verbose, block=None):
+        if block is None:
+            self.getmempoolentry(txid)
+        elif txid not in self.getblock(block, 1)["tx"]:
+            raise RegtestError("getrawtransaction: RPC error -5")
+        return f"raw-{txid}"
+
+    def walletcreatefundedpsbt(self, inputs, outputs, locktime, options, bip32derivs):
+        self.world.funding_rate = options["fee_rate"]
+        return {"psbt": "psbt"}
+
+    def walletprocesspsbt(self, *_):
+        return {"complete": True, "hex": "raw-funding"}
+
+    def decoderawtransaction(self, raw):
+        if raw != "raw-funding":
+            return {"txid": raw[len("raw-"):]}
+        return {"txid": OUTPOINT["txid"], "vout": [{"n": OUTPOINT["vout"], "value": TERMS.vault_sats / 100_000_000,
+                                                    "scriptPubKey": {"address": "the-vault"}}]}
+
+    def sendrawtransaction(self, raw, maxfeerate=None):
+        txid = raw[len("raw-"):]
+        self.offer("funding" if txid == "funding" else Spend((txid,), (self.world.refund_fees[txid],), (REFUND_VSIZE,)))
+        return txid
+
+    def getprioritisedtransactions(self):
+        return {txid: {"fee_delta": delta} for txid, delta in self.deltas.items()}
+
+    def prioritisetransaction(self, txid, _, sats):
+        self.deltas[txid] = self.deltas.get(txid, 0) + sats
+
+    def getnewaddress(self, *_):
+        return "an-address"
+
+    def validateaddress(self, address):
+        return {"scriptPubKey": PAYOUT_SCRIPT}
+
+    def estimatesmartfee(self, blocks):
+        if not self.world.estimates:
+            return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
+        return {"blocks": blocks, "feerate": Decimal(str(round(self.world.price, 3))) / 100_000}
+
+
+class Contract:
+    """The PTLC contract, on a chain with a Momentum every ten seconds, and who has the ZNN."""
+
+    def __init__(self, world):
+        self.world, self.holder, self.expiry, self.locked_at, self.closed_at = world, "counterparty", None, None, None
+        # Whether a call that makes the lock is on its way.
+        self.creating = False
+
+    @property
+    def timestamp(self):
+        return int(self.world.now) // 10 * 10
+
+    @property
+    def height(self):
+        return (self.timestamp - START) // 10 + 1_000
+
+    def create(self, expiry):
+        self.creating = False
+        if self.holder == "counterparty" and self.expiry is None and self.timestamp < expiry:
+            self.holder, self.expiry, self.locked_at = "lock", expiry, self.height
+
+    def unlock(self):
+        if self.holder == "lock" and self.timestamp < self.expiry:
+            self.holder, self.closed_at = "depositor", self.height
+
+    def reclaim(self):
+        if self.holder == "lock" and self.timestamp >= self.expiry:
+            self.holder, self.closed_at = "counterparty", self.height
+
+    def reorganize(self):
+        """A longer chain lacks the call that closed the lock, if that is no older than thirty Momentums."""
+        if self.closed_at is not None and self.height - self.closed_at < 30:
+            self.holder, self.closed_at = "lock", None
+
+
+class Account:
+    """A party's Zenon wallet with the party's own node."""
+
+    address = ZENON_ADDRESS
+
+    def __init__(self, world):
+        self.world, self.contract, self.up = world, world.contract, True
+
+    def require_node(self):
+        if not self.up:
+            raise WalletUnavailable("The Zenon node is down")
+
+    def act(self, call, holder):
+        """Makes a call to the contract unless its result is there. The call goes on if the wallet is killed."""
+        self.require_node()
+        if self.contract.closed_at is None or self.contract.holder != holder:
+            self.world.at(10, call)
+            Process.current.sleep(self.world.random.uniform(12, 25))
+            self.require_node()
+        if self.contract.holder != holder:
+            raise ZenonRefusal("The Zenon wallet refused the call")
+        return f"{holder}-block"
+
+    def timestamp(self):
+        self.require_node()
+        return self.contract.timestamp
+
+    def balance(self, token):
+        self.require_node()
+        return int(TERMS.znn_amount) if self.contract.holder == "counterparty" else 0
+
+    def observe(self, ptlc_id):
+        self.require_node()
+        contract = self.contract
+        lock = {"expiry": contract.expiry, "lock_sha256": "1c" * 32, "amount": TERMS.znn_amount,
+                "token": TERMS.znn_token, "recipient": ZENON_ADDRESS, "point_type": 1, "point": POINT,
+                "lock_height": contract.locked_at} if contract.holder == "lock" else {}
+        return ZenonLockObservation(1777, f"{contract.height:064x}", contract.height, contract.timestamp, ptlc_id,
+                                    **lock)
+
+    def lock(self, *, expiry, **_):
+        self.require_node()
+        if self.contract.expiry is None:
+            self.contract.creating = True
+            self.world.at(10, partial(self.contract.create, expiry))
+            Process.current.sleep(self.world.random.uniform(12, 25))
+            self.require_node()
+        return PTLC_ID
+
+    def find_lock(self, point):
+        self.require_node()
+        while self.contract.creating:
+            Process.current.sleep(10)
+        return None if self.contract.expiry is None else PTLC_ID
+
+    def unlock(self, ptlc_id, secret):
+        return self.act(self.contract.unlock, "depositor")
+
+    def reclaim(self, ptlc_id):
+        return self.act(self.contract.reclaim, "counterparty")
+
+
+class DepositorSigner(FakeSigner):
+    def public_key(self):
+        return {"pubkey": DEPOSITOR_KEY}
+
+
+class Party:
+    """One operator with a program, the nodes that belong to it and a private directory."""
+
+    def __init__(self, world, name):
+        self.world, self.name, self.state = world, name, world.directory / name
+        self.state.mkdir()
+        self.node, self.account = world.nodes[name], Account(world)
+        self.process = self.listening = None
+        self.events = []
+
+    def start(self):
+        self.process = Process(self.world, self.main)
+
+    def crash(self, seconds, with_nodes):
+        """The program ends at once, maybe with the party's nodes, and somebody starts it again after a while."""
+        if self.running:
+            self.process.kill()
+            if with_nodes:
+                self.lose_bitcoin(seconds)
+                self.lose_zenon(seconds)
+            self.world.at(seconds, self.start)
+
+    def lose_bitcoin(self, seconds):
+        if self.node.up:
+            self.node.up = False
+            self.node.forget()
+            self.world.at(seconds, partial(setattr, self.node, "up", True))
+
+    def lose_zenon(self, seconds):
+        if self.account.up:
+            self.account.up = False
+            self.world.at(seconds, partial(setattr, self.account, "up", True))
+
+    @property
+    def running(self):
+        return self.process is not None and self.process.alive
+
+    @property
+    def over(self):
+        """Whether the program has ended by itself."""
+        return self.process is not None and not self.process.alive and not self.process.killed
+
+    def main(self):
+        while not self.node.up:
+            Process.current.sleep(5)
+        known = (self.state / "swap.json").exists()
+        record = SwapRecord(self.state, resume=known)
+        config = {"state": str(self.state), "signer": "", "peer": ["host", 1], "listen": ["host", 1],
+                  "bitcoin_peers": 1, "poll_seconds": self.world.poll_seconds,
+                  "tls": {"certificate": "", "key": "", "peer": ""}}
+        try:
+            if self.name == "depositor":
+                return Depositor(config, TERMS, self.account, record).run()
+            program = Counterparty(config, TERMS, self.account, record)
+            if known:
+                return program.recover()
+            program.check_znn()
+            self.listening = program
+            return program.swap()
+        finally:
+            self.listening = None
+            record.close()
+
+    @property
+    def status(self):
+        return self.process.outcome and self.process.outcome["status"]
+
+    def logged(self, event):
+        return any(name == event for _, name, _ in self.events)
+
+
+class World:
+    """Everything outside the two programs."""
+
+    def __init__(self, seed, directory):
+        self.random, self.directory = Random(seed), directory
+        self.now, self.queue, self.scheduled, self.watched = START, [], 0, []
+        # The rate that a place in a block costs, the least one that still fits into a mempool, and whether nodes can
+        # tell what a place costs.
+        self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
+        self.poll_seconds, self.lost_answers, self.notes = 20, 0.0, []
+        self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
+        self.funding_rate = None
+        # All that somebody has offered, the fee of each refund, and the number of the last child.
+        self.spends, self.refund_fees, self.children = {}, {}, 0
+        self.nodes = {name: BitcoinNode(self, name) for name in ("depositor", "counterparty", "a", "b", "c")}
+        for one, other in ("ab", "bc", "ca", ("depositor", "a"), ("depositor", "b"), ("counterparty", "b"),
+                           ("counterparty", "c")):
+            self.nodes[one].peers.append(self.nodes[other])
+            self.nodes[other].peers.append(self.nodes[one])
+        for _ in range(FIRST_BLOCKS):
+            self.add_block(())
+        self.contract = Contract(self)
+        self.parties = {name: Party(self, name) for name in ("depositor", "counterparty")}
+        self.at(self.random.expovariate(1 / 600), self.mine)
+
+    # Time.
+
+    def at(self, delay, action):
+        self.scheduled += 1
+        heappush(self.queue, (self.now + delay, self.scheduled, action))
+
+    @property
+    def hours(self):
+        return (self.now - START) / 3_600
+
+    def when(self, condition, action):
+        """Does something as soon as it can, before anybody else has heard of the reason."""
+        self.watched.append((condition, action))
+
+    def run(self, finished, hours=30):
+        """Lets the programs loose until `finished`. Then what still runs is stopped."""
+        with self.surroundings():
+            for party in self.parties.values():
+                self.at(self.random.uniform(0, 60), party.start)
+            while not finished() and self.now < START + 3_600 * hours:
+                self.now, _, action = heappop(self.queue)
+                action()
+                for watcher in [watcher for watcher in self.watched if watcher[0]()]:
+                    self.watched.remove(watcher)
+                    watcher[1]()
+            for party in self.parties.values():
+                if party.running:
+                    party.process.kill()
+
+    def story(self):
+        """What happened, for the message of a failed test."""
+        lines = [(time, party.name, event, fields)
+                 for party in self.parties.values() for time, event, fields in party.events]
+        lines += [(block["time"], "block", height, [txid[:16] for txid in block["tx"]])
+                  for height, block in enumerate(self.blocks) if block["tx"]]
+        lines += [(time, "world", *what) for time, *what in self.notes]
+        return "\n".join(f"{(time - START) / 60:7.1f} min " + " ".join(map(str, what))
+                         for time, *what in sorted(lines, key=lambda line: line[0]))
+
+    # The Bitcoin chain.
+
+    @property
+    def height(self):
+        return len(self.blocks) - 1
+
+    def add_block(self, txids):
+        self.made += 1
+        name = f"{self.made:064x}"
+        self.heights[name] = len(self.blocks)
+        self.blocks.append({"hash": name, "tx": list(txids), "time": self.now,
+                            "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
+
+    def funded_at(self):
+        return self.find(OUTPOINT["txid"])
+
+    def btc(self):
+        """Who has the vault's BTC, or None while it is unspent."""
+        spender = self.spender()
+        return None if spender is None else "counterparty" if spender == PAYOUT_TXID else "depositor"
+
+    def spender(self):
+        """The transaction that has spent the vault in a block."""
+        for block in self.blocks[FIRST_BLOCKS:]:
+            for txid in block["tx"]:
+                if txid == PAYOUT_TXID or txid.startswith("refund"):
+                    return txid
+        return None
+
+    def find(self, txid):
+        return next((height for height, block in enumerate(self.blocks[FIRST_BLOCKS:], FIRST_BLOCKS)
+                     if txid in block["tx"]), None)
+
+    def set_price(self, price, full=False):
+        """What a place costs from now on. A `full` mempool drops what pays much less."""
+        self.price, self.floor = price, 0.7 * price if full else 0.0
+        self.notes.append((self.now, "the price is", round(price, 1), "and the mempools are full" if full else ""))
+        for node in self.nodes.values():
+            if node.spend is not None and node.measure(node.spend)[1] < self.floor:
+                node.spend = None
+
+    def template(self, node):
+        """What a miner takes from the mempool of this node."""
+        txids = [OUTPOINT["txid"]] if node.funding and self.price <= self.funding_rate else []
+        spend = node.spend
+        if spend is not None and node.refusal(spend) is None:
+            if sum(spend.fees) / sum(spend.sizes) >= self.price:
+                txids.extend(spend.txids)
+            elif spend.fees[0] / spend.sizes[0] >= self.price:
+                txids.append(spend.txids[0])
+        return txids
+
+    def mine(self, again=True):
+        self.add_block(self.template(self.nodes[self.random.choice("abc")]))
+        for node in self.nodes.values():
+            node.refused.clear()
+            node.funding = node.funding and self.funded_at() is None
+            if self.spender() is not None:
+                node.spend = None
+        if again:
+            self.at(self.random.expovariate(1 / 600), self.mine)
+
+    def reorganize(self):
+        """A longer chain lacks the last block. Its transactions are in the mempools again."""
+        if self.height < FIRST_BLOCKS:
+            return
+        block = self.blocks.pop()
+        self.stale.add(block["hash"])
+        spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(block["tx"])), None)
+        for node in self.nodes.values():
+            node.funding = node.funding or OUTPOINT["txid"] in block["tx"]
+            node.spend = node.spend or spend
+        for _ in range(2):
+            self.mine(again=False)
+
+    # What the programs find in the place of their surroundings.
+
+    def ask(self, address, line, tls):
+        program = self.parties["counterparty"].listening
+        if program is None:
+            raise OSError("Connection refused")
+        response, _ = program.respond(line)
+        if self.random.random() < self.lost_answers:
+            raise OSError("The answer got lost")
+        return response
+
+    def sign_refund(self, rpc, outpoint, address, sats):
+        txid = f"refund-{TERMS.vault_sats - sats}-{len(self.refund_fees)}"
+        self.refund_fees[txid] = TERMS.vault_sats - sats
+        return f"raw-{txid}"
+
+    def sign_child(self, rpc, payout_raw, address, fee, **_):
+        self.children += 1
+        return f"raw-child-{fee}-{self.children}"
+
+    def surroundings(self):
+        """Puts the world in the place of nodes, wallets, signers, network and clock."""
+        stack = ExitStack()
+
+        def log(party, event, **fields):
+            self.parties[party].events.append((self.now, event, fields))
+        for target, value in {
+            "lane_a.depositor.connect": lambda *_: self.parties["depositor"].node,
+            "lane_a.counterparty.connect": lambda *_: self.parties["counterparty"].node,
+            "lane_a.depositor.open_wallet": Mock(), "lane_a.counterparty.open_wallet": Mock(),
+            "lane_a.depositor.PinnedTls": Mock(), "lane_a.counterparty.PinnedTls": Mock(),
+            "lane_a.depositor.SignerProcess": lambda *_: DepositorSigner(self.parties["depositor"].state),
+            "lane_a.counterparty.SignerProcess": lambda *_: FakeSigner(self.parties["counterparty"].state),
+            "lane_a.depositor.log": log, "lane_a.counterparty.log": log, "lane_a.swap.log": log,
+            "lane_a.depositor.request_peer": self.ask, "lane_a.depositor.sign_refund": self.sign_refund,
+            "lane_a.depositor.public_key": lambda *_: REFUND_KEY, "lane_a.depositor.vault_descriptor": Mock(),
+            "lane_a.depositor.import_vault_descriptor": Mock(),
+            "lane_a.swap.Vault.derive": Mock(return_value=Vault("the-vault", VAULT_SCRIPT)),
+            "lane_a.counterparty.sign_fee_child": self.sign_child,
+            "lane_a.counterparty.submit_release_package":
+                lambda rpc, payout_raw, child, fee: rpc.call("offer", payout(child[len("raw-"):], fee)),
+            "time.sleep": lambda seconds: Process.current.sleep(seconds), "time.time": lambda: self.now,
+            "time.monotonic": lambda: self.now,
+            # Nothing here outlives the test.
+            "os.fsync": Mock(),
+        }.items():
+            stack.enter_context(patch(target, value))
+        return stack

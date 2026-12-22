@@ -349,8 +349,9 @@ and can give it a large and cheap child, which the payout then has to outbid
 too. In the regtest a refund of 1,000 sats with such a child kept out every
 payout that a vault of 5,000 sats can pay for, and a block took the refund
 alone. So the payout has to be in a block before that. Four blocks remain after
-its first sending, and its fee has grown at least eightfold by the last of them.
-For that one it may cost all of the vault but the 330 sats of the least output.
+its first sending. By the last of them its fee has grown at least eightfold,
+unless they come within seconds of each other. In that block the payout may cost
+all of the vault but the 330 sats of the least output.
 [Checks](../lane_a/timing.py) ·
 [Reorganizations](../tests/regtest_lane_a_timing.py) ·
 [A refund with a large child](../tests/regtest_lane_a_shut_out.py)
@@ -468,8 +469,21 @@ that swap others offer more than the payout and fill the blocks, until it
 outbids them with twice the fee. Each time both parties end with what their
 outcome says, to the sat. Cases that real nodes cannot be made to show on
 demand, such as a hostile answer or a reorganization between two looks, run
-against [nodes in memory](../tests/lane_a_fakes.py). On the public Signet the
-programs have been through a swap in which
+against [nodes in memory](../tests/lane_a_fakes.py).
+
+Random swaps run in a [small world](../tests/lane_a_world.py) with a clock of
+its own, a price for a place in a block, and nodes that tell each other what
+they have. In [one kind](../tests/test_lane_a_world.py) both programs, their
+nodes and connections fail, prices jump, mempools are full, and both chains drop
+their last blocks. In the end both parties must have exchanged their sides or
+kept them. In the two others one party is hostile from the moment when both have
+signed. It gives what it can sign to whom it likes, when that hurts most, while
+the price rises up to fourfold, and up to tenfold where a miner's node is the
+depositor's peer. The other party must keep one side. The programs from before
+the last of the rules above lose about one in 25 of the swaps with a hostile
+counterparty. CI plays 600 swaps of each kind, always the same ones.
+
+On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
 [refund](lane-a-signet-pilot.md#fifth-pilot), and one
 [between two machines](lane-a-signet-pilot.md#seventh-pilot).

@@ -363,6 +363,16 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual((self.reasons("WAITING"), self.reasons("SIGNING_STOPPED")),
                          (["No block holds the unspent vault"], []))
 
+    def test_a_refund_that_came_through_while_the_program_was_down_ends_the_swap(self):
+        self.answers["lock"] = OSError("gone")
+        self.steps = [self.mature, Mock(side_effect=KeyboardInterrupt)]
+        with self.assertRaises(KeyboardInterrupt):
+            self.program().run()
+        self.bitcoin.mine(refund(FIRST_FEE))
+        self.assertEqual(self.start(self.reopened()).run()["txid"], refund(FIRST_FEE))
+        # It does not wait for the vault any more.
+        self.assertEqual(self.reasons("WAITING"), ["gone"])
+
     def test_an_earlier_refund_counts_too(self):
         self.answers["lock"] = OSError("gone")
         self.steps = [self.mature, self.bitcoin.mine, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
@@ -468,6 +478,16 @@ class FundingTests(DepositorTestCase):
             self.start(self.record()).run()
         self.assertEqual((self.imported, self.reopened()["outpoint"]),
                          ([("depositor-refund", "descriptor", "the-vault")], OUTPOINT))
+
+    def test_the_funding_pays_what_a_place_in_the_next_blocks_costs(self):
+        for feerates, rate in (({}, 10), ({3: "0.00009"}, 10), ({3: "0.00012345"}, 12.345)):
+            with self.subTest(feerates=feerates):
+                self.again()
+                self.bitcoin.feerates = feerates
+                create = self.bitcoin.walletcreatefundedpsbt = Mock(return_value={"psbt": "psbt"})
+                self.steps = [self.confirm, self.pay_out, lambda: self.zenon.advance(30)]
+                self.assertEqual(self.start(self.record()).run()["status"], "claimed")
+                self.assertEqual(create.call_args.args[3], {"fee_rate": rate})
 
     def test_a_crash_before_the_funding_is_sent_does_not_fund_a_second_vault(self):
         with patch.object(self.bitcoin, "sendrawtransaction", side_effect=KeyboardInterrupt), \
