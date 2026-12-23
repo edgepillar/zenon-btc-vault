@@ -7,6 +7,8 @@ use super::*;
 const OWNER: u8 = 0xA1;
 /// The most headers of a delivery, one below the edge.
 const WITH_PROOF: usize = REACH - 1;
+/// How many steps others disturb an honest depositor.
+const OTHERS: usize = 100;
 
 /// When a forger shows its branch: at every moment, for a step of its refund
 /// alone, or only while the branch extends the vault's best tip, so that no
@@ -293,18 +295,25 @@ fn an_honest_depositor_gets_its_refund() {
     for seed in worlds() {
         let mut vault = Vault::new(seed);
         let (start, which) = (vault.world.dice.below(20), vault.world.dice.below(2));
-        let mut step = 0;
+        // The others stop after a while. The refund comes soon then, or once
+        // the checkpoint has passed its block, eight steps for each move, if
+        // the public chain has run so far ahead that no call reaches its tip.
+        let (mut step, mut last) = (0, 2 * OTHERS);
         while !vault.delivered() {
+            if step == OTHERS {
+                let (height, _) = vault.world.public.refund.unwrap();
+                let behind = height.saturating_sub(vault.world.checkpoint);
+                last += 10 * behind.div_ceil(48);
+            }
             assert!(
-                step < 200,
+                step < last,
                 "seed {seed}: nobody disturbs, and no delivery comes"
             );
             vault.world.grow();
             if step == start {
                 vault.world.mine(false, Some(which));
             }
-            // The others stop after a while.
-            if step < 100 {
+            if step < OTHERS {
                 vault.others();
                 if vault.world.dice.one_in(12) {
                     vault.world.pause(CLAIM_LIFE);
