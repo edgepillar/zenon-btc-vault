@@ -79,8 +79,8 @@ SETTINGS = ((7, 2160), (144, 360), (144, 2160), (288, 360), (288, 2160), (432, 3
             (576, 2160))
 # The gas of a proposal and of a finalization on Core's blocks over 8 and
 # 54 headers, from the contract tests that `registrar-spv.md` quotes.
-ADVANCE_GAS = ((8, 1_338_384), (54, 3_670_952))
-FINALIZE_GAS = ((8, 1_491_494), (54, 3_867_860))
+ADVANCE_GAS = ((8, 1_340_384), (54, 3_672_952))
+FINALIZE_GAS = ((8, 1_493_494), (54, 3_869_860))
 
 
 def expected_blocks(momentums):

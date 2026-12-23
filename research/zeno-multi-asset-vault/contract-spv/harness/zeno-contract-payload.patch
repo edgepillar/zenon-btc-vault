@@ -1,3 +1,17 @@
+diff --git a/crates/cargo-zeno/src/build.rs b/crates/cargo-zeno/src/build.rs
+--- a/crates/cargo-zeno/src/build.rs
++++ b/crates/cargo-zeno/src/build.rs
+@@ -447,7 +447,9 @@ pub fn build(ws: &Workspace, exec: &Path, report: &mut Report) -> Result<(), Diag> {
+         "-C".to_string(),
+         "link-arg=--stack-first".into(),
+         "-C".into(),
+-        "link-arg=-zstack-size=32768".into(),
++        // The runtime writes a call's frame at address 0, so the stack
++        // must hold the longest frame below the module's constants.
++        "link-arg=-zstack-size=131072".into(),
+         "-C".into(),
+         "link-arg=--compress-relocations".into(),
+         format!("--remap-path-prefix={}=/cargo", cargo_home.display()),
 diff --git a/crates/zeno-contract/src/frame.rs b/crates/zeno-contract/src/frame.rs
 index 7041947..11b1aeb 100644
 --- a/crates/zeno-contract/src/frame.rs

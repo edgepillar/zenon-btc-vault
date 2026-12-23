@@ -185,7 +185,10 @@ that the vault takes, 370 in the fixture, so that its tests reach the limit for
 about 20 million gas. A mainnet deployment can take 1,700, about twelve days of
 blocks, for about 89 million. Their records take 74,800 bytes and leave more
 than 20 KB for a proof. The pinned SDK gives a contract room for 8,192 bytes of
-input, so the build raises that constant to 98,304 with a
+input and a stack of 32 KiB. The executor writes the input over the start of the
+module's memory, where the stack is, so one longer than the stack would
+overwrite the constants behind it. The build therefore raises both, to 98,304
+bytes and 128 KiB, with a
 [patch](contract-spv/harness/zeno-contract-payload.patch).
 
 Settlement takes no deposit with a call in chunks. An admission over that many
@@ -424,8 +427,8 @@ longer need to present every block: they watch the stored proposal and
 present the public chain when it does not hold the proposed block.
 
 Each move of the checkpoint now takes two calls. On Core's chain a one-block
-proposal costs 1,338,384 gas and its finalization 1,491,494; a 48-block move
-over 54 headers costs 3,670,952 and 3,867,860. Moving the checkpoint 48
+proposal costs 1,340,384 gas and its finalization 1,493,494; a 48-block move
+over 54 headers costs 3,672,952 and 3,869,860. Moving the checkpoint 48
 blocks every eight hours therefore takes about 23 million gas a day. An
 answer to a proposal costs about as much as a proposal. Refreshing every
 block, which the probe would need against a 12.5 percent pool, would cost
@@ -696,7 +699,7 @@ verification, and the price of gas or storage quota.
 | [`mainnet.rs`](vault-spv/tests/mainnet.rs) | Ignored by default. With the header range that the regtest workflow pins, it verifies 32,258 mainnet headers in chains of 1,700 compact records, each header hashing to its mainnet hash, the first difficulty change and the cumulative work, and every header later than the median time past of the chain it extends. The pins derived from the real headers match the verifier's own record, ancestors' times and median time past at the range's tip, and the verifier's records and the real headers' times at the last block before the first difficulty change and at the first block after it. Pins without the period's first block or the tenth ancestor are refused. |
 | [`final_chain.rs`](vault-spv/tests/final_chain.rs) | Proves the funding and the CSV refund in blocks below a stored checkpoint through header links, and reads the final evidence layout. Refuses links that miss the stored hash, a broken link, an empty or short range, a proof outside the linked headers, an orphaned block next to the final chain, and a 64-byte transaction. A refund in a 14-level block with a 3,128-byte coinbase and a 48-header link fill one send exactly, and its txid proof takes 163 bytes fewer. The same refund is proven beside a coinbase of 65,535 bytes. |
 | [`core_regtest.rs`](vault-spv/tests/core_regtest.rs) | Reads the chain that Bitcoin Core mined. Checks every block's link, proof of work, Merkle root and witness commitment with rust-bitcoin, and that the vault outputs and the signed refund equal the ones the other tests build. Accepts the funding and the refund on the main chain, the reconfirmed refund on Core's heavier fork, and both through a final chain. Generates the contract's `core-fixture.txt`. |
-| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. The contract's pinned checkpoint, ancestors' times and median time past are those the verifier derives from the regtest genesis header. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. After moves of 31, 8 and 3 blocks over times that step back and forth, the stored median time past and ancestors' times are exact, a header no later than that median is refused, and one a second later is accepted. A second deployment of the module refuses a funding that commits to the first. A call takes 370 headers and refuses one more. A caller pays for an admission beforehand and later admits a funding over 200 headers without a deposit. A miner's block at the edge of a call ties the public chain, which still finalizes the waiting proposal and then outweighs it, and a refund's record 322 blocks above the checkpoint proposes the full move. A finalization that comes too late starts a second delay, which a private branch does not survive, unless its chain reaches the edge, and a claim that comes too late is made again. |
+| [`contract-spv/src/tests.rs`](contract-spv/src/tests.rs) | On the executor: the vault's lifecycle with SPV evidence, the registration rules for two vaults, a funding admitted and a refund recorded and delivered after the checkpoint passed their blocks, and an orphaned anchor held and re-anchored below the checkpoint. A link to a dropped checkpoint hash is refused, and so is a delivery before the claim's delay has passed. A checkpoint proposed on a private branch is replaced by the heavier public chain, and neither an early finalization nor one on a chain without the proposal succeeds. A held refund is replaced by a fee-bumped refund of the same output, above and below the checkpoint, after a re-anchor with the recorded txid fails. The contract's pinned checkpoint, ancestors' times and median time past are those the verifier derives from the regtest genesis header. A header one second more than two hours ahead of the Momentum's time is refused, even below a tip within the limit, and one exactly at the limit is accepted. After moves of 31, 8 and 3 blocks over times that step back and forth, the stored median time past and ancestors' times are exact, a header no later than that median is refused, and one a second later is accepted. A second deployment of the module refuses a funding that commits to the first. A call takes 370 headers and refuses one more. A caller pays for an admission beforehand and later admits a funding without a deposit, over 370 headers and beside a coinbase of 65,535 bytes, 82 KB in all. A miner's block at the edge of a call ties the public chain, which still finalizes the waiting proposal and then outweighs it, and a refund's record 322 blocks above the checkpoint proposes the full move. A finalization that comes too late starts a second delay, which a private branch does not survive, unless its chain reaches the edge, and a claim that comes too late is made again. |
 | [`core_chain.rs`](contract-spv/src/tests/core_chain.rs) | On the executor, with Bitcoin Core's blocks: the lifecycle from admission through Core's reorganization to delivery, with a record from another caller than the owner refused, the same vault proven entirely below the checkpoint, advances that keep one checkpoint hash per 48 blocks, a miner's branch at the edge of a call that delivers nothing there, and after the checkpoint moves waits until the public chain outweighs it, a branch that a relayer overtook once, whose delivery waits a whole delay after it returns, a refund that Core's fork moved, whose delivery must wait for a hold, a re-anchor and a new claim, and a vault with its storage quota used up, which takes the public chain presented alone, also where it proposes the full move, and an advance over it from the reserve, so that the depositor's delivery from its branch fails. It also measures the quota that each kind of call writes. |
 | [`random_chains.rs`](contract-spv/src/tests/random_chains.rs) | On the executor, with random blocks, Momentums and calls, always the same ones for a seed. A public chain grows, a miner's branch outweighs it for up to 27 Momentums at a time or ties it at the edge of a call, and others present either chain with any of the three calls that carry headers only. A relayer presents the public chain at least every eight Momentums, moves the checkpoint by at least one block or only by 48, and finalizes what is due. The checkpoint and every hash that the vault keeps stay on the public chain, and no other hash stays. At most eight proposals wait, each with its leaves. In every other world the miner's branches that outweigh the public chain have fewer than eight blocks, as with a minority of the work, and there the checkpoint moves within 82 Momentums of the first moment at which the relayer proposes. In the rest it does so once the others have stopped. Now and then nobody can call the vault for longer than a proposal lives. The miner proposes a block of its branch just before and finalizes first afterwards. A branch that forks below a full move stays below that edge, where it would take the checkpoint, a known limit under [Open items](#open-items). |
 | [`random_refunds.rs`](contract-spv/src/tests/random_refunds.rs) | On the executor, on the same kind of chains. A depositor whose refund only a branch of its own holds goes as far as the vault lets it, openly, quietly or only while its branch extends the vault's best tip, claims just before a pause longer than a claim lives and calls first after it, and nothing is delivered. An honest depositor, whose node follows the longest chain, gets its refund, proven by a block of the public chain, although others put it on hold, move it or replace it by the depositor's other refund whenever a branch allows that. |
@@ -752,7 +755,8 @@ It differs from the probe in sixteen ways:
   the same fee for one admission that its caller makes later without a deposit,
   since Settlement takes none with a call in chunks. Another caller cannot use
   it, and an admission that fails keeps it. A test pays once and twice, tries
-  both and then admits a funding over 200 headers.
+  both and then admits a funding over 370 headers beside a coinbase of 65,535
+  bytes.
 - A hold cancels a claim against the anchor it holds. Otherwise a claim
   fixed the recorded txid: if the heaviest chain then confirmed another
   refund of the output, such as a fee bump, no hold, replacement or delivery
@@ -869,7 +873,7 @@ It differs from the probe in sixteen ways:
   hash, advancing one block at a time could use about 5 MB of storage quota a
   year. The hashes now grow by one 96-byte leaf per 48 blocks, about 105 KB a
   year, however often anyone advances. A one-block move on Core's chain costs
-  1,338,384 gas to propose and 1,491,494 to finalize, and leaves the stored
+  1,340,384 gas to propose and 1,493,494 to finalize, and leaves the stored
   total unchanged. A relayer derives the stored heights from the current
   checkpoint.
 - A claim records its Momentum, and both delivery calls refuse with
@@ -986,8 +990,9 @@ once their payload is longer. They leave execution and metering unchanged. The
 first two stand in for the change requested as
 [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3). A
 fourth patch belongs to the module: it gives the contract room for a payload of
-98,304 bytes instead of 8,192. It then runs the executor tests on the probe's
-fixture and on Bitcoin Core's chain, and plays random chains and refunds.
+98,304 bytes instead of 8,192 and a stack that holds it. It then runs the
+executor tests on the probe's fixture and on Bitcoin Core's chain, and plays
+random chains and refunds.
 
 The probe and the vault bind their contract ID in the admission commitment. The
 executor derives the ID from the deployer, the deployment's input index and the
@@ -1081,40 +1086,40 @@ log.
 Telling an old proposal or claim from a fresh one adds 1,500 gas to every call
 through the larger module, about 30,000 to the call that presents the first best
 tip, which writes one more leaf, and about 48,000 to a claim, which reads two
-more. Up to 370 headers in a call and prepaid admissions add about 4,700 gas to
-every call through the larger module. A call that presents headers still pays
-about 28,000 less, since the buffer for their hashes is no longer cleared on the
-stack. The figures below include all of that. The `spv-vault` job of every pull
-request prints them.
+more. Up to 370 headers in a call and prepaid admissions add about 6,700 gas to
+every call through the larger module and its memory. A call that presents
+headers still pays about 26,000 less, since the buffer for their hashes is no
+longer cleared on the stack. The figures below include all of that. The
+`spv-vault` job of every pull request prints them.
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,302 B | 3,075,546 |
-| `admit_final_funding`, six linked headers | 1,566 B | 2,648,649 |
-| `register`, with the ZNN deposit | 0 B | 781,996 |
-| `authorize` | 0 B | 873,238 |
-| `record_bitcoin_refund` | 1,871 B | 3,586,055 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,513,030 |
-| `hold_bitcoin_refund` | 750 B | 2,056,020 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 918,148 |
-| `reanchor_bitcoin_refund` | 1,744 B | 3,206,505 |
-| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,129,845 |
-| `replace_bitcoin_refund`, 24 headers | 2,223 B | 3,994,056 |
-| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,846,849 |
-| `claim_refund`, no evidence | 0 B | 925,206 |
-| `approve_refund_delivery` | 1,744 B | 3,573,989 |
-| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,414,342 |
-| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,762,419 |
-| `finalize_checkpoint`, 17 headers | 750 B | 1,926,686 |
-| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,809,916 |
-| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,272,234 |
-| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,828,892 |
-| `advance_checkpoint`, the same over 370 headers | 16,282 B | 19,653,214 |
-| `finalize_checkpoint`, the same over 370 headers | 16,282 B | 20,171,392 |
-| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,487,692 |
-| `finalize_checkpoint` starting a second delay, 16 headers | 706 B | 1,678,338 |
-| `record_bitcoin_refund` proposing block 48, 322 headers | 15,335 B | 19,263,526 |
-| `admit_funding`, prepaid, 200 headers | 9,882 B | 13,014,735 |
+| `admit_funding` | 1,302 B | 3,077,546 |
+| `admit_final_funding`, six linked headers | 1,566 B | 2,650,649 |
+| `register`, with the ZNN deposit | 0 B | 783,996 |
+| `authorize` | 0 B | 875,238 |
+| `record_bitcoin_refund` | 1,871 B | 3,588,055 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,515,030 |
+| `hold_bitcoin_refund` | 750 B | 2,058,020 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 920,148 |
+| `reanchor_bitcoin_refund` | 1,744 B | 3,208,505 |
+| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,131,845 |
+| `replace_bitcoin_refund`, 24 headers | 2,223 B | 3,996,056 |
+| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,848,849 |
+| `claim_refund`, no evidence | 0 B | 927,206 |
+| `approve_refund_delivery` | 1,744 B | 3,575,989 |
+| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,416,342 |
+| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,764,419 |
+| `finalize_checkpoint`, 17 headers | 750 B | 1,928,686 |
+| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,811,916 |
+| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,274,234 |
+| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,830,892 |
+| `advance_checkpoint`, the same over 370 headers | 16,282 B | 19,655,214 |
+| `finalize_checkpoint`, the same over 370 headers | 16,282 B | 20,173,392 |
+| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,489,692 |
+| `finalize_checkpoint` starting a second delay, 16 headers | 706 B | 1,680,338 |
+| `record_bitcoin_refund` proposing block 48, 322 headers | 15,335 B | 19,265,526 |
+| `admit_funding`, prepaid, 370 headers beside a coinbase of 65,535 bytes | 82,074 B | 33,319,830 |
 
 Each figure includes the executor's charge for the larger module. The calls over
 185 headers and more need more than the executor's default plasma limit of 10
@@ -1208,26 +1213,26 @@ block 48.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 4,402 B | 6,068,419 |
-| `finalize_checkpoint`, 100 headers | 4,402 B | 6,118,334 |
-| `advance_checkpoint` one block, 8 headers | 354 B | 1,338,384 |
-| `finalize_checkpoint` one block, 8 headers | 354 B | 1,491,494 |
-| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,670,952 |
-| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,867,860 |
-| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,420,856 |
-| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,678,946 |
-| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,792,746 |
-| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,428,149 |
-| `admit_funding`, 55 headers | 2,822 B | 4,434,665 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,089,971 |
-| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,594,008 |
-| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,710,420 |
-| `approve_refund_delivery`, 67 headers | 3,264 B | 5,077,923 |
-| `present_chain` proposing block 96, 334 headers | 14,698 B | 17,896,567 |
-| `present_chain` with the public chain, 68 headers | 2,994 B | 4,258,570 |
-| `admit_final_funding`, 12 linked headers | 1,366 B | 1,908,649 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,678,612 |
-| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,579,924 |
+| `advance_checkpoint`, 100 headers | 4,402 B | 6,070,419 |
+| `finalize_checkpoint`, 100 headers | 4,402 B | 6,120,334 |
+| `advance_checkpoint` one block, 8 headers | 354 B | 1,340,384 |
+| `finalize_checkpoint` one block, 8 headers | 354 B | 1,493,494 |
+| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,672,952 |
+| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,869,860 |
+| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,422,856 |
+| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,680,946 |
+| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,794,746 |
+| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,430,149 |
+| `admit_funding`, 55 headers | 2,822 B | 4,436,665 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,091,971 |
+| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,596,008 |
+| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,712,420 |
+| `approve_refund_delivery`, 67 headers | 3,264 B | 5,079,923 |
+| `present_chain` proposing block 96, 334 headers | 14,698 B | 17,898,567 |
+| `present_chain` with the public chain, 68 headers | 2,994 B | 4,260,570 |
+| `admit_final_funding`, 12 linked headers | 1,366 B | 1,910,649 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,680,612 |
+| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,581,924 |
 
 ### Relayer evidence
 
@@ -1475,9 +1480,11 @@ time past and the ancestors' times. The first 2,500 of these blocks also run
 with an advance every 8 blocks and the first 400 with one for every block, so
 that a checkpoint stops on both sides of a change. In a run over 2,000 blocks
 Settlement takes no calls for 1,008 of them, a week, after which the checkpoint
-catches up over chains of up to HEADERS headers, for GAS million gas in one
-call. The same job plays them. Seven rules for the difficulty in the contract
-and its verifier were broken, and the run noticed each.
+catches up over chains of up to HEADERS headers, for GASMAX million gas in one
+call. The first such run found that calls over more than 32 KB overwrote the
+contract's constants, which no regtest test had reached. The same job plays
+them. Seven rules for the difficulty in the contract and its verifier were
+broken, and the run noticed each.
 
 The headers are in the
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive).
@@ -1657,55 +1664,52 @@ of the release workflow ran the flow on the older devnet of the
    quota instead of the first vault's 16,384, and starts the second instance
    of the relayer's unit for it, as step 6 describes.
 5. The flow relays and releases the withdrawal, then receives it on L1.
-6. The [standing relayer](#standing-relayer) takes over the checkpoint as
-   its own process under systemd, as the instance
-   `spv-relayer@first.service`, from a devnet account of its own with fused
-   plasma. Before step 2 the flow set up two instances. It installed
-   `spv-relayer@.service` with a drop-in for every instance that runs it as
-   the flow's user from the devnet's checkout, with its files in a
-   directory of its own in the flow's work directory, which only it can
-   write. The drop-in's `ExecStopPost` records how each run ended: systemd
-   unloads an inactive unit, and with it its last exit. Each instance's key
-   is in an encrypted key file with a random password, which
-   `systemd-creds` encrypted with the host's key into the instance's own
-   credential file; the flow wrote the passwords nowhere else. The flow
-   serves the operator's webhook on the loopback interface. It checks the
-   token, a credential that both instances share, and answers its first
-   request with 503. Each instance's alert command and failure unit post to
-   it with a source of their own. Each instance alerts while its vault has
-   fewer than 8,640 bytes of storage quota left, 30 days of the checkpoint
-   hashes that a vault keeps. The transient check from the unit's
-   comment and the first instance with `--check` both opened the key. With
-   the second instance's address the first instance ended with 78 and
-   stayed failed, without a restart, and its failure unit's alert reached
-   the webhook on its second attempt. The second instance,
+6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
+   own process under systemd, as the instance `spv-relayer@first.service`, from
+   a devnet account of its own with fused plasma. Before step 2 the flow set up
+   two instances. It installed `spv-relayer@.service` with a drop-in for every
+   instance that runs it as the flow's user from the devnet's checkout, with its
+   files in a directory of its own in the flow's work directory, which only it
+   can write. The drop-in's `ExecStopPost` records how each run ended: systemd
+   unloads an inactive unit, and with it its last exit. Each instance's key is
+   in an encrypted key file with a random password, which `systemd-creds`
+   encrypted with the host's key into the instance's own credential file; the
+   flow wrote the passwords nowhere else. The flow serves the operator's webhook
+   on the loopback interface. It checks the token, a credential that both
+   instances share, and answers its first request with 503. Each instance's
+   alert command and failure unit post to it with a source of their own. Each
+   instance alerts while its vault has fewer than 8,640 bytes of storage quota
+   left, 30 days of the checkpoint hashes that a vault keeps. The transient
+   check from the unit's comment and the first instance with `--check` both
+   opened the key. With the second instance's address the first instance ended
+   with 78 and stayed failed, without a restart, and its failure unit's alert
+   reached the webhook on its second attempt. The second instance,
    `spv-relayer@second.service`, signs from another account and relays the
-   second vault from step 4 with Core alone, moving its checkpoint only by
-   48 blocks at a time. From the second vault's genesis checkpoint it
-   proposes block 48 and finalizes it after the delay, then does the same
-   with block 96. A further move would be shorter than 48 blocks, so it
-   finds nothing to submit while the first instance runs. Its vault has
-   less quota left than its alert asks for, so it raises `storage` in its
-   first round. The first
-   instance's nodes are the flow's Bitcoin Core and a port with nothing
-   behind it, which stands for a node that is down. Its first round
-   finalizes block 96 and keeps block 48. It then advances to the fork's tip
-   again. While that proposal waits out its delay, the flow kills the
-   instance with SIGKILL. systemd restarts it 30 seconds later with the same
-   configuration, and does not start the failure unit. The second run finds
-   the proposal in the vault's state and, after the delay, finalizes block
-   113. The `extend` stage mines block 121, and the relayer advances one
-   block and finalizes block 114, which drops block 113. Neither block is
-   the full move of 48 blocks, so the relayer reads the node in every round
-   while each waits, and finds nothing to propose beside it. Its next round
-   finds nothing to submit, and the flow stops it. The flow then buys
-   16,384 more bytes of quota for the second vault, and the second
-   instance's next round clears its alert. The flow stops the second
-   instance and reads from the second vault's proven state that its
-   checkpoint is block 96 and that it holds the same blocks 48 and 96 as the
-   first vault. Proven reads of `checkpoint_hashes` check each step, and
-   proven reads of each vault's contract view check the quota that the
-   rounds report.
+   second vault from step 4 with Core alone, moving its checkpoint only by 48
+   blocks at a time. From the second vault's genesis checkpoint it proposes
+   block 48 and finalizes it after the delay, then does the same with block 96.
+   A further move would be shorter than 48 blocks, so it finds nothing to submit
+   while the first instance runs. Its vault has less quota left than its alert
+   asks for, so it raises `storage` in its first round. The first instance's
+   nodes are the flow's Bitcoin Core and a port with nothing behind it, which
+   stands for a node that is down. The proposal of block 96 has waited for more
+   than 60 Momentums by then, so the instance's first finalization only starts a
+   second delay, and its next one stores block 96 and keeps block 48. It then
+   advances to the fork's tip again. While that proposal waits out its delay,
+   the flow kills the instance with SIGKILL. systemd restarts it 30 seconds
+   later with the same configuration, and does not start the failure unit. The
+   second run finds the proposal in the vault's state and, after the delay,
+   finalizes block 113. The `extend` stage mines block 121, and the relayer
+   advances one block and finalizes block 114, which drops block 113. Neither
+   block is the full move of 48 blocks, so the relayer reads the node in every
+   round while each waits, and finds nothing to propose beside it. Its next
+   round finds nothing to submit, and the flow stops it. The flow then buys
+   16,384 more bytes of quota for the second vault, and the second instance's
+   next round clears its alert. The flow stops the second instance and reads
+   from the second vault's proven state that its checkpoint is block 96 and that
+   it holds the same blocks 48 and 96 as the first vault. Proven reads of
+   `checkpoint_hashes` check each step, and proven reads of each vault's
+   contract view check the quota that the rounds report.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -1738,8 +1742,8 @@ of the release workflow ran the flow on the older devnet of the
 
 The flow then requires that:
 
-- the first instance's account made ten calls, and each succeeded;
-- the killed run left both of its calls in the budget's file;
+- the first instance's account made eleven calls, and each succeeded;
+- the killed run left its three calls in the budget's file;
 - systemd restarted the first instance once, after the kill;
 - the first instance ended eight times, as `ExecStopPost` recorded: the check
   with exit status 0, the refused start with 78, the killed run with SIGKILL,
@@ -1941,9 +1945,10 @@ early delivery or finalization fails before the evidence is read, at 12 and
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
   or an equivalent change lands upstream.
 - A larger payload in the contract SDK. Settlement and the executor take calls
-  in chunks, but the pinned SDK gives a contract room for 8,192 bytes only, and
-  the test server refuses longer calls. The build patches both until the SDK
-  lets a contract choose.
+  in chunks, but the pinned SDK gives a contract room for 8,192 bytes only and a
+  stack that no more than 32 KB may overwrite, and the test server refuses
+  longer calls. The build patches all three until the SDK lets a contract
+  choose.
 - Running the [standing relayer](#standing-relayer) in production. On the
   devnet it runs as its own process under systemd, which restarted it after
   a crash, from its own account, and two instances of its template unit

@@ -1049,6 +1049,43 @@ fn mine_root(headers: &[u8], time: u32, root: &[u8]) -> Vec<u8> {
     all
 }
 
+/// Mines a block with `tx` beside a coinbase of `size` bytes on top of
+/// `headers`. Returns the headers with it and the transaction's proof.
+fn mine_beside(headers: &[u8], tx: &[u8], size: usize) -> (Vec<u8>, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    let txid = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(Sha256::digest(bytes)).into() };
+    // One input with the null outpoint and a script of two bytes, and one
+    // output whose script takes the rest.
+    let mut coinbase = std::vec![2, 0, 0, 0, 1];
+    coinbase.extend([0; 32]);
+    coinbase.extend([0xff; 4]);
+    coinbase.extend([2, 0x51, 0x51]);
+    coinbase.extend([0xff; 4]);
+    coinbase.push(1);
+    coinbase.extend([0; 8]);
+    let script = size - coinbase.len() - 3 - 4;
+    coinbase.push(0xfd);
+    coinbase.extend(u16::try_from(script).unwrap().to_le_bytes());
+    coinbase.extend(std::vec![0x6a; script]);
+    coinbase.extend([0; 4]);
+    assert_eq!(coinbase.len(), size);
+    let leaves = [txid(&coinbase), txid(tx)];
+    let last = &headers[headers.len() - 80..];
+    let time = u32::from_le_bytes(last[68..72].try_into().unwrap()) + 600;
+    let mined = mine_root(headers, time, &txid(&leaves.concat()));
+    let mut proof = u32::try_from(mined.len() / 80).unwrap().to_be_bytes().to_vec();
+    proof.extend(1u32.to_be_bytes());
+    // One level: each leaf is the other's branch.
+    proof.push(1);
+    proof.extend(leaves[1]);
+    proof.extend(leaves[0]);
+    for bytes in [&coinbase, tx] {
+        proof.extend(u16::try_from(bytes.len()).unwrap().to_be_bytes());
+        proof.extend(bytes);
+    }
+    (mined, proof)
+}
+
 /// The fixture's admission arguments for `depositor`.
 #[allow(clippy::type_complexity)]
 fn admission(
@@ -1589,17 +1626,25 @@ fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
 
 #[test]
 fn an_admission_can_be_paid_for_beforehand() {
-    // Settlement takes no deposit with a call in chunks, as an admission
-    // over 200 headers is. Its caller pays first then. Only an admission by
-    // the same caller uses the payment, and only once it succeeds.
+    // Settlement takes no deposit with a call in chunks. Its caller pays
+    // first then. Only an admission by the same caller uses the payment, and
+    // only once it succeeds. This one is over as many headers as the vault
+    // takes, beside the largest coinbase that a proof can name. The runtime
+    // writes such a payload over the start of the module's memory, where it
+    // must not reach the module's constants.
     let (headers, proof) = parts("admit");
-    let public = extend(&headers, 200 - (headers.len() / 80) as u32);
+    let sized = |at: usize| (at + 2, usize::from(u16::from_be_bytes([proof[at], proof[at + 1]])));
+    let (coinbase, length) = sized(9 + 64 * usize::from(proof[8]));
+    let (funding, length) = sized(coinbase + length);
+    let funding = &proof[funding..funding + length];
+    let (mined, proof) = mine_beside(&heights(&headers, 1, 3), funding, usize::from(u16::MAX));
+    let public = extend(&mined, REACH as u32 - 4);
     let evidence = evidence(&public, &proof);
-    assert!(evidence.len() > 8_192);
+    assert!(evidence.len() > 80_000);
     let payout: u64 = field("payout_sats").parse().unwrap();
     for times in [1u64, 2] {
         let mut domain = domain();
-        domain.set_plasma_limit(LONG_CALL);
+        domain.set_plasma_limit(2 * LONG_CALL);
         let contract = deploy(&mut domain);
         let alice = domain.account(0xA1);
         let relayer = domain.account(0xC3);
@@ -1631,7 +1676,7 @@ fn an_admission_can_be_paid_for_beforehand() {
         assert_eq!(paid(&mut domain, &relayer), Some(times));
         let receipt = admit(&mut domain, &relayer, payout);
         if times == 1 {
-            report("admit_funding, 200 headers, prepaid", evidence.len(), &receipt);
+            report("admit_funding, 370 headers, largest coinbase", evidence.len(), &receipt);
         }
         receipt.assert_success();
         assert_eq!(receipt.claimed_deposit, U256::ZERO);
