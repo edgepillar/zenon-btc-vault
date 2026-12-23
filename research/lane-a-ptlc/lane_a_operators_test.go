@@ -169,6 +169,7 @@ func runLaneAOperators(t *testing.T, scenario string, speed operatorsSpeed, repo
 			accounts[request.Party], funded[request.Party] = request.Address, request.Amount
 			node := chain.join(request.Party)
 			answer["rpc"], answer["payment"] = node.url, chain.fund(request.Address, request.Amount, operatorsQSR)
+			answer["plasma_owner"] = chain.bank.Address
 			node.follow(chain)
 		case "skip":
 			chain.produce(request.Seconds)

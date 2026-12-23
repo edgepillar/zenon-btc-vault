@@ -57,6 +57,9 @@ class GenesisTests(unittest.TestCase):
         self.assertEqual(self.held[PLASMA_CONTRACT], {QSR: sum(fused.values())})
         self.assertEqual(self.held[PILLAR_CONTRACT], {ZNN: self.start["PillarConfig"]["Pillars"][0]["Amount"]})
         self.assertEqual((fused[DEPOSITOR], fused[COUNTERPARTY]), (WALLET_QSR, WALLET_QSR))
+        # Nobody else can take it back.
+        for fusion in self.start["PlasmaConfig"]["Fusions"]:
+            self.assertEqual(fusion["Owner"], fusion["beneficiaryAddress"])
 
     def test_the_parties_start_with_what_the_swap_needs_and_no_more(self):
         self.assertEqual(self.held[COUNTERPARTY], {ZNN: 12_345})

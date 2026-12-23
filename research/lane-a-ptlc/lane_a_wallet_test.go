@@ -6,9 +6,11 @@ package node
 
 import (
 	"bufio"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -35,6 +37,7 @@ import (
 
 const (
 	publishMethod = "ledger.publishRawTransaction"
+	priceMethod   = "embedded.plasma.getRequiredPoWForAccountBlock"
 	// A Momentum twenty times a second, and a wallet that looks more often.
 	laneAPace = 50 * time.Millisecond
 )
@@ -72,7 +75,8 @@ func newLaneAWallet(chain *operatorsChain, znn, qsr uint64) *laneAWallet {
 	}
 	w := &laneAWallet{chain: chain, address: address, command: []string{
 		executable, "-rpc", chain.url, "-chain", strconv.FormatUint(operatorsChainID, 10), "-keyfile", key,
-		"-password-file", password, "-state", home, "-poll", "5ms", "-patience", "3s"}}
+		"-password-file", password, "-state", home, "-poll", "5ms", "-patience", "3s",
+		"-plasma-owner", chain.bank.Address.String()}}
 	if payment := chain.fund(address, znn, qsr); payment != nil {
 		if err := awaitMomentums(chain, w.receive(payment)); err != nil {
 			t.Fatalf("receive the ZNN: %v", err)
@@ -141,6 +145,16 @@ func (w *laneAWallet) restart(options ...string) {
 	w.stop()
 	w.command = append(w.command, options...)
 	w.start(operatorsChainID)
+}
+
+// kept gives the blocks that the wallet has signed for one thing.
+func (w *laneAWallet) kept(name string) (blocks []nom.AccountBlock) {
+	w.chain.t.Helper()
+	data, err := os.ReadFile(filepath.Join(w.command[slices.Index(w.command, "-state")+1], name))
+	if err := errors.Join(err, json.Unmarshal(data, &blocks)); err != nil {
+		w.chain.t.Fatal(err)
+	}
+	return blocks
 }
 
 func (w *laneAWallet) kill() {
@@ -814,6 +828,11 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 		answer["unlock"] != float64(pow.EmbeddedWResponsePlasma) {
 		t.Fatalf("the wallet says of its plasma: %v", answer)
 	}
+	// Another party could take back what it has fused.
+	poor.restart("-plasma-owner", poor.address.String())
+	if answer := poor.insist("plasma", nil); answer["available"] != float64(0) {
+		t.Fatalf("the wallet counts the plasma of others: %v", answer)
+	}
 	// Each request leaves the work after a moment, even if the price is so high that it would never be done, and the
 	// next one goes on with it.
 	poor.restart("-patience", "300ms")
@@ -827,7 +846,7 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	}
 	fields := newLaneALock(chain, "poor", poor).fields
 	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
-		if method != "embedded.plasma.getRequiredPoWForAccountBlock" {
+		if method != priceMethod {
 			node(answer)
 			return
 		}
@@ -842,9 +861,45 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the wallet works without end")
 	}
-	chain.gate.set(nil)
+	// The price can rise while the wallet works, and then the node refuses the block. The next one needs no new work if
+	// the old is good enough for it.
+	var refused, dearer atomic.Bool
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		switch {
+		case method == publishMethod && !dearer.Load():
+			refused.Store(true)
+			_, _ = io.WriteString(answer, `{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"retry"}}`)
+		case method == priceMethod && refused.Load():
+			var price struct {
+				Result map[string]uint64 `json:"result"`
+			}
+			recorder := httptest.NewRecorder()
+			node(recorder)
+			// The wallet's client takes compressed answers.
+			plain, err := gzip.NewReader(recorder.Body)
+			if err == nil {
+				err = json.NewDecoder(plain).Decode(&price)
+			}
+			if err != nil || price.Result == nil {
+				t.Errorf("the node gave no price: %v", err)
+				return
+			}
+			price.Result["requiredDifficulty"]++
+			dearer.Store(true)
+			_ = json.NewEncoder(answer).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": price.Result})
+		default:
+			node(answer)
+		}
+	})
+	poor.restart("-patience", "3s")
 	if answer := work(fields); answer["ptlc_id"] == nil {
 		t.Fatalf("the lock ended as %v", answer)
+	}
+	chain.gate.set(nil)
+	poor.restart("-patience", "300ms")
+	if blocks := poor.kept("lock-" + fields["point"].(string)); len(blocks) != 2 ||
+		blocks[1].Difficulty != blocks[0].Difficulty+1 || blocks[1].Nonce != blocks[0].Nonce {
+		t.Fatalf("the wallet worked anew, or not at all: %v", blocks)
 	}
 	if calls := chain.calls(); len(calls) != 1 || calls[0].send.Difficulty == 0 {
 		t.Fatalf("expected one lock with work: %v", calls)

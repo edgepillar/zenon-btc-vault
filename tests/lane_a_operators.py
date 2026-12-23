@@ -300,6 +300,9 @@ class Party:
         self.operator.run("mkdir", "-m", "700", str(journal))
         command = [str(self.wallet), "-rpc", node["rpc"], "-chain", str(network.terms.zenon_chain_id),
                    *self._zenon_key, "-state", str(journal), *network.wallet_options]
+        if node.get("plasma_owner"):
+            # Otherwise the party's own account has fused the QSR.
+            command += ["-plasma-owner", node["plasma_owner"]]
         if node["payment"] is not None:
             self._output([*self.enter, *command, "-receive", node["payment"]], "Zenon wallet")
         if tap is None:
