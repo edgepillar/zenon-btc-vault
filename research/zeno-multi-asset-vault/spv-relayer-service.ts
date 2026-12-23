@@ -228,17 +228,23 @@ export function newestView(own: PromiseSettledResult<StateRead>, settled: Promis
 }
 
 // What Settlement says about the domain, from its record and the pause for
-// all domains at the node's frontier. A submit pause ends by itself, and the
-// administrator can lift it before; a paused status has no end of its own.
+// all domains at the node's frontier. A submit pause refuses every input and
+// ends by itself, unless the administrator lifts it before. A paused status
+// has no end of its own, and refuses deposits and payloads in chunks but not
+// a call without a deposit that fits one send.
 export function domainView(
   info: Pick<SettlementDomainInfo, "status" | "backlogSinceHeight" | "pauseState">, all: SettlementPauseState | null,
 ): DomainView {
   const view: DomainView = info.backlogSinceHeight === 0 ? {} : { waitingSince: BigInt(info.backlogSinceHeight) }
-  if (info.status !== settlement.DomainStatus.ACTIVE) return { ...view, closed: { reason: "the domain's status is paused" } }
   const ends = [all, info.pauseState].flatMap((pause) => pause?.submitPaused ? [pause.submitEndHeight] : [])
-  if (ends.length === 0) return view
-  const until = BigInt(Math.max(...ends))
-  return { ...view, closed: { reason: `submissions are paused until Momentum ${until} at the latest`, until } }
+  if (ends.length > 0) {
+    const until = BigInt(Math.max(...ends))
+    return { ...view, closed: { reason: `submissions are paused until Momentum ${until} at the latest`, until } }
+  }
+  if (info.status !== settlement.DomainStatus.ACTIVE) {
+    return { ...view, closed: { reason: "the domain's status is paused", short: true } }
+  }
+  return view
 }
 
 // The vault's checkpoint height from its stored checkpoint fields, whose

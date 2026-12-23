@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, REGTEST,
+  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, ONE_SEND_EVIDENCE, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
+  REGTEST,
   relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
@@ -308,6 +309,20 @@ test("sends nothing while Settlement takes no calls and goes on when it does", a
     "submit advance_checkpoint 113", "cleared paused: Settlement takes no calls: its status is paused",
   ])
   assert.deepEqual(rounds.map((r) => [r.gasUsed, r.alerts]), [[null, ["paused"]], [7, []], [null, ["paused"]], [7, []]])
+})
+
+test("sends what fits one send while Settlement takes no payload in chunks", async () => {
+  const status = view({ domain: { closed: { reason: "its status is paused", short: true } } })
+  const [fits, long] = [ONE_SEND_EVIDENCE, ONE_SEND_EVIDENCE + 1].map((bytes) => decision("replace", { evidence: "00".repeat(bytes) }))
+  const { io, events } = scripted([status, status, view()], [fits, long, long], 7)
+  let sent = 0
+  const rounds = await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++sent === 2 })
+  assert.deepEqual(events, [
+    "submit advance_checkpoint 113", "raised paused: Settlement takes only calls that fit one send: its status is paused",
+    "sleep 5",
+    "submit advance_checkpoint 113", "cleared paused: Settlement takes only calls that fit one send: its status is paused",
+  ])
+  assert.deepEqual(rounds.map((r) => r.gasUsed), [7, null, 7])
 })
 
 test("raises unsettled once an input has waited for a whole delay, and a source's fault", async () => {

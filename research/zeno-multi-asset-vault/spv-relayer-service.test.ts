@@ -146,9 +146,11 @@ test("tells why Settlement takes no calls and since when inputs wait", () => {
   assert.deepEqual(domainView(info, pause(true, 500)), until(500n))
   assert.deepEqual(domainView({ ...info, pauseState: pause(true, 400) }, pause(true, 500)), until(500n))
   assert.deepEqual(domainView({ ...info, pauseState: pause(false, 300) }, open), {})
-  assert.deepEqual(domainView({ ...info, status: 1, backlogSinceHeight: 290, pauseState: pause(true, 400) }, open), {
-    waitingSince: 290n, closed: { reason: "the domain's status is paused" },
+  // A paused status still takes short calls, a pause of submissions none.
+  assert.deepEqual(domainView({ ...info, status: 1, backlogSinceHeight: 290 }, open), {
+    waitingSince: 290n, closed: { reason: "the domain's status is paused", short: true },
   })
+  assert.deepEqual(domainView({ ...info, status: 1, pauseState: pause(true, 400) }, open), until(400n))
 })
 
 test("opens the key file only with a password file its owner alone can read", async () => {

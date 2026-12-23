@@ -334,27 +334,31 @@ vault only while relayers can see what it takes and get a call in before the
 delay ends. Three things can prevent that:
 
 - Settlement takes no inputs. The network's administrator, one address in
-  go-zenon, can set the domain's status to paused, without a limit in time. In
-  the pinned
+  go-zenon, can pause submissions. In the pinned
   [Settlement](https://github.com/digitalSloth/go-zenon/tree/1622f4339e3aa6729714234dab002cdc5d946d0c)
-  the submit pause also refuses inputs, for up to seven days at a time.
-  Momentums go on meanwhile, so the delay of a proposal or a claim that entered
-  just before the pause can end without an answer. The vault therefore does not
-  trust an old one. A finalization `PROPOSAL_LIFE` Momentums after the proposal,
-  60 in the fixture, starts a second delay instead of moving the checkpoint, and
-  a claim that has waited for `CLAIM_LIFE`, 120, has to be made again. After a
-  long pause relayers then have a whole delay to answer. Two cases remain. When
-  a pause ends before those limits, the first call after it decides. And a long
-  pause can take the public chain past the edge of what a call takes, where it
-  only ties a private branch that got as far. In the fixture that takes about
-  two days, with the [mainnet parameters](#mainnet-parameters) more than seven,
-  the most that one submit pause lasts. A branch of 1,653 blocks, 323 in the
-  fixture, could then take the checkpoint, as the [open items](#open-items)
-  describe. A pool with 45 percent of the hashrate needs about 25 days for that
-  many, and one with 14 percent about 80, for about 5,200 BTC of rewards. The
-  branch ends once the checkpoint moves past the block where it forks, which
-  relayers reach in the day that must pass between two submit pauses. Only a
-  paused status can last long enough.
+  that refuses every input, for up to seven days at a time. The administrator
+  can also set the domain's status to paused, without a limit in time. That
+  refuses deposits and payloads in chunks, but still takes a call without a
+  deposit that fits one send. Momentums go on meanwhile, so the delay of a
+  proposal or a claim that entered just before the pause can end without an
+  answer. The vault therefore does not trust an old one. A finalization
+  `PROPOSAL_LIFE` Momentums after the proposal, 60 in the fixture, starts a
+  second delay instead of moving the checkpoint, and a claim that has waited for
+  `CLAIM_LIFE`, 120, has to be made again. After a long pause relayers then have
+  a whole delay to answer. Two cases remain. When a pause ends before those
+  limits, the first call after it decides. And a long pause can take the public
+  chain past the edge of what a call takes, where it only ties a private branch
+  that got as far. In the fixture that takes about two days, with the
+  [mainnet parameters](#mainnet-parameters) more than seven, the most that one
+  submit pause lasts. A branch of 1,653 blocks, 323 in the fixture, could then
+  take the checkpoint, as the [open items](#open-items) describe. A pool with 45
+  percent of the hashrate needs about 25 days for that many, and one with 14
+  percent about 80, for about 5,200 BTC of rewards. The branch ends once the
+  checkpoint moves past the block where it forks, which relayers reach in the
+  day that must pass between two submit pauses. A paused status can last longer.
+  Relayers can still move a checkpoint whose calls fit one send then, as at the
+  fixture's depth, but a deep checkpoint's calls go in chunks and have to wait
+  until it ends.
 - No executor settles batches. Inputs still land in order, and run later at the
   Momentum that confirmed them. A relayer that reads the vault from settled
   batches sees neither a proposal nor its finalization before the next batch.
@@ -1389,29 +1393,30 @@ The loop raises an alert when a condition that needs the operator begins, and
 clears it when the condition ends. The conditions are `behind`, `disconnected`,
 an alert about a node, a spent gas budget, a vault with less storage quota left
 than its next call can need, where the caller sets a limit, a vault with less
-storage quota left than the limit, `paused` while Settlement takes no calls,
-`unsettled` once an input has waited for a batch for a whole checkpoint delay,
-and, beside an executor of the operator's own, `executor` while that one shows
-no newer state and `gateway` while the domain's gateway shows none. While
-Settlement takes no calls the loop sends none, and it wakes at the Momentum at
-which a pause of submissions ends. Each round reports the quota left when the
-view carries it. A budget counts each call's gas over a window, such as a day.
-It withholds calls while the calls in the window have used its limit, so the
-last call can overrun the limit by its own gas. It never withholds an answer to
-a proposal or a best tip that the node's chain does not hold: that proposal
-could be finalized once its delay passed, and that best tip could deliver a
-forged refund once the delivery delay passed, so the relayer answers it and
-keeps the budget's alert raised. Nor does it withhold any call once the chosen
-node's tip lies `EDGE` blocks above the checkpoint. A private branch that forks
-below a full move and presents the edge first would otherwise take the
-checkpoint, and an operator's budget would decide when. The calls that keep the
-checkpoint closer than that cost at most what moving it at the chain's pace
-costs, about 23 million gas a day. Each answer needs new blocks, because the
-node's chain must carry more work than the vault's best tip, so answers can
-overrun a budget by at most one call per block. A relayer set to keep running
-alerts on `disconnected` and on a failed round, such as a read that failed, and
-tries again after its interval. Otherwise either one stops it. A caller can also
-stop the loop between rounds.
+storage quota left than the limit, `paused` while Settlement does not take every
+call, `unsettled` once an input has waited for a batch for a whole checkpoint
+delay, and, beside an executor of the operator's own, `executor` while that one
+shows no newer state and `gateway` while the domain's gateway shows none. The
+loop does not send a call that Settlement would refuse: none during a pause of
+submissions, and none of more than 8,192 bytes while the domain's status is
+paused. It wakes at the Momentum at which a pause of submissions ends. Each
+round reports the quota left when the view carries it. A budget counts each
+call's gas over a window, such as a day. It withholds calls while the calls in
+the window have used its limit, so the last call can overrun the limit by its
+own gas. It never withholds an answer to a proposal or a best tip that the
+node's chain does not hold: that proposal could be finalized once its delay
+passed, and that best tip could deliver a forged refund once the delivery delay
+passed, so the relayer answers it and keeps the budget's alert raised. Nor does
+it withhold any call once the chosen node's tip lies `EDGE` blocks above the
+checkpoint. A private branch that forks below a full move and presents the edge
+first would otherwise take the checkpoint, and an operator's budget would decide
+when. The calls that keep the checkpoint closer than that cost at most what
+moving it at the chain's pace costs, about 23 million gas a day. Each answer
+needs new blocks, because the node's chain must carry more work than the vault's
+best tip, so answers can overrun a budget by at most one call per block. A
+relayer set to keep running alerts on `disconnected` and on a failed round, such
+as a read that failed, and tries again after its interval. Otherwise either one
+stops it. A caller can also stop the loop between rounds.
 
 Several relayers can serve one vault, and two of them can submit the same call,
 such as two finalizations of one proposal when its delay ends. The later call
