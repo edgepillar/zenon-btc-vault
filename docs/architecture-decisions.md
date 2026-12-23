@@ -411,7 +411,8 @@ output, so neither has to judge a transaction that the other proposes.
 [Guide for two operators](lane-a-two-machines.md)
 
 A program notes each step before it takes the next one, and after a crash it
-goes on from there, with the same terms and the same Zenon account only. What is left to do depends on how far the swap had come:
+goes on from there, with the same terms and the same Zenon account only. What is
+left to do depends on how far the swap had come:
 
 | The program stops | After its restart |
 | --- | --- |
@@ -454,10 +455,12 @@ Until then a dropped payout can lose against the depositor's refund once that is
 mature, and more confirmations for the payout would need a longer CSV delay. The
 random swaps drop blocks also after a program has ended.
 
-The payout starts at the agreed rate and the refund at twice that. If the
-party's node expects that a place in the planned blocks costs more, the
-transaction starts with that instead. When this first fee would take more than
-half the vault, the counterparty does not send the payout.
+The payout starts at the agreed rate, or with its
+[share of the vault](#lane-a-disclosure) if that is more, and the refund starts
+at twice the agreed rate. If the party's node expects that a place in the
+planned blocks costs more, the transaction starts with that instead. When this
+first fee would take more than half the vault, the counterparty does not send
+the payout.
 
 A node has two estimators for that price. One looks at past blocks and learns of
 a jump some five blocks later. The other looks at the mempool, which seems cheap
@@ -605,7 +608,9 @@ depositor had been away. Nine more ended in a way that the tests had not
 foreseen. Five never began, because blocks came too quickly. In one, three
 blocks within seconds let the refund open before the payout could raise its fee.
 In the other three the depositor lost both sides, in the case that remains
-above.
+above. The next 1.2 million showed no gap in the programs, only cases that the
+tests had not known, such as a longer chain that drops the block of a payout
+after its program has ended.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
