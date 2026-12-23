@@ -146,13 +146,13 @@ class AwayTests(WorldTestCase):
         if not counterparty.logged("LOCKED"):
             # Blocks came so quickly that its program found the vault too late, and ended.
             ends.append(("depositor", "counterparty", "refunded", None))
-        if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200:
-            # The payout has come through, and the lock has expired since.
-            ends.append(("counterparty", "lock", "lost", "paid"))
-        if dear and hours[depositor]:
-            # The payout came through only after the lock had expired. The depositor's node had lost it in the meantime,
-            # and no peer tells a node of an old payment again.
-            ends.append(("counterparty", "counterparty", "lost", "reclaimed"))
+        payout_block = world.find(PAYOUT_TXID)
+        if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200 or dear and hours[depositor] and (
+                payout_block is not None and world.blocks[payout_block]["time"] > world.contract.expiry - 60):
+            # The payout has come through, and the lock has expired since. Or it came through only then, after the
+            # depositor's node had lost it, since no peer tells a node of an old payment again. The counterparty's
+            # program takes the ZNN back if it has not ended before.
+            ends += [("counterparty", "lock", "lost", "paid"), ("counterparty", "counterparty", "lost", "reclaimed")]
         self.assertIn(end, ends)
         if end[:2] == ("counterparty", "counterparty"):
             # An honest operator then learns that it owes something.

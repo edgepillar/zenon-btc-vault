@@ -312,13 +312,19 @@ Each program ends with one line of JSON:
 | `nothing_locked`, `never_locked` | The counterparty's ZNN never left its wallet. |
 | `lost` | The party missed its deadline, and the other has both sides. |
 
-If the depositor's `claimed` also names a `refund`, that can bring its BTC back as
-well, and then it has both sides. This takes two faults at once: no block took
-the payout before the refund opened, and the depositor's Zenon node was down. If
-the counterparty's `reclaimed` also names a `payout`, that can bring it the BTC
-as well. This happens when no block has room for the payout until the lock
-expires, and the depositor's machine is off all that time. In both cases the
-operators have to settle it between them.
+If the depositor's `claimed` also names a `refund`, that can bring its BTC back
+as well, and then it has both sides. This takes two faults at once: no block
+took the payout before the refund opened, and the depositor's Zenon node was
+down. If the counterparty's `reclaimed` also names a `payout`, that brings it
+the BTC as well, or still can. This happens when no block has room for the
+payout until the lock expires and the depositor does not see it, or when the
+depositor is away until then. In both cases the operators have to settle it
+between them.
+
+If the depositor's outcome is `lost` and the counterparty's program had ended
+with `paid` before the lock expired, the ZNN are still in the lock. Only the
+counterparty can take them back. Its program does so when it is started again
+with `--resume`.
 
 The counterparty's sats are in its node's wallet `counterparty`. The depositor's
 change and refund are in `depositor`.

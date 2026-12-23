@@ -483,6 +483,11 @@ lock. While that is open an earlier claim can come through, and the program
 waits, at the longest until the lock expires. If the ZNN have come as well, the
 outcome names both, and the operators have to settle that.
 
+The other way round, a depositor that is away until the lock has expired leaves
+the ZNN there, although a block holds the payout. Only the counterparty can take
+them back then. Its program does that, also when it is started again later, and
+its outcome names the payout.
+
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its
 mempool, and it does not tell its peers about the transactions that a wallet
@@ -535,12 +540,13 @@ where a miner's node is the depositor's peer. The other party must keep one
 side. The programs from before the last of the rules above lose about one in 25
 of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
 always the same ones. On request it plays 40,000 others of each. The first
-400,000 of those found one fault: a depositor whose claim had come through while
-its Zenon node failed told only of its refund. Nine more ended in a way that the
-tests had not foreseen. Five never began, because blocks came too quickly. In
-one, three blocks within seconds let the refund open before the payout could
-raise its fee. In the other three the depositor lost both sides, in the case
-that remains above.
+600,000 of those showed two gaps: a depositor whose claim had come through while
+its Zenon node failed told only of its refund, and a counterparty left its ZNN
+in an expired lock when the depositor had been away. Nine more ended in a way
+that the tests had not foreseen. Five never began, because blocks came too
+quickly. In one, three blocks within seconds let the refund open before the
+payout could raise its fee. In the other three the depositor lost both sides, in
+the case that remains above.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the

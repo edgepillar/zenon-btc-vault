@@ -245,6 +245,9 @@ class Counterparty:
         if block is not None:
             if self.watch.tip - block[0] + 1 < self.terms.disclosure.payout_confirmations:
                 return None
+            if self.lock_state() == "expired":
+                # The depositor was away. Nobody else can take the ZNN now, and the outcome names the payout too.
+                return self.reclaim("The depositor did not open the lock in time")
             fee = next((child["fee"] for child in self.record.get("children") or () if self.watch.find(child["txid"])),
                        None)
             outcome = {"status": "paid", "txid": self.payout_txid, "height": block[0], "block": block[1], "fee": fee}

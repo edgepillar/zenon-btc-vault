@@ -48,9 +48,12 @@ class CounterpartyTestCase(ProgramTestCase):
         return [int(raw[len("raw-child-"):]) for raw in self.bitcoin.sent if raw.startswith("raw-child-")]
 
     def program(self, **values):
+        return self.with_record(self.record(**values))
+
+    def with_record(self, record):
         config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1], "poll_seconds": 0,
                   "bitcoin_peers": 1, "tls": {"certificate": "", "key": "", "peer": ""}}
-        return Counterparty(config, TERMS, self.zenon, self.record(**values))
+        return Counterparty(config, TERMS, self.zenon, record)
 
 
 class PayoutFeeTests(unittest.TestCase):
@@ -540,6 +543,16 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, self.zenon.expire, self.confirm, lambda: self.zenon.advance(30)]
         outcome = self.resume()
         self.assertEqual((outcome["status"], outcome["payout"]), ("reclaimed", PAYOUT_TXID))
+
+    def test_a_lock_that_nobody_opened_in_time_comes_back_beside_the_btc(self):
+        """The depositor was away. Only this party can take the ZNN now, and an honest one then owes them. That is so
+        when the payout comes late, and also when the operator starts the program again after it has ended."""
+        self.bitcoin.mine(PAYOUT_TXID)
+        self.assertEqual((self.resume(sent=True, fee=FIRST_FEE)["status"], self.zenon.closings), ("paid", 0))
+        self.steps = [lambda: self.zenon.advance(30)]
+        self.zenon.expire()
+        outcome = self.with_record(self.reopened()).run(resume=True)
+        self.assertEqual((outcome["status"], outcome["payout"], self.zenon.closings), ("reclaimed", PAYOUT_TXID, 1))
 
     def test_after_a_restart_it_goes_on_with_the_same_terms_and_account_only(self):
         self.program(depositor=DEPOSITOR).record.update(outpoint=OUTPOINT)
