@@ -168,8 +168,8 @@ class Depositor:
         return block
 
     def require_funding(self):
-        """If the block with the funding has left the chain, the node gets the funding again. It can have lost it, and
-        does not tell its peers about it a second time."""
+        """For a vault that the node does not show. If the block with the funding has left the chain, the node gets the
+        funding again. It can have lost it, and does not tell its peers about it a second time."""
         if self.watch.find(self.outpoint["txid"]) is None:
             lost = "The funding is in no block any more"
             try:
@@ -183,7 +183,8 @@ class Depositor:
         too: if the counterparty's last answer got lost, it is how this party learns that its signature arrived."""
         def attempt():
             require(self.payout_block() is None and not self.watch.pending(self.payout_txid), "The payout is out")
-            self.require_funding()
+            if confirmed_output(self.rpc, self.outpoint) is None:
+                self.require_funding()
             funding = current_funding(self.rpc, self.outpoint)
             require(self.rpc.call("getblockcount") + 1 < funding.height + REFUND_DELAY, "The refund can be sent")
             return step()
@@ -196,13 +197,17 @@ class Depositor:
 
     def check_lock(self):
         """What the depositor signs for: a lock on the agreed terms that is buried and outlasts the refund, which
-        nobody can shut out."""
+        nobody can shut out, and a vault that is buried as well. If its funding left the chain and did not come back
+        before the lock expires, the counterparty could have its ZNN back and still get the vault later."""
         require_in_step(self.rpc, self.bitcoin_peers)
         lock = self.zenon.observe(self.record["ptlc_id"])
         require(lock.chain_id == self.terms.zenon_chain_id, "The Zenon wallet follows another chain")
         self.require_zenon_in_step(lock.timestamp)
         require_by_now(lock.expiry is not None, "The Zenon node does not hold the lock")
         funding = replace(current_funding(self.rpc, self.outpoint), vault_script=self.record["vault_script"])
+        confirmations = self.rpc.call("getblockcount") - funding.height + 1
+        require_by_now(confirmations >= self.terms.disclosure.funding_confirmations,
+                       "The vault's funding is not buried deeply enough to sign")
         withdrawal = Withdrawal(f"zenon:{lock.chain_id}", "lane-a", lock.ptlc_id, **self.outpoint,
                                 amount_sats=self.terms.vault_sats,
                                 recipient_script_pubkey=self.record["payout_script"])

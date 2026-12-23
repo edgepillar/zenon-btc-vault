@@ -44,8 +44,10 @@ class DepositorTestCase(ProgramTestCase):
             raise answer
         return answer if isinstance(answer, bytes) else (json.dumps({"result": answer}) + "\n").encode()
 
-    def program(self, *, lag=None, **values):
-        """A depositor that has met the counterparty and funded the vault."""
+    def program(self, *, lag=None, buried=True, **values):
+        """A depositor that has met the counterparty and funded the vault, which is as deep as it has to be."""
+        if buried and self.bitcoin.getblockcount() == 101:
+            self.bitcoin.mine()
         return self.start(self.record(
             **HELLO, point=POINT, refund_key=REFUND_KEY, vault_address="the-vault", vault_script=VAULT_SCRIPT,
             outpoint=OUTPOINT, funding_tx="raw-funding", funded_at=101, **values), lag=lag)
@@ -134,6 +136,20 @@ class DepositorTests(DepositorTestCase):
                 self.assertEqual((self.reasons("WAITING"), self.reasons("SIGNING_STOPPED")),
                                  ([reason], ["The refund can be sent"]))
 
+    def test_it_signs_only_for_a_vault_that_the_chain_does_not_drop_with_its_last_block(self):
+        self.steps = [None, lambda: self.assertNotIn("round", self.asked), self.bitcoin.mine, self.pay_out,
+                      lambda: self.zenon.advance(30)]
+        self.assertEqual(self.program(buried=False).run()["status"], "claimed")
+        self.assertEqual(self.reasons("WAITING"), ["The vault's funding is not buried deeply enough to sign"])
+
+    def test_after_days_away_it_takes_the_refund_of_a_swap_that_it_has_not_signed(self):
+        """Its node has pruned the block that holds the funding."""
+        self.bitcoin.mine_empty(600)
+        self.bitcoin.pruned = 400
+        self.steps = [lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
+        self.assertEqual((self.asked, self.reasons("SIGNING_STOPPED")), ([], ["The refund can be sent"]))
+
     def test_a_zenon_node_that_is_behind_is_not_believed(self):
         self.zenon.start -= 1_000
         self.steps = self.refund_steps()
@@ -142,7 +158,7 @@ class DepositorTests(DepositorTestCase):
                          (["funded", "lock"], ["The Zenon node is behind its chain"]))
 
     def test_the_payout_shows_that_a_signature_arrived_whose_answer_was_lost(self):
-        for appear, seen in ((self.pay_out, "mempool"), (lambda: self.bitcoin.mine(PAYOUT_TXID), "block 102")):
+        for appear, seen in ((self.pay_out, "mempool"), (lambda: self.bitcoin.mine(PAYOUT_TXID), "block 103")):
             with self.subTest(seen=seen):
                 self.again()
                 self.answers["complete"] = OSError("reset")
@@ -413,12 +429,12 @@ class DepositorTests(DepositorTestCase):
         self.steps = [self.pay_out, lambda: self.zenon.advance(30)]
         self.assertEqual(self.program().run()["status"], "claimed")
         self.assertEqual((self.reasons("WAITING"), self.reasons("SIGNING_STOPPED")),
-                         (["The funding is in no block any more"], []))
+                         (["The vault's funding is not buried deeply enough to sign"], []))
 
     def test_a_funding_whose_block_has_left_the_chain_is_sent_again(self):
         """The node has lost it, or keeps it to itself. Then the refund opens six blocks after the new block."""
         def reorganize():
-            self.bitcoin.reorganize(1, (), ())
+            self.bitcoin.reorganize(2, (), (), ())
             self.bitcoin.mempool.clear()
             self.bitcoin.announced.clear()
 
@@ -575,7 +591,8 @@ class FundingTests(DepositorTestCase):
         self.bitcoin.decoderawtransaction = lambda raw: funding if raw == "raw-funding" else decode(raw)
         # The vault's funding is not there yet.
         self.bitcoin.reorganize(1)
-        self.confirm = lambda: self.bitcoin.mine(OUTPOINT["txid"])
+        # The block that holds the funding, and the one that it needs on top.
+        self.confirm = lambda: (self.bitcoin.mine(OUTPOINT["txid"]), self.bitcoin.mine())
 
     def test_the_refund_key_is_kept_before_the_vault_is_funded(self):
         self.bitcoin.refusals = [True]
