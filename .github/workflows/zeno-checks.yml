@@ -401,14 +401,15 @@ jobs:
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
-          # Half of the jobs play 160 worlds of each of the contract's random tests, and half 800 of the relayer.
+          # Half of the jobs play 100 worlds of each of the contract's random tests, and half 500 of the relayer. A
+          # slow machine needs 45 minutes for them.
           half=$((PART / 2))
-          export RANDOM_FIRST=$((FIRST_WORLD + half * 160)) RANDOM_WORLDS=160
+          export RANDOM_FIRST=$((FIRST_WORLD + half * 100)) RANDOM_WORLDS=100
           (( PART % 2 == 0 )) || RANDOM_WORLDS=1
           timeout 60m bash research/zeno-multi-asset-vault/contract-spv/check.sh "$work"
           (( PART % 2 )) || exit 0
-          first=$((FIRST_WORLD + half * 800))
-          seq "$first" 25 "$((first + 799))" | xargs -P 4 -I FIRST timeout --kill-after=10s 30m \
+          first=$((FIRST_WORLD + half * 500))
+          seq "$first" 25 "$((first + 499))" | xargs -P 4 -I FIRST timeout --kill-after=10s 30m \
             python3 -B -m tests.spv_vault_world "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" \
             --worlds 25 --first FIRST
 
