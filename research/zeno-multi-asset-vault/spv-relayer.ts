@@ -16,8 +16,9 @@
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
 // several nodes, a spent gas budget, a vault that is running out of storage
 // quota, a domain whose submissions are paused or whose inputs no executor
-// settles, one of two sources that shows no state, or, for a relayer that
-// keeps running, a failed round. A call that Settlement does not take at the
+// settles, one of two sources that shows no state, an account of its own that
+// cannot pay for its calls for long, or, for a relayer that keeps running, a
+// failed round. A call that Settlement does not take at the
 // time is not sent, and the loop wakes at the Momentum at which it would be.
 // A gas budget withholds calls while the calls in its window have used its
 // limit, except an answer to a proposal or a best tip that the node's chain
@@ -50,6 +51,20 @@ export interface DomainView {
   waitingSince?: bigint
 }
 
+// What the relayer's own account can pay with, and what its longest call
+// costs, one over as many headers as the vault takes.
+export interface AccountView {
+  address: string
+  // Its ZNN and the price of that call in ZNN's smallest unit. Settlement asks
+  // a price for a payload in chunks only.
+  znn: bigint
+  price: bigint
+  // The plasma that its fused QSR gives, and what that call's largest block
+  // needs.
+  plasma: number
+  block: number
+}
+
 export interface VaultView {
   checkpoint: number
   // Null until the first finalization, while the vault's constant genesis
@@ -74,6 +89,7 @@ export interface VaultView {
   // comes from settled batches alone, or why the domain's gateway shows none.
   executor?: string
   gateway?: string
+  account?: AccountView
 }
 
 export type ActionKind =
@@ -252,6 +268,14 @@ const KEPT = 48
 // evidence's length besides.
 export const ONE_SEND_EVIDENCE = 8_192 - 4 - 4
 
+// The calls over as many headers as the vault takes that the relayer's ZNN
+// should still pay for. At a deep checkpoint, whose calls are about a third as
+// long and come six times a day, that is a week and more.
+export const CALLS_AHEAD = 20n
+// An amount in ZNN, which has eight decimals.
+const inZnn = (units: bigint) =>
+  `${units / 100_000_000n}.${String(units % 100_000_000n).padStart(8, "0")}`.replace(/\.?0+$/, "")
+
 // The most new storage quota that `decision` can write on `view`.
 export function quotaNeed(decision: Decision, view: VaultView): number {
   if (view.bestHash === null) return FIRST_TIP_QUOTA
@@ -422,6 +446,15 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       }
       if (view.executor !== undefined) current.set("executor", view.executor)
       if (view.gateway !== undefined) current.set("gateway", view.gateway)
+      const { account } = view
+      if (account !== undefined && account.znn < CALLS_AHEAD * account.price) {
+        current.set("funds", `The relayer's account ${account.address} holds ${inZnn(account.znn)} ZNN, and a call over ` +
+          `${vault.maxHeaders} headers costs ${inZnn(account.price)}`)
+      }
+      if (account !== undefined && account.plasma < account.block) {
+        current.set("plasma", `The QSR fused for the relayer's account ${account.address} gives ${account.plasma} plasma, and a ` +
+          `call over ${vault.maxHeaders} headers needs ${account.block} for one block`)
+      }
       const long = (decision.evidence?.length ?? 0) / 2 > ONE_SEND_EVIDENCE
       let submitted = submits(decision) && (closed === undefined || closed.short === true && !long)
       if (submitted && budget !== undefined) {

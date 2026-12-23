@@ -27,12 +27,12 @@ import {
   zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import {
-  GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  AccountBlockTemplate, GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, ZNN_ZTS, type KeyFileEncryptedData, type KeyPair,
   type SettlementDomainInfo, type SettlementPauseState,
 } from "znn-typescript-sdk"
 import {
-  REGTEST, relay, RevertedCall, usable, type Alert, type Decision, type DomainView, type GasBudget, type Proposal, type RelayerIO,
-  type Round, type VaultParameters, type VaultView,
+  CALLS_AHEAD, REGTEST, relay, RevertedCall, usable, type AccountView, type Alert, type Decision, type DomainView, type GasBudget,
+  type Proposal, type RelayerIO, type Round, type VaultParameters, type VaultView,
 } from "./spv-relayer.js"
 
 const run = promisify(execFile)
@@ -53,6 +53,12 @@ export const MAX_INTERVAL_MS = 120_000
 // gas, and a finalization that passes seven proposals about 1.2 million
 // besides (contract-spv/src/tests.rs).
 export const leastPlasmaLimit = (maxHeaders: number) => 2_000_000n + 53_000n * BigInt(maxHeaders)
+// The payload of a checkpoint call over `headers` headers: the method's
+// selector, the evidence's length, the headers' number and 44 bytes for each.
+export const callBytes = (headers: number) => 4 + 4 + 2 + 44 * headers
+// The most pages of payments that the service looks through for one that is
+// worth receiving, at the node's 50 a page.
+const PAYMENT_PAGES = 10
 // The longest that the alert command may take for one alert. The webhook
 // command gives up within about 33 seconds.
 export const ALERT_TIMEOUT_MS = 60_000
@@ -573,9 +579,10 @@ async function service(configPath: string): Promise<void> {
   const standstill = new Standstill()
   const view = async (): Promise<VaultView> => {
     const { domain, received } = await settled()
-    if (!beside) return { ...(await viewOf("latest")).view, domain }
+    const about = { domain, account: await account() }
+    if (!beside) return { ...(await viewOf("latest")).view, ...about }
     const [own, latest] = await Promise.allSettled([retried(() => viewOf("pending")), viewOf("latest")])
-    const newest = { ...newestView(own, latest), domain }
+    const newest = { ...newestView(own, latest), ...about }
     if (own.status === "rejected") return newest
     const since = standstill.at(own.value.inputs, received, newest.momentum)
     if (newest.executor !== undefined || since === undefined || newest.momentum < since + standstillAfter) return newest
@@ -622,6 +629,37 @@ async function service(configPath: string): Promise<void> {
     await settle(`the node to hold ${prepared.hash}`, async () =>
       (await zenon.ledger.getAccountBlockByHash(prepared.hash)) ?? undefined)
     return prepared.hash
+  }
+  // What the account can pay with. While its ZNN is short, the service
+  // receives the ZNN that was sent to it, since only this process should
+  // extend the account's chain. A payment below the price of one call would
+  // cost it plasma for next to nothing, and anybody can send many.
+  const longest = new Uint8Array(callBytes((config.vault.parameters ?? REGTEST).maxHeaders))
+  const account = async (): Promise<AccountView> => {
+    const api = zenon.embedded.settlement
+    const [prices, info, { maxPlasma }] = await Promise.all([
+      api.getPeripheryConfig(), zenon.ledger.getAccountInfoByAddress(key.address), zenon.embedded.plasma.get(key.address),
+    ])
+    const address = key.address.toString()
+    let znn = info?.balanceInfoMap[ZNN_ZTS.toString()]?.balance ?? 0n
+    if (longest.length <= settlement.MaxCallPayload) {
+      const { data } = api.callL2(config.zenon.domainId, contractId, plasmaLimit, longest)
+      return { address, znn, price: 0n, plasma: maxPlasma, block: settlement.sendPlasma(data.length) }
+    }
+    if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
+    const plan = settlement.planChunkedInput(longest, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, maxPlasma)
+    const wanted = CALLS_AHEAD * plan.fee
+    for (let page = 0; znn < wanted && page < PAYMENT_PAGES; page += 1) {
+      const { list, more } = await zenon.ledger.getUnreceivedBlocksByAddress(key.address, page)
+      for (const payment of list) {
+        const amount = BigInt(payment.amount.toString())
+        if (znn >= wanted || payment.tokenStandard.toString() !== ZNN_ZTS.toString() || amount < plan.fee) continue
+        await publish(AccountBlockTemplate.receive(payment.hash))
+        znn += amount
+      }
+      if (!more) break
+    }
+    return { address, znn, price: plan.fee, plasma: maxPlasma, block: plan.maxChunkPlasma }
   }
   // Publishes the send that makes `data` an input of the domain. Settlement
   // takes a longer payload in chunks and keeps them under its hash for about

@@ -1401,11 +1401,14 @@ storage quota left than the limit, `paused` while Settlement does not take every
 call, `unsettled` once an input has waited for a batch for a whole checkpoint
 delay, and, beside an executor of the operator's own, `executor` while that one
 is down, behind Settlement or at a standstill, and `gateway` while the domain's
-gateway shows no state. The loop does not send a call that Settlement would
-refuse: none during a pause of submissions, and none of more than 8,192 bytes
-while the domain's status is paused. It wakes at the Momentum at which a pause
-of submissions ends. Each round reports the quota left when the view carries it.
-A budget counts each call's gas over a window, such as a day. It withholds calls
+gateway shows no state. Where the caller reads the relayer's own account,
+`funds` begins once its ZNN pays for fewer than 20 calls over as many headers as
+the vault takes, and `plasma` once its fused QSR gives less than one block of
+such a call needs. The loop does not send a call that Settlement would refuse:
+none during a pause of submissions, and none of more than 8,192 bytes while the
+domain's status is paused. It wakes at the Momentum at which a pause of
+submissions ends. Each round reports the quota left when the view carries it. A
+budget counts each call's gas over a window, such as a day. It withholds calls
 while the calls in the window have used its limit, so the last call can overrun
 the limit by its own gas. It never withholds an answer to a proposal or a best
 tip that the node's chain does not hold: that proposal could be finalized once
@@ -1621,7 +1624,11 @@ chunks that Settlement does not hold yet; it keeps them for about eight hours.
 Each block of 15 KiB needs about 1.1 million plasma, that of 514 fused QSR. The
 plasma is back a Momentum later, and the service waits for it rather than start
 a proof of work that would take many minutes. So the relayer's account needs ZNN
-for the price and fused QSR for at least one chunk.
+for the price and fused QSR for at least one chunk, and each round reads both.
+The administrator can raise the price, and `funds` shows that too. The operator
+then sends ZNN to the account. Nothing but the service may extend that account's
+chain, so the service receives payments itself while its ZNN is short, each that
+pays for at least one call.
 
 [`spv_alert.py`](../../vault_evidence/spv_alert.py) is an alert command that
 posts each alert to the operator's webhook as JSON. It adds the
@@ -1718,31 +1725,32 @@ of the release workflow ran the flow on the older devnet of the
 5. The flow relays and releases the withdrawal, then receives it on L1.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
    own process under systemd, as the instance `spv-relayer@first.service`, from
-   a devnet account of its own with fused plasma. Before step 2 the flow set up
-   two instances. It installed `spv-relayer@.service` with a drop-in for every
-   instance that runs it as the flow's user from the devnet's checkout, with its
-   files in a directory of its own in the flow's work directory, which only it
-   can write. The drop-in's `ExecStopPost` records how each run ended: systemd
-   unloads an inactive unit, and with it its last exit. Each instance's key is
-   in an encrypted key file with a random password, which `systemd-creds`
-   encrypted with the host's key into the instance's own credential file; the
-   flow wrote the passwords nowhere else. The flow serves the operator's webhook
-   on the loopback interface. It checks the token, a credential that both
-   instances share, and answers its first request with 503. Each instance's
-   alert command and failure unit post to it with a source of their own. Each
-   instance alerts while its vault has fewer than 8,640 bytes of storage quota
-   left, 30 days of the checkpoint hashes that a vault keeps. The transient
-   check from the unit's comment and the first instance with `--check` both
-   opened the key. With the second instance's address the first instance ended
-   with 78 and stayed failed, without a restart, and its failure unit's alert
-   reached the webhook on its second attempt. The second instance,
-   `spv-relayer@second.service`, signs from another account and relays the
-   second vault from step 4 with Core alone, moving its checkpoint only by 48
-   blocks at a time. From the second vault's genesis checkpoint it proposes
-   block 48 and finalizes it after the delay, then does the same with block 96.
-   A further move would be shorter than 48 blocks, so it finds nothing to submit
-   while the first instance runs. Its vault has less quota left than its alert
-   asks for, so it raises `storage` in its first round. The first instance's
+   a devnet account of its own with fused plasma and 5 ZNN, which the instance
+   receives when it starts. Before step 2 the flow set up two instances. It
+   installed `spv-relayer@.service` with a drop-in for every instance that runs
+   it as the flow's user from the devnet's checkout, with its files in a
+   directory of its own in the flow's work directory, which only it can write.
+   The drop-in's `ExecStopPost` records how each run ended: systemd unloads an
+   inactive unit, and with it its last exit. Each instance's key is in an
+   encrypted key file with a random password, which `systemd-creds` encrypted
+   with the host's key into the instance's own credential file; the flow wrote
+   the passwords nowhere else. The flow serves the operator's webhook on the
+   loopback interface. It checks the token, a credential that both instances
+   share, and answers its first request with 503. Each instance's alert command
+   and failure unit post to it with a source of their own. Each instance alerts
+   while its vault has fewer than 8,640 bytes of storage quota left, 30 days of
+   the checkpoint hashes that a vault keeps. The transient check from the unit's
+   comment and the first instance with `--check` both opened the key. With the
+   second instance's address the first instance ended with 78 and stayed failed,
+   without a restart, and its failure unit's alert reached the webhook on its
+   second attempt. The second instance, `spv-relayer@second.service`, signs from
+   another account and relays the second vault from step 4 with Core alone,
+   moving its checkpoint only by 48 blocks at a time. From the second vault's
+   genesis checkpoint it proposes block 48 and finalizes it after the delay,
+   then does the same with block 96. A further move would be shorter than 48
+   blocks, so it finds nothing to submit while the first instance runs. Its
+   vault has less quota left than its alert asks for, and its account no ZNN, so
+   it raises `storage` and `funds` in its first round. The first instance's
    nodes are the flow's Bitcoin Core and a port with nothing behind it, which
    stands for a node that is down. The proposal of block 96 has waited for more
    than 60 Momentums by then, so the instance's first finalization only starts a
@@ -1756,12 +1764,13 @@ of the release workflow ran the flow on the older devnet of the
    block is the full move of 48 blocks, so the relayer reads the node in every
    round while each waits, and finds nothing to propose beside it. Its next
    round finds nothing to submit, and the flow stops it. The flow then buys
-   16,384 more bytes of quota for the second vault, and the second instance's
-   next round clears its alert. The flow stops the second instance and reads
-   from the second vault's proven state that its checkpoint is block 96 and that
-   it holds the same blocks 48 and 96 as the first vault. Proven reads of
-   `checkpoint_hashes` check each step, and proven reads of each vault's
-   contract view check the quota that the rounds report.
+   16,384 more bytes of quota for the second vault and sends 5 ZNN to the second
+   instance's account. The instance receives them, and both of its alerts clear.
+   The flow stops the second instance and reads from the second vault's proven
+   state that its checkpoint is block 96 and that it holds the same blocks 48
+   and 96 as the first vault. Proven reads of `checkpoint_hashes` check each
+   step, and proven reads of each vault's contract view check the quota that the
+   rounds report.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -1800,9 +1809,9 @@ of the release workflow ran the flow on the older devnet of the
 10. The `extend` stage mines 360 more blocks, up to 489, and the flow starts the
     first instance for a seventh run, which reads both executors again. It
     presents the 367 headers above block 122 in one call, whose 16 KB go to
-    Settlement in two chunks, and proposes block 170. The instance's account has
-    received one ZNN for the price of the payload, and its fused QSR covers one
-    chunk at a time, so the second one waits for a Momentum.
+    Settlement in two chunks, and proposes block 170. The instance's account
+    pays 0.16 ZNN for the payload, and its fused QSR covers one chunk at a time,
+    so the second one waits for a Momentum.
 
 The flow then requires that:
 
@@ -1826,17 +1835,18 @@ The flow then requires that:
 - while the domain's executor was down, Settlement held no new batch, and once
   it was back, the vault's checkpoint was block 122 and the second executor held
   Settlement's batches;
-- the vault's best tip after the seventh run is block 489;
+- the vault's best tip after the seventh run is block 489, and the first
+  instance's account spent no ZNN but the price of that run's payload;
 - the second instance's account made four calls for the second vault, an
   advance and a finalization of block 48 and then of block 96, each
   succeeded, and its budget's file holds their gas;
 - the second instance ran once and ended once with exit status 0 when the
   flow stopped it;
-- the second instance raised `storage` in its first round and cleared it in
-  the first round after the purchase, the webhook received both on their
-  first attempt with the second instance's source, every round before the
-  purchase reported less quota left than the alert's limit, and every round
-  after it more;
+- the second instance raised `storage` and `funds` in its first round and
+  cleared both once the flow had bought the quota and sent the ZNN, the webhook
+  received the four alerts on their first attempt with the second instance's
+  source, and every round before the purchase reported less quota left than the
+  alert's limit, and every round after it more;
 - every round of the first instance reported at least the alert's limit;
 - the second vault's checkpoint is block 96, and it holds the same hashes
   at 48 and 96 as the first vault;
