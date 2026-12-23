@@ -303,6 +303,11 @@ class ZenonWallet:
     def balance(self, token):
         return int(self._ask("balance", token=token)["amount"])
 
+    def plasma(self):
+        """The plasma that the account can use now, and what opening a lock costs of it."""
+        answer = self._ask("plasma")
+        return answer["available"], answer["unlock"]
+
     def timestamp(self):
         return self._ask("frontier")["timestamp"]
 

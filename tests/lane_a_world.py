@@ -314,6 +314,10 @@ class Account:
         self.require_node()
         return self.contract.timestamp
 
+    def plasma(self):
+        self.require_node()
+        return 220_500, 73_500
+
     def balance(self, token):
         self.require_node()
         return int(TERMS.znn_amount) if self.contract.holder == "counterparty" else 0

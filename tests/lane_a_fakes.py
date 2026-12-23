@@ -197,6 +197,8 @@ class FakeZenon:
         self.closings = 0
         self.changes = {}
         self.down, self.znn = False, int(TERMS.znn_amount)
+        # What the account can use for its blocks, and what a call that opens a lock costs of that.
+        self.available, self.price = 220_500, 73_500
 
     def advance(self, momentums):
         self.height += momentums
@@ -230,6 +232,10 @@ class FakeZenon:
     def balance(self, token):
         self.timestamp()
         return self.znn if token == TERMS.znn_token else 0
+
+    def plasma(self):
+        self.timestamp()
+        return self.available, self.price
 
     @property
     def expiry(self):

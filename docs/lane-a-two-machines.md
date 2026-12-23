@@ -241,6 +241,7 @@ Three settings are optional:
 | `poll_seconds` | 5 | How often the program looks at its nodes. |
 | `bitcoin_peers` | 3 | How many peers have to confirm that the Bitcoin node has the latest block. |
 | `zenon_lag_seconds` | 120 | How old the last Momentum may be for the depositor. |
+| `plasma_margin` | 2 | How many times the plasma of its claim the depositor's account needs before it signs. |
 
 ## The swap
 
