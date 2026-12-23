@@ -83,8 +83,8 @@ DEPTHS = (7, 31, 55, 79, 103, 123)
 CADENCE_DELAYS = (360, 720, 1080, 1440)
 # The gas of a proposal and of a finalization on Core's blocks over 8 and
 # 54 headers, from the contract tests that `registrar-spv.md` quotes.
-ADVANCE_GAS = ((8, 1_294_602), (54, 3_617_326))
-FINALIZE_GAS = ((8, 1_365_439), (54, 3_722_994))
+ADVANCE_GAS = ((8, 1_366_423), (54, 3_698_991))
+FINALIZE_GAS = ((8, 1_519_529), (54, 3_895_895))
 
 
 def expected_blocks(momentums):

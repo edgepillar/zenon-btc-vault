@@ -752,6 +752,7 @@ In run `46026102217`, attempt 1, the tools job built and checked both binaries.
 | `1.25.4` | Manual Ziren tool and MIPS guest builds | Matches the guest build's Go pin. The workflow checks the reproduced guest ELF digest and guest key. |
 | `1.26.0` | Archived release and signature checkers, manual devnet release, execution replay overlay | Keeps the qualified checker and replay toolchain. The execution job selects this version explicitly for its replay build. |
 | `1.26.8` | Authorization proof verification | Matches the version declared by the authorization proof's `go.mod`. |
+| `1.27.5` | SPV-checked vault: contract, random worlds, devnet | Matches the toolchain that the pinned executor's `go.mod` names. |
 
 ## PR #16 closeout checklist
 

@@ -1,8 +1,8 @@
 diff --git a/plugins/wasm/zenoexec/commands.go b/plugins/wasm/zenoexec/commands.go
-index ac6760b..0477f72 100644
+index 06b05a0..539c7dd 100644
 --- a/plugins/wasm/zenoexec/commands.go
 +++ b/plugins/wasm/zenoexec/commands.go
-@@ -325,8 +325,8 @@ var opMembers = map[string][]string{
+@@ -330,8 +330,8 @@ var opMembers = map[string][]string{
  	"upgrade":           {"sender", "contractId", "module", "metadata"},
  	"transferOwnership": {"sender", "contractId", "newOwner"},
  	"buyStorage":        {"sender", "contractId", "bytes"},
@@ -12,8 +12,8 @@ index ac6760b..0477f72 100644
 +	"deposit":           {"sender", "contractId", "asset", "amount", "plasmaLimit", "momentum"},
  	"setStorage":        {"contractId", "localKey", "value"},
  	"getStorage":        {"contractId", "localKey"},
- }
-@@ -352,6 +352,39 @@ type command struct {
+ 	"setWithdrawalCap":  {"asset", "amount"},
+@@ -358,6 +358,39 @@ type command struct {
  	localKey    []byte
  	value       []byte
  	valueNull   bool
@@ -53,7 +53,7 @@ index ac6760b..0477f72 100644
  }
  
  // fields reads the members of one command, keeping the first error.
-@@ -576,6 +609,7 @@ func decodeCommand(line []byte) (command, error) {
+@@ -582,6 +615,7 @@ func decodeCommand(line []byte) (command, error) {
  		if n, ok := f.uint64Of("plasmaLimit", false); ok {
  			c.plasmaLimit = n
  		}
@@ -61,7 +61,7 @@ index ac6760b..0477f72 100644
  	case "deposit":
  		c.sender = f.address("sender")
  		c.contractID = f.hash("contractId")
-@@ -585,6 +619,7 @@ func decodeCommand(line []byte) (command, error) {
+@@ -591,6 +625,7 @@ func decodeCommand(line []byte) (command, error) {
  		if n, ok := f.uint64Of("plasmaLimit", false); ok {
  			c.plasmaLimit = n
  		}
@@ -128,19 +128,19 @@ index 0000000..1f9a55d
 +	}
 +}
 diff --git a/plugins/wasm/zenoexec/session.go b/plugins/wasm/zenoexec/session.go
-index 50b0f35..8836448 100644
+index 49e50d0..831341c 100644
 --- a/plugins/wasm/zenoexec/session.go
 +++ b/plugins/wasm/zenoexec/session.go
-@@ -54,6 +54,8 @@ type Session struct {
+@@ -61,6 +61,8 @@ type Session struct {
  	// gasLeft, which finished inputs draw down by their gas used.
  	budgeted bool
  	gasLeft  uint64
 +	// momentumHeight is the height of the last Momentum a command named.
 +	momentumHeight uint64
- }
- 
- // NewSession opens a plugin for network over an empty state. The input
-@@ -101,11 +103,24 @@ func (e *execError) Error() string { return e.msg }
+ 	// cfg is the runtimeConfig the session runs under: the Phase 1 WASM
+ 	// domain's, since a session has no domain record to read one from.
+ 	cfg codec.RuntimeConfig
+@@ -114,11 +116,24 @@ func (e *execError) Error() string { return e.msg }
  // apply encodes, decodes and applies one input, checks its effects, and
  // then applies its StateDiff to the state.
  func (s *Session) apply(args codec.InputArgs, sender types.Address, sourceData []byte) (domain.Effects, *execError) {
@@ -150,11 +150,11 @@ index 50b0f35..8836448 100644
 +// applyAt is apply in the Momentum that a call or deposit names. A
 +// Momentum may not go below the height of the last one a command named.
 +func (s *Session) applyAt(args codec.InputArgs, sender types.Address, sourceData []byte, m *inputMomentum) (domain.Effects, *execError) {
- 	payload, err := codec.Input{Args: args}.Encode()
+ 	payload, err := codec.Input{Args: args}.Encode(s.cfg)
  	if err != nil {
  		return domain.Effects{}, &execError{"bad_command", err.Error()}
  	}
- 	ctx := domain.InputContext{GlobalInputIndex: s.index, L1Sender: sender, SourceData: sourceData, Caps: s.caps}
+ 	ctx := domain.InputContext{GlobalInputIndex: s.index, L1Sender: sender, SourceData: sourceData, Caps: s.caps, RuntimeConfig: s.cfg}
 +	if m != nil {
 +		if m.height < s.momentumHeight {
 +			return domain.Effects{}, &execError{"bad_command", fmt.Sprintf("momentum: height %d is below the previous %d", m.height, s.momentumHeight)}
@@ -165,7 +165,7 @@ index 50b0f35..8836448 100644
  	s.index++
  	in, err := s.p.DecodeInput(ctx, payload)
  	if err != nil {
-@@ -219,23 +234,23 @@ func (s *Session) run(c command) (any, *execError) {
+@@ -201,23 +216,23 @@ func (s *Session) run(c command) (any, *execError) {
  		if e := s.reserveGas(c.plasmaLimit); e != nil {
  			return nil, e
  		}
@@ -192,8 +192,8 @@ index 50b0f35..8836448 100644
 +		}, c.sender, c.momentum)
  	case "setStorage":
  		return s.setStorage(c)
- 	default: // getStorage
-@@ -253,7 +268,11 @@ func (s *Session) run(c command) (any, *execError) {
+ 	case "setWithdrawalCap":
+@@ -238,7 +253,11 @@ func (s *Session) run(c command) (any, *execError) {
  }
  
  func (s *Session) applyReceipt(args codec.InputArgs, sender types.Address) (any, *execError) {

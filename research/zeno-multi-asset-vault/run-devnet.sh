@@ -5,7 +5,7 @@ umask 077
 work="$1"
 profile="${2:-multi-asset-handoff}"
 case "$profile" in
-  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore|spv-vault-devnet) ;;
+  multi-asset-handoff|multi-asset-payable-capture|multi-asset-payable-restore) ;;
   *) exit 2 ;;
 esac
 repo="$(pwd -P)"
@@ -66,13 +66,11 @@ if [[ "$profile" == multi-asset-payable-restore ]]; then
 fi
 
 bash .github/scripts/install-bitcoind.sh "$work"
-if [[ "$profile" != spv-vault-devnet ]]; then
-  (
-    export CARGO_HOME="$work/spv-cargo" CARGO_TARGET_DIR="$work/spv-target"
-    rustup toolchain install 1.96.0 --profile minimal
-    timeout 4m cargo +1.96.0 build --locked --manifest-path research/phase-a-bitcoin-spv/Cargo.toml
-  )
-fi
+(
+  export CARGO_HOME="$work/spv-cargo" CARGO_TARGET_DIR="$work/spv-target"
+  rustup toolchain install 1.96.0 --profile minimal
+  timeout 4m cargo +1.96.0 build --locked --manifest-path research/phase-a-bitcoin-spv/Cargo.toml
+)
 
 trap stop_owned_devnet EXIT
 timeout 12m "${compose[@]}" build pillar
@@ -97,13 +95,6 @@ for ((attempt = 0; attempt < 90; attempt++)); do
 done
 test "$ready" = 1
 
-if [[ "$profile" == spv-vault-devnet ]]; then
-  # Each call waits for its batch, the delivery waits for the vault's
-  # 60-Momentum delay and then for finalization.
-  devnet_command 95m flows/spv-vault-devnet.ts \
-    "$work/sdk/examples/multi_asset_vault_spv/artifacts/multi_asset_vault_spv" "$work" "$repo"
-  exit
-fi
 if [[ "$profile" == multi-asset-payable-capture ]]; then
   devnet_command 28m flows/multi-asset-capture.ts "$artifact" "$work" "$repo" "$profile"
   timeout 2m "$work/capture-witness" "$work" "$artifact.wasm"

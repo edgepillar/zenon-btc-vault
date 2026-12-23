@@ -1,26 +1,22 @@
 diff --git a/crates/zeno-testing/src/lib.rs b/crates/zeno-testing/src/lib.rs
-index d13b4e4..ca6bdf4 100644
+index 42dde87..4f13f92 100644
 --- a/crates/zeno-testing/src/lib.rs
 +++ b/crates/zeno-testing/src/lib.rs
-@@ -185,6 +185,12 @@ pub struct TestDomain {
-     stderr: Option<std::thread::JoinHandle<Vec<String>>>,
-     dir: PathBuf,
-     interfaces: HashMap<[u8; 32], Interface>,
+@@ -193,6 +193,9 @@ pub struct TestDomain {
+     /// The `name`, `code_hash` pairs `cargo zeno test` built this run.
+     fresh: Vec<(String, String)>,
+     plasma_limit: u64,
 +    /// The Momentum that later calls and deposits execute in, as height,
 +    /// time and hash; `None` keeps the executor's zero Momentum.
 +    momentum: Option<(u64, u64, [u8; 32])>,
-+    /// The plasma limit of later calls and deposits; `None` keeps the
-+    /// executor's default of 10,000,000.
-+    plasma_limit: Option<u64>,
  }
  
  impl Default for TestDomain {
-@@ -242,9 +248,33 @@ impl TestDomain {
-             stderr,
-             dir: PathBuf::from(dir.unwrap_or_else(|| ".".into())),
+@@ -252,9 +255,24 @@ impl TestDomain {
              interfaces: HashMap::new(),
+             fresh,
+             plasma_limit: DEFAULT_PLASMA_LIMIT,
 +            momentum: None,
-+            plasma_limit: None,
          }
      }
  
@@ -31,25 +27,17 @@ index d13b4e4..ca6bdf4 100644
 +        self.momentum = Some((height, time, hash));
 +    }
 +
-+    /// Gives later calls and deposits this plasma limit, their gas budget.
-+    pub fn set_plasma_limit(&mut self, limit: u64) {
-+        self.plasma_limit = Some(limit);
-+    }
-+
 +    fn with_momentum(&self, mut cmd: Value) -> Value {
 +        if let Some((height, time, hash)) = self.momentum {
 +            cmd["momentum"] = json!({ "height": height, "time": time, "hash": hex(&hash) });
 +        }
-+        if let Some(limit) = self.plasma_limit {
-+            cmd["plasmaLimit"] = json!(limit);
-+        }
 +        cmd
 +    }
 +
-     /// The account with address 0x00 followed by 19 bytes of `n`.
-     pub fn account(&self, n: u8) -> Account {
-         let mut a = [n; 20];
-@@ -311,6 +341,7 @@ impl TestDomain {
+     /// Sets the plasma limit of every later call and deposit.
+     pub fn set_plasma_limit(&mut self, limit: u64) {
+         self.plasma_limit = limit;
+@@ -340,6 +358,7 @@ impl TestDomain {
          if let Some((asset, amount)) = deposit {
              cmd["deposit"] = json!({ "asset": hex(&asset.to_bytes()), "amount": decimal(amount) });
          }
@@ -57,7 +45,7 @@ index d13b4e4..ca6bdf4 100644
          let res = self.send(cmd);
          Receipt::from_json(&res["receipt"])
      }
-@@ -322,13 +353,14 @@ impl TestDomain {
+@@ -351,7 +370,7 @@ impl TestDomain {
          asset: AssetId,
          amount: U256,
      ) -> Receipt {
@@ -66,8 +54,9 @@ index d13b4e4..ca6bdf4 100644
              "op": "deposit",
              "sender": address_hex(from),
              "contractId": hex(&c.id.to_bytes()),
-             "asset": hex(&asset.to_bytes()),
+@@ -359,6 +378,7 @@ impl TestDomain {
              "amount": decimal(amount),
+             "plasmaLimit": self.plasma_limit,
          }));
 +        let res = self.send(cmd);
          Receipt::from_json(&res["receipt"])

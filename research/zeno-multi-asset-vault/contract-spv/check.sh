@@ -1,30 +1,17 @@
 #!/usr/bin/env bash
-# Builds the SPV-checked vault with the Zeno SDK and executor that the
-# multi-asset handoff pins, then runs its executor tests, which print the
+# Builds the SPV-checked vault with the Zeno SDK and executor that
+# ../upstream.sh pins, then runs its executor tests, which print the
 # gas of every evidence-carrying call, and RANDOM_WORLDS random worlds of
 # each kind, 6 by default, from the world RANDOM_FIRST on, 1 by default.
 # Usage: check.sh <work-dir>
 set -euo pipefail
 
-SDK_SHA=bc1548d75473797f24bb3eb79f5594969c596e39
-EXECUTOR_SHA=a14bf0e08dad8eabeb1a0e0add9bbaf1e2adac9f
-NODE_SHA=2835c436b197fece5c76adf4ba8dc1decca2e3ea
-
 work="$1"
 research="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$work"
-fetch_source() {
-  [[ -d "$1/.git" ]] && [[ "$(git -C "$1" rev-parse HEAD)" == "$3" ]] && return
-  rm -rf "$1"
-  mkdir -p "$(dirname "$1")"
-  git init --quiet "$1"
-  timeout 120s git -C "$1" fetch --quiet --depth 1 "$2" "$3"
-  git -C "$1" checkout --quiet --detach FETCH_HEAD
-  test "$(git -C "$1" rev-parse HEAD)" = "$3"
-}
-fetch_source "$work/zenon-network/go-zenon" https://github.com/digitalSloth/go-zenon.git "$NODE_SHA"
-fetch_source "$work/zeno/zeno-executor" https://github.com/Zeno-L2/zeno-executor.git "$EXECUTOR_SHA"
-fetch_source "$work/sdk" https://github.com/Zeno-L2/zeno-contract-sdk-rs.git "$SDK_SHA"
+work="$(cd "$work" && pwd)"
+source "$research/upstream.sh"
+fetch_zeno "$work"
 # The executor's harness runs every call at Momentum zero, and zeno-testing
 # cannot choose one (Zeno-L2/zeno-executor#3). These patches add an optional
 # momentum to call and deposit commands and TestDomain::set_momentum. They
@@ -34,11 +21,7 @@ git -C "$work/zeno/zeno-executor" clean -fdq
 git -C "$work/zeno/zeno-executor" apply "$research/contract-spv/harness/zeno-executor-momentum.patch"
 git -C "$work/sdk" checkout --quiet -- crates/zeno-testing
 git -C "$work/sdk" apply "$research/contract-spv/harness/zeno-testing-momentum.patch"
-(
-  cd "$work/zeno/zeno-executor"
-  GOTOOLCHAIN=local GOWORK=off timeout 5m go build \
-    -mod=readonly -trimpath -o "$work/zeno-exec" ./cmd/zeno-exec
-)
+build_zeno_exec "$work"
 
 cd "$work/sdk"
 # Drop crates that earlier runs copied into the SDK, so the workspace
@@ -106,7 +89,9 @@ if built != recorded:
     raise SystemExit(f"The vault's module hashes to {built}, not the {recorded} that code-hash.txt records")
 print(f"The vault's module hashes to {built}, as code-hash.txt records")
 PY
-export ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1
+export ZENO_EXEC="$work/zeno-exec"
+ZENO_FRESH="$(fresh_artifacts examples/multi_asset_vault_spv/artifacts)"
+export ZENO_FRESH
 cargo test --lib --locked --package multi_asset_vault_spv -- \
   --nocapture --test-threads=1 --skip random_
 cargo test --lib --locked --package multi_asset_vault_spv -- --nocapture random_

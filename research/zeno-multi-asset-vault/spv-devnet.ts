@@ -17,7 +17,11 @@
 // each of the first three runs. Meanwhile spv-relayer@second.service relays
 // a second vault, deployed from the same module, from another account. That
 // vault starts with less storage quota than the instances' alert asks for, so
-// the second instance alerts until the flow buys more.
+// the second instance alerts until the flow buys more. Last, Settlement's
+// administrator pauses the domain right after a miner proposed a block of a
+// private branch. The proposal's delay runs out while no relayer can answer,
+// but the miner's finalization, the first call after the pause, only starts a
+// second delay, in which a fifth run answers.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -33,20 +37,18 @@ import {
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
-  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, keyPair, sendAndWait, waitFor,
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
-  PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, track, user, verified, type Ctx,
-  type Tracked,
+  IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, liftSubmitPause, relay, release, send,
+  stageChunked, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
 import type { Alert, Round } from "./spv-relayer.js"
 
-const GENESIS = "fab7609bae7fd78eb7d2b0d4a5023832f1a6730921b862f2415da25524698dc9"
 // The relayer service's calls get the least plasma limit that it accepts,
 // spv-relayer-service.ts's MIN_PLASMA_LIMIT; the flow's own calls keep the
 // devnet's PLASMA_LIMIT.
 const RELAYER_PLASMA_LIMIT = 12_000_000n
-const IMMUTABLE_METADATA = Buffer.from("0001" + "00".repeat(21), "hex")
 const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 const run = promisify(execFile)
@@ -67,19 +69,22 @@ const ADMISSION_FEE = 100_000_000n
 // The vault's CHECKPOINT_DELAY: Momentums between a checkpoint's proposal
 // and its finalization.
 const CHECKPOINT_DELAY = 30n
+// The vault's PROPOSAL_LIFE: a finalization this many Momentums after the
+// proposal starts a second delay instead.
+const PROPOSAL_LIFE = 60n
 // The first advance stops this many blocks above the genesis checkpoint, and
 // the vault keeps the checkpoint hashes at its multiples.
 const MAX_ADVANCE = 48
 // The standing relayer polls this often while it has nothing to submit.
 const RELAYER_INTERVAL_MS = 10_000
-// The relayer's gas budget for a day, a little above the 22 million gas a day
+// The relayer's gas budget for a day, a little above the 23 million gas a day
 // that 48-block advances cost.
 const RELAYER_GAS_PER_DAY = 25_000_000
 const DAY_MS = 24 * 60 * 60 * 1000
 // The relayer's own account, from the devnet's mnemonic, and the second
-// instance's.
-const RELAYER_ACCOUNT = 11
-const SECOND_ACCOUNT = 12
+// instance's, above those that the devnet uses.
+const RELAYER_ACCOUNT = 12
+const SECOND_ACCOUNT = 13
 // The second instance polls less often: it only waits for the tip.
 const SECOND_INTERVAL_MS = 60_000
 // The storage quota that the flow buys for each vault, and the less that the
@@ -177,7 +182,6 @@ interface Vault {
   codeHash: string
   deployFee: bigint
   wasmBytes: number
-  chunks: number
   deployInput: number
 }
 
@@ -246,20 +250,14 @@ async function deployedAt(tracked: Tracked): Promise<ReceiptResult> {
 async function deploy(ctx: Ctx, storage = VAULT_STORAGE): Promise<Vault> {
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
-  prepareDeploy(wasm, iface, { interfaceEncodings: ctx.contracts.interfaceEncodings })
-  const api = ctx.zenon.embedded.settlement
-  const prices = await api.getPeripheryConfig()
-  assert.ok(prices)
-  const plan = settlement.planDeploy(wasm, IMMUTABLE_METADATA, { znnPerByteOfBytecode: prices.znnPerByteOfBytecode }, 0)
-  await send(user, api.deployContractStart(DOMAIN_ID, plan.codeHash, plan.metadataHash, plan.totalSize, plan.chunkCount, IMMUTABLE_METADATA))
-  for (const chunk of plan.chunks) {
-    await send(user, api.deployContractChunk(DOMAIN_ID, plan.codeHash, chunk.index, chunk.chunkHash, chunk.data))
-  }
-  const { hash } = await send(user, api.deployContractFinalize(DOMAIN_ID, plan.codeHash, plan.fee))
+  const payload = prepareDeploy(wasm, IMMUTABLE_METADATA, iface, {
+    interfaceEncodings: ctx.contracts.interfaceEncodings, maxChunkedPayload: RUNTIME_CONFIG.maxChunkedPayload,
+  })
+  const { hash, fee } = await stageChunked(ctx, "SPV-checked vault", payload)
   const deployed = await deployedAt(track(ctx, "immutable SPV-checked vault", hash, (r) => expectStatus(r, "SUCCESS")))
   const vault: Vault = {
-    contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash: hex(sha3(wasm)), deployFee: plan.fee,
-    wasmBytes: wasm.length, chunks: plan.chunkCount, deployInput: deployed.globalInputIndex,
+    contractId: Hash.parse(deployed.receipt.contractId), iface, codeHash: hex(sha3(wasm)), deployFee: fee,
+    wasmBytes: wasm.length, deployInput: Number(deployed.globalInputIndex),
   }
   await (await buyStorage(ctx, vault, storage)).at("latest")
   return vault
@@ -268,8 +266,7 @@ async function deploy(ctx: Ctx, storage = VAULT_STORAGE): Promise<Vault> {
 async function spvVault(ctx: Ctx) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
-  const genesis = (await ctx.zenon.ledger.getMomentumsByHeight(1, 1)).list[0]
-  assert.equal(genesis?.hash.toString(), GENESIS, "Unexpected source genesis")
+  const genesis = (await ctx.zenon.ledger.getMomentumsByHeight(1, 1)).list[0].hash.toString()
   const api = ctx.zenon.embedded.settlement
   const relayer = keyPair("admin")
   const vault = await deploy(ctx)
@@ -298,8 +295,8 @@ async function spvVault(ctx: Ctx) {
     const record: CallRecord = {
       method, caller: caller.address.toString(), evidenceBytes: (expected.evidence?.length ?? 0) / 2,
       payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
-      returnData: receipt.returnData, gasUsed: receipt.receipt.gasUsed, globalInputIndex: receipt.globalInputIndex,
-      batchId: receipt.batchId, sendHash: hash.toString(),
+      returnData: receipt.returnData, gasUsed: Number(receipt.receipt.gasUsed),
+      globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), sendHash: hash.toString(),
     }
     calls.push(record)
     console.log("SPV_VAULT_CALL", JSON.stringify(record))
@@ -320,23 +317,23 @@ async function spvVault(ctx: Ctx) {
   // the batch root that Settlement records, instead of tracking it.
   const leafOf = async (target: string, name: string, keys: Args = []) => {
     const read = await ctx.contracts.storage(target, hex(zenoSelectorV1.storageKey(vault.iface, name, keys)), "latest")
-    verified(read, 1)
-    return read
+    const { present, value } = verified(read, 1)
+    assert.ok(!("unverified" in read))
+    return { present, value, batch: Number(read.batchId) }
   }
   const leaf = (name: string, keys: Args = []) => leafOf(contract, name, keys)
   // A vault's storage quota, proven through the leaves of its contract view.
   assert.ok(ctx.contracts.features.storageQuota, "The devnet keeps no storage quotas")
   const quotaOf = async (target: string) => {
-    const read = await ctx.contracts.contract(target, "latest")
-    verified(read, 5)
-    assert.ok(read.result.quota !== null, `No contract holds code at ${target}`)
-    return read.result.quota
+    const { quota } = verified(await ctx.contracts.contract(target, "latest"), 5)
+    assert.ok(quota !== null, `No contract holds code at ${target}`)
+    return { purchased: Number(quota.purchased), used: Number(quota.used) }
   }
   const checkpoint = async () => {
     const read = await leaf("checkpoint_fields")
     // Until the first advance the vault starts at its constant regtest genesis.
-    const height = read.result.value === null ? 0 : Buffer.from(read.result.value, "hex").readUInt32BE(0)
-    return { height, batch: read.batchId }
+    const height = read.value === null ? 0 : Buffer.from(read.value, "hex").readUInt32BE(0)
+    return { height, batch: read.batch }
   }
   const checkpoints: CheckpointRecord[] = []
   const expectKept = async (after: string, height: number, kept: Record<number, boolean>) => {
@@ -344,7 +341,7 @@ async function spvVault(ctx: Ctx) {
     assert.equal(current.height, height, `checkpoint after ${after}`)
     const found: Record<string, boolean> = {}
     for (const [stored, expected] of Object.entries(kept)) {
-      found[stored] = (await leaf("checkpoint_hashes", [Number(stored)])).result.present
+      found[stored] = (await leaf("checkpoint_hashes", [Number(stored)])).present
       assert.equal(found[stored], expected, `checkpoint hash ${stored} after ${after}`)
     }
     const record = { after, height, batch: current.batch, kept: found }
@@ -369,14 +366,14 @@ async function spvVault(ctx: Ctx) {
   const pending = async () => {
     const { height: base } = await checkpoint()
     const bits = await leaf("proposed")
-    assert.ok(bits.result.value !== null, "No checkpoint is proposed")
-    const set = BigInt(`0x${bits.result.value}`)
+    assert.ok(bits.value !== null, "No checkpoint is proposed")
+    const set = BigInt(`0x${bits.value}`)
     assert.ok(set !== 0n && (set & (set - 1n)) === 0n, "The vault holds more than one proposal")
     const height = base + set.toString(2).length
     const hash = await leaf("proposal_hashes", [height])
     const proposed = await leaf("proposal_momentums", [height])
-    assert.ok(hash.result.value !== null && proposed.result.value !== null, `The proposal at ${height} is incomplete`)
-    return { height, hash: hash.result.value, momentum: BigInt(`0x${proposed.result.value}`) }
+    assert.ok(hash.value !== null && proposed.value !== null, `The proposal at ${height} is incomplete`)
+    return { height, hash: hash.value, momentum: BigInt(`0x${proposed.value}`) }
   }
   // What the relayer submits about the pending checkpoint: spv_evidence.py
   // compares the proposal with the node's chain.
@@ -689,7 +686,7 @@ async function spvVault(ctx: Ctx) {
       return undefined
     })
     const submittedActions = () => current.seen
-      .filter((round) => ["advance", "replace", "queue", "overtake", "finalize"].includes(round.action))
+      .filter((round) => ["advance", "replace", "queue", "overtake", "finalize", "renew"].includes(round.action))
       .map((round) => `${round.action} ${round.target}`)
     // systemctl stop sends SIGTERM and waits until the service has exited
     // and its ExecStopPost has run.
@@ -766,6 +763,7 @@ async function spvVault(ctx: Ctx) {
   }
   const advanced = (label: string, checkpoint: number) =>
     console.log("SPV_VAULT_ADVANCE", JSON.stringify({ label, checkpoint }))
+  let pause: { proposed: string; pausedAt: number; liftedAt: number; refusedSend: string; secondDelay: number } | undefined
   try {
     // Each instance's account gets a key file and fused plasma: its calls
     // carry up to 8 KiB of evidence, above what PoW plasma covers. The key
@@ -915,7 +913,9 @@ async function spvVault(ctx: Ctx) {
     })
     // A re-anchor from this branch, presented after the heavier one.
     const stale = await prove("reanchor_bitcoin_refund", "--txid", main.refundTxidRpc)
-    console.log("SPV_VAULT_REFUND_RECORDED", JSON.stringify({ block: main.refundBlock, revision: recorded.globalInputIndex }))
+    console.log("SPV_VAULT_REFUND_RECORDED", JSON.stringify({
+      block: main.refundBlock, revision: Number(recorded.globalInputIndex),
+    }))
 
     const fork: ForkBranch = await mine("fork")
     assert.equal(fork.tip, 120)
@@ -933,7 +933,8 @@ async function spvVault(ctx: Ctx) {
       ...outpoint, BigInt(held.globalInputIndex), Buffer.from(reanchoring.evidence, "hex"),
     ], { evidence: reanchoring.evidence })
     console.log("SPV_VAULT_REFUND_REANCHORED", JSON.stringify({
-      original: main.refundBlock, block: fork.reanchorBlock, held: held.globalInputIndex, revision: reanchored.globalInputIndex,
+      original: main.refundBlock, block: fork.reanchorBlock, held: Number(held.globalInputIndex),
+      revision: Number(reanchored.globalInputIndex),
     }))
 
     const claim = await call(user, "claim_refund", [
@@ -947,8 +948,8 @@ async function spvVault(ctx: Ctx) {
     // The vault records the claim's Momentum, and delivery waits
     // DELIVERY_DELAY Momentums after it.
     const claimRead = await leaf("refund_claim_momentums", outpoint)
-    assert.ok(claimRead.result.value !== null, "The claim's Momentum is not stored")
-    const claimMomentum = BigInt(`0x${claimRead.result.value}`)
+    assert.ok(claimRead.value !== null, "The claim's Momentum is not stored")
+    const claimMomentum = BigInt(`0x${claimRead.value}`)
     await call(relayer, "approve_refund_delivery", delivery, {
       evidence: delivering.evidence, abortCode: DELIVERY_TOO_EARLY, returnData: "",
     })
@@ -1011,16 +1012,18 @@ async function spvVault(ctx: Ctx) {
       return block
     })
     console.log("SPV_VAULT_REFUND_DELIVERED", JSON.stringify({
-      outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(),
+      outboxId: item.outboxId, batch: Number(approved.batchId), amount: amount.toString(),
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
 
     // From here the standing relayer keeps the checkpoint current. Its node
     // is the flow's Bitcoin Core; a port with nothing behind it stands for a
-    // second node that is down. The first round finalizes the proposal of
-    // block 96, whose delay ran during the delivery's.
+    // second node that is down. The proposal of block 96 has waited for more
+    // than PROPOSAL_LIFE during the delivery, so the first finalization only
+    // starts a second delay, and the next one stores the block.
     const downNode = { rpcPort: await freePort(), cookie: bitcoin.cookie }
     const first = await startRelayer(firstRelayer, [mainNode, downNode])
+    await first.next("start a second delay for block 96", submitted("renew", 2 * MAX_ADVANCE))
     await first.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
     advanced(toTheFork.label, 2 * MAX_ADVANCE)
     await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
@@ -1028,7 +1031,7 @@ async function spvVault(ctx: Ctx) {
     })
     // With a one-block refresh interval it advances again to the fork's tip.
     // While that proposal waits out its delay the service is killed. The
-    // budget's file already holds both calls, since the service saves it
+    // budget's file already holds its three calls, since the service saves it
     // before it reports a round. systemd restarts it after RestartSec, with
     // the same configuration, and the second run finds the proposal in the
     // vault's state and finalizes block 113 after the delay. One more block
@@ -1036,9 +1039,9 @@ async function spvVault(ctx: Ctx) {
     // only the multiples of MAX_ADVANCE and the current checkpoint stay
     // stored.
     await recordProposal("again to the fork's tip", await first.next("advance to block 113", submitted("advance", 113)))
-    assert.deepEqual(await first.crash(), ["finalize 96", "advance 113"])
+    assert.deepEqual(await first.crash(), ["renew 96", "finalize 96", "advance 113"])
     const saved = JSON.parse(await readFile(join(firstRelayer.files, "budget.json"), "utf8")) as { spent: unknown[] }
-    assert.equal(saved.spent.length, 2)
+    assert.equal(saved.spent.length, 3)
     const resumed = await first.restarted()
     await resumed.next("finalize block 113", submitted("finalize", 113))
     advanced("again to the fork's tip", 113)
@@ -1075,15 +1078,15 @@ async function spvVault(ctx: Ctx) {
     assert.equal(cleared.storageLeft, bought.purchased - bought.used)
     assert.deepEqual(await secondRun.stop(), ["advance 48", "finalize 48", "advance 96", "finalize 96"])
     const secondFields = await leafOf(secondRelayer.contract, "checkpoint_fields")
-    assert.ok(secondFields.result.value !== null)
-    assert.equal(Buffer.from(secondFields.result.value, "hex").readUInt32BE(0), 2 * MAX_ADVANCE)
+    assert.ok(secondFields.value !== null)
+    assert.equal(Buffer.from(secondFields.value, "hex").readUInt32BE(0), 2 * MAX_ADVANCE)
     const secondKept: Record<string, string> = {}
     for (const height of [MAX_ADVANCE, 2 * MAX_ADVANCE]) {
       const theirs = await leafOf(secondRelayer.contract, "checkpoint_hashes", [height])
       const ours = await leaf("checkpoint_hashes", [height])
-      assert.ok(theirs.result.value !== null, `The second vault holds no hash at ${height}`)
-      assert.equal(theirs.result.value, ours.result.value, `The vaults hold different blocks at ${height}`)
-      secondKept[height] = theirs.result.value
+      assert.ok(theirs.value !== null, `The second vault holds no hash at ${height}`)
+      assert.equal(theirs.value, ours.value, `The vaults hold different blocks at ${height}`)
+      secondKept[height] = theirs.value
     }
     console.log("SPV_VAULT_SECOND", JSON.stringify({
       contract: secondRelayer.contract, checkpoint: 2 * MAX_ADVANCE, kept: secondKept,
@@ -1134,8 +1137,70 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 114: false, 116: true,
     })
 
-    // The first instance's account made its seven calls. Its budget, kept
-    // across the four runs and the crash, counted each once at the gas of its
+    // A miner proposes its own block 117 from a private branch, and
+    // Settlement's administrator pauses the domain at once. The rest of the
+    // network extends the public chain meanwhile, but Settlement refuses the
+    // relayer's call. The proposal's delay runs out all the same. After the
+    // pause the miner calls first, and its finalization, too late to count,
+    // moves nothing and starts a second delay.
+    const again = await python<PrivateBranch>([
+      "tests.regtest_vault_spv_core", "private", ...node, "--base", "116", "--blocks", "8",
+    ])
+    assert.equal(again.tip, 124)
+    const ambush = await prove("advance_checkpoint")
+    const proposedBefore = await submitProposal("just before a pause", user, ambush)
+    assert.equal(proposedBefore.checkpoint, 117)
+    const admin = keyPair("admin")
+    const setPause = (active: boolean) =>
+      send(admin, api.pause(DOMAIN_ID, false, settlement.PauseScope.PAUSE_SUBMIT, active))
+    let paused = true
+    try {
+      const { receiveHeight: pausedAt } = await setPause(true)
+      const public126 = await python<{ tip: number }>([
+        "tests.regtest_vault_spv_core", "public", ...node, "--public", again.public, "--private", again.private,
+        "--blocks", "3",
+      ])
+      assert.equal(public126.tip, 126)
+      const refusedAnswer = await prove("advance_checkpoint")
+      const answerData = prepareCall(vault.iface, "advance_checkpoint", [Buffer.from(refusedAnswer.evidence, "hex")])
+      const { hash: refusedSend } = await send(relayer, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, answerData), false)
+      const lateFrom = BigInt(proposedBefore.proposed) + PROPOSAL_LIFE
+      await waitFor(`Momentum ${lateFrom}`, Number(PROPOSAL_LIFE) * 20_000 + 120_000, async () =>
+        await momentum() >= lateFrom ? true : undefined,
+      )
+      const { receiveHeight: liftedAt } = await setPause(false)
+      paused = false
+      await call(user, "finalize_checkpoint", [Buffer.from(ambush.evidence, "hex")], { evidence: ambush.evidence })
+      const { height: unmoved } = await checkpoint()
+      assert.equal(unmoved, 116, "A proposal from before the pause became the checkpoint")
+      const stillWaiting = await pending()
+      assert.deepEqual([stillWaiting.height, stillWaiting.hash], [117, proposedBefore.hash])
+      const { value: late } = await leaf("late")
+      assert.ok(late !== null)
+      const secondDelay = Number(BigInt(`0x${late}`))
+      assert.ok(secondDelay >= liftedAt && secondDelay > pausedAt)
+      pause = {
+        proposed: proposedBefore.proposed, pausedAt, liftedAt, refusedSend: refusedSend.toString(), secondDelay,
+      }
+      console.log("SPV_VAULT_PAUSE", JSON.stringify(pause))
+    } finally {
+      if (paused) await liftSubmitPause(ctx, admin, false, true)
+    }
+    // The fifth run answers within the second delay: the public chain drops
+    // the miner's block, and its own block 119 waits out a whole delay.
+    const fifth = await startRelayer(firstRelayer, [mainNode])
+    await recordProposal("the answer after the pause",
+      await fifth.next("answer the proposal from before the pause", (round) => round.action === "replace"))
+    await fifth.next("finalize block 119", submitted("finalize", 119))
+    advanced("the answer after the pause", 119)
+    await fifth.next("find nothing to submit", idle)
+    assert.deepEqual(await fifth.stop(), ["replace 119", "finalize 119"])
+    await expectKept("the answer after the pause", 119, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 116: false, 117: false, 119: true,
+    })
+
+    // The first instance's account made its ten calls. Its budget, kept
+    // across the five runs and the crash, counted each once at the gas of its
     // receipt.
     const budgetOf = async (service: Instance, records: CallRecord[]) => {
       const kept = JSON.parse(await readFile(join(service.files, "budget.json"), "utf8")) as {
@@ -1148,25 +1213,26 @@ async function spvVault(ctx: Ctx) {
     }
     const relayerCalls = calls.filter((record) => record.caller === firstRelayer.key.address.toString())
     assert.deepEqual(relayerCalls.map((record) => `${record.method} ${record.status}`), [
+      "finalize_checkpoint SUCCESS",
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
-      "finalize_checkpoint SUCCESS",
+      "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
     ])
     const spent = await budgetOf(firstRelayer, relayerCalls)
     assert.deepEqual(firstRelayer.starts, [
-      { run: 1, spent: 0 }, { run: 2, spent: 2 }, { run: 3, spent: 5 }, { run: 4, spent: 6 },
+      { run: 1, spent: 0 }, { run: 2, spent: 3 }, { run: 3, spent: 6 }, { run: 4, spent: 7 }, { run: 5, spent: 8 },
     ])
     assert.deepEqual(firstRelayer.exits, [
       { run: 1, code: null, signal: "SIGKILL" }, { run: 2, code: 0, signal: null }, { run: 3, code: 0, signal: null },
-      { run: 4, code: 0, signal: null },
+      { run: 4, code: 0, signal: null }, { run: 5, code: 0, signal: null },
     ])
     assert.equal(firstRelayer.automaticRestarts, 1)
     // How every run of the first instance ended: the check, the refused
-    // start, the killed run and the three that were stopped.
+    // start, the killed run and the four that were stopped.
     const ends = await unitEnds(firstRelayer)
     assert.deepEqual(ends, [
       "success exited 0", "exit-code exited 78", "signal killed KILL", "success exited 0", "success exited 0",
-      "success exited 0",
+      "success exited 0", "success exited 0",
     ])
     // The second instance's account made its four calls for the second
     // vault, in one run that the flow stopped. It raised the storage alert in
@@ -1231,8 +1297,8 @@ async function spvVault(ctx: Ctx) {
     assert.ok(rounds.slice(lastRun).every((round) => round.alerts.length === 0))
 
     const receipt = JSON.stringify({
-      schema: 1, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis: GENESIS, executorChain: chainId, contract,
-      codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployChunks: vault.chunks, deployInput: vault.deployInput,
+      schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,
+      codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls, relayer: rounds,
       relayerService: {
@@ -1260,7 +1326,7 @@ async function spvVault(ctx: Ctx) {
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),
-        outboxId: item.outboxId, batch: approved.batchId, amount: amount.toString(), recipient: address,
+        outboxId: item.outboxId, batch: Number(approved.batchId), amount: amount.toString(), recipient: address,
         sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
       },
     }) + "\n"

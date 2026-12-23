@@ -170,23 +170,18 @@ fn outpoint_u64(domain: &mut TestDomain, contract: &Contract, namespace: u8, txi
     u64::from_be_bytes(value.try_into().unwrap())
 }
 
-/// Every test finalizes its deployment at this input, past the largest
-/// deployment: a start, 18 chunks of 15 KiB and the finalize. The executor
-/// hashes the deployer, this index and the chain ID into the contract ID,
-/// so the ID that the fixtures' admission commitments bind does not change
-/// as the module grows.
+/// Every test deploys at this input. The executor hashes the deployer, this
+/// index and the chain ID into the contract ID, which the fixtures' admission
+/// commitments bind.
 const DEPLOY_INPUT: usize = 20;
-const CHUNK_BYTES: usize = 15 * 1024;
 
-/// Deploys `artifact` from account 0xA1, as the first inputs of a new
-/// domain, so that its finalize is input `DEPLOY_INPUT`. Calls to a missing
-/// contract fail validation but each takes an input.
+/// Deploys `artifact` from account 0xA1 in a new domain, as its input
+/// `DEPLOY_INPUT`. Calls to a missing contract fail validation but each takes
+/// an input before it.
 fn deploy_at_fixed_id(domain: &mut TestDomain, artifact: &str) -> Contract {
     let alice = domain.account(0xA1);
-    let path = std::format!("{}/artifacts/{artifact}.wasm", env!("CARGO_MANIFEST_DIR"));
-    let chunks = std::fs::read(path).unwrap().len().div_ceil(CHUNK_BYTES);
     let missing = domain.contract_at(ContractId::new([0; 32]));
-    for _ in 0..DEPLOY_INPUT - 2 - chunks {
+    for _ in 0..DEPLOY_INPUT - 1 {
         assert_eq!(
             domain.call_raw(&missing, &alice, &[], None).status,
             Status::ValidationFailed
@@ -196,7 +191,7 @@ fn deploy_at_fixed_id(domain: &mut TestDomain, artifact: &str) -> Contract {
     assert_eq!(
         contract.id().to_bytes(),
         hash("contract_id").to_bytes(),
-        "the deployment did not finalize at input {DEPLOY_INPUT}"
+        "the deployment was not input {DEPLOY_INPUT}"
     );
     contract
 }
