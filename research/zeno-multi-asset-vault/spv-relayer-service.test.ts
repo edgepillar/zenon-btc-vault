@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, loadKey, loadSpent, parseConfig, prepare, saveSpent, sendAlert,
-  type ServiceConfig,
+  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare, proven,
+  saveSpent, sendAlert, type ServiceConfig, type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
 
@@ -36,6 +36,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
   const { passwordFile: _, ...withoutPassword } = CONFIG.key
   const credential = { ...CONFIG, key: { ...withoutPassword, passwordCredential: "relayer-password" } }
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
+  const beside = { ...CONFIG, zenon: { ...CONFIG.zenon, executor: "http://127.0.0.1:36002" } }
+  assert.deepEqual(parseConfig(JSON.stringify(beside)), beside)
   const watched = { ...CONFIG, storageAlert: 8_640 }
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
   // A mainnet deployment's vault, as `registrar-spv.md` prices it.
@@ -48,6 +50,7 @@ test("accepts a complete configuration and refuses a broken one", () => {
   }
   const broken: [Partial<ServiceConfig> | Record<string, unknown>, RegExp][] = [
     [{ zenon: { ...CONFIG.zenon, gateway: "" } }, /Zenon node and gateway/],
+    [{ zenon: { ...CONFIG.zenon, executor: "" } }, /own executor/],
     [{ vault: { ...CONFIG.vault, contract: "AB".repeat(32) } }, /contract ID/],
     [{ vault: { ...CONFIG.vault, firstCheckpoint: -1 } }, /first checkpoint/],
     [{ vault: { ...CONFIG.vault, firstCheckpoint: 1.5 } }, /first checkpoint/],
@@ -91,6 +94,63 @@ test("reads the checkpoint from its fields, or the first checkpoint before a fin
   const fields = `${(870_096).toString(16).padStart(8, "0")}${"ab".repeat(28)}`
   assert.equal(checkpointHeight(fields), 870_096)
   assert.equal(checkpointHeight(fields, 870_048), 870_096)
+})
+
+test("takes a state that Settlement does not hold only from the own executor", () => {
+  const answer = {
+    domainId: 1, batchId: 7n, postStateRoot: "33".repeat(32), view: "storage", result: { present: true, value: "aa" }, unproven: null,
+  }
+  const check = { proofs: 1, pathsChecked: true }
+  const held = { ...answer, check: { ...check, rootChecked: true as const } }
+  const newer = { unverified: answer, check: { ...check, rootChecked: false as const } }
+  const expected = { result: answer.result, batch: 7n, root: answer.postStateRoot }
+  assert.deepEqual(proven(held, 1, "a leaf"), expected)
+  assert.deepEqual(proven(held, 1, "a leaf", true), expected)
+  assert.deepEqual(proven(newer, 1, "a leaf", true), expected)
+  assert.throws(() => proven(newer, 1, "a leaf"), /a leaf is not verified/)
+  // Its proofs still have to show the leaves that the view needs.
+  assert.throws(() => proven(newer, 2, "a leaf", true), /a leaf is not verified/)
+  assert.throws(() => proven({ ...newer, check: { ...newer.check, pathsChecked: false } }, 1, "a leaf", true), /not verified/)
+})
+
+test("decides from the newer of the own executor's state and Settlement's, or from the one that is there", () => {
+  const at = (checkpoint: number, batch: bigint): PromiseSettledResult<StateRead> => ({
+    status: "fulfilled",
+    value: { view: { checkpoint, checkpointHash: null, bestHash: null, bestWork: null, proposals: [], momentum: 300n }, batch },
+  })
+  const down = (reason: string): PromiseSettledResult<StateRead> => ({ status: "rejected", reason: new Error(reason) })
+  const seen = (own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>) => {
+    const { checkpoint, executor, gateway } = newestView(own, settled)
+    return [checkpoint, executor, gateway]
+  }
+  assert.deepEqual(seen(at(2, 8n), at(1, 7n)), [2, undefined, undefined])
+  assert.deepEqual(seen(at(2, 7n), at(1, 7n)), [2, undefined, undefined])
+  const older = "The own executor shows no newer state: it is at batch 6, and Settlement holds 7"
+  assert.deepEqual(seen(at(2, 6n), at(1, 7n)), [1, older, undefined])
+  assert.deepEqual(seen(down("gone"), at(1, 7n)), [1, "The own executor shows no newer state: gone", undefined])
+  assert.deepEqual(seen(at(2, 8n), down("gone")), [2, undefined, "The domain's gateway shows no state: gone"])
+  assert.throws(() => newestView(down("gone"), down("both gone")), /both gone/)
+})
+
+test("tells why Settlement takes no calls and since when inputs wait", () => {
+  const pause = (submitPaused: boolean, submitEndHeight: number) =>
+    ({ submitPaused, relayPaused: false, submitEndHeight, relayEndHeight: 0 }) as Parameters<typeof domainView>[1]
+  const open = pause(false, 0)
+  const info = { status: 0, backlogSinceHeight: 0, pauseState: open }
+  assert.deepEqual(domainView(info, open), {})
+  assert.deepEqual(domainView(info, null), {})
+  assert.deepEqual(domainView({ ...info, backlogSinceHeight: 290 }, open), { waitingSince: 290n })
+  // The pause that ends last counts. An earlier one has ended by then.
+  const until = (end: bigint) => ({ closed: { reason: `submissions are paused until Momentum ${end} at the latest`, until: end } })
+  assert.deepEqual(domainView({ ...info, pauseState: pause(true, 400) }, open), until(400n))
+  assert.deepEqual(domainView(info, pause(true, 500)), until(500n))
+  assert.deepEqual(domainView({ ...info, pauseState: pause(true, 400) }, pause(true, 500)), until(500n))
+  assert.deepEqual(domainView({ ...info, pauseState: pause(false, 300) }, open), {})
+  // A paused status still takes short calls, a pause of submissions none.
+  assert.deepEqual(domainView({ ...info, status: 1, backlogSinceHeight: 290 }, open), {
+    waitingSince: 290n, closed: { reason: "the domain's status is paused", short: true },
+  })
+  assert.deepEqual(domainView({ ...info, status: 1, pauseState: pause(true, 400) }, open), until(400n))
 })
 
 test("opens the key file only with a password file its owner alone can read", async () => {

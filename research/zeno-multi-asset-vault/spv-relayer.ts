@@ -15,14 +15,17 @@
 // The loop raises an alert when a condition that needs the operator begins
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
 // several nodes, a spent gas budget, a vault that is running out of storage
-// quota, or, for a relayer that keeps running, a failed round. A gas budget
-// withholds calls while the calls in its window have used its limit, except
-// an answer to a proposal or a best tip that the node's chain does not hold:
-// withheld, that proposal could be finalized once its delay passes, and that
-// best tip could deliver a refund once the delivery delay passes. Nor does it
-// withhold any call once the node's tip lies within a full move of the most
-// headers that a call carries, where a private branch that forks below that
-// move could reach the edge first and take the checkpoint.
+// quota, a domain whose submissions are paused or whose inputs no executor
+// settles, one of two sources that shows no state, or, for a relayer that
+// keeps running, a failed round. A call that Settlement does not take at the
+// time is not sent, and the loop wakes at the Momentum at which it would be.
+// A gas budget withholds calls while the calls in its window have used its
+// limit, except an answer to a proposal or a best tip that the node's chain
+// does not hold: withheld, that proposal could be finalized once its delay
+// passes, and that best tip could deliver a refund once the delivery delay
+// passes. Nor does it withhold any call once the node's tip lies within a full
+// move of the most headers that a call carries, where a private branch that
+// forks below that move could reach the edge first and take the checkpoint.
 //
 // A call that the vault reverts still uses its gas, which the budget counts.
 // If the vault's state has changed since the round read it, another call
@@ -35,6 +38,16 @@ export interface Proposal {
   // The stored hash, in the header's own byte order.
   hash: string
   momentum: bigint
+}
+
+// What Settlement says about the vault's domain when the state was read.
+export interface DomainView {
+  // Why Settlement does not take every call, if it does not, and the
+  // Momentum at which that ends by itself, if there is one. With `short` it
+  // still takes calls without a deposit that fit one send.
+  closed?: { reason: string; short?: boolean; until?: bigint }
+  // The Momentum since which the oldest input without a batch waits.
+  waitingSince?: bigint
 }
 
 export interface VaultView {
@@ -56,6 +69,11 @@ export interface VaultView {
   // bought for it and what its storage uses. A call that writes new storage
   // past the quota fails.
   quota?: { purchased: number; used: number }
+  domain?: DomainView
+  // Where the operator runs an executor beside the relayer: why the state
+  // comes from settled batches alone, or why the domain's gateway shows none.
+  executor?: string
+  gateway?: string
 }
 
 export type ActionKind =
@@ -229,6 +247,10 @@ export const CHECKPOINT_HASH_QUOTA = 96
 export const FIRST_CHECKPOINT_QUOTA = 380
 const FINALIZE = "finalize_checkpoint"
 const KEPT = 48
+// The longest evidence in one send: Settlement takes a payload of more than
+// 8,192 bytes in chunks, and a checkpoint call's holds its selector and the
+// evidence's length besides.
+export const ONE_SEND_EVIDENCE = 8_192 - 4 - 4
 
 // The most new storage quota that `decision` can write on `view`.
 export function quotaNeed(decision: Decision, view: VaultView): number {
@@ -391,7 +413,17 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (storageLeft !== undefined && storageAlert !== undefined && storageLeft < storageAlert) {
         current.set("storage", `The vault has fewer than ${storageAlert} bytes of storage quota left`)
       }
-      let submitted = submits(decision)
+      const { closed, waitingSince } = view.domain ?? {}
+      if (closed !== undefined) {
+        current.set("paused", `Settlement takes ${closed.short ? "only calls that fit one send" : "no calls"}: ${closed.reason}`)
+      }
+      if (waitingSince !== undefined && view.momentum >= waitingSince + BigInt(vault.delay)) {
+        current.set("unsettled", `The domain's inputs have waited for a batch since Momentum ${waitingSince}`)
+      }
+      if (view.executor !== undefined) current.set("executor", view.executor)
+      if (view.gateway !== undefined) current.set("gateway", view.gateway)
+      const long = (decision.evidence?.length ?? 0) / 2 > ONE_SEND_EVIDENCE
+      let submitted = submits(decision) && (closed === undefined || closed.short === true && !long)
       if (submitted && budget !== undefined) {
         budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
         const spent = spentGas(budget, now())
@@ -506,6 +538,9 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
           if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
           if (decision.poll || !sameState(await io.view(), view)) break
         }
+      } else if (!submitted && closed?.until !== undefined) {
+        // Whoever calls first when Settlement takes calls again can decide.
+        await io.waitForMomentum(closed.until, Math.min(options.intervalMs, left))
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
       }

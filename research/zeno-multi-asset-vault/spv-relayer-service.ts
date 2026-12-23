@@ -28,10 +28,11 @@ import {
 } from "zeno-client"
 import {
   GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  type SettlementDomainInfo, type SettlementPauseState,
 } from "znn-typescript-sdk"
 import {
-  REGTEST, relay, RevertedCall, usable, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
-  type VaultParameters, type VaultView,
+  REGTEST, relay, RevertedCall, usable, type Alert, type Decision, type DomainView, type GasBudget, type Proposal, type RelayerIO,
+  type Round, type VaultParameters, type VaultView,
 } from "./spv-relayer.js"
 
 const run = promisify(execFile)
@@ -66,7 +67,11 @@ export const EXIT_CONFIG = 78
 export class ConfigError extends Error {}
 
 export interface ServiceConfig {
-  zenon: { node: string; gateway: string; chainId: number; domainId: number }
+  // executor is the gateway beside the operator's own executor, if there is
+  // one. Its state is ahead of Settlement's by the batches that nobody has
+  // settled yet, so the relayer sees a call soon after Settlement received
+  // it, also while the domain's executor is down.
+  zenon: { node: string; gateway: string; executor?: string; chainId: number; domainId: number }
   // firstCheckpoint is the height of the vault's constant first checkpoint,
   // 0 by default: the checkpoint that the relayer builds on until a
   // finalization stores one. parameters are its module's constants, the
@@ -125,6 +130,7 @@ export function parseConfig(text: string): ServiceConfig {
   if (typeof config !== "object" || config === null) fail("is not an object")
   const { zenon, vault, bitcoin, budget } = config
   if (!zenon || !isText(zenon.node) || !isText(zenon.gateway)) fail("needs the Zenon node and gateway URLs")
+  if (zenon.executor !== undefined && !isText(zenon.executor)) fail("needs the URL of the gateway beside its own executor")
   if (!isInteger(zenon.chainId, 1) || !isInteger(zenon.domainId, 0)) fail("needs a chain ID and a domain ID")
   if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
     fail("needs the vault's contract ID in hex and its interface file")
@@ -173,18 +179,73 @@ export function parseConfig(text: string): ServiceConfig {
   return config
 }
 
-// What a read proves through `proofs` leaves against the root that Settlement
-// records for its batch, with that batch.
-export function proven<T>(read: RootChecked<ReadAnswer<T>>, proofs: number, what: string): { result: T; batch: bigint } {
-  if ("unverified" in read || read.result === null || read.check.proofs !== proofs || !read.check.pathsChecked) {
+// What a read proves through `proofs` leaves against its batch's root, with
+// both. Settlement must record the root, except where the operator's own
+// executor answers for a batch that Settlement does not hold yet.
+export function proven<T>(
+  read: RootChecked<ReadAnswer<T>>, proofs: number, what: string, own = false,
+): { result: T; batch: bigint; root: string } {
+  const answer = "unverified" in read ? (own ? read.unverified : undefined) : read
+  if (answer === undefined || answer.result === null || read.check.proofs !== proofs || !read.check.pathsChecked) {
     throw new Error(`The read of ${what} is not verified`)
   }
-  return { result: read.result, batch: read.batchId }
+  return { result: answer.result, batch: answer.batchId, root: answer.postStateRoot }
 }
 
+// An executor can cut its batches again until Settlement holds them.
+class RecutError extends Error {}
+
 // Whether the client's error says only that the gateway and the node are a
-// batch apart, or that the gateway does not hold the answer yet.
-const passes = (error: unknown) => error instanceof StaleAnswerError || error instanceof NotFoundError
+// batch apart, that the gateway does not hold the answer yet, or that a batch
+// changed between two reads.
+const passes = (error: unknown) =>
+  error instanceof StaleAnswerError || error instanceof NotFoundError || error instanceof RecutError
+
+// The vault's state at one batch.
+export interface StateRead {
+  view: VaultView
+  batch: bigint
+}
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+// The newest state of the two that the relayer read: its own executor's at
+// that executor's newest batch, and Settlement's from the domain's gateway.
+// The own executor is as much the operator's as this service and its Bitcoin
+// nodes, so its state needs no root in Settlement, but it must not be older.
+// One of the two may be missing.
+export function newestView(own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>): VaultView {
+  if (own.status === "fulfilled") {
+    if (settled.status === "rejected") {
+      return { ...own.value.view, gateway: `The domain's gateway shows no state: ${message(settled.reason)}` }
+    }
+    if (own.value.batch >= settled.value.batch) return own.value.view
+  }
+  if (settled.status === "rejected") throw settled.reason
+  const { view, batch } = settled.value
+  const why = own.status === "rejected" ? message(own.reason) : `it is at batch ${own.value.batch}, and Settlement holds ${batch}`
+  return { ...view, executor: `The own executor shows no newer state: ${why}` }
+}
+
+// What Settlement says about the domain, from its record and the pause for
+// all domains at the node's frontier. A submit pause refuses every input and
+// ends by itself, unless the administrator lifts it before. A paused status
+// has no end of its own, and refuses deposits and payloads in chunks but not
+// a call without a deposit that fits one send.
+export function domainView(
+  info: Pick<SettlementDomainInfo, "status" | "backlogSinceHeight" | "pauseState">, all: SettlementPauseState | null,
+): DomainView {
+  const view: DomainView = info.backlogSinceHeight === 0 ? {} : { waitingSince: BigInt(info.backlogSinceHeight) }
+  const ends = [all, info.pauseState].flatMap((pause) => pause?.submitPaused ? [pause.submitEndHeight] : [])
+  if (ends.length > 0) {
+    const until = BigInt(Math.max(...ends))
+    return { ...view, closed: { reason: `submissions are paused until Momentum ${until} at the latest`, until } }
+  }
+  if (info.status !== settlement.DomainStatus.ACTIVE) {
+    return { ...view, closed: { reason: "the domain's status is paused", short: true } }
+  }
+  return view
+}
 
 // The vault's checkpoint height from its stored checkpoint fields, whose
 // first four bytes hold it. Until a finalization stores them, the vault is
@@ -354,13 +415,35 @@ async function service(configPath: string): Promise<void> {
   Zenon.setNetworkID(config.zenon.chainId)
   const zenon = Zenon.getInstance()
   await zenon.initialize(config.zenon.node)
-  const gateway = await GatewayClient.connect(config.zenon.gateway, {
-    settlement: nodeSettlementSource(zenon.ledger), sends: nodeSendSource(zenon.ledger),
-  })
-  const contracts: ContractsProfile = await gateway.contracts(config.zenon.domainId)
-  if (config.storageAlert !== undefined && !contracts.features.storageQuota) {
-    throw new ConfigError(`Domain ${config.zenon.domainId} keeps no storage quotas, so the storage alert cannot apply`)
+  // Where the vault's state comes from: the domain's gateway at the newest
+  // batch that Settlement holds, or the one beside the operator's own
+  // executor at that executor's newest batch. With both the relayer goes on
+  // while either is down, and connects to it once it answers.
+  interface Source {
+    gateway: GatewayClient
+    contracts: ContractsProfile
+    tag: "latest" | "pending"
   }
+  const beside = config.zenon.executor !== undefined
+  const sources = new Map<Source["tag"], Source>()
+  const source = async (tag: Source["tag"]): Promise<Source> => {
+    const known = sources.get(tag)
+    if (known !== undefined) return known
+    const gateway = await GatewayClient.connect(tag === "latest" ? config.zenon.gateway : config.zenon.executor ?? "", {
+      settlement: nodeSettlementSource(zenon.ledger), sends: nodeSendSource(zenon.ledger),
+    })
+    const contracts = await gateway.contracts(config.zenon.domainId)
+    if (config.storageAlert !== undefined && !contracts.features.storageQuota) {
+      throw new ConfigError(`Domain ${config.zenon.domainId} keeps no storage quotas, so the storage alert cannot apply`)
+    }
+    const connected: Source = { gateway, contracts, tag }
+    sources.set(tag, connected)
+    return connected
+  }
+  const reached = await Promise.allSettled([source("latest"), ...(beside ? [source("pending")] : [])])
+  const faults = reached.flatMap((result) => result.status === "rejected" ? [result.reason as unknown] : [])
+  const wrong = faults.find((fault) => fault instanceof ConfigError)
+  if (wrong !== undefined || faults.length === reached.length) throw wrong ?? faults[0]
 
   let stopping = false
   const wakers = new Set<() => void>()
@@ -381,7 +464,7 @@ async function service(configPath: string): Promise<void> {
     })
   }
 
-  const settled = async <T>(read: () => Promise<T>): Promise<T> => {
+  const retried = async <T>(read: () => Promise<T>): Promise<T> => {
     for (let attempt = 1; ; attempt += 1) {
       try {
         return await read()
@@ -391,29 +474,43 @@ async function service(configPath: string): Promise<void> {
       }
     }
   }
-  // A storage leaf of the vault, proven against the root of the batch
-  // `at`, which Settlement records, with the batch it was read at.
-  const leaf = async (name: string, keys: number[], at: Tag) => {
+  // A storage leaf of the vault, proven against the root of the batch `at`,
+  // with the batch and the root that it was read at.
+  const leaf = async (source: Source, name: string, keys: number[], at: Tag) => {
     const key = hex(zenoSelectorV1.storageKey(iface, name, keys))
-    const { result, batch } = proven(await settled(() => contracts.storage(contract, key, at)), 1, name)
-    return { value: result.value, batch }
+    const own = source.tag === "pending"
+    const { result, ...where } = proven(await retried(() => source.contracts.storage(contract, key, at)), 1, name, own)
+    return { value: result.value, ...where }
   }
-  // The vault's storage quota, proven against the batch root that
-  // Settlement records through five leaves: the contract's code hash, source
-  // code hash, upgrade policy, owner and quota.
-  const quota = async (at: Tag): Promise<VaultView["quota"]> => {
+  // The vault's storage quota, proven against the batch's root through five
+  // leaves: the contract's code hash, source code hash, upgrade policy, owner
+  // and quota.
+  const quota = async (source: Source, at: Tag): Promise<VaultView["quota"]> => {
+    const { contracts } = source
     if (!contracts.features.storageQuota) return undefined
-    const { result } = proven(await settled(() => contracts.contract(contract, at)), 5, "the quota")
+    const own = source.tag === "pending"
+    const { result } = proven(await retried(() => contracts.contract(contract, at)), 5, "the quota", own)
     if (result.quota === null) throw new Error(`No contract holds code at ${contract}`)
     return { purchased: Number(result.quota.purchased), used: Number(result.quota.used) }
   }
   const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
+  const domain = async (): Promise<DomainView> => {
+    const api = zenon.embedded.settlement
+    const [info, pauses] = await Promise.all([api.getDomainInfo(config.zenon.domainId), api.getPauseState()])
+    if (info === null) throw new Error(`Settlement has no domain ${config.zenon.domainId}`)
+    return domainView(info, pauses.global)
+  }
   // Every leaf of one view comes from the batch of its first read, so a call
   // that the executor includes between the reads cannot mix two states.
-  const view = async (): Promise<VaultView> => {
-    const first = await leaf("checkpoint_fields", [], "latest")
+  const viewOf = async (tag: Source["tag"]): Promise<StateRead> => {
+    const from = await source(tag)
+    const first = await leaf(from, "checkpoint_fields", [], tag)
     const at = first.batch
-    const read = async (name: string, keys: number[] = []) => (await leaf(name, keys, at)).value
+    const read = async (name: string, keys: number[] = []) => {
+      const { value, root } = await leaf(from, name, keys, at)
+      if (root !== first.root) throw new RecutError(`Batch ${at} changed while the vault was read`)
+      return value
+    }
     const fields = first.value
     const checkpoint = checkpointHeight(fields, firstCheckpoint)
     const stored = await read("checkpoint_hash")
@@ -435,12 +532,19 @@ async function service(configPath: string): Promise<void> {
       }
       if (set >> 48n !== 0n) throw new Error("A proposal lies more than 48 blocks above the checkpoint")
     }
-    const bought = await quota(at)
-    return {
+    const bought = await quota(from, at)
+    const view = {
       ...(bought === undefined ? {} : { quota: bought }),
       checkpoint, checkpointHash: stored, bestHash, bestWork, proposals,
       ...(late === null ? {} : { late: BigInt(`0x${late}`) }), momentum: await momentum(),
     }
+    return { view, batch: at }
+  }
+  const view = async (): Promise<VaultView> => {
+    const about = { domain: await domain() }
+    if (!beside) return { ...(await viewOf("latest")).view, ...about }
+    const [own, settled] = await Promise.allSettled([retried(() => viewOf("pending")), viewOf("latest")])
+    return { ...newestView(own, settled), ...about }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])
   const decide = async (args: string[]): Promise<Decision> => {
@@ -522,14 +626,22 @@ async function service(configPath: string): Promise<void> {
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const accepted = Buffer.from(confirmed.data)
     if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
-    // The client checks the receipt against the batch that Settlement holds,
-    // and says so once it holds one.
+    // The own executor's receipt counts as soon as it has run the call.
+    // Otherwise the client checks the receipt against the batch that
+    // Settlement holds, and says so once it holds one.
     const receipt = await settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
+      const own = beside
+        ? await source("pending").then(({ gateway }) => gateway.getReceipt(hash.toString())).catch(() => undefined)
+        : undefined
+      if (own !== undefined) return own.unverified
       try {
+        const { gateway } = await source("latest")
         const { unverified: answer } = await gateway.getReceipt(hash.toString())
         return answer.tag !== "pending" && await gateway.verifyReceipt(hash.toString(), answer) ? answer : undefined
       } catch (error) {
-        if (passes(error)) return undefined
+        // Beside an own executor the relayer can do without the domain's
+        // gateway.
+        if (beside || passes(error)) return undefined
         throw error
       }
     })
@@ -594,7 +706,7 @@ async function service(configPath: string): Promise<void> {
     keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
   })
   saveSpent(config.budget.state, budget.spent)
-  gateway.close()
+  for (const { gateway } of sources.values()) gateway.close()
   if (outbox.pending.length > 0) await deliver()
   console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
 }

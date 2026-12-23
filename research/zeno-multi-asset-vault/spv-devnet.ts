@@ -33,15 +33,16 @@ import { dirname, join } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import {
-  contractId, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1, type ReceiptResult,
+  contractId, GatewayClient, nodeSendSource, nodeSettlementSource, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1,
+  type ReceiptResult,
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
-  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_B_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
-  IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, liftSubmitPause, relay, release, send,
-  stageChunked, track, user, verified, type Ctx, type Tracked,
+  IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, caughtUp, compose, docker, expectStatus, flow, liftSubmitPause, quiesce,
+  relay, release, send, serviceContainer, stageChunked, startExecutor, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
 import { REGTEST, type Alert, type Round } from "./spv-relayer.js"
 import { leastPlasmaLimit } from "./spv-relayer-service.js"
@@ -78,9 +79,9 @@ const PROPOSAL_LIFE = 60n
 const MAX_ADVANCE = 48
 // The standing relayer polls this often while it has nothing to submit.
 const RELAYER_INTERVAL_MS = 10_000
-// The relayer's gas budget for a day, a little above the 23 million gas a day
-// that 48-block advances cost.
-const RELAYER_GAS_PER_DAY = 25_000_000
+// The relayer's gas budget for a day. It covers all of the first instance's
+// calls here but the last.
+const RELAYER_GAS_PER_DAY = 40_000_000
 // The QSR fused for the first instance's account: the plasma of the send that
 // starts a payload in chunks and of one chunk of 15 KiB, but not of a second
 // one, which then waits for the next Momentum. The second instance's account
@@ -281,6 +282,7 @@ async function spvVault(ctx: Ctx) {
   const contract = vault.contractId.toString()
   assert.match(contract, /^[0-9a-f]{64}$/)
   const calls: CallRecord[] = []
+  const tracked: Tracked[] = []
 
   const call = async (
     caller: KeyPair, method: string, args: Args,
@@ -293,13 +295,15 @@ async function spvVault(ctx: Ctx) {
     const { hash } = await send(caller, tx)
     const code = expected.abortCode ?? 0
     const label = code === 0 ? method : `${method}, expected code ${code}`
-    const receipt = await track(ctx, label, hash, (r) => {
+    const following = track(ctx, label, hash, (r) => {
       expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contract)
       assert.equal(r.receipt.abortCode, code)
       if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
       assert.equal(r.outbox.length, expected.outbox ?? 0)
-    }).at("latest")
+    })
+    tracked.push(following)
+    const receipt = await following.at("latest")
     const record: CallRecord = {
       method, caller: caller.address.toString(), evidenceBytes: (expected.evidence?.length ?? 0) / 2,
       payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
@@ -533,10 +537,10 @@ async function spvVault(ctx: Ctx) {
   const secondRelayer = instance("second", SECOND_ACCOUNT, MAX_ADVANCE, SECOND_INTERVAL_MS, [])
   const instances = [firstRelayer, secondRelayer]
   const writeConfig = async (
-    service: Instance, nodes: { rpcPort: number; cookie: string }[], address = service.key.address.toString(),
+    service: Instance, nodes: { rpcPort: number; cookie: string }[], address = service.key.address.toString(), executor?: string,
   ) => {
     const config = {
-      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID, ...(executor && { executor }) },
       // The fixture's vault starts at regtest's genesis block.
       vault: { contract: service.contract, interface: `${artifact}.interface.json`, firstCheckpoint: 0 },
       key: {
@@ -744,8 +748,8 @@ async function spvVault(ctx: Ctx) {
     }
     return { next, stop, crash, restarted }
   }
-  const startRelayer = async (service: Instance, nodes: { rpcPort: number; cookie: string }[]) => {
-    await writeConfig(service, nodes)
+  const startRelayer = async (service: Instance, nodes: { rpcPort: number; cookie: string }[], executor?: string) => {
+    await writeConfig(service, nodes, undefined, executor)
     // Only a failed unit has a state to reset; systemd may have unloaded an
     // inactive one.
     if ((await unitState(service)).ActiveState === "failed") await sudo("systemctl", "reset-failed", service.unit)
@@ -1206,8 +1210,67 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 116: false, 117: false, 119: true,
     })
 
+    // The operator now runs an executor of its own, which is no member of the
+    // executor set and settles nothing. Then the domain's only executor and
+    // its gateway stop, once nothing in the flow asks that gateway any more.
+    // Settlement goes on taking calls, but its newest state stays the one of
+    // the last batch. A miner uses that time and proposes block 120 from a
+    // private branch. The sixth run sees the proposal in its own executor's
+    // state, replaces it with public block 122 and finalizes that one after
+    // its delay, while Settlement still holds block 119.
+    await compose("start", "executor-b")
+    const ownExecutor = await serviceContainer("executor-b")
+    await startExecutor(ownExecutor)
+    await docker("start", await serviceContainer("gateway-b"))
+    const ownGateway = await GatewayClient.connect(GATEWAY_B_URL, {
+      settlement: nodeSettlementSource(ctx.zenon.ledger), sends: nodeSendSource(ctx.zenon.ledger),
+    })
+    await caughtUp(ctx, ownGateway, ownExecutor, "the operator's executor", 600_000)
+    await quiesce(ctx, 600_000)
+    for (const each of tracked) await each.at("finalized")
+    const before = await checkpoint()
+    const unwatched = await python<PrivateBranch>([
+      "tests.regtest_vault_spv_core", "private", ...node, "--base", "119", "--blocks", "8",
+    ])
+    assert.equal(unwatched.tip, 127)
+    const unseen = await prove("advance_checkpoint")
+    const unseenData = prepareCall(vault.iface, "advance_checkpoint", [Buffer.from(unseen.evidence, "hex")])
+    const domainGateway = await serviceContainer("gateway")
+    await docker("stop", ctx.executor, domainGateway)
+    const { hash: attack } = await send(user, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, unseenData))
+    const attacked = track({ ...ctx, gateway: ownGateway }, "a proposal while nothing settles", attack, (r) =>
+      expectStatus(r, "SUCCESS"))
+    await attacked.at("pending")
+    const public129 = await python<{ tip: number }>([
+      "tests.regtest_vault_spv_core", "public", ...node, "--public", unwatched.public, "--private", unwatched.private,
+      "--blocks", "3",
+    ])
+    assert.equal(public129.tip, 129)
+    const sixth = await startRelayer(firstRelayer, [mainNode], GATEWAY_B_URL)
+    const seen = await sixth.next("answer the proposal that nobody settled", submitted("replace", 122))
+    assert.deepEqual(seen.proposals, [120])
+    await sixth.next("finalize block 122", submitted("finalize", 122))
+    const quiet = await sixth.next("find nothing to submit", idle)
+    assert.equal(quiet.checkpoint, 122)
+    assert.deepEqual(await sixth.stop(), ["replace 122", "finalize 122"])
+    const domain = await api.getDomainInfo(DOMAIN_ID)
+    assert.ok(domain !== null && domain.inputCursor !== null && domain.backlogSinceHeight > 0)
+    assert.equal(domain.inputCursor.nextBatchId, before.batch + 1, "Settlement holds a batch that no executor could settle")
+    const outage = { settled: before, attack: attack.toString(), backlogSince: domain.backlogSinceHeight }
+    console.log("SPV_VAULT_OUTAGE", JSON.stringify(outage))
+    // Once the domain's executor is back it settles the same calls with the
+    // same results.
+    await docker("start", domainGateway)
+    await startExecutor(ctx.executor)
+    await quiesce(ctx, 600_000)
+    await caughtUp(ctx, ctx.gateway, ctx.executor, "the domain's executor", 600_000)
+    advanced("the answer without a settled batch", 122)
+    await expectKept("the outage", 122, {
+      [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 119: false, 120: false, 122: true,
+    })
+
     // 360 more blocks take the tip further above the checkpoint than one send
-    // carries headers. A sixth run presents them all in one call, which goes
+    // carries headers. A seventh run presents them all in one call, which goes
     // to Settlement in two chunks. Its account pays for them in ZNN and has
     // the plasma of one chunk at a time.
     const confirmed = (hash: Hash) => waitFor(`the confirmation of ${hash}`, 180_000, async () =>
@@ -1223,18 +1286,18 @@ async function spvVault(ctx: Ctx) {
     const grown = await python<{ tip: number; block: string }>([
       "tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "360",
     ])
-    assert.equal(grown.tip, 486)
-    const sixth = await startRelayer(firstRelayer, [mainNode])
-    await recordProposal("a chain in two chunks", await sixth.next("present 367 headers", submitted("advance", 167)))
-    assert.deepEqual(await sixth.stop(), ["advance 167"])
+    assert.equal(grown.tip, 489)
+    const seventh = await startRelayer(firstRelayer, [mainNode])
+    await recordProposal("a chain in two chunks", await seventh.next("present 367 headers", submitted("advance", 170)))
+    assert.deepEqual(await seventh.stop(), ["advance 170"])
     const chunked = calls[calls.length - 1]
     const chunks = Math.ceil(chunked.payloadBytes / settlement.MaxChunkData)
     assert.deepEqual([chunked.method, chunked.evidenceBytes, chunks], ["advance_checkpoint", 2 + 44 * 367, 2])
     assert.equal((await leaf("best_hash")).value, grown.block, "The vault's best tip is another block")
     console.log("SPV_VAULT_CHUNKS", JSON.stringify({ headers: 367, chunks, gasUsed: chunked.gasUsed, tip: grown.tip }))
 
-    // The first instance's account made its eleven calls. Its budget, kept
-    // across the six runs and the crash, counted each once at the gas of its
+    // The first instance's account made its thirteen calls. Its budget, kept
+    // across the seven runs and the crash, counted each once at the gas of its
     // receipt. Only the last call may have used it up.
     const budgetOf = async (service: Instance, records: CallRecord[]) => {
       const kept = JSON.parse(await readFile(join(service.files, "budget.json"), "utf8")) as {
@@ -1251,24 +1314,25 @@ async function spvVault(ctx: Ctx) {
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
-      "advance_checkpoint SUCCESS",
+      "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
     ])
     const spent = await budgetOf(firstRelayer, relayerCalls)
     assert.deepEqual(firstRelayer.starts, [
       { run: 1, spent: 0 }, { run: 2, spent: 3 }, { run: 3, spent: 6 }, { run: 4, spent: 7 }, { run: 5, spent: 8 },
-      { run: 6, spent: 10 },
+      { run: 6, spent: 10 }, { run: 7, spent: 12 },
     ])
     assert.deepEqual(firstRelayer.exits, [
       { run: 1, code: null, signal: "SIGKILL" }, { run: 2, code: 0, signal: null }, { run: 3, code: 0, signal: null },
       { run: 4, code: 0, signal: null }, { run: 5, code: 0, signal: null }, { run: 6, code: 0, signal: null },
+      { run: 7, code: 0, signal: null },
     ])
     assert.equal(firstRelayer.automaticRestarts, 1)
     // How every run of the first instance ended: the check, the refused
-    // start, the killed run and the five that were stopped.
+    // start, the killed run and the six that were stopped.
     const ends = await unitEnds(firstRelayer)
     assert.deepEqual(ends, [
       "success exited 0", "exit-code exited 78", "signal killed KILL", "success exited 0", "success exited 0",
-      "success exited 0", "success exited 0", "success exited 0",
+      "success exited 0", "success exited 0", "success exited 0", "success exited 0",
     ])
     // The second instance's account made its four calls for the second
     // vault, in one run that the flow stopped. It raised the storage alert in
@@ -1309,11 +1373,19 @@ async function spvVault(ctx: Ctx) {
       }
     }
     // The down node raised one alert in each of the first three runs of the
-    // first instance. The operator's webhook received those three and the
-    // second instance's two, each on its first attempt, with the token and
-    // the instance's own source.
+    // first instance. The sixth raised one for the domain's gateway and one
+    // once an input had waited for a batch for a whole delay. The operator's
+    // webhook received those five and the second instance's two, each on its
+    // first attempt, with the token and the instance's own source.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
-    assert.deepEqual(firstRelayer.alerts, [down, down, down])
+    const unsettled = {
+      key: "unsettled", state: "raised",
+      message: `The domain's inputs have waited for a batch since Momentum ${outage.backlogSince}`,
+    }
+    const silent = firstRelayer.alerts[3]
+    assert.deepEqual([silent.key, silent.state], ["gateway", "raised"])
+    assert.match(silent.message, /^The domain's gateway shows no state: /)
+    assert.deepEqual(firstRelayer.alerts, [down, down, down, silent, unsettled])
     const delivered = deliveries.slice(1)
     assert.equal(delivered.length, firstRelayer.alerts.length + secondRelayer.alerts.length)
     for (const service of instances) {
@@ -1328,13 +1400,13 @@ async function spvVault(ctx: Ctx) {
     assert.equal(webhookRequests, deliveries.length + 1)
     assert.equal(firstRelayer.undelivered + secondRelayer.undelivered, 0)
     const rounds = firstRelayer.rounds
-    const lastRun = rounds.length - rounds.slice().reverse().findIndex((round) => round.alerts.length > 0)
-    assert.ok(rounds.slice(0, lastRun).every((round) => round.alerts.join() === "node-2-failed"))
-    assert.ok(rounds.slice(lastRun).every((round) => round.alerts.length === 0))
+    const lastDown = rounds.length - rounds.slice().reverse().findIndex((round) => round.alerts.includes("node-2-failed"))
+    assert.ok(rounds.slice(0, lastDown).every((round) => round.alerts.join() === "node-2-failed"))
+    assert.ok(rounds.slice(lastDown).every((round) => round.alerts.every((key) => key === "unsettled" || key === "gateway")))
 
     const receipt = JSON.stringify({
       schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,
-      codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause,
+      codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause, outage,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored, grown }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls, relayer: rounds,
       relayerService: {

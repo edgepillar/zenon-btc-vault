@@ -33,5 +33,6 @@ finish() {
 trap finish EXIT
 timeout 45m scripts/devnet.sh up
 # Each call waits for its batch, the delivery for the vault's delay and then
-# for finalization, and the pause outlasts a proposal's life.
-timeout 130m npm exec --offline -- tsx flows/spv-vault-devnet.ts "$artifact" "$work" "$repo"
+# for finalization, the pause outlasts a proposal's life, and the outage a
+# second executor's way through every batch.
+timeout 170m npm exec --offline -- tsx flows/spv-vault-devnet.ts "$artifact" "$work" "$repo"
