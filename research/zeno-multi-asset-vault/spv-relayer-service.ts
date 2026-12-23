@@ -27,7 +27,7 @@ import {
   zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import {
-  Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
 } from "znn-typescript-sdk"
 import {
   MAX_HEADERS, relay, RevertedCall, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
@@ -461,9 +461,23 @@ async function service(configPath: string): Promise<void> {
       await new Promise((resolve) => setTimeout(resolve, POLL_MS))
     }
   }
+  // Waits while the account's unconfirmed blocks use the plasma that this one
+  // needs; a Momentum later it is back. A block for which the fused QSR never
+  // suffices goes on without waiting and does the proof of work for the rest,
+  // which takes many minutes for one with 8 or 15 KiB.
+  const plasma = async (tx: AccountBlockTemplate): Promise<void> => {
+    const block = new GetRequiredPowParam(key.address, tx.blockType, tx.toAddress, tx.data)
+    await settle("the plasma of the blocks before", async () => {
+      const { requiredDifficulty } = await zenon.embedded.plasma.getRequiredPoWForAccountBlock(block)
+      if (requiredDifficulty === 0) return true
+      const { currentPlasma, maxPlasma } = await zenon.embedded.plasma.get(key.address)
+      return currentPlasma >= maxPlasma || undefined
+    })
+  }
   // Publishes a block of the relayer's account and returns its hash once the
   // node holds it, so that the next block follows it.
   const publish = async (tx: AccountBlockTemplate): Promise<Hash> => {
+    await plasma(tx)
     const prepared = await zenon.prepareBlock(tx, key)
     await zenon.ledger.publishRawTransaction(prepared)
     await settle(`the node to hold ${prepared.hash}`, async () =>
@@ -472,9 +486,10 @@ async function service(configPath: string): Promise<void> {
   }
   // Publishes the send that makes `data` an input of the domain. Settlement
   // takes a longer payload in chunks and keeps them under its hash for about
-  // eight hours, so a round that failed after them sends only the rest. The
-  // finalize pays the payload's fee in ZNN. Settlement receives the blocks of
-  // one account in their order, so they need not wait for each other.
+  // eight hours. It receives the blocks of one account in their order, so they
+  // need not wait for each other, and the chunks that it holds are the first
+  // ones: a round after one that failed sends only the rest. The finalize pays
+  // the payload's fee in ZNN.
   const publishCall = async (data: Uint8Array): Promise<Hash> => {
     const api = zenon.embedded.settlement
     const { domainId } = config.zenon
@@ -483,14 +498,12 @@ async function service(configPath: string): Promise<void> {
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(data, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
     const record = await api.getChunkedInputRecord(domainId, key.address, plan.payloadHash)
-    const held = record === null || record.isExpired ? undefined : record.receivedCount
-    if (held === undefined) {
+    const live = record !== null && !record.isExpired
+    if (!live) {
       await publish(api.chunkedInputStart(domainId, contractId, plasmaLimit, plan.payloadHash, plan.totalSize, plan.chunkCount))
     }
-    if (held !== plan.chunkCount) {
-      for (const chunk of plan.chunks) {
-        await publish(api.chunkedInputChunk(domainId, plan.payloadHash, chunk.index, chunk.chunkHash, chunk.data))
-      }
+    for (const chunk of plan.chunks.slice(live ? record.receivedCount : 0)) {
+      await publish(api.chunkedInputChunk(domainId, plan.payloadHash, chunk.index, chunk.chunkHash, chunk.data))
     }
     return await publish(api.chunkedInputFinalize(domainId, plan.payloadHash, plan.fee))
   }
