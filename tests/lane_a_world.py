@@ -112,8 +112,13 @@ class BitcoinNode:
     def forget(self):
         """It has crashed. Its mempool is empty, and its peers take it for a node that they have not met."""
         self.spend, self.funding, self.deltas, self.refused, self.told = None, False, {}, set(), set()
+        # Since when it has kept what it heard. Peers tell a node about a transaction only once.
+        self.knows_since = self.world.now
         for peer in self.peers:
             peer.told = {entry for entry in peer.told if entry[0] != self.name}
+
+    def recover(self):
+        self.up, self.knows_since = True, self.world.now
 
     # What it takes, and whom it tells.
 
@@ -391,7 +396,7 @@ class Party:
         if self.node.up:
             self.node.up = False
             self.node.forget()
-            self.world.at(seconds, partial(setattr, self.node, "up", True))
+            self.world.at(seconds, self.node.recover)
 
     def lose_zenon(self, seconds):
         if self.account.up:

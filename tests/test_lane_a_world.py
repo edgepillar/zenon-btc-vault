@@ -1,6 +1,7 @@
 """Random swaps in a small world, with both operators' own programs or with one of them and a hostile party.
 
-Each seed is another swap, and a failure tells the story of its seed. LANE_A_SWAPS sets how many there are of each kind.
+Each seed is another swap, and a failure tells the story of its seed. LANE_A_SWAPS sets how many there are of each kind,
+and LANE_A_FIRST_SWAP the first seed.
 """
 
 import os
@@ -14,14 +15,16 @@ from regtest_taproot import REFUND_DELAY
 from tests.lane_a_fakes import PAYOUT_TXID, TERMS
 from tests.lane_a_world import BitcoinNode, Spend, World, payout
 
-SWAPS = int(os.environ.get("LANE_A_SWAPS", 40))
-# What a place in a block may cost when the depositor signs, in sats per vB.
+SWAPS, FIRST_SWAP = int(os.environ.get("LANE_A_SWAPS", 40)), int(os.environ.get("LANE_A_FIRST_SWAP", 0))
+# What a place in a block may cost when the depositor signs, in sats per vB, and what the whole vault pays for if the
+# payout has the largest child.
 SIGNING_PRICE = TERMS.signing_limit / (PAYOUT_VSIZE + LARGEST_CHILD_VSIZE)
+HIGHEST_PRICE = TERMS.last_fee / (PAYOUT_VSIZE + LARGEST_CHILD_VSIZE)
 
 
 class WorldTestCase(unittest.TestCase):
     def each_swap(self, play):
-        for seed in range(SWAPS):
+        for seed in range(FIRST_SWAP, FIRST_SWAP + SWAPS):
             with self.subTest(seed=seed), tempfile.TemporaryDirectory() as directory:
                 world = World(seed, Path(directory))
                 try:
@@ -140,6 +143,9 @@ class AwayTests(WorldTestCase):
         end = world.btc(), world.contract.holder, depositor.status, counterparty.status
         ends = [("counterparty", "depositor", "claimed", "paid"),
                 ("depositor", "counterparty", "refunded", "reclaimed")]
+        if not counterparty.logged("LOCKED"):
+            # Blocks came so quickly that its program found the vault too late, and ended.
+            ends.append(("depositor", "counterparty", "refunded", None))
         if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200:
             # The payout has come through, and the lock has expired since.
             ends.append(("counterparty", "lock", "lost", "paid"))
@@ -181,8 +187,10 @@ class HardLuckTests(WorldTestCase):
             ("claimed", "depositor", "counterparty"), ("refunded", "counterparty", "depositor"),
             # Without a view of the Zenon chain it sent its refund, and got the ZNN before that was in a block.
             ("claimed", "depositor", "depositor")])
+        # If blocks come quickly, its program finds the vault too late and ends before it locks anything.
+        back = "reclaimed" if counterparty.logged("LOCKED") else None
         self.assertEqual(counterparty.status, {("depositor", "counterparty"): "paid", ("counterparty", "depositor"):
-                                               "reclaimed", ("depositor", "depositor"): "lost"}[znn, btc])
+                                               back, ("depositor", "depositor"): "lost"}[znn, btc])
         # An honest operator then learns that it owes something.
         self.assertTrue((znn, btc) != ("depositor", "depositor") or "refund" in depositor.process.outcome)
 
@@ -191,8 +199,8 @@ class HostileCounterpartyTests(WorldTestCase):
     """It has the payout with both signatures and gives it to whom it likes, with a child as large as it likes."""
 
     def test_the_depositor_keeps_one_side(self):
-        """If the counterparty reaches all miners before any peer of the depositor hears of the payout, that holds only
-        while the price rises less than almost fourfold."""
+        """That holds while the price rises less than almost fourfold, and otherwise if a peer tells the depositor's
+        node about the payout and the node does not crash in the seconds before its program looks."""
         self.each_swap(self.play)
 
     def play(self, world):
@@ -202,7 +210,7 @@ class HostileCounterpartyTests(WorldTestCase):
         # The most that the depositor accepts, once the vault is there, and then more.
         price = SIGNING_PRICE * random.uniform(0.5, 1)
         world.when(lambda: world.funded_at() is not None, lambda: world.set_price(price))
-        miners, highest = [world.nodes[name] for name in "abc"], 10
+        miners, highest, sent = [world.nodes[name] for name in "abc"], 10, []
         if random.random() < 0.7:
             highest = 3.6
             # The depositor's only peer is none of the miners' nodes, and has the refund first.
@@ -222,6 +230,7 @@ class HostileCounterpartyTests(WorldTestCase):
 
         def take_over():
             counterparty.process.kill()
+            sent.append(world.now)
             world.notes.append((world.now, "from now on the counterparty is hostile"))
             world.set_price(world.price * random.uniform(1, highest), full=random.random() < 0.3)
             left = world.contract.expiry - world.now
@@ -253,7 +262,9 @@ class HostileCounterpartyTests(WorldTestCase):
         if kept == (False, False):
             # The refund's last offer needs a block in the last hour.
             end = world.contract.expiry
-            self.assertFalse(any(end - 3_600 < block["time"] < end for block in world.blocks))
+            offered = any(end - 3_600 < block["time"] < end for block in world.blocks)
+            unseen = highest == 10 and depositor.node.knows_since >= sent[0]
+            self.assertTrue(not offered or unseen and world.price > HIGHEST_PRICE)
         else:
             # A refund that was on its way can win after the claim.
             self.assertEqual(depositor.status, "claimed" if kept[0] else "refunded")
@@ -304,8 +315,9 @@ class HostileDepositorTests(WorldTestCase):
         world.when(lambda: world.find(PAYOUT_TXID) is not None or
                    depositor.node.spend is not None and not depositor.node.spend.is_refund, take_over)
         world.run(lambda: counterparty.over)
-        if world.btc() == "depositor" and world.contract.holder == "depositor":
-            # Some blocks came so quickly that the raise of the fee could not reach the miners in between.
+        if world.btc() != "counterparty" and world.contract.holder == "depositor":
+            # Some blocks came so quickly that the raise of the fee could not reach the miners in between. The refund
+            # then has the vault, or keeps the payout out until its own price is enough.
             times = [block["time"] for block in world.blocks[world.funded_at():][:REFUND_DELAY]]
             self.assertTrue(any(later - time < 45 for time, later in zip(times, times[1:])))
         elif counterparty.status == "nothing_locked":
