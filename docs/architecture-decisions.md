@@ -477,6 +477,12 @@ down at that time, it sends the refund when that opens, and still claims the ZNN
 once the node is back. When the ZNN are in the depositor's account, it sends no
 refund any more, also after a crash.
 
+A claim can reach the network although the node fails before the wallet knows.
+So when a block holds the refund, the program still asks what became of the
+lock. While that is open an earlier claim can come through, and the program
+waits, at the longest until the lock expires. If the ZNN have come as well, the
+outcome names both, and the operators have to settle that.
+
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its
 mempool, and it does not tell its peers about the transactions that a wallet
@@ -528,11 +534,13 @@ when that hurts most, while the price rises up to fourfold, and up to tenfold
 where a miner's node is the depositor's peer. The other party must keep one
 side. The programs from before the last of the rules above lose about one in 25
 of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
-always the same ones. On request it plays 40,000 others of each. In the first
-run of those nine swaps ended in a way that the tests had not foreseen. Five
-never began, because blocks came too quickly. In one, three blocks within
-seconds let the refund open before the payout could raise its fee. In the other
-three the depositor lost both sides, in the case that remains above.
+always the same ones. On request it plays 40,000 others of each. The first
+400,000 of those found one fault: a depositor whose claim had come through while
+its Zenon node failed told only of its refund. Nine more ended in a way that the
+tests had not foreseen. Five never began, because blocks came too quickly. In
+one, three blocks within seconds let the refund open before the payout could
+raise its fee. In the other three the depositor lost both sides, in the case
+that remains above.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the

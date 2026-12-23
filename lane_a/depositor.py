@@ -89,10 +89,11 @@ class Depositor:
         return True
 
     def require_plasma(self):
-        """The claim has to be on the Zenon chain before the lock expires. An account that lacks the plasma for it has to
-        work instead, and on a network with Dynamic Plasma others can raise the price of that for hours."""
+        """The claim has to be on the Zenon chain before the lock expires. An account that lacks the plasma for it has
+        to work instead, and on a network with Dynamic Plasma others can raise the price of that for hours."""
         available, needed = self.zenon.plasma()
-        require_by_now(available >= self.plasma_margin * needed, "The Zenon account has too little plasma for the claim")
+        require_by_now(available >= self.plasma_margin * needed,
+                       "The Zenon account has too little plasma for the claim")
 
     def meet(self):
         """Exchanges keys, and keeps the refund key in the node's wallet before any coin depends on it."""
@@ -280,6 +281,14 @@ class Depositor:
             refund, block = refunded
             if self.watch.tip - block[0] + 1 < self.terms.refund.refund_confirmations:
                 return None
+            if self.record.get("revealed"):
+                # The answer to an earlier claim can have got lost. Then it has brought the ZNN as well, or still can.
+                lock = self.zenon.observe(self.record["ptlc_id"])
+                require_by_now(lock.expiry is None or lock.timestamp >= lock.expiry,
+                               "An earlier claim can still bring the ZNN as well")
+                outcome = self.claim(None) if lock.expiry is None else None
+                if outcome is not None:
+                    return outcome
             outcome = {"status": "refunded", "txid": refund["txid"], "height": block[0], "block": block[1]}
             log("depositor", "REFUNDED", **outcome)
             return outcome
