@@ -2084,34 +2084,28 @@ fn a_late_proposal_does_not_wait_at_the_edge() {
 
 #[test]
 fn a_tip_near_the_edge_proposes_a_checkpoint_from_any_call() {
-    // An admission that records a best tip a full move of 48 blocks below
+    // A refund's record that makes a best tip a full move of 48 blocks below
     // the edge or higher, with no proposal waiting, proposes the block that
     // an advance over its chain would, here the full move. One tip lower, it
     // proposes nothing.
-    let (branch, _) = parts("record");
-    let (admit_headers, admit_proof) = parts("admit");
-    assert_eq!(admit_headers, heights(&branch, 1, admit_headers.len() / 80));
     let near = REACH - 48;
-    let public = extend(&heights(&branch, 1, 8), near as u32 - 8);
-    let payout: u64 = field("payout_sats").parse().unwrap();
+    let (record_headers, record_proof) = parts("record");
+    let recorded = record_headers.len() / 80;
+    let public = extend(&record_headers, (near - recorded) as u32);
     for (tip, bits) in [(near - 1, 0), (near, 1 << 47)] {
         let mut domain = domain();
         domain.set_plasma_limit(LONG_CALL);
         let contract = deploy(&mut domain);
-        let relayer = domain.account(0xC3);
         let alice = domain.account(0xA1);
-        let evidence = evidence(&heights(&public, 1, tip), &admit_proof);
-        let receipt = domain.call_with_deposit(
-            &contract,
-            &relayer,
-            "admit_funding",
-            admission(alice.address(), payout, &evidence),
-            ZNN,
-            fee(),
-        );
+        let (txid, _) = admitted_and_registered(&mut domain, &contract);
+        assert_eq!(proposed(&mut domain, &contract), 0);
+        let evidence = evidence(&heights(&public, 1, tip), &record_proof);
+        let call = (txid, 0u32, evidence.as_slice());
+        let receipt = domain.call(&contract, &alice, "record_bitcoin_refund", call);
         receipt.assert_success();
         if tip == near {
-            report("admit_funding, 322 headers, proposing block 48", evidence.len(), &receipt);
+            let label = std::format!("record_bitcoin_refund, {near} headers, proposing block 48");
+            report(&label, evidence.len(), &receipt);
         }
         assert_eq!(proposed(&mut domain, &contract), bits);
         assert_eq!(proposal_leaves(&mut domain, &contract, 48), (bits != 0, bits != 0));

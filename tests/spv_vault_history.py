@@ -4,7 +4,11 @@ The random worlds and the fixtures run on regtest, where the difficulty never ch
 real checkpoint, `spv-relayer.ts` shows it the blocks that followed, each when its header says, and the checkpoint has
 to follow through every change of the difficulty. What it stores is compared with the headers.
 
-    python3 -B -m tests.spv_vault_history --start <height> <work> <headers> <first height> <refresh>:<blocks>...
+    python3 -B -m tests.spv_vault_history --start <height> <work> <headers> <first height> \
+        <refresh>:<blocks>[:<pause>]...
+
+In a run with a pause Settlement takes no calls for that many blocks, from the 100th on. A week has about 1,008, which
+is more than the regtest fixture's vault takes in one call but less than this deployment's.
 
 `<work>` is the directory in which `contract-spv/check.sh` has built the vault. The module of this run takes the place
 of that one. The file holds whole headers from the first block of a difficulty period on, and `start` is the height of
@@ -25,6 +29,8 @@ from vault_evidence.spv_relayer import block_work
 
 VAULT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
 ANCESTORS = 10
+# The most headers that the deployment takes in one call.
+REACH = 1_700
 
 
 class Recorded:
@@ -79,7 +85,7 @@ def deploy(work, chain):
         cwd=work / "sdk", check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()
     directory = work / "sdk/examples/multi_asset_vault_spv"
     source = (VAULT / "contract-spv/src/lib.rs").read_text(encoding="utf-8")
-    for constant in constants:
+    for constant in [*constants, f"pub const MAX_HEADERS: u32 = {REACH};"]:
         name = constant.split(":")[0]
         source, places = re.subn(rf"^{name}: .*?;$", lambda _: constant, source, flags=re.M | re.S)
         assert places == 1, f"{name} has {places} places in the contract"
@@ -89,16 +95,20 @@ def deploy(work, chain):
 
 
 class History(Relayed):
-    def __init__(self, seed, program, directory, chain, interval, refresh):
-        super().__init__(seed, Vault(program, directory, chain.start, chain.time(chain.start)), chain, chain.start)
+    def __init__(self, seed, program, directory, chain, interval, refresh, pause=0):
+        vault = Vault(program, directory, chain.start, chain.time(chain.start), REACH)
+        super().__init__(seed, vault, chain, chain.start, REACH)
         self.nodes, self.interval, self.refresh = [Node(self), Node(self)], interval, refresh
         self.moves, self.checked, self.presented, self.storage_alert = 0, chain.start, [], 2_000
+        self.pause = pause
         self.at(0, self.next_block)
 
     def next_block(self):
         """A header's time can be before its parent's, but no block arrives before its parent."""
         if self.now:
             self.public.tip += 1
+        # Settlement takes no calls from the 100th block on, for as many blocks as the pause lasts.
+        self.paused = 100 <= self.public.tip - self.public.start < 100 + self.pause
         if self.public.tip < self.public.last:
             arrival = self.public.time(self.public.tip + 1) - self.public.time(self.public.start)
             self.at(max(1, arrival - self.now), self.next_block)
@@ -114,6 +124,8 @@ class History(Relayed):
     def call(self, sender, method, arguments=b"", proof=None):
         base, before = self.read["checkpoint"], self.read
         receipt = super().call(sender, method, arguments, proof)
+        if receipt is None:
+            return None
         blocks = int.from_bytes(proof[:2], "big")
         assert len(proof) == 2 + blocks * COMPACT_HEADER_SIZE
         crosses = bool(self.public.changes(base + 1, base + blocks))
@@ -155,9 +167,11 @@ def report(history):
     days = (chain.time(chain.last) - chain.time(chain.start)) / 86_400
     changes = {height: f"{target(chain.bits(height - 1)) / target(chain.bits(height)) - 1:+.1%}"
                for height in chain.changes(chain.start + 1, end)}
-    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, refresh {history.refresh}: "
-          f"checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
-          f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, changes {changes}")
+    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, refresh {history.refresh}, a pause of "
+          f"{history.pause} blocks: checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
+          f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, up to "
+          f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
+          f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
     alike = {}
     for method, blocks, crosses, gas in history.presented:
         alike.setdefault((method, blocks), {False: [], True: []})[crosses].append(gas)
@@ -174,15 +188,16 @@ def main():
     parser.add_argument("first", type=int, help="the height of the first header, which starts a difficulty period")
     parser.add_argument("--start", type=int, required=True, help="the height of the pinned checkpoint")
     parser.add_argument("--interval", type=int, default=600, help="the relayer's interval in seconds")
-    parser.add_argument("runs", nargs="+", metavar="refresh:blocks",
-                        help="the relayer's refresh interval in blocks, and how many blocks it follows")
+    parser.add_argument("runs", nargs="+", metavar="refresh:blocks[:pause]",
+                        help="the relayer's refresh interval in blocks, how many blocks it follows, and for how many "
+                        "of them Settlement takes no calls")
     args = parser.parse_args()
     runs = [tuple(map(int, run.split(":"))) for run in args.runs]
     data, work = args.headers.read_bytes(), args.work.resolve()
     directory = deploy(work, Recorded(data, args.first, args.start, 0))
-    for refresh, blocks in runs:
+    for refresh, blocks, *pause in runs:
         history = History(1, work / "zeno-exec", directory, Recorded(data, args.first, args.start, blocks),
-                          args.interval, refresh)
+                          args.interval, refresh, *pause)
         try:
             history.play()
         except AssertionError as error:

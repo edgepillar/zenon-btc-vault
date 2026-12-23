@@ -20,9 +20,9 @@
 // an answer to a proposal or a best tip that the node's chain does not hold:
 // withheld, that proposal could be finalized once its delay passes, and that
 // best tip could deliver a refund once the delivery delay passes. Nor does it
-// withhold any call once the node's tip lies `EDGE` blocks above the
-// checkpoint, where a private branch that forks below a full move could reach
-// the payload's edge first and take the checkpoint.
+// withhold any call once the node's tip lies within a full move of the most
+// headers that a call carries, where a private branch that forks below that
+// move could reach the edge first and take the checkpoint.
 //
 // A call that the vault reverts still uses its gas, which the budget counts.
 // If the vault's state has changed since the round read it, another call
@@ -166,6 +166,9 @@ export interface GasBudget {
 export interface RelayOptions {
   // The fewest blocks an advance must move the checkpoint, 1 to 48.
   refresh: number
+  // The most headers above the checkpoint that the vault takes in one call,
+  // the regtest fixture's MAX_HEADERS by default.
+  maxHeaders?: number
   intervalMs: number
   timeoutMs: number
   // Ends the run after the round that satisfies it, once its call is in.
@@ -188,14 +191,9 @@ const ADVANCE = "advance_checkpoint"
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
-// The vault's EDGE: a tip this far above the checkpoint leaves a heavier
-// chain less than a full move of the payload, 185 headers. A private branch
-// that forks below a full move and presents the payload's edge first, even
-// in a tie, then takes the checkpoint once its own proposal has waited out
-// its delay. So a spent budget withholds no call while the chosen node's tip
-// lies this far above the checkpoint, which costs at most the calls that move
-// the checkpoint at the chain's pace.
-export const EDGE = 137
+// The most headers above the checkpoint that the regtest fixture's vault
+// takes in one call.
+export const MAX_HEADERS = 370
 // The receipt status of a call whose new leaves exceed the vault's storage
 // quota, and the vault method that presents a chain without writing one.
 export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
@@ -251,15 +249,20 @@ export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
 }
 
-// Whether the chosen node's tip lies `EDGE` blocks or more above the
-// checkpoint.
-export function lagging(decision: Decision, view: VaultView): boolean {
+// Whether the chosen node's tip lies as far above the checkpoint as the
+// vault's EDGE, a full move below the most headers that a call carries. A
+// tip there leaves a heavier chain less than that move. A private branch
+// that forks below it and presents the edge first, even in a tie, then takes
+// the checkpoint once its own proposal has waited out its delay. So a spent
+// budget withholds no call while the checkpoint lags that far, which costs at
+// most the calls that move it at the chain's pace.
+export function lagging(decision: Decision, view: VaultView, maxHeaders = MAX_HEADERS): boolean {
   const tip = decision.nodes?.find((node) => node.chosen)?.tip
-  return typeof tip === "number" && tip >= view.checkpoint + EDGE
+  return typeof tip === "number" && tip >= view.checkpoint + maxHeaders - KEPT
 }
 
 // The `vault_evidence.spv_relayer` flags for a view, after the node's flags.
-export function decisionArgs(view: VaultView, refresh: number): string[] {
+export function decisionArgs(view: VaultView, refresh: number, maxHeaders = MAX_HEADERS): string[] {
   if ((view.bestHash === null) !== (view.bestWork === null)) {
     throw new Error("The best tip needs both its hash and its work")
   }
@@ -270,7 +273,7 @@ export function decisionArgs(view: VaultView, refresh: number): string[] {
     args.push("--proposal", String(proposal.height), proposal.hash, proposal.momentum.toString())
   }
   if (view.late !== undefined && view.late > 0n) args.push("--late", view.late.toString())
-  args.push("--refresh", String(refresh))
+  args.push("--refresh", String(refresh), "--max-headers", String(maxHeaders))
   return args
 }
 
@@ -307,6 +310,10 @@ export function spentGas(budget: GasBudget, at: number): number {
 export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round[]> {
   if (!Number.isInteger(options.refresh) || options.refresh < 1 || options.refresh > 48) {
     throw new Error("The refresh interval must be 1 to 48 blocks")
+  }
+  const maxHeaders = options.maxHeaders ?? MAX_HEADERS
+  if (!Number.isInteger(maxHeaders) || maxHeaders <= KEPT) {
+    throw new Error("The vault must take more headers than a full move")
   }
   const budget = options.budget
   if (budget !== undefined && !(budget.limit > 0 && budget.windowMs > 0)) {
@@ -354,7 +361,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
     let current = new Map<string, string>()
     try {
       const view = await io.view()
-      const decision = check(await io.decide(decisionArgs(view, options.refresh)))
+      const decision = check(await io.decide(decisionArgs(view, options.refresh, maxHeaders)))
       current = new Map((decision.alerts ?? []).map((entry): [string, string] => [entry.key, entry.message]))
       if (decision.action === "behind" || decision.action === "disconnected") {
         current.set(decision.action, decision.reason)
@@ -369,14 +376,14 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
-          submitted = ANSWERS.has(decision.action) || lagging(decision, view)
+          submitted = ANSWERS.has(decision.action) || lagging(decision, view, maxHeaders)
         }
       }
       let gasUsed: number | null = null
       let lostRace: string | undefined
       // A vault whose storage quota is used up refuses each call that writes
       // net new storage. Presenting a chain writes none once a best tip
-      // exists, even at the payload's edge, where the vault proposes from
+      // exists, even near the edge, where the vault proposes from
       // its reserve, so the vault still takes the chain as the best tip, and
       // a caller who buys quota for its own calls cannot keep a private
       // branch there. With less quota left than the decided call needs, a

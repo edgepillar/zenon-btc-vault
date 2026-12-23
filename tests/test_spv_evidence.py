@@ -204,16 +204,19 @@ class RelayerTests(unittest.TestCase):
             ("replace_final_bitcoin_refund",
              final_evidence(113, heights("fork_headers", 109, 113), argument("reconfirmed_witness"))))
 
-    def test_advances_within_one_payload(self):
+    def test_advances_within_the_vaults_headers(self):
         # The contract tests' first advance: 100 headers, capped at block 48.
         self.assertEqual(advance(main_chain(100), 0), (evidence(heights("main_headers", 1, 100)), 48))
         # Compact records leave room for the whole main chain.
         self.assertEqual(advance(main_chain(), 0), (evidence(heights("main_headers", 1, 114)), 48))
-        # Past 185 records the payload is full; the rest waits for the next advance.
-        longer = Chain(1, extended(MAIN, 100))
-        built185, stored = advance(longer, 0)
-        self.assertEqual((built185, stored), (evidence(longer.headers(1, 185)), 48))
-        self.assertEqual(len(built185), 2 + 185 * 44)
+        # The vault takes 370 headers, or as many as its deployment says; the
+        # rest waits for the next advance.
+        longer = Chain(1, extended(MAIN, 300))
+        for most in (370, 185):
+            built, stored = advance(longer, 0, most)
+            self.assertEqual((built, stored), (evidence(longer.headers(1, most)), 48))
+            self.assertEqual(len(built), 2 + most * 44)
+        self.assertEqual(advance(longer, 0), advance(longer, 0, 370))
         self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
         # Two more advances along the fork propose blocks 96 and 113.
         self.assertEqual(advance(fork_chain(), 48), (evidence(heights("fork_headers", 49, 120)), 96))
@@ -245,12 +248,24 @@ class RelayerTests(unittest.TestCase):
         with self.assertRaisesRegex(RegtestError, "32-byte"):
             answer_proposal(fork_chain(), 96, 113, fork_113[:31])
 
-    def test_refuses_evidence_beyond_one_payload(self):
-        # From the genesis checkpoint, past 185 records and the proof no
-        # longer fit one payload.
-        prove(main_chain(103), "admit_funding", [0], txid=argument("funding_txid"))
-        with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
-            prove(Chain(1, extended(MAIN, 80)), "admit_funding", [0], txid=argument("funding_txid"))
+    def test_refuses_evidence_beyond_the_vaults_headers(self):
+        # From the genesis checkpoint a chain of 370 headers proves a funding,
+        # and one more header does not fit. A delivery takes one fewer, since
+        # the vault delivers nothing at the edge.
+        funding, refund = argument("funding_txid"), MAIN[FORK_HEIGHT - 1].transactions[1].txid
+        for call, txid, most in (("admit_funding", funding, 370), ("approve_refund_delivery", refund, 369)):
+            for headers in (most, most + 1):
+                chain = Chain(1, extended(MAIN, headers - len(MAIN)))
+                with self.subTest(call=call, headers=headers):
+                    if headers == most:
+                        self.assertEqual(prove(chain, call, [0], txid=txid)[0], call)
+                        continue
+                    with self.assertRaisesRegex(RegtestError, "advance the checkpoint first"):
+                        prove(chain, call, [0], txid=txid)
+        # A proof can outgrow the vault's payload too.
+        with mock.patch.object(spv_evidence, "MAX_PAYLOAD", 4_000):
+            with self.assertRaisesRegex(RegtestError, "exceeds the 4000-byte call payload"):
+                prove(main_chain(103), "admit_funding", [0], txid=funding)
         with self.assertRaisesRegex(RegtestError, "hold takes the anchor height"):
             prove(main_chain(), "hold_bitcoin_refund", [0, 48], txid=argument("funding_txid"))
         with self.assertRaisesRegex(LookupError, "not in the loaded blocks"):

@@ -23,12 +23,14 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import {
-  GatewayClient, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface, prepareCall, StaleAnswerError,
+  GatewayClient, interfaceEncoderFor, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface, StaleAnswerError,
   zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
-import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
-  relay, RevertedCall, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
+  Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+} from "znn-typescript-sdk"
+import {
+  MAX_HEADERS, relay, RevertedCall, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
   type VaultView,
 } from "./spv-relayer.js"
 
@@ -45,11 +47,11 @@ const READ_ATTEMPTS = 5
 // The vault's move delay is tighter: 18 Momentums after a finalization, in
 // which a relayer facing a tie at the payload's edge must present its chain.
 export const MAX_INTERVAL_MS = 120_000
-// The least plasma limit, each call's gas budget, that the service accepts.
-// An advance or finalization over a full payload of 185 headers costs more
-// than 10 million gas, and one that also passes or drops proposals up to
-// about 10.7 million (contract-spv/src/tests.rs).
-export const MIN_PLASMA_LIMIT = 12_000_000n
+// The least plasma limit, each call's gas budget, that the service accepts
+// for a vault that takes `maxHeaders` headers. A header costs about 52,000
+// gas, and a finalization that passes seven proposals about 1.2 million
+// besides (contract-spv/src/tests.rs).
+export const leastPlasmaLimit = (maxHeaders: number) => 2_000_000n + 53_000n * BigInt(maxHeaders)
 // The longest that the alert command may take for one alert. The webhook
 // command gives up within about 33 seconds.
 export const ALERT_TIMEOUT_MS = 60_000
@@ -67,8 +69,9 @@ export interface ServiceConfig {
   zenon: { node: string; gateway: string; chainId: number; domainId: number }
   // firstCheckpoint is the height of the vault's constant first checkpoint,
   // 0 by default: the checkpoint that the relayer builds on until a
-  // finalization stores one.
-  vault: { contract: string; interface: string; firstCheckpoint?: number }
+  // finalization stores one. maxHeaders is the vault's MAX_HEADERS, the
+  // regtest fixture's by default.
+  vault: { contract: string; interface: string; firstCheckpoint?: number; maxHeaders?: number }
   // The relayer's key: an encrypted key file in the Zenon wallet's format,
   // its password, the account index and the address that index must derive.
   // The password is in a file that only its owner can read, or in the
@@ -129,6 +132,10 @@ export function parseConfig(text: string): ServiceConfig {
   if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
     fail("needs the height of the vault's first checkpoint as a whole number of blocks")
   }
+  const { maxHeaders = MAX_HEADERS } = vault
+  // A full move is 48 blocks, and a chain holds fewer headers than a
+  // difficulty period of 2,016.
+  if (!isInteger(maxHeaders, 49) || maxHeaders > 2_015) fail("needs the most headers that the vault takes, 49 to 2015")
   const { key } = config
   if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
     fail("needs the key file, an account index and its address")
@@ -151,8 +158,9 @@ export function parseConfig(text: string): ServiceConfig {
   if (!isInteger(config.refresh, 1) || config.refresh > 48) fail("needs a refresh interval of 1 to 48 blocks")
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (config.intervalMs > MAX_INTERVAL_MS) fail(`needs an interval of at most ${MAX_INTERVAL_MS} ms`)
-  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < MIN_PLASMA_LIMIT) {
-    fail(`needs a plasma limit of at least ${MIN_PLASMA_LIMIT}, which a call over a full payload of headers needs`)
+  const least = leastPlasmaLimit(maxHeaders)
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < least) {
+    fail(`needs a plasma limit of at least ${least}, which a call over ${maxHeaders} headers needs`)
   }
   if (!budget || !isInteger(budget.gasPerDay, 1) || !isText(budget.state)) fail("needs a daily gas budget and its state file")
   if (!Array.isArray(config.alert) || config.alert.length === 0 || !config.alert.every(isText)) {
@@ -339,6 +347,7 @@ async function service(configPath: string): Promise<void> {
   const contractId = Hash.parse(contract)
   const firstCheckpoint = config.vault.firstCheckpoint ?? 0
   const plasmaLimit = BigInt(config.plasmaLimit)
+  const { maxHeaders } = config.vault
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
 
   Zenon.setChainID(config.zenon.chainId)
@@ -441,26 +450,56 @@ async function service(configPath: string): Promise<void> {
     const lines = stdout.trim().split("\n")
     return JSON.parse(lines[lines.length - 1]) as Decision
   }
+  // Once published, a block is waited for even when the service is told to
+  // stop, so a call's record is complete.
+  const settle = async <T>(what: string, poll: () => Promise<T | undefined>): Promise<T> => {
+    const deadline = Date.now() + RECEIPT_TIMEOUT_MS
+    for (;;) {
+      const value = await poll()
+      if (value !== undefined) return value
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+    }
+  }
+  // Publishes a block of the relayer's account and returns its hash once the
+  // node holds it, so that the next block follows it.
+  const publish = async (tx: AccountBlockTemplate): Promise<Hash> => {
+    const prepared = await zenon.prepareBlock(tx, key)
+    await zenon.ledger.publishRawTransaction(prepared)
+    await settle(`the node to hold ${prepared.hash}`, async () =>
+      (await zenon.ledger.getAccountBlockByHash(prepared.hash)) ?? undefined)
+    return prepared.hash
+  }
+  // Publishes the send that makes `data` an input of the domain. Settlement
+  // takes a longer payload in chunks and keeps them under its hash for about
+  // eight hours, so a round that failed after them sends only the rest. The
+  // finalize pays the payload's fee in ZNN. Settlement receives the blocks of
+  // one account in their order, so they need not wait for each other.
+  const publishCall = async (data: Uint8Array): Promise<Hash> => {
+    const api = zenon.embedded.settlement
+    const { domainId } = config.zenon
+    if (data.length <= settlement.MaxCallPayload) return await publish(api.callL2(domainId, contractId, plasmaLimit, data))
+    const prices = await api.getPeripheryConfig()
+    if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
+    const plan = settlement.planChunkedInput(data, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
+    const record = await api.getChunkedInputRecord(domainId, key.address, plan.payloadHash)
+    const held = record === null || record.isExpired ? undefined : record.receivedCount
+    if (held === undefined) {
+      await publish(api.chunkedInputStart(domainId, contractId, plasmaLimit, plan.payloadHash, plan.totalSize, plan.chunkCount))
+    }
+    if (held !== plan.chunkCount) {
+      for (const chunk of plan.chunks) {
+        await publish(api.chunkedInputChunk(domainId, plan.payloadHash, chunk.index, chunk.chunkHash, chunk.data))
+      }
+    }
+    return await publish(api.chunkedInputFinalize(domainId, plan.payloadHash, plan.fee))
+  }
   // Sends the call, requires Settlement to accept it, and returns its receipt
   // once the executor has included it.
   const submit = async (decision: Decision): Promise<number> => {
     if (decision.method === null || decision.evidence === null) throw new Error(`No call for ${decision.action}`)
-    const data = prepareCall(iface, decision.method, [Buffer.from(decision.evidence, "hex")])
-    const tx = zenon.embedded.settlement.callL2(config.zenon.domainId, contractId, plasmaLimit, data)
-    const prepared = await zenon.prepareBlock(tx, key)
-    await zenon.ledger.publishRawTransaction(prepared)
-    const hash = prepared.hash
-    // Once published, the call is waited for even when the service is told
-    // to stop, so its record is complete.
-    const settle = async <T>(what: string, poll: () => Promise<T | undefined>): Promise<T> => {
-      const deadline = Date.now() + RECEIPT_TIMEOUT_MS
-      for (;;) {
-        const value = await poll()
-        if (value !== undefined) return value
-        if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
-        await new Promise((resolve) => setTimeout(resolve, POLL_MS))
-      }
-    }
+    const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, decision.method, [Buffer.from(decision.evidence, "hex")])
+    const hash = await publishCall(data)
     const receive = await settle(`the receive of ${hash}`, async () =>
       (await zenon.ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined)
     const confirmed = await settle(`the confirmation of ${receive.hash}`, async () => {
@@ -538,7 +577,7 @@ async function service(configPath: string): Promise<void> {
     caller: key.address.toString(), contract, nodes: config.bitcoin.length, spent: budget.spent.length,
   }))
   await relay(io, {
-    refresh: config.refresh, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
+    refresh: config.refresh, maxHeaders, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
     keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
   })
   saveSpent(config.budget.state, budget.spent)
