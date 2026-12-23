@@ -828,6 +828,18 @@ func TestVaultLaneAWalletLimits(t *testing.T) {
 		answer["unlock"] != float64(pow.EmbeddedWResponsePlasma) {
 		t.Fatalf("the wallet says of its plasma: %v", answer)
 	}
+	// Blocks that are not confirmed yet hold on to theirs.
+	chain.gate.set(func(method string, answer http.ResponseWriter, node func(http.ResponseWriter)) {
+		if method != priceMethod {
+			node(answer)
+			return
+		}
+		_, _ = io.WriteString(answer, `{"jsonrpc": "2.0", "id": 1, "result": {"availablePlasma": 21000}}`)
+	})
+	if answer := poor.insist("plasma", nil); answer["available"] != float64(21000) {
+		t.Fatalf("the wallet counts plasma that is spent: %v", answer)
+	}
+	chain.gate.set(nil)
 	// Another party could take back what it has fused.
 	poor.restart("-plasma-owner", poor.address.String())
 	if answer := poor.insist("plasma", nil); answer["available"] != float64(0) {
