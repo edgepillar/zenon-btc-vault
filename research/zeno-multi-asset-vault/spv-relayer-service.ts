@@ -70,7 +70,9 @@ export interface ServiceConfig {
   // executor is the gateway beside the operator's own executor, if there is
   // one. Its state is ahead of Settlement's by the batches that nobody has
   // settled yet, so the relayer sees a call soon after Settlement received
-  // it, also while the domain's executor is down.
+  // it, also while the domain's executor is down. The pillarName in that
+  // executor's configuration must be none that settles the domain's batches:
+  // it halts where its own pillar settled a batch that it had cut otherwise.
   zenon: { node: string; gateway: string; executor?: string; chainId: number; domainId: number }
   // firstCheckpoint is the height of the vault's constant first checkpoint,
   // 0 by default: the checkpoint that the relayer builds on until a
@@ -201,10 +203,12 @@ class RecutError extends Error {}
 const passes = (error: unknown) =>
   error instanceof StaleAnswerError || error instanceof NotFoundError || error instanceof RecutError
 
-// The vault's state at one batch.
+// The vault's state at one batch, and how many of the domain's inputs led to
+// it. Two executors can cut the same inputs into other batches, so a batch's
+// number does not tell which of their states is newer.
 export interface StateRead {
   view: VaultView
-  batch: bigint
+  inputs: bigint
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -212,19 +216,39 @@ const message = (error: unknown) => error instanceof Error ? error.message : Str
 // The newest state of the two that the relayer read: its own executor's at
 // that executor's newest batch, and Settlement's from the domain's gateway.
 // The own executor is as much the operator's as this service and its Bitcoin
-// nodes, so its state needs no root in Settlement, but it must not be older.
-// One of the two may be missing.
+// nodes, so its state needs no root in Settlement, but it must hold as many
+// inputs. One of the two may be missing.
 export function newestView(own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>): VaultView {
   if (own.status === "fulfilled") {
     if (settled.status === "rejected") {
       return { ...own.value.view, gateway: `The domain's gateway shows no state: ${message(settled.reason)}` }
     }
-    if (own.value.batch >= settled.value.batch) return own.value.view
+    if (own.value.inputs >= settled.value.inputs) return own.value.view
   }
   if (settled.status === "rejected") throw settled.reason
-  const { view, batch } = settled.value
-  const why = own.status === "rejected" ? message(own.reason) : `it is at batch ${own.value.batch}, and Settlement holds ${batch}`
+  const { view, inputs } = settled.value
+  const why = own.status === "rejected"
+    ? message(own.reason) : `it has run ${own.value.inputs} inputs, and Settlement's batches hold ${inputs}`
   return { ...view, executor: `The own executor shows no newer state: ${why}` }
+}
+
+// Tells since when the own executor stands still although Settlement has taken
+// more inputs than it has run. Nothing else would show that while no batch is
+// settled either.
+export class Standstill {
+  private inputs?: bigint
+  private since = 0n
+
+  // The Momentum at which the relayer first saw it stand where it stands now,
+  // if it lacks any of the inputs that Settlement has `received`.
+  at(inputs: bigint, received: bigint, momentum: bigint): bigint | undefined {
+    if (inputs >= received) {
+      this.inputs = undefined
+      return undefined
+    }
+    if (inputs !== this.inputs) [this.inputs, this.since] = [inputs, momentum]
+    return this.since
+  }
 }
 
 // What Settlement says about the domain, from its record and the pause for
@@ -409,6 +433,9 @@ async function service(configPath: string): Promise<void> {
   const contractId = Hash.parse(contract)
   const firstCheckpoint = config.vault.firstCheckpoint ?? 0
   const plasmaLimit = BigInt(config.plasmaLimit)
+  // An executor runs an input a few Momentums after Settlement has taken it.
+  // A third of the checkpoint's delay leaves the operator the rest of it.
+  const standstillAfter = BigInt(Math.ceil((config.vault.parameters ?? REGTEST).delay / 3))
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
 
   Zenon.setChainID(config.zenon.chainId)
@@ -494,11 +521,11 @@ async function service(configPath: string): Promise<void> {
     return { purchased: Number(result.quota.purchased), used: Number(result.quota.used) }
   }
   const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
-  const domain = async (): Promise<DomainView> => {
+  const settled = async (): Promise<{ domain: DomainView; received: bigint }> => {
     const api = zenon.embedded.settlement
     const [info, pauses] = await Promise.all([api.getDomainInfo(config.zenon.domainId), api.getPauseState()])
     if (info === null) throw new Error(`Settlement has no domain ${config.zenon.domainId}`)
-    return domainView(info, pauses.global)
+    return { domain: domainView(info, pauses.global), received: BigInt(info.receivedInputCount) }
   }
   // Every leaf of one view comes from the batch of its first read, so a call
   // that the executor includes between the reads cannot mix two states.
@@ -533,18 +560,26 @@ async function service(configPath: string): Promise<void> {
       if (set >> 48n !== 0n) throw new Error("A proposal lies more than 48 blocks above the checkpoint")
     }
     const bought = await quota(from, at)
+    const answer = await retried(() => from.gateway.getBatch(config.zenon.domainId, at))
+    const batch = "unverified" in answer ? answer.unverified : { ...answer.unproven, postStateRoot: answer.postStateRoot }
+    if (batch.postStateRoot !== first.root) throw new RecutError(`Batch ${at} changed while the vault was read`)
     const view = {
       ...(bought === undefined ? {} : { quota: bought }),
       checkpoint, checkpointHash: stored, bestHash, bestWork, proposals,
       ...(late === null ? {} : { late: BigInt(`0x${late}`) }), momentum: await momentum(),
     }
-    return { view, batch: at }
+    return { view, inputs: batch.lastInputSeq + 1n }
   }
+  const standstill = new Standstill()
   const view = async (): Promise<VaultView> => {
-    const about = { domain: await domain() }
-    if (!beside) return { ...(await viewOf("latest")).view, ...about }
-    const [own, settled] = await Promise.allSettled([retried(() => viewOf("pending")), viewOf("latest")])
-    return { ...newestView(own, settled), ...about }
+    const { domain, received } = await settled()
+    if (!beside) return { ...(await viewOf("latest")).view, domain }
+    const [own, latest] = await Promise.allSettled([retried(() => viewOf("pending")), viewOf("latest")])
+    const newest = { ...newestView(own, latest), domain }
+    if (own.status === "rejected") return newest
+    const since = standstill.at(own.value.inputs, received, newest.momentum)
+    if (newest.executor !== undefined || since === undefined || newest.momentum < since + standstillAfter) return newest
+    return { ...newest, executor: `The own executor has run ${own.value.inputs} of ${received} inputs since Momentum ${since}` }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])
   const decide = async (args: string[]): Promise<Decision> => {
