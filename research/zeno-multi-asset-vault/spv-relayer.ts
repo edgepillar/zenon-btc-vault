@@ -18,7 +18,10 @@
 // withholds calls while the calls in its window have used its limit, except
 // an answer to a proposal or a best tip that the node's chain does not hold:
 // withheld, that proposal could be finalized once its delay passes, and that
-// best tip could deliver a refund once the delivery delay passes.
+// best tip could deliver a refund once the delivery delay passes. Nor does it
+// withhold any call once the node's tip lies `EDGE` blocks above the
+// checkpoint, where a private branch that forks below a full move could reach
+// the payload's edge first and take the checkpoint.
 //
 // A call that the vault reverts still uses its gas, which the budget counts.
 // If the vault's state has changed since the round read it, another call
@@ -180,6 +183,14 @@ const ADVANCE = "advance_checkpoint"
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
+// The vault's EDGE: a tip this far above the checkpoint leaves a heavier
+// chain less than a full move of the payload, 185 headers. A private branch
+// that forks below a full move and presents the payload's edge first, even
+// in a tie, then takes the checkpoint once its own proposal has waited out
+// its delay. So a spent budget withholds no call while the chosen node's tip
+// lies this far above the checkpoint, which costs at most the calls that move
+// the checkpoint at the chain's pace.
+export const EDGE = 137
 // The receipt status of a call whose new leaves exceed the vault's storage
 // quota, and the vault method that presents a chain without writing one.
 export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
@@ -230,6 +241,13 @@ export const RETRY_QUOTA = 64
 
 export function submits(decision: Decision): boolean {
   return SUBMITS.has(decision.action)
+}
+
+// Whether the chosen node's tip lies `EDGE` blocks or more above the
+// checkpoint.
+export function lagging(decision: Decision, view: VaultView): boolean {
+  const tip = decision.nodes?.find((node) => node.chosen)?.tip
+  return typeof tip === "number" && tip >= view.checkpoint + EDGE
 }
 
 // The `vault_evidence.spv_relayer` flags for a view, after the node's flags.
@@ -341,7 +359,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
-          submitted = ANSWERS.has(decision.action)
+          submitted = ANSWERS.has(decision.action) || lagging(decision, view)
         }
       }
       let gasUsed: number | null = null

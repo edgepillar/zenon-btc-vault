@@ -49,6 +49,9 @@ on:
       mainnet_headers:
         description: Play other mainnet blocks against the SPV vault, named by the first height, the hash of the block before and the number
         default: ''
+      first_world:
+        description: Play only random worlds of the SPV vault and its relayer, from this number on
+        default: ''
 
 permissions:
   contents: read
@@ -65,7 +68,7 @@ env:
 
 jobs:
   release-proof:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true)
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && (inputs.measure_phase_a_qc != true || inputs.phase_a_groth16 != true) && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -217,7 +220,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-taproot-capture.sh"
 
   evidence:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
@@ -240,7 +243,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/replay-mainnet-sample.sh"
 
   settlement:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -258,7 +261,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/verify-settlement-rules.sh"
 
   execution:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
@@ -291,7 +294,7 @@ jobs:
           timeout 60s "$work/proof-tool" verify "$work/statement.json" "$source/proof.json" "$(cat "$source/proof.sha256")"
 
   spv-vault:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -349,7 +352,7 @@ jobs:
           if-no-files-found: error
 
   spv-relayer:
-    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true
+    if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -366,6 +369,47 @@ jobs:
       - name: Type-check and test the standing relayer on the pinned devnet's packages
         shell: bash
         run: bash research/zeno-multi-asset-vault/check-relayer.sh "$(mktemp -d "$RUNNER_TEMP/spv-relayer.XXXXXX")"
+
+  spv-worlds:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_world
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.26.8'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Play random worlds that the other jobs do not play
+        shell: bash
+        env:
+          FIRST_WORLD: ${{ inputs.first_world }}
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$FIRST_WORLD" =~ ^[1-9][0-9]{0,8}$ ]]
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
+          # Half of the jobs play 160 worlds of each of the contract's random tests, and half 800 of the relayer.
+          half=$((PART / 2))
+          export RANDOM_FIRST=$((FIRST_WORLD + half * 160)) RANDOM_WORLDS=160
+          (( PART % 2 == 0 )) || RANDOM_WORLDS=1
+          timeout 60m bash research/zeno-multi-asset-vault/contract-spv/check.sh "$work"
+          (( PART % 2 )) || exit 0
+          first=$((FIRST_WORLD + half * 800))
+          seq "$first" 25 "$((first + 799))" | xargs -P 4 -I FIRST timeout --kill-after=10s 30m \
+            python3 -B -m tests.spv_vault_world "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" \
+            --worlds 25 --first FIRST
 
   build-audit:
     if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.audit_release_build

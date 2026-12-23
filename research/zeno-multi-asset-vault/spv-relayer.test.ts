@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, relay,
+  CHECKPOINT_HASH_QUOTA, decisionArgs, EDGE, FIRST_CHECKPOINT_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, relay,
   RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
@@ -349,6 +349,35 @@ test("withholds a proposal beside others while the budget is spent", async () =>
     "submit advance_checkpoint 116",
   ])
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed]), [["queue", null], ["replace", 6]])
+})
+
+test("moves the checkpoint while the budget is spent once the node's tip lies far above it", async () => {
+  // A private branch that forks below a full move and reaches the payload's
+  // edge first would take the checkpoint, so from EDGE blocks above it a spent
+  // budget withholds nothing, the proposal beside another one included.
+  const budget: GasBudget = { limit: 10, windowMs: 500, spent: [{ at: 0, gas: 12 }] }
+  const chosen = (tip: number) => ({ nodes: [
+    { node: 1, status: "failed" as const, tip: 96 + EDGE + 9, chosen: false },
+    { node: 2, status: "connected" as const, tip, chosen: true },
+  ] })
+  const proposal = { height: 97, hash: HASH, momentum: 299n }
+  const { io, events } = scripted(
+    [view(), view(), view({ proposals: [proposal] }), view({ proposals: [proposal] })],
+    [decision("advance", { checkpoint: 144, ...chosen(96 + EDGE - 1) }), decision("advance", { checkpoint: 144 }),
+      decision("queue", { checkpoint: 144, ...chosen(96 + EDGE) }),
+      decision("finalize", { checkpoint: 97, ...chosen(96 + EDGE + 1) })], 6)
+  const rounds = await relay(io, {
+    refresh: 48, intervalMs: 100, timeoutMs: 60_000, budget, now: () => 0, until: (d) => d.action === "finalize",
+  })
+  assert.deepEqual(events, [
+    "raised budget: The relayer's calls used 12 gas in the budget's window; its limit is 10", "sleep 100",
+    "sleep 100", "submit advance_checkpoint 144", "submit finalize_checkpoint 97",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
+    ["advance", null, ["budget"]], ["advance", null, ["budget"]], ["queue", 6, ["budget"]],
+    ["finalize", 6, ["budget"]],
+  ])
+  assert.deepEqual(budget.spent, [{ at: 0, gas: 12 }, { at: 0, gas: 6 }, { at: 0, gas: 6 }])
 })
 
 test("overtakes a best tip that the node's chain does not hold while the budget is spent", async () => {
