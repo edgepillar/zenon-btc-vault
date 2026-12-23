@@ -49,9 +49,6 @@ COMPACT_HEADER_SIZE = 44
 # The most bytes of payload that the vault takes, and that Settlement takes in
 # one send.
 MAX_PAYLOAD = 98_304
-# The most bytes of payload that the vault takes, and that Settlement takes in
-# one send.
-MAX_PAYLOAD = 98_304
 ONE_SEND = 8_192
 MAX_BRANCH_DEPTH = 20
 # One advance moves the checkpoint at most this many blocks.
