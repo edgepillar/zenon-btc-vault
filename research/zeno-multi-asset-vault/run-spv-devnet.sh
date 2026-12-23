@@ -22,7 +22,7 @@ finish() {
   local result=$?
   trap - EXIT
   if (( result )); then
-    for service in executor gateway; do
+    for service in executor gateway executor-dev2 gateway-dev2; do
       echo "=== the last lines of $service"
       timeout 20s docker compose -p zeno-devnet logs --no-color --tail 60 "$service" || true
     done

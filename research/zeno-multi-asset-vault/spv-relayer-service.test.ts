@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare, proven,
-  saveSpent, sendAlert, type ServiceConfig, type StateRead,
+  AlertOutbox, ConfigError, EXIT_CONFIG, Standstill, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare,
+  proven, saveSpent, sendAlert, type ServiceConfig, type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
 
@@ -114,9 +114,9 @@ test("takes a state that Settlement does not hold only from the own executor", (
 })
 
 test("decides from the newer of the own executor's state and Settlement's, or from the one that is there", () => {
-  const at = (checkpoint: number, batch: bigint): PromiseSettledResult<StateRead> => ({
+  const at = (checkpoint: number, inputs: bigint): PromiseSettledResult<StateRead> => ({
     status: "fulfilled",
-    value: { view: { checkpoint, checkpointHash: null, bestHash: null, bestWork: null, proposals: [], momentum: 300n }, batch },
+    value: { view: { checkpoint, checkpointHash: null, bestHash: null, bestWork: null, proposals: [], momentum: 300n }, inputs },
   })
   const down = (reason: string): PromiseSettledResult<StateRead> => ({ status: "rejected", reason: new Error(reason) })
   const seen = (own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>) => {
@@ -125,11 +125,24 @@ test("decides from the newer of the own executor's state and Settlement's, or fr
   }
   assert.deepEqual(seen(at(2, 8n), at(1, 7n)), [2, undefined, undefined])
   assert.deepEqual(seen(at(2, 7n), at(1, 7n)), [2, undefined, undefined])
-  const older = "The own executor shows no newer state: it is at batch 6, and Settlement holds 7"
+  const older = "The own executor shows no newer state: it has run 6 inputs, and Settlement's batches hold 7"
   assert.deepEqual(seen(at(2, 6n), at(1, 7n)), [1, older, undefined])
   assert.deepEqual(seen(down("gone"), at(1, 7n)), [1, "The own executor shows no newer state: gone", undefined])
   assert.deepEqual(seen(at(2, 8n), down("gone")), [2, undefined, "The domain's gateway shows no state: gone"])
   assert.throws(() => newestView(down("gone"), down("both gone")), /both gone/)
+})
+
+test("knows since when the own executor stands still", () => {
+  const standstill = new Standstill()
+  assert.equal(standstill.at(8n, 8n, 100n), undefined)
+  // Settlement takes two inputs, and the executor runs the first of them.
+  assert.equal(standstill.at(8n, 10n, 101n), 101n)
+  assert.equal(standstill.at(8n, 10n, 104n), 101n)
+  assert.equal(standstill.at(9n, 10n, 106n), 106n)
+  assert.equal(standstill.at(9n, 12n, 130n), 106n)
+  // Once it has run them all, a later standstill counts from its own start.
+  assert.equal(standstill.at(12n, 12n, 140n), undefined)
+  assert.equal(standstill.at(12n, 13n, 150n), 150n)
 })
 
 test("tells why Settlement takes no calls and since when inputs wait", () => {

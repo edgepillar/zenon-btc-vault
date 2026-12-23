@@ -38,7 +38,7 @@ import {
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
-  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_B_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
   IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, caughtUp, compose, docker, expectStatus, flow, liftSubmitPause, quiesce,
@@ -1210,19 +1210,20 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 116: false, 117: false, 119: true,
     })
 
-    // The operator now runs an executor of its own, which is no member of the
-    // executor set and settles nothing. Then the domain's only executor and
-    // its gateway stop, once nothing in the flow asks that gateway any more.
-    // Settlement goes on taking calls, but its newest state stays the one of
-    // the last batch. A miner uses that time and proposes block 120 from a
-    // private branch. The sixth run sees the proposal in its own executor's
-    // state, replaces it with public block 122 and finalizes that one after
-    // its delay, while Settlement still holds block 119.
-    await compose("start", "executor-b")
-    const ownExecutor = await serviceContainer("executor-b")
+    // The operator now runs an executor of its own, under the name of a pillar
+    // that has no executor in the domain's set, so it settles nothing. Then
+    // the domain's only executor and its gateway stop, once nothing in the
+    // flow asks that gateway any more. Settlement goes on taking calls, but
+    // its newest state stays the one of the last batch. A miner uses that time
+    // and proposes block 120 from a private branch. The sixth run sees the
+    // proposal in its own executor's state, replaces it with public block 122
+    // and finalizes that one after its delay, while Settlement still holds
+    // block 119.
+    await compose("start", "executor-dev2")
+    const ownExecutor = await serviceContainer("executor-dev2")
     await startExecutor(ownExecutor)
-    await docker("start", await serviceContainer("gateway-b"))
-    const ownGateway = await GatewayClient.connect(GATEWAY_B_URL, {
+    await docker("start", await serviceContainer("gateway-dev2"))
+    const ownGateway = await GatewayClient.connect(GATEWAY_DEV2_URL, {
       settlement: nodeSettlementSource(ctx.zenon.ledger), sends: nodeSendSource(ctx.zenon.ledger),
     })
     await caughtUp(ctx, ownGateway, ownExecutor, "the operator's executor", 600_000)
@@ -1246,7 +1247,7 @@ async function spvVault(ctx: Ctx) {
       "--blocks", "3",
     ])
     assert.equal(public129.tip, 129)
-    const sixth = await startRelayer(firstRelayer, [mainNode], GATEWAY_B_URL)
+    const sixth = await startRelayer(firstRelayer, [mainNode], GATEWAY_DEV2_URL)
     const seen = await sixth.next("answer the proposal that nobody settled", submitted("replace", 122))
     assert.deepEqual(seen.proposals, [120])
     await sixth.next("finalize block 122", submitted("finalize", 122))
@@ -1259,20 +1260,23 @@ async function spvVault(ctx: Ctx) {
     const outage = { settled: before, attack: attack.toString(), backlogSince: domain.backlogSinceHeight }
     console.log("SPV_VAULT_OUTAGE", JSON.stringify(outage))
     // Once the domain's executor is back it settles the same calls with the
-    // same results.
+    // same results, in one batch or in several. The operator's executor had
+    // cut its own batches, and cuts them again where Settlement took others.
     await docker("start", domainGateway)
     await startExecutor(ctx.executor)
     await quiesce(ctx, 600_000)
     await caughtUp(ctx, ctx.gateway, ctx.executor, "the domain's executor", 600_000)
+    await caughtUp(ctx, ownGateway, ownExecutor, "the operator's executor after the outage", 600_000)
     advanced("the answer without a settled batch", 122)
     await expectKept("the outage", 122, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 119: false, 120: false, 122: true,
     })
 
     // 360 more blocks take the tip further above the checkpoint than one send
-    // carries headers. A seventh run presents them all in one call, which goes
-    // to Settlement in two chunks. Its account pays for them in ZNN and has
-    // the plasma of one chunk at a time.
+    // carries headers. A seventh run, which reads both executors again,
+    // presents them all in one call, which goes to Settlement in two chunks.
+    // Its account pays for them in ZNN and has the plasma of one chunk at a
+    // time.
     const confirmed = (hash: Hash) => waitFor(`the confirmation of ${hash}`, 180_000, async () =>
       (await ctx.zenon.ledger.getAccountBlockByHash(hash))?.confirmationDetail ?? undefined)
     const publish = async (tx: AccountBlockTemplate, key: KeyPair) => {
@@ -1287,9 +1291,14 @@ async function spvVault(ctx: Ctx) {
       "tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "360",
     ])
     assert.equal(grown.tip, 489)
-    const seventh = await startRelayer(firstRelayer, [mainNode])
-    await recordProposal("a chain in two chunks", await seventh.next("present 367 headers", submitted("advance", 170)))
+    const seventh = await startRelayer(firstRelayer, [mainNode], GATEWAY_DEV2_URL)
+    const long = await seventh.next("present 367 headers", submitted("advance", 170))
     assert.deepEqual(await seventh.stop(), ["advance 170"])
+    // The run saw its call in the operator's executor, before Settlement held
+    // it in a batch.
+    await quiesce(ctx, 600_000)
+    await caughtUp(ctx, ctx.gateway, ctx.executor, "the domain's executor after the long call", 600_000)
+    await recordProposal("a chain in two chunks", long)
     const chunked = calls[calls.length - 1]
     const chunks = Math.ceil(chunked.payloadBytes / settlement.MaxChunkData)
     assert.deepEqual([chunked.method, chunked.evidenceBytes, chunks], ["advance_checkpoint", 2 + 44 * 367, 2])
