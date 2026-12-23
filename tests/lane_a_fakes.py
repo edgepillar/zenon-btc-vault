@@ -196,7 +196,7 @@ class FakeZenon:
         self.ptlc_id = PTLC_ID
         self.closings = 0
         self.changes = {}
-        self.down, self.znn = False, int(TERMS.znn_amount)
+        self.down, self.znn, self.last_words = False, int(TERMS.znn_amount), False
         # What the account can use for its blocks, and what a call that opens a lock costs of that.
         self.available, self.price = 220_500, 73_500
 
@@ -223,6 +223,10 @@ class FakeZenon:
 
     def come_back(self):
         self.down = False
+
+    def go_down_after_the_next_call(self):
+        """The chain takes the call, and the wallet does not hear of it."""
+        self.last_words = True
 
     def timestamp(self):
         if self.down:
@@ -262,6 +266,9 @@ class FakeZenon:
                 raise ZenonRefusal(f"The Zenon wallet refused {op}: no")
             self.closings += 1
             self.open, self.block = False, f"{op}-{self.closings}"
+            if self.last_words:
+                self.down, self.last_words = True, False
+                self.timestamp()
         return self.block
 
     def unlock(self, ptlc_id, secret):

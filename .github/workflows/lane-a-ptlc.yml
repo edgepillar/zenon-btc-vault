@@ -40,6 +40,10 @@ on:
       - mock_release.py
       - withdrawal_authorization.py
   workflow_dispatch:
+    inputs:
+      first_swap:
+        description: Play only random swaps, 40,000 of each kind from this seed on
+        default: ''
 
 permissions:
   contents: read
@@ -51,7 +55,7 @@ env:
 
 jobs:
   lane-a:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -206,7 +210,7 @@ jobs:
   # each party runs another as its own user. Nobody can skip the time until a
   # lock expires, so the swap without a payout has one of ten minutes.
   daemons:
-    if: github.repository == 'edgepillar/zenon-btc-vault' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'edgepillar/zenon-btc-vault' && !inputs.first_swap && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -263,3 +267,26 @@ jobs:
           wait "$restarts"
           wait "$offline"
           wait "$refund"
+
+  swaps:
+    if: github.repository == 'edgepillar/zenon-btc-vault' && inputs.first_swap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Play random swaps that the other jobs do not play
+        shell: bash
+        env:
+          FIRST_SWAP: ${{ inputs.first_swap }}
+          PART: ${{ matrix.part }}
+        run: |
+          [[ "$FIRST_SWAP" =~ ^[1-9][0-9]{3,11}$ ]]
+          export LANE_A_SWAPS=4000 LANE_A_FIRST_SWAP=$((FIRST_SWAP + 4000 * PART))
+          grep -o '^class [A-Za-z]*Tests' tests/test_lane_a_world.py | cut -d ' ' -f 2 |
+            xargs -P 4 -I KIND timeout --kill-after=10s 20m python3 -B -m unittest tests.test_lane_a_world.KIND

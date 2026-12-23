@@ -371,7 +371,7 @@ depositor that offered 5 percent more would have gained a quarter of the vault.
 The payout therefore offers at least a hundredth of the vault for the last block
 before the refund, and a quarter of that with each block more. A block has room
 for some 4,500 payouts, so the places in all of them cost about sixty times the
-vault. A depositor would have to use them against more than a hundred swaps at
+vault. A depositor would have to use them against more than sixty such swaps at
 once to gain from that. The first offer is a small share, one part in 6,400
 while four blocks remain.
 [Checks](../lane_a/timing.py) ·
@@ -447,14 +447,15 @@ reclaims the ZNN and has both sides. Three rules stand against that:
   the lock expires. A payout that outbids this is in a block by then, unless the
   price has risen almost fourfold.
 
-One case remains: the price has risen that much and stays there for hours, the
-payout pays all but the least output, and no peer of the depositor has it. Then
-the depositor loses the vault. The counterparty has its ZNN back and little of
-the vault, unless it can mine a block itself. An honest counterparty can end
-there too. The whole vault does not pay for a place until the lock has expired,
-and a crash has cost the depositor's node its mempool, since peers do not tell a
-node about an old payment again. The outcome of the counterparty then names the
-payout, and the operators have to settle that.
+One case remains. The price has risen that much and stays there for hours, the
+payout pays all but the least output, and the depositor does not see it: no peer
+of its node has it, or the node was down when they heard of it or has crashed
+before the program looked. Peers do not tell a node about an old payment again.
+Then the depositor loses the vault. The counterparty has its ZNN back and little
+of the vault, unless it can mine a block itself. An honest counterparty can end
+there too, if the whole vault does not pay for a place until the lock has
+expired. Its outcome then names the payout, and the operators have to settle
+that.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
 These rules need a depositor that stays. One that is away until the last hours
@@ -475,6 +476,17 @@ The program remembers a payout that its node has shown it. If its Zenon node is
 down at that time, it sends the refund when that opens, and still claims the ZNN
 once the node is back. When the ZNN are in the depositor's account, it sends no
 refund any more, also after a crash.
+
+A claim can reach the network although the node fails before the wallet knows.
+So when a block holds the refund, the program still asks what became of the
+lock. While that is open an earlier claim can come through, and the program
+waits, at the longest until the lock expires. If the ZNN have come as well, the
+outcome names both, and the operators have to settle that.
+
+The other way round, a depositor that is away until the lock has expired leaves
+the ZNN there, although a block holds the payout. Only the counterparty can take
+them back then. Its program does that, also when it is started again later, and
+its outcome names the payout.
 
 A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its
@@ -527,7 +539,14 @@ when that hurts most, while the price rises up to fourfold, and up to tenfold
 where a miner's node is the depositor's peer. The other party must keep one
 side. The programs from before the last of the rules above lose about one in 25
 of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
-always the same ones.
+always the same ones. On request it plays 40,000 others of each. The first
+600,000 of those showed two gaps: a depositor whose claim had come through while
+its Zenon node failed told only of its refund, and a counterparty left its ZNN
+in an expired lock when the depositor had been away. Nine more ended in a way
+that the tests had not foreseen. Five never began, because blocks came too
+quickly. In one, three blocks within seconds let the refund open before the
+payout could raise its fee. In the other three the depositor lost both sides, in
+the case that remains above.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
