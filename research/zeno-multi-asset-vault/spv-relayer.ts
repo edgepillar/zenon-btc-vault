@@ -16,8 +16,8 @@
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
 // several nodes, a spent gas budget, a vault that is running out of storage
 // quota, a domain whose submissions are paused or whose inputs no executor
-// settles, an own executor that shows no state, or, for a relayer that keeps
-// running, a failed round. While Settlement takes no calls, the loop sends
+// settles, one of two sources that shows no state, or, for a relayer that
+// keeps running, a failed round. While Settlement takes no calls, the loop sends
 // none and waits for the Momentum at which it takes them again. A gas budget
 // withholds calls while the calls in its window have used its limit, except
 // an answer to a proposal or a best tip that the node's chain does not hold:
@@ -69,9 +69,10 @@ export interface VaultView {
   // past the quota fails.
   quota?: { purchased: number; used: number }
   domain?: DomainView
-  // Why the state comes from settled batches alone although the operator
-  // runs an executor, which would show it earlier.
+  // Where the operator runs an executor beside the relayer: why the state
+  // comes from settled batches alone, or why the domain's gateway shows none.
   executor?: string
+  gateway?: string
 }
 
 export type ActionKind =
@@ -413,6 +414,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         current.set("unsettled", `The domain's inputs have waited for a batch since Momentum ${waitingSince}`)
       }
       if (view.executor !== undefined) current.set("executor", view.executor)
+      if (view.gateway !== undefined) current.set("gateway", view.gateway)
       let submitted = submits(decision) && closed === undefined
       if (submitted && budget !== undefined) {
         budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)

@@ -8,8 +8,8 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, loadSpent, parseConfig, prepare, proven, saveSpent,
-  sendAlert, type ServiceConfig,
+  AlertOutbox, ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare, proven,
+  saveSpent, sendAlert, type ServiceConfig, type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
 
@@ -111,6 +111,25 @@ test("takes a state that Settlement does not hold only from the own executor", (
   // Its proofs still have to show the leaves that the view needs.
   assert.throws(() => proven(newer, 2, "a leaf", true), /a leaf is not verified/)
   assert.throws(() => proven({ ...newer, check: { ...newer.check, pathsChecked: false } }, 1, "a leaf", true), /not verified/)
+})
+
+test("decides from the newer of the own executor's state and Settlement's, or from the one that is there", () => {
+  const at = (checkpoint: number, batch: bigint): PromiseSettledResult<StateRead> => ({
+    status: "fulfilled",
+    value: { view: { checkpoint, checkpointHash: null, bestHash: null, bestWork: null, proposals: [], momentum: 300n }, batch },
+  })
+  const down = (reason: string): PromiseSettledResult<StateRead> => ({ status: "rejected", reason: new Error(reason) })
+  const seen = (own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>) => {
+    const { checkpoint, executor, gateway } = newestView(own, settled)
+    return [checkpoint, executor, gateway]
+  }
+  assert.deepEqual(seen(at(2, 8n), at(1, 7n)), [2, undefined, undefined])
+  assert.deepEqual(seen(at(2, 7n), at(1, 7n)), [2, undefined, undefined])
+  const older = "The own executor shows no newer state: it is at batch 6, and Settlement holds 7"
+  assert.deepEqual(seen(at(2, 6n), at(1, 7n)), [1, older, undefined])
+  assert.deepEqual(seen(down("gone"), at(1, 7n)), [1, "The own executor shows no newer state: gone", undefined])
+  assert.deepEqual(seen(at(2, 8n), down("gone")), [2, undefined, "The domain's gateway shows no state: gone"])
+  assert.throws(() => newestView(down("gone"), down("both gone")), /both gone/)
 })
 
 test("tells why Settlement takes no calls and since when inputs wait", () => {

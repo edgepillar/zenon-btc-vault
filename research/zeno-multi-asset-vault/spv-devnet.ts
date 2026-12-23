@@ -282,6 +282,7 @@ async function spvVault(ctx: Ctx) {
   const contract = vault.contractId.toString()
   assert.match(contract, /^[0-9a-f]{64}$/)
   const calls: CallRecord[] = []
+  const tracked: Tracked[] = []
 
   const call = async (
     caller: KeyPair, method: string, args: Args,
@@ -294,13 +295,15 @@ async function spvVault(ctx: Ctx) {
     const { hash } = await send(caller, tx)
     const code = expected.abortCode ?? 0
     const label = code === 0 ? method : `${method}, expected code ${code}`
-    const receipt = await track(ctx, label, hash, (r) => {
+    const following = track(ctx, label, hash, (r) => {
       expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contract)
       assert.equal(r.receipt.abortCode, code)
       if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
       assert.equal(r.outbox.length, expected.outbox ?? 0)
-    }).at("latest")
+    })
+    tracked.push(following)
+    const receipt = await following.at("latest")
     const record: CallRecord = {
       method, caller: caller.address.toString(), evidenceBytes: (expected.evidence?.length ?? 0) / 2,
       payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
@@ -1208,12 +1211,13 @@ async function spvVault(ctx: Ctx) {
     })
 
     // The operator now runs an executor of its own, which is no member of the
-    // executor set and settles nothing. Then the domain's only executor
-    // stops. Settlement goes on taking calls, but its newest state stays the
-    // one of the last batch. A miner uses that time and proposes block 120
-    // from a private branch. The sixth run sees the proposal in its own
-    // executor's state, replaces it with public block 122 and finalizes that
-    // one after its delay, while Settlement still holds block 119.
+    // executor set and settles nothing. Then the domain's only executor and
+    // its gateway stop, once nothing in the flow asks that gateway any more.
+    // Settlement goes on taking calls, but its newest state stays the one of
+    // the last batch. A miner uses that time and proposes block 120 from a
+    // private branch. The sixth run sees the proposal in its own executor's
+    // state, replaces it with public block 122 and finalizes that one after
+    // its delay, while Settlement still holds block 119.
     await compose("start", "executor-b")
     const ownExecutor = await serviceContainer("executor-b")
     await startExecutor(ownExecutor)
@@ -1223,7 +1227,7 @@ async function spvVault(ctx: Ctx) {
     })
     await caughtUp(ctx, ownGateway, ownExecutor, "the operator's executor", 600_000)
     await quiesce(ctx, 600_000)
-    await docker("stop", ctx.executor)
+    for (const each of tracked) await each.at("finalized")
     const before = await checkpoint()
     const unwatched = await python<PrivateBranch>([
       "tests.regtest_vault_spv_core", "private", ...node, "--base", "119", "--blocks", "8",
@@ -1231,6 +1235,8 @@ async function spvVault(ctx: Ctx) {
     assert.equal(unwatched.tip, 127)
     const unseen = await prove("advance_checkpoint")
     const unseenData = prepareCall(vault.iface, "advance_checkpoint", [Buffer.from(unseen.evidence, "hex")])
+    const domainGateway = await serviceContainer("gateway")
+    await docker("stop", ctx.executor, domainGateway)
     const { hash: attack } = await send(user, api.callL2(DOMAIN_ID, vault.contractId, PLASMA_LIMIT, unseenData))
     const attacked = track({ ...ctx, gateway: ownGateway }, "a proposal while nothing settles", attack, (r) =>
       expectStatus(r, "SUCCESS"))
@@ -1247,15 +1253,17 @@ async function spvVault(ctx: Ctx) {
     const quiet = await sixth.next("find nothing to submit", idle)
     assert.equal(quiet.checkpoint, 122)
     assert.deepEqual(await sixth.stop(), ["replace 122", "finalize 122"])
-    assert.deepEqual(await checkpoint(), before, "Settlement holds a new batch although no executor could settle one")
     const domain = await api.getDomainInfo(DOMAIN_ID)
-    assert.ok(domain !== null && domain.backlogSinceHeight > 0)
+    assert.ok(domain !== null && domain.inputCursor !== null && domain.backlogSinceHeight > 0)
+    assert.equal(domain.inputCursor.nextBatchId, before.batch + 1, "Settlement holds a batch that no executor could settle")
     const outage = { settled: before, attack: attack.toString(), backlogSince: domain.backlogSinceHeight }
     console.log("SPV_VAULT_OUTAGE", JSON.stringify(outage))
     // Once the domain's executor is back it settles the same calls with the
     // same results.
+    await docker("start", domainGateway)
     await startExecutor(ctx.executor)
     await quiesce(ctx, 600_000)
+    await caughtUp(ctx, ctx.gateway, ctx.executor, "the domain's executor", 600_000)
     advanced("the answer without a settled batch", 122)
     await expectKept("the outage", 122, {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 119: false, 120: false, 122: true,
@@ -1365,16 +1373,19 @@ async function spvVault(ctx: Ctx) {
       }
     }
     // The down node raised one alert in each of the first three runs of the
-    // first instance, and the sixth raised one once an input had waited for a
-    // batch for a whole delay. The operator's webhook received those four and
-    // the second instance's two, each on its first attempt, with the token and
-    // the instance's own source.
+    // first instance. The sixth raised one for the domain's gateway and one
+    // once an input had waited for a batch for a whole delay. The operator's
+    // webhook received those five and the second instance's two, each on its
+    // first attempt, with the token and the instance's own source.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
     const unsettled = {
       key: "unsettled", state: "raised",
       message: `The domain's inputs have waited for a batch since Momentum ${outage.backlogSince}`,
     }
-    assert.deepEqual(firstRelayer.alerts, [down, down, down, unsettled])
+    const silent = firstRelayer.alerts[3]
+    assert.deepEqual([silent.key, silent.state], ["gateway", "raised"])
+    assert.match(silent.message, /^The domain's gateway shows no state: /)
+    assert.deepEqual(firstRelayer.alerts, [down, down, down, silent, unsettled])
     const delivered = deliveries.slice(1)
     assert.equal(delivered.length, firstRelayer.alerts.length + secondRelayer.alerts.length)
     for (const service of instances) {
@@ -1391,7 +1402,7 @@ async function spvVault(ctx: Ctx) {
     const rounds = firstRelayer.rounds
     const lastDown = rounds.length - rounds.slice().reverse().findIndex((round) => round.alerts.includes("node-2-failed"))
     assert.ok(rounds.slice(0, lastDown).every((round) => round.alerts.join() === "node-2-failed"))
-    assert.ok(rounds.slice(lastDown).every((round) => round.alerts.every((key) => key === "unsettled")))
+    assert.ok(rounds.slice(lastDown).every((round) => round.alerts.every((key) => key === "unsettled" || key === "gateway")))
 
     const receipt = JSON.stringify({
       schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,

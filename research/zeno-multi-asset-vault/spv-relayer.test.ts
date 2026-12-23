@@ -310,18 +310,19 @@ test("sends nothing while Settlement takes no calls and goes on when it does", a
   assert.deepEqual(rounds.map((r) => [r.gasUsed, r.alerts]), [[null, ["paused"]], [7, []], [null, ["paused"]], [7, []]])
 })
 
-test("raises unsettled once an input has waited for a whole delay, and an own executor's fault", async () => {
+test("raises unsettled once an input has waited for a whole delay, and a source's fault", async () => {
   const unsettled = "The domain's inputs have waited for a batch since Momentum 290"
   const waiting = (momentum: bigint) => view({ momentum, domain: { waitingSince: 290n } })
   const { io, events } = scripted(
-    [waiting(319n), waiting(320n), view({ executor: "it lags" }), view({ domain: {} })],
-    [decision("idle"), decision("idle"), decision("idle"), decision("idle")],
+    [waiting(319n), waiting(320n), view({ executor: "it lags" }), view({ gateway: "it is down" }), view({ domain: {} })],
+    [decision("idle"), decision("idle"), decision("idle"), decision("idle"), decision("idle")],
   )
   let seen = 0
-  await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 4 })
+  await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 5 })
   assert.deepEqual(events, [
     "sleep 5", `raised unsettled: ${unsettled}`, "sleep 5",
-    "raised executor: it lags", `cleared unsettled: ${unsettled}`, "sleep 5", "cleared executor: it lags",
+    "raised executor: it lags", `cleared unsettled: ${unsettled}`, "sleep 5",
+    "raised gateway: it is down", "cleared executor: it lags", "sleep 5", "cleared gateway: it is down",
   ])
 })
 

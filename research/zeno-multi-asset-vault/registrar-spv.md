@@ -1391,7 +1391,8 @@ an alert about a node, a spent gas budget, a vault with less storage quota left
 than its next call can need, where the caller sets a limit, a vault with less
 storage quota left than the limit, `paused` while Settlement takes no calls,
 `unsettled` once an input has waited for a batch for a whole checkpoint delay,
-and `executor` while the operator's own executor shows no newer state. While
+and, beside an executor of the operator's own, `executor` while that one shows
+no newer state and `gateway` while the domain's gateway shows none. While
 Settlement takes no calls the loop sends none, and it wakes at the Momentum at
 which a pause of submissions ends. Each round reports the quota left when the
 view carries it. A budget counts each call's gas over a window, such as a day.
@@ -1565,25 +1566,25 @@ Settlement may not hold yet, and decides from it unless it is older. Its proofs
 are checked against its own root, and a batch that it cuts again between the
 reads is read again. That executor and its gateway are as much the operator's as
 the service and its Bitcoin nodes, so the relayer trusts them as it trusts
-those, and reads settled batches alone while they fail. Where the domain keeps
-storage quotas, the round also reads the vault's quota at that batch, bought and
-used, proven through the five leaves of its contract view; a storage alert on a
-domain without quotas ends the service with 78. A call that writes new storage
-past the quota fails, and the alert gives the operator time to buy more first;
-until then the loop presents its chain alone. A call counts once Settlement
-accepts it and either the operator's own executor has run it or the gateway
-verifies its receipt for the vault, and the budget also counts a call that
-reverts. After each round, before it reports the round, the service replaces the
-budget's file in one rename. A restart, even after a crash, therefore keeps
-every call that a reported round made. It hands each alert to the alert command
-as one line of JSON on standard input, and kills a command that takes more than
-a minute. An alert that the command does not take stays in an outbox, in order,
-and the service tries it again before each round and before it stops. A webhook
-that is down therefore delays the alerts but does not fail the round, and the
-outbox keeps the last 100. The service keeps running through failed rounds,
-finishes a call it has sent, and stops between rounds on SIGTERM or SIGINT. It
-prints each round, call and alert, and each alert that could not be delivered,
-as a line of JSON after a marker.
+those. While either source is down it goes on with the other. Where the domain
+keeps storage quotas, the round also reads the vault's quota at that batch,
+bought and used, proven through the five leaves of its contract view; a storage
+alert on a domain without quotas ends the service with 78. A call that writes
+new storage past the quota fails, and the alert gives the operator time to buy
+more first; until then the loop presents its chain alone. A call counts once
+Settlement accepts it and either the operator's own executor has run it or the
+gateway verifies its receipt for the vault, and the budget also counts a call
+that reverts. After each round, before it reports the round, the service
+replaces the budget's file in one rename. A restart, even after a crash,
+therefore keeps every call that a reported round made. It hands each alert to
+the alert command as one line of JSON on standard input, and kills a command
+that takes more than a minute. An alert that the command does not take stays in
+an outbox, in order, and the service tries it again before each round and before
+it stops. A webhook that is down therefore delays the alerts but does not fail
+the round, and the outbox keeps the last 100. The service keeps running through
+failed rounds, finishes a call it has sent, and stops between rounds on SIGTERM
+or SIGINT. It prints each round, call and alert, and each alert that could not
+be delivered, as a line of JSON after a marker.
 [`spv-relayer-service.test.ts`](spv-relayer-service.test.ts) checks the
 configuration, the checkpoint read before and after the first finalization, the
 key file with its password file or credential, `--check` and exit status 78, the
@@ -1763,15 +1764,15 @@ of the release workflow ran the flow on the older devnet of the
    delay.
 9. The flow starts a second executor with its own gateway, as an operator would
    beside its relayer. It is no member of the executor set, so it runs every
-   input and settles nothing. Then the flow stops the domain's executor. The
-   `private` stage mines eight blocks above block 119, and the depositor's
-   account proposes private block 120, which Settlement takes although no batch
-   follows. The `public` stage extends the public chain to 129. The first
-   instance, started for a sixth run with the second executor's gateway, sees
-   the proposal, replaces it with public block 122 and finalizes that block
-   after its delay. The newest batch in Settlement is still the one from before.
-   The flow starts the domain's executor again, which settles the same calls
-   with the same results.
+   input and settles nothing. Then the flow stops the domain's executor and its
+   gateway. The `private` stage mines eight blocks above block 119, and the
+   depositor's account proposes private block 120, which Settlement takes
+   although no batch follows. The `public` stage extends the public chain to
+   129. The first instance, started for a sixth run with the second executor's
+   gateway, sees the proposal, replaces it with public block 122 and finalizes
+   that block after its delay. The newest batch in Settlement is still the one
+   from before. The flow starts the domain's executor and gateway again, and the
+   executor settles the same calls with the same results.
 10. The `extend` stage mines 360 more blocks, up to 489, and the flow starts the
     first instance for a seventh run, with the domain's gateway alone. It
     presents the 367 headers above block 122 in one call, whose 16 KB go to
@@ -1795,8 +1796,9 @@ The flow then requires that:
 - every request to the webhook carried the token, the failure unit's alert
   was the only one after the refused start, and no alert waited in the
   outbox;
-- the sixth run raised `unsettled` once an input had waited for a batch for 30
-  Momentums, and no other round of the last four runs raised an alert;
+- the sixth run raised `gateway` at once and `unsettled` once an input had
+  waited for a batch for 30 Momentums, and no other round of the last four runs
+  raised an alert;
 - while the domain's executor was down, Settlement held no new batch, and once
   it was back, the vault's checkpoint was block 122;
 - the vault's best tip after the seventh run is block 489;

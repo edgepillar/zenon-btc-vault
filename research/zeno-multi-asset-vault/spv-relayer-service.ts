@@ -201,6 +201,32 @@ class RecutError extends Error {}
 const passes = (error: unknown) =>
   error instanceof StaleAnswerError || error instanceof NotFoundError || error instanceof RecutError
 
+// The vault's state at one batch.
+export interface StateRead {
+  view: VaultView
+  batch: bigint
+}
+
+const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+// The newest state of the two that the relayer read: its own executor's at
+// that executor's newest batch, and Settlement's from the domain's gateway.
+// The own executor is as much the operator's as this service and its Bitcoin
+// nodes, so its state needs no root in Settlement, but it must not be older.
+// One of the two may be missing.
+export function newestView(own: PromiseSettledResult<StateRead>, settled: PromiseSettledResult<StateRead>): VaultView {
+  if (own.status === "fulfilled") {
+    if (settled.status === "rejected") {
+      return { ...own.value.view, gateway: `The domain's gateway shows no state: ${message(settled.reason)}` }
+    }
+    if (own.value.batch >= settled.value.batch) return own.value.view
+  }
+  if (settled.status === "rejected") throw settled.reason
+  const { view, batch } = settled.value
+  const why = own.status === "rejected" ? message(own.reason) : `it is at batch ${own.value.batch}, and Settlement holds ${batch}`
+  return { ...view, executor: `The own executor shows no newer state: ${why}` }
+}
+
 // What Settlement says about the domain, from its record and the pause for
 // all domains at the node's frontier. A submit pause ends by itself, and the
 // administrator can lift it before; a paused status has no end of its own.
@@ -385,25 +411,33 @@ async function service(configPath: string): Promise<void> {
   await zenon.initialize(config.zenon.node)
   // Where the vault's state comes from: the domain's gateway at the newest
   // batch that Settlement holds, or the one beside the operator's own
-  // executor at that executor's newest batch.
+  // executor at that executor's newest batch. With both the relayer goes on
+  // while either is down, and connects to it once it answers.
   interface Source {
     gateway: GatewayClient
     contracts: ContractsProfile
     tag: "latest" | "pending"
   }
-  const connect = async (url: string, tag: Source["tag"]): Promise<Source> => {
-    const gateway = await GatewayClient.connect(url, {
+  const beside = config.zenon.executor !== undefined
+  const sources = new Map<Source["tag"], Source>()
+  const source = async (tag: Source["tag"]): Promise<Source> => {
+    const known = sources.get(tag)
+    if (known !== undefined) return known
+    const gateway = await GatewayClient.connect(tag === "latest" ? config.zenon.gateway : config.zenon.executor ?? "", {
       settlement: nodeSettlementSource(zenon.ledger), sends: nodeSendSource(zenon.ledger),
     })
-    return { gateway, contracts: await gateway.contracts(config.zenon.domainId), tag }
+    const contracts = await gateway.contracts(config.zenon.domainId)
+    if (config.storageAlert !== undefined && !contracts.features.storageQuota) {
+      throw new ConfigError(`Domain ${config.zenon.domainId} keeps no storage quotas, so the storage alert cannot apply`)
+    }
+    const connected: Source = { gateway, contracts, tag }
+    sources.set(tag, connected)
+    return connected
   }
-  const domainSource = await connect(config.zenon.gateway, "latest")
-  if (config.storageAlert !== undefined && !domainSource.contracts.features.storageQuota) {
-    throw new ConfigError(`Domain ${config.zenon.domainId} keeps no storage quotas, so the storage alert cannot apply`)
-  }
-  // The own executor may start later or fail, and the relayer goes on without
-  // it.
-  let ownSource: Source | undefined
+  const reached = await Promise.allSettled([source("latest"), ...(beside ? [source("pending")] : [])])
+  const faults = reached.flatMap((result) => result.status === "rejected" ? [result.reason as unknown] : [])
+  const wrong = faults.find((fault) => fault instanceof ConfigError)
+  if (wrong !== undefined || faults.length === reached.length) throw wrong ?? faults[0]
 
   let stopping = false
   const wakers = new Set<() => void>()
@@ -462,11 +496,12 @@ async function service(configPath: string): Promise<void> {
   }
   // Every leaf of one view comes from the batch of its first read, so a call
   // that the executor includes between the reads cannot mix two states.
-  const viewOf = async (source: Source): Promise<{ view: VaultView; batch: bigint }> => {
-    const first = await leaf(source, "checkpoint_fields", [], source.tag)
+  const viewOf = async (tag: Source["tag"]): Promise<StateRead> => {
+    const from = await source(tag)
+    const first = await leaf(from, "checkpoint_fields", [], tag)
     const at = first.batch
     const read = async (name: string, keys: number[] = []) => {
-      const { value, root } = await leaf(source, name, keys, at)
+      const { value, root } = await leaf(from, name, keys, at)
       if (root !== first.root) throw new RecutError(`Batch ${at} changed while the vault was read`)
       return value
     }
@@ -491,7 +526,7 @@ async function service(configPath: string): Promise<void> {
       }
       if (set >> 48n !== 0n) throw new Error("A proposal lies more than 48 blocks above the checkpoint")
     }
-    const bought = await quota(source, at)
+    const bought = await quota(from, at)
     const view = {
       ...(bought === undefined ? {} : { quota: bought }),
       checkpoint, checkpointHash: stored, bestHash, bestWork, proposals,
@@ -499,24 +534,11 @@ async function service(configPath: string): Promise<void> {
     }
     return { view, batch: at }
   }
-  // The newest state that the relayer can see. Its own executor is as much
-  // the operator's as this service and its Bitcoin nodes, so its state needs
-  // no root in Settlement.
   const view = async (): Promise<VaultView> => {
-    const settled = await viewOf(domainSource)
     const about = { domain: await domain() }
-    const url = config.zenon.executor
-    if (url === undefined) return { ...settled.view, ...about }
-    try {
-      ownSource ??= await connect(url, "pending")
-      const source = ownSource
-      const newest = await retried(() => viewOf(source))
-      if (newest.batch < settled.batch) throw new Error(`it is at batch ${newest.batch}, and Settlement holds ${settled.batch}`)
-      return { ...newest.view, ...about }
-    } catch (error) {
-      const why = error instanceof Error ? error.message : String(error)
-      return { ...settled.view, ...about, executor: `The own executor shows no newer state: ${why}` }
-    }
+    if (!beside) return { ...(await viewOf("latest")).view, ...about }
+    const [own, settled] = await Promise.allSettled([retried(() => viewOf("pending")), viewOf("latest")])
+    return { ...newestView(own, settled), ...about }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])
   const decide = async (args: string[]): Promise<Decision> => {
@@ -602,14 +624,18 @@ async function service(configPath: string): Promise<void> {
     // Otherwise the client checks the receipt against the batch that
     // Settlement holds, and says so once it holds one.
     const receipt = await settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
-      const own = await ownSource?.gateway.getReceipt(hash.toString()).catch(() => undefined)
+      const own = beside
+        ? await source("pending").then(({ gateway }) => gateway.getReceipt(hash.toString())).catch(() => undefined)
+        : undefined
       if (own !== undefined) return own.unverified
       try {
-        const { gateway } = domainSource
+        const { gateway } = await source("latest")
         const { unverified: answer } = await gateway.getReceipt(hash.toString())
         return answer.tag !== "pending" && await gateway.verifyReceipt(hash.toString(), answer) ? answer : undefined
       } catch (error) {
-        if (passes(error)) return undefined
+        // Beside an own executor the relayer can do without the domain's
+        // gateway.
+        if (beside || passes(error)) return undefined
         throw error
       }
     })
@@ -674,8 +700,7 @@ async function service(configPath: string): Promise<void> {
     keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
   })
   saveSpent(config.budget.state, budget.spent)
-  domainSource.gateway.close()
-  ownSource?.gateway.close()
+  for (const { gateway } of sources.values()) gateway.close()
   if (outbox.pending.length > 0) await deliver()
   console.log("SPV_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
 }
