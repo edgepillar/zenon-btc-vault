@@ -647,6 +647,52 @@ fn a_tie_at_the_edge_cannot_deliver_as_the_checkpoint_moves() {
 }
 
 #[test]
+fn a_delivery_takes_one_header_fewer_than_a_call() {
+    // The public chain holds the refund at 108 and has run on to the edge.
+    // The vault delivers nothing over as many headers as a call carries, but
+    // an owner whose checkpoint lags that far can deliver over one fewer.
+    let mut domain = domain();
+    domain.set_plasma_limit(LONG_CALL);
+    let edge = FIRST_CHECKPOINT + REACH;
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let main = core("main_headers");
+    let txid = core_hash("funding_txid");
+    advance_past_maturity(&mut domain, &contract);
+    let admit = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, FUNDING_HEIGHT + 1),
+        &core("funding_proof"),
+    );
+    domain
+        .call_with_deposit(&contract, &relayer, "admit_funding", admission(alice.address(), &admit), ZNN, fee())
+        .assert_success();
+    register(&mut domain, &contract);
+    let record = evidence(
+        &heights(&main, FIRST_CHECKPOINT + 1, REFUND_HEIGHT + 6),
+        &core("refund_witness"),
+    );
+    domain
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    domain
+        .call(&contract, &alice, "claim_refund", (txid, 0u32, core_hash("refund_block"), revision))
+        .assert_success();
+    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    let public = extend(&heights(&main, 1, REFUND_HEIGHT + 6), (edge - REFUND_HEIGHT - 6) as u32);
+    at_momentum(&mut domain, CHECKPOINT_DELAY + DELIVERY_DELAY);
+    let deliver = |domain: &mut TestDomain, tip: usize| {
+        let evidence = evidence(&heights(&public, FIRST_CHECKPOINT + 1, tip), &core("refund_proof"));
+        let terms = (txid, 0u32, claim_input, evidence.as_slice());
+        (domain.call(&contract, &relayer, "approve_refund_delivery", terms), evidence.len())
+    };
+    deliver(&mut domain, edge).0.assert_error(&VaultError::DeliveryAtEdge);
+    let (receipt, bytes) = deliver(&mut domain, edge - 1);
+    report("core approve_refund_delivery, 369 headers", bytes, &receipt);
+}
+
+#[test]
 fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
     // A miner's branch holds the refund at 108, which the public chain
     // leaves out. A relayer presents the heavier public chain once after the
