@@ -299,7 +299,11 @@ jobs:
         with:
           go-version: '1.26.8'
           cache: false
-      - name: Run the SPV-checked vault and the gas probe on the pinned executor
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Run the SPV-checked vault, its relayer and the gas probe on the pinned executor
         shell: bash
         run: |
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
@@ -309,6 +313,9 @@ jobs:
           RANDOM_WORLDS=12 timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
           grep -q 'test result: ok. 32 passed' "$work/vault.log"
           grep -q 'test result: ok. 3 passed' "$work/vault.log"
+          # The standing relayer against the same contract. Always the same worlds, ten for each CPU.
+          seq 1 10 40 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_world \
+            "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 10 --first FIRST
           timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
           grep -q 'test result: ok. 4 passed' "$work/probe.log"
           grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'

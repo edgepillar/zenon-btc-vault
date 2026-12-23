@@ -1327,7 +1327,29 @@ and any other call waits, since it could only fail. An answer whose node's
 chain is heavier only beyond one payload carries headers up to the
 proposal alone and presents nothing, so it waits too.
 [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
-rounds. [`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
+rounds.
+
+[`spv_vault_world.py`](../../tests/spv_vault_world.py) plays the same loop and
+the same decisions against the contract on the executor. In its worlds blocks
+arrive at random, and a miner's branch outweighs the public chain for minutes
+at a time or ties it at the payload's edge. The miner's depositor forges a
+refund, strangers make short proposals, nodes lag or fail, and the relayer
+restarts, uses up its gas budget or finds the vault's quota used up. The miner
+has as much luck as leaves the relayer the time that it needs, its interval
+and 100 seconds for a round that has just begun and for a call. The relayer
+then has to do its duty in every world:
+
+- A best tip that is not on its nodes' chain gives way within that time to a
+  heavier chain that they show.
+- None of its calls fails unless another call came first.
+- The checkpoint stays on the public chain, and no forged refund goes out.
+- Once nobody disturbs any more, the checkpoint catches up.
+
+The `spv-vault` job of every pull request's checks plays forty of them, always
+the same ones. Each of the relayer's rules was broken once to see that they
+notice.
+
+[`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
 devnet, type-checks them on its packages and runs the relayer's tests. The
 release workflow runs it before the devnet flow, and
 [`check-relayer.sh`](check-relayer.sh) runs it in the `spv-relayer` job of
