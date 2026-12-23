@@ -368,6 +368,15 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual((outcome["status"], self.bitcoin.sent), ("claimed", []))
         self.assertIn("The lock has paid this party, so the vault is the counterparty's", self.reasons("WAITING"))
 
+    def test_a_wallet_that_cannot_tell_whether_the_lock_has_paid_does_not_keep_the_refund_back(self):
+        """A wallet from before that question refuses it. Waiting for it would leave the BTC to the counterparty once
+        the lock has expired."""
+        self.steps = self.refund_steps()
+        refusal = ZenonRefusal("The Zenon wallet refused payment: unknown request")
+        with patch.object(self.zenon, "payment", side_effect=refusal):
+            outcome = self.program().run()
+        self.assertEqual((outcome["status"], outcome["txid"]), ("refunded", refund(FIRST_FEE)))
+
     def test_it_does_not_go_on_with_a_node_that_lacks_its_refunds_key(self):
         """The refund could not be signed, and after the lock's expiry the counterparty would get the BTC."""
         self.bitcoin.lacks_keys = True

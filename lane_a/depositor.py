@@ -320,12 +320,13 @@ class Depositor:
 
     def paid(self):
         """The block with which the lock has paid this party, or None. That needs the secret, which only a payout with
-        this party's signature reveals. A Zenon node that is down cannot tell."""
+        this party's signature reveals. A wallet that cannot tell, because its node is down or it does not know the
+        question, must not keep the refund back."""
         if "round" not in self.record:
             return None
         try:
             return self.zenon.payment(self.record["ptlc_id"])
-        except OSError:
+        except (OSError, ZenonRefusal):
             return None
 
     def claim(self, block):
