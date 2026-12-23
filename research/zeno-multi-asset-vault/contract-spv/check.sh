@@ -2,7 +2,7 @@
 # Builds the SPV-checked vault with the Zeno SDK and executor that the
 # multi-asset handoff pins, then runs its executor tests, which print the
 # gas of every evidence-carrying call, and RANDOM_WORLDS random worlds of
-# each kind, 6 by default.
+# each kind, 6 by default, from the world RANDOM_FIRST on, 1 by default.
 # Usage: check.sh <work-dir>
 set -euo pipefail
 
