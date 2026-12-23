@@ -97,11 +97,18 @@ class Terms:
         return self.vault_sats - TAPROOT_DUST_SATS
 
     def payout_floor(self, blocks_left):
-        """The least that the payout offers when so many blocks can still come before one that can hold the refund. The
-        depositor can open the lock as soon as it sees the payout, and gains the vault if none of these blocks takes
-        it. It could buy all other places in them. A block has room for some 4,500 payouts, so these places then cost
-        many times what the vault holds, however large it is."""
-        return self.vault_sats // 100 >> 2 * max(0, blocks_left - 1)
+        """The least that the payout offers when so many blocks can still come before one that can hold the refund: a
+        quarter of the vault for the last of them, and a sixteenth of that with each block more.
+
+        The depositor can open the lock as soon as it sees the payout, and gains the vault if none of these blocks takes
+        it. So the last one is worth a lot, also if no node knows what a place costs. The depositor could buy all other
+        places in a block, or offer the vault to a miner that leaves the payout out. A block has room for some 4,500
+        payouts, and a miner that takes a quarter of the vault now does better than one that waits for all of it, unless
+        it finds more than every fourth block.
+
+        Once the refund can come, a hostile depositor's is there, and the payout has to outbid that, whatever it pays.
+        An honest depositor has opened the lock and sends none. So then there is no such share."""
+        return self.vault_sats // 4 >> 4 * (blocks_left - 1) if blocks_left > 0 else 0
 
     @property
     def signing_limit(self):
@@ -542,13 +549,19 @@ class ChainWatch:
 
 def first_fee(rpc, agreed, vsize, blocks):
     """What a payout or a refund starts with: the agreed fee or, if it is higher, the one that the node expects a
-    transaction of this size to need for a place in the next `blocks`. A node that has seen too few payments cannot
-    tell, and one that takes only blocks from its peers refuses to. Neither may keep a refund back."""
-    try:
-        feerate = rpc.call("estimatesmartfee", blocks).get("feerate", 0)
-    except RegtestError:
-        feerate = 0
-    return max(agreed, ceil(vsize * feerate * COIN / 1_000))
+    transaction of this size to need for a place in the next `blocks`.
+
+    The node has two estimators, and answers with the lower one unless it is asked for one of them. The first looks at
+    past blocks, and learns of a jump of the price some five blocks later. The second looks at the mempool. It sees the
+    jump at once, but when a block has just emptied the mempool, it takes a place for cheap. So the higher one counts.
+    A node that has seen too few payments cannot tell, and one that takes only blocks from its peers refuses to. Neither
+    may keep a refund back."""
+    feerates = [0]
+    for estimator, mode in ("block_policy", "economical"), ("mempool_policy", "conservative"):
+        with suppress(RegtestError):
+            answer = rpc.call("estimatesmartfee", blocks, mode, {"fee_rate_estimator": estimator})
+            feerates.append(answer.get("feerate", 0))
+    return max(agreed, ceil(vsize * max(feerates) * COIN / 1_000))
 
 
 def version_to_send(program, name, sign, next_fee, *, at_once=False):

@@ -288,9 +288,12 @@ class Counterparty:
     def send_payout(self, vault):
         """Gives the payout with its fee child to the node, also again: the node may have lost them, or not have told
         its peers. If it has the payout no more, because its mempool is full or a refund has taken the payout's place,
-        the fee rises at each look."""
+        the fee rises at each look. It also rises at once when a place now costs a quarter more than the last offer,
+        since each of the few blocks before the refund counts."""
+        offers = self.record.get("children")
+        outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"]
         child = version_to_send(self, "children", self.sign_child, lambda last: self.next_fee(vault, last),
-                                at_once=self.dropped)
+                                at_once=self.dropped or outpaced)
         sent, self.dropped = self.record.get("sent"), False
         if not sent:
             # Recorded first: after a crash the secret counts as public.
@@ -318,9 +321,9 @@ class Counterparty:
     def next_fee(self, vault, last):
         """What the payout offers at first, or after the fee `last`: twice as much, or what the node expects for a place
         in the blocks that are left before one can hold the refund, and never less than a share of the vault that grows
-        towards the last of them. In that one the payout can cost all but the least output, because it may not get
-        another chance: the depositor signs the refund alone, and can give it a child so large that no payout outbids
-        both."""
+        towards the last of them. For that one it offers a quarter of the vault at least, and at most all but the least
+        output, because it may not get another chance: the depositor signs the refund alone, and can give it a child so
+        large that no payout outbids both."""
         left = REFUND_DELAY if vault is None else vault.height + REFUND_DELAY - 1 - self.watch.tip
         limit = self.terms.fee_limit if left > 1 else self.terms.last_fee
         return min(max(2 * last, self.first_fee(left), self.terms.payout_floor(left)), limit)

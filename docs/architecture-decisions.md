@@ -360,20 +360,27 @@ payout that a vault of 5,000 sats can pay for, and a block took the refund
 alone. So the payout has to be in a block before that. Four blocks remain after
 its first sending, or three if the depositor signs as late as it can. With each
 of them that leaves the payout out its fee at least doubles, unless they come
-within seconds of each other. In the last one the payout may cost all of the
-vault but the 330 sats of the least output.
+within seconds of each other. For the last one it offers a quarter of the vault
+at least, and at most all of it but the 330 sats of the least output.
 
 The depositor could also buy these blocks. It has the ZNN as soon as it sees the
 payout, and gains the vault if the refund comes first. What all the places in a
 block cost does not depend on the vault, so for a large one that would pay. In a
-regtest with a vault of 1 BTC the payout offered up to 8 sats per vB, and a
+regtest with a vault of 1 BTC the payout once offered up to 8 sats per vB, and a
 depositor that offered 5 percent more would have gained a quarter of the vault.
-The payout therefore offers at least a hundredth of the vault for the last block
-before the refund, and a quarter of that with each block more. A block has room
-for some 4,500 payouts, so the places in all of them cost about sixty times the
-vault. A depositor would have to use them against more than sixty such swaps at
-once to gain from that. The first offer is a small share, one part in 6,400
+The payout's offers therefore follow the vault: the quarter for the last block
+before the refund, and a sixteenth of that with each block more. A block has
+room for some 4,500 payouts, so the places in all of these blocks cost about
+1,200 times the vault. The first offer is a small share, one part in 16,384
 while four blocks remain.
+
+It could also pay miners for leaving the payout out, since the refund's fee can
+be nearly the whole vault, and costs the depositor nothing if the payout comes
+first. A miner that takes the quarter for the last block does better than one
+that waits for that fee, unless it finds more than every fourth block. Against a
+larger pool, or several that act together, the quarter does not help. An honest
+counterparty almost never pays it. Three blocks in a row would have to leave out
+a payout that offers what a place costs.
 [Checks](../lane_a/timing.py) ·
 [Reorganizations](../tests/regtest_lane_a_timing.py) ·
 [A refund with a large child](../tests/regtest_lane_a_shut_out.py)
@@ -414,10 +421,22 @@ party's node expects that a place in the planned blocks costs more, the
 transaction starts with that instead. When this first fee would take more than
 half the vault, the counterparty does not send the payout.
 
+A node has two estimators for that price. One looks at past blocks and learns of
+a jump some five blocks later. The other looks at the mempool, which seems cheap
+when a block has just emptied it. Unless a program asks for one of them, the
+node answers with the lower one. In a regtest with full blocks a place cost 9.6
+sats per vB after a jump, and the node's answer was still 1.7. An earlier
+version relied on that answer. A depositor could hold its signature back until
+such a jump, and then the payout stayed out of all three blocks that were left.
+So the program asks for both and takes the higher one. After a fall it can pay
+too much for some hours, but not more than the price was before.
+[Check on a real node](../tests/regtest_lane_a_fee_jump.py)
+
 Fees rise when blocks pass without the transaction. Each doubles, or follows the
 node's estimate if that is higher, when a block from after its last sending
 leaves it out. The payout also offers a [share of the vault](#lane-a-disclosure)
-at least. The limit is half the vault. A node that was away reads many
+at least, and does not wait for a block when a place costs a quarter more than
+its last offer. The limit is half the vault. A node that was away reads many
 older blocks in a row, and those do not count. If the node has the payout no
 more, because its mempool is full or because the [refund](#lane-a-disclosure)
 pays more, the program does not wait for a block and doubles the fee at each
@@ -534,19 +553,21 @@ does with its node, wallet, signer or record, and so can the honest one against
 a hostile party. In the end both parties must have exchanged their sides or kept
 them. In another the machines are off for up to a day and a half, and nobody may
 pay miners much more than a place costs. In two others one party is hostile from
-the moment when both have signed. It gives what it can sign to whom it likes,
-when that hurts most, while the price rises up to fourfold, and up to tenfold
-where a miner's node is the depositor's peer. The other party must keep one
-side. The programs from before the last of the rules above lose about one in 25
-of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
-always the same ones. On request it plays 40,000 others of each. The first
-600,000 of those showed two gaps: a depositor whose claim had come through while
-its Zenon node failed told only of its refund, and a counterparty left its ZNN
-in an expired lock when the depositor had been away. Nine more ended in a way
-that the tests had not foreseen. Five never began, because blocks came too
-quickly. In one, three blocks within seconds let the refund open before the
-payout could raise its fee. In the other three the depositor lost both sides, in
-the case that remains above.
+the moment when both have signed. A counterparty gives what it can sign to whom
+it likes, when that hurts most, while the price rises up to fourfold, and up to
+tenfold where a miner's node is the depositor's peer. A depositor waits with its
+signature for a jump of up to sixtyfold, of which the nodes' estimators learn as
+late as real ones. The other party must keep one side. The programs from before
+the last of the rules above lose about one in 25 of the swaps with a hostile
+counterparty. CI plays 2,000 swaps of each kind, always the same ones. On
+request it plays 40,000 others of each. The first 600,000 of those showed two
+gaps: a depositor whose claim had come through while its Zenon node failed told
+only of its refund, and a counterparty left its ZNN in an expired lock when the
+depositor had been away. Nine more ended in a way that the tests had not
+foreseen. Five never began, because blocks came too quickly. In one, three
+blocks within seconds let the refund open before the payout could raise its fee.
+In the other three the depositor lost both sides, in the case that remains
+above.
 
 On the public Signet the programs have been through a swap in which
 [both restart](lane-a-signet-pilot.md#sixth-pilot), one that ends in the
