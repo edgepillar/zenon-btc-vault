@@ -33,6 +33,10 @@ Seven [Lane A Signet pilots](docs/lane-a-signet-pilot.md) ran the adaptor swap's
 
 Since the fourth pilot each party has had [a program of its own](docs/architecture-decisions.md#lane-a-operators) with its own Bitcoin node. In three of these runs both programs were killed on the way and finished the swap after a restart. In the fifth pilot the counterparty's was killed before it could send the payout, and both parties got back what they had put in. In the seventh each operator had a machine of its own and followed [the guide](docs/lane-a-two-machines.md).
 
+Random swaps run both programs in memory in a [small simulated world](tests/lane_a_world.py) with a clock, mempools and a price for a place in a block. Programs and nodes fail there, prices jump, both chains drop blocks, and in some swaps one party turns hostile. CI plays 10,000 of them when the programs change, and others on request.
+
+The [SPV-checked vault](research/zeno-multi-asset-vault/registrar-spv.md) is a multi-asset vault contract for Zeno that checks each Bitcoin fact from Bitcoin evidence itself, so anyone can relay that evidence. Its checkpoint moves in two steps, and a [standing relayer](research/zeno-multi-asset-vault/registrar-spv.md#standing-relayer) keeps it moving. It ran on the isolated devnet with evidence from a live Bitcoin Core node. In CI it runs in random worlds with a miner that has a branch of its own, and against 22,300 mainnet blocks under mainnet's difficulty rules. The design prices an attack on the checkpoint and lists what is still [open](research/zeno-multi-asset-vault/registrar-spv.md#open-items).
+
 The [Zeno contract authorization fixture](research/zeno-contract-authorization/README.md) uses a deployed immutable WASM contract on an isolated devnet. It verifies the stored Bitcoin target commitment under a selected Momentum checkpoint before mining the exact registered release on Bitcoin regtest.
 
 The [Zeno devnet batch experiment](research/zeno-batch-proof/README.md) captures three ordered calls in one batch and supplies the full transition to a Ziren execution-proof workflow.
