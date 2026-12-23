@@ -321,18 +321,26 @@ jobs:
           # The standing relayer against the same contract. Always the same worlds, ten for each CPU.
           seq 1 10 40 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_world \
             "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 10 --first FIRST
-          # Both again with mainnet's rules and blocks, whose difficulty changes.
+          # Both again with mainnet's rules and blocks, whose difficulty changes. The archive keeps the usual ones.
+          headers="$RUNNER_TEMP/mainnet-headers.bin"
           if [[ -n "$MAINNET_HEADERS" ]]; then
             [[ "$MAINNET_HEADERS" =~ ^[1-9][0-9]{0,7}\ [0-9a-f]{64}\ [1-9][0-9]{3,5}$ ]]
             read -r first parent number <<< "$MAINNET_HEADERS"
-            headers="$RUNNER_TEMP/mainnet-headers.bin"
             timeout 5m python3 -B -m vault_evidence.mainnet_headers "$first" "$parent" "$number" "$headers"
-            timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
-              "$work" "$headers" "$first" 1:400 8:2500 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
+          else
+            first=687456 number=24145 asset=17621056922-mainnet-headers.zip
+            curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 \
+              --output "$work/$asset" \
+              "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
+            echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" |
+              sha256sum --check --strict
+            unzip -p "$work/$asset" mainnet-headers.bin > "$headers"
           fi
+          timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
+            "$work" "$headers" "$first" 1:400 8:2500 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
           timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
           grep -q 'test result: ok. 4 passed' "$work/probe.log"
-          grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
+          grep -h 'GAS ' "$work/vault.log" "$work/history.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mainnet_headers
         with:

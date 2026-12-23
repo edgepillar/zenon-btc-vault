@@ -670,6 +670,16 @@ and the terms, logs and outcomes of the seventh's operators.
 [2026-12-22 two machines manifest](manifests/evidence-archive-manifest-2026-12-22-lane-a-two-machines.json) ·
 [2026-12-22 two machines checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-22-lane-a-two-machines)
 
+On 2026-12-23 a forty-sixth supplement added mainnet's headers 687,456 to
+711,600, 80 bytes each, and the log of the run that fetched them. It got them
+from a public node and checked that they follow each other, carry their work and
+change the difficulty as the rules say. The SPV vault's checks read them from
+here and
+[play them against the contract](../research/zeno-multi-asset-vault/registrar-spv.md#standing-relayer).
+Any node gives the same bytes with `getblockheader`.
+[2026-12-23 mainnet headers manifest](manifests/evidence-archive-manifest-2026-12-23-mainnet-headers.json) ·
+[2026-12-23 mainnet headers checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-23-mainnet-headers)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

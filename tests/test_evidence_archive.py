@@ -151,6 +151,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-22-lane-a-two-machines.json":
         ("2b8e300e2b8cb738db24a3263f9ce91b3d3c9f295cfd41c197791af77eb62521",
          "manifest-2026-12-22-lane-a-two-machines.json", "SHA256SUMS-2026-12-22-lane-a-two-machines"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-23-mainnet-headers.json":
+        ("f8fdce06c54ac6a0444817e88af6eb7983600e60bc40b54454f122655b8e43d8",
+         "manifest-2026-12-23-mainnet-headers.json", "SHA256SUMS-2026-12-23-mainnet-headers"),
 }
 
 

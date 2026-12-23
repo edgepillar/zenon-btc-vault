@@ -92,7 +92,7 @@ class History(Relayed):
     def __init__(self, seed, program, directory, chain, interval, refresh):
         super().__init__(seed, Vault(program, directory, chain.start, chain.time(chain.start)), chain, chain.start)
         self.nodes, self.interval, self.refresh = [Node(self), Node(self)], interval, refresh
-        self.moves, self.presented, self.storage_alert = 0, [], 2_000
+        self.moves, self.checked, self.presented, self.storage_alert = 0, chain.start, [], 2_000
         self.at(0, self.next_block)
 
     def next_block(self):
@@ -124,9 +124,9 @@ class History(Relayed):
     def check(self):
         """What the vault stores of its checkpoint is what the headers say."""
         height, chain = self.read["checkpoint"], self.public
-        if self.vault.leaf(0x12) is None:
+        if height == self.checked:
             return
-        self.moves += 1
+        self.moves, self.checked = self.moves + 1, height
         times = [chain.time(height - back) for back in range(ANCESTORS, -1, -1)]
         moved = int.from_bytes(self.vault.leaf(0x12)[20:24], "big")
         fields = pack(">8I", height, chain.bits(height), times[-1], chain.time(height - height % PERIOD),
@@ -135,9 +135,9 @@ class History(Relayed):
         assert self.vault.leaf(0x1f) == pack(">7I", *times[1:-3]), f"the checkpoint {height} has other ancestors"
         work = chain.work(height).to_bytes(32, "big")
         assert self.vault.leaf(0x11) == work, f"the checkpoint {height} has other work"
-        for kept in {height, height // KEPT * KEPT} - {chain.start}:
+        for kept in {height, max(height // KEPT * KEPT, chain.start)} - {chain.start}:
             stored = self.vault.leaf(0x1a, kept.to_bytes(4, "big"))
-            assert kept < chain.start or stored == chain.block(kept).hash, f"the vault has another block {kept}"
+            assert stored == chain.block(kept).hash, f"the vault has another block {kept}"
 
     def play(self):
         self.restart()
@@ -155,8 +155,8 @@ def report(history):
     days = (chain.time(chain.last) - chain.time(chain.start)) / 86_400
     changes = {height: f"{target(chain.bits(height - 1)) / target(chain.bits(height)) - 1:+.1%}"
                for height in chain.changes(chain.start + 1, end)}
-    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, refresh {history.refresh}: checkpoint {end} "
-          f"after {history.moves} moves, {len(history.presented)} calls with "
+    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, refresh {history.refresh}: "
+          f"checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
           f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, changes {changes}")
     alike = {}
     for method, blocks, crosses, gas in history.presented:

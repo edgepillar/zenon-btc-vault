@@ -146,7 +146,9 @@ and period start time, from the headers that reach back to the checkpoint's
 period start and tenth ancestor, each linked to the one before, given the
 checkpoint's height and cumulative work as a node reports them. A
 deployment's test can then check its pins against the real headers, as the
-fixture's test checks the genesis block's. A period that ends above the
+fixture's test checks the genesis block's.
+[`checkpoint_pin.rs`](vault-spv/examples/checkpoint_pin.rs) prints them as the
+constants that the deployment changes. A period that ends above the
 checkpoint can then end early only by the time from the checkpoint's median
 time past to its last block, at most about 189 blocks of the period's
 2,016, so at a steady block rate the next target becomes at most about 10
@@ -607,10 +609,11 @@ The SDK fixes `opt-level = "z"`. A hand-unrolled SHA-256 might cut the
 per-header cost, at the price of a larger module. That trade is not
 measured.
 
-Not measured: a mainnet retarget header inside the contract (it adds one
-compact decode and scale; the pinned mainnet header range runs only on the
-host), the gas of mainnet coinbases above the fixture's size (the open items
-give their sizes), BIP340 verification in WASM, pure-WASM Groth16
+With mainnet's rules a call whose headers cross a change of the difficulty
+costs about 200,000 gas more. [Mainnet's blocks](#standing-relayer)
+
+Not measured: the gas of mainnet coinbases above the fixture's size (the open
+items give their sizes), BIP340 verification in WASM, pure-WASM Groth16
 verification, and the price of gas or storage quota.
 
 ## Tests
@@ -1348,6 +1351,31 @@ then has to do its duty in every world:
 The `spv-vault` job of every pull request's checks plays forty of them, always
 the same ones. Each of the relayer's rules was broken once to see that they
 notice.
+
+[`spv_vault_history.py`](../../tests/spv_vault_history.py) plays mainnet's own
+blocks. The fixtures and the worlds run on regtest, where the difficulty never
+changes, so the compiler leaves the rule for that out of their module. Here the
+contract has mainnet's rules and starts at block 689,300, with the pins that
+`checkpoint_pin.rs` derives from the real headers. The relayer shows it the
+22,300 blocks of the 150 days that followed, each at the time in its header. In
+them the difficulty changes eleven times, at first by −27.9 percent. The
+checkpoint follows to the end for 24 million gas a day, and what the vault
+stores after each move is what the headers say: the block's height, hash, bits
+and time, the start of its period, the chain work, the median time past and the
+ancestors' times. The first 2,500 of these blocks also run with an advance every
+8 blocks and the first 400 with one for every block, so that a checkpoint stops
+on both sides of a change. The same job plays them. Seven rules for the
+difficulty in the contract and its verifier were broken, and the run noticed
+each.
+
+The headers are in the
+[evidence archive](../../docs/evidence-history.md#permanent-evidence-archive).
+[`mainnet_headers.py`](../../vault_evidence/mainnet_headers.py) fetched them
+from public nodes and checked their links, work and targets. A deployment can do
+the same with the blocks up to today before it pins its checkpoint: the
+`mainnet_headers` option of the
+[workflow](../../.github/workflows/zeno-checks.yml) fetches a stretch, derives
+the pins and plays the rest.
 
 [`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
 devnet, type-checks them on its packages and runs the relayer's tests. The
