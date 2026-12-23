@@ -5,7 +5,10 @@ one `REGISTRAR` account. Funding admission, refund recording, refund
 re-anchoring and refund delivery all rest on the registrar's own Bitcoin
 checks. This note designs a contract version that checks the same facts from
 Bitcoin evidence. It also records a prototype verifier, its tests, the gas it
-costs on the pinned Zeno executor, and a vault contract that uses it.
+costs on the Zeno executor, and a vault contract that uses it. The vault is
+built with the Zeno sources that [`upstream.sh`](upstream.sh) pins, those of
+19 to 23 December 2026. The registrar-backed contract and its evidence keep
+the older ones.
 
 The deployed WASM is immutable and pinned by archived evidence, so the design
 targets a new contract version. Nothing here changes the existing contract,
@@ -313,9 +316,8 @@ delay ends. Three things can prevent that:
 
 - Settlement takes no inputs. The network's administrator, one address in
   go-zenon, can set the domain's status to paused, without a limit in time. In
-  [newer Settlement code](https://github.com/digitalSloth/go-zenon/tree/1622f4339e3aa6729714234dab002cdc5d946d0c),
-  which this repository does not run yet, the submit pause also refuses inputs,
-  for up to seven days at a time; in the pinned code it stops only batches.
+  the pinned [Settlement](https://github.com/digitalSloth/go-zenon/tree/1622f4339e3aa6729714234dab002cdc5d946d0c)
+  the submit pause also refuses inputs, for up to seven days at a time.
   Momentums go on meanwhile, so the delay of a proposal or a claim that entered
   just before the pause can end without an answer. The vault therefore does not
   trust an old one. A finalization `PROPOSAL_LIFE` Momentums after the proposal,
@@ -334,8 +336,8 @@ delay ends. Three things can prevent that:
 - No executor settles batches. Inputs still land in order, and run later at the
   Momentum that confirmed them. The standing relayer reads the vault from
   settled batches, so before the next batch it sees neither a proposal nor its
-  finalization. In the newer code another executor may step in, but only after a
-  fallback delay of 60 Momentums to six hours, which the administrator sets.
+  finalization. Another executor may step in, but only after a fallback delay of
+  60 Momentums to six hours, which the administrator sets.
 - A relayer's own call waits. The standing relayer waits up to ten minutes for a
   call to land before it looks again, which is longer than the fixture's
   checkpoint delay. Where the price of plasma follows demand, a call that was
@@ -400,9 +402,9 @@ longer need to present every block: they watch the stored proposal and
 present the public chain when it does not hold the proposed block.
 
 Each move of the checkpoint now takes two calls. On Core's chain a one-block
-proposal costs 1,361,773 gas and its finalization 1,514,879; a 48-block move
-over 54 headers costs 3,694,341 and 3,891,245. Moving the checkpoint 48
-blocks every eight hours therefore takes about 22 million gas a day. An
+proposal costs 1,366,423 gas and its finalization 1,519,529; a 48-block move
+over 54 headers costs 3,698,991 and 3,895,895. Moving the checkpoint 48
+blocks every eight hours therefore takes about 23 million gas a day. An
 answer to a proposal costs about as much as a proposal. Refreshing every
 block, which the probe would need against a 12.5 percent pool, would cost
 about 200 million gas a day at the price of a one-block proposal.
@@ -528,12 +530,12 @@ headers:
 
 | Checkpoint depth | Checkpoint delay | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 7 | 6 hours (2,160 Momentums) | 28 million | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
-| 31 | 6 hours (2,160 Momentums) | 35 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 14 years, 580,000 BTC | 11 days, 1,000 BTC | 2.5 days, 270 BTC |
+| 7 | 6 hours (2,160 Momentums) | 29 million | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
+| 31 | 6 hours (2,160 Momentums) | 36 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 14 years, 580,000 BTC | 11 days, 1,000 BTC | 2.5 days, 270 BTC |
 | 55 | 6 hours (2,160 Momentums) | 43 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 1,200 years, over 21 million BTC | 41 days, 3,600 BTC | 4.6 days, 430 BTC |
-| 79 | 6 hours (2,160 Momentums) | 50 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 92,000 years, over 21 million BTC | 130 days, 12,000 BTC | 7.5 days, 630 BTC |
-| 103 | 3 hours 30 minutes (1,260 Momentums) | 55 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 250 days, 23,000 BTC | 9.3 days, 790 BTC |
-| 123 | 10 minutes (60 Momentums) | 58 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 260 days, 26,000 BTC | 8.8 days, 880 BTC |
+| 79 | 6 hours (2,160 Momentums) | 51 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 92,000 years, over 21 million BTC | 130 days, 12,000 BTC | 7.5 days, 630 BTC |
+| 103 | 3 hours 30 minutes (1,260 Momentums) | 56 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 250 days, 23,000 BTC | 9.3 days, 790 BTC |
+| 123 | 10 minutes (60 Momentums) | 59 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 260 days, 26,000 BTC | 8.8 days, 880 BTC |
 
 At depth 123 with a ten-minute delay, a 40 percent pool needs about 260 days or
 26,000 BTC, and a 45 percent pool about 8.8 days or 880 BTC. Every recent proof
@@ -551,7 +553,7 @@ more relaying:
 | Checkpoint delay | Checkpoint depth | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 hour (360 Momentums) | 160 | 460 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5 years, 170,000 BTC | 18 days, 1,500 BTC |
-| 2 hours (720 Momentums) | 148 | 220 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.9 years, 130,000 BTC | 17 days, 1,400 BTC |
+| 2 hours (720 Momentums) | 148 | 230 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.9 years, 130,000 BTC | 17 days, 1,400 BTC |
 | 3 hours (1,080 Momentums) | 136 | 150 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2.8 years, 92,000 BTC | 15 days, 1,200 BTC |
 | 4 hours (1,440 Momentums) | 124 | 110 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2 years, 65,000 BTC | 14 days, 1,100 BTC |
 
@@ -861,7 +863,7 @@ It differs from the probe in fifteen ways:
   hash, advancing one block at a time could use about 5 MB of storage quota a
   year. The hashes now grow by one 96-byte leaf per 48 blocks, about 105 KB a
   year, however often anyone advances. A one-block move on Core's chain costs
-  1,361,773 gas to propose and 1,514,879 to finalize, and leaves the stored
+  1,366,423 gas to propose and 1,519,529 to finalize, and leaves the stored
   total unchanged. A relayer derives the stored heights from the current
   checkpoint.
 - A claim records its Momentum, and both delivery calls refuse with
@@ -1075,29 +1077,29 @@ job of every pull request prints them.
 
 | Call | Evidence | Gas |
 | --- | ---: | ---: |
-| `admit_funding` | 1,302 B | 3,100,792 |
-| `admit_final_funding`, six linked headers | 1,566 B | 2,641,140 |
-| `register`, with the ZNN deposit | 0 B | 772,720 |
-| `authorize` | 0 B | 863,878 |
-| `record_bitcoin_refund` | 1,871 B | 3,609,445 |
-| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,503,665 |
-| `hold_bitcoin_refund` | 750 B | 2,079,405 |
-| `hold_final_bitcoin_refund`, one linked header | 86 B | 908,788 |
-| `reanchor_bitcoin_refund` | 1,744 B | 3,229,894 |
-| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,120,480 |
-| `replace_bitcoin_refund`, 24 headers | 2,223 B | 4,017,441 |
-| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,837,489 |
-| `claim_refund`, no evidence | 0 B | 915,841 |
-| `approve_refund_delivery` | 1,744 B | 3,597,356 |
-| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,404,982 |
-| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,785,808 |
-| `finalize_checkpoint`, 17 headers | 750 B | 1,950,071 |
-| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,833,305 |
-| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,295,623 |
-| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,852,277 |
-| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,511,077 |
+| `admit_funding` | 1,302 B | 3,105,442 |
+| `admit_final_funding`, six linked headers | 1,566 B | 2,645,790 |
+| `register`, with the ZNN deposit | 0 B | 777,370 |
+| `authorize` | 0 B | 868,528 |
+| `record_bitcoin_refund` | 1,871 B | 3,614,095 |
+| `record_final_bitcoin_refund`, one linked header | 1,251 B | 2,508,315 |
+| `hold_bitcoin_refund` | 750 B | 2,084,055 |
+| `hold_final_bitcoin_refund`, one linked header | 86 B | 913,438 |
+| `reanchor_bitcoin_refund` | 1,744 B | 3,234,544 |
+| `reanchor_final_bitcoin_refund`, one linked header | 1,080 B | 2,125,130 |
+| `replace_bitcoin_refund`, 24 headers | 2,223 B | 4,022,091 |
+| `replace_final_bitcoin_refund`, seven linked headers | 1,731 B | 2,842,139 |
+| `claim_refund`, no evidence | 0 B | 920,491 |
+| `approve_refund_delivery` | 1,744 B | 3,602,006 |
+| `approve_final_refund_delivery`, one linked header | 1,080 B | 2,409,632 |
+| `advance_checkpoint`, a proposal over 17 headers | 750 B | 1,790,458 |
+| `finalize_checkpoint`, 17 headers | 750 B | 1,954,721 |
+| `advance_checkpoint` dropping five proposals, 49 headers | 2,158 B | 3,837,955 |
+| `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,300,273 |
+| `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,856,927 |
+| `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,515,727 |
 | `finalize_checkpoint` starting a second delay, 16 headers | 706 B | 1,701,723 |
-| `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,870,215 |
+| `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,874,865 |
 
 Each figure includes the executor's charge for the larger module. The two
 calls over 185 headers need more than the executor's default plasma limit
@@ -1196,25 +1198,25 @@ the first advance stops at block 48.
 
 | Call on Core's blocks | Evidence | Gas |
 | --- | ---: | ---: |
-| `advance_checkpoint`, 100 headers | 4,402 B | 6,091,808 |
-| `finalize_checkpoint`, 100 headers | 4,402 B | 6,141,719 |
-| `advance_checkpoint` one block, 8 headers | 354 B | 1,361,773 |
-| `finalize_checkpoint` one block, 8 headers | 354 B | 1,514,879 |
-| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,694,341 |
-| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,891,245 |
-| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,444,245 |
-| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,702,335 |
-| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,816,131 |
-| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,451,534 |
-| `admit_funding`, 55 headers | 2,822 B | 4,459,911 |
-| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,113,361 |
-| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,617,393 |
-| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,733,809 |
-| `approve_refund_delivery`, 67 headers | 3,264 B | 5,101,290 |
-| `present_chain` with the public chain, 68 headers | 2,994 B | 4,281,959 |
-| `admit_final_funding`, 12 linked headers | 1,366 B | 1,901,140 |
-| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,669,247 |
-| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,570,564 |
+| `advance_checkpoint`, 100 headers | 4,402 B | 6,096,458 |
+| `finalize_checkpoint`, 100 headers | 4,402 B | 6,146,369 |
+| `advance_checkpoint` one block, 8 headers | 354 B | 1,366,423 |
+| `finalize_checkpoint` one block, 8 headers | 354 B | 1,519,529 |
+| `advance_checkpoint` past block 48, 54 headers | 2,378 B | 3,698,991 |
+| `finalize_checkpoint` past block 48, 54 headers | 2,378 B | 3,895,895 |
+| `advance_checkpoint` beside a one-block proposal, 30 headers | 1,322 B | 2,448,895 |
+| `advance_checkpoint` of the full move beside three proposals, 55 headers | 2,422 B | 3,706,985 |
+| `finalize_checkpoint` of block 23, leaving two proposals, 54 headers | 2,378 B | 3,820,781 |
+| `finalize_checkpoint` passing eight proposals, 55 headers | 2,422 B | 4,456,184 |
+| `admit_funding`, 55 headers | 2,822 B | 4,464,561 |
+| `record_bitcoin_refund`, 66 headers | 3,391 B | 5,118,011 |
+| `hold_bitcoin_refund`, 67 headers | 2,950 B | 4,622,043 |
+| `reanchor_bitcoin_refund`, 67 headers | 3,264 B | 4,738,459 |
+| `approve_refund_delivery`, 67 headers | 3,264 B | 5,105,940 |
+| `present_chain` with the public chain, 68 headers | 2,994 B | 4,286,609 |
+| `admit_final_funding`, 12 linked headers | 1,366 B | 1,905,790 |
+| `record_final_bitcoin_refund`, 5 linked headers | 891 B | 1,673,897 |
+| `approve_final_refund_delivery`, 5 linked headers | 720 B | 1,575,214 |
 
 ### Relayer evidence
 
@@ -1375,7 +1377,7 @@ node's tip lies 137 blocks above the checkpoint, the vault's `EDGE`. A private
 branch that forks below a full move and presents the payload's edge first would
 otherwise take the checkpoint, and an operator's budget would decide when. The
 calls that keep the checkpoint closer than that cost at most what moving it at
-the chain's pace costs, about 22 million gas a day. At a checkpoint depth of 137
+the chain's pace costs, about 23 million gas a day. At a checkpoint depth of 137
 or more, which some of the [mainnet parameters](#mainnet-parameters) have, the
 tip is always that far ahead. There the budget only raises its alert, since any
 stall would let the public chain reach the edge soon. Each answer needs new
@@ -1481,11 +1483,11 @@ the same with the blocks up to today before it pins its checkpoint: the
 [workflow](../../.github/workflows/zeno-checks.yml) fetches a stretch, derives
 the pins and plays the rest.
 
-[`stage-flows.sh`](stage-flows.sh) copies the flows into the pinned
-devnet, type-checks them on its packages and runs the relayer's tests. The
-release workflow runs it before the devnet flow, and
-[`check-relayer.sh`](check-relayer.sh) runs it in the `spv-relayer` job of
-every pull request's checks.
+[`check-relayer.sh`](check-relayer.sh) copies the relayer and the devnet flow
+into the pinned devnet, type-checks them on its packages and runs the relayer's
+tests, in the `spv-relayer` job of every pull request's checks. The flows of the
+registrar-backed contract keep an older devnet and
+[`stage-flows.sh`](stage-flows.sh).
 
 [`spv-relayer-service.ts`](spv-relayer-service.ts) runs the relayer as its
 own process. Its configuration file names:
@@ -1601,12 +1603,13 @@ gas a day, and a second instance relays a second vault at the same time.
 
 ### Devnet run
 
-The `spv-vault-devnet` mode of the
-[release workflow](../../.github/workflows/zeno-release-e2e.yml) runs the vault
-on the isolated devnet of the [recorded handoff](README.md#recorded-handoff),
-with no registrar. [`build-contract.sh`](build-contract.sh) builds the vault
-and runs its executor tests with `check.sh`. [`run-devnet.sh`](run-devnet.sh)
-then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
+The [`spv-devnet.yml`](../../.github/workflows/spv-devnet.yml) workflow runs the
+vault on an isolated Zeno devnet, with no registrar. It builds the vault and
+runs its executor tests with `check.sh`, and stages the flow with
+`check-relayer.sh`. [`run-spv-devnet.sh`](run-spv-devnet.sh) then starts the
+devnet and runs [`spv-devnet.ts`](spv-devnet.ts). Until 23 December 2026 a mode
+of the release workflow ran the flow on the older devnet of the
+[recorded handoff](README.md#recorded-handoff).
 
 1. The flow deploys the immutable vault and reads, through `context`, the
    chain ID that the admission commitment binds with the contract ID. It
@@ -1702,16 +1705,27 @@ then starts the devnet and runs [`spv-devnet.ts`](spv-devnet.ts):
    delay, a finalization with the private branch reverts. A fourth run, with
    Core alone, finalizes block 116, which drops block 114, and its next
    round finds nothing to submit.
+8. The `private` stage mines eight blocks above block 116, one more than the
+   public chain holds, and the depositor's account proposes private block 117.
+   Settlement's administrator, a devnet account, pauses the domain's submissions
+   at once. The `public` stage extends the public chain to 126, and Settlement
+   refuses a call that presents it. Once the proposal is 60 Momentums old, the
+   administrator lifts the pause, and the depositor's account finalizes first.
+   That call succeeds and moves nothing: the checkpoint stays at block 116 and
+   the call's Momentum starts a second delay. The flow then starts the first
+   instance for a fifth run. It presents the public chain, which replaces the
+   private block with public block 119, and finalizes that block after its
+   delay.
 
 The flow then requires that:
 
-- the first instance's account made seven calls, and each succeeded;
+- the first instance's account made nine calls, and each succeeded;
 - the killed run left both of its calls in the budget's file;
 - systemd restarted the first instance once, after the kill;
-- the first instance ended six times, as `ExecStopPost` recorded: the check
-  with exit status 0, the refused start with 78, the killed run with
-  SIGKILL, and three runs that the flow stopped, each with exit status 0;
-- the budget's file, kept across the four runs and the crash, holds each
+- the first instance ended seven times, as `ExecStopPost` recorded: the
+  check with exit status 0, the refused start with 78, the killed run with
+  SIGKILL, and four runs that the flow stopped, each with exit status 0;
+- the budget's file, kept across the five runs and the crash, holds each
   call's gas once, and the total is below the budget;
 - each run started with the calls of the runs before it;
 - the down node raised one alert in each of the first three runs, and the
@@ -1719,7 +1733,7 @@ The flow then requires that:
 - every request to the webhook carried the token, the failure unit's alert
   was the only one after the refused start, and no alert waited in the
   outbox;
-- no round of the fourth run raised an alert;
+- no round of the fourth and fifth runs raised an alert;
 - the second instance's account made four calls for the second vault, an
   advance and a finalization of block 48 and then of block 96, each
   succeeded, and its budget's file holds their gas;
@@ -1939,7 +1953,7 @@ early delivery or finalization fails before the evidence is read, at 12 and
   disk and in copies of the relayer's files; root on the running machine can
   still decrypt them. Production also needs a webhook that reaches a person
   at any hour and a run on a public network. Moving each vault's checkpoint
-  in 48-block steps costs about 22 million gas a day, and the relayer must
+  in 48-block steps costs about 23 million gas a day, and the relayer must
   answer, within the checkpoint delay, any proposal that the public chain
   does not hold. It answers even once its budget is spent, and then also
   moves a checkpoint that lags 137 blocks behind its node's tip.

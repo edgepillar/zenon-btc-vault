@@ -169,9 +169,9 @@ class DelayRaceTests(unittest.TestCase):
 
     def test_the_relaying_gas_matches_the_design(self):
         # Moving the checkpoint 48 blocks every eight hours at the fixture's
-        # depth and delay takes about 22 million gas a day.
-        self.assertEqual(race.gas(race.stepped_gas(7, 30)), "22 million")
-        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_617_326)
+        # depth and delay takes about 23 million gas a day.
+        self.assertEqual(race.gas(race.stepped_gas(7, 30)), "23 million")
+        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_698_991)
 
 
 if __name__ == "__main__":

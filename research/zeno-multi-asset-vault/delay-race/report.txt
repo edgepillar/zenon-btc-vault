@@ -12,19 +12,19 @@ Checkpoint moved 48 blocks at a time, by depth, with the longest delay up to 6 h
 
 | Checkpoint depth | Checkpoint delay | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 7 | 6 hours (2,160 Momentums) | 28 million | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
-| 31 | 6 hours (2,160 Momentums) | 35 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 14 years, 580,000 BTC | 11 days, 1,000 BTC | 2.5 days, 270 BTC |
+| 7 | 6 hours (2,160 Momentums) | 29 million | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
+| 31 | 6 hours (2,160 Momentums) | 36 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 14 years, 580,000 BTC | 11 days, 1,000 BTC | 2.5 days, 270 BTC |
 | 55 | 6 hours (2,160 Momentums) | 43 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 1,200 years, over 21 million BTC | 41 days, 3,600 BTC | 4.6 days, 430 BTC |
-| 79 | 6 hours (2,160 Momentums) | 50 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 92,000 years, over 21 million BTC | 130 days, 12,000 BTC | 7.5 days, 630 BTC |
-| 103 | 3 hours 30 minutes (1,260 Momentums) | 55 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 250 days, 23,000 BTC | 9.3 days, 790 BTC |
-| 123 | 10 minutes (60 Momentums) | 58 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 260 days, 26,000 BTC | 8.8 days, 880 BTC |
+| 79 | 6 hours (2,160 Momentums) | 51 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 92,000 years, over 21 million BTC | 130 days, 12,000 BTC | 7.5 days, 630 BTC |
+| 103 | 3 hours 30 minutes (1,260 Momentums) | 56 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 250 days, 23,000 BTC | 9.3 days, 790 BTC |
+| 123 | 10 minutes (60 Momentums) | 59 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 260 days, 26,000 BTC | 8.8 days, 880 BTC |
 
 Checkpoint moved after every delay, at the deepest checkpoint that keeps a recent proof within 172 headers
 
 | Checkpoint delay | Checkpoint depth | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 hour (360 Momentums) | 160 | 460 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5 years, 170,000 BTC | 18 days, 1,500 BTC |
-| 2 hours (720 Momentums) | 148 | 220 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.9 years, 130,000 BTC | 17 days, 1,400 BTC |
+| 2 hours (720 Momentums) | 148 | 230 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.9 years, 130,000 BTC | 17 days, 1,400 BTC |
 | 3 hours (1,080 Momentums) | 136 | 150 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2.8 years, 92,000 BTC | 15 days, 1,200 BTC |
 | 4 hours (1,440 Momentums) | 124 | 110 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2 years, 65,000 BTC | 14 days, 1,100 BTC |
 
