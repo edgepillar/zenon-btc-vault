@@ -1492,8 +1492,8 @@ time past and the ancestors' times. The first 2,500 of these blocks also run
 with an advance every 8 blocks and the first 400 with one for every block, so
 that a checkpoint stops on both sides of a change. In a run over 2,000 blocks
 Settlement takes no calls for 1,008 of them, a week, after which the checkpoint
-catches up over chains of up to HEADERS headers, for GASMAX million gas in one
-call. The first such run found that calls over more than 32 KB overwrote the
+catches up over chains of up to 1,060 headers, for 55 million gas in one call.
+The first such run found that calls over more than 32 KB overwrote the
 contract's constants, which no regtest test had reached. The same job plays
 them. Seven rules for the difficulty in the contract and its verifier were
 broken, and the run noticed each.
