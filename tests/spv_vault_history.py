@@ -103,7 +103,8 @@ class History(Relayed):
         super().__init__(seed, vault, chain, chain.start, parameters)
         self.nodes, self.interval, self.refresh = [Node(self), Node(self)], interval, refresh
         self.moves, self.checked, self.presented, self.storage_alert = 0, chain.start, [], 2_000
-        self.pause = pause
+        # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
+        self.pause, self.ended, self.recovered = pause, None, None
         self.at(0, self.next_block)
 
     def next_block(self):
@@ -113,6 +114,8 @@ class History(Relayed):
         # Settlement takes no calls from the 100th block on after the first move, for as many blocks as the pause lasts.
         first = self.public.start + self.parameters.depth + 100
         self.paused = first <= self.public.tip < first + self.pause
+        if self.pause and self.public.tip == first + self.pause:
+            self.ended = self.now
         if self.public.tip < self.public.last:
             arrival = self.public.time(self.public.tip + 1) - self.public.time(self.public.start)
             self.at(max(1, arrival - self.now), self.next_block)
@@ -143,6 +146,8 @@ class History(Relayed):
         if height == self.checked:
             return
         self.moves, self.checked = self.moves + 1, height
+        if self.ended is not None and self.recovered is None and chain.tip - height <= self.parameters.depth + KEPT:
+            self.recovered = self.now - self.ended
         times = [chain.time(height - back) for back in range(ANCESTORS, -1, -1)]
         moved = int.from_bytes(self.vault.leaf(0x12)[20:24], "big")
         fields = pack(">8I", height, chain.bits(height), times[-1], chain.time(height - height % PERIOD),
@@ -177,6 +182,8 @@ def report(history):
           f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
           f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
+    if history.pause:
+        print(f"MAINNET the checkpoint is in step {history.recovered / 86_400:.1f} days after the pause", flush=True)
     alike = {}
     for method, blocks, crosses, gas in history.presented:
         alike.setdefault((method, blocks), {False: [], True: []})[crosses].append(gas)
