@@ -337,7 +337,7 @@ class HostileDepositorTests(WorldTestCase):
         if world.btc() != "counterparty" and world.contract.holder == "depositor":
             # Some blocks came so quickly that the raise of the fee could not reach the miners in between. The refund
             # then has the vault, or keeps the payout out until its own price is enough.
-            times = [block["time"] for block in world.blocks[world.funded_at():][:REFUND_DELAY]]
+            times = [world.reached[world.funded_at() + number] for number in range(REFUND_DELAY)]
             self.assertTrue(any(later - time < 45 for time, later in zip(times, times[1:])))
         elif counterparty.status == "nothing_locked":
             # Its program died before that, and the swap ended.

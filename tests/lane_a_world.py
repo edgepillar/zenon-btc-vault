@@ -484,6 +484,8 @@ class World:
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
+        # When the chain first had so many blocks. A longer chain can replace a block and its time.
+        self.reached = {}
         self.funding_rate = None
         # What a place in each of the last blocks cost.
         self.past_prices = []
@@ -550,6 +552,7 @@ class World:
         self.made += 1
         name = f"{self.made:064x}"
         self.heights[name] = len(self.blocks)
+        self.reached.setdefault(len(self.blocks), self.now)
         self.blocks.append({"hash": name, "tx": list(txids), "time": self.now,
                             "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
 
