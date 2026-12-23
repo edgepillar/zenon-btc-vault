@@ -307,7 +307,44 @@ produces the required confirmations can include an invalid spend.
 admitted key but cannot derive that key from the descriptor without curve
 arithmetic. The release verifier keeps the descriptor check, as it does today.
 
-The Zeno side is unchanged: Settlement acceptance and the Momentum
+**Calls in time.** The vault's delays count Momentums. A delay protects the
+vault only while relayers can see what it takes and get a call in before the
+delay ends. Three things can prevent that:
+
+- Settlement takes no inputs. The network's administrator, one address in
+  go-zenon, can set the domain's status to paused, without a limit in time. In
+  [newer Settlement code](https://github.com/digitalSloth/go-zenon/tree/1622f4339e3aa6729714234dab002cdc5d946d0c),
+  which this repository does not run yet, the submit pause also refuses inputs,
+  for up to seven days at a time; in the pinned code it stops only batches.
+  Momentums go on meanwhile. The delay of a proposal or a claim that entered
+  just before the pause therefore ends without an answer, and the first call
+  after the pause decides. To propose, a miner needs only `D + 1` private blocks
+  that outweigh the vault's best tip, about 25 BTC at `D` = 7 and about 505 BTC
+  at `D` = 160. A long pause also takes the public chain past the payload's
+  edge, where it can only tie a private branch that got there too: after about a
+  day at `D` = 7, and after two to four hours at `D` = 160.
+- No executor settles batches. Inputs still land in order, and run later at the
+  Momentum that confirmed them. The standing relayer reads the vault from
+  settled batches, so before the next batch it sees neither a proposal nor its
+  finalization. In the newer code another executor may step in, but only after a
+  fallback delay of 60 Momentums to six hours, which the administrator sets.
+- A relayer's own call waits. The standing relayer waits up to ten minutes for a
+  call to land before it looks again, which is longer than the fixture's
+  checkpoint delay. Where the price of plasma follows demand, a call that was
+  signed before the price rose stays out until it falls.
+
+[Racing the delays](#racing-the-delays) assumes that none of this happens. The
+[open items](#open-items) list what would help.
+
+**Settlement's administrator.** Besides pausing a domain, that address can
+change the domain's runtime after a delay, so the vault trusts it as every
+contract of the domain does. It can also set the most of an asset that one batch
+may withdraw, which it can later only raise. The vault delivers a refund in one
+withdrawal. A delivery above that cap fails and changes nothing, so it can be
+sent again once the cap is higher. An owner should compare a deposit with the
+cap before registering it.
+
+The rest of the Zeno side is unchanged: Settlement acceptance and the Momentum
 checkpoints carry the same trust as in the current handoff.
 
 ### Mainnet parameters
@@ -392,11 +429,11 @@ seven blocks, as [Racing the delays](#racing-the-delays) shows.
 | Parameter | Fixture | What a mainnet value must cover |
 | --- | ---: | --- |
 | Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the probe, so `D` prices that attack. In the SPV-checked vault a deeper `D` makes a racing miner build a longer branch: with a four-hour delay, a 30 percent pool needs about 360 days or 40,000 BTC at depth 23 instead of 15 days or 1,500 BTC at depth 7. A relayer that proposes after every delay leaves room for depth 160 with a one-hour delay, where a 40 percent pool needs about 5 years or 170,000 BTC. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
-| Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. At six hours a 30 percent pool needs about 56 days or 5,400 BTC of lost rewards to capture the checkpoint, and a 40 percent pool about 2.4 days or 290 BTC. |
+| Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. Longer than the domain's fallback delay and the relayers' reaction, since an executor that stops can leave relayers without a new state for that long (see [What remains trusted](#what-remains-trusted)). At six hours a 30 percent pool needs about 56 days or 5,400 BTC of lost rewards to capture the checkpoint, and a 40 percent pool about 2.4 days or 290 BTC. |
 | Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and within the delivery delay once it is heavier than a best tip that it does not hold. The standing relayer does both. |
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
-| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days or 10,000 BTC. |
+| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. It must also exceed the fallback delay, as the checkpoint delay must. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days or 10,000 BTC. |
 | Move delay | 18 Momentums | One relayer interval and a call after each finalization, so the public chain outweighs a branch that tied it at the payload's edge before the wait ends. Shorter than the checkpoint delay, so one proposal at a time leaves deliveries room between moves; a refund that side-by-side proposals hold back takes the final delivery once the checkpoint passes it. |
 | Header time limits | After the checkpoint's median time past and at most 2 hours after the Momentum's time | Bitcoin's own lower bound and Bitcoin Core's upper one. A forged time at the end of a period then eases the next target only by the time that the forger waits, about 7 percent a day, and at a steady block rate hardens it by at most about 10 percent. A deployment pins its checkpoint's ancestors' times and their median time past, the first floor, which must not exceed the true one; `CheckpointPin::derive` takes them from the real headers. |
 | Minimum work per call | The call's confirmations at the checkpoint's difficulty | A rule rather than a number, so blocks that a forger's wait made easier do not count. After a real drop a call needs more blocks until the checkpoint passes the retarget: after 3 July 2021, ten instead of seven for a refund and three instead of two for an admission. |
@@ -1837,6 +1874,15 @@ early delivery or finalization fails before the evidence is read, at 12 and
   pool needs only about 1,600 BTC, whatever the depth and delay. The value
   that depends on one checkpoint must stay below the price for the largest
   share it guards against, unless another defense joins the delays.
+- Delays that end while nobody can answer
+  ([What remains trusted](#what-remains-trusted)). A proposal and a claim could
+  expire some time after their delays. A pause longer than that would then make
+  both start again, with relayers able to answer. Both delays must also be
+  longer than the domain's fallback delay and the relayers' reaction together. A
+  relayer that reads Settlement's inputs itself would not wait for a batch, and
+  one that signs a waiting call again at a higher price would not wait for the
+  price to fall. A public chain that ties at the payload's edge after a long
+  pause would need evidence that several calls carry.
 - A freshness bound against a stale view. The delivery delay is in place,
   but its tests need the harness patches until
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
