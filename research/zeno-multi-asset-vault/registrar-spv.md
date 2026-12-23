@@ -1807,19 +1807,22 @@ early delivery or finalization fails before the evidence is read, at 12 and
   before, even beside shorter proposals that it holds whose delays end with its
   own or within the relayers' reaction time before it, since a finalization
   takes the highest proposal whose delay has passed. It needs at least 138
-  private blocks. Unless it outweighs the public chain, which takes more work
-  than all others, the public chain must reach the edge as well, so the
-  checkpoint must stay where it is for about a day. A miner can hold it there
-  only by outweighing the public chain once within every checkpoint delay of
-  that day, which takes about half of all work, or while every relayer stalls.
-  Until 23 December 2026 this item named only the stall. A relayer whose gas
-  budget is spent therefore still moves the checkpoint once its node's tip lies
-  137 blocks above it. A forged retarget makes blocks at most about 10 percent
-  harder at a steady block rate, since every header must be later than the
-  checkpoint's median time past, so a branch that ends fewer than 137 blocks
-  above the checkpoint cannot outweigh the public chain's part of a payload. At
-  depth `D` a finalization at the edge moves the checkpoint only `185 - D`
-  blocks, 25 at depth 160.
+  private blocks, or `D + 1` at a depth of 137 or more. Unless it outweighs the
+  public chain, which takes more work than all others, the public chain must
+  reach the edge as well, so the checkpoint must stay where it is meanwhile,
+  about a day at the fixture's depth. A miner can hold it there only by
+  outweighing the public chain once within every checkpoint delay, which at the
+  fixture's delay takes about half of all work for that day, or while every
+  relayer stalls. Until 23 December 2026 this item named only the stall. A
+  relayer whose gas budget is spent therefore still moves the checkpoint once
+  its node's tip lies 137 blocks above it. At a deep checkpoint the edge lies
+  close to the tip, and [Racing the delays](#racing-the-delays) prices that
+  route. A forged retarget makes blocks at most about 10 percent harder at a
+  steady block rate, since every header must be later than the checkpoint's
+  median time past, so a branch that ends fewer than 137 blocks above the
+  checkpoint cannot outweigh the public chain's part of a payload. At depth `D`
+  a finalization at the edge moves the checkpoint only `185 - D` blocks, 25 at
+  depth 160.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the
   confirmation depths, and the delivery and checkpoint delays. With the
