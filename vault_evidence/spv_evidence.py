@@ -16,9 +16,9 @@ that `vault-spv` decodes, with big-endian integers:
 A block above the contract's checkpoint is proven with recent evidence:
 headers from just above the checkpoint to the tip. A block at or below it is
 proven with final evidence: headers from the block up to the lowest stored
-checkpoint at or above it. The vault takes at most MAX_HEADERS headers above
-its checkpoint and a payload of MAX_PAYLOAD bytes, and the builder refuses
-evidence beyond either. Settlement takes a payload of more than 8,192 bytes
+checkpoint at or above it. The vault takes at most `Parameters.most` headers
+above its checkpoint and a payload of MAX_PAYLOAD bytes, and the builder
+refuses evidence beyond either. Settlement takes a payload of more than 8,192 bytes
 in chunks, which is the caller's matter.
 
 A proof draws on the transactions of one block, and evidence otherwise
@@ -33,6 +33,7 @@ so the current height alone gives the stored heights.
 """
 
 import argparse
+from dataclasses import dataclass
 import json
 from hashlib import sha256
 from pathlib import Path
@@ -49,13 +50,8 @@ COMPACT_HEADER_SIZE = 44
 # one send.
 MAX_PAYLOAD = 98_304
 ONE_SEND = 8_192
-# The vault's MAX_HEADERS in the regtest fixture: the most headers above the
-# checkpoint that one call carries. A mainnet deployment can take 1,700.
-MAX_HEADERS = 370
 MAX_BRANCH_DEPTH = 20
-# The contract proposes a checkpoint this many blocks below a presented
-# tip, and one advance moves it at most MAX_ADVANCE blocks.
-CHECKPOINT_DEPTH = 7
+# One advance moves the checkpoint at most this many blocks.
 MAX_ADVANCE = 48
 WITNESS_COMMITMENT = bytes.fromhex("6a24aa21a9ed")
 
@@ -85,6 +81,43 @@ FINAL = {
 # The refund record and its replacement read the refund's witness through
 # the coinbase commitment; the other calls prove txids.
 WITNESS_CALLS = {"record_bitcoin_refund", "replace_bitcoin_refund"}
+
+
+@dataclass(frozen=True)
+class Parameters:
+    """The constants of the vault's module that shape a relayer's calls. The
+    defaults are the regtest fixture's; every deployment sets its own."""
+    # MAX_HEADERS: the most headers above the checkpoint that one call
+    # carries.
+    most: int = 370
+    # CHECKPOINT_DEPTH: the contract proposes a checkpoint this many blocks
+    # below a presented tip.
+    depth: int = 7
+    # CHECKPOINT_DELAY: Momentums between a proposal and its finalization.
+    delay: int = 30
+    # PROPOSAL_LIFE: a finalization this many Momentums after the proposal
+    # starts a second delay instead, unless its chain has `most` headers.
+    life: int = 60
+
+    @staticmethod
+    def add_to(parser):
+        for flag, field, meaning in (
+                ("--max-headers", "most", "MAX_HEADERS, the most headers above the checkpoint that one call carries"),
+                ("--depth", "depth", "CHECKPOINT_DEPTH, how far below the tip it proposes a checkpoint"),
+                ("--delay", "delay", "CHECKPOINT_DELAY, the Momentums between a proposal and its finalization"),
+                ("--life", "life", "PROPOSAL_LIFE, the age at which a proposal waits again")):
+            default = getattr(REGTEST, field)
+            parser.add_argument(flag, type=int, dest=field, default=default,
+                                help=f"the vault's {meaning}; {default} in the regtest fixture")
+
+    @staticmethod
+    def of(args):
+        require(args.depth > 0 and args.depth + MAX_ADVANCE <= args.most, "A call must carry the depth and a full move")
+        require(0 < args.delay < args.life, "A proposal must live longer than its delay")
+        return Parameters(args.most, args.depth, args.delay, args.life)
+
+
+REGTEST = Parameters()
 
 
 def hash256(data):
@@ -358,31 +391,31 @@ def _fit(call, argument):
     return argument
 
 
-def advance_tip(chain, checkpoint_height, most=MAX_HEADERS):
+def advance_tip(chain, checkpoint_height, vault=REGTEST):
     """The tip that an advance presents: the node's tip, or the highest
-    block that `most` headers above the checkpoint reach."""
-    return min(chain.tip_height, checkpoint_height + most)
+    block that one call reaches."""
+    return min(chain.tip_height, checkpoint_height + vault.most)
 
 
-def presentation(chain, checkpoint_height, most=MAX_HEADERS):
+def presentation(chain, checkpoint_height, vault=REGTEST):
     """`advance_checkpoint` evidence that presents the node's chain: the
-    headers above the checkpoint up to the tip, or `most` of them, whether or
-    not the vault takes a proposal from it. An advance over a heavier chain
+    headers above the checkpoint up to the tip, or as many as one call
+    carries, whether or not the vault takes a proposal from it. An advance over a heavier chain
     succeeds without proposing one."""
-    last = advance_tip(chain, checkpoint_height, most)
+    last = advance_tip(chain, checkpoint_height, vault)
     return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
 
 
-def advance(chain, checkpoint_height, most=MAX_HEADERS):
+def advance(chain, checkpoint_height, vault=REGTEST):
     """`advance_checkpoint` evidence, with the height the contract will
-    propose: the headers above the checkpoint up to the tip, or `most` of
-    them. `finalize_checkpoint` takes the same evidence once the proposal's
-    delay has passed, while the chain still holds it."""
-    last = advance_tip(chain, checkpoint_height, most)
-    require(last - CHECKPOINT_DEPTH > checkpoint_height,
+    propose: the headers above the checkpoint up to the tip, or as many as
+    one call carries. `finalize_checkpoint` takes the same evidence once the
+    proposal's delay has passed, while the chain still holds it."""
+    last = advance_tip(chain, checkpoint_height, vault)
+    require(last - vault.depth > checkpoint_height,
             "The tip is too close to the checkpoint to advance it")
-    stored = min(last - CHECKPOINT_DEPTH, checkpoint_height + MAX_ADVANCE)
-    return presentation(chain, checkpoint_height, most), stored
+    stored = min(last - vault.depth, checkpoint_height + MAX_ADVANCE)
+    return presentation(chain, checkpoint_height, vault), stored
 
 
 def finalization(chain, checkpoint_height, height):
@@ -395,7 +428,7 @@ def finalization(chain, checkpoint_height, height):
     return _fit("finalize_checkpoint", evidence(chain.headers(checkpoint_height + 1, height)))
 
 
-def answer_proposal(chain, checkpoint_height, pending_height, pending_hash, most=MAX_HEADERS):
+def answer_proposal(chain, checkpoint_height, pending_height, pending_hash, vault=REGTEST):
     """What a relayer submits about the vault's pending checkpoint, from the
     node's chain: `finalize_checkpoint` once the proposal's delay has passed
     if the chain holds the proposed block, and otherwise
@@ -407,7 +440,7 @@ def answer_proposal(chain, checkpoint_height, pending_height, pending_hash, most
     require(checkpoint_height < pending_height <= checkpoint_height + MAX_ADVANCE,
             "The proposal is not within one advance of the checkpoint")
     require(len(pending_hash) == 32, "Expected a 32-byte block hash")
-    argument, proposed = advance(chain, checkpoint_height, most)
+    argument, proposed = advance(chain, checkpoint_height, vault)
     held = pending_height <= chain.tip_height and chain.block(pending_height).hash == pending_hash
     if held:
         return "finalize_checkpoint", argument, True, pending_height
@@ -429,13 +462,13 @@ def _final_top(stored, height):
     return min(above)
 
 
-def prove(chain, call, stored, *, txid=None, height=None, most=MAX_HEADERS):
+def prove(chain, call, stored, *, txid=None, height=None, vault=REGTEST):
     """The method and evidence for `call`, given the contract's stored
     checkpoint heights, the highest being the current checkpoint.
 
     `txid` names the transaction to prove; a hold names the anchor's
     `height` instead, since it proves only that the chain moved on. The vault
-    delivers nothing from a chain of `most` headers, the most it takes."""
+    delivers nothing from a chain of as many headers as one call carries."""
     require(call in FINAL, f"Unknown evidence call {call}")
     require((txid is None) == (call == "hold_bitcoin_refund") and (height is None) != (txid is None),
             "A hold takes the anchor height; the other calls take a txid")
@@ -445,7 +478,7 @@ def prove(chain, call, stored, *, txid=None, height=None, most=MAX_HEADERS):
         proof = witness_proof(chain, txid) if call in WITNESS_CALLS else tx_proof(chain, txid)
     checkpoint = max(stored)
     if height > checkpoint:
-        room = most - (call == "approve_refund_delivery")
+        room = vault.most - (call == "approve_refund_delivery")
         require(chain.tip_height - checkpoint <= room,
                 f"The {call} evidence takes more than {room} headers; advance the checkpoint first")
         return call, _fit(call, evidence(chain.headers(checkpoint + 1, chain.tip_height), proof))
@@ -466,14 +499,14 @@ def main():
     stored.add_argument("--stored", help="the contract's stored checkpoint heights, comma-separated")
     parser.add_argument("--first-checkpoint", type=int, default=0,
                         help="the height of the contract's constant first checkpoint")
-    parser.add_argument("--max-headers", type=int, default=MAX_HEADERS,
-                        help="the most headers above the checkpoint that the contract takes")
+    Parameters.add_to(parser)
     parser.add_argument("call", choices=["advance_checkpoint", "finalize_checkpoint", "answer_proposal", *FINAL])
     parser.add_argument("--txid", help="the transaction to prove, in Bitcoin Core's byte order")
     parser.add_argument("--anchor-height", type=int, help="the anchor's height, for a hold")
     parser.add_argument("--pending-height", type=int, help="the pending checkpoint's height, for answer_proposal")
     parser.add_argument("--pending-hash", help="the pending checkpoint's stored hash in hex, for answer_proposal")
     args = parser.parse_args()
+    vault = Parameters.of(args)
     if args.call == "answer_proposal":
         require(args.pending_height is not None and args.pending_hash is not None,
                 "answer_proposal takes --pending-height and --pending-hash")
@@ -498,14 +531,14 @@ def main():
         chain = Chain.from_rpc(rpc, min(height, above), end, headers=True, whole={height})
     if args.call == "answer_proposal":
         method, argument, held, checkpoint = answer_proposal(
-            chain, stored[-1], args.pending_height, bytes.fromhex(args.pending_hash), args.max_headers)
+            chain, stored[-1], args.pending_height, bytes.fromhex(args.pending_hash), vault)
         print(json.dumps({"method": method, "evidence": argument.hex(), "held": held, "checkpoint": checkpoint}))
         return
     if args.call in ("advance_checkpoint", "finalize_checkpoint"):
-        argument, checkpoint = advance(chain, stored[-1], args.max_headers)
+        argument, checkpoint = advance(chain, stored[-1], vault)
         print(json.dumps({"method": args.call, "evidence": argument.hex(), "checkpoint": checkpoint}))
         return
-    method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height, most=args.max_headers)
+    method, argument = prove(chain, args.call, stored, txid=txid, height=args.anchor_height, vault=vault)
     print(json.dumps({"method": method, "evidence": argument.hex()}))
 
 

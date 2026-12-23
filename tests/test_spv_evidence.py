@@ -8,8 +8,8 @@ from unittest import mock
 
 from regtest import RegtestError
 from vault_evidence import spv_evidence
-from vault_evidence.spv_evidence import (Block, Chain, advance, answer_proposal, evidence, final_evidence, prove,
-                                         tx_proof, witness_proof)
+from vault_evidence.spv_evidence import (Block, Chain, Parameters, advance, answer_proposal, evidence,
+                                         final_evidence, prove, tx_proof, witness_proof)
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -213,10 +213,12 @@ class RelayerTests(unittest.TestCase):
         # rest waits for the next advance.
         longer = Chain(1, extended(MAIN, 300))
         for most in (370, 185):
-            built, stored = advance(longer, 0, most)
+            built, stored = advance(longer, 0, Parameters(most=most))
             self.assertEqual((built, stored), (evidence(longer.headers(1, most)), 48))
             self.assertEqual(len(built), 2 + most * 44)
-        self.assertEqual(advance(longer, 0), advance(longer, 0, 370))
+        self.assertEqual(advance(longer, 0), advance(longer, 0, Parameters(most=370)))
+        # A deeper checkpoint trails the presented tip by more blocks.
+        self.assertEqual(advance(longer, 0, Parameters(depth=330))[1], 40)
         self.assertEqual(advance(main_chain(), 95), (evidence(heights("main_headers", 96, 114)), 107))
         # Two more advances along the fork propose blocks 96 and 113.
         self.assertEqual(advance(fork_chain(), 48), (evidence(heights("fork_headers", 49, 120)), 96))

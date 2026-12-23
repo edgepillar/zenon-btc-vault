@@ -30,8 +30,8 @@ import {
   GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
 } from "znn-typescript-sdk"
 import {
-  MAX_HEADERS, relay, RevertedCall, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
-  type VaultView,
+  REGTEST, relay, RevertedCall, usable, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
+  type VaultParameters, type VaultView,
 } from "./spv-relayer.js"
 
 const run = promisify(execFile)
@@ -69,9 +69,9 @@ export interface ServiceConfig {
   zenon: { node: string; gateway: string; chainId: number; domainId: number }
   // firstCheckpoint is the height of the vault's constant first checkpoint,
   // 0 by default: the checkpoint that the relayer builds on until a
-  // finalization stores one. maxHeaders is the vault's MAX_HEADERS, the
+  // finalization stores one. parameters are its module's constants, the
   // regtest fixture's by default.
-  vault: { contract: string; interface: string; firstCheckpoint?: number; maxHeaders?: number }
+  vault: { contract: string; interface: string; firstCheckpoint?: number; parameters?: VaultParameters }
   // The relayer's key: an encrypted key file in the Zenon wallet's format,
   // its password, the account index and the address that index must derive.
   // The password is in a file that only its owner can read, or in the
@@ -132,10 +132,11 @@ export function parseConfig(text: string): ServiceConfig {
   if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
     fail("needs the height of the vault's first checkpoint as a whole number of blocks")
   }
-  const { maxHeaders = MAX_HEADERS } = vault
-  // A full move is 48 blocks, and a chain holds fewer headers than a
-  // difficulty period of 2,016.
-  if (!isInteger(maxHeaders, 49) || maxHeaders > 2_015) fail("needs the most headers that the vault takes, 49 to 2015")
+  const { parameters = REGTEST } = vault
+  if (typeof parameters !== "object" || parameters === null || !usable(parameters)) {
+    fail("needs the vault's parameters: maxHeaders, at most 2015, at least 48 above depth, and life above delay")
+  }
+  const { maxHeaders } = parameters
   const { key } = config
   if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
     fail("needs the key file, an account index and its address")
@@ -347,7 +348,6 @@ async function service(configPath: string): Promise<void> {
   const contractId = Hash.parse(contract)
   const firstCheckpoint = config.vault.firstCheckpoint ?? 0
   const plasmaLimit = BigInt(config.plasmaLimit)
-  const { maxHeaders } = config.vault
   const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
 
   Zenon.setChainID(config.zenon.chainId)
@@ -590,7 +590,7 @@ async function service(configPath: string): Promise<void> {
     caller: key.address.toString(), contract, nodes: config.bitcoin.length, spent: budget.spent.length,
   }))
   await relay(io, {
-    refresh: config.refresh, maxHeaders, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
+    refresh: config.refresh, vault: config.vault.parameters, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
     keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
   })
   saveSpent(config.budget.state, budget.spent)

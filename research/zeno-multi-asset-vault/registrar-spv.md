@@ -567,7 +567,9 @@ percent pool about 5.7 years or 120,000 BTC. A delay of one or two hours
 therefore serves a mainnet deployment better than six: it lowers the price by
 about a third, and after a pause of a week the checkpoint is back in step within
 one to three days instead of three weeks. The delay must still outlast the
-domain's fallback delay and the relayers' reaction.
+domain's fallback delay and the relayers' reaction. The
+[standing relayer](#standing-relayer) followed mainnet's own blocks at depth 576
+with a one-hour delay, for the gas and with the recovery that the table gives.
 
 Until 23 December 2026 a call held at most 185 headers, those of one send. No
 depth and delay within that bound priced a capture by a 45 percent pool above
@@ -1245,12 +1247,13 @@ contract's stored checkpoint heights, the highest being the current one:
 - a block at or below it gets final evidence, with headers up to the lowest
   stored checkpoint at or above the block, and the final variant of the call.
 
-It refuses evidence over more headers than the vault takes, 370 unless
-`--max-headers` names another number, and beyond the 98,304 bytes that the vault
-reads, counting the selector and the call's other arguments. Sending more than
-8,192 bytes in chunks is the caller's matter. Recent evidence carries compact
-records and final evidence whole headers. An advance reports the height that the
-contract will propose; `finalize_checkpoint` takes the same evidence.
+It refuses evidence over more headers than the vault takes and beyond the 98,304
+bytes that the vault reads, counting the selector and the call's other
+arguments. Sending more than 8,192 bytes in chunks is the caller's matter.
+Recent evidence carries compact records and final evidence whole headers. An
+advance reports the height that the contract will propose; `finalize_checkpoint`
+takes the same evidence. `--max-headers` and `--depth` name the vault's
+`MAX_HEADERS` and `CHECKPOINT_DEPTH` where they are not the fixture's.
 `--checkpoint` takes the contract's current checkpoint height and derives the
 stored heights from it; `--stored` lists them instead.
 [`test_spv_evidence.py`](../../tests/test_spv_evidence.py) checks the proofs
@@ -1277,13 +1280,14 @@ builder makes.
 
 ### Standing relayer
 
-[`spv_relayer.py`](../../vault_evidence/spv_relayer.py) decides a relayer's
-next call from the vault's proven state and the relayer's Bitcoin node. It
-takes the checkpoint's height and hash, the best tip's hash and work, each
-proposed checkpoint's height, hash and Momentum, the Momentum of the last
-second delay, and the frontier Momentum.
-It counts the work of the headers that an advance would present, as the
-vault's fork choice does, and returns one action:
+[`spv_relayer.py`](../../vault_evidence/spv_relayer.py) decides a relayer's next
+call from the vault's proven state and the relayer's Bitcoin node. It takes the
+checkpoint's height and hash, the best tip's hash and work, each proposed
+checkpoint's height, hash and Momentum, the Momentum of the last second delay,
+and the frontier Momentum. `--max-headers`, `--depth`, `--delay` and `--life`
+name the vault's parameters where they are not the fixture's. It counts the work
+of the headers that an advance would present, as the vault's fork choice does,
+and returns one action:
 
 | Action | When | Call |
 | --- | --- | --- |
@@ -1482,9 +1486,14 @@ that a checkpoint stops on both sides of a change. In a run over 2,000 blocks
 Settlement takes no calls for 1,008 of them, a week, after which the checkpoint
 catches up over chains of up to 1,060 headers, for 55 million gas in one call.
 The first such run found that calls over more than 32 KB overwrote the
-contract's constants, which no regtest test had reached. The same job plays
-them. Seven rules for the difficulty in the contract and its verifier were
-broken, and the run noticed each.
+contract's constants, which no regtest test had reached. A second deployment has
+the checkpoint depth of 576 blocks and the delay of an hour that
+[Racing the delays](#racing-the-delays) prices. It follows the 22,300 blocks for
+198 million gas a day, over chains of up to 639 headers and for up to 34 million
+gas in one call. After a week without calls it is in step again 1.1 days later,
+over chains of up to 1,643 headers and for up to 84 million gas. The same job
+plays them all. Seven rules for the difficulty in the contract and its verifier
+were broken, and the run noticed each.
 
 The headers are in the
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive).
@@ -1513,7 +1522,8 @@ own process. Its configuration file names:
 - each Bitcoin node's RPC port and cookie file;
 - the refresh interval, the pause between reads of the vault, at most two
   minutes, and the lag that raises an alert;
-- the most headers that the vault takes in one call, 370 by default;
+- where they are not the fixture's, the vault's parameters: its module's
+  `MAX_HEADERS`, `CHECKPOINT_DEPTH`, `CHECKPOINT_DELAY` and `PROPOSAL_LIFE`;
 - the plasma limit of its calls, their gas budget, at least 2 million and 53,000
   for each of those headers;
 - the daily gas budget and the file that keeps it;

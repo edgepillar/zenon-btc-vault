@@ -101,15 +101,9 @@ from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import (
-    CHECKPOINT_DEPTH, MAX_ADVANCE, MAX_HEADERS, Chain, advance, advance_tip, finalization, presentation)
+    MAX_ADVANCE, REGTEST, Chain, Parameters, advance, advance_tip, finalization, presentation)
 
 
-# The vault's CHECKPOINT_DELAY: Momentums between a proposal and its
-# finalization.
-CHECKPOINT_DELAY = 30
-# The vault's PROPOSAL_LIFE: a finalization this many Momentums after the
-# proposal starts a second delay instead, unless its headers reach the edge.
-PROPOSAL_LIFE = 60
 # The vault's PROPOSAL_STEP: the fewest blocks by which a proposal must lie
 # above the highest one, unless it is the full move.
 PROPOSAL_STEP = 8
@@ -145,9 +139,8 @@ class VaultState:
     `best_hash` and `best_work` are None until a call presents a chain.
     `proposals` run from the lowest to the highest. `late` is the Momentum
     of the finalization that last started a second delay, or zero.
-    `most` is the most headers above the checkpoint that the vault takes in
-    one call. `decide_nodes` takes the checkpoint's hash and work from the
-    node it chooses."""
+    `vault` holds the constants of its module. `decide_nodes` takes the
+    checkpoint's hash and work from the node it chooses."""
     checkpoint: int
     checkpoint_hash: bytes
     checkpoint_work: int
@@ -156,7 +149,7 @@ class VaultState:
     best_work: int | None = None
     proposals: tuple[Proposal, ...] = ()
     late: int = 0
-    most: int = MAX_HEADERS
+    vault: Parameters = REGTEST
 
 
 @dataclass(frozen=True)
@@ -189,9 +182,9 @@ def decide(chain, state, refresh=MAX_ADVANCE):
     tip, says so, so that a relayer can present that chain alone when the
     vault's storage quota cannot hold the call."""
     action = _decide(chain, state, refresh)
-    if action.evidence is None or action.evidence != presentation(chain, state.checkpoint, state.most):
+    if action.evidence is None or action.evidence != presentation(chain, state.checkpoint, state.vault):
         return action
-    last = advance_tip(chain, state.checkpoint, state.most)
+    last = advance_tip(chain, state.checkpoint, state.vault)
     best_work = state.checkpoint_work if state.best_work is None else state.best_work
     return replace(action, presents=_work(chain, state, last) > best_work)
 
@@ -224,24 +217,24 @@ def _decide(chain, state, refresh):
     if chain.block(state.checkpoint + 1).prev_hash != state.checkpoint_hash:
         return Action("disconnected", "The node's chain does not hold the vault's checkpoint")
 
-    last = advance_tip(chain, state.checkpoint, state.most)
+    last = advance_tip(chain, state.checkpoint, state.vault)
     tip_hash = chain.block(last).hash
     tip_work = _work(chain, state, last)
     best_hash = state.checkpoint_hash if state.best_hash is None else state.best_hash
     best_work = state.checkpoint_work if state.best_work is None else state.best_work
     heavier = tip_work > best_work or (tip_work == best_work and tip_hash == best_hash)
     full = state.checkpoint + MAX_ADVANCE
-    proposed = min(last - CHECKPOINT_DEPTH, full)
+    proposed = min(last - state.vault.depth, full)
     # A best tip that the node's chain does not hold came from a chain that
     # another call presented, such as a refund's record on a private branch.
     off_chain = state.best_hash not in (None, state.checkpoint_hash) and all(
         block.hash != state.best_hash for block in chain.blocks)
 
     def presented():
-        return presentation(chain, state.checkpoint, state.most)
+        return presentation(chain, state.checkpoint, state.vault)
 
     def proposal_of():
-        return advance(chain, state.checkpoint, state.most)
+        return advance(chain, state.checkpoint, state.vault)
 
     def holds(proposal):
         return proposal.height <= last and chain.block(proposal.height).hash == proposal.hash
@@ -264,19 +257,19 @@ def _decide(chain, state, refresh):
 
     def due_target(kept):
         # The vault stores the highest proposal whose own delay has passed.
-        return max(proposal.height for proposal in kept if state.momentum >= proposal.momentum + CHECKPOINT_DELAY)
+        return max(proposal.height for proposal in kept if state.momentum >= proposal.momentum + state.vault.delay)
 
     def expired(proposal):
-        return state.momentum >= proposal.momentum + PROPOSAL_LIFE
+        return state.momentum >= proposal.momentum + state.vault.life
 
     def due(kept):
         # When a finalization with all the headers it can carry stores one of
         # these proposals, or None if it would only start a second delay.
         # That delay is shared, and serves only the proposals that expired.
-        at_edge = last == state.checkpoint + state.most
-        ends = [proposal.momentum + CHECKPOINT_DELAY for proposal in kept if at_edge or not expired(proposal)]
-        if len(ends) < len(kept) and state.momentum < state.late + PROPOSAL_LIFE:
-            ends.append(state.late + CHECKPOINT_DELAY)
+        at_edge = last == state.checkpoint + state.vault.most
+        ends = [proposal.momentum + state.vault.delay for proposal in kept if at_edge or not expired(proposal)]
+        if len(ends) < len(kept) and state.momentum < state.late + state.vault.life:
+            ends.append(state.late + state.vault.delay)
         return min(ends, default=None)
 
     def held_headers(kept, target):
@@ -529,8 +522,7 @@ def main():
                         help="a proposed checkpoint's height, hash in hex and Momentum; repeat for each, lowest first")
     parser.add_argument("--late", type=int, default=0,
                         help="the Momentum of the finalization that last started a second delay")
-    parser.add_argument("--max-headers", type=int, default=MAX_HEADERS,
-                        help="the most headers above the checkpoint that the vault takes in one call")
+    Parameters.add_to(parser)
     parser.add_argument("--refresh", type=int, default=MAX_ADVANCE,
                         help="the fewest blocks an advance must move the checkpoint")
     parser.add_argument("--lag-alert", type=int, default=LAG_ALERT,
@@ -551,7 +543,7 @@ def main():
         checkpoint=args.checkpoint, checkpoint_hash=stored, checkpoint_work=None, momentum=args.momentum,
         best_hash=None if args.best_hash is None else _hash(args.best_hash, "best tip hash"),
         best_work=None if args.best_work is None else int.from_bytes(_hash(args.best_work, "chain work"), "big"),
-        proposals=tuple(proposals), late=args.late, most=args.max_headers,
+        proposals=tuple(proposals), late=args.late, vault=Parameters.of(args),
     )
     report = decide_nodes(read_nodes(rpcs, args.checkpoint, stored), state, args.refresh, args.lag_alert)
     print(json.dumps(report.to_json()))

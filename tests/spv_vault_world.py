@@ -29,13 +29,13 @@ from unittest.mock import patch
 from regtest import RegtestError
 from vault_evidence import spv_relayer
 from vault_evidence.spv_evidence import (
-    COMPACT_HEADER_SIZE, MAX_ADVANCE, MAX_HEADERS, MAX_PAYLOAD, Header, evidence, final_evidence, hash256)
+    COMPACT_HEADER_SIZE, MAX_ADVANCE, MAX_PAYLOAD, REGTEST, Header, evidence, final_evidence, hash256)
 
 LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
 # The vault's own numbers, in Momentums of ten seconds.
-MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, 30, 120, 1_767_225_600
-DEPTH, KEPT = 7, 48
+MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, REGTEST.delay, 120, 1_767_225_600
+DEPTH, KEPT = REGTEST.depth, 48
 # The most bytes that the harness takes in one value of storage.
 LONGEST_VALUE = 16_384
 # The deployment's place among the inputs, on which the contract's ID depends.
@@ -143,13 +143,13 @@ class Vault:
     """The contract in a session of the executor, and what its storage says. It starts at the block `first`, and
     `start` is the time of Momentum zero."""
 
-    def __init__(self, program, directory, first=0, start=CLOCK, reach=MAX_HEADERS):
+    def __init__(self, program, directory, first=0, start=CLOCK, reach=REGTEST.most):
         self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         interface = json.loads((directory / "artifacts/multi_asset_vault_spv.interface.json").read_text())
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
         module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
         self.momentum, self.contract, self.first, self.start = 0, bytes(32).hex(), first, start
-        # The least limit that `spv-relayer-service.ts` takes for this vault. No input may ask for more than 100 million.
+        # The least limit that `spv-relayer-service.ts` takes for this vault. No input may ask for over 100 million.
         self.plasma_limit = 2_000_000 + 53_000 * reach
         assert self.plasma_limit <= 100_000_000
         for _ in range(DEPLOY_INPUT - 1):
@@ -218,14 +218,14 @@ class Vault:
 
 class Relayed:
     """The relayer's loop with a vault and nodes that show the chain `public`. They have its first blocks, up to
-    `shared`, from the start. Time passes only in the answers to the loop. A call carries at most `reach` headers."""
+    `shared`, from the start. Time passes only in the answers to the loop. `parameters` are those of the module."""
 
-    def __init__(self, seed, vault, public, shared, reach=MAX_HEADERS):
+    def __init__(self, seed, vault, public, shared, parameters=REGTEST):
         self.random, self.now, self.events, self.numbers = Random(seed), 0.0, [], count(1)
         self.vault, self.public, self.shared, self.read = vault, public, shared, vault.view()
         self.alerts, self.story, self.calls = [], [], {RELAYER: [], STRANGER: [], OWNER: []}
         self.loop, self.restarts, self.budget, self.storage_alert = None, 0, None, None
-        self.paused, self.reach = False, reach
+        self.paused, self.parameters, self.reach = False, parameters, parameters.most
 
     @property
     def edge(self):
@@ -283,7 +283,9 @@ class Relayed:
             self.end(self.loop)
             self.restarts += 1
             self.note("the relayer starts again")
-        options = {"refresh": self.refresh, "maxHeaders": self.reach, "intervalMs": self.interval * 1_000}
+        named = {"maxHeaders": self.reach, "depth": self.parameters.depth, "delay": self.parameters.delay,
+                 "life": self.parameters.life}
+        options = {"refresh": self.refresh, "vault": named, "intervalMs": self.interval * 1_000}
         if self.budget is not None:
             options["budget"] = self.budget
         if self.storage_alert is not None:
@@ -366,15 +368,16 @@ class Relayed:
         """Nobody disturbs any more, and the checkpoint follows the chain to its end. A spent budget withholds the
         calls only until the tip lies `edge` blocks above the checkpoint."""
         moves = ceil((self.public.tip - self.read["checkpoint"]) / KEPT)
-        end = self.now + 1_200 + (CHECKPOINT_DELAY * MOMENTUM + 2 * self.reaction) * moves
+        end = self.now + 1_200 + (self.parameters.delay * MOMENTUM + 2 * self.reaction) * moves
         while self.now < end:
             self.step()
-        behind = self.public.tip - DEPTH - self.read["checkpoint"]
+        behind = self.public.tip - self.parameters.depth - self.read["checkpoint"]
         if self.budget is None:
             assert behind < self.refresh and not self.read["proposals"], \
                 f"the checkpoint is {behind} blocks behind and {self.read['proposals']} wait"
         else:
-            assert behind + DEPTH < self.edge, f"the checkpoint is {behind} blocks behind with a gas budget"
+            assert behind + self.parameters.depth < self.edge, \
+                f"the checkpoint is {behind} blocks behind with a gas budget"
 
 
 class World(Relayed):

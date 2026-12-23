@@ -4,11 +4,11 @@ The random worlds and the fixtures run on regtest, where the difficulty never ch
 real checkpoint, `spv-relayer.ts` shows it the blocks that followed, each when its header says, and the checkpoint has
 to follow through every change of the difficulty. What it stores is compared with the headers.
 
-    python3 -B -m tests.spv_vault_history --start <height> <work> <headers> <first height> \
-        <refresh>:<blocks>[:<pause>]...
+    python3 -B -m tests.spv_vault_history --start <height> [--depth <blocks>] [--delay <Momentums>] \
+        [--life <Momentums>] <work> <headers> <first height> <refresh>:<blocks>[:<pause>]...
 
-In a run with a pause Settlement takes no calls for that many blocks, from the 100th on. A week has about 1,008, which
-is more than the regtest fixture's vault takes in one call but less than this deployment's.
+In a run with a pause Settlement takes no calls for that many blocks, from the 100th after the first move on. A week
+has about 1,008, which is more than the regtest fixture's vault takes in one call but less than this deployment's.
 
 `<work>` is the directory in which `contract-spv/check.sh` has built the vault. The module of this run takes the place
 of that one. The file holds whole headers from the first block of a difficulty period on, and `start` is the height of
@@ -24,13 +24,11 @@ import subprocess
 
 from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, Node, Relayed, Vault
 from vault_evidence.mainnet_headers import PERIOD, target
-from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, Header
+from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, REGTEST, Header, Parameters
 from vault_evidence.spv_relayer import block_work
 
 VAULT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
 ANCESTORS = 10
-# The most headers that the deployment takes in one call.
-REACH = 1_700
 
 
 class Recorded:
@@ -73,8 +71,9 @@ class Recorded:
                 if self.bits(height) != self.bits(height - 1)]
 
 
-def deploy(work, chain):
-    """Builds the contract with mainnet's rules and the chain's checkpoint, which the verifier derives from headers."""
+def deploy(work, chain, parameters):
+    """Builds the contract with mainnet's rules, the deployment's parameters and the chain's checkpoint, which the
+    verifier derives from headers."""
     pinned = work / "pinned-headers.bin"
     pinned.write_bytes(b"".join(block.header for block in chain.blocks))
     constants = subprocess.run(
@@ -85,7 +84,11 @@ def deploy(work, chain):
         cwd=work / "sdk", check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()
     directory = work / "sdk/examples/multi_asset_vault_spv"
     source = (VAULT / "contract-spv/src/lib.rs").read_text(encoding="utf-8")
-    for constant in [*constants, f"pub const MAX_HEADERS: u32 = {REACH};"]:
+    named = [f"pub const MAX_HEADERS: u32 = {parameters.most};",
+             f"const CHECKPOINT_DEPTH: u32 = {parameters.depth};",
+             f"pub const CHECKPOINT_DELAY: u64 = {parameters.delay};",
+             f"pub const PROPOSAL_LIFE: u64 = {parameters.life};"]
+    for constant in [*constants, *named]:
         name = constant.split(":")[0]
         source, places = re.subn(rf"^{name}: .*?;$", lambda _: constant, source, flags=re.M | re.S)
         assert places == 1, f"{name} has {places} places in the contract"
@@ -95,20 +98,24 @@ def deploy(work, chain):
 
 
 class History(Relayed):
-    def __init__(self, seed, program, directory, chain, interval, refresh, pause=0):
-        vault = Vault(program, directory, chain.start, chain.time(chain.start), REACH)
-        super().__init__(seed, vault, chain, chain.start, REACH)
+    def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0):
+        vault = Vault(program, directory, chain.start, chain.time(chain.start), parameters.most)
+        super().__init__(seed, vault, chain, chain.start, parameters)
         self.nodes, self.interval, self.refresh = [Node(self), Node(self)], interval, refresh
         self.moves, self.checked, self.presented, self.storage_alert = 0, chain.start, [], 2_000
-        self.pause = pause
+        # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
+        self.pause, self.ended, self.recovered = pause, None, None
         self.at(0, self.next_block)
 
     def next_block(self):
         """A header's time can be before its parent's, but no block arrives before its parent."""
         if self.now:
             self.public.tip += 1
-        # Settlement takes no calls from the 100th block on, for as many blocks as the pause lasts.
-        self.paused = 100 <= self.public.tip - self.public.start < 100 + self.pause
+        # Settlement takes no calls from the 100th block on after the first move, for as many blocks as the pause lasts.
+        first = self.public.start + self.parameters.depth + 100
+        self.paused = first <= self.public.tip < first + self.pause
+        if self.pause and self.public.tip == first + self.pause:
+            self.ended = self.now
         if self.public.tip < self.public.last:
             arrival = self.public.time(self.public.tip + 1) - self.public.time(self.public.start)
             self.at(max(1, arrival - self.now), self.next_block)
@@ -139,6 +146,8 @@ class History(Relayed):
         if height == self.checked:
             return
         self.moves, self.checked = self.moves + 1, height
+        if self.ended is not None and self.recovered is None and chain.tip - height <= self.parameters.depth + KEPT:
+            self.recovered = self.now - self.ended
         times = [chain.time(height - back) for back in range(ANCESTORS, -1, -1)]
         moved = int.from_bytes(self.vault.leaf(0x12)[20:24], "big")
         fields = pack(">8I", height, chain.bits(height), times[-1], chain.time(height - height % PERIOD),
@@ -167,11 +176,14 @@ def report(history):
     days = (chain.time(chain.last) - chain.time(chain.start)) / 86_400
     changes = {height: f"{target(chain.bits(height - 1)) / target(chain.bits(height)) - 1:+.1%}"
                for height in chain.changes(chain.start + 1, end)}
-    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, refresh {history.refresh}, a pause of "
-          f"{history.pause} blocks: checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
+    print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, depth {history.parameters.depth}, "
+          f"delay {history.parameters.delay}, refresh {history.refresh}, a pause of {history.pause} blocks: "
+          f"checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
           f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
           f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
+    if history.pause:
+        print(f"MAINNET the checkpoint is in step {history.recovered / 86_400:.1f} days after the pause", flush=True)
     alike = {}
     for method, blocks, crosses, gas in history.presented:
         alike.setdefault((method, blocks), {False: [], True: []})[crosses].append(gas)
@@ -188,16 +200,19 @@ def main():
     parser.add_argument("first", type=int, help="the height of the first header, which starts a difficulty period")
     parser.add_argument("--start", type=int, required=True, help="the height of the pinned checkpoint")
     parser.add_argument("--interval", type=int, default=600, help="the relayer's interval in seconds")
+    for name in ("depth", "delay", "life"):
+        parser.add_argument(f"--{name}", type=int, default=getattr(REGTEST, name), help=f"the deployment's {name}")
     parser.add_argument("runs", nargs="+", metavar="refresh:blocks[:pause]",
                         help="the relayer's refresh interval in blocks, how many blocks it follows, and for how many "
                         "of them Settlement takes no calls")
     args = parser.parse_args()
     runs = [tuple(map(int, run.split(":"))) for run in args.runs]
     data, work = args.headers.read_bytes(), args.work.resolve()
-    directory = deploy(work, Recorded(data, args.first, args.start, 0))
+    parameters = Parameters(1_700, args.depth, args.delay, args.life)
+    directory = deploy(work, Recorded(data, args.first, args.start, 0), parameters)
     for refresh, blocks, *pause in runs:
         history = History(1, work / "zeno-exec", directory, Recorded(data, args.first, args.start, blocks),
-                          args.interval, refresh, *pause)
+                          parameters, args.interval, refresh, *pause)
         try:
             history.play()
         except AssertionError as error:
