@@ -27,13 +27,17 @@ from unittest.mock import patch
 
 from regtest import RegtestError
 from vault_evidence import spv_relayer
-from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, Header, evidence, final_evidence, hash256
+from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, MAX_ADVANCE, Header, evidence, final_evidence, hash256
 
 LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
 # The vault's own numbers, in Momentums of ten seconds.
 MOMENTUM, CHECKPOINT_DELAY, CLOCK = 10, 30, 1_767_225_600
 PAYLOAD, WITH_PROOF, DEPTH, KEPT = 185, 150, 7, 48
+# A tip this far above the checkpoint leaves a heavier chain less than a full move of the payload.
+EDGE = PAYLOAD - MAX_ADVANCE
+# The most bytes that the harness takes in one value of storage.
+LONGEST_VALUE = 16_384
 # The deployment's place among the inputs, on which the contract's ID depends, and the size of its chunks.
 DEPLOY_INPUT, CHUNK = 20, 15 * 1024
 OWNER, RELAYER, STRANGER = (bytes([0] + [number] * 19) for number in (0xA1, 0xC3, 0xD4))
@@ -345,14 +349,18 @@ class Relayed:
             loop.stdin.flush()
 
     def catch_up(self):
-        """Nobody disturbs any more, and the checkpoint follows the chain to its end."""
+        """Nobody disturbs any more, and the checkpoint follows the chain to its end. A spent budget withholds the
+        calls only until the tip lies `EDGE` blocks above the checkpoint."""
         moves = ceil((self.public.tip - self.read["checkpoint"]) / KEPT)
         end = self.now + 1_200 + (CHECKPOINT_DELAY * MOMENTUM + 2 * self.reaction) * moves
         while self.now < end:
             self.step()
         behind = self.public.tip - DEPTH - self.read["checkpoint"]
-        assert self.budget is not None or behind < self.refresh and not self.read["proposals"], \
-            f"the checkpoint is {behind} blocks behind and {self.read['proposals']} wait"
+        if self.budget is None:
+            assert behind < self.refresh and not self.read["proposals"], \
+                f"the checkpoint is {behind} blocks behind and {self.read['proposals']} wait"
+        else:
+            assert behind + DEPTH < EDGE, f"the checkpoint is {behind} blocks behind with a gas budget"
 
 
 class World(Relayed):
@@ -371,6 +379,9 @@ class World(Relayed):
         # A budget of the relayer that does not suffice, or an operator who buys storage quota too late.
         self.shortage = self.random.choice([None, None, "gas", "quota"])
         budget = {"limit": self.random.randrange(5, 40) * 10**6, "windowMs": 3_600_000, "spent": []}
+        if self.shortage == "gas" and self.random.random() < 0.5:
+            # A day, as the service counts, so that a spent budget stays spent.
+            budget["windowMs"] = 86_400_000
         self.budget = budget if self.shortage == "gas" else None
         for event, every in [(self.public_blocks, self.pace), (self.private_block, self.random.choice([20, 60])),
                              (self.new_branch, 500), (self.stranger, 60), (self.forger, 60), (self.trouble, 900),
@@ -416,7 +427,12 @@ class World(Relayed):
         self.note("the miner forks at", self.forked, "below the public tip", self.public.tip)
 
     def private_block(self):
-        if self.private.tip < self.shown() + self.reach and not self.out_of_luck:
+        highest = self.shown() + self.reach
+        if self.forked < self.read["checkpoint"] + MAX_ADVANCE:
+            # A branch that forks below a full move and reaches the payload's edge first would take the checkpoint. That
+            # is a known limit of the vault, for which a miner needs about half of all work for a day or more.
+            highest = min(highest, self.read["checkpoint"] + PAYLOAD - 1)
+        if self.private.tip < highest and not self.out_of_luck:
             free = self.private.refund is None and self.random.random() < 0.4
             self.mine(self.private, self.random.randrange(2) if free else None)
 
@@ -538,11 +554,16 @@ class World(Relayed):
     # The operator.
 
     def drain(self):
-        """Admissions of small deposits, for one, use up the vault's storage quota, until its operator buys more."""
+        """Admissions of small deposits, for one, use up the vault's storage quota, until its operator buys more. Each
+        leaf takes 64 bytes of quota besides its value."""
         quota = self.read["quota"]
         left, keep = quota["purchased"] - quota["used"], self.random.choice([0, 100, 200, 400])
-        if left > keep + 64:
-            self.vault.send("setStorage", localKey=f"7f40{next(self.numbers):08x}", value="00" * (left - keep - 68))
+        if left > keep + 68:
+            while left > keep + 68:
+                size = min(left - keep - 68, LONGEST_VALUE)
+                self.vault.send("setStorage", localKey=f"7f40{next(self.numbers):08x}", value="00" * size)
+                quota = self.vault.view()["quota"]
+                left = quota["purchased"] - quota["used"]
             self.read = self.vault.view()
             self.note("the vault has", self.read["quota"], "of storage left")
             self.at(self.random.expovariate(1 / 1_200), self.buy)
