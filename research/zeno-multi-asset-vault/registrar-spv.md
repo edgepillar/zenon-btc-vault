@@ -1766,8 +1766,8 @@ each call.
 | `finalize_checkpoint`, 114 headers | 5,018 B | 6,847,197 |
 | `admit_funding` for another account, reverted | 3,306 B | 4,406,897 |
 | `admit_funding`, 66 headers | 3,306 B | 4,967,148 |
-| `register`, with the ZNN deposit | 0 B | 772,720 |
-| `authorize` | 0 B | 863,878 |
+| `register`, with the ZNN deposit | 0 B | 771,220 |
+| `authorize` | 0 B | 862,378 |
 | `record_bitcoin_refund`, 66 headers | 3,391 B | 5,065,733 |
 | `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,869,433 |
 | `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,243,498 |
@@ -1780,8 +1780,8 @@ each call.
 | `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,730,720 |
 | `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,140,396 |
 | `finalize_checkpoint`, 24 headers | 1,058 B | 2,306,720 |
-| `advance_checkpoint` by one block, 8 headers | 354 B | 1,361,773 |
-| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,514,879 |
+| `advance_checkpoint` by one block, 8 headers | 354 B | 1,360,273 |
+| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,513,357 |
 | `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,390,300 |
 | `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,537,882 |
 | `finalize_checkpoint` with the private branch, reverted | 354 B | 1,260,500 |
