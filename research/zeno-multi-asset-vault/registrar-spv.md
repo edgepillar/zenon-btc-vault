@@ -1644,55 +1644,52 @@ of the release workflow ran the flow on the older devnet of the
    quota instead of the first vault's 16,384, and starts the second instance
    of the relayer's unit for it, as step 6 describes.
 5. The flow relays and releases the withdrawal, then receives it on L1.
-6. The [standing relayer](#standing-relayer) takes over the checkpoint as
-   its own process under systemd, as the instance
-   `spv-relayer@first.service`, from a devnet account of its own with fused
-   plasma. Before step 2 the flow set up two instances. It installed
-   `spv-relayer@.service` with a drop-in for every instance that runs it as
-   the flow's user from the devnet's checkout, with its files in a
-   directory of its own in the flow's work directory, which only it can
-   write. The drop-in's `ExecStopPost` records how each run ended: systemd
-   unloads an inactive unit, and with it its last exit. Each instance's key
-   is in an encrypted key file with a random password, which
-   `systemd-creds` encrypted with the host's key into the instance's own
-   credential file; the flow wrote the passwords nowhere else. The flow
-   serves the operator's webhook on the loopback interface. It checks the
-   token, a credential that both instances share, and answers its first
-   request with 503. Each instance's alert command and failure unit post to
-   it with a source of their own. Each instance alerts while its vault has
-   fewer than 8,640 bytes of storage quota left, 30 days of the checkpoint
-   hashes that a vault keeps. The transient check from the unit's
-   comment and the first instance with `--check` both opened the key. With
-   the second instance's address the first instance ended with 78 and
-   stayed failed, without a restart, and its failure unit's alert reached
-   the webhook on its second attempt. The second instance,
+6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
+   own process under systemd, as the instance `spv-relayer@first.service`, from
+   a devnet account of its own with fused plasma. Before step 2 the flow set up
+   two instances. It installed `spv-relayer@.service` with a drop-in for every
+   instance that runs it as the flow's user from the devnet's checkout, with its
+   files in a directory of its own in the flow's work directory, which only it
+   can write. The drop-in's `ExecStopPost` records how each run ended: systemd
+   unloads an inactive unit, and with it its last exit. Each instance's key is
+   in an encrypted key file with a random password, which `systemd-creds`
+   encrypted with the host's key into the instance's own credential file; the
+   flow wrote the passwords nowhere else. The flow serves the operator's webhook
+   on the loopback interface. It checks the token, a credential that both
+   instances share, and answers its first request with 503. Each instance's
+   alert command and failure unit post to it with a source of their own. Each
+   instance alerts while its vault has fewer than 8,640 bytes of storage quota
+   left, 30 days of the checkpoint hashes that a vault keeps. The transient
+   check from the unit's comment and the first instance with `--check` both
+   opened the key. With the second instance's address the first instance ended
+   with 78 and stayed failed, without a restart, and its failure unit's alert
+   reached the webhook on its second attempt. The second instance,
    `spv-relayer@second.service`, signs from another account and relays the
-   second vault from step 4 with Core alone, moving its checkpoint only by
-   48 blocks at a time. From the second vault's genesis checkpoint it
-   proposes block 48 and finalizes it after the delay, then does the same
-   with block 96. A further move would be shorter than 48 blocks, so it
-   finds nothing to submit while the first instance runs. Its vault has
-   less quota left than its alert asks for, so it raises `storage` in its
-   first round. The first
-   instance's nodes are the flow's Bitcoin Core and a port with nothing
-   behind it, which stands for a node that is down. Its first round
-   finalizes block 96 and keeps block 48. It then advances to the fork's tip
-   again. While that proposal waits out its delay, the flow kills the
-   instance with SIGKILL. systemd restarts it 30 seconds later with the same
-   configuration, and does not start the failure unit. The second run finds
-   the proposal in the vault's state and, after the delay, finalizes block
-   113. The `extend` stage mines block 121, and the relayer advances one
-   block and finalizes block 114, which drops block 113. Neither block is
-   the full move of 48 blocks, so the relayer reads the node in every round
-   while each waits, and finds nothing to propose beside it. Its next round
-   finds nothing to submit, and the flow stops it. The flow then buys
-   16,384 more bytes of quota for the second vault, and the second
-   instance's next round clears its alert. The flow stops the second
-   instance and reads from the second vault's proven state that its
-   checkpoint is block 96 and that it holds the same blocks 48 and 96 as the
-   first vault. Proven reads of `checkpoint_hashes` check each step, and
-   proven reads of each vault's contract view check the quota that the
-   rounds report.
+   second vault from step 4 with Core alone, moving its checkpoint only by 48
+   blocks at a time. From the second vault's genesis checkpoint it proposes
+   block 48 and finalizes it after the delay, then does the same with block 96.
+   A further move would be shorter than 48 blocks, so it finds nothing to submit
+   while the first instance runs. Its vault has less quota left than its alert
+   asks for, so it raises `storage` in its first round. The first instance's
+   nodes are the flow's Bitcoin Core and a port with nothing behind it, which
+   stands for a node that is down. The proposal of block 96 has waited for more
+   than 60 Momentums by then, so the instance's first finalization only starts a
+   second delay, and its next one stores block 96 and keeps block 48. It then
+   advances to the fork's tip again. While that proposal waits out its delay,
+   the flow kills the instance with SIGKILL. systemd restarts it 30 seconds
+   later with the same configuration, and does not start the failure unit. The
+   second run finds the proposal in the vault's state and, after the delay,
+   finalizes block 113. The `extend` stage mines block 121, and the relayer
+   advances one block and finalizes block 114, which drops block 113. Neither
+   block is the full move of 48 blocks, so the relayer reads the node in every
+   round while each waits, and finds nothing to propose beside it. Its next
+   round finds nothing to submit, and the flow stops it. The flow then buys
+   16,384 more bytes of quota for the second vault, and the second instance's
+   next round clears its alert. The flow stops the second instance and reads
+   from the second vault's proven state that its checkpoint is block 96 and that
+   it holds the same blocks 48 and 96 as the first vault. Proven reads of
+   `checkpoint_hashes` check each step, and proven reads of each vault's
+   contract view check the quota that the rounds report.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -1719,8 +1716,8 @@ of the release workflow ran the flow on the older devnet of the
 
 The flow then requires that:
 
-- the first instance's account made nine calls, and each succeeded;
-- the killed run left both of its calls in the budget's file;
+- the first instance's account made ten calls, and each succeeded;
+- the killed run left its three calls in the budget's file;
 - systemd restarted the first instance once, after the kill;
 - the first instance ended seven times, as `ExecStopPost` recorded: the
   check with exit status 0, the refused start with 78, the killed run with

@@ -1018,10 +1018,12 @@ async function spvVault(ctx: Ctx) {
 
     // From here the standing relayer keeps the checkpoint current. Its node
     // is the flow's Bitcoin Core; a port with nothing behind it stands for a
-    // second node that is down. The first round finalizes the proposal of
-    // block 96, whose delay ran during the delivery's.
+    // second node that is down. The proposal of block 96 has waited for more
+    // than PROPOSAL_LIFE during the delivery, so the first finalization only
+    // starts a second delay, and the next one stores the block.
     const downNode = { rpcPort: await freePort(), cookie: bitcoin.cookie }
     const first = await startRelayer(firstRelayer, [mainNode, downNode])
+    await first.next("start a second delay for block 96", submitted("renew", 2 * MAX_ADVANCE))
     await first.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
     advanced(toTheFork.label, 2 * MAX_ADVANCE)
     await expectKept("the advance to the fork's tip", 2 * MAX_ADVANCE, {
@@ -1029,7 +1031,7 @@ async function spvVault(ctx: Ctx) {
     })
     // With a one-block refresh interval it advances again to the fork's tip.
     // While that proposal waits out its delay the service is killed. The
-    // budget's file already holds both calls, since the service saves it
+    // budget's file already holds its three calls, since the service saves it
     // before it reports a round. systemd restarts it after RestartSec, with
     // the same configuration, and the second run finds the proposal in the
     // vault's state and finalizes block 113 after the delay. One more block
@@ -1037,9 +1039,9 @@ async function spvVault(ctx: Ctx) {
     // only the multiples of MAX_ADVANCE and the current checkpoint stay
     // stored.
     await recordProposal("again to the fork's tip", await first.next("advance to block 113", submitted("advance", 113)))
-    assert.deepEqual(await first.crash(), ["finalize 96", "advance 113"])
+    assert.deepEqual(await first.crash(), ["renew 96", "finalize 96", "advance 113"])
     const saved = JSON.parse(await readFile(join(firstRelayer.files, "budget.json"), "utf8")) as { spent: unknown[] }
-    assert.equal(saved.spent.length, 2)
+    assert.equal(saved.spent.length, 3)
     const resumed = await first.restarted()
     await resumed.next("finalize block 113", submitted("finalize", 113))
     advanced("again to the fork's tip", 113)
@@ -1197,7 +1199,7 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 116: false, 117: false, 119: true,
     })
 
-    // The first instance's account made its nine calls. Its budget, kept
+    // The first instance's account made its ten calls. Its budget, kept
     // across the five runs and the crash, counted each once at the gas of its
     // receipt.
     const budgetOf = async (service: Instance, records: CallRecord[]) => {
@@ -1211,13 +1213,14 @@ async function spvVault(ctx: Ctx) {
     }
     const relayerCalls = calls.filter((record) => record.caller === firstRelayer.key.address.toString())
     assert.deepEqual(relayerCalls.map((record) => `${record.method} ${record.status}`), [
+      "finalize_checkpoint SUCCESS",
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
     ])
     const spent = await budgetOf(firstRelayer, relayerCalls)
     assert.deepEqual(firstRelayer.starts, [
-      { run: 1, spent: 0 }, { run: 2, spent: 2 }, { run: 3, spent: 5 }, { run: 4, spent: 6 }, { run: 5, spent: 7 },
+      { run: 1, spent: 0 }, { run: 2, spent: 3 }, { run: 3, spent: 6 }, { run: 4, spent: 7 }, { run: 5, spent: 8 },
     ])
     assert.deepEqual(firstRelayer.exits, [
       { run: 1, code: null, signal: "SIGKILL" }, { run: 2, code: 0, signal: null }, { run: 3, code: 0, signal: null },
