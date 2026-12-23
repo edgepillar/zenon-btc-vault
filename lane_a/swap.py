@@ -236,6 +236,15 @@ class SwapRecord:
             replace_private(self._path, json.dumps(merged, sort_keys=True) + "\n")
             self._values = merged
 
+    def note(self, **values):
+        """As `update`, but if the disk is full, for one, the program goes on with the values in memory. Only for what
+        it can do without after a restart."""
+        try:
+            self.update(**values)
+        except OSError:
+            with self._lock:
+                self._values = {**self._values, **values}
+
 
 def hexadecimal(value, size, name):
     """A peer's value as `size` bytes of lowercase hex."""
@@ -564,10 +573,10 @@ def first_fee(rpc, agreed, vsize, blocks):
     return max(agreed, ceil(vsize * max(feerates) * COIN / 1_000))
 
 
-def version_to_send(program, name, sign, next_fee, *, at_once=False):
+def version_to_send(program, name, sign, next_fee, *, record, at_once=False):
     """The version of a program's payout or refund that its node should have now, of those that its record holds under
     `name`. Once a block has left the last one out, or `at_once`, there is a new one if `next_fee` gives a higher fee
-    for it than the last one's."""
+    for it than the last one's. `record` keeps it, also for the time after a restart if it can."""
     versions, watch = program.record.get(name) or [], program.watch
     last = versions[-1]["fee"] if versions else 0
     if not versions or at_once or watch.left_out(versions[-1]):
@@ -576,8 +585,7 @@ def version_to_send(program, name, sign, next_fee, *, at_once=False):
             raw = sign(fee)
             versions = [*versions, {"txid": program.rpc.call("decoderawtransaction", raw)["txid"], "fee": fee,
                                     "raw": raw, "sent_at": watch.tip, "time": time.time()}]
-            # Recorded before it is sent, so that a restart still recognizes it in a block.
-            program.record.update(**{name: versions})
+            record(**{name: versions})
     return versions[-1]
 
 

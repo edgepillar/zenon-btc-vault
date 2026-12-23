@@ -416,6 +416,12 @@ depositor may hold both the secret and the ZNN, so the payout goes out however
 late it is, and the program stops only when the lock has expired unopened or the
 refund is buried.
 
+If the disk is full, a program can note nothing. The counterparty still raises
+the fee of a payout that is out, and the depositor still claims the ZNN, since
+after a restart either goes on without these notes. But nothing goes out that a
+restarted program has to know of, such as a refund or the first sending of the
+payout.
+
 The payout starts at the agreed rate and the refund at twice that. If the
 party's node expects that a place in the planned blocks costs more, the
 transaction starts with that instead. When this first fee would take more than

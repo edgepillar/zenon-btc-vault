@@ -380,6 +380,14 @@ class ProgramTestCase(unittest.TestCase):
         if step is not None:
             step()
 
+    def fill_the_disk(self):
+        """The program can write nothing into its record any more."""
+        self.disk = patch("lane_a.swap.replace_private", side_effect=OSError(28, "No space left on device"))
+        self.enter(self.disk)
+
+    def empty_the_disk(self):
+        self.disk.stop()
+
     def again(self):
         """The same test case as before its first program, for another variant."""
         self.doCleanups()
