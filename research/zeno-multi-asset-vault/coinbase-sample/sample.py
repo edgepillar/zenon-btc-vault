@@ -1,4 +1,4 @@
-"""Measure how much of a call payload the coinbase takes in mainnet blocks.
+"""Measure how much of one send's payload the coinbase takes in mainnet blocks.
 
 `record_bitcoin_refund` proves the refund through the block's witness
 commitment, so its proof carries the block's coinbase without witnesses.
@@ -8,8 +8,9 @@ stripped size of its coinbase. Before recording a block it checks that the
 reported header fields hash to the block hash and that the coinbase bytes
 hash to the reported coinbase txid. The transaction count is the API's.
 
-`summarize` turns a sample into the payload room that is left for headers
-next to the vault's refund in each block.
+`summarize` turns a sample into the room that one send leaves for headers
+next to the vault's refund in each block. Settlement takes a longer payload in
+chunks.
 
 Usage, from the repository root:
     python3 -B research/zeno-multi-asset-vault/coinbase-sample/sample.py fetch --tip <height> <output.json>
@@ -29,7 +30,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 
-from vault_evidence.spv_evidence import HEADER_SIZE, MAX_PAYLOAD, OVERHEAD, parse_transaction  # noqa: E402
+from vault_evidence.spv_evidence import HEADER_SIZE, ONE_SEND, OVERHEAD, parse_transaction  # noqa: E402
 
 API = "https://mempool.space/api"
 # The vault's CSV refund with its script-path witness, as Bitcoin Core
@@ -112,7 +113,7 @@ def witness_proof_bytes(tx_count, coinbase_stripped, refund=REFUND_BYTES):
 def header_room(tx_count, coinbase_stripped, final):
     """Headers that fit next to the refund's witness proof in one call."""
     prefix = 4 + 2 if final else 2
-    room = MAX_PAYLOAD - OVERHEAD["record_bitcoin_refund"] - prefix
+    room = ONE_SEND - OVERHEAD["record_bitcoin_refund"] - prefix
     return (room - witness_proof_bytes(tx_count, coinbase_stripped)) // HEADER_SIZE
 
 

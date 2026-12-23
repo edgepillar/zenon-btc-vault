@@ -46,8 +46,13 @@ HEADER_SIZE = 80
 # Above the checkpoint a call carries each header's version, Merkle root,
 # time and nonce. The contract derives the previous hash and the bits.
 COMPACT_HEADER_SIZE = 44
-# The most bytes of payload that the vault takes.
+# The most bytes of payload that the vault takes, and that Settlement takes in
+# one send.
 MAX_PAYLOAD = 98_304
+# The most bytes of payload that the vault takes, and that Settlement takes in
+# one send.
+MAX_PAYLOAD = 98_304
+ONE_SEND = 8_192
 MAX_BRANCH_DEPTH = 20
 # One advance moves the checkpoint at most this many blocks.
 MAX_ADVANCE = 48
