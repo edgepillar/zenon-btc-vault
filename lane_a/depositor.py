@@ -321,7 +321,7 @@ class Depositor:
         if payout is None:
             payout = self.rpc.call("getrawtransaction", self.payout_txid, False, *(() if block is None else block[1:]))
             # The node can lose the payout again, also to this party's own refund.
-            self.record.update(revealed=payout)
+            self.record.note(revealed=payout)
         kept = self.state / f"presignature-{sha256(bytes.fromhex(self.record['round'])).hexdigest()}"
         with SignerProcess(self.signer_path) as observer:
             secret = observer("extract", **json.loads(kept.read_text(encoding="ascii")), confirmed_tx=payout)["secret"]
@@ -331,7 +331,7 @@ class Depositor:
         def unlock():
             closed_by = self.zenon.unlock(ptlc_id, secret)
             # This party has its side of the swap, which rules the refund out.
-            self.record.update(claimed=True)
+            self.record.note(claimed=True)
             return closed_by
         try:
             outcome["zenon_unlock"] = close_lock(self.zenon, ptlc_id, unlock, self.terms.refund.lock_confirmations,
@@ -374,7 +374,8 @@ class Depositor:
         return min(max(2 * last, expected), limit)
 
     def send_refund(self):
-        refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee)
+        # Recorded before it is sent, so that a restart still recognizes it in a block.
+        refund = version_to_send(self, "refunds", self.sign_refund, self.next_fee, record=self.record.update)
         if not self.watch.pending(refund["txid"]):
             # The node may have a payout that pays more, while the ZNN are out of reach. It has to take the refund all
             # the same, or no peer would hear of it. What the refund is worth to them is for them to judge.

@@ -109,6 +109,7 @@ class RequestTests(CounterpartyTestCase):
         self.hello()
         self.ask("funded", **OUTPOINT)
         self.counterparty.prepare()
+        self.counterparty.record.update(funded_at=101)
         self.counterparty.lock_znn()
 
     def test_one_depositor_with_the_same_terms(self):
@@ -230,6 +231,21 @@ class SwapTests(CounterpartyTestCase):
         # It asked for the same lock again.
         self.assertEqual((len(answers), len(set(answers))), (2, 1))
 
+    def test_a_vault_that_got_too_old_during_an_outage_gets_no_lock(self):
+        for blocks in (2, 3):
+            with self.subTest(blocks=blocks):
+                self.again()
+                self.zenon.lock = Mock(side_effect=self.zenon.lock)
+                self.zenon.go_down()
+                self.steps = [None, lambda: (self.bitcoin.mine_empty(blocks), self.zenon.come_back()),
+                              self.zenon.expire, lambda: self.zenon.advance(30)]
+                if blocks == 2:
+                    self.assertEqual((self.swap()["status"], self.zenon.lock.call_count), ("reclaimed", 1))
+                else:
+                    with self.assertRaisesRegex(RegtestError, "The payout could not confirm before the refund"):
+                        self.swap()
+                    self.assertEqual((self.zenon.lock.call_count, self.opened.get("expiry")), (0, None))
+
     def test_a_funding_that_leaves_the_chain_does_not_hold_the_znn_for_ever(self):
         self.steps = [lambda: self.bitcoin.reorganize(1, ()), self.zenon.expire, lambda: self.zenon.advance(30)]
         self.assertEqual(self.swap()["status"], "reclaimed")
@@ -340,6 +356,17 @@ class PayoutTests(CounterpartyTestCase):
         """It opens, and takes the payout's place in the node's mempool."""
         self.bitcoin.mine_empty(106 - self.bitcoin.getblockcount())
         self.bitcoin.mempool[:] = ["refund-1"]
+
+    def test_a_full_disk_does_not_stop_the_raises(self):
+        self.bitcoin.mine()
+        self.steps = [self.fill_the_disk, self.bitcoin.mine, self.bitcoin.mine, self.confirm]
+        self.assertEqual((self.resume()["fee"], self.fees()),
+                         (4 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE, 4 * FIRST_FEE]))
+        # But without a note that the secret can be public it does not send the payout for the first time.
+        self.again()
+        self.steps = [lambda: (self.fill_the_disk(), self.bitcoin.mine()),
+                      lambda: self.assertEqual(self.bitcoin.sent, []), self.empty_the_disk, self.confirm]
+        self.assertEqual((self.resume()["status"], self.fees()), ("paid", [FIRST_FEE]))
 
     def test_against_the_refund_the_fee_rises_at_each_look(self):
         """The refund has taken the payout's place in the mempool, and the node refuses all that pays less."""

@@ -12,6 +12,7 @@ transactions are invented. `tests/regtest_lane_a_shut_out.py` shows the same rul
 from contextlib import ExitStack
 from dataclasses import dataclass
 from decimal import Decimal
+from errno import ENOSPC
 from functools import partial
 from heapq import heappop, heappush
 import json
@@ -21,7 +22,9 @@ from unittest.mock import Mock, patch
 
 from lane_a.counterparty import Counterparty
 from lane_a.depositor import Depositor
-from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, SwapRecord, Vault, WalletUnavailable, ZenonRefusal
+from lane_a.swap import (
+    FEE_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, SwapRecord, Vault, WalletUnavailable, ZenonRefusal, replace_private,
+)
 from lane_a.timing import ZenonLockObservation
 from regtest import RegtestError
 from regtest_taproot import REFUND_DELAY
@@ -381,7 +384,7 @@ class Party:
         self.state.mkdir()
         self.node, self.account = world.nodes[name], Account(world)
         self.process = self.listening = None
-        self.events = []
+        self.events, self.disk_full = [], False
 
     def start(self):
         self.process = Process(self.world, self.main)
@@ -410,6 +413,20 @@ class Party:
             self.account.up = False
             self.world.at(seconds, partial(setattr, self.account, "up", True))
 
+    def fill_the_disk(self, seconds):
+        """A program that ends because it could not write is started again when there is room."""
+        self.disk_full = True
+
+        def make_room():
+            self.disk_full = False
+            if self.out_of_space:
+                self.start()
+        self.world.at(seconds, make_room)
+
+    @property
+    def out_of_space(self):
+        return self.process is not None and getattr(self.process.error, "errno", None) == ENOSPC
+
     @property
     def running(self):
         return self.process is not None and self.process.alive
@@ -417,7 +434,7 @@ class Party:
     @property
     def over(self):
         """Whether the program has ended by itself."""
-        return self.process is not None and not self.process.alive and not self.process.killed
+        return self.process is not None and not (self.process.alive or self.process.killed or self.out_of_space)
 
     def main(self):
         while not self.node.up:
@@ -668,6 +685,11 @@ class World:
         self.children += 1
         return f"raw-child-{fee}-{self.children}"
 
+    def write(self, path, text):
+        if any(party.disk_full and path.is_relative_to(party.state) for party in self.parties.values()):
+            raise OSError(ENOSPC, "No space left on device")
+        replace_private(path, text)
+
     def surroundings(self):
         """Puts the world in the place of nodes, wallets, signers, network and clock."""
         stack = ExitStack()
@@ -691,6 +713,7 @@ class World:
                 lambda rpc, payout_raw, child, fee: rpc.call("offer", payout(child[len("raw-"):], fee)),
             "time.sleep": lambda seconds: Process.current.sleep(seconds), "time.time": lambda: self.now,
             "time.monotonic": lambda: self.now,
+            "lane_a.swap.replace_private": self.write,
             # Nothing here outlives the test.
             "os.fsync": Mock(),
         }.items():

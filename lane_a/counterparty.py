@@ -187,7 +187,13 @@ class Counterparty:
         log("counterparty", "VAULT_ACCEPTED", height=funding.height, **self.outpoint)
 
     def lock_znn(self):
-        expiry = self.patience.until(self.zenon.timestamp, OSError) + self.terms.lock_seconds
+        def now():
+            timestamp = self.zenon.timestamp()
+            # The Zenon node can have been down for long. A lock for a vault that is too old only ties the ZNN up.
+            age = self.rpc.call("getblockcount") - self.record["funded_at"] + 1
+            require(age <= self.terms.payout_blocks, "The payout could not confirm before the refund")
+            return timestamp
+        expiry = self.patience.until(now, OSError) + self.terms.lock_seconds
         # Recorded first, so that after a crash the wallet is asked for a lock on this swap's point.
         self.record.update(expiry=expiry)
         ptlc_id = self.patience.until(lambda: self.zenon.lock(
@@ -292,8 +298,9 @@ class Counterparty:
         since each of the few blocks before the refund counts."""
         offers = self.record.get("children")
         outpaced = bool(offers) and 4 * self.next_fee(vault, 0) > 5 * offers[-1]["fee"]
+        # After a restart the payout is known without its children, so a full disk does not stop a raise.
         child = version_to_send(self, "children", self.sign_child, lambda last: self.next_fee(vault, last),
-                                at_once=self.dropped or outpaced)
+                                record=self.record.note, at_once=self.dropped or outpaced)
         sent, self.dropped = self.record.get("sent"), False
         if not sent:
             # Recorded first: after a crash the secret counts as public.
@@ -310,7 +317,7 @@ class Counterparty:
                 self.record.update(sent=None)
             raise
         if child["fee"] != self.record.get("fee"):
-            self.record.update(fee=child["fee"])
+            self.record.note(fee=child["fee"])
             log("counterparty", "PAYOUT_SENT", txid=self.payout_txid, fee=child["fee"])
 
     def first_fee(self, blocks=REFUND_DELAY):

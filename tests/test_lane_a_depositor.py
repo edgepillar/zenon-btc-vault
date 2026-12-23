@@ -341,6 +341,15 @@ class DepositorTests(DepositorTestCase):
         self.steps = [None, lambda: self.zenon.advance(30)]
         self.assertEqual((self.start(self.reopened()).run()["status"], self.bitcoin.sent), ("claimed", []))
 
+    def test_a_full_disk_does_not_keep_it_from_its_claim(self):
+        self.steps = [lambda: (self.fill_the_disk(), self.pay_out()), lambda: self.zenon.advance(30)]
+        self.assertEqual((self.program().run()["status"], self.bitcoin.sent), ("claimed", []))
+        # A refund that a restarted program would not know is not sent.
+        self.again()
+        self.steps = [lambda: (self.fill_the_disk(), self.mature()), lambda: self.assertEqual(self.bitcoin.sent, []),
+                      self.empty_the_disk, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
+
     def test_a_claim_that_the_chain_has_dropped_for_good_leaves_the_refund(self):
         self.steps = [lambda: (self.pay_out(), self.mature()), lambda: (self.zenon.drop_block(), self.zenon.expire()),
                       lambda: self.bitcoin.mine(refund(FIRST_FEE))]

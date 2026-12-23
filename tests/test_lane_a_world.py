@@ -56,6 +56,8 @@ def disturb(world, party, faults):
         party.lose_bitcoin(seconds)
     elif fault == "zenon":
         party.lose_zenon(seconds)
+    elif fault == "disk":
+        party.fill_the_disk(seconds)
     elif fault == "price":
         world.set_price(min(20, max(0.2, world.price * random.uniform(0.3, 6))), full=random.random() < 0.4)
     elif fault == "mempool":
@@ -74,7 +76,7 @@ def die_at_any_step(world, party):
         world.last_moments.add(world.random.randrange(1, world.random.choice([600, 2_000, 6_000])))
 
 
-OWN_FAULTS = ["program", "machine", "bitcoin", "zenon"]
+OWN_FAULTS = ["program", "machine", "bitcoin", "zenon", "disk"]
 
 
 class HonestTests(WorldTestCase):
@@ -216,7 +218,7 @@ class HostileCounterpartyTests(WorldTestCase):
         # The most that the depositor accepts, once the vault is there, and then more.
         price = SIGNING_PRICE * random.uniform(0.5, 1)
         world.when(lambda: world.funded_at() is not None, lambda: world.set_price(price))
-        miners, highest, sent = [world.nodes[name] for name in "abc"], 10, []
+        miners, highest, given = [world.nodes[name] for name in "abc"], 10, []
         if random.random() < 0.7:
             highest = 3.6
             # The depositor's only peer is none of the miners' nodes, and has the refund first.
@@ -227,6 +229,7 @@ class HostileCounterpartyTests(WorldTestCase):
             miners[0].peers.append(peer)
 
         def give(nodes, fee, size):
+            given.append(world.now)
             world.children += 1
             for node in nodes:
                 try:
@@ -236,7 +239,6 @@ class HostileCounterpartyTests(WorldTestCase):
 
         def take_over():
             counterparty.process.kill()
-            sent.append(world.now)
             world.notes.append((world.now, "from now on the counterparty is hostile"))
             world.set_price(world.price * random.uniform(1, highest), full=random.random() < 0.3)
             left = world.contract.expiry - world.now
@@ -262,14 +264,15 @@ class HostileCounterpartyTests(WorldTestCase):
             # A block of its own can hold the payout without a child, if the chain holds the vault.
             if world.contract.holder == "counterparty" and world.funded_at() is not None and world.spender() is None:
                 world.add_block([PAYOUT_TXID])
-        world.when(lambda: counterparty.logged("SIGNED"), take_over)
+        # Its own program would send the payout at once.
+        world.when(lambda: depositor.logged("SIGNED"), take_over)
         world.run(lambda: depositor.over)
         kept = world.contract.holder == "depositor", world.btc() == "depositor"
         if kept == (False, False):
             # The refund's last offer needs a block in the last hour.
             end = world.contract.expiry
             offered = any(end - 3_600 < block["time"] < end for block in world.blocks)
-            unseen = highest == 10 and depositor.node.knows_since >= sent[0]
+            unseen = highest == 10 and given and depositor.node.knows_since >= given[0]
             self.assertTrue(not offered or unseen and world.price > HIGHEST_PRICE)
         else:
             # A refund that was on its way can win after the claim.
@@ -315,6 +318,8 @@ class HostileDepositorTests(WorldTestCase):
             world.notes.append((world.now, "from now on the depositor is hostile"))
             if random.random() < 0.7:
                 rise()
+                if random.random() < 0.3:
+                    disturb(world, counterparty, ["disk"])
             elif world.estimates and world.price == before:
                 # The first payout pays enough, so the program is needed only for the outcome.
                 disturb(world, counterparty, OWN_FAULTS)
