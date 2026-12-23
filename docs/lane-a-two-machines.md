@@ -120,10 +120,12 @@ refund's three confirmations they are those of the
 ```
 
 `feerate` is in sats per vB. The payout and the refund start with it or, if the
-party's node expects a higher one, with that. The depositor pays for the vault
-and signs only if its node expects at most the vault's sats divided by 4,444,
-here two sats per vB. A node has two estimators for that, and the higher one
-counts. [Lock order](architecture-decisions.md#lane-a-lock-order),
+party's node expects a higher one, with that. The payout also starts with at
+least one part in 81 of the vault, or one in 27 if only three blocks are left
+before the refund. The depositor pays for the vault and signs only if its node
+expects at most the vault's sats divided by 4,444, here two sats per vB. A node
+has two estimators for that, and the higher one counts.
+[Lock order](architecture-decisions.md#lane-a-lock-order),
 [disclosure](architecture-decisions.md#lane-a-disclosure) and
 [fees](architecture-decisions.md#lane-a-operators) explain the numbers. These
 two commands show what the node expects, in BTC per 1,000 vB:

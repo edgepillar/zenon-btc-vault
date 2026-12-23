@@ -98,19 +98,19 @@ class Terms:
 
     def payout_floor(self, blocks_left):
         """The least that the payout offers when so many blocks can still come before one that can hold the refund: a
-        quarter of the vault for the last of them, and a quarter of that with each block more.
+        third of the vault for the last of them, and a third of that with each block more.
 
         The depositor can open the lock as soon as it sees the payout, and gains the vault if none of these blocks takes
         it. So the last one is worth a lot, also if no node knows what a place costs. The depositor could buy all other
         places in a block, or offer the vault to a miner that leaves the payout out. A block has room for some 4,500
-        payouts, and a miner that takes a quarter of the vault now does better than one that waits for all of it, unless
-        it finds more than every fourth block. The same holds before each block: a miner that leaves the payout out for
-        the next offer gains by that only if it finds more than every fourth block. With a sixteenth a pool with more
-        than every sixteenth block would gain, and then an honest counterparty would pay up to a quarter of the vault.
+        payouts, and a miner that takes a third of the vault now does better than one that waits for all of it, unless it
+        finds more than every third block. The same holds before each block: a miner that leaves the payout out for the
+        next offer gains by that only if it finds more than every third block. The largest pool found every fourth in
+        December 2026. `research/lane-a-fees/waiting.py` prices what such pools would do to other schedules.
 
         Once the refund can come, a hostile depositor's is there, and the payout has to outbid that, whatever it pays.
         An honest depositor has opened the lock and sends none. So then there is no such share."""
-        return self.vault_sats // 4 >> 2 * (blocks_left - 1) if blocks_left > 0 else 0
+        return self.vault_sats // 3 ** blocks_left if blocks_left > 0 else 0
 
     @property
     def signing_limit(self):

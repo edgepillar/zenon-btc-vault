@@ -1,0 +1,21 @@
+A vault of 100,000,000 sats, while a place costs 5 sats per vB. Each cell: the part of the vault that the counterparty pays as a fee on average, how often the payout waits for the last block before the refund, and how often a hostile depositor's refund comes first
+
+| Offers | Blocks left at first | none looks ahead | the week's shares | one with 30 percent | one with 35 percent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a third, threefold | 4 | 1.2%, 0, 0 | 1.2%, 0, 0 | 1.2%, 0, 0 | 9.1%, 14%, 13% |
+| a third, threefold | 3 | 3.7%, 0, 0 | 3.7%, 0, 0 | 3.7%, 0, 0 | 12%, 19%, 14% |
+| a quarter, fourfold | 4 | 0.4%, 0, 0 | 6.9%, 14%, 14% | 7.7%, 18%, 18% | 8.6%, 22%, 22% |
+| a quarter, fourfold | 3 | 1.6%, 0, 0 | 7.3%, 15%, 14% | 8.1%, 19%, 18% | 9.0%, 23%, 22% |
+| a quarter, sixteenfold | 4 | <0.1%, 0, 0 | 20%, 79%, 24% | 20%, 80%, 28% | 21%, 82%, 33% |
+| a quarter, sixteenfold | 3 | 0.1%, 0, 0 | 20%, 79%, 24% | 20%, 80%, 28% | 21%, 82%, 33% |
+
+A vault of 100,000 sats, while a place costs 5 sats per vB. Each cell: the part of the vault that the counterparty pays as a fee on average, how often the payout waits for the last block before the refund, and how often a hostile depositor's refund comes first
+
+| Offers | Blocks left at first | none looks ahead | the week's shares | one with 30 percent | one with 35 percent |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| a third, threefold | 4 | 1.2%, 0, 0 | 1.2%, 0, 0 | 1.2%, 0, 0 | 9.1%, 14%, 13% |
+| a third, threefold | 3 | 3.7%, 0, 0 | 3.7%, 0, 0 | 3.7%, 0, 0 | 12%, 19%, 14% |
+| a quarter, fourfold | 4 | 1.1%, 0, 0 | 1.1%, 0, 11% | 4.8%, 9.4%, 15% | 5.5%, 12%, 18% |
+| a quarter, fourfold | 3 | 1.6%, 0, 0 | 7.3%, 15%, 14% | 8.1%, 19%, 18% | 9.0%, 23%, 22% |
+| a quarter, sixteenfold | 4 | 1.1%, 0, 0 | 6.9%, 20%, 16% | 7.6%, 23%, 20% | 8.4%, 26%, 26% |
+| a quarter, sixteenfold | 3 | 1.1%, 0, 0 | 18%, 68%, 23% | 15%, 59%, 28% | 14%, 54%, 33% |
