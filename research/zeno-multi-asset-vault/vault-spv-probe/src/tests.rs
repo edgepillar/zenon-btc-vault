@@ -228,7 +228,10 @@ fn replaces_each_registrar_call_with_spv_evidence() {
     );
     // The probe takes no deposit, and the runtime pays out only what a
     // contract has claimed, so the approved delivery fails as it settles.
-    println!("GAS approve_refund_delivery, refused by the runtime {}", receipt.gas_used);
+    println!(
+        "GAS approve_refund_delivery, refused by the runtime {}",
+        receipt.gas_used
+    );
     assert_eq!(receipt.status, Status::RuntimeFault);
 
     let receipt = domain.call(

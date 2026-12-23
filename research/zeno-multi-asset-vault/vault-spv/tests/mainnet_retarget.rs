@@ -3,11 +3,11 @@
 //! difficulty fell by 27.9 percent.
 
 use bitcoin::hashes::Hash;
-use vault_spv::{ChainHashes, ChainPoint, Depth, Error, HeaderChain, Network, U256};
+use vault_spv::{ChainPoint, Depth, Error, HeaderChain, Network, U256};
 
 /// Room for a chain's hashes that lives as long as the test.
-fn hashes() -> &'static mut ChainHashes {
-    Box::leak(Box::default())
+fn hashes() -> &'static mut [[u8; 32]] {
+    Box::leak(vec![[0; 32]; 64].into_boxed_slice())
 }
 
 const RETARGET_HEIGHT: u32 = 689_472;

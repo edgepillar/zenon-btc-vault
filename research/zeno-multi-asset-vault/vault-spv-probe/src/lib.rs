@@ -10,8 +10,8 @@
 
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    BestTip, ChainHashes, ChainPoint, Depth, FundingTerms, HeaderChain, Network, RefundTerms,
-    TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding, split_evidence,
+    BestTip, ChainPoint, Depth, FundingTerms, HeaderChain, Network, RefundTerms, TxProof,
+    U256 as Work, WitnessProof, check_csv_refund, check_funding, split_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -23,6 +23,8 @@ const QSR: AssetId =
 /// The fixtures run on regtest. A mainnet contract changes only this
 /// constant, its checkpoint and its depths.
 const NETWORK: Network = Network::Regtest;
+/// The most headers that one call carries above the checkpoint.
+const MAX_HEADERS: usize = 186;
 const CSV_DELAY: u16 = 6;
 /// The Phase A funding check: the block and one descendant.
 const FUNDING_DEPTH: Depth = Depth {
@@ -209,7 +211,7 @@ mod probe {
     fn presented<'a>(
         ctx: &Ctx,
         evidence: &'a [u8],
-        hashes: &'a mut ChainHashes,
+        hashes: &'a mut [[u8; 32]],
     ) -> Result<(HeaderChain<'a>, &'a [u8]), ProbeError> {
         let (headers, proof) = split_evidence(evidence)?;
         let chain = HeaderChain::verify(NETWORK, checkpoint(ctx)?, headers, hashes)?;
@@ -296,7 +298,7 @@ mod probe {
     /// presented tip. Reorganizations below it can no longer be followed.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), ProbeError> {
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         let height = chain.tip().height.saturating_sub(CHECKPOINT_DEPTH);
         if height <= chain.base().height {
@@ -332,7 +334,7 @@ mod probe {
         if asset != ZNN && asset != QSR {
             return Err(ProbeError::UnsupportedAsset);
         }
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(&FUNDING_DEPTH, &TxProof::decode(proof)?)?;
         let commitment = admission_commitment(
@@ -402,7 +404,7 @@ mod probe {
             .may_load(ctx, &outpoint)
             .ok_or(ProbeError::UnknownVault)?;
 
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
 
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_witness(&REFUND_DEPTH, &WitnessProof::decode(proof)?)?;
@@ -465,7 +467,7 @@ mod probe {
         let recorded = REFUND_ANCHOR_WORK
             .may_load(ctx, &outpoint)
             .ok_or(ProbeError::RefundNotRecorded)?;
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
         let (chain, _) = presented(ctx, evidence, &mut hashes)?;
         chain.check_reorganized(
             Work::from_be_bytes(recorded.to_be_bytes()),
@@ -504,7 +506,7 @@ mod probe {
         let refund = BITCOIN_REFUNDS
             .may_load(ctx, &outpoint)
             .ok_or(ProbeError::RefundNotRecorded)?;
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {
@@ -571,7 +573,7 @@ mod probe {
         let refund = BITCOIN_REFUNDS
             .may_load(ctx, &outpoint)
             .ok_or(ProbeError::RefundNotRecorded)?;
-        let mut hashes = ChainHashes::new();
+        let mut hashes = [[0; 32]; MAX_HEADERS];
         let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
         let inclusion = chain.verify_transaction(&REFUND_DEPTH, &TxProof::decode(proof)?)?;
         if inclusion.txid != refund.to_bytes() {

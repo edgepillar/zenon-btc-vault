@@ -1,0 +1,23 @@
+diff --git a/crates/zeno-contract/src/frame.rs b/crates/zeno-contract/src/frame.rs
+index 7041947..11b1aeb 100644
+--- a/crates/zeno-contract/src/frame.rs
++++ b/crates/zeno-contract/src/frame.rs
+@@ -9,7 +9,8 @@ use core::{ptr, slice};
+ /// The frame header length; the payload length prefix sits at 250 and
+ /// the payload at 254.
+ const HEADER: usize = 254;
+-const MAX_PAYLOAD: usize = 8192;
++/// Settlement takes a payload of more than 8,192 bytes in chunks.
++const MAX_PAYLOAD: usize = 98_304;
+ 
+ static PAYLOAD: Buf<MAX_PAYLOAD> = Buf::new();
+ 
+@@ -26,7 +27,7 @@ fn read_at<const N: usize>(addr: usize) -> [u8; N] {
+ /// Reads the frame at `ptr`, `len` bytes long. It copies every header
+ /// field and the payload out of the frame, so the caller reads no frame
+ /// byte afterwards. Aborts -1 on a short frame, a payload length that
+-/// is not `len - 254` or is above 8192, or a deposit asset that is not
++/// is not `len - 254` or is above 98,304, or a deposit asset that is not
+ /// a canonical asset id.
+ pub(crate) fn enter(ptr: u32, len: u32) -> (Ctx, &'static [u8]) {
+     let len = len as usize;

@@ -30,11 +30,12 @@
 //! trusted.
 #![no_std]
 
+use core::cell::UnsafeCell;
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    ANCESTOR_TIMES, BestTip, ChainHashes, ChainPoint, FinalChain, FundingTerms, HeaderChain,
-    Inclusion, Network, RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund,
-    check_funding, median_time, split_evidence, split_final_evidence,
+    ANCESTOR_TIMES, BestTip, ChainPoint, FinalChain, FundingTerms, HeaderChain, Inclusion, Network,
+    RefundTerms, TxProof, U256 as Work, WitnessProof, check_csv_refund, check_funding, median_time,
+    split_evidence, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 
@@ -102,12 +103,10 @@ const REFUND_CONFIRMATIONS: u32 = 7;
 const CHECKPOINT_DEPTH: u32 = 7;
 /// The most blocks one advance moves the checkpoint. A final proof carries
 /// the headers from its block up to the next stored checkpoint, so the gap
-/// between stored checkpoints bounds it. 48 headers take 3,840 bytes, which
-/// leaves room for a witness proof with a coinbase of about 3.1 KB in a
-/// 14-level block, above the largest that a mainnet sample found. Without
-/// the bound, one permissionless advance over a full payload would move the
-/// checkpoint 95 blocks, past what a final witness proof can link, and
-/// strand refunds in the blocks it skipped.
+/// between stored checkpoints bounds it. 48 whole headers take 3,840 bytes,
+/// which leaves most final proofs room in a payload of 8,192 bytes, below
+/// which Settlement takes it in one send. The proposals' bits also fit one
+/// 64-bit leaf this way.
 ///
 /// Checkpoint hashes stay stored at its multiples, so a final link stays
 /// within 48 headers when an advance drops the previous checkpoint's hash.
@@ -126,8 +125,8 @@ pub const CHECKPOINT_DELAY: u64 = 30;
 /// as while its domain is paused, so a block proposed just before a pause
 /// could become the checkpoint right after it, before any relayer could
 /// answer. A later finalization therefore starts a second delay, unless its
-/// chain fills a payload: no relayer could present a heavier one then, and
-/// only a move of the checkpoint lets the payload reach higher. The regtest
+/// chain has `MAX_HEADERS`: no relayer could present a heavier one then, and
+/// only a move of the checkpoint lets a call reach higher. The regtest
 /// fixture uses twice the delay.
 pub const PROPOSAL_LIFE: u64 = 60;
 /// The fewest blocks by which a proposal must lie above the highest one
@@ -137,17 +136,30 @@ const PROPOSAL_STEP: u32 = 8;
 /// many proposals wait. No proposal on a chain replaces a lower one, and the
 /// full move is taken beside any number, so at most eight wait at once.
 const MAX_PROPOSALS: u32 = 7;
-/// The most compact headers that one call carries above the checkpoint:
-/// the pinned SDK caps a call payload at 8,192 bytes.
-const PAYLOAD_HEADERS: u32 = 185;
+/// The most compact headers that one call carries above the checkpoint.
+/// Settlement takes a payload of more than 8,192 bytes, 185 headers, in
+/// chunks, so gas bounds a chain and not the payload. A header costs about
+/// 52,000 gas and an input may use 100 million, so a mainnet deployment can
+/// take 1,700, about twelve days of blocks. The regtest fixture takes 370.
+pub const MAX_HEADERS: u32 = 370;
 /// A call that records a best tip at least this far above the checkpoint,
 /// with no proposal waiting, also proposes the block that an advance over
 /// its chain would. A heavier chain must then outweigh that tip within the
-/// rest of one payload, which a branch at the payload's edge can tie and a
-/// branch of harder blocks can outweigh. The proposal keeps the checkpoint
-/// moving: once its delay has passed, a chain that holds it finalizes it
-/// without outweighing the best tip, and the payload reaches higher again.
-const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
+/// rest of `MAX_HEADERS`, which a branch at that edge can tie and a branch
+/// of harder blocks can outweigh. The proposal keeps the checkpoint moving:
+/// once its delay has passed, a chain that holds it finalizes it without
+/// outweighing the best tip, and a call reaches higher again.
+const EDGE: u32 = MAX_HEADERS - MAX_ADVANCE;
+
+/// Room for the hashes of the headers that a call presents. A module has 32
+/// KiB of stack, too little for `MAX_HEADERS` of them, so they take static
+/// memory, which every call finds cleared.
+struct Room(UnsafeCell<[[u8; 32]; MAX_HEADERS as usize]>);
+
+// SAFETY: a module runs on one thread.
+unsafe impl Sync for Room {}
+
+static ROOM: Room = Room(UnsafeCell::new([[0; 32]; MAX_HEADERS as usize]));
 /// Momentums that must pass between a refund's claim and its delivery. A
 /// forged refund on a private branch can be delivered only while no relayer
 /// presents the heavier public chain, and the depositor chooses when to
@@ -165,12 +177,12 @@ pub const DELIVERY_DELAY: u64 = 60;
 /// twice the delay.
 pub const CLAIM_LIFE: u64 = 120;
 /// Momentums that a delivery from evidence above the checkpoint waits after
-/// the checkpoint moves. A branch that ties the public chain at the
-/// payload's edge leaves no room there for a delivery's proof, but a move
-/// lets the payload reach up to `MAX_ADVANCE` blocks higher, so the branch's
-/// delivery then fits before relayers present the heavier public chain. The
-/// wait gives them an interval and a call; the regtest fixture uses about
-/// three minutes of Momentums.
+/// the checkpoint moves. A branch that ties the public chain with
+/// `MAX_HEADERS` cannot deliver, but a move lets a call reach up to
+/// `MAX_ADVANCE` blocks higher, so the branch could deliver then before
+/// relayers present the heavier public chain. The wait gives them an
+/// interval and a call; the regtest fixture uses about three minutes of
+/// Momentums.
 pub const MOVE_DELAY: u64 = 18;
 
 #[contract]
@@ -305,7 +317,7 @@ mod vault {
     /// that the first proposal's leaves take: the proposals' bits, its hash
     /// and its Momentum. The first proposal removes them and the last
     /// proposal's removal writes them again, so a call that makes the first
-    /// proposal, as `present_chain` does at the payload's edge, writes no net
+    /// proposal, as `present_chain` does at the edge, writes no net
     /// new storage. The first best tip writes them.
     #[storage(0x21)]
     const RESERVED_BITS: Item<u64> = Item::new();
@@ -401,6 +413,9 @@ mod vault {
         /// `CLAIM_LIFE` Momentums have passed since the claim, so the owner
         /// has to claim again.
         ClaimExpired = 35,
+        /// The delivery's chain has `MAX_HEADERS`, so no relayer could
+        /// answer it with a heavier one.
+        DeliveryAtEdge = 36,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -581,9 +596,8 @@ mod vault {
     fn presented<'a>(
         ctx: &Ctx,
         evidence: &'a [u8],
-        hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
-        let (chain, proof) = verified(ctx, &checkpoint(ctx), evidence, hashes)?;
+        let (chain, proof) = verified(ctx, &checkpoint(ctx), evidence)?;
         chain.check_fork_choice(&best_tip(ctx, chain.base()))?;
         Ok((chain, proof))
     }
@@ -591,14 +605,16 @@ mod vault {
     /// Checks the evidence's headers from the checkpoint and refuses a
     /// header more than two hours after the Momentum's time or not after
     /// the checkpoint's floor, without fork choice. Returns the chain and
-    /// the rest of the evidence.
+    /// the rest of the evidence. A call presents one chain at most.
     fn verified<'a>(
         ctx: &Ctx,
         base: &Checkpoint,
         evidence: &'a [u8],
-        hashes: &'a mut ChainHashes,
     ) -> Result<(HeaderChain<'a>, &'a [u8]), VaultError> {
         let (headers, proof) = split_evidence(evidence)?;
+        // SAFETY: the runtime starts a new instance for every call, each
+        // method verifies one chain, and nothing else touches the room.
+        let hashes: &'static mut [[u8; 32]] = unsafe { &mut *ROOM.0.get() };
         let chain = HeaderChain::verify(NETWORK, base.point, headers, hashes)?;
         chain.check_time(ctx.momentum().time, base.floor)?;
         Ok((chain, proof))
@@ -767,12 +783,11 @@ mod vault {
     /// a caller who cuts the chain just above the checkpoint, or who
     /// proposes a block just above another's, restarts no other proposal's
     /// delay. A call that presents a heavier chain succeeds even when it
-    /// proposes nothing, so a heavier chain that fits one payload can always
+    /// proposes nothing, so a heavier chain of up to `MAX_HEADERS` can always
     /// be presented.
     #[method]
     pub fn advance_checkpoint(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
-        let mut hashes = ChainHashes::new();
-        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, _) = presented(ctx, evidence)?;
         let heavier = accept(ctx, &chain);
         let base = chain.base().height;
         let full = base.saturating_add(MAX_ADVANCE);
@@ -809,7 +824,7 @@ mod vault {
     /// proposes no block of its own. Every proposal that the chain does not
     /// hold is dropped, and a tip `EDGE` blocks above the checkpoint with no
     /// proposal left proposes the full move, as from any call, so a tie at
-    /// the payload's edge cannot stop the checkpoint. Once the vault has a
+    /// that edge cannot stop the checkpoint. Once the vault has a
     /// best tip, the call writes no net new storage, since that proposal
     /// takes the reserve's leaves, so it lands even when the vault's storage
     /// quota is used up, where an advance that proposes beside another would
@@ -817,8 +832,7 @@ mod vault {
     /// keep a private branch the best tip.
     #[method]
     pub fn present_chain(ctx: &mut Ctx, evidence: &[u8]) -> Result<(), VaultError> {
-        let mut hashes = ChainHashes::new();
-        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, _) = presented(ctx, evidence)?;
         if !accept(ctx, &chain) {
             return Err(VaultError::KnownTip);
         }
@@ -831,7 +845,7 @@ mod vault {
     /// drops the proposals it does not hold. A chain that does not is not
     /// recorded: every proposal that waits lies on the best chain, so a chain
     /// that holds that proposal finalizes it without outweighing the best
-    /// tip, and a tie at the payload's edge cannot stop the checkpoint. Lower
+    /// tip, and a tie of `MAX_HEADERS` cannot stop the checkpoint. Lower
     /// proposals go with the old checkpoint, and higher ones keep waiting.
     /// Reorganizations below the new checkpoint can no longer be followed.
     ///
@@ -839,7 +853,7 @@ mod vault {
     /// more than `PROPOSAL_LIFE` after its proposal moves nothing. It starts
     /// a second delay, and a finalization between `CHECKPOINT_DELAY` and
     /// `PROPOSAL_LIFE` Momentums later stores the proposal, unless a heavier
-    /// chain dropped it. A chain that fills a payload does not wait: nobody
+    /// chain dropped it. A chain of `MAX_HEADERS` does not wait: nobody
     /// could present a heavier one before the checkpoint moves. No call
     /// changes a proposal's own Momentum, so a caller cannot make an older
     /// proposal wait for a younger one that way.
@@ -862,9 +876,8 @@ mod vault {
         if now < first.saturating_add(CHECKPOINT_DELAY) {
             return Err(VaultError::CheckpointTooEarly);
         }
-        let mut hashes = ChainHashes::new();
         let base = checkpoint(ctx);
-        let (chain, _) = verified(ctx, &base, evidence, &mut hashes)?;
+        let (chain, _) = verified(ctx, &base, evidence)?;
         let choice = chain.check_fork_choice(&best_tip(ctx, chain.base()));
         if choice.is_ok() {
             accept(ctx, &chain);
@@ -896,7 +909,7 @@ mod vault {
             return Err(VaultError::PendingCheckpointDropped);
         }
         if now >= proposed.saturating_add(PROPOSAL_LIFE)
-            && chain.tip().height < base.saturating_add(PAYLOAD_HEADERS)
+            && chain.tip().height < base.saturating_add(MAX_HEADERS)
         {
             let late = LATE.may_load(ctx).unwrap_or(0);
             if now >= late.saturating_add(PROPOSAL_LIFE) {
@@ -1030,8 +1043,7 @@ mod vault {
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
         let fee = admission_fee(ctx)?;
-        let mut hashes = ChainHashes::new();
-        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(FUNDING_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,
@@ -1357,8 +1369,7 @@ mod vault {
         if terms.0 != ctx.caller() {
             return Err(VaultError::UnknownVault);
         }
-        let mut hashes = ChainHashes::new();
-        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_witness(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &WitnessProof::decode(proof)?,
@@ -1401,8 +1412,7 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let (anchor, height, recorded) = holdable_anchor(ctx, &outpoint, expected_revision)?;
-        let mut hashes = ChainHashes::new();
-        let (chain, _) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, _) = presented(ctx, evidence)?;
         chain.check_reorganized(
             Work::from_be_bytes(recorded.to_be_bytes()),
             &anchor.to_bytes(),
@@ -1448,8 +1458,7 @@ mod vault {
     ) -> Result<(), VaultError> {
         let outpoint = (funding_txid, funding_vout);
         let refund = held_refund(ctx, &outpoint, expected_revision)?;
-        let mut hashes = ChainHashes::new();
-        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &TxProof::decode(proof)?,
@@ -1499,8 +1508,7 @@ mod vault {
         let outpoint = (funding_txid, funding_vout);
         held_refund(ctx, &outpoint, expected_revision)?;
         let terms = refund_terms(ctx, &outpoint)?;
-        let mut hashes = ChainHashes::new();
-        let (chain, proof) = presented(ctx, evidence, &mut hashes)?;
+        let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_witness(
             &chain.depth_at_checkpoint(REFUND_CONFIRMATIONS)?,
             &WitnessProof::decode(proof)?,
@@ -1592,8 +1600,10 @@ mod vault {
         {
             return Err(VaultError::CheckpointJustMoved);
         }
-        let mut hashes = ChainHashes::new();
-        let (chain, proof) = verified(ctx, &base, evidence, &mut hashes)?;
+        let (chain, proof) = verified(ctx, &base, evidence)?;
+        if chain.tip().height >= chain.base().height.saturating_add(MAX_HEADERS) {
+            return Err(VaultError::DeliveryAtEdge);
+        }
         let best = best_tip(ctx, chain.base());
         chain.check_fork_choice(&best)?;
         // A chain that a relayer overtook delivers only once it has stayed

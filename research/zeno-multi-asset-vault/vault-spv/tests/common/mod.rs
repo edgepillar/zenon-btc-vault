@@ -91,9 +91,10 @@ pub fn admission_commitment(refund_key: [u8; 32]) -> [u8; 32] {
     hash.finalize().into()
 }
 
-/// Room for a chain's hashes that lives as long as the test.
-pub fn hashes() -> &'static mut vault_spv::ChainHashes {
-    Box::leak(Box::default())
+/// Room for the hashes of 370 headers, as many as the fixture's contract
+/// takes, that lives as long as the test.
+pub fn hashes() -> &'static mut [[u8; 32]] {
+    Box::leak(vec![[0; 32]; 370].into_boxed_slice())
 }
 
 /// The compact records of whole 80-byte headers, as a chain above the
