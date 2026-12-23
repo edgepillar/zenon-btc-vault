@@ -1284,30 +1284,31 @@ or when the delay ends if that comes sooner. The caller supplies the
 reads, the decision and the submission, so the loop holds no keys or
 clients of its own.
 
-The loop raises an alert when a condition that needs the operator begins,
-and clears it when the condition ends. The conditions are `behind`,
-`disconnected`, an alert about a node, a spent gas budget, a vault with
-less storage quota left than its next call can need and, where the caller
-sets a limit, a vault with less storage quota left than the limit.
-Each round reports the quota left when the view carries it. A budget
-counts each call's gas over a window, such as a day. It withholds calls
-while the calls in the window have used its limit, so the last call can
-overrun the limit by its own gas. It never withholds an answer to a
-proposal or a best tip that the node's chain does not hold: that proposal
-could be finalized once its delay passed, and that best tip could deliver
-a forged refund once the delivery delay passed, so the relayer answers it
-and keeps the budget's alert raised. Nor does it withhold any call once the
-chosen node's tip lies 137 blocks above the checkpoint, the vault's `EDGE`. A
-private branch that forks below a full move and presents the payload's edge
-first would otherwise take the checkpoint, and an operator's budget would
-decide when. The calls that keep the checkpoint closer than that cost at most
-what moving it at the chain's pace costs, about 22 million gas a day. Each
-answer needs new blocks, because
-the node's chain must carry more work than the vault's best tip, so answers
-can overrun a budget by at most one call per block. A relayer set to keep
-running alerts on `disconnected` and on a failed round, such as a read that
-failed, and tries again after its interval. Otherwise either one stops it.
-A caller can also stop the loop between rounds.
+The loop raises an alert when a condition that needs the operator begins, and
+clears it when the condition ends. The conditions are `behind`, `disconnected`,
+an alert about a node, a spent gas budget, a vault with less storage quota left
+than its next call can need and, where the caller sets a limit, a vault with
+less storage quota left than the limit. Each round reports the quota left when
+the view carries it. A budget counts each call's gas over a window, such as a
+day. It withholds calls while the calls in the window have used its limit, so
+the last call can overrun the limit by its own gas. It never withholds an answer
+to a proposal or a best tip that the node's chain does not hold: that proposal
+could be finalized once its delay passed, and that best tip could deliver a
+forged refund once the delivery delay passed, so the relayer answers it and
+keeps the budget's alert raised. Nor does it withhold any call once the chosen
+node's tip lies 137 blocks above the checkpoint, the vault's `EDGE`. A private
+branch that forks below a full move and presents the payload's edge first would
+otherwise take the checkpoint, and an operator's budget would decide when. The
+calls that keep the checkpoint closer than that cost at most what moving it at
+the chain's pace costs, about 22 million gas a day. At a checkpoint depth of 137
+or more, which some of the [mainnet parameters](#mainnet-parameters) have, the
+tip is always that far ahead. There the budget only raises its alert, since any
+stall would let the public chain reach the edge soon. Each answer needs new
+blocks, because the node's chain must carry more work than the vault's best tip,
+so answers can overrun a budget by at most one call per block. A relayer set to
+keep running alerts on `disconnected` and on a failed round, such as a read that
+failed, and tries again after its interval. Otherwise either one stops it. A
+caller can also stop the loop between rounds.
 
 Several relayers can serve one vault, and two of them can submit the same
 call, such as two finalizations of one proposal when its delay ends. The
