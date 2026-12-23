@@ -8,6 +8,10 @@ relayer's Bitcoin node and returns one action:
 - `finalize`: the node's chain holds every proposal and the lowest one's
   delay has passed, so `finalize_checkpoint` makes the highest proposal
   whose own delay has passed the checkpoint;
+- `renew`: the node's chain holds every proposal, but each has waited for
+  `PROPOSAL_LIFE`, so `finalize_checkpoint` only starts a second delay, in
+  which others can answer. After it the relayer finalizes. A chain that
+  fills a payload needs no second delay;
 - `replace`: the node's chain does not hold some proposals and is heavier
   than the vault's best tip, so that chain drops them. Once the lowest
   proposal that it holds has waited out its delay, `finalize_checkpoint`
@@ -96,12 +100,15 @@ from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import (
-    CHECKPOINT_DEPTH, MAX_ADVANCE, Chain, advance, advance_tip, finalization, presentation)
+    CHECKPOINT_DEPTH, MAX_ADVANCE, Chain, advance, advance_tip, finalization, payload_headers, presentation)
 
 
 # The vault's CHECKPOINT_DELAY: Momentums between a proposal and its
 # finalization.
 CHECKPOINT_DELAY = 30
+# The vault's PROPOSAL_LIFE: a finalization this many Momentums after the
+# proposal starts a second delay instead, unless its headers fill a payload.
+PROPOSAL_LIFE = 60
 # The vault's PROPOSAL_STEP: the fewest blocks by which a proposal must lie
 # above the highest one, unless it is the full move.
 PROPOSAL_STEP = 8
@@ -135,8 +142,10 @@ class Proposal:
 class VaultState:
     """The vault's proven state. Hashes are in the header's own byte order.
     `best_hash` and `best_work` are None until a call presents a chain.
-    `proposals` run from the lowest to the highest. `decide_nodes` takes the
-    checkpoint's hash and work from the node it chooses."""
+    `proposals` run from the lowest to the highest. `late` is the Momentum
+    of the finalization that last started a second delay, or zero.
+    `decide_nodes` takes the checkpoint's hash and work from the node it
+    chooses."""
     checkpoint: int
     checkpoint_hash: bytes
     checkpoint_work: int
@@ -144,6 +153,7 @@ class VaultState:
     best_hash: bytes | None = None
     best_work: int | None = None
     proposals: tuple[Proposal, ...] = ()
+    late: int = 0
 
 
 @dataclass(frozen=True)
@@ -247,17 +257,37 @@ def _decide(chain, state, refresh):
         # The vault stores the highest proposal whose own delay has passed.
         return max(proposal.height for proposal in kept if state.momentum >= proposal.momentum + CHECKPOINT_DELAY)
 
+    def expired(proposal):
+        return state.momentum >= proposal.momentum + PROPOSAL_LIFE
+
+    def due(kept):
+        # When a finalization with the node's whole payload stores one of
+        # these proposals, or None if it would only start a second delay.
+        # That delay is shared, and serves only the proposals that expired.
+        fills = last == state.checkpoint + payload_headers()
+        ends = [proposal.momentum + CHECKPOINT_DELAY for proposal in kept if fills or not expired(proposal)]
+        if len(ends) < len(kept) and state.momentum < state.late + PROPOSAL_LIFE:
+            ends.append(state.late + CHECKPOINT_DELAY)
+        return min(ends, default=None)
+
+    def held_headers(kept, target):
+        # Headers up to the highest proposal finalize one without fork
+        # choice, but one that expired takes a full payload.
+        if any(proposal.height == target and expired(proposal) for proposal in kept):
+            return presentation(chain, state.checkpoint)
+        return finalization(chain, state.checkpoint, top)
+
     if held < len(proposals):
         # Another chain, such as a private branch, proposed them.
         if not heavier:
             if held and off_chain and beyond():
-                due = proposals[0].momentum + CHECKPOINT_DELAY
-                if state.momentum < due:
+                ready = due(proposals)
+                if state.momentum < ready:
                     # The finalization at the delay's end lets the payload
                     # reach higher; the vault's move delay leaves one round.
                     return Action("wait", "The node's chain does not hold every proposed checkpoint and is heavier "
                                   "only beyond one payload; no delay has passed",
-                                  checkpoint=proposals[0].height, wake_at=due, poll=True)
+                                  checkpoint=proposals[0].height, wake_at=ready, poll=True)
                 if due_target(proposals) <= top:
                     # The headers reach the highest proposal it holds, so a
                     # call that lands after another's delay ends stores that.
@@ -265,10 +295,11 @@ def _decide(chain, state, refresh):
                     return Action("overtake", "The node's chain does not hold every proposed checkpoint and is "
                                   "heavier only beyond one payload; its finalization stores the highest one whose "
                                   "delay has passed, which it holds, without fork choice", "finalize_checkpoint",
-                                  finalization(chain, state.checkpoint, top), target)
+                                  held_headers(proposals, target), target)
             return Action("behind", "The node's chain does not hold every proposed checkpoint and is not heavier "
                           "than the vault's best tip")
-        if held and state.momentum >= proposals[0].momentum + CHECKPOINT_DELAY:
+        ready = due(proposals[:held])
+        if ready is not None and state.momentum >= ready:
             argument = presentation(chain, state.checkpoint)
             return Action("replace", "The node's chain does not hold every proposed checkpoint and is heavier than "
                           "the vault's best tip; its finalization drops them and stores the highest one it holds "
@@ -282,8 +313,8 @@ def _decide(chain, state, refresh):
                       "the vault's best tip", "advance_checkpoint", argument, checkpoint)
 
     if proposals:
-        due = proposals[0].momentum + CHECKPOINT_DELAY
-        if state.momentum >= due:
+        ready = due(proposals)
+        if ready is None or state.momentum >= ready:
             target = due_target(proposals)
             if not heavier:
                 if off_chain and beyond():
@@ -293,13 +324,16 @@ def _decide(chain, state, refresh):
                     return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
                                   "has waited out its delay, but not the vault's best tip, and is heavier only "
                                   "beyond one payload; its finalization moves the checkpoint without fork choice",
-                                  "finalize_checkpoint", finalization(chain, state.checkpoint, top), target)
+                                  "finalize_checkpoint", held_headers(proposals, target), target)
                 return Action("behind", "The vault has seen a chain at least as heavy as the node's")
             argument = presentation(chain, state.checkpoint)
             if off_chain:
                 return Action("overtake", "The node's chain holds the proposed checkpoints, the lowest of which "
                               "has waited out its delay, but not the vault's best tip, and is heavier",
                               "finalize_checkpoint", argument, target)
+            if ready is None:
+                return Action("renew", "The node's chain holds the proposed checkpoints, which have waited too long, "
+                              "so its finalization starts a second delay", "finalize_checkpoint", argument, target)
             return Action("finalize", "The node's chain holds the proposed checkpoints and the lowest one's delay "
                           "has passed", "finalize_checkpoint", argument, target)
         under = proposals[-2].height if len(proposals) > 1 else state.checkpoint
@@ -318,14 +352,14 @@ def _decide(chain, state, refresh):
                 if beyond():
                     return Action("wait", "The node's chain holds the proposed checkpoints but not the vault's best "
                                   "tip, and is heavier only beyond one payload; no delay has passed",
-                                  checkpoint=proposals[0].height, wake_at=due, poll=True)
+                                  checkpoint=proposals[0].height, wake_at=ready, poll=True)
                 return Action("behind", "The node's chain holds the proposed checkpoints but not the vault's best "
                               "tip, and is not heavier")
             return Action("overtake", "The node's chain holds the proposed checkpoints but not the vault's best "
                           "tip, and is heavier; its advance proposes nothing", "advance_checkpoint",
                           presentation(chain, state.checkpoint), top)
         return Action("wait", "The node's chain holds the proposed checkpoints; no delay has passed",
-                      checkpoint=proposals[0].height, wake_at=due, poll=top < full)
+                      checkpoint=proposals[0].height, wake_at=ready, poll=top < full)
 
     if off_chain:
         if not heavier:
@@ -484,6 +518,8 @@ def main():
     parser.add_argument("--proposal", nargs=3, action="append", default=[],
                         metavar=("HEIGHT", "HASH", "MOMENTUM"),
                         help="a proposed checkpoint's height, hash in hex and Momentum; repeat for each, lowest first")
+    parser.add_argument("--late", type=int, default=0,
+                        help="the Momentum of the finalization that last started a second delay")
     parser.add_argument("--refresh", type=int, default=MAX_ADVANCE,
                         help="the fewest blocks an advance must move the checkpoint")
     parser.add_argument("--lag-alert", type=int, default=LAG_ALERT,
@@ -496,6 +532,7 @@ def main():
         proposals.append(Proposal(int(height), _hash(value, "proposal hash"), int(momentum)))
     require((args.best_hash is None) == (args.best_work is None), "The best tip takes --best-hash and --best-work")
     require(args.checkpoint >= 0 and args.momentum >= 0, "Expected a checkpoint and a Momentum height")
+    require(0 <= args.late <= args.momentum, "A second delay cannot have started after the frontier Momentum")
 
     stored = None if args.checkpoint_hash is None else _hash(args.checkpoint_hash, "checkpoint hash")
     rpcs = [BitcoinRPC(port, cookie) for port, cookie in zip(args.rpc_port, args.cookie)]
@@ -503,7 +540,7 @@ def main():
         checkpoint=args.checkpoint, checkpoint_hash=stored, checkpoint_work=None, momentum=args.momentum,
         best_hash=None if args.best_hash is None else _hash(args.best_hash, "best tip hash"),
         best_work=None if args.best_work is None else int.from_bytes(_hash(args.best_work, "chain work"), "big"),
-        proposals=tuple(proposals),
+        proposals=tuple(proposals), late=args.late,
     )
     report = decide_nodes(read_nodes(rpcs, args.checkpoint, stored), state, args.refresh, args.lag_alert)
     print(json.dumps(report.to_json()))

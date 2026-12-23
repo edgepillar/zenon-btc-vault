@@ -350,11 +350,15 @@ def _fit(call, argument):
     return argument
 
 
+def payload_headers():
+    """The most headers above the checkpoint that one payload carries."""
+    return (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // COMPACT_HEADER_SIZE
+
+
 def advance_tip(chain, checkpoint_height):
     """The tip that an advance presents: the node's tip, or the highest
     block that one payload of headers above the checkpoint reaches."""
-    room = (MAX_PAYLOAD - OVERHEAD["advance_checkpoint"] - 2) // COMPACT_HEADER_SIZE
-    return min(chain.tip_height, checkpoint_height + room)
+    return min(chain.tip_height, checkpoint_height + payload_headers())
 
 
 def presentation(chain, checkpoint_height):

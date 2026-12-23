@@ -3,7 +3,8 @@
 The contract runs in the pinned executor. The loop of `spv-relayer.ts` runs in Node.js and asks this world for each
 reading, decision, call and pause, and `vault_evidence.spv_relayer` decides from nodes that the world imitates. Time
 passes only in the answers. Meanwhile blocks arrive, a miner keeps a branch of its own and forges a refund on it,
-strangers present what they like, and nodes lag or fail. A seed always leads to the same world.
+strangers present what they like, and nodes lag or fail. In some worlds Settlement takes no calls now and then. A seed
+always leads to the same world.
 
     python3 -B -m tests.spv_vault_world <work>/zeno-exec <work>/sdk/examples/multi_asset_vault_spv
 
@@ -32,7 +33,7 @@ from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, MAX_ADVANCE, Header
 LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
 # The vault's own numbers, in Momentums of ten seconds.
-MOMENTUM, CHECKPOINT_DELAY, CLOCK = 10, 30, 1_767_225_600
+MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, 30, 120, 1_767_225_600
 PAYLOAD, WITH_PROOF, DEPTH, KEPT = 185, 150, 7, 48
 # A tip this far above the checkpoint leaves a heavier chain less than a full move of the payload.
 EDGE = PAYLOAD - MAX_ADVANCE
@@ -198,7 +199,7 @@ class Vault:
     def view(self):
         """What the relayer's service reads, with its Momentum."""
         text = lambda value: None if value is None else value.hex()
-        fields, bits = self.leaf(0x12), self.leaf(0x1c)
+        fields, bits, late = self.leaf(0x12), self.leaf(0x1c), self.leaf(0x24)
         checkpoint = self.first if fields is None else int.from_bytes(fields[:4], "big")
         proposals = []
         for offset in range(KEPT):
@@ -209,6 +210,7 @@ class Vault:
         quota = self.leaf(0x00, 0x05)
         return {"checkpoint": checkpoint, "checkpointHash": text(self.leaf(0x10)), "bestHash": text(self.leaf(0x13)),
                 "bestWork": text(self.leaf(0x14)), "proposals": proposals, "momentum": self.momentum,
+                "late": 0 if late is None else int.from_bytes(late, "big"),
                 "quota": {"purchased": int.from_bytes(quota[:8], "big"), "used": int.from_bytes(quota[8:], "big")}}
 
 
@@ -221,6 +223,7 @@ class Relayed:
         self.vault, self.public, self.shared, self.read = vault, public, shared, vault.view()
         self.alerts, self.story, self.calls = [], [], {RELAYER: [], STRANGER: [], OWNER: []}
         self.loop, self.restarts, self.budget, self.storage_alert = None, 0, None, None
+        self.paused = False
 
     @property
     def reaction(self):
@@ -255,6 +258,8 @@ class Relayed:
         self.story.append(f"{self.now:7.0f} s  " + " ".join(str(word) for word in words))
 
     def call(self, sender, method, arguments=b"", proof=None):
+        if self.paused:
+            return None
         receipt = self.vault.call(sender, method, arguments, proof)
         self.calls[sender].append((method, receipt["status"], receipt["gasUsed"]))
         if receipt["status"] == "SUCCESS":
@@ -307,6 +312,8 @@ class Relayed:
             self.pass_time(pause(5, 20))
             unchanged = self.read is self.seen
             receipt = self.call(RELAYER, asked["method"], proof=bytes.fromhex(asked["evidence"]))
+            if receipt is None:
+                raise RegtestError("Settlement rejected the call")
             assert receipt["status"] == "SUCCESS" or not unchanged, \
                 f"the vault refused {self.decision['action']} with {asked['method']}: {receipt['abortCode']}, " \
                 f"{receipt['returnData']}: {self.decision['reason']}"
@@ -383,6 +390,9 @@ class World(Relayed):
             # A day, as the service counts, so that a spent budget stays spent.
             budget["windowMs"] = 86_400_000
         self.budget = budget if self.shortage == "gas" else None
+        self.pauses = 0
+        if self.random.random() < 0.5:
+            self.often(self.pause, 3_000)
         for event, every in [(self.public_blocks, self.pace), (self.private_block, self.random.choice([20, 60])),
                              (self.new_branch, 500), (self.stranger, 60), (self.forger, 60), (self.trouble, 900),
                              (self.restart, 1_800)] + [(self.drain, 2_000)] * (self.shortage == "quota"):
@@ -469,6 +479,26 @@ class World(Relayed):
                 f"the checkpoint {checkpoint} left the public chain"
         assert self.vault.refund_leaf(0x0c) is None, "a forged refund went out"
 
+    def pause(self):
+        """Settlement takes no calls for longer than a claim lives. The miner knows when that begins and ends. It
+        proposes a block of its branch and claims its refund just before, and calls first afterwards."""
+        if self.paused:
+            return
+        self.present(self.private, "advance_checkpoint")
+        for _ in range(3):
+            self.forger()
+        self.paused, self.pauses = True, self.pauses + 1
+        self.note("nobody can call the vault")
+        self.at(self.random.uniform(CLAIM_LIFE * MOMENTUM + 10, 2_700), self.resume)
+
+    def resume(self):
+        if self.paused:
+            self.paused = False
+            self.note("the vault takes calls again")
+            self.present(self.private, "finalize_checkpoint")
+            self.forger("approve")
+            self.forger()
+
     def watch(self):
         """The relayer's duty: a heavier chain that its nodes show replaces a foreign best tip in time."""
         if not self.off() and (self.private.tip < self.public.tip or self.private.tip == self.forked):
@@ -479,7 +509,7 @@ class World(Relayed):
             self.overtake()
             self.out_of_luck = True
         seen = min(max((node.tip for node in self.nodes if node.up), default=0), self.read["checkpoint"] + PAYLOAD)
-        if not self.off() or seen <= self.best_height():
+        if self.paused or not self.off() or seen <= self.best_height():
             self.late_since = None
         elif self.late_since is None:
             self.late_since = self.now
@@ -505,17 +535,20 @@ class World(Relayed):
             method = self.random.choice(["present_chain", "advance_checkpoint", *2 * ["finalize_checkpoint"]])
             self.present(self.private, method, self.random.choice([0, 0, self.random.randrange(8)]))
 
-    def forger(self):
+    def forger(self, step=None):
         """The depositor's next step towards a refund that only the miner's branch holds, or any step."""
         branch, checkpoint = self.private, self.read["checkpoint"]
         if branch.refund is None:
             return
         height, number = branch.refund
         leaves = {name: self.vault.refund_leaf(namespace) for name, namespace in
-                  [("recorded", 0x08), ("claim", 0x09), ("anchor", 0x0a), ("revision", 0x0b), ("height", 0x18)]}
-        anchor = leaves["anchor"]
+                  [("recorded", 0x08), ("claim", 0x09), ("anchor", 0x0a), ("revision", 0x0b), ("height", 0x18),
+                   ("claimed", 0x1b)]}
+        anchor, claimed = leaves["anchor"], leaves["claimed"]
         if anchor is None:
             step = "record"
+        elif step is not None:
+            pass
         elif self.random.random() < 0.2:
             step = self.random.choice(["hold", "reanchor", "replace", "claim", "approve"])
         elif anchor == bytes(32):
@@ -524,7 +557,8 @@ class World(Relayed):
         elif not branch.holds(anchor, height):
             step = "hold"
         else:
-            step = "claim" if leaves["claim"] is None else "approve"
+            old = claimed is None or self.vault.momentum >= int.from_bytes(claimed, "big") + CLAIM_LIFE
+            step = "claim" if old else "approve"
         outpoint = self.vault.txid + bytes(4)
         if step == "claim":
             self.call(OWNER, "claim_refund", outpoint + anchor + leaves["revision"])
@@ -573,7 +607,7 @@ class World(Relayed):
         try:
             while self.now < hours * 3_600:
                 self.step()
-            self.quiet = True
+            self.quiet, self.paused = True, False
             self.overtake()
             if self.shortage == "quota":
                 self.buy()
@@ -600,7 +634,7 @@ def main():
                              f"{world.shortage}: {error}")
         calls = world.calls[RELAYER]
         print(f"RELAYER world {seed}: interval {world.interval} s, refresh {world.refresh}, {len(world.nodes)} nodes, "
-              f"{world.restarts} restarts, shortage of {world.shortage}, "
+              f"{world.restarts} restarts, {world.pauses} pauses, shortage of {world.shortage}, "
               f"checkpoint {world.read['checkpoint']} of {world.public.tip}, {len(calls)} calls with "
               f"{sum(gas for _, _, gas in calls) / 1e6:.0f} M gas, {len(world.calls[STRANGER])} and "
               f"{len(world.calls[OWNER])} by others, longest wait {world.longest_wait:.0%} of the time allowed, "

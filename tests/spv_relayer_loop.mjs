@@ -24,7 +24,7 @@ await relay({
   view: async () => {
     const view = await ask("view")
     const proposals = view.proposals.map((proposal) => ({ ...proposal, momentum: BigInt(proposal.momentum) }))
-    return { ...view, momentum: BigInt(view.momentum), proposals }
+    return { ...view, momentum: BigInt(view.momentum), late: BigInt(view.late), proposals }
   },
   decide: (args) => ask("decide", { args }),
   submit: async ({ method, evidence }) => {

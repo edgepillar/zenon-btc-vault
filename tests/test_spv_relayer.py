@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 import sys
@@ -350,6 +351,66 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 99, 130, True))
             self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
                              "only beyond one payload; no delay has passed")
+            # A proposal that has waited too long takes a full payload, with
+            # which it needs no second delay, whether or not one runs.
+            full = evidence(heights("main_headers", 97, 110))
+            late = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 150))
+            for waiting, target in (((proposal,), 107), (late, 99)):
+                for started in (0, 159):
+                    vault = replace(state(96, 160, tip(FORK, 110), *waiting), late=started)
+                    action = decide(chain, vault)
+                    self.assertEqual((action.action, action.method, action.checkpoint),
+                                     ("overtake", "finalize_checkpoint", target))
+                    self.assertEqual(action.evidence, full)
+                    self.assertFalse(action.presents)
+
+    def test_starts_a_second_delay_for_a_late_proposal(self):
+        # A finalization 60 Momentums or more after the proposal only starts
+        # a second delay, and the next one that ends within it stores the
+        # block. The presented chain does not fill a payload.
+        proposal = Proposal(113, FORK[112].hash, 100)
+        chain = node(FORK, 96, 120)
+
+        def at(momentum, late=0, *more, best=tip(FORK, 120)):
+            vault = replace(state(96, momentum, best, proposal, *more), late=late)
+            action = decide(chain, vault, refresh=17)
+            return action.action, action.method, action.checkpoint, action.wake_at
+        finalize = "finalize_checkpoint"
+        self.assertEqual(at(159), ("finalize", finalize, 113, None))
+        self.assertEqual(at(160), ("renew", finalize, 113, None))
+        self.assertEqual(decide(chain, state(96, 160, tip(FORK, 120), proposal)).evidence, presentation(chain, 96))
+        # An older second delay does not count, and neither does one whose
+        # own time to finalize has passed.
+        self.assertEqual(at(160, 90), ("renew", finalize, 113, None))
+        self.assertEqual(at(161, 161), ("wait", None, 113, 191))
+        self.assertEqual(at(190, 161), ("wait", None, 113, 191))
+        self.assertEqual(at(191, 161), ("finalize", finalize, 113, None))
+        self.assertEqual(at(220, 161), ("finalize", finalize, 113, None))
+        self.assertEqual(at(221, 161), ("renew", finalize, 113, None))
+        # A younger proposal beside it needs none, and a second delay that
+        # ends sooner stores the late one.
+        lower = Proposal(105, FORK[104].hash, 20)
+        vault = state(96, 99, tip(FORK, 120), lower, Proposal(113, FORK[112].hash, 70))
+        action = decide(chain, vault)
+        self.assertEqual((action.action, action.wake_at), ("wait", 100))
+        self.assertEqual(decide(chain, replace(vault, momentum=100)).action, "finalize")
+        self.assertEqual(decide(chain, replace(vault, late=69)).checkpoint, 105)
+        self.assertEqual(decide(chain, replace(vault, late=69)).action, "finalize")
+        # A second delay does not end a younger proposal's first one.
+        self.assertEqual(at(129, 90), ("wait", None, 113, 130))
+        # A heavier chain than a foreign best tip is presented at once.
+        self.assertEqual(at(160, best=tip(MAIN, 114)), ("overtake", finalize, 113, None))
+        self.assertEqual(at(170, 161, best=tip(MAIN, 114)), ("overtake", "advance_checkpoint", 113, None))
+
+    def test_replaces_proposals_above_a_late_one_with_an_advance(self):
+        # The vault refuses a finalization while the second delay runs, so
+        # the chain that drops the foreign proposal comes with an advance.
+        chain = node(MAIN, 48, 114)
+        own, foreign = Proposal(60, MAIN[59].hash, 0), Proposal(90, FORK[111].hash, 65)
+        for late, method in ((0, "advance_checkpoint"), (65, "advance_checkpoint"), (36, "finalize_checkpoint")):
+            vault = replace(state(48, 70, (FORK[99].hash, work(100)), own, foreign), late=late)
+            action = decide(chain, vault)
+            self.assertEqual((action.action, action.method), ("replace", method), late)
 
     def test_reports_a_node_without_the_checkpoint(self):
         # The vault's checkpoint is the fork's block 108; the node follows main.

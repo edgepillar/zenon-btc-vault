@@ -15,7 +15,10 @@ use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256, sha3_256};
 
 use crate::vault::VaultError;
-use crate::{ADMISSION_FEE, CHECKPOINT_DELAY, DELIVERY_DELAY, MOVE_DELAY, QSR, ZNN};
+use crate::{
+    ADMISSION_FEE, CHECKPOINT_DELAY, CLAIM_LIFE, DELIVERY_DELAY, MOVE_DELAY, PROPOSAL_LIFE, QSR,
+    ZNN,
+};
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
@@ -49,7 +52,7 @@ fn fee() -> U256 {
 // first best tip, a proposal beside a waiting one, a checkpoint hash that a
 // finalization keeps, and the checkpoint's other leaves that the first one
 // writes.
-const FIRST_TIP_QUOTA: i64 = 504;
+const FIRST_TIP_QUOTA: i64 = 576;
 const PROPOSAL_QUOTA: i64 = 168;
 const CHECKPOINT_HASH_QUOTA: i64 = 96;
 const FIRST_CHECKPOINT_QUOTA: i64 = 380;
@@ -1582,6 +1585,51 @@ fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
 }
 
 #[test]
+fn a_claim_that_was_not_delivered_in_time_is_made_again() {
+    // A claim's delay can run out while nobody could answer, so no delivery
+    // comes `CLAIM_LIFE` after it, and the owner's new claim waits a whole
+    // delay again. A claim that can still be delivered cannot be made again,
+    // nor can one after the delivery.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let alice = domain.account(0xA1);
+    let relayer = domain.account(0xC3);
+    let (txid, _) = admitted_and_registered(&mut domain, &contract);
+    let record = bytes("record");
+    domain
+        .call(&contract, &alice, "record_bitcoin_refund", (txid, 0u32, record.as_slice()))
+        .assert_success();
+    let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
+    let claim = |domain: &mut TestDomain| {
+        let terms = (txid, 0u32, hash("refund_block"), revision);
+        domain.call(&contract, &alice, "claim_refund", terms)
+    };
+    let delivery = bytes("stale");
+    let deliver = |domain: &mut TestDomain, claimed: u64| {
+        let terms = (txid, 0u32, claimed, delivery.as_slice());
+        domain.call(&contract, &relayer, "approve_refund_delivery", terms)
+    };
+    claim(&mut domain).assert_success();
+    let first = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    at_momentum(&mut domain, CLAIM_LIFE - 1);
+    claim(&mut domain).assert_error(&VaultError::RefundAlreadyClaimed);
+    at_momentum(&mut domain, CLAIM_LIFE);
+    deliver(&mut domain, first).assert_error(&VaultError::ClaimExpired);
+    claim(&mut domain).assert_success();
+    let second = outpoint_u64(&mut domain, &contract, 0x09, txid);
+    assert_ne!(first, second);
+    at_momentum(&mut domain, CLAIM_LIFE + DELIVERY_DELAY - 1);
+    deliver(&mut domain, second).assert_error(&VaultError::DeliveryTooEarly);
+    at_momentum(&mut domain, 2 * CLAIM_LIFE - 1);
+    deliver(&mut domain, first).assert_error(&VaultError::RefundClaimMismatch);
+    deliver(&mut domain, second).assert_success();
+    for momentum in [2 * CLAIM_LIFE - 1, 9 * CLAIM_LIFE] {
+        at_momentum(&mut domain, momentum);
+        claim(&mut domain).assert_error(&VaultError::RefundDeliveryExists);
+    }
+}
+
+#[test]
 fn a_heavier_chain_from_any_call_drops_a_proposal_it_does_not_hold() {
     let mut domain = domain();
     let contract = deploy(&mut domain);
@@ -1878,6 +1926,145 @@ fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
     call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, 185))
         .0
         .assert_error(&bitcoin(STALE_CHAIN));
+}
+
+/// The vault's checkpoint height once a finalization has stored one.
+fn checkpoint_height(domain: &mut TestDomain, contract: &Contract) -> Option<u32> {
+    let fields = domain.storage(contract, &[0x12])?;
+    Some(u32::from_be_bytes(fields[..4].try_into().unwrap()))
+}
+
+#[test]
+fn a_finalization_that_comes_too_late_starts_a_second_delay() {
+    // A miner proposes a block of its own branch just before nobody can call
+    // the vault for a while, and calls first afterwards. A finalization that
+    // comes `PROPOSAL_LIFE` after the proposal moves nothing, and relayers
+    // get a whole delay to answer. One that comes sooner stores the block,
+    // so the vault does not guard against a pause that ends that soon.
+    let (branch, _) = parts("record");
+    let shared = heights(&branch, 1, 8);
+    let private = fork(&shared, 8);
+    let public = extend(&shared, 12);
+    for life in [PROPOSAL_LIFE - 1, PROPOSAL_LIFE] {
+        let mut domain = domain();
+        let contract = deploy(&mut domain);
+        let miner = domain.account(0xD4);
+        let relayer = domain.account(0xC3);
+        let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+            let evidence = evidence(headers, &[]);
+            domain.call(&contract, account, method, (evidence.as_slice(),))
+        };
+        call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
+        at_momentum(&mut domain, life);
+        let receipt = call(&mut domain, &miner, "finalize_checkpoint", &private);
+        receipt.assert_success();
+        if life < PROPOSAL_LIFE {
+            assert_eq!(checkpoint_height(&mut domain, &contract), Some(9));
+            continue;
+        }
+        let bytes = evidence(&private, &[]).len();
+        report("finalize_checkpoint, starting a second delay", bytes, &receipt);
+        assert_eq!(checkpoint_height(&mut domain, &contract), None);
+        assert_eq!(proposed(&mut domain, &contract), 1 << 8);
+        at_momentum(&mut domain, life + CHECKPOINT_DELAY - 1);
+        call(&mut domain, &miner, "finalize_checkpoint", &private)
+            .assert_error(&VaultError::CheckpointTooEarly);
+        // The public chain to 20 drops block 9 and proposes its own block
+        // 13, which waits out its own delay.
+        call(&mut domain, &relayer, "advance_checkpoint", &public).assert_success();
+        assert_eq!(proposed(&mut domain, &contract), 1 << 12);
+        at_momentum(&mut domain, life + CHECKPOINT_DELAY);
+        call(&mut domain, &miner, "finalize_checkpoint", &private)
+            .assert_error(&VaultError::CheckpointTooEarly);
+        at_momentum(&mut domain, life + 2 * CHECKPOINT_DELAY - 1);
+        call(&mut domain, &relayer, "finalize_checkpoint", &public).assert_success();
+        assert_eq!(checkpoint_height(&mut domain, &contract), Some(13));
+    }
+}
+
+#[test]
+fn a_late_proposal_becomes_the_checkpoint_after_a_second_delay() {
+    // Nobody disturbs, and the relayer was away. A second delay lasts as the
+    // first one does, and a finalization after its end starts another.
+    let mut domain = domain();
+    let contract = deploy(&mut domain);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let public = extend(&heights(&branch, 1, 8), 40);
+    let call = |domain: &mut TestDomain, method: &str, headers: &[u8]| {
+        let evidence = evidence(headers, &[]);
+        domain.call(&contract, &relayer, method, (evidence.as_slice(),))
+    };
+    let start = PROPOSAL_LIFE + 5;
+    call(&mut domain, "advance_checkpoint", &heights(&public, 1, 16)).assert_success();
+    for second in [start, start + PROPOSAL_LIFE] {
+        at_momentum(&mut domain, second);
+        call(&mut domain, "finalize_checkpoint", &heights(&public, 1, 16)).assert_success();
+        at_momentum(&mut domain, second + CHECKPOINT_DELAY - 1);
+        call(&mut domain, "finalize_checkpoint", &heights(&public, 1, 16))
+            .assert_error(&VaultError::CheckpointTooEarly);
+        assert_eq!(checkpoint_height(&mut domain, &contract), None);
+    }
+    let end = start + 2 * PROPOSAL_LIFE - 1;
+    at_momentum(&mut domain, end);
+    call(&mut domain, "finalize_checkpoint", &heights(&public, 1, 16)).assert_success();
+    assert_eq!(checkpoint_height(&mut domain, &contract), Some(9));
+
+    // A younger proposal beside a late one waits out its own delay alone and
+    // passes the late one.
+    call(&mut domain, "advance_checkpoint", &heights(&public, 10, 24)).assert_success();
+    let younger = end + PROPOSAL_LIFE - CHECKPOINT_DELAY + 1;
+    at_momentum(&mut domain, younger);
+    call(&mut domain, "advance_checkpoint", &heights(&public, 10, 40)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 7 | 1 << 23);
+    at_momentum(&mut domain, younger + CHECKPOINT_DELAY - 1);
+    call(&mut domain, "finalize_checkpoint", &heights(&public, 10, 40)).assert_success();
+    assert_eq!(checkpoint_height(&mut domain, &contract), Some(9));
+    at_momentum(&mut domain, younger + CHECKPOINT_DELAY);
+    call(&mut domain, "finalize_checkpoint", &heights(&public, 10, 40)).assert_success();
+    assert_eq!(checkpoint_height(&mut domain, &contract), Some(33));
+    assert_eq!(proposed(&mut domain, &contract), 0);
+}
+
+#[test]
+fn a_late_proposal_does_not_wait_at_the_payload_edge() {
+    // The public chain's block 20 waits when a long pause begins. A miner
+    // builds a branch meanwhile that forks above it and reaches the payload's
+    // edge, where the public chain only ties it. The miner calls first: it
+    // starts a second delay for block 20 and proposes the full move of its
+    // own branch. The public chain fills a payload too, so it still
+    // finalizes block 20 at once, the payload reaches higher, and the
+    // miner's block does not become the checkpoint.
+    let mut domain = domain();
+    domain.set_plasma_limit(12_000_000);
+    let contract = deploy(&mut domain);
+    let miner = domain.account(0xD4);
+    let relayer = domain.account(0xC3);
+    let (branch, _) = parts("record");
+    let public = extend(&heights(&branch, 1, 8), 225);
+    let private = fork(&heights(&public, 1, 30), 155);
+    let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
+        let evidence = evidence(headers, &[]);
+        domain.call(&contract, account, method, (evidence.as_slice(),))
+    };
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, 27)).assert_success();
+    at_momentum(&mut domain, 10 * PROPOSAL_LIFE);
+    call(&mut domain, &miner, "finalize_checkpoint", &heights(&public, 1, 27)).assert_success();
+    call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 19 | 1 << 47);
+    at_momentum(&mut domain, 10 * PROPOSAL_LIFE + 1);
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, 185))
+        .assert_error(&bitcoin(EQUAL_WORK_FORK));
+    // Fewer headers could leave out a heavier chain, so they wait.
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 184))
+        .assert_error(&VaultError::CheckpointTooEarly);
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185)).assert_success();
+    assert_eq!(checkpoint_height(&mut domain, &contract), Some(20));
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 21, 205)).assert_success();
+    assert_eq!(proposed(&mut domain, &contract), 1 << 47);
+    at_momentum(&mut domain, 10 * PROPOSAL_LIFE + CHECKPOINT_DELAY);
+    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 21, 185))
+        .assert_error(&VaultError::CheckpointTooEarly);
 }
 
 #[test]
