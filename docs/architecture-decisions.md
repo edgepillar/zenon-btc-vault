@@ -57,6 +57,9 @@ drops it. Final proofs link blocks below the permissionless checkpoint to a
 stored checkpoint hash, so an advance cannot strand an admission or a
 refund. Its executor tests run on blocks that Bitcoin Core 32.1 mined and
 validated, and a relayer can build each call's evidence from a Core node.
+Others make random calls on random chains, where a miner's branch outweighs
+the public one for minutes at a time: the checkpoint never leaves the public
+chain, and no refund goes out that this chain does not hold.
 On the isolated devnet the same lifecycle ran with evidence from a live Core
 node, through a reorganization, to the refund received on L1.
 It remains a regtest fixture. An advance only proposes a checkpoint, which

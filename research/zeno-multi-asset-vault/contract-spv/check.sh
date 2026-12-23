@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the SPV-checked vault with the Zeno SDK and executor that the
 # multi-asset handoff pins, then runs its executor tests, which print the
-# gas of every evidence-carrying call.
+# gas of every evidence-carrying call, and RANDOM_WORLDS random worlds of
+# each kind, 6 by default.
 # Usage: check.sh <work-dir>
 set -euo pipefail
 
@@ -105,5 +106,7 @@ if built != recorded:
     raise SystemExit(f"The vault's module hashes to {built}, not the {recorded} that code-hash.txt records")
 print(f"The vault's module hashes to {built}, as code-hash.txt records")
 PY
-ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1 cargo test --lib --locked --package multi_asset_vault_spv \
-  -- --nocapture --test-threads=1
+export ZENO_EXEC="$work/zeno-exec" ZENO_FRESH=1
+cargo test --lib --locked --package multi_asset_vault_spv -- \
+  --nocapture --test-threads=1 --skip random_
+cargo test --lib --locked --package multi_asset_vault_spv -- --nocapture random_
