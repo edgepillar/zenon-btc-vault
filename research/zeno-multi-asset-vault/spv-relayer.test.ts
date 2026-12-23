@@ -291,6 +291,40 @@ test("raises storage while the vault's quota left is below the alert", async () 
   }
 })
 
+test("sends nothing while Settlement takes no calls and goes on when it does", async () => {
+  // A pause that ends by itself at Momentum 340, and then a paused status,
+  // which has no end of its own.
+  const closed = (reason: string, until?: bigint) => view({ domain: { closed: { reason, ...(until === undefined ? {} : { until }) } } })
+  const { io, events } = scripted(
+    [closed("a pause", 340n), view({ momentum: 340n }), closed("its status is paused"), view()],
+    [decision("replace"), decision("replace"), decision("advance"), decision("advance")], 7,
+  )
+  let seen = 0
+  const rounds = await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 2 })
+  assert.deepEqual(events, [
+    "raised paused: Settlement takes no calls: a pause", "wait 340",
+    "submit advance_checkpoint 113", "cleared paused: Settlement takes no calls: a pause",
+    "raised paused: Settlement takes no calls: its status is paused", "sleep 5",
+    "submit advance_checkpoint 113", "cleared paused: Settlement takes no calls: its status is paused",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.gasUsed, r.alerts]), [[null, ["paused"]], [7, []], [null, ["paused"]], [7, []]])
+})
+
+test("raises unsettled once an input has waited for a whole delay, and an own executor's fault", async () => {
+  const unsettled = "The domain's inputs have waited for a batch since Momentum 290"
+  const waiting = (momentum: bigint) => view({ momentum, domain: { waitingSince: 290n } })
+  const { io, events } = scripted(
+    [waiting(319n), waiting(320n), view({ executor: "it lags" }), view({ domain: {} })],
+    [decision("idle"), decision("idle"), decision("idle"), decision("idle")],
+  )
+  let seen = 0
+  await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 4 })
+  assert.deepEqual(events, [
+    "sleep 5", `raised unsettled: ${unsettled}`, "sleep 5",
+    "raised executor: it lags", `cleared unsettled: ${unsettled}`, "sleep 5", "cleared executor: it lags",
+  ])
+})
+
 test("keeps running through failed rounds and a lost checkpoint when asked", async () => {
   const { io, events } = scripted([null, view(), view(), view()], [
     decision("disconnected", { reason: "gone" }), decision("idle"), decision("advance"),

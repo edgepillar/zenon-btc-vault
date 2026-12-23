@@ -15,7 +15,10 @@
 // The loop raises an alert when a condition that needs the operator begins
 // and clears it when it ends: `behind`, `disconnected`, an alert about one of
 // several nodes, a spent gas budget, a vault that is running out of storage
-// quota, or, for a relayer that keeps running, a failed round. A gas budget
+// quota, a domain whose submissions are paused or whose inputs no executor
+// settles, an own executor that shows no state, or, for a relayer that keeps
+// running, a failed round. While Settlement takes no calls, the loop sends
+// none and waits for the Momentum at which it takes them again. A gas budget
 // withholds calls while the calls in its window have used its limit, except
 // an answer to a proposal or a best tip that the node's chain does not hold:
 // withheld, that proposal could be finalized once its delay passes, and that
@@ -37,6 +40,15 @@ export interface Proposal {
   momentum: bigint
 }
 
+// What Settlement says about the vault's domain when the state was read.
+export interface DomainView {
+  // Why Settlement takes no calls, if it takes none, and the Momentum at
+  // which that ends by itself, if there is one.
+  closed?: { reason: string; until?: bigint }
+  // The Momentum since which the oldest input without a batch waits.
+  waitingSince?: bigint
+}
+
 export interface VaultView {
   checkpoint: number
   // Null until the first finalization, while the vault's constant genesis
@@ -56,6 +68,10 @@ export interface VaultView {
   // bought for it and what its storage uses. A call that writes new storage
   // past the quota fails.
   quota?: { purchased: number; used: number }
+  domain?: DomainView
+  // Why the state comes from settled batches alone although the operator
+  // runs an executor, which would show it earlier.
+  executor?: string
 }
 
 export type ActionKind =
@@ -391,7 +407,13 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       if (storageLeft !== undefined && storageAlert !== undefined && storageLeft < storageAlert) {
         current.set("storage", `The vault has fewer than ${storageAlert} bytes of storage quota left`)
       }
-      let submitted = submits(decision)
+      const { closed, waitingSince } = view.domain ?? {}
+      if (closed !== undefined) current.set("paused", `Settlement takes no calls: ${closed.reason}`)
+      if (waitingSince !== undefined && view.momentum >= waitingSince + BigInt(vault.delay)) {
+        current.set("unsettled", `The domain's inputs have waited for a batch since Momentum ${waitingSince}`)
+      }
+      if (view.executor !== undefined) current.set("executor", view.executor)
+      let submitted = submits(decision) && closed === undefined
       if (submitted && budget !== undefined) {
         budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
         const spent = spentGas(budget, now())
@@ -506,6 +528,9 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
           if (await io.waitForMomentum(wakeAt, wait) || now() >= deadline || options.stopped?.()) break
           if (decision.poll || !sameState(await io.view(), view)) break
         }
+      } else if (closed?.until !== undefined) {
+        // Whoever calls first when Settlement takes calls again can decide.
+        await io.waitForMomentum(closed.until, Math.min(options.intervalMs, left))
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
       }
