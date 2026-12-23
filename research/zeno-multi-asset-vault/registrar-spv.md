@@ -631,30 +631,30 @@ header-source and fork-choice trust.
 
 ## Measured cost
 
-[`measure.sh`](vault-spv-probe/measure.sh) builds the probe with the SDK
-(`bc1548d`) and executor (`a14bf0e`) that the multi-asset handoff pins, and
-Rust 1.99.1 as the SDK requires. `cargo zeno` warns that its own executor pin
-is `caeaf76`; the probe keeps the handoff's executor. The probe makes each
-replaced call's storage writes on top of the verifier. Its evidence comes from
-[`fixture.txt`](vault-spv-probe/fixture.txt). A regtest chain with 4,001
-transactions in the funding and refund blocks gives 12-level branches, as in
-a full mainnet block. The verifier test
-[`probe_fixture.rs`](vault-spv/tests/probe_fixture.rs) regenerates the file
-and requires the committed copy.
+[`measure.sh`](vault-spv-probe/measure.sh) builds the probe with the SDK and
+executor that [`upstream.sh`](upstream.sh) pins, and Rust 1.99.1 as the SDK
+requires. The probe makes each replaced call's storage writes on top of the
+verifier. Its evidence comes from [`fixture.txt`](vault-spv-probe/fixture.txt).
+A regtest chain with 4,001 transactions in the funding and refund blocks gives
+12-level branches, as in a full mainnet block. The verifier test
+[`probe_fixture.rs`](vault-spv/tests/probe_fixture.rs) regenerates the file and
+requires the committed copy. The executor lets a contract pay out only what it
+has claimed. The probe claims nothing, so its delivery stops at the withdrawal,
+after all of its checks and writes.
 
 | Call | Evidence | Headers | Gas |
 | --- | ---: | ---: | ---: |
-| `admit_funding` | 1,302 B | 5 | 2,802,864 |
-| `record_bitcoin_refund` | 1,871 B | 16 | 3,509,807 |
-| Hold | 750 B | 17 | 1,860,561 |
-| Re-anchor | 1,744 B | 17 | 3,157,090 |
-| `claim_refund`, no evidence | 0 B | 0 | 589,353 |
-| `approve_refund_delivery` | 1,744 B | 17 | 3,361,790 |
-| `advance_checkpoint` | 750 B | 17 | 1,546,178 |
+| `admit_funding` | 1,302 B | 5 | 2,806,464 |
+| `record_bitcoin_refund` | 1,871 B | 16 | 3,513,407 |
+| Hold | 750 B | 17 | 1,864,161 |
+| Re-anchor | 1,744 B | 17 | 3,160,690 |
+| `claim_refund`, no evidence | 0 B | 0 | 592,953 |
+| `approve_refund_delivery`, up to the withdrawal | 1,744 B | 17 | 3,315,620 |
+| `advance_checkpoint` | 750 B | 17 | 1,549,778 |
 
 | `advance_checkpoint` headers | 8 | 16 | 32 | 64 | 100 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Gas | 1,112,350 | 1,516,182 | 2,323,846 | 3,939,174 | 5,756,418 |
+| Gas | 1,115,950 | 1,519,782 | 2,327,446 | 3,942,774 | 5,760,018 |
 
 Each header adds 50,479 gas in the probe and 50,494 in the SPV-checked
 vault: three SHA-256 compressions and the checks. A txid proof in a
@@ -666,9 +666,9 @@ gas the first time a call touches a key, plus 500 gas and 20 gas per 32 bytes
 for each write.
 
 The executor also charges every call 150 gas per 32 bytes of the instrumented
-module before it runs. A call that only returns the chain ID costs 330,816 gas
+module before it runs. A call that only returns the chain ID costs 334,416 gas
 on the 48,027-byte probe. The registrar-backed contract is 22,752 bytes, and
-its `admit_funding` costs 179,542 gas when it stops at the registrar check.
+its `admit_funding` costs 181,492 gas when it stops at the registrar check.
 The SDK fixes `opt-level = "z"`. A hand-unrolled SHA-256 might cut the
 per-header cost, at the price of a larger module. That trade is not
 measured.
@@ -1778,8 +1778,8 @@ each call.
 | `finalize_checkpoint`, 114 headers | 5,018 B | 6,847,197 |
 | `admit_funding` for another account, reverted | 3,306 B | 4,406,897 |
 | `admit_funding`, 66 headers | 3,306 B | 4,967,148 |
-| `register`, with the ZNN deposit | 0 B | 772,720 |
-| `authorize` | 0 B | 863,878 |
+| `register`, with the ZNN deposit | 0 B | 771,220 |
+| `authorize` | 0 B | 862,378 |
 | `record_bitcoin_refund`, 66 headers | 3,391 B | 5,065,733 |
 | `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,869,433 |
 | `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,243,498 |
@@ -1792,8 +1792,8 @@ each call.
 | `finalize_checkpoint` to the fork's tip, 72 headers | 3,170 B | 4,730,720 |
 | `advance_checkpoint` again to the fork's tip, 24 headers | 1,058 B | 2,140,396 |
 | `finalize_checkpoint`, 24 headers | 1,058 B | 2,306,720 |
-| `advance_checkpoint` by one block, 8 headers | 354 B | 1,361,773 |
-| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,514,879 |
+| `advance_checkpoint` by one block, 8 headers | 354 B | 1,360,273 |
+| `finalize_checkpoint` by one block, 8 headers | 354 B | 1,513,357 |
 | `advance_checkpoint` on the private branch, 8 headers | 354 B | 1,390,300 |
 | `advance_checkpoint` with the public chain, replacing it, 9 headers | 398 B | 1,537,882 |
 | `finalize_checkpoint` with the private branch, reverted | 354 B | 1,260,500 |
