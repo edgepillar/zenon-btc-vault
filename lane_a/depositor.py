@@ -168,8 +168,8 @@ class Depositor:
         return block
 
     def require_funding(self):
-        """If the block with the funding has left the chain, the node gets the funding again. It can have lost it, and
-        does not tell its peers about it a second time."""
+        """For a vault that the node does not show. If the block with the funding has left the chain, the node gets the
+        funding again. It can have lost it, and does not tell its peers about it a second time."""
         if self.watch.find(self.outpoint["txid"]) is None:
             lost = "The funding is in no block any more"
             try:
@@ -183,7 +183,8 @@ class Depositor:
         too: if the counterparty's last answer got lost, it is how this party learns that its signature arrived."""
         def attempt():
             require(self.payout_block() is None and not self.watch.pending(self.payout_txid), "The payout is out")
-            self.require_funding()
+            if confirmed_output(self.rpc, self.outpoint) is None:
+                self.require_funding()
             funding = current_funding(self.rpc, self.outpoint)
             require(self.rpc.call("getblockcount") + 1 < funding.height + REFUND_DELAY, "The refund can be sent")
             return step()

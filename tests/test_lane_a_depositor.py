@@ -142,6 +142,14 @@ class DepositorTests(DepositorTestCase):
         self.assertEqual(self.program(buried=False).run()["status"], "claimed")
         self.assertEqual(self.reasons("WAITING"), ["The vault's funding is not buried deeply enough to sign"])
 
+    def test_after_days_away_it_takes_the_refund_of_a_swap_that_it_has_not_signed(self):
+        """Its node has pruned the block that holds the funding."""
+        self.bitcoin.mine_empty(600)
+        self.bitcoin.pruned = 400
+        self.steps = [lambda: self.bitcoin.mine(refund(FIRST_FEE))]
+        self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
+        self.assertEqual((self.asked, self.reasons("SIGNING_STOPPED")), ([], ["The refund can be sent"]))
+
     def test_a_zenon_node_that_is_behind_is_not_believed(self):
         self.zenon.start -= 1_000
         self.steps = self.refund_steps()
