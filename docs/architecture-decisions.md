@@ -422,6 +422,15 @@ after a restart either goes on without these notes. But nothing goes out that a
 restarted program has to know of, such as a refund or the first sending of the
 payout.
 
+A program ends once its payout or its refund has the confirmations that the
+terms ask for, one and three in the [guide](lane-a-two-machines.md). A longer
+chain can still drop that block. The transaction then waits for a cheaper time,
+or for its operator if a full mempool has dropped it as well: started again with
+`--resume`, the program sends it again at the fee that blocks then ask for.
+Until then a dropped payout can lose against the depositor's refund once that is
+mature, and more confirmations for the payout would need a longer CSV delay. The
+random swaps drop blocks also after a program has ended.
+
 The payout starts at the agreed rate and the refund at twice that. If the
 party's node expects that a place in the planned blocks costs more, the
 transaction starts with that instead. When this first fee would take more than

@@ -484,6 +484,8 @@ class World:
         # How many seconds it can take until somebody starts it again.
         self.downtimes = [5, 60, 600, 1_800]
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
+        # What spent the vault in the blocks that a longer chain dropped.
+        self.dropped = []
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
         self.reached = {}
         self.funding_rate = None
@@ -630,6 +632,8 @@ class World:
         block = self.blocks.pop()
         self.stale.add(block["hash"])
         spend = next((spend for txids, spend in self.spends.items() if set(txids) <= set(block["tx"])), None)
+        if spend is not None:
+            self.dropped.append(spend)
         for node in self.nodes.values():
             node.funding = node.funding or OUTPOINT["txid"] in block["tx"]
             node.spend = node.spend or spend

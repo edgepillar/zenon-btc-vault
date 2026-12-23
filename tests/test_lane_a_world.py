@@ -34,6 +34,15 @@ class WorldTestCase(unittest.TestCase):
                 except AssertionError as error:
                     self.fail(f"{error}\n{world.story()}")
 
+    def btc(self, world):
+        """Who has the vault's BTC. A program ends with the first confirmation of its payout or its refund, and a
+        longer chain can drop that block later. The transaction then waits for a cheaper time, or, if a full mempool has
+        dropped it as well, for the operator to start the program again."""
+        btc = world.btc()
+        if btc is None and world.dropped:
+            return "depositor" if world.dropped[-1].is_refund else "counterparty"
+        return btc
+
     def assert_nobody_overpaid(self, world):
         """What the party that has the BTC pays for a place is in proportion to what that costs. Blocks that come within
         seconds of each other can still double it a few times. Only for the last block before the refund the payout
@@ -102,13 +111,8 @@ class HonestTests(WorldTestCase):
         if world.funded_at() is None:
             self.assertEqual(world.contract.holder, "counterparty")
             return
-        btc = world.btc()
-        if btc is None:
-            # The program ended with the first confirmation of its refund, and then a longer chain dropped that block.
-            # The refund waits for a cheaper time.
-            self.assertTrue(any(node.spend is not None and node.spend.is_refund for node in world.nodes.values()))
-            btc = "depositor"
-        else:
+        btc = self.btc(world)
+        if world.btc() is not None:
             self.assert_nobody_overpaid(world)
         self.assertIn((btc, world.contract.holder, depositor.status, counterparty.status), [
             ("counterparty", "depositor", "claimed", "paid"), ("depositor", "counterparty", "refunded", "reclaimed"),
@@ -189,7 +193,7 @@ class HardLuckTests(WorldTestCase):
                     world, depositor, [*OWN_FAULTS, "zenon", "zenon", "mempool", "block", "momentum"]))
         world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
         world.run(lambda: depositor.over and counterparty.over)
-        btc, znn = world.btc(), world.contract.holder
+        btc, znn = self.btc(world), world.contract.holder
         self.assertIn((depositor.status, znn, btc), [
             # The payout can still be on its way, since the depositor is done when it has the ZNN.
             ("claimed", "depositor", "counterparty"), ("refunded", "counterparty", "depositor"),
