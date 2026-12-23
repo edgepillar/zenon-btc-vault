@@ -73,7 +73,7 @@ def disturb(world, party, faults):
     elif fault == "price":
         world.set_price(min(20, max(0.2, world.price * random.uniform(0.3, 6))), full=random.random() < 0.4)
     elif fault == "mempool":
-        random.choice(list(world.nodes.values())).forget()
+        random.choice(list(world.nodes.values())).crash()
     elif fault == "block":
         world.reorganize()
     else:

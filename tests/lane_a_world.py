@@ -110,10 +110,24 @@ class BitcoinNode:
     def __init__(self, world, name):
         self.world, self.name, self.peers, self.up = world, name, [], True
         self.told = set()
+        # The height from which each of its two fee estimators tells a rate. It has run for long.
+        self.tells_from = {"block_policy": 0, "mempool_policy": 0}
         self.forget()
 
+    def crash(self):
+        """It stops at once. It writes what it has learned from past blocks only once an hour, and that can be lost."""
+        self.forget()
+        self.learn(lost=self.world.random.random() < 0.3)
+
+    def learn(self, *, lost=False):
+        """After a start Bitcoin Core tells nothing from its mempool until it has seen six blocks. For the other
+        estimator we take the worst: once it has lost its file, it learns nothing more in the time of a swap."""
+        self.tells_from["mempool_policy"] = self.world.height + 6
+        if lost:
+            self.tells_from["block_policy"] = self.world.height + 1_000
+
     def forget(self):
-        """It has crashed. Its mempool is empty, and its peers take it for a node that they have not met."""
+        """Its mempool is empty, and its peers take it for a node that they have not met."""
         self.spend, self.funding, self.deltas, self.refused, self.told = None, False, {}, set(), set()
         # Since when it has kept what it heard. Peers tell a node about a transaction only once.
         self.knows_since = self.world.now
@@ -122,6 +136,7 @@ class BitcoinNode:
 
     def recover(self):
         self.up, self.knows_since = True, self.world.now
+        self.learn()
 
     # What it takes, and whom it tells.
 
@@ -271,9 +286,14 @@ class BitcoinNode:
         if not world.estimates:
             return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
         emptied = world.now < world.blocks[-1]["time"] + 60 and not world.floor
-        known = {"block_policy": max(world.past_prices[-20:-4]), "mempool_policy": RELAY_FEERATE if emptied else world.price}
-        rate = known.get((options or {}).get("fee_rate_estimator"), min(known.values()))
-        return {"blocks": blocks, "feerate": Decimal(str(round(rate, 3))) / 100_000}
+        known = {"block_policy": max(world.past_prices[-20:-4]),
+                 "mempool_policy": RELAY_FEERATE if emptied else world.price}
+        asked = (options or {}).get("fee_rate_estimator")
+        rates = [rate for name, rate in known.items()
+                 if asked in (None, name) and world.height >= self.tells_from[name]]
+        if not rates:
+            return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
+        return {"blocks": blocks, "feerate": Decimal(str(round(min(rates), 3))) / 100_000}
 
 
 class Contract:
@@ -415,7 +435,7 @@ class Party:
     def lose_bitcoin(self, seconds):
         if self.node.up:
             self.node.up = False
-            self.node.forget()
+            self.node.crash()
             self.world.at(seconds, self.node.recover)
 
     def lose_zenon(self, seconds):
