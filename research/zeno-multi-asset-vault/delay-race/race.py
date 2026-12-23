@@ -47,7 +47,9 @@ Usage, from the repository root:
 """
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
+from operator import mul
 
 BLOCK_SECONDS = 600
 MOMENTUM_SECONDS = 10
@@ -55,32 +57,25 @@ MOMENTUM_SECONDS = 10
 # which `registrar-spv.md` quotes from mempool.space.
 BLOCK_REWARD_BTC = 3.14
 SHARES = (0.10, 0.20, 0.30, 0.40, 0.45)
-# The fixture's CHECKPOINT_DEPTH, and the private blocks that a checkpoint
-# and a forged refund need.
+# The fixture's CHECKPOINT_DEPTH.
 FIXTURE_DEPTH = 7
-REFUND_BLOCKS = 7
 CHECKPOINT_DELAYS = (30, 360, 720, 1440, 2160)
-DELIVERY_DELAYS = (60, 360, 2160, 8640)
+# Refund depths with their delivery delays: the fixture's depth with longer
+# delays, then deeper refunds with a day's delay.
+DELIVERIES = ((7, 60), (7, 360), (7, 2160), (7, 8640), (72, 8640), (144, 8640))
 # The most blocks one finalization moves the checkpoint. Bitcoin mines them
 # in eight hours on average, so a checkpoint delay of six hours leaves a
 # quarter of the checkpoint's pace as slack.
 MAX_ADVANCE = 48
 LONGEST_DELAY = 2160
-SHORTEST_DELAY = 30
+# The most headers above the checkpoint that one call carries on a mainnet
+# deployment, about 90 million gas of the 100 million that an input may use.
+MAX_HEADERS = 1700
 # Before a finalization a recent proof can need every header from the
-# checkpoint to the tip. A relayer that moves the checkpoint MAX_ADVANCE
-# blocks at a time leaves the depth, the cap and the delay's blocks there.
-# One that proposes again after every finalization leaves the depth and two
-# delays' blocks. Above the checkpoint a call carries 44-byte compact
-# headers, and 172 of them leave 624 bytes of the 8,192-byte payload for the
-# call's other arguments and its transaction proof, enough on the regtest
-# chains. An advance alone holds 185 headers.
-PROOF_HEADERS = 172
-ADVANCE_HEADERS = 185
-DEPTHS = (7, 31, 55, 79, 103, 123)
-# Delays for a relayer that proposes after every finalization. An hour or
-# more leaves relayers time to answer a proposal.
-CADENCE_DELAYS = (360, 720, 1080, 1440)
+# checkpoint to the tip: the depth, the cap and the delay's blocks. The rest
+# of MAX_HEADERS is how long the checkpoint may stand still before the public
+# chain reaches the edge of what a call carries.
+DEPTHS = (7, 144, 288, 432, 576)
 # The gas of a proposal and of a finalization on Core's blocks over 8 and
 # 54 headers, from the contract tests that `registrar-spv.md` quotes.
 ADVANCE_GAS = ((8, 1_294_602), (54, 3_617_326))
@@ -109,6 +104,7 @@ class Window:
     lost_time: float
 
 
+@lru_cache(maxsize=None)
 def window(q, lead, blocks):
     p = 1 - q
     # The Poisson tail beyond this many blocks is below 1e-30 for every mean
@@ -121,24 +117,17 @@ def window(q, lead, blocks):
     at_least = [0.0] * (steps + 3)
     for n in range(steps + 1, -1, -1):
         at_least[n] = at_least[n + 1] + weights[n]
-    # The miner's lead after n blocks, over the paths on which it never fell
-    # behind.
-    leads = {lead: 1.0}
+    # The chance of each lead of the miner after n blocks, over the paths on
+    # which it never fell behind.
+    leads = [0.0] * lead + [1.0]
     held = weights[0]
     held_private = lost = lost_private = lost_time = 0.0
     for n in range(1, steps + 1):
-        moved = {}
-        behind = 0.0
-        for ahead, chance in leads.items():
-            moved[ahead + 1] = moved.get(ahead + 1, 0.0) + chance * q
-            if ahead:
-                moved[ahead - 1] = moved.get(ahead - 1, 0.0) + chance * p
-            else:
-                behind += chance * p
-        leads = moved
-        alive = sum(leads.values())
+        behind = leads[0] * p
+        leads = [up * q + down * p for up, down in zip([0.0, *leads], [*leads[1:], 0.0, 0.0])]
+        alive = sum(leads)
         # Of the n blocks, the miner mined (n + ahead - lead) / 2.
-        mined = sum(chance * (n + ahead - lead) / 2 for ahead, chance in leads.items())
+        mined = ((n - lead) * alive + sum(map(mul, leads, range(len(leads))))) / 2
         held += weights[n] * alive
         held_private += weights[n] * mined
         # The public chain first gets ahead at the n-th block; that happens
@@ -285,18 +274,11 @@ def cell(q, needed, momentums):
             f"{btc(lost_btc(best(q, needed, blocks, soonest=False)))}")
 
 
-def deepest_delay(depth):
-    """The longest checkpoint delay, within the bounds above, that keeps a
-    recent proof within `PROOF_HEADERS` at `depth` when the checkpoint moves
-    `MAX_ADVANCE` blocks at a time."""
-    room = (PROOF_HEADERS - MAX_ADVANCE - depth) * BLOCK_SECONDS // MOMENTUM_SECONDS
-    return max(SHORTEST_DELAY, min(LONGEST_DELAY, room))
-
-
-def cadence_depth(momentums):
-    """The deepest checkpoint that keeps a recent proof within
-    `PROOF_HEADERS` when relayers propose after every finalization."""
-    return int(PROOF_HEADERS - 2 * expected_blocks(momentums))
+def slack(depth, momentums):
+    """How many days the checkpoint may stand still before the public chain
+    is `MAX_HEADERS` above it, when it moves `MAX_ADVANCE` blocks at a
+    time."""
+    return (MAX_HEADERS - depth - MAX_ADVANCE - expected_blocks(momentums)) * BLOCK_SECONDS / 86400
 
 
 def call_gas(measured, headers):
@@ -314,15 +296,6 @@ def stepped_gas(depth, momentums):
     headers = depth + MAX_ADVANCE
     return moves * (call_gas(ADVANCE_GAS, headers)
                     + call_gas(FINALIZE_GAS, headers + expected_blocks(momentums)))
-
-
-def cadence_gas(depth, momentums):
-    """Relaying gas a day when relayers propose after every finalization:
-    each proposal presents the depth and one delay's blocks, and each
-    finalization two delays' blocks."""
-    blocks = expected_blocks(momentums)
-    moves = 86400 / BLOCK_SECONDS / blocks
-    return moves * (call_gas(ADVANCE_GAS, depth + blocks) + call_gas(FINALIZE_GAS, depth + 2 * blocks))
 
 
 def gas(value):
@@ -354,27 +327,18 @@ def report():
     for momentums in CHECKPOINT_DELAYS:
         cells = [cell(q, FIXTURE_DEPTH + 1, momentums) for q in SHARES]
         lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
-    lines += ["", f"Checkpoint moved {MAX_ADVANCE} blocks at a time, by depth, with the longest delay up to "
-              f"{duration(LONGEST_DELAY)} that keeps a recent proof within {PROOF_HEADERS} headers", ""]
-    lines += header("Checkpoint depth", "Checkpoint delay", "Relaying gas a day")
+    lines += ["", f"Checkpoint moved {MAX_ADVANCE} blocks at a time with a delay of {duration(LONGEST_DELAY)}, by "
+              f"depth, with how long it may stand still before the public chain is {MAX_HEADERS:,} blocks above it", ""]
+    lines += header("Checkpoint depth", "Standstill", "Relaying gas a day")
     for depth in DEPTHS:
-        momentums = deepest_delay(depth)
-        cells = [cell(q, depth + 1, momentums) for q in SHARES]
-        lines.append(f"| {depth} | {duration(momentums)} ({momentums:,} Momentums) | "
-                     f"{gas(stepped_gas(depth, momentums))} | " + " | ".join(cells) + " |")
-    lines += ["", "Checkpoint moved after every delay, at the deepest checkpoint that keeps a recent proof "
-              f"within {PROOF_HEADERS} headers", ""]
-    lines += header("Checkpoint delay", "Checkpoint depth", "Relaying gas a day")
-    for momentums in CADENCE_DELAYS:
-        depth = cadence_depth(momentums)
-        cells = [cell(q, depth + 1, momentums) for q in SHARES]
-        lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | {depth} | "
-                     f"{gas(cadence_gas(depth, momentums))} | " + " | ".join(cells) + " |")
-    lines += ["", f"Forged refund of {REFUND_BLOCKS} private blocks, by delivery delay", ""]
-    lines += header("Delivery delay")
-    for momentums in DELIVERY_DELAYS:
-        cells = [cell(q, REFUND_BLOCKS, momentums) for q in SHARES]
-        lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
+        cells = [cell(q, depth + 1, LONGEST_DELAY) for q in SHARES]
+        lines.append(f"| {depth} | {days(slack(depth, LONGEST_DELAY))} | {gas(stepped_gas(depth, LONGEST_DELAY))} | "
+                     + " | ".join(cells) + " |")
+    lines += ["", "Forged refund, by the blocks that the vault asks for and the delivery delay", ""]
+    lines += header("Refund depth", "Delivery delay")
+    for blocks, momentums in DELIVERIES:
+        cells = [cell(q, blocks, momentums) for q in SHARES]
+        lines.append(f"| {blocks} | {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 
