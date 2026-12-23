@@ -968,23 +968,21 @@ An anchor proven below the checkpoint records the maximum chain work, so no
 later chain can put it on hold. The delivery commitment of the final variant
 binds the stored checkpoint's height and hash instead of the presented tip.
 
-[`check.sh`](contract-spv/check.sh) builds the vault with the pinned SDK and
-executor. The executor's test server runs every call at Momentum zero, so
-`check.sh` first applies two [patches](contract-spv/harness): an optional
-Momentum on the server's call and deposit commands, and
-`TestDomain::set_momentum` in `zeno-testing`. They leave execution and
-metering unchanged, and they stand in for the change requested as
-[Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3).
-It then runs the executor tests on the probe's fixture and on
-Bitcoin Core's chain, and plays random chains and refunds.
+[`check.sh`](contract-spv/check.sh) builds the vault with the SDK and executor
+that [`upstream.sh`](upstream.sh) pins. The executor's test server runs every
+call at Momentum zero, so `check.sh` first applies two
+[patches](contract-spv/harness): an optional Momentum on the server's call and
+deposit commands, and `TestDomain::set_momentum` in `zeno-testing`. They leave
+execution and metering unchanged, and they stand in for the change requested as
+[Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3). It
+then runs the executor tests on the probe's fixture and on Bitcoin Core's chain,
+and plays random chains and refunds.
 
-The probe and the vault bind their contract ID in the admission
-commitment. The executor derives the ID from the deployer, the finalize's
-input index and the chain ID, and the index depends on how many 15 KiB
-chunks the module takes. Both test suites therefore finalize every
-deployment at input 20, after calls to a missing contract that fail
-validation, so both contracts get the one ID that the committed fixtures
-bind however their modules grow.
+The probe and the vault bind their contract ID in the admission commitment. The
+executor derives the ID from the deployer, the deployment's input index and the
+chain ID. Both test suites therefore deploy at input 20, after calls to a
+missing contract that fail validation, so both contracts get the one ID that the
+committed fixtures bind.
 
 The lifecycle test admits the funding through its proof and checks that a
 relayer can neither redirect it nor change its asset. It then registers the

@@ -62,22 +62,15 @@ fn outpoint_u64(domain: &mut TestDomain, contract: &Contract, namespace: u8, txi
     u64::from_be_bytes(value.try_into().unwrap())
 }
 
-/// The probe finalizes its deployment at the input where the vault's
-/// tests finalize theirs, so both get the contract ID that the fixture's
-/// admission commitment binds: a start, up to 18 chunks of 15 KiB and the
-/// finalize fit below it, and calls to a missing contract fill the rest.
+/// The probe is deployed at the input where the vault's tests deploy theirs,
+/// so both get the contract ID that the fixture's admission commitment
+/// binds. Calls to a missing contract fill the inputs before it.
 const DEPLOY_INPUT: usize = 20;
-const CHUNK_BYTES: usize = 15 * 1024;
 
 fn probe(domain: &mut TestDomain) -> Contract {
     let alice = domain.account(0xA1);
-    let path = format!(
-        "{}/artifacts/vault_spv_probe.wasm",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let chunks = std::fs::read(path).unwrap().len().div_ceil(CHUNK_BYTES);
     let missing = domain.contract_at(ContractId::new([0; 32]));
-    for _ in 0..DEPLOY_INPUT - 2 - chunks {
+    for _ in 0..DEPLOY_INPUT - 1 {
         assert_eq!(
             domain.call_raw(&missing, &alice, &[], None).status,
             Status::ValidationFailed
@@ -87,7 +80,7 @@ fn probe(domain: &mut TestDomain) -> Contract {
     assert_eq!(
         contract.id().to_bytes(),
         hash("contract_id").to_bytes(),
-        "the deployment did not finalize at input {DEPLOY_INPUT}"
+        "the deployment was not input {DEPLOY_INPUT}"
     );
     let chain_id = domain
         .call(&contract, &alice, "context", ())
@@ -233,18 +226,10 @@ fn replaces_each_registrar_call_with_spv_evidence() {
         "approve_refund_delivery",
         (txid, 0u32, claim_input, reanchor.as_slice()),
     );
-    report("approve_refund_delivery", reanchor.len(), &receipt);
-    assert_eq!(receipt.outbox.len(), 1);
-    assert_eq!(receipt.outbox[0].recipient, alice.address());
-    assert_eq!(receipt.outbox[0].amount, U256::from(payout));
-    domain
-        .call(
-            &contract,
-            &relayer,
-            "approve_refund_delivery",
-            (txid, 0u32, claim_input, reanchor.as_slice()),
-        )
-        .assert_error(&ProbeError::RefundDeliveryExists);
+    // The probe takes no deposit, and the runtime pays out only what a
+    // contract has claimed, so the approved delivery fails as it settles.
+    println!("GAS approve_refund_delivery, refused by the runtime {}", receipt.gas_used);
+    assert_eq!(receipt.status, Status::RuntimeFault);
 
     let receipt = domain.call(
         &contract,

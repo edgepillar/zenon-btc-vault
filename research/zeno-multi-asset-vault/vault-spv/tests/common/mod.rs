@@ -34,9 +34,8 @@ pub const COMMITMENT: [u8; 32] = [0xc5; 32];
 /// The SDK harness's chain ID, which the contracts' admission commitment
 /// binds. The probe and contract tests check it.
 pub const CHAIN_ID: &str = "2ec4956003e8ee66d5b7776357eedc548c1410231e64cf072db91a46aa667ab9";
-/// The input at which the probe and contract tests finalize every
-/// deployment: past the largest one, a start, 18 chunks and the finalize.
-/// Calls to a missing contract fill the inputs before it.
+/// The input at which the probe and contract tests deploy. Calls to a
+/// missing contract fill the inputs before it.
 pub const DEPLOY_INPUT: u64 = 20;
 pub const RECIPIENT: [u8; 32] = [0x42; 32];
 
@@ -66,7 +65,7 @@ pub fn znn() -> [u8; 32] {
 }
 
 /// The ID that the harness gives a contract which account 0xA1 deploys at
-/// `DEPLOY_INPUT`: the executor hashes the deployer, the finalize's input
+/// `DEPLOY_INPUT`: the executor hashes the deployer, the deployment's input
 /// index and the chain ID.
 pub fn contract_id() -> [u8; 32] {
     let mut hash = Sha3_256::new();

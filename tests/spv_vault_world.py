@@ -39,8 +39,8 @@ PAYLOAD, WITH_PROOF, DEPTH, KEPT = 185, 150, 7, 48
 EDGE = PAYLOAD - MAX_ADVANCE
 # The most bytes that the harness takes in one value of storage.
 LONGEST_VALUE = 16_384
-# The deployment's place among the inputs, on which the contract's ID depends, and the size of its chunks.
-DEPLOY_INPUT, CHUNK = 20, 15 * 1024
+# The deployment's place among the inputs, on which the contract's ID depends.
+DEPLOY_INPUT = 20
 OWNER, RELAYER, STRANGER = (bytes([0] + [number] * 19) for number in (0xA1, 0xC3, 0xD4))
 ZNN = bytes(22) + bytes.fromhex("14e66318c6318c6318c6")
 GENESIS = Header(pack("<I", 1) + bytes(32) + bytes.fromhex(
@@ -150,7 +150,7 @@ class Vault:
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
         module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
         self.momentum, self.contract, self.first, self.start = 0, bytes(32).hex(), first, start
-        for _ in range(DEPLOY_INPUT - 2 - ceil(len(module) / CHUNK)):
+        for _ in range(DEPLOY_INPUT - 1):
             self.send("call", OWNER, payload="", momentum=self.clock())
         self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
         self.send("buyStorage", OWNER, bytes=16_384)
