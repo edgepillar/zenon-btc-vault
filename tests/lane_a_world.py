@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from heapq import heappop, heappush
+import json
 from random import Random
 import threading
 from unittest.mock import Mock, patch
@@ -446,6 +447,8 @@ class World:
         self.highest_price = 0.0
         self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
         self.poll_seconds, self.lost_answers, self.notes = 20, 0.0, []
+        # Whether a hostile depositor still keeps a request to itself.
+        self.holds_back = lambda op: False
         # A program can die just before or after anything that it does with its node, its wallet, its signer or its
         # record: whose can, at which of these moments, how many there have been, and who is answering the other one.
         self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
@@ -601,6 +604,8 @@ class World:
 
     def moment(self):
         """One of the moments at which the program that is at work can die."""
+        if self.moments >= max(self.last_moments):
+            return
         party = self.answering or next((party for party in self.parties.values()
                                         if party.process is not None and party.process is Process.current), None)
         if party not in self.mortals or not party.running or party.process.killed:
@@ -625,7 +630,7 @@ class World:
 
     def ask(self, address, line, tls):
         party = self.parties["counterparty"]
-        if party.listening is None:
+        if party.listening is None or self.holds_back(json.loads(line)["op"]):
             raise OSError("Connection refused")
         self.answering = party
         try:
@@ -674,7 +679,7 @@ class World:
             "os.fsync": Mock(),
         }.items():
             stack.enter_context(patch(target, value))
-        if self.mortals:
+        if self.last_moments:
             for target, names in ((BitcoinNode, ["call"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
                                   (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock",
                                              "reclaim"])):

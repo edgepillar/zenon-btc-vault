@@ -236,15 +236,16 @@ class HostileCounterpartyTests(WorldTestCase):
                     random.sample(miners, random.randrange(1, 4)), random.randrange(200, TERMS.last_fee),
                     random.choice([FEE_CHILD_VSIZE, LARGEST_CHILD_VSIZE])))
             for _ in range(random.randrange(3)):
-                world.at(random.uniform(0, left - 7_200), lambda: disturb(world, depositor, OWN_FAULTS))
+                world.at(random.uniform(0, left - 7_200), lambda: disturb(
+                    world, depositor, [*OWN_FAULTS, "block", "momentum"]))
 
         def reclaim():
             world.contract.reclaim()
             world.at(random.expovariate(1 / 6_000), mine)
 
         def mine():
-            # A block of its own can hold the payout without a child.
-            if world.contract.holder == "counterparty" and world.spender() is None:
+            # A block of its own can hold the payout without a child, if the chain holds the vault.
+            if world.contract.holder == "counterparty" and world.funded_at() is not None and world.spender() is None:
                 world.add_block([PAYOUT_TXID])
         world.when(lambda: counterparty.logged("SIGNED"), take_over)
         world.run(lambda: depositor.over)
@@ -272,6 +273,11 @@ class HostileDepositorTests(WorldTestCase):
         die_at_any_step(world, counterparty)
         # Between the payout and the refund it has to raise its fee with each block.
         world.downtimes = [5, 20]
+        if random.random() < 0.5:
+            # The depositor signs so late that only three blocks are left for the payout.
+            world.holds_back = lambda op: op == "complete" and world.height < world.funded_at() + 2
+        for _ in range(random.randrange(2)):
+            world.at(random.uniform(0, 7_200), world.reorganize)
         fee = random.choice([1_000, 5_000, 30_000])
         refund = Spend(("refund-hostile", "child-cheap"), (fee, TERMS.vault_sats - fee), (REFUND_VSIZE, 37_900))
 

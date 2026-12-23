@@ -307,6 +307,12 @@ producers who control the chain together could still leave that node on a branch
 that the others abandon.
 [Scenario](../tests/regtest_lane_a_adaptor.py)
 
+The vault has to be buried too. If a longer chain dropped its funding, and no
+block took that again before the lock expires, the counterparty could reclaim
+its ZNN and complete the payout afterwards. So the depositor signs at the
+confirmation that the counterparty waits for as well before it sends the payout,
+the second one in the fixtures.
+
 The check of the order is a probability, not a guarantee. The depositor must
 also stay online, send its refund at maturity with a fee that confirms, claim
 the ZNN as soon as a payout appears in the mempool, and claim it again if the
