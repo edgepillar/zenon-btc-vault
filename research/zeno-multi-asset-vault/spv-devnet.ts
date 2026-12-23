@@ -5,23 +5,27 @@
 // evidence from the node, for the checkpoint that the flow reads from the
 // vault's proven state. The delivery's withdrawal is relayed, released and
 // received on L1, after the vault's delivery delay. A standing relayer then
-// takes over the checkpoint: it finalizes the pending proposal, advances twice,
-// the second time by one block, and answers a proposal on a private branch
-// with the public chain. It runs as its own process under systemd, as the
-// instance spv-relayer@first.service of a template unit, in four runs, from
-// an account of its own whose key it decrypts from an encrypted key file.
-// The key's password is on disk only as an encrypted systemd credential. Its
-// gas budget is kept across the runs. The first run is killed while its
-// proposal waits out the delay; systemd restarts the service, and the second
-// run finalizes that proposal. A second node that is down raises an alert in
-// each of the first three runs. Meanwhile spv-relayer@second.service relays
-// a second vault, deployed from the same module, from another account. That
-// vault starts with less storage quota than the instances' alert asks for, so
-// the second instance alerts until the flow buys more. Last, Settlement's
-// administrator pauses the domain right after a miner proposed a block of a
-// private branch. The proposal's delay runs out while no relayer can answer,
-// but the miner's finalization, the first call after the pause, only starts a
-// second delay, in which a fifth run answers.
+// takes over the checkpoint: it finalizes the pending proposal, advances
+// twice, the second time by one block, and answers a proposal on a private
+// branch with the public chain. It runs as its own process under systemd, as
+// the instance spv-relayer@first.service of a template unit, in seven runs,
+// from an account of its own whose key it decrypts from an encrypted key
+// file. The key's password is on disk only as an encrypted systemd
+// credential. Its gas budget is kept across the runs. The first run is killed
+// while its proposal waits out the delay; systemd restarts the service, and
+// the second run finalizes that proposal. A second node that is down raises
+// an alert in each of the first three runs. Meanwhile
+// spv-relayer@second.service relays a second vault, deployed from the same
+// module, from another account. That vault starts with less storage quota
+// than the instances' alert asks for, and the instance's account without ZNN,
+// so the second instance alerts until the flow has seen to both. Then
+// Settlement's administrator pauses the domain right after a miner proposed a
+// block of a private branch. The proposal's delay runs out while no relayer
+// can answer, but the miner's finalization, the first call after the pause,
+// only starts a second delay, in which a fifth run answers. Next the domain's
+// executor stops, and a sixth run answers another private proposal that only
+// an executor of the operator's own shows. The seventh presents a chain that
+// goes to Settlement in chunks.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -38,7 +42,8 @@ import {
 } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
-  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, publishBlock,
+  sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
   IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, caughtUp, compose, docker, expectStatus, flow, liftSubmitPause, quiesce,
@@ -87,8 +92,10 @@ const RELAYER_GAS_PER_DAY = 40_000_000
 // one, which then waits for the next Momentum. The second instance's account
 // gets as much as the devnet's own.
 const RELAYER_FUSED_QSR = 55_000_000_000n
-// The ZNN that pays for that payload.
-const RELAYER_ZNN = 100_000_000n
+// The ZNN that the operator sends to an instance's account. It pays for thirty
+// calls over as many headers as the vault takes, and an instance alerts below
+// twenty.
+const RELAYER_ZNN = 500_000_000n
 const DAY_MS = 24 * 60 * 60 * 1000
 // The relayer's own account, from the devnet's mnemonic, and the second
 // instance's, above those that the devnet uses.
@@ -890,6 +897,12 @@ async function spvVault(ctx: Ctx) {
       assert.equal((await ctx.zenon.embedded.plasma.get(service.key.address)).qsrAmount, qsr,
         `${service.unit}'s account has other fused plasma`)
     }
+    // The first instance finds a payment waiting when it starts. The second
+    // one alerts until the flow sends it one too. Only the instances extend
+    // their accounts' chains, so they receive their payments themselves.
+    const pay = (service: Instance) =>
+      publishBlock(user, AccountBlockTemplate.send(service.key.address, ZNN_ZTS, RELAYER_ZNN))
+    await pay(firstRelayer)
 
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
@@ -1073,9 +1086,10 @@ async function spvVault(ctx: Ctx) {
     // its genesis to block 48 and then to block 96, each after the delay.
     // Further moves would be shorter than its refresh interval of MAX_ADVANCE
     // blocks, so it finds nothing to submit. Its vault has had less storage
-    // quota left than its alert asks for since its first round; the flow buys
-    // more, the alert clears, and the flow stops it before the private branch.
-    // Both vaults hold the same blocks 48 and 96.
+    // quota left than its alert asks for since its first round, and its own
+    // account no ZNN. The flow buys the quota and sends the ZNN, both alerts
+    // clear, and the flow stops it before the private branch. Both vaults hold
+    // the same blocks 48 and 96.
     await secondRun.next("finalize block 96", submitted("finalize", 2 * MAX_ADVANCE))
     const lastShort = await secondRun.next("find nothing to submit", idle)
     const short = await quotaOf(secondRelayer.contract)
@@ -1084,7 +1098,8 @@ async function spvVault(ctx: Ctx) {
     await (await buyStorage(ctx, secondVault, VAULT_STORAGE)).at("latest")
     const bought = await quotaOf(secondRelayer.contract)
     assert.deepEqual(bought, { purchased: Number(SECOND_STORAGE + VAULT_STORAGE), used: short.used })
-    const cleared = await secondRun.next("clear the storage alert", (round) => !round.alerts.includes("storage"))
+    await pay(secondRelayer)
+    const cleared = await secondRun.next("clear both of its alerts", (round) => round.alerts.length === 0)
     assert.equal(cleared.action, "idle")
     assert.equal(cleared.storageLeft, bought.purchased - bought.used)
     assert.deepEqual(await secondRun.stop(), ["advance 48", "finalize 48", "advance 96", "finalize 96"])
@@ -1277,16 +1292,6 @@ async function spvVault(ctx: Ctx) {
     // presents them all in one call, which goes to Settlement in two chunks.
     // Its account pays for them in ZNN and has the plasma of one chunk at a
     // time.
-    const confirmed = (hash: Hash) => waitFor(`the confirmation of ${hash}`, 180_000, async () =>
-      (await ctx.zenon.ledger.getAccountBlockByHash(hash))?.confirmationDetail ?? undefined)
-    const publish = async (tx: AccountBlockTemplate, key: KeyPair) => {
-      const block = await ctx.zenon.prepareBlock(tx, key)
-      await ctx.zenon.ledger.publishRawTransaction(block)
-      await confirmed(block.hash)
-      return block.hash
-    }
-    const paid = await publish(AccountBlockTemplate.send(firstRelayer.key.address, ZNN_ZTS, RELAYER_ZNN), user)
-    await publish(AccountBlockTemplate.receive(paid), firstRelayer.key)
     const grown = await python<{ tip: number; block: string }>([
       "tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "360",
     ])
@@ -1302,6 +1307,11 @@ async function spvVault(ctx: Ctx) {
     const chunked = calls[calls.length - 1]
     const chunks = Math.ceil(chunked.payloadBytes / settlement.MaxChunkData)
     assert.deepEqual([chunked.method, chunked.evidenceBytes, chunks], ["advance_checkpoint", 2 + 44 * 367, 2])
+    const prices = await api.getPeripheryConfig()
+    const account = await ctx.zenon.ledger.getAccountInfoByAddress(firstRelayer.key.address)
+    assert.ok(prices !== null && account !== null)
+    assert.equal(account.balanceInfoMap[ZNN_ZTS.toString()].balance,
+      RELAYER_ZNN - BigInt(chunked.payloadBytes) * prices.znnPerByteOfPayload, "The account did not pay for the chunks alone")
     assert.equal((await leaf("best_hash")).value, grown.block, "The vault's best tip is another block")
     console.log("SPV_VAULT_CHUNKS", JSON.stringify({ headers: 367, chunks, gasUsed: chunked.gasUsed, tip: grown.tip }))
 
@@ -1344,8 +1354,9 @@ async function spvVault(ctx: Ctx) {
       "success exited 0", "success exited 0", "success exited 0", "success exited 0",
     ])
     // The second instance's account made its four calls for the second
-    // vault, in one run that the flow stopped. It raised the storage alert in
-    // its first round and cleared it once the flow had bought more quota.
+    // vault, in one run that the flow stopped. It raised two alerts in its
+    // first round, and cleared one once the flow had bought more quota and the
+    // other once the flow had sent it ZNN.
     const secondCalls = secondRelayer.calls
     assert.deepEqual(secondCalls.map((record) => `${record.method} ${record.status}`), [
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
@@ -1360,13 +1371,16 @@ async function spvVault(ctx: Ctx) {
     const secondEnds = await unitEnds(secondRelayer)
     assert.deepEqual(secondEnds, ["success exited 0"])
     const storageShort = `The vault has fewer than ${STORAGE_ALERT} bytes of storage quota left`
+    const penniless = `The relayer's account ${secondRelayer.key.address} holds 0 ZNN, and a call over ${REGTEST.maxHeaders} headers ` +
+      "costs 0.1629"
     assert.deepEqual(secondRelayer.alerts, [
-      { key: "storage", state: "raised", message: storageShort }, { key: "storage", state: "cleared", message: storageShort },
+      { key: "storage", state: "raised", message: storageShort }, { key: "funds", state: "raised", message: penniless },
+      { key: "storage", state: "cleared", message: storageShort }, { key: "funds", state: "cleared", message: penniless },
     ])
     const clearedAt = secondRelayer.rounds.findIndex((round) => round.alerts.length === 0)
     assert.ok(clearedAt > 0)
-    assert.ok(secondRelayer.rounds.slice(0, clearedAt).every((round) =>
-      round.alerts.join() === "storage" && round.storageLeft !== undefined && round.storageLeft < STORAGE_ALERT))
+    assert.ok(secondRelayer.rounds.slice(0, clearedAt).every((round) => round.storageLeft !== undefined &&
+      round.alerts.join() === (round.storageLeft < STORAGE_ALERT ? "storage,funds" : "funds")))
     assert.ok(secondRelayer.rounds.slice(clearedAt).every((round) =>
       round.alerts.length === 0 && round.storageLeft !== undefined && round.storageLeft >= STORAGE_ALERT))
     // The first vault kept more quota than the alert asks for in every round.
@@ -1384,7 +1398,7 @@ async function spvVault(ctx: Ctx) {
     // The down node raised one alert in each of the first three runs of the
     // first instance. The sixth raised one for the domain's gateway and one
     // once an input had waited for a batch for a whole delay. The operator's
-    // webhook received those five and the second instance's two, each on its
+    // webhook received those five and the second instance's four, each on its
     // first attempt, with the token and the instance's own source.
     const down = { key: "node-2-failed", state: "raised", message: "Node 2's RPC failed" }
     const unsettled = {

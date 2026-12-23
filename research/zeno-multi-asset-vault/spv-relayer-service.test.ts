@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, Standstill, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare,
+  AlertOutbox, ConfigError, EXIT_CONFIG, Standstill, callBytes, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare,
   proven, saveSpent, sendAlert, type ServiceConfig, type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
@@ -130,6 +130,12 @@ test("decides from the newer of the own executor's state and Settlement's, or fr
   assert.deepEqual(seen(down("gone"), at(1, 7n)), [1, "The own executor shows no newer state: gone", undefined])
   assert.deepEqual(seen(at(2, 8n), down("gone")), [2, undefined, "The domain's gateway shows no state: gone"])
   assert.throws(() => newestView(down("gone"), down("both gone")), /both gone/)
+})
+
+test("knows how long its calls are", () => {
+  // The devnet run's call over 367 headers, and the longest that fits one send.
+  assert.equal(callBytes(367), 16_158)
+  assert.ok(callBytes(185) <= 8_192 && callBytes(186) > 8_192)
 })
 
 test("knows since when the own executor stands still", () => {
