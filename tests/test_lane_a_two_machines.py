@@ -94,11 +94,12 @@ class GuideTests(unittest.TestCase):
     def written(self, operator, name):
         return names(json.loads(operator.read(name)))
 
-    def test_the_terms_are_those_of_the_pilots_but_for_the_amounts_and_the_fee(self):
-        path = self.directory / "terms.json"
+    def test_the_terms_are_those_of_the_pilots_but_for_the_amounts_the_fee_and_a_deeper_refund(self):
+        path, terms = self.directory / "terms.json", agreed_terms(SIGNET_GENESIS)
         path.write_text(json.dumps(TERMS), encoding="ascii")
         self.assertEqual(Terms.load(path), replace(
-            agreed_terms(SIGNET_GENESIS), vault_sats=9_000, znn_amount="100000000", feerate=1))
+            terms, vault_sats=9_000, znn_amount="100000000", feerate=1,
+            refund=replace(terms.refund, refund_confirmations=3)))
 
     def test_a_program_names_the_file_that_is_missing(self):
         home = self.directory / "lane-a"

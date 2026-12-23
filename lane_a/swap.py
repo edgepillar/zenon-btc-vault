@@ -206,6 +206,14 @@ class SwapRecord:
     def close(self):
         self._owner.close()
 
+    def belongs_to(self, terms, zenon_address):
+        """Notes the terms and the account of the swap with its first step. After a restart it goes on with nothing
+        else. The operator can have edited the files for the next swap by then."""
+        require(self._values.setdefault("terms", terms.digest()) == terms.digest(),
+                "The terms have changed since this swap began")
+        require(self._values.setdefault("own_zenon_address", zenon_address) == zenon_address,
+                "The Zenon wallet had another account when this swap began")
+
     def __contains__(self, name):
         return name in self._values
 
@@ -572,6 +580,8 @@ def failure(error):
 
 
 def log(party, event, **fields):
-    """One line with the time in UTC, so that the logs of two machines can be read side by side."""
+    """One line with the time in UTC, so that the logs of two machines can be read side by side. A swap goes on without
+    it, for example while the disk is full."""
     now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)
+    with suppress(OSError):
+        print(now, f"LANE_A_{party.upper()} {event}", json.dumps(fields, sort_keys=True), file=sys.stderr, flush=True)

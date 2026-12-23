@@ -517,6 +517,40 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, *self.reclaim_steps()]
         self.assertEqual((self.resume()["status"], self.opened["payout"]), ("reclaimed", None))
 
+    def test_a_reclaim_names_a_payout_that_can_still_win(self):
+        """No block has taken it before the lock expired, and the depositor is away."""
+        def refund():
+            self.bitcoin.mine_empty(3)
+            self.bitcoin.mine("refund-1")
+
+        def node_goes_down():
+            self.enter(patch.object(self.bitcoin, "gettxout", side_effect=OSError("down")))
+        for before, during, payout in ((None, None, PAYOUT_TXID), (refund, None, None),
+                                       (None, node_goes_down, PAYOUT_TXID)):
+            with self.subTest(before=before, during=during):
+                self.again()
+                self.bitcoin.mine()
+                self.steps = [before, self.bitcoin.mine, self.zenon.expire, during, lambda: self.zenon.advance(30)]
+                outcome = self.resume()
+                self.assertEqual((outcome["status"], outcome.get("payout"), len(self.fees()) > 0),
+                                 ("reclaimed", payout, True))
+
+    def test_a_payout_that_comes_first_during_the_reclaim_is_named_too(self):
+        self.bitcoin.mine()
+        self.steps = [None, self.zenon.expire, self.confirm, lambda: self.zenon.advance(30)]
+        outcome = self.resume()
+        self.assertEqual((outcome["status"], outcome["payout"]), ("reclaimed", PAYOUT_TXID))
+
+    def test_after_a_restart_it_goes_on_with_the_same_terms_and_account_only(self):
+        self.program(depositor=DEPOSITOR).record.update(outpoint=OUTPOINT)
+        config = {"state": str(self.state), "signer": "signer", "listen": ["host", 1],
+                  "tls": {"certificate": "", "key": "", "peer": ""}}
+        with self.assertRaisesRegex(RegtestError, "The terms have changed since this swap began"):
+            Counterparty(config, replace(TERMS, vault_sats=60_000), self.zenon, self.reopened())
+        with patch.object(self.zenon, "address", "z1" + "p" * 38), \
+                self.assertRaisesRegex(RegtestError, "The Zenon wallet had another account"):
+            Counterparty(config, TERMS, self.zenon, self.reopened())
+
     def test_after_days_away_it_reclaims_the_lock_without_the_blocks_that_its_node_has_pruned(self):
         for spent, reasons in ((False, [TOO_LATE]), (True, [
                 "The Bitcoin node has pruned the blocks that show what became of the vault"])):
@@ -526,7 +560,10 @@ class PayoutTests(CounterpartyTestCase):
                 self.bitcoin.mine_empty(600)
                 self.bitcoin.pruned = 400
                 self.steps = [None, *self.reclaim_steps()]
-                self.assertEqual((self.resume(sent=True)["status"], self.bitcoin.sent), ("reclaimed", []))
+                outcome = self.resume(sent=True)
+                # Nobody can tell what has spent the vault, so it could have been the payout.
+                self.assertEqual((outcome["status"], outcome["payout"], self.bitcoin.sent),
+                                 ("reclaimed", PAYOUT_TXID, []))
                 self.assertEqual(self.reasons("WAITING"), reasons)
 
     def test_a_block_that_its_node_cannot_show_is_no_refund(self):

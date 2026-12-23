@@ -88,19 +88,25 @@ class HonestTests(WorldTestCase):
 
 
 class AwayTests(WorldTestCase):
-    """Both parties are honest, but once both have signed a machine can be off for up to a day and a half."""
+    """Both parties are honest, but once both have signed a machine can be off for up to a day and a half. In some of
+    these swaps no block has room for the payout for hours."""
 
     def test_a_party_that_comes_back_late_does_not_burn_the_vault(self):
         self.each_swap(self.play)
 
     def play(self, world):
         random, (depositor, counterparty) = world.random, world.parties.values()
-        world.poll_seconds, world.price = random.choice([5, 60]), random.choice([0.5, 2, 5])
+        world.poll_seconds, world.price, surge = random.choice([5, 60]), random.choice([0.5, 2, 5]), [1]
         hours = {party: random.choice([0, random.uniform(0, 36)]) for party in (depositor, counterparty)}
 
         def wander():
-            world.price = min(15, max(0.3, world.price * random.uniform(0.67, 1.5)))
+            world.price = min(15, max(0.3, world.price / surge[0] * random.uniform(0.67, 1.5))) * surge[0]
             world.at(600, wander)
+
+        def rise():
+            # The whole vault would not pay for a place.
+            surge[0] = random.uniform(500, 2_000) / world.price
+            world.at(3_600 * random.uniform(3, 18), lambda: surge.__setitem__(0, 1))
 
         def leave():
             for party, away in hours.items():
@@ -108,13 +114,24 @@ class AwayTests(WorldTestCase):
                     party.crash(3_600 * away, with_nodes=random.random() < 0.7)
         world.at(0, wander)
         world.when(lambda: depositor.logged("SIGNED"), leave)
+        dear = random.random() < 0.4
+        if dear:
+            world.when(lambda: counterparty.logged("PAYOUT_SENT"), rise)
         world.run(lambda: depositor.over and counterparty.over, hours=80)
+        end = world.btc(), world.contract.holder, depositor.status, counterparty.status
         ends = [("counterparty", "depositor", "claimed", "paid"),
                 ("depositor", "counterparty", "refunded", "reclaimed")]
         if 3_600 * hours[depositor] > TERMS.lock_seconds - 7_200:
-            # The payout went out, and the lock has expired since.
+            # The payout has come through, and the lock has expired since.
             ends.append(("counterparty", "lock", "lost", "paid"))
-        self.assertIn((world.btc(), world.contract.holder, depositor.status, counterparty.status), ends)
+        if dear and hours[depositor]:
+            # The payout came through only after the lock had expired. The depositor's node had lost it in the meantime,
+            # and no peer tells a node of an old payment again.
+            ends.append(("counterparty", "counterparty", "lost", "reclaimed"))
+        self.assertIn(end, ends)
+        if end[:2] == ("counterparty", "counterparty"):
+            # An honest operator then learns that it owes something.
+            self.assertEqual(counterparty.process.outcome["payout"], PAYOUT_TXID)
         self.assert_nobody_overpaid(world)
 
 

@@ -49,6 +49,7 @@ class PeerRefusal(RegtestError):
 
 class Depositor:
     def __init__(self, config, terms, zenon, record):
+        record.belongs_to(terms, zenon.address)
         self.terms, self.zenon, self.record = terms, zenon, record
         self.state, self.signer_path = Path(config["state"]), config["signer"]
         self.zenon_lag = config.get("zenon_lag_seconds", ZENON_LAG_SECONDS)
@@ -156,11 +157,23 @@ class Depositor:
             self.rpc.call("sendrawtransaction", self.record["funding_tx"])
         return block
 
+    def require_funding(self):
+        """If the block with the funding has left the chain, the node gets the funding again. It can have lost it, and
+        does not tell its peers about it a second time."""
+        if self.watch.find(self.outpoint["txid"]) is None:
+            lost = "The funding is in no block any more"
+            try:
+                self.rpc.call("sendrawtransaction", self.record["funding_tx"])
+            except RegtestError as error:
+                raise NotYet(f"{lost}, and the node refuses it: {error}") from None
+            raise NotYet(lost)
+
     def before_refund(self, step):
         """The result of `step`, which waiting may cure until a block could hold the refund. The payout ends the wait
         too: if the counterparty's last answer got lost, it is how this party learns that its signature arrived."""
         def attempt():
             require(self.payout_block() is None and not self.watch.pending(self.payout_txid), "The payout is out")
+            self.require_funding()
             funding = current_funding(self.rpc, self.outpoint)
             require(self.rpc.call("getblockcount") + 1 < funding.height + REFUND_DELAY, "The refund can be sent")
             return step()
@@ -269,6 +282,7 @@ class Depositor:
         funding = confirmed_output(self.rpc, self.outpoint)
         if funding is None:
             self.watch.require_every_block()
+            self.require_funding()
         elif self.watch.tip + 1 >= funding.height + REFUND_DELAY:
             self.send_refund()
         if unclaimed is not None:

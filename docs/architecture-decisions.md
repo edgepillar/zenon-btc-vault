@@ -384,7 +384,7 @@ output, so neither has to judge a transaction that the other proposes.
 [Guide for two operators](lane-a-two-machines.md)
 
 A program notes each step before it takes the next one, and after a crash it
-goes on from there. What is left to do depends on how far the swap had come:
+goes on from there, with the same terms and the same Zenon account only. What is left to do depends on how far the swap had come:
 
 | The program stops | After its restart |
 | --- | --- |
@@ -441,7 +441,11 @@ reclaims the ZNN and has both sides. Three rules stand against that:
 One case remains: the price has risen that much and stays there for hours, the
 payout pays all but the least output, and no peer of the depositor has it. Then
 the depositor loses the vault. The counterparty has its ZNN back and little of
-the vault, unless it can mine a block itself.
+the vault, unless it can mine a block itself. An honest counterparty can end
+there too. The whole vault does not pay for a place until the lock has expired,
+and a crash has cost the depositor's node its mempool, since peers do not tell a
+node about an old payment again. The outcome of the counterparty then names the
+payout, and the operators have to settle that.
 [Check on real nodes](../tests/regtest_lane_a_shut_out.py)
 
 These rules need a depositor that stays. One that is away until the last hours
@@ -467,7 +471,8 @@ A party's Bitcoin node can also restart while the program runs. The program then
 waits until the node is ready. The node may have lost its last blocks and its
 mempool, and it does not tell its peers about the transactions that a wallet
 gives back to it. So the program hands the node its funding, refund or payout
-again until a block holds it.
+again until a block holds it, and the funding also when a longer chain lacks that
+block.
 [Check on real nodes](../tests/regtest_lane_a_own_node.py)
 
 Before a party signs or reveals the secret, its node has to know the latest

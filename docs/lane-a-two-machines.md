@@ -86,8 +86,9 @@ stays as long as that key is in use.
 - **Terms.** Both keep the same `~/lane-a/terms.json`. The programs refuse each
   other if a value differs.
 
-These terms swap 9,000 sats for one ZNN. Apart from the amounts and the fee they
-are those of the [Signet pilots](lane-a-signet-pilot.md):
+These terms swap 9,000 sats for one ZNN. Apart from the amounts, the fee and the
+refund's three confirmations they are those of the
+[Signet pilots](lane-a-signet-pilot.md):
 
 ```json
 {
@@ -101,7 +102,7 @@ are those of the [Signet pilots](lane-a-signet-pilot.md):
   "refund": {
     "lock_confirmations": 31,
     "refund_inclusion_blocks": 3,
-    "refund_confirmations": 1,
+    "refund_confirmations": 3,
     "zenon_claim_seconds": 900,
     "bitcoin_block_seconds": 1200,
     "tolerance": 1e-6
@@ -283,8 +284,10 @@ and the counterparty's with `WAITING_TO_RECLAIM` and, half a day later,
 ## If a program or a machine stops
 
 Start the nodes again, and then the program with `--resume`. It goes on from
-`state`, so never delete, copy or restore that directory during a swap. To
-try this out, end a program with `kill -KILL` and its nodes too.
+`state`, so never delete, copy or restore that directory during a swap. Leave
+`terms.json` and the Zenon key as they are until both programs have ended, since
+a program refuses to go on with others. To try a restart, end a program with
+`kill -KILL` and its nodes too.
 [What is left to do after a restart](architecture-decisions.md#lane-a-operators)
 
 A program that fails before `state/swap.json` exists has not begun the swap. Its
@@ -310,7 +313,10 @@ Each program ends with one line of JSON:
 
 If the depositor's `claimed` also names a `refund`, that can bring its BTC back as
 well, and then it has both sides. This takes two faults at once: no block took
-the payout before the refund opened, and the depositor's Zenon node was down. The
+the payout before the refund opened, and the depositor's Zenon node was down. If
+the counterparty's `reclaimed` also names a `payout`, that can bring it the BTC
+as well. This happens when no block has room for the payout until the lock
+expires, and the depositor's machine is off all that time. In both cases the
 operators have to settle it between them.
 
 The counterparty's sats are in its node's wallet `counterparty`. The depositor's
