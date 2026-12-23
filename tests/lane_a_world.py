@@ -254,10 +254,17 @@ class BitcoinNode:
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}
 
-    def estimatesmartfee(self, blocks):
-        if not self.world.estimates:
+    def estimatesmartfee(self, blocks, mode="economical", options=None):
+        """The estimator that looks at past blocks learns of a jump of the price after five blocks, and of a fall after
+        twenty. The one that looks at the mempool knows the price, but not in the minute after a block that has emptied
+        the mempool. Unless a program asks for one of them, the node gives the lower answer."""
+        world = self.world
+        if not world.estimates:
             return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
-        return {"blocks": blocks, "feerate": Decimal(str(round(self.world.price, 3))) / 100_000}
+        emptied = world.now < world.blocks[-1]["time"] + 60 and not world.floor
+        known = {"block_policy": max(world.past_prices[-20:-4]), "mempool_policy": RELAY_FEERATE if emptied else world.price}
+        rate = known.get((options or {}).get("fee_rate_estimator"), min(known.values()))
+        return {"blocks": blocks, "feerate": Decimal(str(round(rate, 3))) / 100_000}
 
 
 class Contract:
@@ -461,6 +468,8 @@ class World:
         self.downtimes = [5, 60, 600, 1_800]
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
         self.funding_rate = None
+        # What a place in each of the last blocks cost.
+        self.past_prices = []
         # All that somebody has offered, the fee of each refund, and the number of the last child.
         self.spends, self.refund_fees, self.children = {}, {}, 0
         self.nodes = {name: BitcoinNode(self, name) for name in ("depositor", "counterparty", "a", "b", "c")}
@@ -490,6 +499,7 @@ class World:
 
     def run(self, finished, hours=30):
         """Lets the programs loose until `finished`. Then what still runs is stopped."""
+        self.past_prices = [self.price] * 20
         with self.surroundings():
             for party in self.parties.values():
                 self.at(self.random.uniform(0, 60), party.start)
@@ -583,6 +593,7 @@ class World:
         return txids
 
     def mine(self, again=True):
+        self.past_prices.append(self.price)
         self.add_block(self.template(self.nodes[self.random.choice("abc")]))
         for node in self.nodes.values():
             node.refused.clear()

@@ -20,6 +20,8 @@ SWAPS, FIRST_SWAP = int(os.environ.get("LANE_A_SWAPS", 40)), int(os.environ.get(
 # payout has the largest child.
 SIGNING_PRICE = TERMS.signing_limit / (PAYOUT_VSIZE + LARGEST_CHILD_VSIZE)
 HIGHEST_PRICE = TERMS.last_fee / (PAYOUT_VSIZE + LARGEST_CHILD_VSIZE)
+# What the counterparty's own payout offers at least for the last block before the refund.
+LAST_OFFER = TERMS.payout_floor(1) / (PAYOUT_VSIZE + FEE_CHILD_VSIZE)
 
 
 class WorldTestCase(unittest.TestCase):
@@ -34,8 +36,12 @@ class WorldTestCase(unittest.TestCase):
 
     def assert_nobody_overpaid(self, world):
         """What the party that has the BTC pays for a place is in proportion to what that costs. Blocks that come within
-        seconds of each other can still double it a few times."""
+        seconds of each other can still double it a few times. Only for the last block before the refund the payout
+        offers a quarter of the vault."""
         paid, cost = world.fee()
+        payout_block = world.find(PAYOUT_TXID)
+        if payout_block is not None and payout_block + 1 >= world.funded_at() + REFUND_DELAY:
+            cost = max(cost, TERMS.payout_floor(1))
         self.assertLessEqual(paid, 8 * max(cost, TERMS.first_refund_fee))
 
 
@@ -275,7 +281,8 @@ class HostileDepositorTests(WorldTestCase):
     child."""
 
     def test_the_counterparty_keeps_one_side(self):
-        """That holds while the price rises at most fourfold just after the payout has been sent."""
+        """That holds while a quarter of the vault pays for a place, whenever the price rises, and whether or not the
+        counterparty's node knows of it."""
         self.each_swap(self.play)
 
     def play(self, world):
@@ -283,10 +290,17 @@ class HostileDepositorTests(WorldTestCase):
         world.poll_seconds, world.price = random.choice([5, 20]), random.uniform(0.5, 4)
         die_at_any_step(world, counterparty)
         # Between the payout and the refund it has to raise its fee with each block.
-        world.downtimes = [5, 20]
+        world.downtimes, before = [5, 20], world.price
+
+        def rise():
+            times = random.uniform(1, 4) if random.random() < 0.5 else random.uniform(4, 60)
+            world.set_price(min(LAST_OFFER, world.price * times), full=random.random() < 0.4)
         if random.random() < 0.5:
-            # The depositor signs so late that only three blocks are left for the payout.
+            # The depositor signs so late that only three blocks are left for the payout, and at best just after the price
+            # has risen. If it does not, an honest swap costs the depositor no more.
             world.holds_back = lambda op: op == "complete" and world.height < world.funded_at() + 2
+            if random.random() < 0.7:
+                world.when(lambda: world.funded_at() is not None and world.height >= world.funded_at() + 2, rise)
         for _ in range(random.randrange(2)):
             world.at(random.uniform(0, 7_200), world.reorganize)
         fee = random.choice([1_000, 5_000, 30_000])
@@ -300,8 +314,8 @@ class HostileDepositorTests(WorldTestCase):
             world.contract.unlock()
             world.notes.append((world.now, "from now on the depositor is hostile"))
             if random.random() < 0.7:
-                world.set_price(world.price * random.uniform(1, 4), full=random.random() < 0.4)
-            elif world.estimates:
+                rise()
+            elif world.estimates and world.price == before:
                 # The first payout pays enough, so the program is needed only for the outcome.
                 disturb(world, counterparty, OWN_FAULTS)
             world.when(opens, give)

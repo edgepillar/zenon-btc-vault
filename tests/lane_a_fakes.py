@@ -43,7 +43,8 @@ class FakeBitcoin:
         self.peers, self.missing = [{}], 0
         self.refusals = []
         # What the node expects a place in that many blocks to cost, in BTC per 1,000 vB.
-        self.feerates = {}
+        # What the node expects a place in so many blocks to cost, by its mempool, and by past blocks if that differs.
+        self.feerates, self.past_feerates = {}, None
         # The height below which the node has only the headers.
         self.pruned = 0
         # How much more a transaction pays in the eyes of this node alone.
@@ -174,10 +175,14 @@ class FakeBitcoin:
     def getnewaddress(self, *_):
         return "an-address"
 
-    def estimatesmartfee(self, blocks):
-        if blocks not in self.feerates:
+    def estimatesmartfee(self, blocks, mode="economical", options=None):
+        past = self.feerates if self.past_feerates is None else self.past_feerates
+        known = {"block_policy": [past], "mempool_policy": [self.feerates]}.get(
+            (options or {}).get("fee_rate_estimator"), [past, self.feerates])
+        feerates = [Decimal(feerates[blocks]) for feerates in known if blocks in feerates]
+        if not feerates:
             return {"blocks": 0, "errors": ["Insufficient data or no feerate found"]}
-        return {"blocks": blocks, "feerate": Decimal(self.feerates[blocks])}
+        return {"blocks": blocks, "feerate": min(feerates)}
 
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}

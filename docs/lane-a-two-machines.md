@@ -121,11 +121,18 @@ refund's three confirmations they are those of the
 `feerate` is in sats per vB. The payout and the refund start with it or, if the
 party's node expects a higher one, with that. The depositor pays for the vault
 and signs only if its node expects at most the vault's sats divided by 4,444,
-here two sats per vB. The answer to `bitcoin-cli -signet estimatesmartfee 3`
-says what it expects, in BTC per 1,000 vB. If that is more than 0.00002, choose
-a larger vault. [Lock order](architecture-decisions.md#lane-a-lock-order) and
-[disclosure](architecture-decisions.md#lane-a-disclosure) explain the two
-budgets.
+here two sats per vB. A node has two estimators for that, and the higher one
+counts. [Lock order](architecture-decisions.md#lane-a-lock-order),
+[disclosure](architecture-decisions.md#lane-a-disclosure) and
+[fees](architecture-decisions.md#lane-a-operators) explain the numbers. These
+two commands show what the node expects, in BTC per 1,000 vB:
+
+    bitcoin-cli -signet estimatesmartfee 3 economical '{"fee_rate_estimator": "block_policy"}'
+    bitcoin-cli -signet estimatesmartfee 3 conservative '{"fee_rate_estimator": "mempool_policy"}'
+
+If one of them is more than 0.00002, choose a larger vault. A node that runs
+with `-blocksonly` cannot tell, and then neither party would know of a jump of
+the price.
 
 ## The Zenon network
 
