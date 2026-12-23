@@ -43,13 +43,13 @@ import {
   IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, expectStatus, flow, liftSubmitPause, relay, release, send,
   stageChunked, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
-import { MAX_HEADERS, type Alert, type Round } from "./spv-relayer.js"
+import { FIXTURE, type Alert, type Round } from "./spv-relayer.js"
 import { leastPlasmaLimit } from "./spv-relayer-service.js"
 
 // The plasma limit of the relayer service's calls, which may carry as many
 // headers as the vault takes; the flow's own calls keep the devnet's
 // PLASMA_LIMIT.
-const RELAYER_PLASMA_LIMIT = leastPlasmaLimit(MAX_HEADERS)
+const RELAYER_PLASMA_LIMIT = leastPlasmaLimit(FIXTURE.maxHeaders)
 const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 const run = promisify(execFile)

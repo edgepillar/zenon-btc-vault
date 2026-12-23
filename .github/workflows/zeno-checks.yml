@@ -341,6 +341,10 @@ jobs:
           fi
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
             "$work" "$headers" "$first" 1:400 8:2500 48:2000:1008 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
+          # The same with the deep checkpoint that registrar-spv.md prices for a mainnet deployment.
+          timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
+            --depth 576 --delay 360 --life 720 "$work" "$headers" "$first" 48:3000:1008 "48:$((number - 1845))" \
+            2>&1 | tee -a "$work/history.log"
           timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
           grep -q 'test result: ok. 4 passed' "$work/probe.log"
           grep -h 'GAS ' "$work/vault.log" "$work/history.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'

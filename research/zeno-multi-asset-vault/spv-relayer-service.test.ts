@@ -38,8 +38,10 @@ test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
   const watched = { ...CONFIG, storageAlert: 8_640 }
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
-  const longer = { ...CONFIG, vault: { ...CONFIG.vault, maxHeaders: 1_700 }, plasmaLimit: "100000000" }
-  assert.deepEqual(parseConfig(JSON.stringify(longer)), longer)
+  // A mainnet deployment's vault, as `registrar-spv.md` prices it.
+  const parameters = { maxHeaders: 1_700, depth: 576, delay: 360, life: 720 }
+  const deep = { ...CONFIG, vault: { ...CONFIG.vault, parameters }, plasmaLimit: "100000000" }
+  assert.deepEqual(parseConfig(JSON.stringify(deep)), deep)
   for (const firstCheckpoint of [0, 870_048, 0xffff_ffff]) {
     const later = { ...CONFIG, vault: { ...CONFIG.vault, firstCheckpoint } }
     assert.deepEqual(parseConfig(JSON.stringify(later)), later)
@@ -66,10 +68,12 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ plasmaLimit: "0" }, /plasma limit of at least 21610000/],
     [{ plasmaLimit: "21609999" }, /plasma limit of at least 21610000/],
     [{ plasmaLimit: "2.2e7" }, /plasma limit of at least 21610000/],
-    [{ vault: { ...CONFIG.vault, maxHeaders: 1_700 } }, /plasma limit of at least 92100000, which a call over 1700 headers/],
-    [{ vault: { ...CONFIG.vault, maxHeaders: 48 } }, /most headers that the vault takes/],
-    [{ vault: { ...CONFIG.vault, maxHeaders: 2_016 } }, /most headers that the vault takes/],
-    [{ vault: { ...CONFIG.vault, maxHeaders: 370.5 } }, /most headers that the vault takes/],
+    [{ vault: { ...CONFIG.vault, parameters } }, /plasma limit of at least 92100000, which a call over 1700 headers/],
+    ...[{ maxHeaders: 623 }, { maxHeaders: 2_016 }, { maxHeaders: 1_700.5 }, { depth: 0 }, { depth: 1_653 }, { delay: 0 }, { life: 360 },
+      { life: "720" }, { maxHeaders: undefined }].map((change): [Record<string, unknown>, RegExp] => [
+      { vault: { ...CONFIG.vault, parameters: { ...parameters, ...change } } }, /the vault's parameters/,
+    ]),
+    [{ vault: { ...CONFIG.vault, parameters: null } }, /the vault's parameters/],
     [{ budget: { gasPerDay: 0, state: "budget.json" } }, /daily gas budget/],
     [{ alert: [] }, /alert command/],
     [{ storageAlert: 0 }, /storage alert/],

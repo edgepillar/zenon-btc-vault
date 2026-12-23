@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, MAX_HEADERS, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
+  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, FIXTURE, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
   relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
@@ -9,7 +9,7 @@ import {
 const HASH = "11".repeat(32)
 const WORK = "00".repeat(31) + "f2"
 // The vault's EDGE: a full move below the most headers that a call carries.
-const EDGE = MAX_HEADERS - 48
+const EDGE = FIXTURE.maxHeaders - 48
 
 function view(overrides: Partial<VaultView> = {}): VaultView {
   return {
@@ -61,18 +61,20 @@ function scripted(views: (VaultView | null)[], decisions: Decision[], gas?: numb
 test("passes the view to the decision as flags", () => {
   assert.deepEqual(decisionArgs(view(), 48), [
     "--checkpoint", "96", "--momentum", "300", "--checkpoint-hash", HASH, "--best-hash", HASH, "--best-work", WORK,
-    "--refresh", "48", "--max-headers", "370",
+    "--refresh", "48", "--max-headers", "370", "--depth", "7", "--delay", "30", "--life", "60",
   ])
   const proposals = [{ height: 97, hash: HASH, momentum: 272n }, { height: 113, hash: "22".repeat(32), momentum: 280n }]
   assert.deepEqual(decisionArgs(view({ checkpointHash: null, bestHash: null, bestWork: null, proposals }), 1), [
     "--checkpoint", "96", "--momentum", "300", "--proposal", "97", HASH, "272", "--proposal", "113",
-    "22".repeat(32), "280", "--refresh", "1", "--max-headers", "370",
+    "22".repeat(32), "280", "--refresh", "1", "--max-headers", "370", "--depth", "7", "--delay", "30",
+    "--life", "60",
   ])
-  assert.deepEqual(decisionArgs(view(), 48, 1_700).slice(-2), ["--max-headers", "1700"])
+  const deep = { maxHeaders: 1_700, depth: 576, delay: 360, life: 720 }
+  assert.deepEqual(decisionArgs(view(), 48, deep).slice(-8), ["--max-headers", "1700", "--depth", "576", "--delay", "360", "--life", "720"])
   assert.throws(() => decisionArgs(view({ bestWork: null }), 48), /both its hash and its work/)
   // The vault's second delay counts only once a late finalization started it.
   assert.deepEqual(decisionArgs(view({ late: 0n }), 48), decisionArgs(view(), 48))
-  assert.deepEqual(decisionArgs(view({ late: 290n }), 48).slice(-6, -2), ["--late", "290", "--refresh", "48"])
+  assert.deepEqual(decisionArgs(view({ late: 290n }), 48).slice(-12, -8), ["--late", "290", "--refresh", "48"])
 })
 
 test("starts a second delay for a late proposal, waits it out and finalizes", async () => {

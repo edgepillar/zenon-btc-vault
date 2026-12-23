@@ -163,12 +163,27 @@ export interface GasBudget {
   spent: { at: number; gas: number }[]
 }
 
+// The constants of the vault's module that shape a relayer's calls.
+export interface VaultParameters {
+  // MAX_HEADERS: the most headers above the checkpoint that one call carries.
+  maxHeaders: number
+  // CHECKPOINT_DEPTH: how far below a presented tip the vault proposes a
+  // checkpoint.
+  depth: number
+  // CHECKPOINT_DELAY: the Momentums between a proposal and its finalization.
+  delay: number
+  // PROPOSAL_LIFE: the age in Momentums at which a proposal waits again.
+  life: number
+}
+
+// The regtest fixture's; every deployment sets its own.
+export const FIXTURE: Readonly<VaultParameters> = { maxHeaders: 370, depth: 7, delay: 30, life: 60 }
+
 export interface RelayOptions {
   // The fewest blocks an advance must move the checkpoint, 1 to 48.
   refresh: number
-  // The most headers above the checkpoint that the vault takes in one call,
-  // the regtest fixture's MAX_HEADERS by default.
-  maxHeaders?: number
+  // The vault's parameters, the regtest fixture's by default.
+  vault?: VaultParameters
   intervalMs: number
   timeoutMs: number
   // Ends the run after the round that satisfies it, once its call is in.
@@ -191,9 +206,6 @@ const ADVANCE = "advance_checkpoint"
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
 const ANSWERS: ReadonlySet<ActionKind> = new Set(["replace", "overtake"])
-// The most headers above the checkpoint that the regtest fixture's vault
-// takes in one call.
-export const MAX_HEADERS = 370
 // The receipt status of a call whose new leaves exceed the vault's storage
 // quota, and the vault method that presents a chain without writing one.
 export const QUOTA_EXCEEDED = "STORAGE_QUOTA_EXCEEDED"
@@ -256,13 +268,13 @@ export function submits(decision: Decision): boolean {
 // the checkpoint once its own proposal has waited out its delay. So a spent
 // budget withholds no call while the checkpoint lags that far, which costs at
 // most the calls that move it at the chain's pace.
-export function lagging(decision: Decision, view: VaultView, maxHeaders = MAX_HEADERS): boolean {
+export function lagging(decision: Decision, view: VaultView, maxHeaders = FIXTURE.maxHeaders): boolean {
   const tip = decision.nodes?.find((node) => node.chosen)?.tip
   return typeof tip === "number" && tip >= view.checkpoint + maxHeaders - KEPT
 }
 
 // The `vault_evidence.spv_relayer` flags for a view, after the node's flags.
-export function decisionArgs(view: VaultView, refresh: number, maxHeaders = MAX_HEADERS): string[] {
+export function decisionArgs(view: VaultView, refresh: number, vault: VaultParameters = FIXTURE): string[] {
   if ((view.bestHash === null) !== (view.bestWork === null)) {
     throw new Error("The best tip needs both its hash and its work")
   }
@@ -273,7 +285,10 @@ export function decisionArgs(view: VaultView, refresh: number, maxHeaders = MAX_
     args.push("--proposal", String(proposal.height), proposal.hash, proposal.momentum.toString())
   }
   if (view.late !== undefined && view.late > 0n) args.push("--late", view.late.toString())
-  args.push("--refresh", String(refresh), "--max-headers", String(maxHeaders))
+  args.push(
+    "--refresh", String(refresh), "--max-headers", String(vault.maxHeaders), "--depth", String(vault.depth),
+    "--delay", String(vault.delay), "--life", String(vault.life),
+  )
   return args
 }
 
@@ -282,6 +297,14 @@ function check(decision: Decision): Decision {
     throw new Error(`Malformed ${decision.action} decision`)
   }
   return decision
+}
+
+// Whether a relayer can serve a vault with these parameters: a call carries
+// the depth and a full move, in fewer headers than a difficulty period has,
+// and a proposal outlives its delay.
+export function usable({ maxHeaders, depth, delay, life }: VaultParameters): boolean {
+  return [maxHeaders, depth, delay, life].every((value) => Number.isSafeInteger(value) && value > 0)
+    && depth + KEPT <= maxHeaders && maxHeaders < 2_016 && delay < life
 }
 
 // Whether two reads show the same proposals.
@@ -311,10 +334,8 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   if (!Number.isInteger(options.refresh) || options.refresh < 1 || options.refresh > 48) {
     throw new Error("The refresh interval must be 1 to 48 blocks")
   }
-  const maxHeaders = options.maxHeaders ?? MAX_HEADERS
-  if (!Number.isInteger(maxHeaders) || maxHeaders <= KEPT) {
-    throw new Error("The vault must take more headers than a full move")
-  }
+  const vault = options.vault ?? FIXTURE
+  if (!usable(vault)) throw new Error("The vault cannot have these parameters")
   const budget = options.budget
   if (budget !== undefined && !(budget.limit > 0 && budget.windowMs > 0)) {
     throw new Error("A gas budget needs a positive limit and window")
@@ -361,7 +382,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
     let current = new Map<string, string>()
     try {
       const view = await io.view()
-      const decision = check(await io.decide(decisionArgs(view, options.refresh, maxHeaders)))
+      const decision = check(await io.decide(decisionArgs(view, options.refresh, vault)))
       current = new Map((decision.alerts ?? []).map((entry): [string, string] => [entry.key, entry.message]))
       if (decision.action === "behind" || decision.action === "disconnected") {
         current.set(decision.action, decision.reason)
@@ -376,7 +397,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         const spent = spentGas(budget, now())
         if (spent >= budget.limit) {
           current.set("budget", `The relayer's calls used ${spent} gas in the budget's window; its limit is ${budget.limit}`)
-          submitted = ANSWERS.has(decision.action) || lagging(decision, view, maxHeaders)
+          submitted = ANSWERS.has(decision.action) || lagging(decision, view, vault.maxHeaders)
         }
       }
       let gasUsed: number | null = null

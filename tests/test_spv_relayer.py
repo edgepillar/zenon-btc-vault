@@ -9,7 +9,7 @@ from unittest import mock
 from regtest import RegtestError
 from test_spv_evidence import FORK, MAIN, FakeRPC, heights
 from vault_evidence import spv_relayer
-from vault_evidence.spv_evidence import Chain, advance, evidence, presentation
+from vault_evidence.spv_evidence import Chain, Parameters, advance, evidence, presentation
 from vault_evidence.spv_relayer import Proposal, VaultState, block_work, decide, decide_nodes, read_node, read_nodes
 
 
@@ -294,6 +294,26 @@ class DecisionTests(unittest.TestCase):
                              "tip, and is not heavier")
         self.assertEqual(decide(node(MAIN, 48, 114), state(48, 110, tip(FORK, 120), full)).action, "behind")
 
+    def test_decides_with_a_deployments_parameters(self):
+        # A checkpoint 20 blocks below the tip, a delay of 300 Momentums and
+        # a life of 500, where the fixture's vault has 7, 30 and 60.
+        chain, deep = node(MAIN, 48, 114), Parameters(depth=20, delay=300, life=500)
+
+        def at(momentum, *proposals, late=0):
+            return replace(state(48, momentum, tip(MAIN, 114), *proposals), late=late, vault=deep)
+
+        action = decide(chain, at(100), 8)
+        self.assertEqual((action.action, action.checkpoint), ("advance", 94))
+        self.assertEqual(decide(chain, state(48, 100, tip(MAIN, 114)), 8).checkpoint, 96)
+        proposal = Proposal(94, MAIN[93].hash, 100)
+        action = decide(chain, at(399, proposal), 8)
+        self.assertEqual((action.action, action.wake_at), ("wait", 400))
+        for momentum, expected in ((400, "finalize"), (599, "finalize"), (600, "renew")):
+            self.assertEqual(decide(chain, at(momentum, proposal), 8).action, expected)
+        action = decide(chain, at(700, proposal, late=600), 8)
+        self.assertEqual((action.action, action.wake_at), ("wait", 900))
+        self.assertEqual(decide(chain, at(900, proposal, late=600), 8).action, "finalize")
+
     def test_finalizes_against_a_tie_at_the_edge(self):
         # One call carries 14 headers here, so from the checkpoint at 96 it
         # reaches 110, where the fork's block ties the main chain. The node's
@@ -305,7 +325,7 @@ class DecisionTests(unittest.TestCase):
         proposal = Proposal(107, MAIN[106].hash, 100)
 
         def at_edge(*args, late=0):
-            return replace(state(*args), late=late, most=14)
+            return replace(state(*args), late=late, vault=Parameters(most=14))
 
         action = decide(chain, at_edge(96, 129, tip(FORK, 110), proposal))
         self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 107, 130, True))
