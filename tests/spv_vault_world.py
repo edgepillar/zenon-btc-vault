@@ -1,0 +1,549 @@
+"""A random world for the SPV vault and its standing relayer: the relayer's own loop and decisions against the contract.
+
+The contract runs in the pinned executor. The loop of `spv-relayer.ts` runs in Node.js and asks this world for each
+reading, decision, call and pause, and `vault_evidence.spv_relayer` decides from nodes that the world imitates. Time
+passes only in the answers. Meanwhile blocks arrive, a miner keeps a branch of its own and forges a refund on it,
+strangers present what they like, and nodes lag or fail. A seed always leads to the same world.
+
+    python3 -B -m tests.spv_vault_world <work>/zeno-exec <work>/sdk/examples/multi_asset_vault_spv
+
+`<work>` is the directory in which `contract-spv/check.sh` has built the contract.
+"""
+
+import argparse
+from contextlib import redirect_stdout
+from hashlib import sha256, sha3_256
+from heapq import heappop, heappush
+from io import StringIO
+from itertools import count
+import json
+from math import ceil
+from pathlib import Path
+from random import Random
+from struct import pack
+import subprocess
+import sys
+from unittest.mock import patch
+
+from regtest import RegtestError
+from vault_evidence import spv_relayer
+from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, Header, evidence, final_evidence, hash256
+
+LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
+FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
+# The vault's own numbers, in Momentums of ten seconds.
+MOMENTUM, CHECKPOINT_DELAY, CLOCK = 10, 30, 1_767_225_600
+PAYLOAD, WITH_PROOF, DEPTH, KEPT = 185, 150, 7, 48
+# The deployment's place among the inputs, on which the contract's ID depends, and the size of its chunks.
+DEPLOY_INPUT, CHUNK = 20, 15 * 1024
+OWNER, RELAYER, STRANGER = (bytes([0] + [number] * 19) for number in (0xA1, 0xC3, 0xD4))
+ZNN = bytes(22) + bytes.fromhex("14e66318c6318c6318c6")
+GENESIS = Header(pack("<I", 1) + bytes(32) + bytes.fromhex(
+    "3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a") + pack("<III", 1_296_688_602, 0x207fffff, 2))
+WITNESS_STEPS = ("record", "replace")
+
+
+class Fixture(dict):
+    """The probe's fixture: its values, the first blocks, and two refunds of the same deposit."""
+
+    def __init__(self):
+        super().__init__(line.split(" ", 1) for line in FIXTURE.read_text(encoding="utf-8").splitlines() if " " in line)
+        records, _ = self.parts("record")
+        self.blocks = [GENESIS]
+        for record in records[:8]:
+            parent = self.blocks[-1]
+            self.blocks.append(Header(record[:4] + parent.hash + record[4:40] + pack("<I", 0x207fffff) + record[40:]))
+        self.refunds = [self.refund("record", "stale"), self.refund("replace", "replace_delivery")]
+
+    def raw(self, name):
+        return bytes.fromhex(self[name].strip())
+
+    def parts(self, name):
+        data = self.raw(name)
+        end = 2 + COMPACT_HEADER_SIZE * int.from_bytes(data[:2], "big")
+        return [data[at:at + COMPACT_HEADER_SIZE] for at in range(2, end, COMPACT_HEADER_SIZE)], data[end:]
+
+    def refund(self, witness, proof):
+        """A refund's block by its Merkle root, and its two proofs without the height that they start with."""
+        records, witness = self.parts(witness)
+        return records[int.from_bytes(witness[:4], "big") - 1][4:36], witness[4:], self.parts(proof)[1][4:]
+
+
+class Branch:
+    """A chain of blocks from the genesis block on, with the refund that it holds, if any."""
+
+    def __init__(self, blocks, refund=None):
+        self.blocks, self.refund = blocks, refund
+
+    @property
+    def tip(self):
+        return len(self.blocks) - 1
+
+    def fork(self, height):
+        refund = self.refund if self.refund is not None and self.refund[0] <= height else None
+        return Branch(self.blocks[:height + 1], refund)
+
+    def holds(self, block_hash, height):
+        return height <= self.tip and self.blocks[height].hash == block_hash
+
+    def mine(self, root):
+        parent = self.blocks[-1]
+        time = int.from_bytes(parent.header[68:72], "little") + 600
+        start = pack("<I", 0x20000000) + parent.hash + root + pack("<II", time, 0x207fffff)
+        self.blocks.append(next(block for block in (Header(start + pack("<I", nonce)) for nonce in count())
+                                if block.hash[31] < 0x7f))
+
+    def headers(self, first, last):
+        return b"".join(block.header for block in self.blocks[first:last + 1])
+
+
+class Node:
+    """A Bitcoin node of the relayer, which follows the public chain, now and then some blocks behind."""
+
+    def __init__(self, world):
+        self.world, self.lag, self.up = world, 0, True
+
+    @property
+    def tip(self):
+        return max(8, self.world.public.tip - self.lag)
+
+    def call(self, method, *params):
+        if not self.up:
+            raise RegtestError("The node is down")
+        blocks = self.world.public.blocks
+        if method == "getblockcount":
+            return self.tip
+        if method == "getblockhash":
+            return blocks[params[0]].hash[::-1].hex()
+        assert method == "getblockheader", method
+        height = next(height for height in range(self.tip, -1, -1) if blocks[height].hash[::-1].hex() == params[0])
+        # Each regtest block counts two hashes.
+        return blocks[height].header.hex() if params[1:] == (False,) else {"chainwork": f"{2 * (height + 1):064x}"}
+
+
+class Vault:
+    """The contract in a session of the executor, and what its storage says."""
+
+    def __init__(self, program, directory, fixture):
+        self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        interface = json.loads((directory / "artifacts/multi_asset_vault_spv.interface.json").read_text())
+        self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
+        module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
+        self.momentum, self.contract = 0, bytes(32).hex()
+        for _ in range(DEPLOY_INPUT - 2 - ceil(len(module) / CHUNK)):
+            self.send("call", OWNER, payload="", momentum=self.clock())
+        self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
+        assert self.contract == fixture["contract_id"], "the fixture binds another contract"
+        self.send("buyStorage", OWNER, bytes=16_384)
+        self.txid = fixture.raw("funding_txid")
+        payout, recipient = int(fixture["payout_sats"]).to_bytes(8, "big"), fixture.raw("recipient")
+        terms = b"".join([bytes(4), OWNER, ZNN, payout, recipient, fixture.raw("output_key"), fixture.raw("refund_key")])
+        assert self.call(STRANGER, "admit_funding", terms, fixture.raw("admit"), 100_000_000)["status"] == "SUCCESS"
+        terms = self.txid + bytes(4) + payout + recipient
+        assert self.call(OWNER, "register", terms, deposit=int(fixture["payout_sats"]))["status"] == "SUCCESS"
+
+    def send(self, op, sender=None, **fields):
+        command = {"op": op, **({} if op == "deploy" else {"contractId": self.contract}), **fields}
+        if sender is not None:
+            command["sender"] = sender.hex()
+        self.process.stdin.write(json.dumps(command) + "\n")
+        self.process.stdin.flush()
+        answer = json.loads(self.process.stdout.readline())
+        assert answer["ok"], f"{op}: {answer.get('error')}"
+        return answer
+
+    def clock(self):
+        return {"height": self.momentum, "time": CLOCK + MOMENTUM * self.momentum, "hash": bytes(32).hex()}
+
+    def call(self, sender, method, arguments=b"", proof=None, deposit=None):
+        """The call's receipt. `proof` is the argument of variable length, which comes last."""
+        payload = bytes.fromhex(self.selectors[method]) + arguments
+        if proof is not None:
+            payload += len(proof).to_bytes(4, "big") + proof
+        assert len(payload) <= 8_192, f"{method} takes {len(payload)} bytes"
+        fields = {} if deposit is None else {"deposit": {"asset": ZNN.hex(), "amount": str(deposit)}}
+        return self.send("call", sender, payload=payload.hex(), momentum=self.clock(), plasmaLimit=12_000_000,
+                         **fields)["receipt"]
+
+    def leaf(self, *key):
+        value = self.send("getStorage", localKey=b"".join(
+            part if isinstance(part, bytes) else bytes([part]) for part in key).hex())["value"]
+        return None if value is None else bytes.fromhex(value)
+
+    def refund_leaf(self, namespace):
+        return self.leaf(sha3_256(bytes([namespace]) + self.txid + bytes(4)).digest())
+
+    def view(self):
+        """What the relayer's service reads, with its Momentum."""
+        text = lambda value: None if value is None else value.hex()
+        fields, bits = self.leaf(0x12), self.leaf(0x1c)
+        checkpoint = 0 if fields is None else int.from_bytes(fields[:4], "big")
+        proposals = []
+        for offset in range(KEPT):
+            if bits is not None and int.from_bytes(bits, "big") >> offset & 1:
+                height = (checkpoint + 1 + offset).to_bytes(4, "big")
+                proposals.append({"height": checkpoint + 1 + offset, "hash": self.leaf(0x1d, height).hex(),
+                                  "momentum": int.from_bytes(self.leaf(0x1e, height), "big")})
+        quota = self.leaf(0x00, 0x05)
+        return {"checkpoint": checkpoint, "checkpointHash": text(self.leaf(0x10)), "bestHash": text(self.leaf(0x13)),
+                "bestWork": text(self.leaf(0x14)), "proposals": proposals, "momentum": self.momentum,
+                "quota": {"purchased": int.from_bytes(quota[:8], "big"), "used": int.from_bytes(quota[8:], "big")}}
+
+
+class World:
+    def __init__(self, seed, program, directory):
+        self.random, self.now, self.events, self.numbers = Random(seed), 0.0, [], count(1)
+        self.fixture = Fixture()
+        self.vault = Vault(program, directory, self.fixture)
+        self.public = Branch(self.fixture.blocks)
+        self.private, self.forked, self.reach = self.public.fork(8), 8, 3
+        self.nodes = [Node(self) for _ in range(self.random.choice([1, 2, 3]))]
+        self.interval, self.refresh = self.random.choice([30, 60, 120]), self.random.choice([1, 8, 48])
+        # The relayer has shown a heavier chain to the vault after a round that has just begun, a pause and one more.
+        # The miner's luck lasts until its proposal would need less than that to become the checkpoint.
+        self.reaction = self.interval + 100
+        self.luck = CHECKPOINT_DELAY * MOMENTUM - self.reaction - 20
+        self.rival_since, self.out_of_luck = None, False
+        self.late_since, self.longest_wait, self.alerts, self.story, self.quiet = None, 0, [], [], False
+        self.calls = {RELAYER: [], STRANGER: [], OWNER: []}
+        self.read = self.vault.view()
+        self.pace, self.burst = self.random.choice([30, 90, 200]), self.random.choice([10, 60, 250])
+        # A budget of the relayer that does not suffice, or an operator who buys storage quota too late.
+        self.shortage = self.random.choice([None, None, "gas", "quota"])
+        self.budget = {"limit": self.random.randrange(5, 40) * 10**6, "windowMs": 3_600_000, "spent": []}
+        self.loop, self.restarts = None, 0
+        for event, every in [(self.public_blocks, self.pace), (self.private_block, self.random.choice([20, 60])),
+                             (self.new_branch, 500), (self.stranger, 60), (self.forger, 60), (self.trouble, 900),
+                             (self.restart, 1_800)] + [(self.drain, 2_000)] * (self.shortage == "quota"):
+            self.often(event, every)
+
+    # Time.
+
+    def at(self, seconds, event):
+        heappush(self.events, (self.now + seconds, next(self.numbers), event))
+
+    def often(self, event, every):
+        def happen():
+            if not self.quiet:
+                event()
+                self.at(self.random.expovariate(1 / every), happen)
+        self.at(self.random.expovariate(1 / every), happen)
+
+    def pass_time(self, seconds):
+        end = self.now + seconds
+        while self.events and self.events[0][0] <= end:
+            self.now, _, event = heappop(self.events)
+            self.vault.momentum = int(self.now // MOMENTUM)
+            event()
+            self.watch()
+        self.now = end
+        self.vault.momentum = int(self.now // MOMENTUM)
+        self.watch()
+
+    def note(self, *words):
+        self.story.append(f"{self.now:7.0f} s  " + " ".join(str(word) for word in words))
+
+    # Blocks.
+
+    def mine(self, branch, refund=None):
+        root = sha256(next(self.numbers).to_bytes(8, "big")).digest() if refund is None else self.fixture.refunds[refund][0]
+        branch.mine(root)
+        if refund is not None:
+            branch.refund = branch.tip, refund
+
+    def public_blocks(self):
+        many = self.random.random() < 0.05
+        for _ in range(self.random.randrange(1, self.burst) if many else 1):
+            self.mine(self.public)
+        if many and self.shown() < self.public.tip and self.rival_since is None and self.random.random() < 0.7:
+            # A call shows no more than a payload, where the miner ties the public chain before the relayer comes.
+            self.new_branch()
+            while self.private.tip < self.shown():
+                self.mine(self.private)
+            self.present(self.private, "present_chain")
+
+    def shown(self):
+        """The highest public block that a call can show."""
+        return min(self.public.tip, self.read["checkpoint"] + PAYLOAD)
+
+    def new_branch(self):
+        if self.rival_since is not None:
+            return
+        depth = self.random.randrange(1, self.random.choice([4, 7, 14, 14]))
+        self.private = self.public.fork(max(self.read["checkpoint"], 8, self.shown() - depth))
+        self.forked, self.reach = self.private.tip, self.random.choice([1, 3, 9])
+        self.note("the miner forks at", self.forked, "below the public tip", self.public.tip)
+
+    def private_block(self):
+        if self.private.tip < self.shown() + self.reach and not self.out_of_luck:
+            free = self.private.refund is None and self.random.random() < 0.4
+            self.mine(self.private, self.random.randrange(2) if free else None)
+
+    def overtake(self):
+        """The miner's luck ends, until the vault follows the public chain."""
+        while self.public.tip <= self.private.tip:
+            self.mine(self.public)
+        for node in self.nodes:
+            node.lag, node.up = 0, True
+        self.note("the public chain overtakes the miner's at", self.public.tip)
+
+    def trouble(self):
+        """A node fails or lags for a while, but never the last good one."""
+        good = [node for node in self.nodes if node.up and not node.lag]
+        if len(good) > 1:
+            node = self.random.choice(good)
+            node.up, node.lag = self.random.random() < 0.5, self.random.randrange(1, 12)
+            self.note("a node", f"is {node.lag} blocks behind" if node.up else "is down")
+
+            def end():
+                node.up, node.lag = True, 0
+            self.at(self.random.expovariate(1 / 600), end)
+
+    # Calls.
+
+    def call(self, sender, method, arguments=b"", proof=None):
+        receipt = self.vault.call(sender, method, arguments, proof)
+        self.calls[sender].append((method, receipt["status"], receipt["gasUsed"]))
+        if receipt["status"] == "SUCCESS":
+            before, self.read = self.read, self.vault.view()
+            self.note({RELAYER: "relayer", STRANGER: "stranger", OWNER: "forger"}[sender], method, "->",
+                      "checkpoint", self.read["checkpoint"], "proposals", [p["height"] for p in self.read["proposals"]],
+                      "best", self.best_height(), "" if before["bestHash"] == self.read["bestHash"] else "new")
+            self.check()
+        return receipt
+
+    def best_height(self):
+        return int(self.read["bestWork"], 16) // 2 - 1
+
+    def off(self):
+        """Whether the vault's best tip is no block of the public chain."""
+        return not self.public.holds(bytes.fromhex(self.read["bestHash"]), self.best_height())
+
+    def check(self):
+        checkpoint = self.read["checkpoint"]
+        if checkpoint:
+            assert self.public.holds(bytes.fromhex(self.read["checkpointHash"]), checkpoint), \
+                f"the checkpoint {checkpoint} left the public chain"
+        assert self.vault.refund_leaf(0x0c) is None, "a forged refund went out"
+
+    def watch(self):
+        """The relayer's duty: a heavier chain that its nodes show replaces a foreign best tip in time."""
+        if not self.off() and (self.private.tip < self.public.tip or self.private.tip == self.forked):
+            self.rival_since, self.out_of_luck = None, False
+        elif self.rival_since is None:
+            self.rival_since = self.now
+        elif self.now >= self.rival_since + self.luck and not self.out_of_luck:
+            self.overtake()
+            self.out_of_luck = True
+        seen = min(max((node.tip for node in self.nodes if node.up), default=0), self.read["checkpoint"] + PAYLOAD)
+        if not self.off() or seen <= self.best_height():
+            self.late_since = None
+        elif self.late_since is None:
+            self.late_since = self.now
+        else:
+            waited = self.now - self.late_since
+            self.longest_wait = max(self.longest_wait, waited / self.reaction)
+            assert waited <= self.reaction, f"a foreign best tip has stayed for {waited:.0f} s"
+
+    def present(self, branch, method, cut=0):
+        checkpoint = self.read["checkpoint"]
+        top = min(branch.tip - cut, checkpoint + PAYLOAD)
+        if top > checkpoint:
+            self.call(STRANGER, method, proof=evidence(branch.headers(checkpoint + 1, top)))
+
+    def stranger(self):
+        """Shows the miner's branch, or a part of the public chain that makes a short proposal. It never finalizes one
+        for the relayer."""
+        if self.random.random() < 0.3:
+            self.present(self.public, "advance_checkpoint", self.random.randrange(self.shown() - self.read["checkpoint"] + 1))
+        else:
+            # A finalization has to come just when a delay ends, so it is tried more.
+            method = self.random.choice(["present_chain", "advance_checkpoint", *2 * ["finalize_checkpoint"]])
+            self.present(self.private, method, self.random.choice([0, 0, self.random.randrange(8)]))
+
+    def forger(self):
+        """The depositor's next step towards a refund that only the miner's branch holds, or any step."""
+        branch, checkpoint = self.private, self.read["checkpoint"]
+        if branch.refund is None:
+            return
+        height, number = branch.refund
+        leaves = {name: self.vault.refund_leaf(namespace) for name, namespace in
+                  [("recorded", 0x08), ("claim", 0x09), ("anchor", 0x0a), ("revision", 0x0b), ("height", 0x18)]}
+        anchor = leaves["anchor"]
+        if anchor is None:
+            step = "record"
+        elif self.random.random() < 0.2:
+            step = self.random.choice(["hold", "reanchor", "replace", "claim", "approve"])
+        elif anchor == bytes(32):
+            other = leaves["recorded"] == self.fixture.raw("replacement_txid")
+            step = "reanchor" if other == (number == 1) else "replace"
+        elif not branch.holds(anchor, height):
+            step = "hold"
+        else:
+            step = "claim" if leaves["claim"] is None else "approve"
+        outpoint = self.vault.txid + bytes(4)
+        if step == "claim":
+            self.call(OWNER, "claim_refund", outpoint + anchor + leaves["revision"])
+            return
+        if step == "approve" and leaves["claim"] is None:
+            return
+        arguments = outpoint + {"record": b"", "approve": leaves["claim"]}.get(step, leaves["revision"])
+        proof = b""
+        if step == "hold":
+            height = int.from_bytes(leaves["height"], "big")
+        else:
+            _, witness, plain = self.fixture.refunds[number]
+            proof = height.to_bytes(4, "big") + (witness if step in WITNESS_STEPS else plain)
+        final = height <= checkpoint
+        if final:
+            stored = min(ceil(height / KEPT) * KEPT, checkpoint)
+            if branch.tip < stored:
+                return
+            proof = final_evidence(stored, branch.headers(height, stored), proof)
+        elif branch.tip > checkpoint:
+            proof = evidence(branch.headers(checkpoint + 1, min(branch.tip, checkpoint + WITH_PROOF)), proof)
+        else:
+            return
+        name = "refund_delivery" if step == "approve" else "bitcoin_refund"
+        self.call(OWNER, f"{step}_{'final_' if final else ''}{name}", arguments, proof)
+
+    # The relayer.
+
+    def restart(self):
+        """The relayer's process dies, and another one starts with the budget that the last round saved."""
+        if self.loop is not None:
+            self.end(self.loop)
+            self.restarts += 1
+            self.note("the relayer starts again")
+        options = {"refresh": self.refresh, "intervalMs": self.interval * 1_000}
+        if self.shortage == "gas":
+            options["budget"] = self.budget
+        self.loop = subprocess.Popen(["node", "--no-warnings", str(LOOP), json.dumps(options)], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, text=True)
+
+    @staticmethod
+    def end(process):
+        process.kill()
+        process.wait()
+        process.stdin.close()
+        process.stdout.close()
+
+    def drain(self):
+        """Admissions of small deposits, for one, use up the vault's storage quota, until its operator buys more."""
+        quota = self.read["quota"]
+        left, keep = quota["purchased"] - quota["used"], self.random.choice([0, 100, 200, 400])
+        if left > keep + 64:
+            self.vault.send("setStorage", localKey=f"7f40{next(self.numbers):08x}", value="00" * (left - keep - 68))
+            self.read = self.vault.view()
+            self.note("the vault has", self.read["quota"], "of storage left")
+            self.at(self.random.expovariate(1 / 1_200), self.buy)
+
+    def buy(self):
+        self.vault.send("buyStorage", OWNER, bytes=8_192)
+        self.read = self.vault.view()
+        self.note("the operator buys storage")
+
+    def answer(self, op, **asked):
+        """Answers the loop's question and lets as much time pass as that takes."""
+        pause = self.random.uniform
+        if op == "view":
+            self.pass_time(pause(0, 3))
+            view, self.seen = self.read, self.read
+            self.pass_time(pause(0, 2))
+            return {**view, "momentum": self.vault.momentum}
+        if op == "decide":
+            self.pass_time(pause(0, 5))
+            self.decision = self.decide(asked["args"])
+            return self.decision
+        if op == "submit":
+            self.pass_time(pause(5, 20))
+            unchanged = self.read is self.seen
+            receipt = self.call(RELAYER, asked["method"], proof=bytes.fromhex(asked["evidence"]))
+            assert receipt["status"] == "SUCCESS" or not unchanged, \
+                f"the vault refused {self.decision['action']} with {asked['method']}: {receipt['abortCode']}, " \
+                f"{receipt['returnData']}: {self.decision['reason']}"
+            self.pass_time(pause(5, 20))
+            return {key: receipt[key] for key in ("status", "abortCode", "gasUsed")}
+        if op == "wait":
+            left = asked["at"] * MOMENTUM - self.now
+            self.pass_time(max(0, min(left, asked["timeoutMs"] / 1_000)) + pause(0, 2))
+            return self.vault.momentum >= asked["at"]
+        if op == "sleep":
+            self.pass_time(asked["ms"] / 1_000)
+        else:
+            assert op == "alert", op
+            self.alerts.append((round(self.now), asked["state"], asked["key"]))
+            self.note("alert", asked["state"], asked["key"], asked["message"][:90])
+        return None
+
+    def decide(self, args):
+        """`main` of the relayer's decision, with this world's nodes."""
+        flags = [flag for number in range(len(self.nodes)) for flag in ("--rpc-port", str(number), "--cookie", "-")]
+        with patch.object(sys, "argv", ["spv_relayer", *flags, *args]), redirect_stdout(StringIO()) as output, \
+                patch.object(spv_relayer, "BitcoinRPC", lambda port, cookie: self.nodes[port]):
+            spv_relayer.main()
+        return json.loads(output.getvalue())
+
+    def play(self, hours):
+        self.restart()
+        try:
+            while self.now < hours * 3_600:
+                self.step()
+            # Nobody disturbs any more, and the checkpoint catches up.
+            self.quiet = True
+            self.overtake()
+            if self.shortage == "quota":
+                self.buy()
+            moves = ceil((self.public.tip - self.read["checkpoint"]) / KEPT)
+            end = self.now + 1_200 + (CHECKPOINT_DELAY * MOMENTUM + 2 * self.reaction) * moves
+            while self.now < end:
+                self.step()
+            behind = self.public.tip - DEPTH - self.read["checkpoint"]
+            assert self.shortage == "gas" or behind < self.refresh and not self.read["proposals"], \
+                f"the checkpoint is {behind} blocks behind and {self.read['proposals']} wait"
+        finally:
+            self.end(self.loop)
+            self.end(self.vault.process)
+
+    def step(self):
+        loop, line = self.loop, self.loop.stdout.readline()
+        assert line, "the relayer's loop ended"
+        asked = json.loads(line)
+        if asked["op"] == "log":
+            self.budget["spent"] = asked["spent"]
+            return
+        try:
+            answer = {"value": self.answer(**asked)}
+        except RegtestError as error:
+            answer = {"error": str(error)}
+        if loop is self.loop:
+            loop.stdin.write(json.dumps({**answer, "now": round(self.now * 1_000)}) + "\n")
+            loop.stdin.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("program", type=Path, help="the zeno-exec that check.sh builds")
+    parser.add_argument("contract", type=Path, help="the directory with the contract's artifacts")
+    parser.add_argument("--worlds", type=int, default=6)
+    parser.add_argument("--first", type=int, default=1, help="the number of the first world")
+    args = parser.parse_args()
+    for seed in range(args.first, args.first + args.worlds):
+        world = World(seed, args.program, args.contract)
+        try:
+            world.play(hours=2)
+        except AssertionError as error:
+            print("\n".join(world.story[-40:]))
+            raise SystemExit(f"seed {seed}, interval {world.interval} s, refresh {world.refresh}, shortage of "
+                             f"{world.shortage}: {error}")
+        calls = world.calls[RELAYER]
+        print(f"RELAYER world {seed}: interval {world.interval} s, refresh {world.refresh}, {len(world.nodes)} nodes, "
+              f"{world.restarts} restarts, shortage of {world.shortage}, "
+              f"checkpoint {world.read['checkpoint']} of {world.public.tip}, {len(calls)} calls with "
+              f"{sum(gas for _, _, gas in calls) / 1e6:.0f} M gas, {len(world.calls[STRANGER])} and "
+              f"{len(world.calls[OWNER])} by others, longest wait {world.longest_wait:.0%} of the time allowed, "
+              f"alerts {sorted({key for _, _, key in world.alerts})}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
