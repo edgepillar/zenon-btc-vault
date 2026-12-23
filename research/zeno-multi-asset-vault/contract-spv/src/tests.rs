@@ -37,6 +37,8 @@ const TIME_TOO_OLD: u8 = 19;
 const CLOCK: u64 = 1_767_225_600;
 
 mod core_chain;
+mod random_chains;
+mod random_refunds;
 
 /// The fee that an admission attaches.
 fn fee() -> U256 {
@@ -1017,11 +1019,17 @@ fn mine(headers: &[u8], count: u32, first_salt: u32) -> Vec<u8> {
 /// `headers`.
 fn mine_at(headers: &[u8], time: u32, salt: u32) -> Vec<u8> {
     use sha2::{Digest, Sha256};
+    mine_root(headers, time, &Sha256::digest(salt.to_le_bytes()))
+}
+
+/// Mines one regtest header with the given time and Merkle root.
+fn mine_root(headers: &[u8], time: u32, root: &[u8]) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
     let prev: [u8; 32] = Sha256::digest(Sha256::digest(&headers[headers.len() - 80..])).into();
     let mut header = Vec::with_capacity(80);
     header.extend(0x2000_0000u32.to_le_bytes());
     header.extend(prev);
-    header.extend(Sha256::digest(salt.to_le_bytes()));
+    header.extend(root);
     header.extend(time.to_le_bytes());
     header.extend(0x207f_ffffu32.to_le_bytes());
     header.extend(0u32.to_le_bytes());
