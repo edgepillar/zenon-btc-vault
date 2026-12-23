@@ -23,7 +23,8 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import {
-  GatewayClient, NotFoundError, parseInterface, prepareCall, zenoSelectorV1, type ContractsProfile, type ReceiptResult,
+  GatewayClient, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface, prepareCall, StaleAnswerError,
+  zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import { Hash, KeyFile, Zenon, type KeyFileEncryptedData, type KeyPair } from "znn-typescript-sdk"
 import {
@@ -35,6 +36,9 @@ const run = promisify(execFile)
 const DAY_MS = 24 * 60 * 60 * 1000
 const POLL_MS = 2_000
 const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// How often a read is tried while the gateway and the node are a batch
+// apart, which passes.
+const READ_ATTEMPTS = 5
 // The longest pause between reads of the vault. The vault's checkpoint delay
 // is 30 Momentums, about five minutes at ten seconds each, and an answer to a
 // replaced proposal must land within it, so a read must leave most of it.
@@ -159,6 +163,19 @@ export function parseConfig(text: string): ServiceConfig {
   }
   return config
 }
+
+// What a read proves through `proofs` leaves against the root that Settlement
+// records for its batch, with that batch.
+export function proven<T>(read: RootChecked<ReadAnswer<T>>, proofs: number, what: string): { result: T; batch: bigint } {
+  if ("unverified" in read || read.result === null || read.check.proofs !== proofs || !read.check.pathsChecked) {
+    throw new Error(`The read of ${what} is not verified`)
+  }
+  return { result: read.result, batch: read.batchId }
+}
+
+// Whether the client's error says only that the gateway and the node are a
+// batch apart, or that the gateway does not hold the answer yet.
+const passes = (error: unknown) => error instanceof StaleAnswerError || error instanceof NotFoundError
 
 // The vault's checkpoint height from its stored checkpoint fields, whose
 // first four bytes hold it. Until a finalization stores them, the vault is
@@ -329,8 +346,7 @@ async function service(configPath: string): Promise<void> {
   const zenon = Zenon.getInstance()
   await zenon.initialize(config.zenon.node)
   const gateway = await GatewayClient.connect(config.zenon.gateway, {
-    batches: (domain, batch) => zenon.embedded.settlement.getBatch(domain, batch),
-    sends: (hash) => zenon.ledger.getAccountBlockByHash(hash),
+    settlement: nodeSettlementSource(zenon.ledger), sends: nodeSendSource(zenon.ledger),
   })
   const contracts: ContractsProfile = await gateway.contracts(config.zenon.domainId)
   if (config.storageAlert !== undefined && !contracts.features.storageQuota) {
@@ -356,24 +372,31 @@ async function service(configPath: string): Promise<void> {
     })
   }
 
+  const settled = async <T>(read: () => Promise<T>): Promise<T> => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await read()
+      } catch (error) {
+        if (attempt === READ_ATTEMPTS || !passes(error)) throw error
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+      }
+    }
+  }
   // A storage leaf of the vault, proven against the root of the batch
   // `at`, which Settlement records, with the batch it was read at.
-  const leaf = async (name: string, keys: number[], at: number | "latest") => {
-    const read = await contracts.storage(contract, hex(zenoSelectorV1.storageKey(iface, name, keys)), at)
-    const { check } = read
-    if (!(check.proofs === 1 && check.pathsChecked && check.rootChecked)) throw new Error(`The read of ${name} is not verified`)
-    return { value: read.result.value, batch: read.batchId }
+  const leaf = async (name: string, keys: number[], at: Tag) => {
+    const key = hex(zenoSelectorV1.storageKey(iface, name, keys))
+    const { result, batch } = proven(await settled(() => contracts.storage(contract, key, at)), 1, name)
+    return { value: result.value, batch }
   }
   // The vault's storage quota, proven against the batch root that
   // Settlement records through five leaves: the contract's code hash, source
   // code hash, upgrade policy, owner and quota.
-  const quota = async (at: number): Promise<VaultView["quota"]> => {
+  const quota = async (at: Tag): Promise<VaultView["quota"]> => {
     if (!contracts.features.storageQuota) return undefined
-    const read = await contracts.contract(contract, at)
-    const { check } = read
-    if (!(check.proofs === 5 && check.pathsChecked && check.rootChecked)) throw new Error("The read of the quota is not verified")
-    if (read.result.quota === null) throw new Error(`No contract holds code at ${contract}`)
-    return read.result.quota
+    const { result } = proven(await settled(() => contracts.contract(contract, at)), 5, "the quota")
+    if (result.quota === null) throw new Error(`No contract holds code at ${contract}`)
+    return { purchased: Number(result.quota.purchased), used: Number(result.quota.used) }
   }
   const momentum = async () => BigInt((await zenon.ledger.getFrontierMomentum()).height)
   // Every leaf of one view comes from the batch of its first read, so a call
@@ -447,22 +470,23 @@ async function service(configPath: string): Promise<void> {
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const accepted = Buffer.from(confirmed.data)
     if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
+    // The client checks the receipt against the batch that Settlement holds,
+    // and says so once it holds one.
     const receipt = await settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
       try {
-        const r = await gateway.getReceipt(hash.toString())
-        return r.tag === "pending" ? undefined : r
+        const { unverified: answer } = await gateway.getReceipt(hash.toString())
+        return answer.tag !== "pending" && await gateway.verifyReceipt(hash.toString(), answer) ? answer : undefined
       } catch (error) {
-        if (error instanceof NotFoundError) return undefined
+        if (passes(error)) return undefined
         throw error
       }
     })
-    await gateway.verifyReceipt(hash.toString(), receipt)
-    if (!receipt.verified || receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} does not check`)
+    if (receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} is another contract's`)
     const record: CallRecord = {
       method: decision.method, caller: key.address.toString(), evidenceBytes: decision.evidence.length / 2,
       payloadBytes: data.length, status: receipt.receipt.status, abortCode: receipt.receipt.abortCode,
-      returnData: receipt.returnData, gasUsed: receipt.receipt.gasUsed, globalInputIndex: receipt.globalInputIndex,
-      batchId: receipt.batchId, sendHash: hash.toString(),
+      returnData: receipt.returnData, gasUsed: Number(receipt.receipt.gasUsed),
+      globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), sendHash: hash.toString(),
     }
     console.log("SPV_RELAYER_CALL", JSON.stringify(record))
     // A reverted call still spent its gas, which the loop counts.

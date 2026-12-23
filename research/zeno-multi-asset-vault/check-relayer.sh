@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
-# Type-checks the standing relayer against the pinned devnet's packages and
-# runs its tests, without starting a devnet. The release workflow runs the
-# same checks before its devnet flow; this script lets every pull request run
-# them. Usage: check-relayer.sh <work-dir>, with DEVNET_SHA set.
+# Copies the vault's devnet flow and its standing relayer into a checkout of
+# the zeno-devnet that upstream.sh pins, <work-dir>/devnet, installs the
+# devnet's packages, type-checks the flow and the relayer against them and
+# runs the relayer's tests, without starting a devnet. Every pull request
+# runs it, and run-spv-devnet.sh runs the flow in the same checkout.
+# Usage: check-relayer.sh <work-dir>
 set -euo pipefail
 
-work="${1:?usage: check-relayer.sh <work-dir>}"
-: "${DEVNET_SHA:?DEVNET_SHA must name the pinned zeno-devnet commit}"
+mkdir -p "${1:?usage: check-relayer.sh <work-dir>}"
+work="$(cd "$1" && pwd)"
 spv="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$spv/upstream.sh"
 devnet="$work/devnet"
 
-git init --quiet "$devnet"
-timeout 120s git -C "$devnet" fetch --quiet --depth 1 https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
-git -C "$devnet" checkout --quiet --detach FETCH_HEAD
-test "$(git -C "$devnet" rev-parse HEAD)" = "$DEVNET_SHA"
+fetch_source "$devnet" https://github.com/Zeno-L2/zeno-devnet.git "$DEVNET_SHA"
+# The devnet runs the sources that the vault is built and tested with.
+for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
+  grep -q " $commit\$" "$devnet/sources.txt"
+done
+cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
+cp "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
+  "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" "$devnet/flows/"
 
-bash "$spv/stage-flows.sh" "$devnet"
+cd "$devnet"
+timeout 8m npm ci --no-audit --no-fund
+timeout 2m npm run typecheck
+timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts

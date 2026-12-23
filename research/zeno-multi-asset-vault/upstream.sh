@@ -6,6 +6,8 @@ SDK_SHA=af3ca6a3cd6e9c1fd10d7f00f9b64d12e862adff
 EXECUTOR_SHA=f229340d6544e69a1fd94a090ba32579f9bf1d2f
 # The commit that the executor's go.mod names.
 NODE_SHA=1622f4339e3aa6729714234dab002cdc5d946d0c
+# Its sources.txt names the three above.
+DEVNET_SHA=ffe87b4ec856555fd342afb264598480bea71b1b
 
 # fetch_source <dir> <repository> <commit>
 fetch_source() {

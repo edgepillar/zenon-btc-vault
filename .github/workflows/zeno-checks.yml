@@ -355,9 +355,6 @@ jobs:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      # The zeno-devnet commit that the release workflow's devnet flows pin.
-      DEVNET_SHA: cf1c9c0e0f0ca3b257bdbd019c5589c2c27f748f
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -366,7 +363,7 @@ jobs:
         with:
           node-version: '24.17.0'
           package-manager-cache: false
-      - name: Type-check and test the standing relayer on the pinned devnet's packages
+      - name: Type-check and test the standing relayer and the devnet flow on the pinned devnet's packages
         shell: bash
         run: bash research/zeno-multi-asset-vault/check-relayer.sh "$(mktemp -d "$RUNNER_TEMP/spv-relayer.XXXXXX")"
 

@@ -1,0 +1,45 @@
+name: SPV vault on a devnet
+
+# The SPV-checked vault, its relayer under systemd and a live Bitcoin Core node on an isolated Zeno devnet, for
+# about two and a half hours. Every pull request checks the parts without the devnet in zeno-checks.yml.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spv-devnet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.17.0'
+          package-manager-cache: false
+      - name: Build and test the vault, then check its relayer and its flow
+        shell: bash
+        run: |
+          timeout 10m rustup toolchain install 1.99.1 --profile minimal \
+            --target wasm32v1-none --component rust-src,clippy,rustfmt
+          work="$(mktemp -d "$RUNNER_TEMP/spv-devnet.XXXXXX")"
+          printf 'SPV_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          spv=research/zeno-multi-asset-vault
+          RANDOM_WORLDS=1 timeout 30m bash "$spv/contract-spv/check.sh" "$work"
+          bash "$spv/check-relayer.sh" "$work"
+      - name: Run the vault on the devnet
+        shell: bash
+        run: bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$SPV_WORK"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: spv-vault-devnet-receipt
+          path: ${{ env.SPV_WORK }}/spv-vault-devnet.json
+          if-no-files-found: error
+          retention-days: 90
