@@ -41,6 +41,7 @@ class Killed(BaseException):
 class Process:
     """A program in a thread of its own. It hands over when it sleeps, and nothing else happens before."""
 
+    # The one that runs now, or None while the world acts by itself.
     current = None
 
     def __init__(self, world, main):
@@ -64,9 +65,10 @@ class Process:
 
     def go(self):
         if self.alive:
-            Process.current = self
+            before, Process.current = Process.current, self
             self.turn.release()
             self.rest.acquire()
+            Process.current = before
 
     def sleep(self, seconds):
         self.world.at(seconds, self.go)
@@ -374,7 +376,11 @@ class Party:
     def crash(self, seconds, with_nodes):
         """The program ends at once, maybe with the party's nodes, and somebody starts it again after a while."""
         if self.running:
-            self.process.kill()
+            if self.process is Process.current:
+                # Its own thread is about to raise `Killed`.
+                self.process.killed = True
+            else:
+                self.process.kill()
             if with_nodes:
                 self.lose_bitcoin(seconds)
                 self.lose_zenon(seconds)
@@ -440,6 +446,11 @@ class World:
         self.highest_price = 0.0
         self.price, self.floor, self.estimates = 1.0, 0.0, self.random.random() < 0.7
         self.poll_seconds, self.lost_answers, self.notes = 20, 0.0, []
+        # A program can die just before or after anything that it does with its node, its wallet, its signer or its
+        # record: whose can, at which of these moments, how many there have been, and who is answering the other one.
+        self.mortals, self.last_moments, self.moments, self.answering = [], set(), 0, None
+        # How many seconds it can take until somebody starts it again.
+        self.downtimes = [5, 60, 600, 1_800]
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
         self.funding_rate = None
         # All that somebody has offered, the fee of each refund, and the number of the last child.
@@ -588,11 +599,41 @@ class World:
 
     # What the programs find in the place of their surroundings.
 
+    def moment(self):
+        """One of the moments at which the program that is at work can die."""
+        party = self.answering or next((party for party in self.parties.values()
+                                        if party.process is not None and party.process is Process.current), None)
+        if party not in self.mortals or not party.running or party.process.killed:
+            return
+        self.moments += 1
+        if self.moments in self.last_moments:
+            with_nodes, seconds = self.random.random() < 0.5, self.random.choice(self.downtimes)
+            self.notes.append((self.now, party.name, "dies in the middle of its work", "with its nodes" * with_nodes))
+            party.crash(seconds, with_nodes)
+            raise Killed
+
+    def mortal(self, target, name):
+        """Has the program die before or after some of its calls of this function."""
+        original = getattr(target, name)
+
+        def call(one, *args, **options):
+            self.moment()
+            result = original(one, *args, **options)
+            self.moment()
+            return result
+        return patch.object(target, name, call)
+
     def ask(self, address, line, tls):
-        program = self.parties["counterparty"].listening
-        if program is None:
+        party = self.parties["counterparty"]
+        if party.listening is None:
             raise OSError("Connection refused")
-        response, _ = program.respond(line)
+        self.answering = party
+        try:
+            response, _ = party.listening.respond(line)
+        except Killed:
+            raise OSError("Connection reset") from None
+        finally:
+            self.answering = None
         if self.random.random() < self.lost_answers:
             raise OSError("The answer got lost")
         return response
@@ -633,4 +674,10 @@ class World:
             "os.fsync": Mock(),
         }.items():
             stack.enter_context(patch(target, value))
+        if self.mortals:
+            for target, names in ((BitcoinNode, ["call"]), (SwapRecord, ["update"]), (FakeSigner, ["__call__"]),
+                                  (Account, ["timestamp", "balance", "plasma", "observe", "lock", "find_lock", "unlock",
+                                             "reclaim"])):
+                for name in names:
+                    stack.enter_context(self.mortal(target, name))
         return stack

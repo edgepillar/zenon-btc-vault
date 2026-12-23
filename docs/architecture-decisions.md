@@ -508,14 +508,16 @@ Random swaps run in a [small world](../tests/lane_a_world.py) with a clock of
 its own, a price for a place in a block, and nodes that tell each other what
 they have. In [one kind](../tests/test_lane_a_world.py) both programs, their
 nodes and connections fail, prices jump, mempools are full, and both chains drop
-their last blocks. In the end both parties must have exchanged their sides or
-kept them. In another the machines are off for up to a day and a half, and
-nobody may pay miners much more than a place costs. In two others one party is
-hostile from the moment when both have signed. It gives what it can sign to whom
-it likes, when that hurts most, while the price rises up to fourfold, and up to
-tenfold where a miner's node is the depositor's peer. The other party must keep
-one side. The programs from before the last of the rules above lose about one in
-25 of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
+their last blocks. A program can also die just before or after anything that it
+does with its node, wallet, signer or record, and so can the honest one against
+a hostile party. In the end both parties must have exchanged their sides or kept
+them. In another the machines are off for up to a day and a half, and nobody may
+pay miners much more than a place costs. In two others one party is hostile from
+the moment when both have signed. It gives what it can sign to whom it likes,
+when that hurts most, while the price rises up to fourfold, and up to tenfold
+where a miner's node is the depositor's peer. The other party must keep one
+side. The programs from before the last of the rules above lose about one in 25
+of the swaps with a hostile counterparty. CI plays 2,000 swaps of each kind,
 always the same ones.
 
 On the public Signet the programs have been through a swap in which
