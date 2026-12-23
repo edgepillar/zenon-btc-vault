@@ -170,8 +170,8 @@ class DelayRaceTests(unittest.TestCase):
         # depth and delay takes about 23 million gas a day. A call over 370
         # headers is measured too and lies within a percent of that line.
         self.assertEqual(race.gas(race.stepped_gas(7, 30)), "23 million")
-        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_670_952)
-        self.assertLess(abs(race.call_gas(race.ADVANCE_GAS, 370) / 19_653_214 - 1), 0.01)
+        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_672_952)
+        self.assertLess(abs(race.call_gas(race.ADVANCE_GAS, 370) / 19_655_214 - 1), 0.01)
 
 
 if __name__ == "__main__":

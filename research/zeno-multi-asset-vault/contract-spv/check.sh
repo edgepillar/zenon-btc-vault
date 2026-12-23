@@ -18,7 +18,9 @@ fetch_zeno "$work"
 # lets the harness send a call of more than 8,192 bytes as Settlement takes
 # one, as a chunked input. They leave execution and metering unchanged. The
 # fourth is part of the module: it gives a contract 96 KiB for its payload
-# instead of 8 KiB.
+# instead of 8 KiB, and a stack of 128 KiB instead of 32 KiB. The runtime
+# writes a call's frame at address 0, so a longer one than the stack would
+# overwrite the module's constants, which follow it.
 git -C "$work/zeno/zeno-executor" reset --quiet --hard
 git -C "$work/zeno/zeno-executor" clean -fdq
 git -C "$work/zeno/zeno-executor" apply "$research/contract-spv/harness/zeno-executor-momentum.patch"

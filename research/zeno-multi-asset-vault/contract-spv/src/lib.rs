@@ -151,9 +151,9 @@ pub const MAX_HEADERS: u32 = 370;
 /// outweighing the best tip, and a call reaches higher again.
 const EDGE: u32 = MAX_HEADERS - MAX_ADVANCE;
 
-/// Room for the hashes of the headers that a call presents. A module has 32
-/// KiB of stack, too little for `MAX_HEADERS` of them, so they take static
-/// memory, which every call finds cleared.
+/// Room for the hashes of the headers that a call presents. The SDK's 32 KiB
+/// of stack do not hold `MAX_HEADERS` of them, so they take static memory,
+/// which every call finds cleared.
 struct Room(UnsafeCell<[[u8; 32]; MAX_HEADERS as usize]>);
 
 // SAFETY: a module runs on one thread.
