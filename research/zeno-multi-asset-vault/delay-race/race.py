@@ -11,29 +11,36 @@ the whole delay. A checkpoint on the branch needs `CHECKPOINT_DEPTH + 1`
 private blocks, 8 in the fixture. A forged refund needs 7: the refund block
 and its six descendants.
 
-The miner here follows one simple strategy. It withholds every block it
-finds and restarts its branch from the public tip whenever the public chain
-gets ahead. It proposes as soon as its branch holds enough blocks. Every
-block that it mines during the campaign is forfeited: the blocks of the
-branches that it abandons, and those of the winning branch, which the vault
-follows but the public chain orphans. Other strategies may do better, so
-the figures bound from above the time and the rewards that a capture needs.
+The miner here plays as well as it can. At any time it may give up its
+branch and start another one at the public tip, also if it goes on with one
+that has fallen behind for a while. `best` finds the strategy that captures
+soonest on average, and the one that loses the fewest blocks. A block is lost
+if its branch is given up while it is not ahead, or wins, since the public
+chain then orphans it. A branch that is ahead can be published instead,
+which returns its rewards. So no other strategy does better in this model.
 
-The model also favours the miner:
+The model favours the miner:
 
 - Blocks arrive as a Poisson process, one every ten minutes on average.
   Each is the miner's with probability `q`, and every block carries the same
   work.
 - The miner wins ties, because the standing relayer answers only a strictly
   heavier chain.
-- Relayers present the public chain as soon as it is heavier than a best
-  tip that their node's chain does not hold, as the standing relayer does,
-  so a relayer's response time shortens the delay below the one modelled
-  here. A recent delivery must prove the claim's anchor, so the branch that
-  races is the one that holds it.
+- A branch may stay behind for any time. In the vault the public chain's own
+  proposals would pass their delay meanwhile, and end the branch.
 
-Within this model the figures are exact. `tests/test_delay_race.py` checks
-them against a simulation.
+It favours the vault in one point. Relayers present the public chain as soon
+as it is heavier than a best tip that their node's chain does not hold, as
+the standing relayer does, so a relayer's response time shortens the delay
+below the one modelled here. A recent delivery must prove the claim's anchor,
+so the branch that races is the one that holds it.
+
+A pool with more than a third of the hashrate can also gain by holding its
+blocks back at first, which this does not count. For such a pool the time
+says more than the lost rewards.
+
+`tests/test_delay_race.py` checks the figures against a simulation of the
+strategies that `best` finds.
 
 Usage, from the repository root:
     python3 -B research/zeno-multi-asset-vault/delay-race/race.py
@@ -144,55 +151,104 @@ def window(q, lead, blocks):
     return Window(held, held_private, lost, lost_private, lost_time)
 
 
+def catch_up(q, behind, end):
+    """The chance that a branch `behind` blocks behind draws level before it
+    is `end` blocks behind, and the blocks expected until either."""
+    if behind >= end:
+        return 0.0, 0.0
+    ratio = q / (1 - q)
+    lost = (1 - ratio ** behind) / (1 - ratio ** end)
+    return 1 - lost, (behind - end * lost) / (2 * q - 1)
+
+
 @dataclass(frozen=True)
-class Campaign:
-    # The chance that one branch captures, and the expected blocks that the
-    # miner mines and the block intervals that pass on one branch.
-    chance: float
-    private: float
-    time: float
+class Strategy:
+    """The best strategy for one aim. `cost` is the expected price of one
+    capture: block intervals, or blocks that the miner loses. While its
+    branch holds fewer than `needed` blocks the miner goes on with it at each
+    of the `stays`, its own and the public blocks since the fork. Later it
+    gives up when it is `end` blocks behind."""
 
-    @property
-    def days(self):
-        return self.time / self.chance * BLOCK_SECONDS / 86400
-
-    @property
-    def forfeited_btc(self):
-        return self.private / self.chance * BLOCK_REWARD_BTC
+    cost: float
+    stays: frozenset
+    end: int
 
 
-def campaign(q, needed, blocks):
-    """One branch of the restarting miner, which needs `needed` private
-    blocks and a delay in which `blocks` blocks are expected."""
+def best(q, needed, blocks, *, soonest):
+    """The strategy that captures soonest on average, or the one that loses
+    the fewest blocks. The miner needs `needed` private blocks and a delay in
+    which `blocks` blocks are expected.
+
+    A capture is worth a prize, and the best strategy for a prize is found
+    from the end backwards. What that strategy costs per capture is the next
+    prize, until no strategy is worth more than it costs."""
     p = 1 - q
-    windows = {}
-    chance = private = time = 0.0
-    # (miner's blocks, public blocks) on the branch, while it is not behind.
-    paths = {(0, 0): 1.0}
-    while paths:
-        moved = {}
-        for (mine, theirs), reach in paths.items():
-            if mine + 1 == needed:
-                lead = needed - theirs
-                if lead not in windows:
-                    windows[lead] = window(q, lead, blocks)
-                outcome = windows[lead]
-                weight = reach * q
-                chance += weight * outcome.held
-                private += weight * (needed * (outcome.held + outcome.lost)
-                                     + outcome.held_private + outcome.lost_private)
-                time += weight * (needed + theirs + outcome.held * blocks + outcome.lost_time)
-            else:
-                moved[(mine + 1, theirs)] = moved.get((mine + 1, theirs), 0.0) + reach * q
-            if theirs + 1 <= mine:
-                moved[(mine, theirs + 1)] = moved.get((mine, theirs + 1), 0.0) + reach * p
-            else:
-                # The public chain gets ahead: the miner abandons the branch.
-                weight = reach * p
-                private += weight * mine
-                time += weight * (mine + theirs + 1)
-        paths = moved
-    return Campaign(chance, private, time)
+    # What a block costs, on average and when it is the public chain's.
+    share, theirs = (1.0, 1.0) if soonest else (q, 0.0)
+    windows = [window(q, lead, blocks) for lead in range(needed + 1)]
+    spent = [w.held * blocks + w.lost_time if soonest else w.held_private + w.lost_private for w in windows]
+
+    def plan(prize, stays=None):
+        """The chance and the cost of the best strategy for a prize, and
+        where it gives up. It adds the states in which it goes on to `stays`."""
+        # With enough blocks, a branch that is behind has to draw level, and then to hold that for the delay. If it
+        # falls behind again, it may draw level again.
+        level, top = windows[0], None
+        for end in range(1, 400):
+            chance, steps = catch_up(q, 1, end)
+            again = 1 - level.lost * chance
+            wins, costs = level.held / again, (spent[0] + level.lost * steps * share) / again
+            worth = chance * (prize * wins - costs) - steps * share
+            if top is None or worth > top[0]:
+                top = worth, end, wins, costs
+            elif end > top[1] + 40:
+                break
+        _, end, wins, costs = top
+        # The chance of a capture and the expected cost, by the public blocks, for a branch with one block more.
+        ahead = [catch_up(q, behind, end) for behind in range(end + 1)]
+        ahead = [(chance * wins, steps * share + chance * costs) for chance, steps in ahead]
+        chances = [w.held + w.lost * ahead[1][0] for w in reversed(windows)] + [chance for chance, _ in ahead[1:]]
+        outlay = [cost + w.lost * ahead[1][1] for w, cost in zip(reversed(windows), reversed(spent))]
+        outlay += [cost for _, cost in ahead[1:]]
+        for a in range(needed - 1, -1, -1):
+            chance = cost = 0.0
+            # So far behind that the miner gives up a branch with one block more, it gives up this one as well.
+            while chances and chances[-1] == outlay[-1] == 0:
+                chances.pop()
+                outlay.pop()
+            if not chances:
+                return 0.0, 0.0, end
+            for b in range(len(chances) - 1, -1, -1):
+                if a == b == 0:
+                    # If the public chain finds the first block, the miner starts from that.
+                    chance = cost = 0.0
+                chance = q * chances[b] + p * chance
+                cost = q * (outlay[b] + 1) + p * (cost + theirs)
+                # A branch that is ahead gets its rewards back when the miner publishes it.
+                returned = float(a) if a > b and not soonest else 0.0
+                if prize * chance - cost <= returned and a + b:
+                    chance, cost = 0.0, -returned
+                elif stays is not None:
+                    stays.add((a, b))
+                chances[b], outlay[b] = chance, cost
+        return chances[0], outlay[0], end
+    prize = 1e300
+    chance, cost, _ = plan(prize)
+    while chance > 0 and cost / chance < prize * (1 - 1e-9):
+        prize = cost / chance
+        chance, cost, _ = plan(prize)
+    # A little more than the capture costs, so that rounding does not end the strategy at once.
+    stays = set()
+    _, _, end = plan(prize * (1 + 1e-9), stays)
+    return Strategy(prize, frozenset(stays), end)
+
+
+def days_until(strategy):
+    return strategy.cost * BLOCK_SECONDS / 86400
+
+
+def lost_btc(strategy):
+    return strategy.cost * BLOCK_REWARD_BTC
 
 
 def significant(value):
@@ -222,8 +278,11 @@ def btc(value):
 
 
 def cell(q, needed, momentums):
-    result = campaign(q, needed, expected_blocks(momentums))
-    return f"{days(result.days)}, {btc(result.forfeited_btc)}"
+    """The shortest expected time until a capture, and the fewest rewards
+    that one can cost. Two different strategies reach them."""
+    blocks = expected_blocks(momentums)
+    return (f"{days(days_until(best(q, needed, blocks, soonest=True)))}, "
+            f"{btc(lost_btc(best(q, needed, blocks, soonest=False)))}")
 
 
 def deepest_delay(depth):

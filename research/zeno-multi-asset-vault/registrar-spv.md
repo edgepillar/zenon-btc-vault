@@ -391,67 +391,79 @@ seven blocks, as [Racing the delays](#racing-the-delays) shows.
 
 | Parameter | Fixture | What a mainnet value must cover |
 | --- | ---: | --- |
-| Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the probe, so `D` prices that attack. In the SPV-checked vault a deeper `D` makes a racing miner build a longer branch: with a four-hour delay, a 30 percent pool needs about 1.3 years and 66,000 BTC at depth 23 instead of 15 days and 2,100 BTC at depth 7. A relayer that proposes after every delay leaves room for depth 160 with a one-hour delay, where a 40 percent pool needs about 21 years and 1.4 million BTC. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
-| Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. At six hours a 30 percent pool needs about 58 days and 7,900 BTC of forfeited rewards to capture the checkpoint, and a 40 percent pool about 2.4 days and 440 BTC. |
+| Checkpoint depth `D` | 7 | Forging `D + 1` blocks captures the probe, so `D` prices that attack. In the SPV-checked vault a deeper `D` makes a racing miner build a longer branch: with a four-hour delay, a 30 percent pool needs about 360 days or 40,000 BTC at depth 23 instead of 15 days or 1,500 BTC at depth 7. A relayer that proposes after every delay leaves room for depth 160 with a one-hour delay, where a 40 percent pool needs about 5 years or 170,000 BTC. Recent evidence carries at least `D` headers, so a deep `D` leaves less room for proofs. |
+| Checkpoint delay | 30 Momentums | Long enough that a private branch rarely stays as heavy as the public chain for all of it, and short enough for the checkpoint to keep pace, since it moves at most 48 blocks per delay. At six hours a 30 percent pool needs about 56 days or 5,400 BTC of lost rewards to capture the checkpoint, and a 40 percent pool about 2.4 days or 290 BTC. |
 | Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and within the delivery delay once it is heavier than a best tip that it does not hold. The standing relayer does both. |
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
-| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days and 15,000 BTC. |
+| Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days or 10,000 BTC. |
 | Move delay | 18 Momentums | One relayer interval and a call after each finalization, so the public chain outweighs a branch that tied it at the payload's edge before the wait ends. Shorter than the checkpoint delay, so one proposal at a time leaves deliveries room between moves; a refund that side-by-side proposals hold back takes the final delivery once the checkpoint passes it. |
 | Header time limits | After the checkpoint's median time past and at most 2 hours after the Momentum's time | Bitcoin's own lower bound and Bitcoin Core's upper one. A forged time at the end of a period then eases the next target only by the time that the forger waits, about 7 percent a day, and at a steady block rate hardens it by at most about 10 percent. A deployment pins its checkpoint's ancestors' times and their median time past, the first floor, which must not exceed the true one; `CheckpointPin::derive` takes them from the real headers. |
 | Minimum work per call | The call's confirmations at the checkpoint's difficulty | A rule rather than a number, so blocks that a forger's wait made easier do not count. After a real drop a call needs more blocks until the checkpoint passes the retarget: after 3 July 2021, ten instead of seven for a refund and three instead of two for an admission. |
 
 #### Racing the delays
 
-The two-step advance and the delivery delay make a miner race the public
-chain. [`race.py`](delay-race/race.py) prices that race for a miner with a
-share of the hashrate that follows one simple strategy. It withholds the
-blocks it finds on a private branch from the public tip and shows them only
-to the vault. It restarts the branch whenever the public chain gets ahead,
-and it proposes a checkpoint as soon as the branch holds `D + 1` blocks.
-The proposal is finalized if the branch stays at least as heavy as the
-public chain for the whole checkpoint delay. The standing relayer answers
-only a strictly heavier chain, so the miner wins ties. Every block that the
-miner mines during the campaign is forfeited: the blocks of the branches it
-abandons, and those of the winning branch, which the vault then follows but
-the public chain orphans. Blocks arrive every ten minutes on average, all
-with the same work, and relayers answer as soon as the public chain is
-heavier. Within that model the figures are exact. The standing relayer
-reads the vault at least once per interval, at most two minutes, even while
-it waits out a delay, and its answer then takes a call to land, so a delay
-protects only for what is left of it after that. The five-minute row barely
-depends on its delay: with none, a 10 percent pool still needs about 3
-years and 49,000 BTC, because the `D + 1` private blocks set it. A reaction
-of three minutes turns the hour's 12 years and 190,000 BTC for that pool
-into 11 years and 170,000 BTC. An advance over a heavier chain succeeds
-whether or not it proposes a block, and a changed best tip starts the
-relayer's next round, so against a forged refund the relayer presents its
-chain at once, even while its own proposal waits out its delay. A spent gas
-budget does not withhold it. The ten-minute delivery row barely depends on
-its delay either: with none, a 10 percent pool still needs about 330 days
-and 15,000 BTC instead of 360 days and 16,000 BTC.
-[`test_delay_race.py`](../../tests/test_delay_race.py) checks them against
-a simulation and requires the committed [`report.txt`](delay-race/report.txt).
-Another strategy may do better, so each entry bounds from above the
-expected time until a capture, if the miner keeps trying, and the rewards
-that it forfeits, at 3.14 BTC a block.
+The two-step advance and the delivery delay make a miner race the public chain.
+[`race.py`](delay-race/race.py) prices that race for a miner with a share of the
+hashrate that plays as well as it can. It keeps the blocks that it finds on a
+private branch and shows them only to the vault. As soon as the branch holds
+`D + 1` blocks and is at least as heavy as the public chain, it proposes a
+checkpoint, and that is finalized if the branch stays so for the whole
+checkpoint delay. The standing relayer answers only a strictly heavier chain, so
+the miner wins ties. At any time the miner may give the branch up and start
+again at the public tip, or go on with one that has fallen behind.
+
+A block is lost if its branch wins, which the vault then follows but the public
+chain orphans, or if the miner gives the branch up while it is not ahead. A
+branch that is ahead can be published instead, which returns its rewards. Blocks
+arrive every ten minutes on average, all with the same work, and relayers answer
+as soon as the public chain is heavier. The script finds two strategies by
+dynamic programming, the one that captures soonest on average and the one that
+loses the fewest rewards, at 3.14 BTC a block. Each entry below has the time of
+the first and the loss of the second. In this model no strategy does better.
+[`test_delay_race.py`](../../tests/test_delay_race.py) checks the figures
+against a simulation and against a second way to compute them, and requires the
+committed [`report.txt`](delay-race/report.txt).
+
+Until 23 December 2026 this section priced a miner that restarted whenever the
+public chain got ahead and never published a branch. It called that a bound from
+above, and still advised to keep the value of a checkpoint below it. The figures
+now are up to eight times lower.
+
+A pool with more than a third of the hashrate can also earn more than its share
+by holding blocks back, as selfish mining does. The BTC figures do not count
+that, so for such a pool the time says more.
+
+The standing relayer reads the vault at least once per interval, at most two
+minutes, even while it waits out a delay, and its answer then takes a call to
+land, so a delay protects only for what is left of it after that. The
+five-minute row depends little on its delay: with none, a 10 percent pool still
+needs about 350 days or 16,000 BTC, because the `D + 1` private blocks set it. A
+reaction of three minutes turns the hour's 8.3 years or 140,000 BTC for that
+pool into 7.5 years or 120,000 BTC. An advance over a heavier chain succeeds
+whether or not it proposes a block, and a changed best tip starts the relayer's
+next round, so against a forged refund the relayer presents its chain at once,
+even while its own proposal waits out its delay. A spent gas budget does not
+withhold it. The ten-minute delivery row depends little on its delay either:
+with none, a 10 percent pool still needs about 120 days or 5,300 BTC instead of
+170 days or 7,500 BTC.
 
 | Checkpoint delay | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 5 minutes (30 Momentums) | 3 years, 50,000 BTC | 11 days, 960 BTC | 1.1 days, 150 BTC | 8.1 hours, 61 BTC | 5.5 hours, 46 BTC |
-| 1 hour (360 Momentums) | 12 years, 190,000 BTC | 25 days, 2,200 BTC | 1.9 days, 260 BTC | 11 hours, 85 BTC | 7.4 hours, 63 BTC |
-| 2 hours (720 Momentums) | 99 years, 1.6 million BTC | 88 days, 7,900 BTC | 3.8 days, 520 BTC | 17 hours, 130 BTC | 10 hours, 86 BTC |
-| 4 hours (1,440 Momentums) | 12,000 years, over 21 million BTC | 3.6 years, 120,000 BTC | 15 days, 2,100 BTC | 1.4 days, 250 BTC | 17 hours, 140 BTC |
-| 6 hours (2,160 Momentums) | over a million years, over 21 million BTC | 53 years, 1.7 million BTC | 58 days, 7,900 BTC | 2.4 days, 440 BTC | 1 day, 210 BTC |
+| 5 minutes (30 Momentums) | 1.1 years, 19,000 BTC | 5.2 days, 470 BTC | 17 hours, 96 BTC | 6 hours, 45 BTC | 4.3 hours, 36 BTC |
+| 1 hour (360 Momentums) | 8.3 years, 140,000 BTC | 19 days, 1,700 BTC | 1.6 days, 210 BTC | 10 hours, 66 BTC | 6.7 hours, 49 BTC |
+| 2 hours (720 Momentums) | 84 years, 1.4 million BTC | 77 days, 7,000 BTC | 3.5 days, 420 BTC | 16 hours, 90 BTC | 9.7 hours, 64 BTC |
+| 4 hours (1,440 Momentums) | 11,000 years, over 21 million BTC | 3.3 years, 110,000 BTC | 15 days, 1,500 BTC | 1.3 days, 170 BTC | 16 hours, 100 BTC |
+| 6 hours (2,160 Momentums) | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
 
-The fixture's 30 Momentums let a 30 percent pool capture the checkpoint in
-about a day for about 150 BTC. A longer delay raises the price, but the
-checkpoint moves at most 48 blocks per delay, which Bitcoin mines in eight
-hours on average. With a delay of eight hours or more, the checkpoint falls
-ever further behind the chain, and new fundings and refunds lie beyond the
-headers that a payload can carry. Six hours leaves a quarter of the
-checkpoint's pace as slack. There a 30 percent pool needs about 58 days and
-7,900 BTC, and a 40 percent pool about 2.4 days and 440 BTC.
+The fixture's 30 Momentums let a 30 percent pool capture the checkpoint in about
+17 hours or for about 96 BTC. A longer delay raises the price, but the
+checkpoint moves at most 48 blocks per delay, which Bitcoin mines in eight hours
+on average. With a delay of eight hours or more, the checkpoint falls ever
+further behind the chain, and new fundings and refunds lie beyond the headers
+that a payload can carry. Six hours leaves a quarter of the checkpoint's pace as
+slack. There a 30 percent pool needs about 56 days or 5,400 BTC, and a 40
+percent pool about 2.4 days or 290 BTC.
 
 A deeper checkpoint makes the branch longer, but every recent proof
 carries at least `D` headers. Before a finalization, a recent proof can need
@@ -469,19 +481,19 @@ headers:
 
 | Checkpoint depth | Checkpoint delay | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 7 | 6 hours (2,160 Momentums) | 28 million | over a million years, over 21 million BTC | 53 years, 1.7 million BTC | 58 days, 7,900 BTC | 2.4 days, 440 BTC | 1 day, 210 BTC |
-| 31 | 6 hours (2,160 Momentums) | 35 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 20 years, 1 million BTC | 14 days, 2,500 BTC | 2.8 days, 570 BTC |
-| 55 | 6 hours (2,160 Momentums) | 43 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2,200 years, over 21 million BTC | 60 days, 11,000 BTC | 5.8 days, 1,200 BTC |
-| 79 | 6 hours (2,160 Momentums) | 50 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 220,000 years, over 21 million BTC | 230 days, 42,000 BTC | 10 days, 2,100 BTC |
-| 103 | 3 hours 30 minutes (1,260 Momentums) | 55 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 1.6 years, 110,000 BTC | 15 days, 3,100 BTC |
-| 123 | 10 minutes (60 Momentums) | 58 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.1 years, 210,000 BTC | 19 days, 4,000 BTC |
+| 7 | 6 hours (2,160 Momentums) | 28 million | over a million years, over 21 million BTC | 50 years, 1.6 million BTC | 56 days, 5,400 BTC | 2.4 days, 290 BTC | 1 day, 150 BTC |
+| 31 | 6 hours (2,160 Momentums) | 35 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 14 years, 580,000 BTC | 11 days, 1,000 BTC | 2.5 days, 270 BTC |
+| 55 | 6 hours (2,160 Momentums) | 43 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 1,200 years, over 21 million BTC | 41 days, 3,600 BTC | 4.6 days, 430 BTC |
+| 79 | 6 hours (2,160 Momentums) | 50 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 92,000 years, over 21 million BTC | 130 days, 12,000 BTC | 7.5 days, 630 BTC |
+| 103 | 3 hours 30 minutes (1,260 Momentums) | 55 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 250 days, 23,000 BTC | 9.3 days, 790 BTC |
+| 123 | 10 minutes (60 Momentums) | 58 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 260 days, 26,000 BTC | 8.8 days, 880 BTC |
 
-At depth 123 with a ten-minute delay, a 40 percent pool needs about 3.1
-years and 210,000 BTC, and a 45 percent pool about 19 days and 4,000 BTC.
-Every recent proof then carries at least 123 headers, whose checks alone
-cost about 6.2 million gas, and relayers have ten minutes to answer a
-proposal. With whole 80-byte headers the same bound stopped at depth 47,
-where a 40 percent pool needed only about 15 days and 2,800 BTC.
+At depth 123 with a ten-minute delay, a 40 percent pool needs about 260 days or
+26,000 BTC, and a 45 percent pool about 8.8 days or 880 BTC. Every recent proof
+then carries at least 123 headers, whose checks alone cost about 6.2 million
+gas, and relayers have ten minutes to answer a proposal. With whole 80-byte
+headers the same bound stopped at depth 47, where a 40 percent pool would need
+only about 6.6 days or 810 BTC.
 
 A relayer that proposes again after every finalization, as the first
 instance does, keeps the checkpoint closer to the tip. Before a
@@ -491,10 +503,10 @@ more relaying:
 
 | Checkpoint delay | Checkpoint depth | Relaying gas a day | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 hour (360 Momentums) | 160 | 460 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 21 years, 1.4 million BTC | 40 days, 8,000 BTC |
-| 2 hours (720 Momentums) | 148 | 220 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 13 years, 870,000 BTC | 33 days, 6,800 BTC |
-| 3 hours (1,080 Momentums) | 136 | 150 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 8.1 years, 540,000 BTC | 28 days, 5,700 BTC |
-| 4 hours (1,440 Momentums) | 124 | 110 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5 years, 330,000 BTC | 23 days, 4,800 BTC |
+| 1 hour (360 Momentums) | 160 | 460 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5 years, 170,000 BTC | 18 days, 1,500 BTC |
+| 2 hours (720 Momentums) | 148 | 220 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 3.9 years, 130,000 BTC | 17 days, 1,400 BTC |
+| 3 hours (1,080 Momentums) | 136 | 150 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2.8 years, 92,000 BTC | 15 days, 1,200 BTC |
+| 4 hours (1,440 Momentums) | 124 | 110 million | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 2 years, 65,000 BTC | 14 days, 1,100 BTC |
 
 An advance holds at most 185 headers, so at depth 160 one move covers at
 most 25 blocks, about four times the six that Bitcoin mines in an hour on
@@ -515,34 +527,37 @@ propose one block above the relayer's just before its delay ended and so
 put off every move by up to a delay, which at those depths would let a
 recent proof outgrow one payload.
 
-A forged refund needs seven private blocks and the delivery delay, which
-does not limit how fast the checkpoint moves. The model counts only
-branches that stay at least as heavy as the public chain for the whole
-delay. The vault requires that of every recent delivery: once a relayer
-presents the heavier public chain, the branch must hold the best tip for a
-whole delay again before it delivers. The model's miner restarts from the
-public tip when it falls behind, while a real one may keep a branch that
-fell a few blocks behind, which can cost it somewhat less than the table.
+A forged refund needs seven private blocks and the delivery delay, which does
+not limit how fast the checkpoint moves. The model counts only branches that
+stay at least as heavy as the public chain for the whole delay. The vault
+requires that of every recent delivery: once a relayer presents the heavier
+public chain, the branch must hold the best tip for a whole delay again before
+it delivers.
 
 | Delivery delay | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 10 minutes (60 Momentums) | 360 days, 16,000 BTC | 6 days, 540 BTC | 20 hours, 110 BTC | 6.8 hours, 51 BTC | 4.7 hours, 40 BTC |
-| 1 hour (360 Momentums) | 3.7 years, 61,000 BTC | 14 days, 1,300 BTC | 1.4 days, 190 BTC | 9.6 hours, 72 BTC | 6.5 hours, 55 BTC |
-| 6 hours (2,160 Momentums) | 670,000 years, over 21 million BTC | 34 years, 1.1 million BTC | 48 days, 6,500 BTC | 2.3 days, 410 BTC | 23 hours, 200 BTC |
-| 24 hours (8,640 Momentums) | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5,200 years, over 21 million BTC | 85 days, 15,000 BTC | 6.8 days, 1,400 BTC |
+| 10 minutes (60 Momentums) | 170 days, 7,500 BTC | 3.5 days, 310 BTC | 14 hours, 79 BTC | 5.4 hours, 40 BTC | 3.9 hours, 33 BTC |
+| 1 hour (360 Momentums) | 2.8 years, 47,000 BTC | 11 days, 1,000 BTC | 1.2 days, 160 BTC | 8.8 hours, 58 BTC | 6 hours, 44 BTC |
+| 6 hours (2,160 Momentums) | 640,000 years, over 21 million BTC | 33 years, 1.1 million BTC | 47 days, 4,500 BTC | 2.2 days, 280 BTC | 23 hours, 150 BTC |
+| 24 hours (8,640 Momentums) | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5,200 years, over 21 million BTC | 85 days, 10,000 BTC | 6.8 days, 1,100 BTC |
 
 A long delivery delay prices a single forged refund higher, but a captured
-checkpoint lets its miner forge every refund without a race. The
-checkpoint's price therefore bounds what all the vaults that rely on it may
-hold. With a one-hour delay at depth 160, relayed after every delay for
-about 460 million gas a day, a 40 percent pool needs about 21 years and 1.4
-million BTC; with whole headers the same cadence reached only depth 83 and
-26,000 BTC. A pool with 45 percent still needs only about 40 days and 8,000
-BTC there, and no depth and delay within these bounds, even with a delay of
-a few minutes, price its capture above about 9,500 BTC. A mainnet
-deployment must keep the value that depends on one checkpoint below the
-price for the largest share that it guards against, or add a defense that
-does not rest on the delays and the depth.
+checkpoint lets its miner forge every refund without a race. The checkpoint's
+price therefore bounds what all the vaults that rely on it may hold. With a
+one-hour delay at depth 160, relayed after every delay for about 460 million gas
+a day, a 40 percent pool needs about 5 years or 170,000 BTC; with whole headers
+the same cadence would reach only depth 83, and 55 days or 5,600 BTC. A pool
+with 45 percent needs only about 18 days or 1,500 BTC there, and no depth and
+delay within these bounds, even with a delay of a few minutes, price its capture
+above about 1,600 BTC. A mainnet deployment must keep the value that depends on
+one checkpoint below the price for the largest share that it guards against, or
+add a defense that does not rest on the delays and the depth.
+
+A branch that reaches the payload's edge first need not hold the delay any more,
+since the public chain cannot outweigh it there. That can spare a miner a part
+of the race. Without any delay a capture at depth 160 takes a 40 percent pool
+about 3.4 years or 120,000 BTC, and a 45 percent pool about 15 days or 1,400
+BTC, so the prices lie between these and the table's.
 
 ## In-contract verification or a proof-carrying path
 
@@ -1795,12 +1810,12 @@ early delivery or finalization fails before the evidence is read, at 12 and
   stays as heavy as the public chain for the whole checkpoint delay, so the
   delay must cover the relayers' response time.
   [Racing the delays](#racing-the-delays) prices a capture by a 40 percent
-  pool at about 210,000 BTC at depth 123 when the checkpoint moves 48 blocks
-  at a time, and at about 1.4 million BTC at depth 160 when relayers move it
+  pool at about 26,000 BTC at depth 123 when the checkpoint moves 48 blocks
+  at a time, and at about 170,000 BTC at depth 160 when relayers move it
   after every one-hour delay, for about 460 million gas a day. A 45 percent
-  pool needs at most about 9,500 BTC. The value that depends on one
-  checkpoint must stay below the price for the largest share it guards
-  against, unless another defense joins the delays.
+  pool needs only about 1,600 BTC, whatever the depth and delay. The value
+  that depends on one checkpoint must stay below the price for the largest
+  share it guards against, unless another defense joins the delays.
 - A freshness bound against a stale view. The delivery delay is in place,
   but its tests need the harness patches until
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)
