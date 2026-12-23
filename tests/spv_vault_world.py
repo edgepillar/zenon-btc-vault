@@ -226,6 +226,9 @@ class Relayed:
         self.alerts, self.story, self.calls = [], [], {RELAYER: [], STRANGER: [], OWNER: []}
         self.loop, self.restarts, self.budget, self.storage_alert = None, 0, None, None
         self.paused, self.parameters, self.reach = False, parameters, parameters.most
+        # The Momentum at which a pause ends by itself, if Settlement names one, and whether the last view said that
+        # Settlement takes no calls.
+        self.until, self.told = None, False
 
     @property
     def edge(self):
@@ -310,14 +313,17 @@ class Relayed:
         pause = self.random.uniform
         if op == "view":
             self.pass_time(pause(0, 3))
-            view, self.seen = self.read, self.read
+            view, self.seen, self.told = self.read, self.read, self.paused
+            closed = {"closed": {"reason": "a pause", **({} if self.until is None else {"until": self.until})}}
+            domain = closed if self.paused else {}
             self.pass_time(pause(0, 2))
-            return {**view, "momentum": self.vault.momentum}
+            return {**view, "momentum": self.vault.momentum, "domain": domain}
         if op == "decide":
             self.pass_time(pause(0, 5))
             self.decision = self.decide(asked["args"])
             return self.decision
         if op == "submit":
+            assert not self.told, "the relayer calls although Settlement takes no calls"
             self.pass_time(pause(5, 20))
             unchanged = self.read is self.seen
             receipt = self.call(RELAYER, asked["method"], proof=bytes.fromhex(asked["evidence"]))
@@ -499,7 +505,11 @@ class World(Relayed):
             self.forger()
         self.paused, self.pauses = True, self.pauses + 1
         self.note("nobody can call the vault")
-        self.at(self.random.uniform(CLAIM_LIFE * MOMENTUM + 10, 2_700), self.resume)
+        length = self.random.uniform(CLAIM_LIFE * MOMENTUM + 10, 2_700)
+        # A paused status names no end, and the administrator can lift a pause of submissions before its own.
+        ends = self.random.choice([None, 1, 1, 2])
+        self.until = None if ends is None else int((self.now + length * ends) // MOMENTUM) + 1
+        self.at(length, self.resume)
 
     def resume(self):
         if self.paused:

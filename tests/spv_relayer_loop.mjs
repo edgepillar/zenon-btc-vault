@@ -24,7 +24,9 @@ await relay({
   view: async () => {
     const view = await ask("view")
     const proposals = view.proposals.map((proposal) => ({ ...proposal, momentum: BigInt(proposal.momentum) }))
-    return { ...view, momentum: BigInt(view.momentum), late: BigInt(view.late), proposals }
+    const { closed } = view.domain
+    const domain = closed?.until === undefined ? view.domain : { closed: { ...closed, until: BigInt(closed.until) } }
+    return { ...view, momentum: BigInt(view.momentum), late: BigInt(view.late), proposals, domain }
   },
   decide: (args) => ask("decide", { args }),
   submit: async ({ method, evidence }) => {
