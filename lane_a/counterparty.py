@@ -30,7 +30,7 @@ from lane_a.swap import (
     BITCOIN_PEERS, FEE_CHILD_VSIZE, PAYOUT_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault, WalletClosed,
     ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding, failure,
     first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private, require_in_step,
-    transaction_id, version_to_send,
+    require_key, transaction_id, version_to_send,
 )
 from lane_a.timing import NotYet, require_by_now, require_disclosure_window
 from mock_release import Withdrawal
@@ -410,6 +410,9 @@ class Counterparty:
         if self.record.get("payout") is None:
             return self.reclaim(self.record.get("gave_up") or "The secret was lost in a restart")
         self.prepare()
+        # The fee child spends the payout's output, whose key only this node's wallet has.
+        address = self.rpc.call("decodescript", self.record["payout_script"])["address"]
+        require_key(self.rpc, WALLET, address, "the payout's output")
         return self.pay_out()
 
     def serve(self):

@@ -350,6 +350,31 @@ class DepositorTests(DepositorTestCase):
                       self.empty_the_disk, lambda: self.bitcoin.mine(refund(FIRST_FEE))]
         self.assertEqual(self.program().run()["txid"], refund(FIRST_FEE))
 
+    def test_a_claim_whose_notes_a_full_disk_lost_keeps_the_refund_back(self):
+        """The program claims while its disk is full, so its notes of that stay in memory. Then the machine stops, and
+        the node loses the payout from its mempool."""
+        self.steps = [lambda: (self.pay_out(), self.mature(), self.fill_the_disk()),
+                      Mock(side_effect=KeyboardInterrupt)]
+        with self.assertRaises(KeyboardInterrupt):
+            self.program().run()
+        self.assertFalse(self.zenon.open)
+        self.empty_the_disk()
+        self.bitcoin.mempool.clear()
+        record = self.reopened()
+        self.assertEqual((record.get("claimed"), record.get("revealed")), (None, None))
+        # The lock is gone before its expiry, so the ZNN are here already. The payout's block shows that.
+        self.steps = [None, None, lambda: self.bitcoin.mine(PAYOUT_TXID), lambda: self.zenon.advance(30)]
+        outcome = self.start(record).run()
+        self.assertEqual((outcome["status"], self.bitcoin.sent), ("claimed", []))
+        self.assertIn("The lock has paid this party, so the vault is the counterparty's", self.reasons("WAITING"))
+
+    def test_it_does_not_go_on_with_a_node_that_lacks_its_refunds_key(self):
+        """The refund could not be signed, and after the lock's expiry the counterparty would get the BTC."""
+        self.bitcoin.lacks_keys = True
+        with self.assertRaisesRegex(RegtestError, "lacks the key of this vault's refund"):
+            self.program().run()
+        self.assertEqual(self.asked, [])
+
     def test_a_claim_that_the_chain_has_dropped_for_good_leaves_the_refund(self):
         self.steps = [lambda: (self.pay_out(), self.mature()), lambda: (self.zenon.drop_block(), self.zenon.expire()),
                       lambda: self.bitcoin.mine(refund(FIRST_FEE))]

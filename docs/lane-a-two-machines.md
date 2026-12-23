@@ -21,8 +21,9 @@ The guide shows the files of an operator named `operator` who keeps them in
 
 - A Linux machine with a synchronized clock. CI builds and runs everything on
   Ubuntu 24.04.
-- Bitcoin Core 32.1 with a wallet, in step with Signet. The first sync downloads
-  about 26 GB.
+- Bitcoin Core 32.1 or later with a wallet, in step with Signet. The first sync
+  downloads about 26 GB. An older one does not have the two fee estimators that
+  the programs ask, so they refuse it.
 - Python 3.9 or later with TLS 1.3, OpenSSL, Go 1.26.8, and Rust 1.96.0 from
   rustup.
 - The same revision of this repository as the other operator.
@@ -301,6 +302,13 @@ Start the nodes again, and then the program with `--resume`. It goes on from
 a program refuses to go on with others. To try a restart, end a program with
 `kill -KILL` and its nodes too.
 [What is left to do after a restart](architecture-decisions.md#lane-a-operators)
+
+Keep the same Bitcoin node as well. The key of the refund is only in the
+depositor's wallet `depositor-refund`, and the key of the payout only in the
+counterparty's wallet `counterparty`. A program stops if its node lacks that
+wallet. Once the swap has begun,
+`bitcoin-cli -rpcwallet=depositor-refund backupwallet` with a file's path keeps
+a copy, and the counterparty does the same with its wallet.
 
 A program that fails before `state/swap.json` exists has not begun the swap. Its
 last line names the cause, such as a missing file. Put that right and start it

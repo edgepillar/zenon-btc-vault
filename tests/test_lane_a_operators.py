@@ -376,7 +376,10 @@ class CrowdTests(unittest.TestCase):
         first, vsize = Regtest.terms.first_payout_fee, PAYOUT_VSIZE + FEE_CHILD_VSIZE
         self.assertTrue(first / vsize < CROWD_FEERATE < 2 * first / vsize)
         self.assertEqual(Regtest().possible_fees(first), rising(first, Regtest.terms.fee_limit))
-        self.assertEqual(Regtest(crowded=True).possible_fees(first), rising(2 * first, Regtest.terms.fee_limit))
+        offers = Regtest().possible_payouts()
+        self.assertEqual(Regtest(crowded=True).possible_payouts(), [fee for fee in offers if fee >= 2 * first])
+        # With two blocks left the payout offers a sixteenth of the vault, and with one a quarter.
+        self.assertTrue({first, 2 * first, Regtest.terms.payout_floor(2), Regtest.terms.payout_floor(1)} <= set(offers))
 
 
 @patch("tests.lane_a_operators.note", new=lambda event, **fields: None)

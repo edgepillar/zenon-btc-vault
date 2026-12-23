@@ -77,15 +77,28 @@ class PayoutFeeTests(unittest.TestCase):
                     with self.subTest(vault_sats=vault_sats, feerate=feerate, blocks=blocks):
                         fees = self.offers(vault_sats, feerate, blocks)
                         # A block has room for a million virtual bytes.
-                        self.assertGreater(1_000_000 * sum(fees) / (PAYOUT_VSIZE + FEE_CHILD_VSIZE), 1_190 * vault_sats)
+                        self.assertGreater(1_000_000 * sum(fees) / (PAYOUT_VSIZE + FEE_CHILD_VSIZE), 1_470 * vault_sats)
                         # A miner that leaves the payout out of the last block gives up a quarter of the vault.
                         self.assertGreaterEqual(4 * fees[-1], vault_sats)
 
+    def test_a_miner_gains_by_leaving_the_payout_out_only_above_a_quarter_of_the_hash_rate(self):
+        """It gives up the offer of its block, and gets the next one only if it finds that block as well. With offers
+        that rise sixteenfold, miners that look ahead would wait for the last block, and an honest counterparty would
+        pay up to a quarter of the vault."""
+        for vault_sats in (100_000, 1_000_000, 10_000_000, 100_000_000):
+            for feerate in (0.1, 1, 5, 20):
+                for blocks in (3, 4):
+                    with self.subTest(vault_sats=vault_sats, feerate=feerate, blocks=blocks):
+                        fees = self.offers(vault_sats, feerate, blocks)
+                        for fee, later in zip(fees, fees[1:]):
+                            # Whole sats round an offer down by less than one.
+                            self.assertGreaterEqual(4 * fee + 3, later)
+
     def test_while_a_place_is_cheap_it_pays_a_share_of_the_vault(self):
-        self.assertEqual(self.offers(100_000_000, 1, 4), [6_103, 97_656, 1_562_500, 25_000_000])
-        self.assertEqual(self.offers(100_000_000, 1, 3), [97_656, 1_562_500, 25_000_000])
+        self.assertEqual(self.offers(100_000_000, 1, 4), [390_625, 1_562_500, 6_250_000, 25_000_000])
+        self.assertEqual(self.offers(100_000_000, 1, 3), [1_562_500, 6_250_000, 25_000_000])
         # The agreed rate can ask for more at first.
-        self.assertEqual(self.offers(100_000, 1, 4), [222, 444, 1_562, 25_000])
+        self.assertEqual(self.offers(100_000, 5, 4), [1_110, 2_220, 6_250, 25_000])
 
 
 class RequestTests(CounterpartyTestCase):
@@ -272,8 +285,9 @@ class PayoutTests(CounterpartyTestCase):
                       self.confirm]
         outcome = self.resume()
         self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", TERMS.last_fee, 111))
-        # For the last block before the refund it offers a quarter of the vault, and from there on it doubles.
-        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 4 * FIRST_FEE, 25_000, 50_000, TERMS.last_fee])
+        # Its share of the vault is a quarter for the last block before the refund, and a quarter of that with each
+        # block more. From the last one on it doubles.
+        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 6_250, 25_000, 50_000, TERMS.last_fee])
 
     def test_the_payout_starts_at_the_rate_that_the_next_blocks_ask_for(self):
         for rate, fee in (("0.00004", FIRST_FEE), ("0.00005001", 1_111), ("0.0002", 4_440)):
@@ -361,7 +375,7 @@ class PayoutTests(CounterpartyTestCase):
         self.bitcoin.mine()
         self.steps = [self.fill_the_disk, self.bitcoin.mine, self.bitcoin.mine, self.confirm]
         self.assertEqual((self.resume()["fee"], self.fees()),
-                         (4 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE, 4 * FIRST_FEE]))
+                         (6_250, [FIRST_FEE, 2 * FIRST_FEE, 6_250]))
         # But without a note that the secret can be public it does not send the payout for the first time.
         self.again()
         self.steps = [lambda: (self.fill_the_disk(), self.bitcoin.mine()),
@@ -658,6 +672,14 @@ class PayoutTests(CounterpartyTestCase):
         self.again()
         self.zenon.drop_lock()
         self.assertEqual(self.resume_without("ptlc_id", "payout"), {"status": "nothing_locked"})
+
+    def test_it_does_not_resume_with_a_node_that_lacks_the_payouts_key(self):
+        """The fee child could not be signed, and the payout would stay out of the blocks."""
+        self.bitcoin.mine()
+        self.bitcoin.lacks_keys = True
+        with self.assertRaisesRegex(RegtestError, "lacks the key of the payout's output"):
+            self.resume()
+        self.assertEqual(self.bitcoin.sent, [])
 
     def resume_without(self, *names):
         self.zenon.open = True

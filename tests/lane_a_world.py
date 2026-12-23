@@ -254,6 +254,12 @@ class BitcoinNode:
     def getnewaddress(self, *_):
         return "an-address"
 
+    def decodescript(self, script):
+        return {"address": "an-address"}
+
+    def getaddressinfo(self, address):
+        return {"ismine": True}
+
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}
 
@@ -369,6 +375,10 @@ class Account:
 
     def reclaim(self, ptlc_id):
         return self.act(self.contract.reclaim, "counterparty")
+
+    def payment(self, ptlc_id):
+        self.require_node()
+        return "depositor-block" if self.contract.holder == "depositor" else None
 
 
 class DepositorSigner(FakeSigner):

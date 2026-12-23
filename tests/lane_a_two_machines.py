@@ -270,7 +270,7 @@ def take_part(machine, own_card, card):
     finally:
         returned = give_back(network, machine.rpc)
     if party == "counterparty":
-        require(outcome["fee"] in network.possible_fees(network.terms.first_payout_fee), "The payout has another fee")
+        require(outcome["fee"] in network.possible_payouts(), "The payout has another fee")
         machine.give("paid", json.dumps({"txid": outcome["txid"], "returned": returned}))
         # The network needs the pillar until then.
         machine.take("claimed", 1_200)

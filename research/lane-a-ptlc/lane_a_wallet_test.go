@@ -311,8 +311,21 @@ func TestVaultLaneAWallet(t *testing.T) {
 				t.Fatalf("a second lock for one point: %v", answer)
 			}
 			unlock := laneAFields{"ptlc_id": id, "secret": hex.EncodeToString(first.secret[:])}
+			paid := func(wallet *laneAWallet) any {
+				return wallet.insist("payment", laneAFields{"ptlc_id": id})["block"]
+			}
+			if block := paid(recipient); block != nil {
+				t.Fatalf("the lock paid the recipient before its unlock: %v", block)
+			}
 			recipient.disturb(fault(recipient), "unlock", unlock)
 			unlocked := recipient.settle("unlock", unlock)["block"]
+			// A program that no longer knows whether it has opened the lock can ask. The locker got nothing.
+			if block := paid(recipient); block == nil || block != unlocked {
+				t.Fatalf("the lock paid the recipient with %v and not %v", block, unlocked)
+			}
+			if block := paid(locker); block != nil {
+				t.Fatalf("the lock paid the locker with %v", block)
+			}
 
 			// The contract refuses a lock that comes too late, and pays the ZNN back. The wallet tries no other.
 			late := newLaneALock(chain, "late", recipient)

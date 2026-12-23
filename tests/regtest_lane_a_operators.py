@@ -18,7 +18,7 @@ import time
 from lane_a.swap import FEE_CHILD_VSIZE, PAYOUT_VSIZE
 from regtest import COIN, RegtestError, bitcoin_amount, require, synthetic_wif
 from tests.lane_a_operators import (
-    RECLAIMED, SCENARIOS, Network, Purse, agreed_terms, free_port, note, rising, run_swap, wait_until,
+    RECLAIMED, SCENARIOS, Network, Purse, agreed_terms, free_port, note, payout_offers, rising, run_swap, wait_until,
 )
 from tests.lane_a_zenon_daemons import zenon_network
 from withdrawal_authorization import REGTEST_GENESIS
@@ -97,10 +97,13 @@ class Regtest(Network):
             self.sender = party.bitcoin
 
     def possible_fees(self, first):
-        """These nodes never expect more than the agreed rate. In a crowd the payout has to offer more than the
-        others."""
+        """These nodes never expect more than the agreed rate."""
+        return rising(first, self.terms.fee_limit)
+
+    def possible_payouts(self):
+        """In a crowd the payout has to offer more than the others."""
         least = CROWD_FEERATE * (PAYOUT_VSIZE + FEE_CHILD_VSIZE) if self.crowded else 0
-        return [fee for fee in rising(first, self.terms.fee_limit) if fee > least]
+        return [fee for fee in payout_offers(self.terms) if fee > least]
 
     def waiting(self):
         """The fees of the transactions that wait for a block."""
