@@ -49,6 +49,8 @@ class FakeBitcoin:
         self.pruned = 0
         # How much more a transaction pays in the eyes of this node alone.
         self.deltas = {}
+        # Whether its wallets lack the program's keys, as on a node that another one has taken the place of.
+        self.lacks_keys = False
         for _ in range(101):
             self.mine()
         self.mine(OUTPOINT["txid"])
@@ -187,6 +189,12 @@ class FakeBitcoin:
     def validateaddress(self, address):
         return {"scriptPubKey": PAYOUT_SCRIPT}
 
+    def decodescript(self, script):
+        return {"address": "an-address"}
+
+    def getaddressinfo(self, address):
+        return {"ismine": not self.lacks_keys}
+
 
 class FakeZenon:
     """One party's wallet on a chain with a Momentum every ten seconds and at most one lock."""
@@ -281,6 +289,10 @@ class FakeZenon:
 
     def reclaim(self, ptlc_id):
         return self.close(self.timestamp() >= self.expiry and ptlc_id == self.ptlc_id, "reclaim")
+
+    def payment(self, ptlc_id):
+        self.timestamp()
+        return self.block if ptlc_id == self.ptlc_id and (self.block or "").startswith("unlock") else None
 
 
 class FakeSigner:

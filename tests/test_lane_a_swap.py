@@ -12,8 +12,8 @@ from unittest.mock import Mock, patch
 
 from lane_a.swap import (
     ChainWatch, OwnNode, Patience, SwapRecord, Terms, WalletClosed, WalletUnavailable, ZenonRefusal, ZenonWallet,
-    close_lock, compressed_key, hexadecimal, log, open_wallet, payout_transaction, require_in_step, taproot_script,
-    transaction_id,
+    close_lock, compressed_key, connect, hexadecimal, log, open_wallet, payout_transaction, require_in_step,
+    taproot_script, transaction_id,
 )
 from lane_a.timing import NotYet
 from regtest import RegtestError
@@ -230,6 +230,24 @@ class CloseLockTests(unittest.TestCase):
         with patch("lane_a.swap.time.sleep", lambda _: steps.pop(0)()):
             block = close_lock(zenon, PTLC_ID, lambda: zenon.unlock(PTLC_ID, "5e"), 31, Patience("depositor", 1))
         self.assertEqual((block, zenon.closings, steps), ("another", 1, []))
+
+
+class ConnectTests(unittest.TestCase):
+    def test_a_node_that_does_not_know_its_two_fee_estimators_is_refused(self):
+        """Such a node refuses the question for either of them. The programs would take that for no estimate, and sign
+        or pay while a place in a block is dear."""
+        for version, refused in ((320_100, None), (330_000, None), (310_200, "older than Bitcoin Core 32.1")):
+            with self.subTest(version=version):
+                rpc = Mock()
+                answers = {"getblockchaininfo": {"initialblockdownload": False}, "getblockhash": TERMS.bitcoin_genesis,
+                           "getnetworkinfo": {"version": version}}
+                rpc.call.side_effect = lambda method, *_: answers[method]
+                with patch("lane_a.swap.OwnNode", return_value=rpc):
+                    if refused is None:
+                        self.assertIs(connect({"rpc_port": 1, "cookie": "cookie"}, TERMS), rpc)
+                    else:
+                        with self.assertRaisesRegex(RegtestError, refused):
+                            connect({"rpc_port": 1, "cookie": "cookie"}, TERMS)
 
 
 class OpenWalletTests(unittest.TestCase):

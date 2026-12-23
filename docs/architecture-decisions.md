@@ -369,18 +369,25 @@ block cost does not depend on the vault, so for a large one that would pay. In a
 regtest with a vault of 1 BTC the payout once offered up to 8 sats per vB, and a
 depositor that offered 5 percent more would have gained a quarter of the vault.
 The payout's offers therefore follow the vault: the quarter for the last block
-before the refund, and a sixteenth of that with each block more. A block has
-room for some 4,500 payouts, so the places in all of these blocks cost about
-1,200 times the vault. The first offer is a small share, one part in 16,384
-while four blocks remain.
+before the refund, and a quarter of that with each block more. A block has room
+for some 4,500 payouts, so the places in all of these blocks cost about 1,500
+times the vault. With four blocks left the first offer is one part in 256 of the
+vault, unless the agreed rate asks for more.
 
 It could also pay miners for leaving the payout out, since the refund's fee can
 be nearly the whole vault, and costs the depositor nothing if the payout comes
 first. A miner that takes the quarter for the last block does better than one
-that waits for that fee, unless it finds more than every fourth block. Against a
-larger pool, or several that act together, the quarter does not help. An honest
-counterparty almost never pays it. Three blocks in a row would have to leave out
-a payout that offers what a place costs.
+that waits for that fee, unless it finds more than every fourth block. Each
+earlier offer is a quarter of the next one for the same reason: a miner gains by
+leaving the payout out for the next offer only if it finds more than every
+fourth block. Until 23 December 2026 each offer was a sixteenth of the next. A
+seventh independent review found that a pool with more than every sixteenth
+block then gained by waiting, without anybody paying it for that. In a model of
+miners that look ahead, an honest counterparty would have paid 10 to 22 percent
+of the vault, and now pays 0.4 to 1.6 percent. Against a pool with more than a
+quarter, or several that act together, the quarter does not help. Otherwise the
+counterparty pays it only if three blocks in a row leave out a payout that
+offers what a place costs.
 [Checks](../lane_a/timing.py) ·
 [Reorganizations](../tests/regtest_lane_a_timing.py) ·
 [A refund with a large child](../tests/regtest_lane_a_shut_out.py)
@@ -416,11 +423,23 @@ depositor may hold both the secret and the ZNN, so the payout goes out however
 late it is, and the program stops only when the lock has expired unopened or the
 refund is buried.
 
-If the disk is full, a program can note nothing. The counterparty still raises
-the fee of a payout that is out, and the depositor still claims the ZNN, since
-after a restart either goes on without these notes. But nothing goes out that a
+If a program's own disk is full, it can note nothing. The counterparty still
+raises the fee of a payout that is out, and the depositor still claims the ZNN,
+since after a restart either goes on without these notes. A depositor that
+starts again without them asks its wallet whether the lock has paid it. If so,
+it sends no refund and waits for the payout's block. But nothing goes out that a
 restarted program has to know of, such as a refund or the first sending of the
-payout.
+payout. That holds only while the Zenon wallet and Bitcoin Core have room. The
+wallet writes each block before it sends it, and Bitcoin Core shuts down when
+its disk runs low. In the [guide](lane-a-two-machines.md) they share the
+program's disk, so when it is full, the operator has to make room and start the
+node again.
+
+The key of the refund is only in the depositor's Bitcoin wallet
+`depositor-refund`, and the key of the payout's output only in the
+counterparty's `counterparty`. Without it a program that starts again could not
+bring back the BTC or raise the payout's fee. So it stops if its node's wallet
+lacks the key, for one because the operator has named another node.
 
 A program ends once its payout or its refund has the confirmations that the
 terms ask for, one and three in the [guide](lane-a-two-machines.md). A longer

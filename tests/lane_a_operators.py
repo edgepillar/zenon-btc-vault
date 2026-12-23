@@ -34,6 +34,7 @@ import time
 from lane_a.swap import BITCOIN_PEERS, Terms
 from lane_a.timing import TAPROOT_DUST_SATS, ZENON_REORG_MOMENTUMS, DisclosureBudget, RefundBudget
 from regtest import COIN, BitcoinRPC, bitcoin_amount, require
+from regtest_taproot import REFUND_DELAY
 from tests.lane_a_counterparty import ROOT, Operator, PeerHost, require_apart
 from tests.regtest_lane_a_adaptor import AGREED_AMOUNT, ZNN
 
@@ -172,8 +173,12 @@ class Network:
         return 2 * self.terms.feerate
 
     def possible_fees(self, first):
-        """What a payout or refund may pay that starts with `first` or, if the party's node expects it, with more."""
+        """What a refund may pay that starts with `first` or, if the party's node expects it, with more."""
         return range(first, self.terms.fee_limit + 1)
+
+    def possible_payouts(self):
+        """What the payout may pay with its child. Only its offer for the last block can exceed half the vault."""
+        return range(self.terms.first_payout_fee, self.terms.last_fee + 1)
 
 
 class Service:
@@ -534,6 +539,20 @@ def rising(fee, limit):
     return fees
 
 
+def payout_offers(terms):
+    """The fees that the payout can offer while its node expects no more than the agreed rate: twice the last one with
+    each block that leaves it out, and with so many blocks left before one that can hold the refund at least its share
+    of the vault. A program can send it for the first time with any number of blocks left after a restart."""
+    offers = set()
+    for start in range(1, REFUND_DELAY):
+        fee = 0
+        for left in range(start, 0, -1):
+            limit = terms.fee_limit if left > 1 else terms.last_fee
+            fee = min(max(2 * fee, terms.first_payout_fee, terms.payout_floor(left)), limit)
+            offers.add(fee)
+    return sorted(offers)
+
+
 def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
     """Every sat is where the two outcomes say, by the third operator's chain and by both parties' own wallets."""
     paid_out, terms = scenario not in RECLAIMED, network.terms
@@ -554,8 +573,7 @@ def check_bitcoin(network, until, scenario, gains, depositor, counterparty):
             "The counterparty's wallet holds another amount")
     if paid_out:
         require(depositor["txid"] == counterparty["txid"], "The parties saw different payouts")
-        require(counterparty["fee"] in network.possible_fees(terms.first_payout_fee),
-                "The payout confirmed with another fee")
+        require(counterparty["fee"] in network.possible_payouts(), "The payout confirmed with another fee")
 
 
 def give_back(network, party):

@@ -29,7 +29,7 @@ from lane_a.swap import (
     BITCOIN_PEERS, LARGEST_CHILD_VSIZE, PAYOUT_VSIZE, REFUND_VSIZE, ChainWatch, Patience, SwapRecord, Terms, Vault,
     WalletClosed, ZenonRefusal, ZenonWallet, close_lock, compressed_key, confirmed_output, connect, current_funding,
     failure, first_fee, hexadecimal, log, open_wallet, payout_policy, payout_transaction, replace_private,
-    require_in_step, set_fee_delta, taproot_script, transaction_id, version_to_send,
+    require_in_step, require_key, set_fee_delta, taproot_script, transaction_id, version_to_send,
 )
 from lane_a.timing import AgreedLock, NotYet, require_by_now, require_lock_before_signing
 from mock_release import Withdrawal
@@ -309,10 +309,24 @@ class Depositor:
             self.watch.require_every_block()
             self.require_funding()
         elif self.watch.tip + 1 >= funding.height + REFUND_DELAY:
+            # A full disk can have kept the notes of the claim in memory only, and after a restart the node can have
+            # lost the payout. If the lock has paid this party, the vault is the counterparty's all the same.
+            require_by_now(self.record.get("refunds") or self.paid() is None,
+                           "The lock has paid this party, so the vault is the counterparty's")
             self.send_refund()
         if unclaimed is not None:
             raise unclaimed
         return None
+
+    def paid(self):
+        """The block with which the lock has paid this party, or None. That needs the secret, which only a payout with
+        this party's signature reveals. A Zenon node that is down cannot tell."""
+        if "round" not in self.record:
+            return None
+        try:
+            return self.zenon.payment(self.record["ptlc_id"])
+        except OSError:
+            return None
 
     def claim(self, block):
         """Opens the Zenon lock with the secret that the payout's signature reveals. Returns None if the lock has
@@ -392,6 +406,8 @@ class Depositor:
 
     def run(self):
         self.meet()
+        # Without it the counterparty would get the BTC once the lock has expired.
+        require_key(self.rpc, REFUND_WALLET, self.record["vault_address"], "this vault's refund")
         self.fund()
         # A refund that has been sent rules the signature out. It can be in a block by now.
         if "round" not in self.record and not self.record.get("refunds"):

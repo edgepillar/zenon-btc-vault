@@ -611,6 +611,7 @@ func (p *account) answer(line []byte) answer {
 	operations := map[string]func(request) (answer, error){
 		"balance": p.balance, "plasma": p.plasma, "frontier": p.now, "observe": p.observe,
 		"lock": p.lock, "find_lock": p.findLock, "unlock": p.unlock, "reclaim": p.reclaim,
+		"payment": p.payment,
 	}
 	operation := operations[asked.Op]
 	if operation == nil {
@@ -895,6 +896,17 @@ func (p *account) closeLock(method string, id types.Hash, args ...any) (answer, 
 	}
 	if _, err := p.receive(closed.Payments[0].Hash); err != nil {
 		return nil, later{err.Error()}
+	}
+	return answer{"block": closed.Hash}, nil
+}
+
+// payment is the contract's block that has paid out a lock to this account, if
+// there is one. It only looks, for a program that does not know after a restart
+// whether it has opened the lock.
+func (p *account) payment(asked request) (answer, error) {
+	closed, err := p.closing(asked.PtlcID)
+	if err != nil || closed == nil {
+		return answer{"block": nil}, err
 	}
 	return answer{"block": closed.Hash}, nil
 }
