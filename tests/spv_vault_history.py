@@ -24,7 +24,7 @@ import subprocess
 
 from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, Node, Relayed, Vault
 from vault_evidence.mainnet_headers import PERIOD, target
-from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, FIXTURE, Header, Parameters
+from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, REGTEST, Header, Parameters
 from vault_evidence.spv_relayer import block_work
 
 VAULT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
@@ -194,7 +194,7 @@ def main():
     parser.add_argument("--start", type=int, required=True, help="the height of the pinned checkpoint")
     parser.add_argument("--interval", type=int, default=600, help="the relayer's interval in seconds")
     for name in ("depth", "delay", "life"):
-        parser.add_argument(f"--{name}", type=int, default=getattr(FIXTURE, name), help=f"the deployment's {name}")
+        parser.add_argument(f"--{name}", type=int, default=getattr(REGTEST, name), help=f"the deployment's {name}")
     parser.add_argument("runs", nargs="+", metavar="refresh:blocks[:pause]",
                         help="the relayer's refresh interval in blocks, how many blocks it follows, and for how many "
                         "of them Settlement takes no calls")

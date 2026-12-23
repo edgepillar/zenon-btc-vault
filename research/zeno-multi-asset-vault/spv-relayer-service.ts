@@ -30,7 +30,7 @@ import {
   GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
 } from "znn-typescript-sdk"
 import {
-  FIXTURE, relay, RevertedCall, usable, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
+  REGTEST, relay, RevertedCall, usable, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO, type Round,
   type VaultParameters, type VaultView,
 } from "./spv-relayer.js"
 
@@ -132,7 +132,7 @@ export function parseConfig(text: string): ServiceConfig {
   if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
     fail("needs the height of the vault's first checkpoint as a whole number of blocks")
   }
-  const { parameters = FIXTURE } = vault
+  const { parameters = REGTEST } = vault
   if (typeof parameters !== "object" || parameters === null || !usable(parameters)) {
     fail("needs the vault's parameters: maxHeaders, at most 2015, at least 48 above depth, and life above delay")
   }

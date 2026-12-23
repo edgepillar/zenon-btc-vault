@@ -29,13 +29,13 @@ from unittest.mock import patch
 from regtest import RegtestError
 from vault_evidence import spv_relayer
 from vault_evidence.spv_evidence import (
-    COMPACT_HEADER_SIZE, FIXTURE, MAX_ADVANCE, MAX_PAYLOAD, Header, evidence, final_evidence, hash256)
+    COMPACT_HEADER_SIZE, MAX_ADVANCE, MAX_PAYLOAD, REGTEST, Header, evidence, final_evidence, hash256)
 
 LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
 # The vault's own numbers, in Momentums of ten seconds.
-MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, FIXTURE.delay, 120, 1_767_225_600
-DEPTH, KEPT = FIXTURE.depth, 48
+MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, REGTEST.delay, 120, 1_767_225_600
+DEPTH, KEPT = REGTEST.depth, 48
 # The most bytes that the harness takes in one value of storage.
 LONGEST_VALUE = 16_384
 # The deployment's place among the inputs, on which the contract's ID depends.
@@ -143,7 +143,7 @@ class Vault:
     """The contract in a session of the executor, and what its storage says. It starts at the block `first`, and
     `start` is the time of Momentum zero."""
 
-    def __init__(self, program, directory, first=0, start=CLOCK, reach=FIXTURE.most):
+    def __init__(self, program, directory, first=0, start=CLOCK, reach=REGTEST.most):
         self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         interface = json.loads((directory / "artifacts/multi_asset_vault_spv.interface.json").read_text())
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
@@ -220,7 +220,7 @@ class Relayed:
     """The relayer's loop with a vault and nodes that show the chain `public`. They have its first blocks, up to
     `shared`, from the start. Time passes only in the answers to the loop. `parameters` are those of the module."""
 
-    def __init__(self, seed, vault, public, shared, parameters=FIXTURE):
+    def __init__(self, seed, vault, public, shared, parameters=REGTEST):
         self.random, self.now, self.events, self.numbers = Random(seed), 0.0, [], count(1)
         self.vault, self.public, self.shared, self.read = vault, public, shared, vault.view()
         self.alerts, self.story, self.calls = [], [], {RELAYER: [], STRANGER: [], OWNER: []}

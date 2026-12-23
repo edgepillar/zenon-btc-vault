@@ -101,7 +101,7 @@ from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import (
-    FIXTURE, MAX_ADVANCE, Chain, Parameters, advance, advance_tip, finalization, presentation)
+    MAX_ADVANCE, REGTEST, Chain, Parameters, advance, advance_tip, finalization, presentation)
 
 
 # The vault's PROPOSAL_STEP: the fewest blocks by which a proposal must lie
@@ -149,7 +149,7 @@ class VaultState:
     best_work: int | None = None
     proposals: tuple[Proposal, ...] = ()
     late: int = 0
-    vault: Parameters = FIXTURE
+    vault: Parameters = REGTEST
 
 
 @dataclass(frozen=True)

@@ -104,7 +104,7 @@ class Parameters:
                 ("--depth", "depth", "CHECKPOINT_DEPTH, how far below the tip it proposes a checkpoint"),
                 ("--delay", "delay", "CHECKPOINT_DELAY, the Momentums between a proposal and its finalization"),
                 ("--life", "life", "PROPOSAL_LIFE, the age at which a proposal waits again")):
-            default = getattr(FIXTURE, field)
+            default = getattr(REGTEST, field)
             parser.add_argument(flag, type=int, dest=field, default=default,
                                 help=f"the vault's {meaning}; {default} in the regtest fixture")
 
@@ -115,7 +115,7 @@ class Parameters:
         return Parameters(args.most, args.depth, args.delay, args.life)
 
 
-FIXTURE = Parameters()
+REGTEST = Parameters()
 
 
 def hash256(data):
@@ -389,13 +389,13 @@ def _fit(call, argument):
     return argument
 
 
-def advance_tip(chain, checkpoint_height, vault=FIXTURE):
+def advance_tip(chain, checkpoint_height, vault=REGTEST):
     """The tip that an advance presents: the node's tip, or the highest
     block that one call reaches."""
     return min(chain.tip_height, checkpoint_height + vault.most)
 
 
-def presentation(chain, checkpoint_height, vault=FIXTURE):
+def presentation(chain, checkpoint_height, vault=REGTEST):
     """`advance_checkpoint` evidence that presents the node's chain: the
     headers above the checkpoint up to the tip, or as many as one call
     carries, whether or not the vault takes a proposal from it. An advance over a heavier chain
@@ -404,7 +404,7 @@ def presentation(chain, checkpoint_height, vault=FIXTURE):
     return _fit("advance_checkpoint", evidence(chain.headers(checkpoint_height + 1, last)))
 
 
-def advance(chain, checkpoint_height, vault=FIXTURE):
+def advance(chain, checkpoint_height, vault=REGTEST):
     """`advance_checkpoint` evidence, with the height the contract will
     propose: the headers above the checkpoint up to the tip, or as many as
     one call carries. `finalize_checkpoint` takes the same evidence once the
@@ -426,7 +426,7 @@ def finalization(chain, checkpoint_height, height):
     return _fit("finalize_checkpoint", evidence(chain.headers(checkpoint_height + 1, height)))
 
 
-def answer_proposal(chain, checkpoint_height, pending_height, pending_hash, vault=FIXTURE):
+def answer_proposal(chain, checkpoint_height, pending_height, pending_hash, vault=REGTEST):
     """What a relayer submits about the vault's pending checkpoint, from the
     node's chain: `finalize_checkpoint` once the proposal's delay has passed
     if the chain holds the proposed block, and otherwise
@@ -460,7 +460,7 @@ def _final_top(stored, height):
     return min(above)
 
 
-def prove(chain, call, stored, *, txid=None, height=None, vault=FIXTURE):
+def prove(chain, call, stored, *, txid=None, height=None, vault=REGTEST):
     """The method and evidence for `call`, given the contract's stored
     checkpoint heights, the highest being the current checkpoint.
 

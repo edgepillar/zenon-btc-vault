@@ -177,7 +177,7 @@ export interface VaultParameters {
 }
 
 // The regtest fixture's; every deployment sets its own.
-export const FIXTURE: Readonly<VaultParameters> = { maxHeaders: 370, depth: 7, delay: 30, life: 60 }
+export const REGTEST: Readonly<VaultParameters> = { maxHeaders: 370, depth: 7, delay: 30, life: 60 }
 
 export interface RelayOptions {
   // The fewest blocks an advance must move the checkpoint, 1 to 48.
@@ -268,13 +268,13 @@ export function submits(decision: Decision): boolean {
 // the checkpoint once its own proposal has waited out its delay. So a spent
 // budget withholds no call while the checkpoint lags that far, which costs at
 // most the calls that move it at the chain's pace.
-export function lagging(decision: Decision, view: VaultView, maxHeaders = FIXTURE.maxHeaders): boolean {
+export function lagging(decision: Decision, view: VaultView, maxHeaders = REGTEST.maxHeaders): boolean {
   const tip = decision.nodes?.find((node) => node.chosen)?.tip
   return typeof tip === "number" && tip >= view.checkpoint + maxHeaders - KEPT
 }
 
 // The `vault_evidence.spv_relayer` flags for a view, after the node's flags.
-export function decisionArgs(view: VaultView, refresh: number, vault: VaultParameters = FIXTURE): string[] {
+export function decisionArgs(view: VaultView, refresh: number, vault: VaultParameters = REGTEST): string[] {
   if ((view.bestHash === null) !== (view.bestWork === null)) {
     throw new Error("The best tip needs both its hash and its work")
   }
@@ -334,7 +334,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   if (!Number.isInteger(options.refresh) || options.refresh < 1 || options.refresh > 48) {
     throw new Error("The refresh interval must be 1 to 48 blocks")
   }
-  const vault = options.vault ?? FIXTURE
+  const vault = options.vault ?? REGTEST
   if (!usable(vault)) throw new Error("The vault cannot have these parameters")
   const budget = options.budget
   if (budget !== undefined && !(budget.limit > 0 && budget.windowMs > 0)) {

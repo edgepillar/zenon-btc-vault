@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, FIXTURE, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
+  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, REGTEST,
   relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
@@ -9,7 +9,7 @@ import {
 const HASH = "11".repeat(32)
 const WORK = "00".repeat(31) + "f2"
 // The vault's EDGE: a full move below the most headers that a call carries.
-const EDGE = FIXTURE.maxHeaders - 48
+const EDGE = REGTEST.maxHeaders - 48
 
 function view(overrides: Partial<VaultView> = {}): VaultView {
   return {
