@@ -625,7 +625,7 @@ test("presents a finalization's heavier chain alone while too little quota is le
   // An answer by finalization, and a finalization over a tip newer than the
   // vault's, present a heavier chain, so with no quota left they go alone
   // and the best tip follows the node. Evidence that stops at the proposal,
-  // as beyond one payload, presents none, so that call waits.
+  // as beyond the edge, presents none, so that call waits.
   const proposal = { height: 100, hash: "22".repeat(32), momentum: 200n }
   const none = { purchased: 1_000, used: 1_000 }
   const { io, events } = scripted(

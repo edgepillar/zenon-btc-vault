@@ -13,6 +13,8 @@ race = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(race)
 # The deep checkpoints take several seconds, so the tests share one report.
 REPORT = race.report()
+# The refund block and its six descendants, in the fixture.
+REFUND_BLOCKS = 7
 
 
 def simulate(rng, strategy, q, needed, blocks):
@@ -121,7 +123,7 @@ class DelayRaceTests(unittest.TestCase):
     def test_the_design_quotes_the_report(self):
         design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
         rows = [line for line in REPORT.splitlines() if line.startswith("|")]
-        self.assertEqual(len(rows), 2 + 5 + 2 + 6 + 2 + 4 + 2 + 4)
+        self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6)
         for row in rows:
             self.assertIn(row + "\n", design)
 
@@ -135,43 +137,41 @@ class DelayRaceTests(unittest.TestCase):
             (0.10, checkpoint, 0, "about 350 days or 16,000 BTC"),
             (0.10, checkpoint, 360, "8.3 years or 140,000 BTC"),
             (0.10, checkpoint, 342, "7.5 years or 120,000 BTC"),
-            (0.10, race.REFUND_BLOCKS, 0, "about 120 days or 5,300 BTC"),
-            (0.10, race.REFUND_BLOCKS, 60, "170 days or 7,500 BTC"),
-            # Another depth, whole headers, and no delay at the payload's edge.
-            (0.30, 24, 1440, "about 360 days or 40,000 BTC"),
-            (0.40, 48, 60, "about 6.6 days or 810 BTC"),
-            (0.40, 84, 360, "55 days or 5,600 BTC"),
-            (0.40, 161, 0, "about 3.4 years or 120,000 BTC"),
-            (0.45, 161, 0, "about 15 days or 1,400 BTC"),
+            (0.10, REFUND_BLOCKS, 0, "about 120 days or 5,300 BTC"),
+            (0.10, REFUND_BLOCKS, 60, "170 days or 7,500 BTC"),
+            # Deep checkpoints, and one without any delay.
+            (0.45, 145, 360, "about 14 days or 1,200 BTC"),
+            (0.45, 577, 360, "about 6.9 years or 140,000 BTC"),
+            (0.45, 577, 0, "about 5.7 years or 120,000 BTC"),
+            (0.45, 144, 8640, "about 64 days or 3,400 BTC"),
         )
         for share, needed, momentums, quote in quotes:
             self.assertEqual(race.cell(share, needed, momentums).replace(", ", " or ", 1), quote.removeprefix("about "))
             self.assertIn(quote, design)
-        # The most that any depth and delay price a capture by 45 percent at.
-        prices = [race.lost_btc(race.best(0.45, race.cadence_depth(momentums) + 1, race.expected_blocks(momentums),
-                                          soonest=False)) for momentums in (18, 30, 60, 180, 360)]
-        self.assertEqual(race.btc(max(prices)), "1,600 BTC")
+        # An hour or two instead of six lowers the price of a deep checkpoint by about a third at most.
+        six, two, one = (race.lost_btc(race.best(0.45, 577, race.expected_blocks(momentums), soonest=False))
+                         for momentums in (2160, 720, 360))
+        self.assertTrue(0.2 < 1 - two / six < 1 - one / six < 0.36)
 
-    def test_the_depths_keep_a_recent_proof_within_the_bound(self):
-        for depth in race.DEPTHS:
-            momentums = race.deepest_delay(depth)
-            self.assertLessEqual(momentums, race.LONGEST_DELAY)
-            self.assertLessEqual(depth + race.MAX_ADVANCE + race.expected_blocks(momentums), race.PROOF_HEADERS + 0.5)
-        self.assertEqual([race.deepest_delay(depth) for depth in race.DEPTHS], [2160, 2160, 2160, 2160, 1260, 60])
-        for momentums in race.CADENCE_DELAYS:
-            depth = race.cadence_depth(momentums)
-            blocks = race.expected_blocks(momentums)
-            self.assertLessEqual(depth + 2 * blocks, race.PROOF_HEADERS)
-            # One advance must move the checkpoint faster than Bitcoin mines,
-            # with a quarter to spare.
-            self.assertGreaterEqual(min(race.MAX_ADVANCE, race.ADVANCE_HEADERS - depth), blocks / 0.75)
-        self.assertEqual([race.cadence_depth(momentums) for momentums in race.CADENCE_DELAYS], [160, 148, 136, 124])
+    def test_a_pause_of_a_week_leaves_a_deployment_in_reach(self):
+        for depth, momentums in race.SETTINGS:
+            with self.subTest(depth=depth, momentums=momentums):
+                self.assertLessEqual(momentums, race.LONGEST_DELAY)
+                self.assertGreater(race.standstill(depth, momentums), race.PAUSE_DAYS)
+                # One move must cover more blocks than Bitcoin mines within the delay, with a quarter to spare.
+                self.assertGreaterEqual(race.MAX_ADVANCE, race.expected_blocks(momentums) / 0.75)
+        self.assertEqual([race.days(race.recovery(momentums)) for momentums in (360, 720, 2160)],
+                         ["1 day", "2.3 days", "21 days"])
+        # No call over as many headers may need more than an input's gas.
+        self.assertLess(race.call_gas(race.FINALIZE_GAS, race.MAX_HEADERS), 90_000_000)
 
     def test_the_relaying_gas_matches_the_design(self):
         # Moving the checkpoint 48 blocks every eight hours at the fixture's
-        # depth and delay takes about 23 million gas a day.
+        # depth and delay takes about 23 million gas a day. A call over 370
+        # headers is measured too and lies within a percent of that line.
         self.assertEqual(race.gas(race.stepped_gas(7, 30)), "23 million")
-        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_698_991)
+        self.assertEqual(race.call_gas(race.ADVANCE_GAS, 54), 3_670_952)
+        self.assertLess(abs(race.call_gas(race.ADVANCE_GAS, 370) / 19_653_214 - 1), 0.01)
 
 
 if __name__ == "__main__":

@@ -342,13 +342,14 @@ def mine_live(rpc, vault, stage):
 
 
 def extend(rpc, blocks):
-    """Mines `blocks` more empty blocks on the fork, past its tip at 120."""
+    """Mines `blocks` more empty blocks on the fork, past its tip at 120.
+    Returns the new tip's height and hash."""
     tip = rpc.call("getblockcount")
     require(tip >= FORK_TIP and blocks > 0, "Expected the fork's tip and at least one block")
     address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
     for height in range(tip + 1, tip + blocks + 1):
-        mine(rpc, address, height, branch=1)
-    return {"tip": rpc.call("getblockcount")}
+        block = mine(rpc, address, height, branch=1)
+    return {"tip": rpc.call("getblockcount"), "block": contract_hash(block)}
 
 
 def mine_private(rpc, base, blocks):

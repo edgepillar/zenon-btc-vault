@@ -71,15 +71,16 @@ LONGEST_DELAY = 2160
 # The most headers above the checkpoint that one call carries on a mainnet
 # deployment, about 90 million gas of the 100 million that an input may use.
 MAX_HEADERS = 1700
-# Before a finalization a recent proof can need every header from the
-# checkpoint to the tip: the depth, the cap and the delay's blocks. The rest
-# of MAX_HEADERS is how long the checkpoint may stand still before the public
-# chain reaches the edge of what a call carries.
-DEPTHS = (7, 144, 288, 432, 576)
+# The longest that one pause of Settlement's submissions lasts, in days.
+PAUSE_DAYS = 7
+# Checkpoint depths with their delays: the fixture's depth at the longest
+# delay, then deeper ones at an hour and at that delay.
+SETTINGS = ((7, 2160), (144, 360), (144, 2160), (288, 360), (288, 2160), (432, 360), (432, 2160), (576, 360),
+            (576, 2160))
 # The gas of a proposal and of a finalization on Core's blocks over 8 and
 # 54 headers, from the contract tests that `registrar-spv.md` quotes.
-ADVANCE_GAS = ((8, 1_366_423), (54, 3_698_991))
-FINALIZE_GAS = ((8, 1_519_529), (54, 3_895_895))
+ADVANCE_GAS = ((8, 1_338_384), (54, 3_670_952))
+FINALIZE_GAS = ((8, 1_491_494), (54, 3_867_860))
 
 
 def expected_blocks(momentums):
@@ -274,11 +275,17 @@ def cell(q, needed, momentums):
             f"{btc(lost_btc(best(q, needed, blocks, soonest=False)))}")
 
 
-def slack(depth, momentums):
+def standstill(depth, momentums):
     """How many days the checkpoint may stand still before the public chain
-    is `MAX_HEADERS` above it, when it moves `MAX_ADVANCE` blocks at a
-    time."""
+    is `MAX_HEADERS` above it. Before a finalization the tip is already the
+    depth, the cap and the delay's blocks above it."""
     return (MAX_HEADERS - depth - MAX_ADVANCE - expected_blocks(momentums)) * BLOCK_SECONDS / 86400
+
+
+def recovery(momentums):
+    """How many days after a pause of `PAUSE_DAYS` the checkpoint is as close
+    to the tip as before, when it moves `MAX_ADVANCE` blocks a delay."""
+    return PAUSE_DAYS / (MAX_ADVANCE / expected_blocks(momentums) - 1)
 
 
 def call_gas(measured, headers):
@@ -327,12 +334,14 @@ def report():
     for momentums in CHECKPOINT_DELAYS:
         cells = [cell(q, FIXTURE_DEPTH + 1, momentums) for q in SHARES]
         lines.append(f"| {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
-    lines += ["", f"Checkpoint moved {MAX_ADVANCE} blocks at a time with a delay of {duration(LONGEST_DELAY)}, by "
-              f"depth, with how long it may stand still before the public chain is {MAX_HEADERS:,} blocks above it", ""]
-    lines += header("Checkpoint depth", "Standstill", "Relaying gas a day")
-    for depth in DEPTHS:
-        cells = [cell(q, depth + 1, LONGEST_DELAY) for q in SHARES]
-        lines.append(f"| {depth} | {days(slack(depth, LONGEST_DELAY))} | {gas(stepped_gas(depth, LONGEST_DELAY))} | "
+    lines += ["", f"Checkpoint moved {MAX_ADVANCE} blocks at a time, by depth and delay, with the time that it may "
+              f"stand still before the public chain is {MAX_HEADERS:,} blocks above it, and that it needs to catch up "
+              f"after a pause of {PAUSE_DAYS} days", ""]
+    lines += header("Checkpoint depth", "Checkpoint delay", "Standstill", "Catching up", "Relaying gas a day")
+    for depth, momentums in SETTINGS:
+        cells = [cell(q, depth + 1, momentums) for q in SHARES]
+        pauses = f"{days(standstill(depth, momentums))} | {days(recovery(momentums))}"
+        lines.append(f"| {depth} | {duration(momentums)} | {pauses} | {gas(stepped_gas(depth, momentums))} | "
                      + " | ".join(cells) + " |")
     lines += ["", "Forged refund, by the blocks that the vault asks for and the delivery delay", ""]
     lines += header("Refund depth", "Delivery delay")

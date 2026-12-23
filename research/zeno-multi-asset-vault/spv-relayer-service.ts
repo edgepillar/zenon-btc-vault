@@ -45,7 +45,7 @@ const READ_ATTEMPTS = 5
 // is 30 Momentums, about five minutes at ten seconds each, and an answer to a
 // replaced proposal must land within it, so a read must leave most of it.
 // The vault's move delay is tighter: 18 Momentums after a finalization, in
-// which a relayer facing a tie at the payload's edge must present its chain.
+// which a relayer facing a tie at the edge of a call must present its chain.
 export const MAX_INTERVAL_MS = 120_000
 // The least plasma limit, each call's gas budget, that the service accepts
 // for a vault that takes `maxHeaders` headers. A header costs about 52,000

@@ -216,8 +216,10 @@ fn final_evidence_names_its_stored_checkpoint_first() {
     );
 }
 
-/// The SDK's cap on a call payload.
-const MAX_PAYLOAD: usize = 8192;
+/// What Settlement takes in one send. It takes a longer payload in chunks.
+const ONE_SEND: usize = 8_192;
+/// The longest payload that the SPV-checked vault's build reads.
+const MAX_PAYLOAD: usize = 98_304;
 /// `record_final_bitcoin_refund`'s payload besides its evidence: the
 /// selector, the funding txid and vout, and the evidence's length.
 const RECORD_OVERHEAD: usize = 4 + 32 + 4 + 4;
@@ -248,8 +250,10 @@ fn payouts(count: u8, padding: usize) -> Vec<bitcoin::TxOut> {
 #[test]
 fn a_full_final_link_carries_a_refund_from_a_fourteen_level_block() {
     // The deepest blocks in the mainnet coinbase sample have 14 levels. With
-    // the vault's 233-byte refund, a 48-header link leaves room for a
-    // stripped coinbase of 3,128 bytes; the largest sampled one had 1,878.
+    // the vault's 233-byte refund and a 48-header link, one send has room
+    // for a stripped coinbase of 3,128 bytes; the largest sampled one had
+    // 1,878. A longer proof goes in chunks, with up to the 65,535 bytes that
+    // its length field can name.
     const COINBASE: usize = 3_128;
     let vault = Vault::new();
     let funding = vault.funding(COMMITMENT);
@@ -262,67 +266,69 @@ fn a_full_final_link_carries_a_refund_from_a_fourteen_level_block() {
     // 8,191 fillers, the refund and the coinbase: 8,193 leaves, 14 levels.
     let mut transactions = fillers(100, 8_191);
     transactions.push(refund.clone());
-    let mut padding = 0;
-    let chain = loop {
-        let mut chain = base.clone();
-        chain.mine_with_payouts(transactions.clone(), 0, &payouts(90, padding));
-        let size = serialize(&strip(&chain.tip().txdata[0])).len();
-        if size == COINBASE {
-            break chain;
-        }
-        assert!(size < COINBASE && padding == 0, "coinbase of {size} bytes");
-        padding = COINBASE - size;
-    };
-    let mut chain = chain;
-    assert_eq!(chain.tip().txdata.len(), 8_193);
-    // The checkpoint stored next above the refund block, as far as a
-    // finalization can leave it.
-    chain.mine_empty(MAX_ADVANCE - 1, 0);
-    let top = 10 + MAX_ADVANCE - 1;
+    for coinbase in [COINBASE, usize::from(u16::MAX)] {
+        let mut padding = 0;
+        let mut chain = loop {
+            let mut chain = base.clone();
+            chain.mine_with_payouts(transactions.clone(), 0, &payouts(90, padding));
+            let size = serialize(&strip(&chain.tip().txdata[0])).len();
+            if size == coinbase {
+                break chain;
+            }
+            // A longer script can also need a longer length field.
+            padding = padding + coinbase - size;
+        };
+        assert_eq!(chain.tip().txdata.len(), 8_193);
+        // The checkpoint stored next above the refund block, as far as a
+        // finalization can leave it.
+        chain.mine_empty(MAX_ADVANCE - 1, 0);
+        let top = 10 + MAX_ADVANCE - 1;
 
-    let proof = encode_witness_proof(&chain, refund.compute_txid());
-    assert_eq!(proof[8], 14);
-    let linked = headers(&chain, 10, top);
-    let mut final_evidence = top.to_be_bytes().to_vec();
-    final_evidence.extend(linked_evidence(&linked, &proof));
-    // Exactly the payload cap. A replacement carries eight bytes more, so
-    // its coinbase limit is 3,120 bytes, and a 64-header link would need
-    // 1,280 bytes more.
-    assert_eq!(final_evidence.len() + RECORD_OVERHEAD, MAX_PAYLOAD);
-    assert_eq!(final_evidence.len() + REPLACE_OVERHEAD, MAX_PAYLOAD + 8);
+        let proof = encode_witness_proof(&chain, refund.compute_txid());
+        assert_eq!(proof[8], 14);
+        let linked = headers(&chain, 10, top);
+        let mut final_evidence = top.to_be_bytes().to_vec();
+        final_evidence.extend(linked_evidence(&linked, &proof));
+        // The smaller one fills one send exactly. A replacement carries
+        // eight bytes more, so its limit is 3,120 bytes there, and a
+        // 64-header link would need 1,280 bytes more.
+        let room = ONE_SEND + coinbase - COINBASE;
+        assert_eq!(final_evidence.len() + RECORD_OVERHEAD, room);
+        assert!(final_evidence.len() + REPLACE_OVERHEAD < MAX_PAYLOAD);
 
-    let (height, headers, rest) = split_final_evidence(&final_evidence).unwrap();
-    assert_eq!((height, headers.len()), (top, 80 * MAX_ADVANCE as usize));
-    let final_chain = FinalChain::verify(headers, height, &hash(&chain, top)).unwrap();
-    let inclusion = final_chain
-        .verify_witness(&WitnessProof::decode(rest).unwrap())
+        let (height, headers, rest) = split_final_evidence(&final_evidence).unwrap();
+        assert_eq!((height, headers.len()), (top, 80 * MAX_ADVANCE as usize));
+        let final_chain = FinalChain::verify(headers, height, &hash(&chain, top)).unwrap();
+        let inclusion = final_chain
+            .verify_witness(&WitnessProof::decode(rest).unwrap())
+            .unwrap();
+        assert_eq!(inclusion.block_hash, hash(&chain, 10));
+        check_csv_refund(
+            &inclusion.tx,
+            &RefundTerms {
+                funding_txid: funding.compute_txid().to_byte_array(),
+                funding_vout: 0,
+                funded_value: VAULT_SATS,
+                refund_key: vault.refund_key(),
+                csv_delay: CSV_DELAY,
+            },
+        )
         .unwrap();
-    assert_eq!(inclusion.block_hash, hash(&chain, 10));
-    check_csv_refund(
-        &inclusion.tx,
-        &RefundTerms {
-            funding_txid: funding.compute_txid().to_byte_array(),
-            funding_vout: 0,
-            funded_value: VAULT_SATS,
-            refund_key: vault.refund_key(),
-            csv_delay: CSV_DELAY,
-        },
-    )
-    .unwrap();
 
-    // A final re-anchor or delivery proves the refund by its txid and also
-    // carries an eight-byte argument. Its proof has no reserved value and
-    // carries the refund without its witness.
-    let txid_proof = tx_proof(&chain, refund.compute_txid());
-    let witness = serialize(&refund).len() - serialize(&strip(&refund)).len();
-    assert_eq!(proof.len() - txid_proof.len(), 32 + witness);
-    let mut txid_evidence = top.to_be_bytes().to_vec();
-    txid_evidence.extend(linked_evidence(&linked, &txid_proof));
-    let room = MAX_PAYLOAD - (txid_evidence.len() + REPLACE_OVERHEAD);
-    assert_eq!((witness, room), (139, 163));
-    let (_, _, rest) = split_final_evidence(&txid_evidence).unwrap();
-    let inclusion = final_chain
-        .verify_transaction(&TxProof::decode(rest).unwrap())
-        .unwrap();
-    assert_eq!(inclusion.txid, refund.compute_txid().to_byte_array());
+        // A final re-anchor or delivery proves the refund by its txid and
+        // also carries an eight-byte argument. Its proof has no reserved
+        // value and carries the refund without its witness.
+        let txid_proof = tx_proof(&chain, refund.compute_txid());
+        let witness = serialize(&refund).len() - serialize(&strip(&refund)).len();
+        assert_eq!(proof.len() - txid_proof.len(), 32 + witness);
+        let mut txid_evidence = top.to_be_bytes().to_vec();
+        txid_evidence.extend(linked_evidence(&linked, &txid_proof));
+        let left = room - (txid_evidence.len() + REPLACE_OVERHEAD);
+        assert_eq!((witness, left), (139, 163));
+        let (_, _, rest) = split_final_evidence(&txid_evidence).unwrap();
+        let inclusion = final_chain
+            .verify_transaction(&TxProof::decode(rest).unwrap())
+            .unwrap();
+        assert_eq!(inclusion.txid, refund.compute_txid().to_byte_array());
+    }
 }

@@ -81,6 +81,13 @@ const RELAYER_INTERVAL_MS = 10_000
 // The relayer's gas budget for a day, a little above the 23 million gas a day
 // that 48-block advances cost.
 const RELAYER_GAS_PER_DAY = 25_000_000
+// The QSR fused for the first instance's account: the plasma of the send that
+// starts a payload in chunks and of one chunk of 15 KiB, but not of a second
+// one, which then waits for the next Momentum. The second instance's account
+// gets as much as the devnet's own.
+const RELAYER_FUSED_QSR = 55_000_000_000n
+// The ZNN that pays for that payload.
+const RELAYER_ZNN = 100_000_000n
 const DAY_MS = 24 * 60 * 60 * 1000
 // The relayer's own account, from the devnet's mnemonic, and the second
 // instance's, above those that the devnet uses.
@@ -873,18 +880,17 @@ async function spvVault(ctx: Ctx) {
     }])
     assert.equal(webhookRequests, 2)
     await dropIn([])
-    // As the devnet's own configuration fuses for its accounts, the fused
-    // amount shows the result.
-    for (const service of instances) {
-      await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(service.key.address, FUSE_QSR))
-      assert.ok((await ctx.zenon.embedded.plasma.get(service.key.address)).qsrAmount >= FUSE_QSR,
-        `${service.unit}'s account has no fused plasma`)
+    // As in the devnet's own configuration, the fused amount shows the result.
+    for (const [service, qsr] of [[firstRelayer, RELAYER_FUSED_QSR], [secondRelayer, FUSE_QSR]] as const) {
+      await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(service.key.address, qsr))
+      assert.equal((await ctx.zenon.embedded.plasma.get(service.key.address)).qsrAmount, qsr,
+        `${service.unit}'s account has other fused plasma`)
     }
 
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
 
-    // One advance over a full payload moves the checkpoint MAX_ADVANCE blocks.
+    // One advance over a longer chain moves the checkpoint MAX_ADVANCE blocks.
     assert.equal(await finalize(await propose("first", { checkEarly: true })), MAX_ADVANCE)
     await expectKept("the first advance", MAX_ADVANCE, { [MAX_ADVANCE]: true })
 
@@ -1198,16 +1204,43 @@ async function spvVault(ctx: Ctx) {
       [MAX_ADVANCE]: true, [2 * MAX_ADVANCE]: true, 116: false, 117: false, 119: true,
     })
 
-    // The first instance's account made its nine calls. Its budget, kept
-    // across the five runs and the crash, counted each once at the gas of its
-    // receipt.
+    // 360 more blocks take the tip further above the checkpoint than one send
+    // carries headers. A sixth run presents them all in one call, which goes
+    // to Settlement in two chunks. Its account pays for them in ZNN and has
+    // the plasma of one chunk at a time.
+    const confirmed = (hash: Hash) => waitFor(`the confirmation of ${hash}`, 180_000, async () =>
+      (await ctx.zenon.ledger.getAccountBlockByHash(hash))?.confirmationDetail ?? undefined)
+    const publish = async (tx: AccountBlockTemplate, key: KeyPair) => {
+      const block = await ctx.zenon.prepareBlock(tx, key)
+      await ctx.zenon.ledger.publishRawTransaction(block)
+      await confirmed(block.hash)
+      return block.hash
+    }
+    const paid = await publish(AccountBlockTemplate.send(firstRelayer.key.address, ZNN_ZTS, RELAYER_ZNN), user)
+    await publish(AccountBlockTemplate.receive(paid), firstRelayer.key)
+    const grown = await python<{ tip: number; block: string }>([
+      "tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "360",
+    ])
+    assert.equal(grown.tip, 486)
+    const sixth = await startRelayer(firstRelayer, [mainNode])
+    await recordProposal("a chain in two chunks", await sixth.next("present 367 headers", submitted("advance", 167)))
+    assert.deepEqual(await sixth.stop(), ["advance 167"])
+    const chunked = calls[calls.length - 1]
+    const chunks = Math.ceil(chunked.payloadBytes / settlement.MaxChunkData)
+    assert.deepEqual([chunked.method, chunked.evidenceBytes, chunks], ["advance_checkpoint", 2 + 44 * 367, 2])
+    assert.equal((await leaf("best_hash")).value, grown.block, "The vault's best tip is another block")
+    console.log("SPV_VAULT_CHUNKS", JSON.stringify({ headers: 367, chunks, gasUsed: chunked.gasUsed, tip: grown.tip }))
+
+    // The first instance's account made its ten calls. Its budget, kept
+    // across the six runs and the crash, counted each once at the gas of its
+    // receipt. Only the last call may have used it up.
     const budgetOf = async (service: Instance, records: CallRecord[]) => {
       const kept = JSON.parse(await readFile(join(service.files, "budget.json"), "utf8")) as {
         spent: { at: number; gas: number }[]
       }
       assert.deepEqual(kept.spent.map((entry) => entry.gas), records.map((record) => record.gasUsed))
       const total = kept.spent.reduce((sum, entry) => sum + entry.gas, 0)
-      assert.ok(total < RELAYER_GAS_PER_DAY)
+      assert.ok(total - kept.spent[kept.spent.length - 1].gas < RELAYER_GAS_PER_DAY)
       return total
     }
     const relayerCalls = calls.filter((record) => record.caller === firstRelayer.key.address.toString())
@@ -1215,22 +1248,24 @@ async function spvVault(ctx: Ctx) {
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
       "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS",
       "finalize_checkpoint SUCCESS", "advance_checkpoint SUCCESS", "finalize_checkpoint SUCCESS",
+      "advance_checkpoint SUCCESS",
     ])
     const spent = await budgetOf(firstRelayer, relayerCalls)
     assert.deepEqual(firstRelayer.starts, [
       { run: 1, spent: 0 }, { run: 2, spent: 2 }, { run: 3, spent: 5 }, { run: 4, spent: 6 }, { run: 5, spent: 7 },
+      { run: 6, spent: 9 },
     ])
     assert.deepEqual(firstRelayer.exits, [
       { run: 1, code: null, signal: "SIGKILL" }, { run: 2, code: 0, signal: null }, { run: 3, code: 0, signal: null },
-      { run: 4, code: 0, signal: null }, { run: 5, code: 0, signal: null },
+      { run: 4, code: 0, signal: null }, { run: 5, code: 0, signal: null }, { run: 6, code: 0, signal: null },
     ])
     assert.equal(firstRelayer.automaticRestarts, 1)
     // How every run of the first instance ended: the check, the refused
-    // start, the killed run and the four that were stopped.
+    // start, the killed run and the five that were stopped.
     const ends = await unitEnds(firstRelayer)
     assert.deepEqual(ends, [
       "success exited 0", "exit-code exited 78", "signal killed KILL", "success exited 0", "success exited 0",
-      "success exited 0", "success exited 0",
+      "success exited 0", "success exited 0", "success exited 0",
     ])
     // The second instance's account made its four calls for the second
     // vault, in one run that the flow stopped. It raised the storage alert in
@@ -1297,7 +1332,7 @@ async function spvVault(ctx: Ctx) {
     const receipt = JSON.stringify({
       schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause,
-      bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored }, checkpointDelay: CHECKPOINT_DELAY.toString(),
+      bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored, grown }, checkpointDelay: CHECKPOINT_DELAY.toString(),
       proposals, checkpoints, calls, relayer: rounds,
       relayerService: {
         account: firstRelayer.key.address.toString(), starts: firstRelayer.starts, exits: firstRelayer.exits,

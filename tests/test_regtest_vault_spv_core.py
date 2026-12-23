@@ -170,7 +170,8 @@ class GeneratorTests(unittest.TestCase):
             generator.extend(rpc, 1)
         quietly(generator.mine_live, rpc, generator.Vault(), "main")
         quietly(generator.mine_live, rpc, generator.Vault(), "fork")
-        self.assertEqual(generator.extend(rpc, 2), {"tip": generator.FORK_TIP + 2})
+        tip = generator.FORK_TIP + 2
+        self.assertEqual(generator.extend(rpc, 2), {"tip": tip, "block": generator.contract_hash(f"{tip:064x}")})
         # Fork blocks are one second later than main-chain times at their heights.
         self.assertEqual(rpc.extra, [(generator.GENESIS_TIME + 600 * height + 1, ("miner", []))
                                      for height in (generator.FORK_TIP + 1, generator.FORK_TIP + 2)])
