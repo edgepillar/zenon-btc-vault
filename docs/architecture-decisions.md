@@ -91,7 +91,8 @@ Open items include mainnet parameters, a freshness bound and running the
 relayer in production. From 2026-12-21 the vault's contract takes no new
 features: a change fixes a finding of a review or of a run on a public
 network, so that the design can be reviewed as it stands.
-[Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items)
+[Design and open items](../research/zeno-multi-asset-vault/registrar-spv.md#open-items) ·
+[Guide for reviewers](../research/zeno-multi-asset-vault/spv-review-guide.md)
 
 ## Fixed-recipient Bitcoin vault
 
