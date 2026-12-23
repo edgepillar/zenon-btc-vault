@@ -1098,7 +1098,7 @@ job of every pull request prints them.
 | `advance_checkpoint`, the full move beside six proposals, 185 headers | 8,142 B | 10,300,273 |
 | `finalize_checkpoint` passing seven proposals, 185 headers | 8,142 B | 10,856,927 |
 | `finalize_checkpoint` without fork choice, 48 headers | 2,114 B | 3,515,727 |
-| `finalize_checkpoint` starting a second delay, 16 headers | 706 B | 1,701,723 |
+| `finalize_checkpoint` starting a second delay, 16 headers | 706 B | 1,706,373 |
 | `admit_funding` proposing block 48, 137 headers | 7,110 B | 9,874,865 |
 
 Each figure includes the executor's charge for the larger module. The two
