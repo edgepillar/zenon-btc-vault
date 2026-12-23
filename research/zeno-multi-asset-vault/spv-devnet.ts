@@ -78,7 +78,7 @@ const PROPOSAL_LIFE = 60n
 const MAX_ADVANCE = 48
 // The standing relayer polls this often while it has nothing to submit.
 const RELAYER_INTERVAL_MS = 10_000
-// The relayer's gas budget for a day, a little above the 22 million gas a day
+// The relayer's gas budget for a day, a little above the 23 million gas a day
 // that 48-block advances cost.
 const RELAYER_GAS_PER_DAY = 25_000_000
 const DAY_MS = 24 * 60 * 60 * 1000
