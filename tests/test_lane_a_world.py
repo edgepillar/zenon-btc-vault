@@ -290,7 +290,7 @@ class HostileDepositorTests(WorldTestCase):
         world.poll_seconds, world.price = random.choice([5, 20]), random.uniform(0.5, 4)
         die_at_any_step(world, counterparty)
         # Between the payout and the refund it has to raise its fee with each block.
-        world.downtimes = [5, 20]
+        world.downtimes, before = [5, 20], world.price
 
         def rise():
             times = random.uniform(1, 4) if random.random() < 0.5 else random.uniform(4, 60)
@@ -315,7 +315,7 @@ class HostileDepositorTests(WorldTestCase):
             world.notes.append((world.now, "from now on the depositor is hostile"))
             if random.random() < 0.7:
                 rise()
-            elif world.estimates:
+            elif world.estimates and world.price == before:
                 # The first payout pays enough, so the program is needed only for the outcome.
                 disturb(world, counterparty, OWN_FAULTS)
             world.when(opens, give)
