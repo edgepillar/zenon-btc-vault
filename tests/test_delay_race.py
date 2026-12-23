@@ -15,28 +15,59 @@ SPEC.loader.exec_module(race)
 REPORT = race.report()
 
 
-def simulate(rng, q, needed, blocks):
-    """One campaign of the restarting miner, event by event. Returns the
-    block intervals until the capture and the blocks that the miner mined."""
-    now = 0.0
-    mined = 0
+def simulate(rng, strategy, q, needed, blocks):
+    """One campaign of a miner that follows a strategy, event by event.
+    Returns the block intervals until the capture and the blocks lost."""
+    now = lost = 0.0
     while True:
         mine = theirs = 0
         proposed = None
-        while True:
+        while mine >= needed and theirs - mine < strategy.end or (mine, theirs) in strategy.stays:
             arrival = now + rng.expovariate(1.0)
             if proposed is not None and arrival > proposed + blocks:
-                return proposed + blocks, mined
+                return proposed + blocks, lost + mine
             now = arrival
             if rng.random() < q:
                 mine += 1
-                mined += 1
             else:
                 theirs += 1
             if theirs > mine:
-                break
-            if proposed is None and mine >= needed:
+                proposed = None
+            elif proposed is None and mine >= needed:
                 proposed = now
+        if mine <= theirs:
+            lost += mine
+
+
+def cost_by_trial(q, needed, blocks, soonest, deficit=60):
+    """What `best` finds, in another way: the prize at which a miner that
+    decides at each step gets just as much as it spends."""
+    p, theirs = 1 - q, 1 if soonest else 0
+    windows = [race.window(q, lead, blocks) for lead in range(needed + 1)]
+    spent = [w.held * blocks + w.lost_time if soonest else w.held_private + w.lost_private for w in windows]
+
+    def gains(prize):
+        def begins(lead):
+            return prize * windows[lead].held - spent[lead] + windows[lead].lost * behind[1]
+        behind = [0.0] * (deficit + 2)
+        for _ in range(300):
+            behind[0] = begins(0)
+            for k in range(1, deficit + 1):
+                behind[k] = max(0.0, q * (behind[k - 1] - 1) + p * (behind[k + 1] - theirs))
+        row = [begins(needed - b) for b in range(needed)] + behind
+        for a in range(needed - 1, -1, -1):
+            for b in range(needed + deficit, -1, -1):
+                after = 0.0 if a == b == 0 else row[b + 1]
+                stop = a if a > b and not soonest else 0.0
+                row[b] = q * (row[b] - 1) + p * (after - theirs)
+                if (a, b) != (0, 0):
+                    row[b] = max(stop, row[b])
+        return row[0] > 0
+    low, high = 1.0, 1e9
+    for _ in range(60):
+        middle = (low * high) ** 0.5
+        low, high = (low, middle) if gains(middle) else (middle, high)
+    return high
 
 
 class DelayRaceTests(unittest.TestCase):
@@ -49,25 +80,43 @@ class DelayRaceTests(unittest.TestCase):
             self.assertAlmostEqual(outcome.held + outcome.lost, 1.0, places=12)
         self.assertEqual(race.window(0.3, 0, 0).held, 1.0)
 
+    def test_a_walk_that_is_behind(self):
+        # From one block behind, the next block decides if two behind is the
+        # end, and the chances of a fair game are known.
+        chance, steps = race.catch_up(0.3, 1, 2)
+        self.assertAlmostEqual(chance, 0.3)
+        self.assertAlmostEqual(steps, 1.0)
+        chance, steps = race.catch_up(0.5 - 1e-6, 2, 5)
+        self.assertAlmostEqual(chance, 3 / 5, places=4)
+        self.assertAlmostEqual(steps, 2 * 3, places=3)
+        self.assertEqual(race.catch_up(0.4, 3, 3), (0.0, 0.0))
+
     def test_one_block_with_no_delay(self):
-        # The miner captures with its first block if that block comes first,
-        # so a branch succeeds with probability q, lasts one block and costs
-        # the one block that the vault then follows.
+        # The miner captures with its next block, whoever found the ones
+        # before, and loses that one.
         for q in (0.1, 0.3, 0.45):
-            result = race.campaign(q, 1, 0)
-            self.assertAlmostEqual(result.chance, q, places=12)
-            self.assertAlmostEqual(result.time, 1.0, places=12)
-            self.assertAlmostEqual(result.private / result.chance, 1.0, places=12)
+            self.assertAlmostEqual(race.best(q, 1, 0, soonest=True).cost, 1 / q, places=9)
+            self.assertAlmostEqual(race.best(q, 1, 0, soonest=False).cost, 1.0, places=9)
+
+    def test_another_way_to_the_same_costs(self):
+        for q, needed, blocks in ((0.4, 8, 6), (0.45, 5, 0.5), (0.3, 7, 1), (0.45, 12, 24)):
+            for soonest in (True, False):
+                with self.subTest(q=q, needed=needed, blocks=blocks, soonest=soonest):
+                    cost = race.best(q, needed, blocks, soonest=soonest).cost
+                    self.assertAlmostEqual(cost_by_trial(q, needed, blocks, soonest) / cost, 1.0, places=6)
 
     def test_the_simulation_agrees(self):
-        rng = random.Random(20261218)
-        for q, needed, blocks, runs in ((0.4, 8, 24, 2000), (0.3, 8, 0.5, 1000)):
-            exact = race.campaign(q, needed, blocks)
-            outcomes = [simulate(rng, q, needed, blocks) for _ in range(runs)]
-            time = sum(outcome[0] for outcome in outcomes) / runs
-            mined = sum(outcome[1] for outcome in outcomes) / runs
-            self.assertLess(abs(time / (exact.time / exact.chance) - 1), 0.1)
-            self.assertLess(abs(mined / (exact.private / exact.chance) - 1), 0.1)
+        rng = random.Random(20261223)
+        for q, needed, blocks, runs in ((0.4, 8, 24, 1500), (0.45, 12, 6, 1500), (0.3, 8, 0.5, 700)):
+            # A miner that starts again whenever it is behind.
+            simple = race.Strategy(0.0, frozenset((a, b) for a in range(needed) for b in range(a + 1)), 1)
+            for aim, soonest in ((0, True), (1, False)):
+                with self.subTest(q=q, needed=needed, blocks=blocks, soonest=soonest):
+                    strategy = race.best(q, needed, blocks, soonest=soonest)
+                    spent = [sum(simulate(rng, each, q, needed, blocks)[aim] for _ in range(runs)) / runs
+                             for each in (strategy, simple)]
+                    self.assertLess(abs(spent[0] / strategy.cost - 1), 0.1)
+                    self.assertGreater(spent[1], 0.95 * strategy.cost)
 
     def test_the_design_quotes_the_report(self):
         design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
@@ -83,15 +132,25 @@ class DelayRaceTests(unittest.TestCase):
         design = " ".join(design.split())
         checkpoint = race.FIXTURE_DEPTH + 1
         quotes = (
-            (checkpoint, 0, "about 3 years and 49,000 BTC"),
-            (checkpoint, 360, "12 years and 190,000 BTC"),
-            (checkpoint, 342, "11 years and 170,000 BTC"),
-            (race.REFUND_BLOCKS, 0, "about 330 days and 15,000 BTC"),
-            (race.REFUND_BLOCKS, 60, "360 days and 16,000 BTC"),
+            (0.10, checkpoint, 0, "about 350 days or 16,000 BTC"),
+            (0.10, checkpoint, 360, "8.3 years or 140,000 BTC"),
+            (0.10, checkpoint, 342, "7.5 years or 120,000 BTC"),
+            (0.10, race.REFUND_BLOCKS, 0, "about 120 days or 5,300 BTC"),
+            (0.10, race.REFUND_BLOCKS, 60, "170 days or 7,500 BTC"),
+            # Another depth, whole headers, and no delay at the payload's edge.
+            (0.30, 24, 1440, "about 360 days or 40,000 BTC"),
+            (0.40, 48, 60, "about 6.6 days or 810 BTC"),
+            (0.40, 84, 360, "55 days or 5,600 BTC"),
+            (0.40, 161, 0, "about 3.4 years or 120,000 BTC"),
+            (0.45, 161, 0, "about 15 days or 1,400 BTC"),
         )
-        for needed, momentums, quote in quotes:
-            self.assertEqual(race.cell(0.10, needed, momentums).replace(", ", " and "), quote.removeprefix("about "))
+        for share, needed, momentums, quote in quotes:
+            self.assertEqual(race.cell(share, needed, momentums).replace(", ", " or ", 1), quote.removeprefix("about "))
             self.assertIn(quote, design)
+        # The most that any depth and delay price a capture by 45 percent at.
+        prices = [race.lost_btc(race.best(0.45, race.cadence_depth(momentums) + 1, race.expected_blocks(momentums),
+                                          soonest=False)) for momentums in (18, 30, 60, 180, 360)]
+        self.assertEqual(race.btc(max(prices)), "1,600 BTC")
 
     def test_the_depths_keep_a_recent_proof_within_the_bound(self):
         for depth in race.DEPTHS:
