@@ -13,6 +13,10 @@
 //! A branch that forks below a full move and gets there first would take the
 //! checkpoint. That is a known limit of the vault, for which a miner needs
 //! about as much work as all others for more than a day, so no branch does.
+//!
+//! Now and then nobody can call the vault for a while, as while Settlement
+//! pauses its domain. The miner knows when that begins and calls first when
+//! it ends. The public chain gets ahead of its branch meanwhile.
 use std::collections::BTreeSet;
 
 use super::*;
@@ -233,9 +237,22 @@ impl World {
         }
     }
 
+    /// Nobody can call the vault for more than `least` Momentums.
+    pub(super) fn pause(&mut self, least: u64) {
+        self.now += least + self.dice.below(400) as u64;
+        at_momentum(&mut self.domain, self.now);
+        for _ in 0..self.dice.below(20) {
+            self.mine(false, None);
+        }
+        while self.public.tip() <= self.private.tip() {
+            self.mine(false, None);
+        }
+        (self.ahead, self.due) = (None, None);
+    }
+
     /// Calls `method` with a chain's headers above the checkpoint, without
     /// the last `cut` blocks.
-    fn present(&mut self, method: &str, private: bool, cut: usize, by: u8) {
+    pub(super) fn present(&mut self, method: &str, private: bool, cut: usize, by: u8) {
         let chain = if private { &self.private } else { &self.public };
         let top = (chain.tip() - cut).min(self.checkpoint + PAYLOAD);
         let evidence = evidence(&chain.part(self.checkpoint + 1, top), &[]);
@@ -247,10 +264,11 @@ impl World {
             receipt.status != Status::ValidationFailed,
             "{method}: {receipt:?}"
         );
-        if receipt.status == Status::Success && method == "finalize_checkpoint" {
-            let fields = self.domain.storage(&self.contract, &[0x12]).unwrap();
-            self.checkpoint = u32::from_be_bytes(fields[..4].try_into().unwrap()) as usize;
-            self.passed.insert(self.checkpoint);
+        // A finalization that comes too late moves nothing.
+        let height = checkpoint_height(&mut self.domain, &self.contract).unwrap_or(0) as usize;
+        if height != self.checkpoint {
+            self.checkpoint = height;
+            self.passed.insert(height);
             self.due = None;
         }
     }
@@ -348,6 +366,12 @@ fn whatever_others_present_the_checkpoint_follows_the_public_chain() {
             world.grow();
             if step < 80 {
                 for _ in 0..world.dice.below(4) {
+                    world.present_any(STRANGER);
+                }
+                if world.dice.one_in(6) {
+                    world.present("advance_checkpoint", true, 0, STRANGER);
+                    world.pause(PROPOSAL_LIFE);
+                    world.present("finalize_checkpoint", true, 0, STRANGER);
                     world.present_any(STRANGER);
                 }
             } else if step == 80 {

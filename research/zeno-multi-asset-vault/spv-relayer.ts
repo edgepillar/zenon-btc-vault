@@ -3,8 +3,9 @@
 // node implies, and submits the call it names: an advance that proposes a
 // checkpoint, alone or beside others that wait, an advance that drops
 // proposals the node's chain does not hold, a call that overtakes a best tip
-// the node's chain does not hold, or the finalization of a proposal whose
-// delay has passed. Between rounds it waits for the Momentum at which the
+// the node's chain does not hold, the finalization of a proposal whose delay
+// has passed, or a finalization that starts a second delay for a proposal
+// that waited too long. Between rounds it waits for the Momentum at which the
 // lowest proposal's delay ends, reading the vault again after each interval
 // in case a heavier branch dropped a proposal, or reading its node again when
 // it could propose another block first, or it sleeps. The caller supplies the
@@ -46,6 +47,9 @@ export interface VaultView {
   bestWork: string | null
   // The proposed checkpoints, lowest first.
   proposals: Proposal[]
+  // The Momentum of the finalization that last started a second delay, or
+  // zero.
+  late?: bigint
   // The frontier Momentum when the state was read.
   momentum: bigint
   // The vault's storage quota in bytes, where the domain keeps one: what was
@@ -55,7 +59,7 @@ export interface VaultView {
 }
 
 export type ActionKind =
-  "advance" | "replace" | "queue" | "overtake" | "finalize" | "wait" | "behind" | "disconnected" | "idle"
+  "advance" | "replace" | "queue" | "overtake" | "finalize" | "renew" | "wait" | "behind" | "disconnected" | "idle"
 
 export interface NodeReport {
   node: number
@@ -73,7 +77,8 @@ export interface Decision {
   action: ActionKind
   method: string | null
   evidence: string | null
-  // The height that the call proposes or finalizes, or that a wait is for.
+  // The height that the call proposes or finalizes, that it starts a second
+  // delay for, or that a wait is for.
   checkpoint: number | null
   wakeAt: string | null
   // For a wait: whether the node may let the relayer propose before
@@ -178,7 +183,7 @@ export interface RelayOptions {
   storageAlert?: number
 }
 
-const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "queue", "overtake", "finalize"])
+const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "queue", "overtake", "finalize", "renew"])
 const ADVANCE = "advance_checkpoint"
 // The answers to a chain that the node's chain does not hold, which a spent
 // budget does not withhold.
@@ -200,13 +205,15 @@ export const PRESENT_CHAIN = "present_chain"
 // waits, the vault's reserve holds the first proposal's leaves, so that
 // proposal, and any presentation once a best tip exists, write no net new
 // storage. The first best tip writes its hash, its work, the reorganization
-// leaf and the reserve; a proposal beside a waiting one writes its hash and
-// Momentum, and a finalization frees them for each proposal it passes. A
-// finalization writes the new checkpoint's hash, and the hash of a multiple
-// of 48 that it passes, and drops the old checkpoint's unless that is a
-// multiple; the first one also writes the checkpoint's other leaves. When
-// it passes the last proposal, the proposals' bits give way to the reserve.
-export const FIRST_TIP_QUOTA = 504
+// leaf, the second delay's leaf and the reserve; a proposal beside a waiting
+// one writes its hash and Momentum, and a finalization frees them for each
+// proposal it passes. A finalization writes the new checkpoint's hash, and
+// the hash of a multiple of 48 that it passes, and drops the old
+// checkpoint's unless that is a multiple; the first one also writes the
+// checkpoint's other leaves. When it passes the last proposal, the
+// proposals' bits give way to the reserve. A finalization that starts a
+// second delay writes no new storage.
+export const FIRST_TIP_QUOTA = 576
 export const PROPOSAL_QUOTA = 168
 export const CHECKPOINT_HASH_QUOTA = 96
 export const FIRST_CHECKPOINT_QUOTA = 380
@@ -216,6 +223,7 @@ const KEPT = 48
 // The most new storage quota that `decision` can write on `view`.
 export function quotaNeed(decision: Decision, view: VaultView): number {
   if (view.bestHash === null) return FIRST_TIP_QUOTA
+  if (decision.action === "renew") return 0
   if (decision.method === FINALIZE) {
     const target = decision.checkpoint ?? view.checkpoint
     const passed = view.proposals.filter((proposal) => proposal.height <= target).length
@@ -261,6 +269,7 @@ export function decisionArgs(view: VaultView, refresh: number): string[] {
   for (const proposal of view.proposals) {
     args.push("--proposal", String(proposal.height), proposal.hash, proposal.momentum.toString())
   }
+  if (view.late !== undefined && view.late > 0n) args.push("--late", view.late.toString())
   args.push("--refresh", String(refresh))
   return args
 }
@@ -280,10 +289,11 @@ function sameProposals(a: VaultView, b: VaultView): boolean {
   })
 }
 
-// Whether two reads show the same checkpoint, best tip and proposals.
+// Whether two reads show the same checkpoint, best tip, proposals and second
+// delay.
 function sameState(a: VaultView, b: VaultView): boolean {
   return a.checkpoint === b.checkpoint && a.checkpointHash === b.checkpointHash && a.bestHash === b.bestHash
-    && a.bestWork === b.bestWork && sameProposals(a, b)
+    && a.bestWork === b.bestWork && (a.late ?? 0n) === (b.late ?? 0n) && sameProposals(a, b)
 }
 
 // The gas of the budget's calls inside its window at `at`.

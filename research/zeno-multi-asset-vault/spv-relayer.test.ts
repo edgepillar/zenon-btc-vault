@@ -16,10 +16,10 @@ function view(overrides: Partial<VaultView> = {}): VaultView {
 }
 
 function decision(action: Decision["action"], overrides: Partial<Decision> = {}): Decision {
-  const call = action === "advance" || action === "replace" || action === "queue" || action === "overtake" ||
-    action === "finalize"
+  const finalizes = action === "finalize" || action === "renew"
+  const call = action === "advance" || action === "replace" || action === "queue" || action === "overtake" || finalizes
   return {
-    action, method: call ? (action === "finalize" ? "finalize_checkpoint" : "advance_checkpoint") : null,
+    action, method: call ? (finalizes ? "finalize_checkpoint" : "advance_checkpoint") : null,
     evidence: call ? "00" : null, checkpoint: call ? 113 : null, wakeAt: null, reason: action, ...overrides,
   }
 }
@@ -67,6 +67,47 @@ test("passes the view to the decision as flags", () => {
     "22".repeat(32), "280", "--refresh", "1",
   ])
   assert.throws(() => decisionArgs(view({ bestWork: null }), 48), /both its hash and its work/)
+  // The vault's second delay counts only once a late finalization started it.
+  assert.deepEqual(decisionArgs(view({ late: 0n }), 48), decisionArgs(view(), 48))
+  assert.deepEqual(decisionArgs(view({ late: 290n }), 48).slice(-4), ["--late", "290", "--refresh", "48"])
+})
+
+test("starts a second delay for a late proposal, waits it out and finalizes", async () => {
+  // The call writes no storage, so it needs no quota, and the vault read
+  // after it shows only that the second delay has begun.
+  const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
+  const quota = { purchased: 1_000, used: 999 }
+  const full = { purchased: 1_000, used: 700 }
+  const { io, events } = scripted(
+    [view({ proposals, quota }), view({ proposals, late: 300n, momentum: 301n, quota: full }),
+      view({ proposals, late: 300n, momentum: 330n, quota: full })],
+    [decision("renew"), decision("wait", { checkpoint: 113, wakeAt: "330" }), decision("finalize")], 7,
+  )
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "finalize",
+  })
+  assert.deepEqual(events, [
+    "submit finalize_checkpoint 113", "wait 330", "submit finalize_checkpoint 113",
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
+    ["renew", 7, []], ["wait", null, []], ["finalize", 7, []],
+  ])
+})
+
+test("counts a second delay that another call started as a change", async () => {
+  // The relayer's own call then fails, since that delay runs, and the round
+  // records a lost race.
+  const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
+  const { io } = scripted(
+    [view({ proposals }), view({ proposals, late: 300n }), view({ proposals, late: 300n, momentum: 301n })],
+    [decision("renew"), decision("idle")])
+  io.submit = async () => { throw new RevertedCall("finalize_checkpoint", "REVERT", 28, 7) }
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: (d) => d.action === "idle",
+  })
+  assert.deepEqual(rounds.map((r) => [r.action, r.alerts, r.lostRace]), [
+    ["renew", [], "finalize_checkpoint ended with REVERT, abort code 28"], ["idle", [], undefined],
+  ])
 })
 
 test("proposes, waits out the delay and finalizes", async () => {

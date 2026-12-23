@@ -121,6 +121,15 @@ const MAX_ADVANCE: u32 = 48;
 /// present the heavier public chain. The regtest fixture uses about five
 /// minutes of Momentums.
 pub const CHECKPOINT_DELAY: u64 = 30;
+/// Momentums after its proposal within which a finalization stores a
+/// checkpoint at once. The delays run on while Settlement takes no inputs,
+/// as while its domain is paused, so a block proposed just before a pause
+/// could become the checkpoint right after it, before any relayer could
+/// answer. A later finalization therefore starts a second delay, unless its
+/// chain fills a payload: no relayer could present a heavier one then, and
+/// only a move of the checkpoint lets the payload reach higher. The regtest
+/// fixture uses twice the delay.
+pub const PROPOSAL_LIFE: u64 = 60;
 /// The fewest blocks by which a proposal must lie above the highest one
 /// already waiting, unless it is the full move of `MAX_ADVANCE` blocks.
 const PROPOSAL_STEP: u32 = 8;
@@ -150,6 +159,11 @@ const EDGE: u32 = PAYLOAD_HEADERS - MAX_ADVANCE;
 /// chain again for a whole delay, not only the tip that the relayer last
 /// presented. The regtest fixture uses about ten minutes of Momentums.
 pub const DELIVERY_DELAY: u64 = 60;
+/// Momentums after its claim within which a refund can be delivered. Like a
+/// proposal's, a claim's delay can run out while nobody could answer, so the
+/// owner of an older claim has to claim again. The regtest fixture uses
+/// twice the delay.
+pub const CLAIM_LIFE: u64 = 120;
 /// Momentums that a delivery from evidence above the checkpoint waits after
 /// the checkpoint moves. A branch that ties the public chain at the
 /// payload's edge leaves no room there for a delivery's proof, but a move
@@ -302,6 +316,13 @@ mod vault {
     #[storage(0x23)]
     const RESERVED_MOMENTUM: Item<u64> = Item::new();
 
+    /// The Momentum height at which a finalization last came more than
+    /// `PROPOSAL_LIFE` after its proposal, from which a second delay runs.
+    /// The first best tip writes zero, so that a late finalization never
+    /// needs a new leaf.
+    #[storage(0x24)]
+    const LATE: Item<u64> = Item::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -360,7 +381,8 @@ mod vault {
         /// The presented chain ends at the best tip, holds every proposed
         /// checkpoint and has no block that the vault takes beside them.
         CheckpointPending = 27,
-        /// `CHECKPOINT_DELAY` Momentums have not passed since any proposal.
+        /// `CHECKPOINT_DELAY` Momentums have not passed since any proposal,
+        /// or since the finalization that started a second delay.
         CheckpointTooEarly = 28,
         /// No checkpoint is proposed.
         NoPendingCheckpoint = 29,
@@ -376,6 +398,9 @@ mod vault {
         KnownTip = 33,
         /// The admission's deposit is not `ADMISSION_FEE` in ZNN.
         AdmissionFee = 34,
+        /// `CLAIM_LIFE` Momentums have passed since the claim, so the owner
+        /// has to claim again.
+        ClaimExpired = 35,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -611,6 +636,7 @@ mod vault {
         match best {
             None => {
                 REORGANIZED.save(ctx, &0);
+                LATE.save(ctx, &0);
                 reserve(ctx, true);
             }
             Some(best) if !chain.holds(&best.to_bytes()) => {
@@ -808,6 +834,16 @@ mod vault {
     /// tip, and a tie at the payload's edge cannot stop the checkpoint. Lower
     /// proposals go with the old checkpoint, and higher ones keep waiting.
     /// Reorganizations below the new checkpoint can no longer be followed.
+    ///
+    /// The delays run on while nobody can call the vault, so a finalization
+    /// more than `PROPOSAL_LIFE` after its proposal moves nothing. It starts
+    /// a second delay, and a finalization between `CHECKPOINT_DELAY` and
+    /// `PROPOSAL_LIFE` Momentums later stores the proposal, unless a heavier
+    /// chain dropped it. A chain that fills a payload does not wait: nobody
+    /// could present a heavier one before the checkpoint moves. No call
+    /// changes a proposal's own Momentum, so a caller cannot make an older
+    /// proposal wait for a younger one that way.
+    ///
     /// The finalization keeps the hash of a multiple of `MAX_ADVANCE` that
     /// the checkpoint passes and drops the previous checkpoint's hash unless
     /// it is at one, and records its Momentum, from which `MOVE_DELAY` runs.
@@ -839,13 +875,13 @@ mod vault {
         let ancestors = ancestor_times(ctx, &base);
         let base = chain.base().height;
         let mut rest = bits;
-        let height = loop {
+        let (height, proposed) = loop {
             // The chain dropped every proposal, and one at the edge may have
             // taken their place.
             let height = highest(rest, base).ok_or(VaultError::PendingCheckpointDropped)?;
             let momentum = PROPOSAL_MOMENTUMS.may_load(ctx, &height).unwrap_or(now);
             if now >= momentum.saturating_add(CHECKPOINT_DELAY) {
-                break height;
+                break (height, momentum);
             }
             rest &= !(1 << (height - base - 1));
         };
@@ -858,6 +894,18 @@ mod vault {
         let point = point.ok_or(VaultError::Checkpoint)?;
         if stored != Some(Hash32::new(point.hash)) {
             return Err(VaultError::PendingCheckpointDropped);
+        }
+        if now >= proposed.saturating_add(PROPOSAL_LIFE)
+            && chain.tip().height < base.saturating_add(PAYLOAD_HEADERS)
+        {
+            let late = LATE.may_load(ctx).unwrap_or(0);
+            if now >= late.saturating_add(PROPOSAL_LIFE) {
+                LATE.save(ctx, &now);
+                return Ok(());
+            }
+            if now < late.saturating_add(CHECKPOINT_DELAY) {
+                return Err(VaultError::CheckpointTooEarly);
+            }
         }
         // A checkpoint moves at most `MAX_ADVANCE` blocks, so it passes at
         // most one multiple; the new checkpoint stores its own hash.
@@ -1255,8 +1303,12 @@ mod vault {
         let claimed = REFUND_CLAIM_MOMENTUMS
             .may_load(ctx, outpoint)
             .ok_or(VaultError::RefundClaimMismatch)?;
-        if ctx.momentum().height < claimed.saturating_add(DELIVERY_DELAY) {
+        let now = ctx.momentum().height;
+        if now < claimed.saturating_add(DELIVERY_DELAY) {
             return Err(VaultError::DeliveryTooEarly);
+        }
+        if now >= claimed.saturating_add(CLAIM_LIFE) {
+            return Err(VaultError::ClaimExpired);
         }
         BITCOIN_REFUNDS
             .may_load(ctx, outpoint)
@@ -1479,7 +1531,8 @@ mod vault {
 
     /// Record the original owner's claim against the active anchor while
     /// the source deposit remains in custody. The claim's Momentum starts
-    /// the delivery delay. A hold cancels the claim.
+    /// the delivery delay. A hold cancels the claim. The owner claims again
+    /// if no delivery came within `CLAIM_LIFE`.
     #[method]
     pub fn claim_refund(
         ctx: &mut Ctx,
@@ -1493,7 +1546,13 @@ mod vault {
         if BITCOIN_REFUNDS.may_load(ctx, &outpoint).is_none() {
             return Err(VaultError::RefundNotRecorded);
         }
-        if REFUND_CLAIMS.may_load(ctx, &outpoint).is_some() {
+        if REFUND_DELIVERIES.may_load(ctx, &outpoint).is_some() {
+            return Err(VaultError::RefundDeliveryExists);
+        }
+        if REFUND_CLAIM_MOMENTUMS
+            .may_load(ctx, &outpoint)
+            .is_some_and(|claimed| ctx.momentum().height < claimed.saturating_add(CLAIM_LIFE))
+        {
             return Err(VaultError::RefundAlreadyClaimed);
         }
         let active = REFUND_ANCHORS

@@ -388,6 +388,8 @@ async function service(configPath: string): Promise<void> {
     const bestHash = await read("best_hash")
     const bestWork = await read("best_work")
     const bits = await read("proposed")
+    // Written with the first best tip.
+    const late = await read("late")
     const proposals: Proposal[] = []
     if (bits !== null) {
       const set = BigInt(`0x${bits}`)
@@ -404,7 +406,8 @@ async function service(configPath: string): Promise<void> {
     const bought = await quota(at)
     return {
       ...(bought === undefined ? {} : { quota: bought }),
-      checkpoint, checkpointHash: stored, bestHash, bestWork, momentum: await momentum(), proposals,
+      checkpoint, checkpointHash: stored, bestHash, bestWork, proposals,
+      ...(late === null ? {} : { late: BigInt(`0x${late}`) }), momentum: await momentum(),
     }
   }
   const nodes = config.bitcoin.flatMap((node) => ["--rpc-port", String(node.rpcPort), "--cookie", node.cookie])

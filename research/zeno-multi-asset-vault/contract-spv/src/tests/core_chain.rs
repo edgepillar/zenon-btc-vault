@@ -618,11 +618,12 @@ fn a_tie_at_the_payload_edge_cannot_deliver_as_the_checkpoint_moves() {
         .assert_error(&bitcoin(EQUAL_WORK_FORK));
     // A delivery at the edge needs more than a payload's 8,192 bytes.
     assert!(evidence(&heights(&private, 49, 233), &core("refund_proof")).len() > 8_192);
-    // Once both delays have passed, the miner finalizes block 96. Its
-    // delivery then fits, but waits.
+    // Once both delays have passed, the miner finalizes block 96 with a full
+    // payload, which starts no second delay. Its delivery then fits, but
+    // waits.
     let moved = CHECKPOINT_DELAY + DELIVERY_DELAY;
     at_momentum(&mut domain, moved);
-    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 49, 96)).assert_success();
+    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 49, 233)).assert_success();
     let delivery = evidence(&heights(&private, 97, 233), &core("refund_proof"));
     let deliver = |domain: &mut TestDomain| {
         domain.call(
@@ -689,16 +690,12 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
         )
         .assert_success();
     let revision = outpoint_u64(&mut domain, &contract, 0x0b, txid);
-    domain
-        .call(
-            &contract,
-            &alice,
-            "claim_refund",
-            (txid, 0u32, core_hash("refund_block"), revision),
-        )
-        .assert_success();
+    let claim = |domain: &mut TestDomain| {
+        let terms = (txid, 0u32, core_hash("refund_block"), revision);
+        domain.call(&contract, &alice, "claim_refund", terms).assert_success();
+    };
+    claim(&mut domain);
     let claimed = CHECKPOINT_DELAY;
-    let claim_input = outpoint_u64(&mut domain, &contract, 0x09, txid);
     let present = |domain: &mut TestDomain, account: &Account, chain: &[u8], tip: usize| {
         let evidence = evidence(&heights(chain, FIRST_CHECKPOINT + 1, tip), &[]);
         domain.call(
@@ -713,6 +710,7 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
             &heights(&private, FIRST_CHECKPOINT + 1, tip),
             &core("refund_proof"),
         );
+        let claim_input = outpoint_u64(domain, &contract, 0x09, txid);
         domain.call(
             &contract,
             &miner,
@@ -728,8 +726,12 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
     at_momentum(&mut domain, claimed + DELIVERY_DELAY);
     deliver(&mut domain, REFUND_HEIGHT + 10).assert_error(&VaultError::ChainJustReorganized);
     // Presenting the branch starts that delay, and the relayer answers
-    // within it.
-    let returned = claimed + DELIVERY_DELAY + 1;
+    // within it. The first claim has expired by then, and the owner makes
+    // another.
+    let claimed = claimed + CLAIM_LIFE;
+    at_momentum(&mut domain, claimed);
+    claim(&mut domain);
+    let returned = claimed + 1;
     at_momentum(&mut domain, returned);
     present(&mut domain, &miner, &private, REFUND_HEIGHT + 10).assert_success();
     at_momentum(&mut domain, returned + DELIVERY_DELAY - 1);
@@ -739,7 +741,10 @@ fn a_claim_on_an_overtaken_branch_waits_a_whole_delay_once_it_returns() {
     deliver(&mut domain, REFUND_HEIGHT + 10).assert_error(&bitcoin(STALE_CHAIN));
     // A branch that stays the best tip for a whole delay, with no relayer
     // answering, delivers: that delay is what relayers must cover.
-    let again = returned + DELIVERY_DELAY + 1;
+    let claimed = claimed + CLAIM_LIFE;
+    at_momentum(&mut domain, claimed);
+    claim(&mut domain);
+    let again = claimed + 1;
     at_momentum(&mut domain, again);
     present(&mut domain, &miner, &private, REFUND_HEIGHT + 14).assert_success();
     at_momentum(&mut domain, again + DELIVERY_DELAY - 1);

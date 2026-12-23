@@ -74,6 +74,13 @@ impl Vault {
             .map(|value| u64::from_be_bytes(value.try_into().unwrap()))
     }
 
+    /// Whether a claim waits that can still be delivered.
+    fn claimed(&mut self) -> bool {
+        let now = self.world.now;
+        self.number(0x1b)
+            .is_some_and(|claimed| now < claimed + CLAIM_LIFE)
+    }
+
     /// Calls a step of the refund, with evidence from one of the chains if
     /// it takes any. A block that the checkpoint has passed is linked to the
     /// next checkpoint that the vault keeps.
@@ -150,7 +157,7 @@ impl Vault {
     /// Returns whether the vault took it.
     fn pursue(&mut self, private: bool, by: u8) -> bool {
         let (anchor, recorded) = (self.leaf(0x0a), self.leaf(0x08));
-        let claimed = self.leaf(0x09).is_some();
+        let claimed = self.claimed();
         let chain = if private {
             &self.world.private
         } else {
@@ -233,7 +240,7 @@ impl Vault {
         }
         // An old claim can be worth more than a new one, for a branch that
         // comes back.
-        let waits = self.leaf(0x09).is_some() && style != Style::Careful;
+        let waits = self.claimed() && style != Style::Careful;
         if !waits || self.world.dice.one_in(6) {
             while self.pursue(true, OWNER) {}
         }
@@ -266,6 +273,13 @@ fn a_refund_that_the_public_chain_does_not_hold_is_never_delivered() {
         for _ in 0..100 {
             vault.world.grow();
             vault.forge(style);
+            if vault.world.dice.one_in(6) {
+                // Nobody can call for a while, and the forger calls first.
+                while vault.pursue(true, OWNER) {}
+                vault.world.pause(CLAIM_LIFE);
+                vault.call("approve", true, OWNER);
+                while vault.pursue(true, OWNER) {}
+            }
             vault.world.relay();
             assert!(!vault.delivered());
             claimed += u32::from(vault.leaf(0x09).is_some());
@@ -292,6 +306,10 @@ fn an_honest_depositor_gets_its_refund() {
             // The others stop after a while.
             if step < 100 {
                 vault.others();
+                if vault.world.dice.one_in(12) {
+                    vault.world.pause(CLAIM_LIFE);
+                    vault.others();
+                }
             }
             vault.world.relay();
             // The depositor's own node follows the longest chain that it knows.
