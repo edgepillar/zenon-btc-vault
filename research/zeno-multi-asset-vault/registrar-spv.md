@@ -1485,7 +1485,7 @@ call. The relayer then has to do its duty in every world:
 The `spv-vault` job of every pull request's checks plays forty of them, always
 the same ones. The `first_world` option of the
 [workflow](../../.github/workflows/zeno-checks.yml) plays others from the number
-that it names on, in ten jobs: 4,000 worlds of the relayer and 800 of each of
+that it names on, in ten jobs: 2,500 worlds of the relayer and 500 of each of
 the contract's random tests. Each of the relayer's rules was broken once to see
 that they notice.
 
