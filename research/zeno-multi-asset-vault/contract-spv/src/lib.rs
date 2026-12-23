@@ -335,6 +335,10 @@ mod vault {
     #[storage(0x24)]
     const LATE: Item<u64> = Item::new();
 
+    /// How many admissions a caller has paid for and not made yet.
+    #[storage(0x25, key(caller))]
+    const PREPAID: Map<Caller, u64> = Map::new();
+
     #[contract_error]
     pub enum VaultError {
         /// The Bitcoin evidence failed a check; `reason` is the vault-spv error index.
@@ -408,7 +412,8 @@ mod vault {
         ChainJustReorganized = 32,
         /// The presented chain's tip is already the vault's best tip.
         KnownTip = 33,
-        /// The admission's deposit is not `ADMISSION_FEE` in ZNN.
+        /// The admission's or prepayment's deposit is not `ADMISSION_FEE` in
+        /// ZNN.
         AdmissionFee = 34,
         /// `CLAIM_LIFE` Momentums have passed since the claim, so the owner
         /// has to claim again.
@@ -965,14 +970,40 @@ mod vault {
         check_asset(asset)
     }
 
-    /// The admission's deposit, which must be `ADMISSION_FEE` in ZNN. The
-    /// admission claims it once it succeeds; a failed one returns it.
-    fn admission_fee(ctx: &Ctx) -> Result<U256, VaultError> {
-        let deposit = ctx.deposit().ok_or(VaultError::MissingDeposit)?;
-        if deposit.asset != ZNN || deposit.amount != U256::from(ADMISSION_FEE) {
-            return Err(VaultError::AdmissionFee);
+    /// The call's deposit, which must be `ADMISSION_FEE` in ZNN, if it has
+    /// one.
+    fn admission_fee(ctx: &Ctx) -> Result<Option<U256>, VaultError> {
+        match ctx.deposit() {
+            None => Ok(None),
+            Some(deposit)
+                if deposit.asset == ZNN && deposit.amount == U256::from(ADMISSION_FEE) =>
+            {
+                Ok(Some(deposit.amount))
+            }
+            Some(_) => Err(VaultError::AdmissionFee),
         }
-        Ok(deposit.amount)
+    }
+
+    /// The admission's fee: its deposit, or one of the caller's prepaid
+    /// admissions. A failed admission returns the deposit and keeps the
+    /// prepaid one, since nothing of a failed call stays.
+    fn take_fee(ctx: &mut Ctx) -> Result<(), VaultError> {
+        if let Some(fee) = admission_fee(ctx)? {
+            ctx.claim_deposit(fee);
+            return Ok(());
+        }
+        let caller = ctx.caller();
+        match PREPAID.may_load(ctx, &caller) {
+            None => Err(VaultError::MissingDeposit),
+            Some(1) => {
+                PREPAID.remove(ctx, &caller);
+                Ok(())
+            }
+            Some(paid) => {
+                PREPAID.save(ctx, &caller, &(paid - 1));
+                Ok(())
+            }
+        }
     }
 
     /// Checks the proven funding output against the committed terms and
@@ -1025,9 +1056,23 @@ mod vault {
         Ok(())
     }
 
+    /// Pays `ADMISSION_FEE` for one admission that the caller makes later
+    /// without a deposit. Settlement takes no deposit with a call in chunks,
+    /// which an admission needs when its headers and proof exceed 8,192
+    /// bytes, as they do above a deep checkpoint.
+    #[method(payable)]
+    pub fn prepay_admission(ctx: &mut Ctx) -> Result<(), VaultError> {
+        let fee = admission_fee(ctx)?.ok_or(VaultError::MissingDeposit)?;
+        let caller = ctx.caller();
+        let paid = PREPAID.may_load(ctx, &caller).unwrap_or(0);
+        PREPAID.save(ctx, &caller, &paid.saturating_add(1));
+        ctx.claim_deposit(fee);
+        Ok(())
+    }
+
     /// Admits a funding output proven in a buried block, for
-    /// `ADMISSION_FEE` in ZNN. Replaces the registrar's `admit_funding`
-    /// attestation.
+    /// `ADMISSION_FEE` in ZNN, attached or prepaid. Replaces the registrar's
+    /// `admit_funding` attestation.
     #[allow(clippy::too_many_arguments)]
     #[method(payable)]
     pub fn admit_funding(
@@ -1042,7 +1087,7 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
-        let fee = admission_fee(ctx)?;
+        take_fee(ctx)?;
         let (chain, proof) = presented(ctx, evidence)?;
         let inclusion = chain.verify_transaction(
             &chain.depth_at_checkpoint(FUNDING_CONFIRMATIONS)?,
@@ -1060,13 +1105,12 @@ mod vault {
             &inclusion,
         )?;
         accept(ctx, &chain);
-        ctx.claim_deposit(fee);
         Ok(())
     }
 
     /// Admits a funding output whose block the checkpoint has passed,
     /// through header links from that block to a stored checkpoint, for
-    /// `ADMISSION_FEE` in ZNN.
+    /// `ADMISSION_FEE` in ZNN, attached or prepaid.
     #[allow(clippy::too_many_arguments)]
     #[method(payable)]
     pub fn admit_final_funding(
@@ -1081,7 +1125,7 @@ mod vault {
         evidence: &[u8],
     ) -> Result<(), VaultError> {
         check_admission(depositor, asset, payout_sats, recipient_program)?;
-        let fee = admission_fee(ctx)?;
+        take_fee(ctx)?;
         let (chain, proof) = finalized(ctx, evidence)?;
         let inclusion = chain.verify_transaction(&TxProof::decode(proof)?)?;
         admit(
@@ -1094,9 +1138,7 @@ mod vault {
             output_key,
             refund_key,
             &inclusion,
-        )?;
-        ctx.claim_deposit(fee);
-        Ok(())
+        )
     }
 
     /// Claim the attached asset under this caller's admitted vault record.

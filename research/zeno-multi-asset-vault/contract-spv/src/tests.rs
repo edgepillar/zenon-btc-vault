@@ -1588,6 +1588,62 @@ fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
 }
 
 #[test]
+fn an_admission_can_be_paid_for_beforehand() {
+    // Settlement takes no deposit with a call in chunks, as an admission
+    // over 200 headers is. Its caller pays first then. Only an admission by
+    // the same caller uses the payment, and only once it succeeds.
+    let (headers, proof) = parts("admit");
+    let public = extend(&headers, 200 - (headers.len() / 80) as u32);
+    let evidence = evidence(&public, &proof);
+    assert!(evidence.len() > 8_192);
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    for times in [1u64, 2] {
+        let mut domain = domain();
+        domain.set_plasma_limit(LONG_CALL);
+        let contract = deploy(&mut domain);
+        let alice = domain.account(0xA1);
+        let relayer = domain.account(0xC3);
+        let other = domain.account(0xD4);
+        let paid = |domain: &mut TestDomain, account: &Account| {
+            let key = sha3_256(&[&[0x25], &account.caller().to_bytes()]);
+            domain
+                .storage(&contract, &key)
+                .map(|value| u64::from_be_bytes(value.try_into().unwrap()))
+        };
+        domain
+            .call(&contract, &relayer, "prepay_admission", ())
+            .assert_error(&VaultError::MissingDeposit);
+        domain
+            .call_with_deposit(&contract, &relayer, "prepay_admission", (), QSR, fee())
+            .assert_error(&VaultError::AdmissionFee);
+        for count in 1..=times {
+            let receipt = domain.call_with_deposit(&contract, &relayer, "prepay_admission", (), ZNN, fee());
+            receipt.assert_success();
+            assert_eq!(receipt.claimed_deposit, fee());
+            assert_eq!(paid(&mut domain, &relayer), Some(count));
+        }
+        let admit = |domain: &mut TestDomain, account: &Account, payout: u64| {
+            let terms = admission(alice.address(), payout, &evidence);
+            domain.call(&contract, account, "admit_funding", terms)
+        };
+        admit(&mut domain, &other, payout).assert_error(&VaultError::MissingDeposit);
+        admit(&mut domain, &relayer, payout + 1).assert_error(&bitcoin(FUNDING_MISMATCH));
+        assert_eq!(paid(&mut domain, &relayer), Some(times));
+        let receipt = admit(&mut domain, &relayer, payout);
+        if times == 1 {
+            report("admit_funding, 200 headers, prepaid", evidence.len(), &receipt);
+        }
+        receipt.assert_success();
+        assert_eq!(receipt.claimed_deposit, U256::ZERO);
+        let left = (times > 1).then_some(times - 1);
+        assert_eq!(paid(&mut domain, &relayer), left);
+        let again = if times == 1 { VaultError::MissingDeposit } else { VaultError::FundingAlreadyAdmitted };
+        admit(&mut domain, &relayer, payout).assert_error(&again);
+        assert_eq!(paid(&mut domain, &relayer), left);
+    }
+}
+
+#[test]
 fn a_claim_that_was_not_delivered_in_time_is_made_again() {
     // A claim's delay can run out while nobody could answer, so no delivery
     // comes `CLAIM_LIFE` after it, and the owner's new claim waits a whole

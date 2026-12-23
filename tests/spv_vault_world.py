@@ -149,8 +149,9 @@ class Vault:
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
         module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
         self.momentum, self.contract, self.first, self.start = 0, bytes(32).hex(), first, start
-        # The gas of a call over as many headers as the vault takes, and some more.
-        self.plasma_limit = 2_000_000 + 60_000 * reach
+        # The least limit that `spv-relayer-service.ts` takes for this vault. No input may ask for more than 100 million.
+        self.plasma_limit = 2_000_000 + 53_000 * reach
+        assert self.plasma_limit <= 100_000_000
         for _ in range(DEPLOY_INPUT - 1):
             self.send("call", OWNER, payload="", momentum=self.clock())
         self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
