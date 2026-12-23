@@ -13,8 +13,11 @@ from tests.lane_a_fakes import (
 )
 
 DEPOSITOR = {"depositor_key": DEPOSITOR_KEY, "refund_key": REFUND_KEY, "zenon_address": ZENON_ADDRESS}
-# The payout and its fee child have 222 vB. While the refund is some blocks away, they pay at most half the vault.
-FIRST_FEE, FEE_LIMIT = 222 * TERMS.feerate, TERMS.vault_sats // 2
+# The payout and its fee child have 222 vB. While the refund is some blocks away, they pay at most half the vault. With
+# four, three and two blocks left the share of this vault is more than the agreed rate asks for, and more than twice the
+# share before.
+FEE_LIMIT, SHARE = TERMS.vault_sats // 2, TERMS.payout_floor
+FIRST_FEE, SECOND_FEE, THIRD_FEE = SHARE(4), SHARE(3), SHARE(2)
 REFUSAL = RegtestError("Bitcoin Core rejected the release package")
 TOO_LATE = "Bitcoin payout confirmation budget reaches CSV maturity"
 REFUNDED, YOUNG_REFUND = "The depositor's refund has taken the vault", "The depositor's refund is not buried yet"
@@ -77,14 +80,14 @@ class PayoutFeeTests(unittest.TestCase):
                     with self.subTest(vault_sats=vault_sats, feerate=feerate, blocks=blocks):
                         fees = self.offers(vault_sats, feerate, blocks)
                         # A block has room for a million virtual bytes.
-                        self.assertGreater(1_000_000 * sum(fees) / (PAYOUT_VSIZE + FEE_CHILD_VSIZE), 1_470 * vault_sats)
-                        # A miner that leaves the payout out of the last block gives up a quarter of the vault.
-                        self.assertGreaterEqual(4 * fees[-1], vault_sats)
+                        self.assertGreater(1_000_000 * sum(fees) / (PAYOUT_VSIZE + FEE_CHILD_VSIZE), 2_160 * vault_sats)
+                        # A miner that leaves the payout out of the last block gives up a third of the vault.
+                        self.assertGreaterEqual(3 * fees[-1] + 2, vault_sats)
 
-    def test_a_miner_gains_by_leaving_the_payout_out_only_above_a_quarter_of_the_hash_rate(self):
-        """It gives up the offer of its block, and gets the next one only if it finds that block as well. With offers
-        that rise sixteenfold, miners that look ahead would wait for the last block, and an honest counterparty would
-        pay up to a quarter of the vault."""
+    def test_a_miner_gains_by_leaving_the_payout_out_only_above_a_third_of_the_hash_rate(self):
+        """It gives up the offer of its block, and gets the next one only if it finds that block as well. While offers
+        rose fourfold, a pool with a quarter of the hash rate gained by waiting, as the largest one had in December
+        2026. `research/lane-a-fees/waiting.py` finds what that would cost."""
         for vault_sats in (100_000, 1_000_000, 10_000_000, 100_000_000):
             for feerate in (0.1, 1, 5, 20):
                 for blocks in (3, 4):
@@ -92,13 +95,17 @@ class PayoutFeeTests(unittest.TestCase):
                         fees = self.offers(vault_sats, feerate, blocks)
                         for fee, later in zip(fees, fees[1:]):
                             # Whole sats round an offer down by less than one.
-                            self.assertGreaterEqual(4 * fee + 3, later)
+                            self.assertGreaterEqual(3 * fee + 2, later)
+
+    def test_the_shares_of_the_tests_vault_are_what_it_offers_at_first(self):
+        """The other tests expect that. A smaller vault, or a higher agreed rate, would only double its offers."""
+        self.assertEqual(self.offers(TERMS.vault_sats, TERMS.feerate, 4), [FIRST_FEE, SECOND_FEE, THIRD_FEE, SHARE(1)])
 
     def test_while_a_place_is_cheap_it_pays_a_share_of_the_vault(self):
-        self.assertEqual(self.offers(100_000_000, 1, 4), [390_625, 1_562_500, 6_250_000, 25_000_000])
-        self.assertEqual(self.offers(100_000_000, 1, 3), [1_562_500, 6_250_000, 25_000_000])
-        # The agreed rate can ask for more at first.
-        self.assertEqual(self.offers(100_000, 5, 4), [1_110, 2_220, 6_250, 25_000])
+        self.assertEqual(self.offers(100_000_000, 1, 4), [1_234_567, 3_703_703, 11_111_111, 33_333_333])
+        self.assertEqual(self.offers(100_000_000, 1, 3), [3_703_703, 11_111_111, 33_333_333])
+        # The agreed rate can ask for more at first, and then each offer is twice the last one.
+        self.assertEqual(self.offers(100_000, 20, 4), [4_440, 8_880, 17_760, 35_520])
 
 
 class RequestTests(CounterpartyTestCase):
@@ -285,18 +292,19 @@ class PayoutTests(CounterpartyTestCase):
                       self.confirm]
         outcome = self.resume()
         self.assertEqual((outcome["status"], outcome["fee"], outcome["height"]), ("paid", TERMS.last_fee, 111))
-        # Its share of the vault is a quarter for the last block before the refund, and a quarter of that with each
-        # block more. From the last one on it doubles.
-        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 6_250, 25_000, 50_000, TERMS.last_fee])
+        # Its share of the vault is a third for the last block before the refund, and a third of that with each block
+        # more. From the last one on it doubles.
+        self.assertEqual(self.fees(), [FIRST_FEE, SECOND_FEE, THIRD_FEE, SHARE(1), 2 * SHARE(1), TERMS.last_fee])
 
     def test_the_payout_starts_at_the_rate_that_the_next_blocks_ask_for(self):
-        for rate, fee in (("0.00004", FIRST_FEE), ("0.00005001", 1_111), ("0.0002", 4_440)):
+        for rate, fee in (("0.00004", FIRST_FEE), ("0.00005561", 1_235), ("0.0002", 4_440)):
             with self.subTest(rate=rate):
                 self.again()
                 self.bitcoin.feerates = {TERMS.disclosure.bitcoin_inclusion_blocks: rate}
                 self.bitcoin.mine()
                 self.steps = [self.bitcoin.mine, self.confirm]
-                self.assertEqual((self.resume()["fee"], self.fees()), (2 * fee, [fee, 2 * fee]))
+                later = max(2 * fee, SECOND_FEE)
+                self.assertEqual((self.resume()["fee"], self.fees()), (later, [fee, later]))
 
     def test_of_the_nodes_two_estimators_the_higher_one_counts(self):
         """After a jump of the price the one that looks at past blocks is late. Right after a block, the one that looks
@@ -312,17 +320,18 @@ class PayoutTests(CounterpartyTestCase):
                 self.assertEqual(self.resume()["fee"], 4_440)
 
     def test_a_raise_follows_what_the_node_expects_for_the_blocks_that_are_left(self):
-        self.bitcoin.feerates = {2: "0.0003", 1: "0.0015"}
+        # 60 sats per vB with two blocks left, and 200 with one, are more than the shares of the vault.
+        self.bitcoin.feerates = {2: "0.0006", 1: "0.002"}
         self.bitcoin.mine()
         self.steps = [*[self.bitcoin.mine] * 3, self.confirm]
-        self.assertEqual((self.resume()["fee"], self.fees()), (33_300, [FIRST_FEE, 2 * FIRST_FEE, 6_660, 33_300]))
+        self.assertEqual((self.resume()["fee"], self.fees()), (44_400, [FIRST_FEE, SECOND_FEE, 13_320, 44_400]))
 
     def test_a_raise_does_not_wait_for_a_block_when_the_price_has_risen(self):
         def costs(rate):
             return lambda: self.bitcoin.feerates.update({TERMS.disclosure.bitcoin_inclusion_blocks: rate})
         self.bitcoin.mine()
         # Up to a quarter more than the last offer it waits. Less than twice as much is no raise that it makes.
-        self.steps = [costs("0.0000625"), costs("0.0000626"), costs("0.0001"), costs("0.0004"), costs("0.0001"),
+        self.steps = [costs("0.0000694"), costs("0.0000695"), costs("0.0001"), costs("0.0004"), costs("0.0001"),
                       self.confirm]
         self.assertEqual((self.resume()["fee"], self.fees()), (8_880, [FIRST_FEE, 2 * FIRST_FEE, 8_880]))
 
@@ -356,7 +365,7 @@ class PayoutTests(CounterpartyTestCase):
         """The miner had not heard of the higher fee yet."""
         self.bitcoin.mine()
         self.steps = [self.bitcoin.mine, lambda: self.bitcoin.mine(PAYOUT_TXID, f"child-{FIRST_FEE}")]
-        self.assertEqual((self.resume()["fee"], self.fees()), (FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
+        self.assertEqual((self.resume()["fee"], self.fees()), (FIRST_FEE, [FIRST_FEE, SECOND_FEE]))
 
     def test_the_node_gets_the_payout_again_at_each_look(self):
         """After a crash it has both transactions back from its wallet, but does not tell its peers."""
@@ -375,7 +384,7 @@ class PayoutTests(CounterpartyTestCase):
         self.bitcoin.mine()
         self.steps = [self.fill_the_disk, self.bitcoin.mine, self.bitcoin.mine, self.confirm]
         self.assertEqual((self.resume()["fee"], self.fees()),
-                         (6_250, [FIRST_FEE, 2 * FIRST_FEE, 6_250]))
+                         (THIRD_FEE, [FIRST_FEE, SECOND_FEE, THIRD_FEE]))
         # But without a note that the secret can be public it does not send the payout for the first time.
         self.again()
         self.steps = [lambda: (self.fill_the_disk(), self.bitcoin.mine()),
@@ -452,7 +461,7 @@ class PayoutTests(CounterpartyTestCase):
         self.steps = [None, lambda: self.assertEqual(self.bitcoin.sent, []), self.zenon.come_back, self.zenon.go_down,
                       self.bitcoin.mine, lambda: self.bitcoin.mempool.clear(), self.confirm]
         self.assertEqual((self.resume()["status"], self.reasons("WAITING")), ("paid", ["The Zenon node is down"]))
-        self.assertEqual(self.fees(), [FIRST_FEE, 2 * FIRST_FEE, 2 * FIRST_FEE])
+        self.assertEqual(self.fees(), [FIRST_FEE, SECOND_FEE, SECOND_FEE])
 
     def test_too_late_it_keeps_the_secret(self):
         self.bitcoin.mine_empty(3)
@@ -495,7 +504,7 @@ class PayoutTests(CounterpartyTestCase):
                 self.zenon.down = down
                 self.steps = [None, self.bitcoin.mine, self.confirm]
                 self.assertEqual((self.resume(sent=True)["fee"], self.fees()),
-                                 (2 * FIRST_FEE, [FIRST_FEE, 2 * FIRST_FEE]))
+                                 (SECOND_FEE, [FIRST_FEE, SECOND_FEE]))
         # It is not in the mempool, and it is too late to send it for the first time. But then the depositor opens the
         # lock, so it knows the secret, and the BTC is due.
         self.again()
@@ -524,7 +533,7 @@ class PayoutTests(CounterpartyTestCase):
         self.assertEqual(self.fees(), [FIRST_FEE, FIRST_FEE])
 
     def test_a_payout_that_fell_out_of_the_mempool_goes_out_again(self):
-        for blocks, fee in ((0, FIRST_FEE), (1, 2 * FIRST_FEE)):
+        for blocks, fee in ((0, FIRST_FEE), (1, SECOND_FEE)):
             with self.subTest(blocks=blocks):
                 self.again()
                 self.bitcoin.mine()

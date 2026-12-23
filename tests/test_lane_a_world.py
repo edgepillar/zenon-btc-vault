@@ -291,7 +291,7 @@ class HostileDepositorTests(WorldTestCase):
     child."""
 
     def test_the_counterparty_keeps_one_side(self):
-        """That holds while a quarter of the vault pays for a place, whenever the price rises, and whether or not the
+        """That holds while a third of the vault pays for a place, whenever the price rises, and whether or not the
         counterparty's node knows of it."""
         self.each_swap(self.play)
 

@@ -360,37 +360,41 @@ payout that a vault of 5,000 sats can pay for, and a block took the refund
 alone. So the payout has to be in a block before that. Four blocks remain after
 its first sending, or three if the depositor signs as late as it can. With each
 of them that leaves the payout out its fee at least doubles, unless they come
-within seconds of each other. For the last one it offers a quarter of the vault
-at least, and at most all of it but the 330 sats of the least output.
+within seconds of each other. For the last one it offers a third of the vault at
+least, and at most all of it but the 330 sats of the least output.
 
 The depositor could also buy these blocks. It has the ZNN as soon as it sees the
 payout, and gains the vault if the refund comes first. What all the places in a
 block cost does not depend on the vault, so for a large one that would pay. In a
 regtest with a vault of 1 BTC the payout once offered up to 8 sats per vB, and a
 depositor that offered 5 percent more would have gained a quarter of the vault.
-The payout's offers therefore follow the vault: the quarter for the last block
-before the refund, and a quarter of that with each block more. A block has room
-for some 4,500 payouts, so the places in all of these blocks cost about 1,500
-times the vault. With four blocks left the first offer is one part in 256 of the
-vault, unless the agreed rate asks for more.
+The payout's offers therefore follow the vault: a third of it for the last block
+before the refund, and a third of that with each block more. A block has room
+for some 4,500 payouts, so the places in all of these blocks cost about 2,200
+times the vault. With four blocks left the first offer is one part in 81 of the
+vault, and with three one in 27, unless the agreed rate asks for more.
 
-It could also pay miners for leaving the payout out, since the refund's fee can
-be nearly the whole vault, and costs the depositor nothing if the payout comes
-first. A miner that takes the quarter for the last block does better than one
-that waits for that fee, unless it finds more than every fourth block. Each
-earlier offer is a quarter of the next one for the same reason: a miner gains by
-leaving the payout out for the next offer only if it finds more than every
-fourth block. Until 23 December 2026 each offer was a sixteenth of the next. A
-seventh independent review found that a pool with more than every sixteenth
-block then gained by waiting, without anybody paying it for that. In a model of
-miners that look ahead, an honest counterparty would have paid 10 to 22 percent
-of the vault, and now pays 0.4 to 1.6 percent. Against a pool with more than a
-quarter, or several that act together, the quarter does not help. Otherwise the
-counterparty pays it only if three blocks in a row leave out a payout that
-offers what a place costs.
-[Checks](../lane_a/timing.py) ·
-[Reorganizations](../tests/regtest_lane_a_timing.py) ·
-[A refund with a large child](../tests/regtest_lane_a_shut_out.py)
+The depositor could also pay miners for leaving the payout out. Its refund's fee
+can be nearly the whole vault, and that costs it no more than an honest swap. A
+miner that takes the third for the last block does better than one that waits
+for that fee, unless it finds more than every third block. The offers before
+that rise threefold for the same reason. A miner that leaves the payout out of
+its block gives up that offer, and gets the next one only if it finds the next
+block as well, so it gains only if it finds more than every third block.
+
+[A model](../research/lane-a-fees/waiting.py) follows what each mining pool does
+if all of them look ahead. Two versions of 23 December 2026 offered a quarter of
+the vault for the last block, and each offer before it was first a sixteenth and
+then a quarter of the next. In the week before, the largest pool had found a
+little more than every fourth block. With the pools of that week those offers
+would have cost an honest counterparty 7 to 20 percent of the vault on average,
+and a hostile depositor's refund would have come first in 14 to 24 percent of
+the swaps. With the present offers nobody waits, up to a pool with a third of
+the hash rate, and an honest counterparty pays the first offer: 1.2 percent of a
+large vault, or 3.7 percent if the depositor signs so late that three blocks are
+left. Against a larger pool, or several that act together, the third does not
+help.
+[Report](../research/lane-a-fees/report.txt)
 
 A deeper funding and more time for the payout need a longer CSV delay, and that
 needs a [longer Zenon lock](#lane-a-lock-order).
