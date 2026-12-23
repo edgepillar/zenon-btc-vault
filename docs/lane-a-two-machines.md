@@ -241,7 +241,7 @@ the place of `peer`. Strangers cannot authenticate on that port, but they can
 keep it busy. A firewall should admit only the depositor's address there and on
 the pillar's port 35985.
 
-Three settings are optional:
+Four settings are optional:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -249,6 +249,10 @@ Three settings are optional:
 | `bitcoin_peers` | 3 | How many peers have to confirm that the Bitcoin node has the latest block. |
 | `zenon_lag_seconds` | 120 | How old the last Momentum may be for the depositor. |
 | `plasma_margin` | 2 | How many times the plasma of its claim the depositor's account needs before it signs. |
+
+Only QSR that the account itself has fused counts for the plasma, as on this
+network, since others could take theirs back. If you fuse some from another
+address of yours, add `-plasma-owner` and that address to the wallet's command.
 
 ## The swap
 

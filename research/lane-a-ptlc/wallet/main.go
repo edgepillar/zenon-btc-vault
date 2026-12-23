@@ -184,15 +184,19 @@ type account struct {
 	state string
 	// How often to look, and how long one request may wait for Momentums, or work.
 	poll, patience time.Duration
+	// owners are the accounts of this party that can fuse QSR for this one.
+	owners []types.Address
 	// waiting has the height at which the wallet first saw a block of its own pending, after it gave the node the block.
 	waiting map[types.Hash]uint64
 	effort  effort
 }
 
-// effort is how many nonces the wallet has tried for the block after another one.
+// effort is how many nonces the wallet has tried for the block after another one, and the best of them.
 type effort struct {
 	previous types.Hash
 	tried    uint64
+	best     uint64
+	nonce    nom.Nonce
 }
 
 func (p *account) frontier() (momentum, error) {
@@ -467,30 +471,40 @@ func (p *account) price(block *nom.AccountBlock) (asked price, err error) {
 // work finds the nonce for a block that the account lacks plasma for, on all
 // processors but one. It takes no longer than p.patience, so that the program
 // can do something else in between, and the next request goes on from there.
-// The price can have changed by then, but earlier nonces are no more likely to
-// fit than later ones.
+// The price can have changed by then. A nonce depends only on the account and
+// its last block, so the best one so far can still be good enough.
 func (p *account) work(block *nom.AccountBlock) (nom.Nonce, error) {
 	if p.effort.previous != block.PreviousHash {
 		p.effort = effort{previous: block.PreviousHash}
 	}
 	data := pow.GetDataHash(block.Address, block.PreviousHash)
 	target := pow.GetTargetByDifficulty(block.Difficulty)
-	var found atomic.Pointer[nom.Nonce]
 	var next atomic.Uint64
 	next.Store(p.effort.tried)
+	var best sync.Mutex
+	// better notes a nonce if it beats the others, and tells whether one is good enough by now.
+	better := func(value uint64, nonce nom.Nonce) bool {
+		best.Lock()
+		defer best.Unlock()
+		if value > p.effort.best {
+			p.effort.best, p.effort.nonce = value, nonce
+		}
+		return p.effort.best >= target
+	}
 	end := time.Now().Add(p.patience)
 	var workers sync.WaitGroup
 	for range max(1, runtime.GOMAXPROCS(0)-1) {
 		workers.Go(func() {
-			for found.Load() == nil && time.Now().Before(end) {
+			var highest uint64
+			var nonce nom.Nonce
+			for !better(highest, nonce) && time.Now().Before(end) {
 				last := next.Add(stretch)
-				for number := last - stretch; number < last; number++ {
-					var nonce nom.Nonce
-					binary.LittleEndian.PutUint64(nonce.Data[:], number)
-					digest := pow.GetPoWDigest(nonce, data)
-					if binary.LittleEndian.Uint64(digest[:8]) >= target {
-						found.Store(&nonce)
-						return
+				for number := last - stretch; number < last && highest < target; number++ {
+					var tried nom.Nonce
+					binary.LittleEndian.PutUint64(tried.Data[:], number)
+					digest := pow.GetPoWDigest(tried, data)
+					if value := binary.LittleEndian.Uint64(digest[:8]); value > highest {
+						highest, nonce = value, tried
 					}
 				}
 			}
@@ -498,8 +512,8 @@ func (p *account) work(block *nom.AccountBlock) (nom.Nonce, error) {
 	}
 	workers.Wait()
 	p.effort.tried = next.Load()
-	if nonce := found.Load(); nonce != nil {
-		return *nonce, nil
+	if p.effort.best >= target {
+		return p.effort.nonce, nil
 	}
 	return nom.Nonce{}, later{"the account lacks plasma, and the work in its place is not done yet"}
 }
@@ -632,10 +646,44 @@ func (p *account) balance(asked request) (answer, error) {
 	return answer{"amount": amount}, nil
 }
 
+// fused is the QSR that this party's own accounts have fused for this one.
+func (p *account) fused() (sum common.Uint256, err error) {
+	for _, owner := range p.owners {
+		for page, full := uint32(0), true; full; page++ {
+			var fusions struct {
+				List []struct {
+					Amount      string        `json:"qsrAmount"`
+					Beneficiary types.Address `json:"beneficiary"`
+				} `json:"list"`
+			}
+			if err := p.node.read(&fusions, "embedded.plasma.getEntriesByAddress", owner, page, maxBlocks); err != nil {
+				return sum, err
+			}
+			for _, fusion := range fusions.List {
+				if fusion.Beneficiary != p.key.Address {
+					continue
+				}
+				amount, err := common.ParseDecimal(fusion.Amount, 0)
+				if err != nil {
+					return sum, err
+				}
+				sum, _ = sum.Add(amount)
+			}
+			full = len(fusions.List) == maxBlocks
+		}
+	}
+	return sum, nil
+}
+
 // plasma is what the account can use now, and what a call that opens a lock
-// costs of it.
+// costs of it. Anyone can fuse QSR for the account, and take it back just when
+// it is needed, so only this party's own QSR counts.
 func (p *account) plasma(request) (answer, error) {
 	if _, err := p.frontier(); err != nil {
+		return nil, err
+	}
+	fused, err := p.fused()
+	if err != nil {
 		return nil, err
 	}
 	unlock, err := call(types.ZnnTokenStandard, common.ZeroUint256(), "Unlock", types.ZeroHash, make([]byte, 64))
@@ -643,7 +691,7 @@ func (p *account) plasma(request) (answer, error) {
 		return nil, err
 	}
 	asked, err := p.price(unlock)
-	return answer{"available": asked.Available, "unlock": asked.Fused}, err
+	return answer{"available": min(asked.Available, pow.FusionPlasmaForQsr(fused, true)), "unlock": asked.Fused}, err
 }
 
 func (p *account) now(request) (answer, error) {
@@ -951,6 +999,7 @@ func run() error {
 	payment := flag.String("receive", "", "add the payment with this hash to the account, however long that takes, and stop")
 	poll := flag.Duration("poll", time.Second, "how often to look at the node")
 	patience := flag.Duration("patience", time.Minute, "how long a request may wait for Momentums, or work")
+	owner := flag.String("plasma-owner", "", "another address of this party, which has fused QSR for the account")
 	flag.Parse()
 
 	password, err := os.ReadFile(*passwordFile)
@@ -984,7 +1033,15 @@ func run() error {
 			return fmt.Errorf("another wallet uses %s", *keyFile)
 		}
 	}
-	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience,
+	owners := []types.Address{key.Address}
+	if *owner != "" {
+		address, err := types.ParseAddress(*owner)
+		if err != nil {
+			return err
+		}
+		owners = append(owners, address)
+	}
+	p := &account{node{*url, http.Client{Timeout: nodeTimeout}}, key, *chain, *state, *poll, *patience, owners,
 		map[types.Hash]uint64{}, effort{}}
 	if *payment != "" {
 		hash, err := types.ParseHash(*payment)

@@ -60,7 +60,8 @@ def genesis(chain_id, pillar, funds):
                 "GiveDelegateRewardPercentage": 100, "PillarType": 1}],
             "Delegations": [{"Name": "lane-a", "Backer": pillar}]},
         "PlasmaConfig": {"Fusions": [
-            {"Owner": pillar, "Id": f"{number:064x}", "Amount": amount, "withdrawHeight": 1,
+            # Who has fused the QSR can take it back, so each party owns its own.
+            {"Owner": address, "Id": f"{number:064x}", "Amount": amount, "withdrawHeight": 1,
              "beneficiaryAddress": address} for number, (address, amount) in enumerate(fused.items(), 1)]},
         "SwapConfig": {"Entries": []},
         "TokenConfig": {"Tokens": [
