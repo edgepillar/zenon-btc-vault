@@ -323,6 +323,11 @@ Each program ends with one line of JSON:
 | `nothing_locked`, `never_locked` | The counterparty's ZNN never left its wallet. |
 | `lost` | The party missed its deadline, and the other has both sides. |
 
+A program ends once its payout or its refund has the confirmations that the
+terms ask for. If a longer chain drops that block later and the transaction does
+not come back in the next blocks, start the program again with `--resume`. It
+sends the transaction again.
+
 If the depositor's `claimed` also names a `refund`, that can bring its BTC back
 as well, and then it has both sides. This takes two faults at once: no block
 took the payout before the refund opened, and the depositor's Zenon node was
