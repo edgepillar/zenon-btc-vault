@@ -258,7 +258,7 @@ impl Vault {
 
 #[test]
 fn a_refund_that_the_public_chain_does_not_hold_is_never_delivered() {
-    for seed in 1..=worlds() {
+    for seed in worlds() {
         let mut vault = Vault::new(seed);
         let styles = [Style::Loud, Style::Quiet, Style::Careful, Style::Careful];
         let style = styles[(seed / 2 % 4) as usize];
@@ -276,7 +276,7 @@ fn a_refund_that_the_public_chain_does_not_hold_is_never_delivered() {
 
 #[test]
 fn an_honest_depositor_gets_its_refund() {
-    for seed in 1..=worlds() {
+    for seed in worlds() {
         let mut vault = Vault::new(seed);
         let (start, which) = (vault.world.dice.below(20), vault.world.dice.below(2));
         let mut step = 0;
