@@ -28,15 +28,14 @@ from unittest.mock import patch
 
 from regtest import RegtestError
 from vault_evidence import spv_relayer
-from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, MAX_ADVANCE, Header, evidence, final_evidence, hash256
+from vault_evidence.spv_evidence import (
+    COMPACT_HEADER_SIZE, MAX_ADVANCE, MAX_HEADERS, MAX_PAYLOAD, Header, evidence, final_evidence, hash256)
 
 LOOP = Path(__file__).with_name("spv_relayer_loop.mjs")
 FIXTURE = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/vault-spv-probe/fixture.txt"
 # The vault's own numbers, in Momentums of ten seconds.
 MOMENTUM, CHECKPOINT_DELAY, CLAIM_LIFE, CLOCK = 10, 30, 120, 1_767_225_600
-PAYLOAD, WITH_PROOF, DEPTH, KEPT = 185, 150, 7, 48
-# A tip this far above the checkpoint leaves a heavier chain less than a full move of the payload.
-EDGE = PAYLOAD - MAX_ADVANCE
+DEPTH, KEPT = 7, 48
 # The most bytes that the harness takes in one value of storage.
 LONGEST_VALUE = 16_384
 # The deployment's place among the inputs, on which the contract's ID depends.
@@ -144,12 +143,15 @@ class Vault:
     """The contract in a session of the executor, and what its storage says. It starts at the block `first`, and
     `start` is the time of Momentum zero."""
 
-    def __init__(self, program, directory, first=0, start=CLOCK):
+    def __init__(self, program, directory, first=0, start=CLOCK, reach=MAX_HEADERS):
         self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         interface = json.loads((directory / "artifacts/multi_asset_vault_spv.interface.json").read_text())
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
         module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
         self.momentum, self.contract, self.first, self.start = 0, bytes(32).hex(), first, start
+        # The least limit that `spv-relayer-service.ts` takes for this vault. No input may ask for more than 100 million.
+        self.plasma_limit = 2_000_000 + 53_000 * reach
+        assert self.plasma_limit <= 100_000_000
         for _ in range(DEPLOY_INPUT - 1):
             self.send("call", OWNER, payload="", momentum=self.clock())
         self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
@@ -183,9 +185,9 @@ class Vault:
         payload = bytes.fromhex(self.selectors[method]) + arguments
         if proof is not None:
             payload += len(proof).to_bytes(4, "big") + proof
-        assert len(payload) <= 8_192, f"{method} takes {len(payload)} bytes"
+        assert len(payload) <= MAX_PAYLOAD, f"{method} takes {len(payload)} bytes"
         fields = {} if deposit is None else {"deposit": {"asset": ZNN.hex(), "amount": str(deposit)}}
-        return self.send("call", sender, payload=payload.hex(), momentum=self.clock(), plasmaLimit=12_000_000,
+        return self.send("call", sender, payload=payload.hex(), momentum=self.clock(), plasmaLimit=self.plasma_limit,
                          **fields)["receipt"]
 
     def leaf(self, *key):
@@ -216,14 +218,19 @@ class Vault:
 
 class Relayed:
     """The relayer's loop with a vault and nodes that show the chain `public`. They have its first blocks, up to
-    `shared`, from the start. Time passes only in the answers to the loop."""
+    `shared`, from the start. Time passes only in the answers to the loop. A call carries at most `reach` headers."""
 
-    def __init__(self, seed, vault, public, shared):
+    def __init__(self, seed, vault, public, shared, reach=MAX_HEADERS):
         self.random, self.now, self.events, self.numbers = Random(seed), 0.0, [], count(1)
         self.vault, self.public, self.shared, self.read = vault, public, shared, vault.view()
         self.alerts, self.story, self.calls = [], [], {RELAYER: [], STRANGER: [], OWNER: []}
         self.loop, self.restarts, self.budget, self.storage_alert = None, 0, None, None
-        self.paused = False
+        self.paused, self.reach = False, reach
+
+    @property
+    def edge(self):
+        """A tip this far above the checkpoint leaves a heavier chain less than a full move of what a call carries."""
+        return self.reach - MAX_ADVANCE
 
     @property
     def reaction(self):
@@ -276,7 +283,7 @@ class Relayed:
             self.end(self.loop)
             self.restarts += 1
             self.note("the relayer starts again")
-        options = {"refresh": self.refresh, "intervalMs": self.interval * 1_000}
+        options = {"refresh": self.refresh, "maxHeaders": self.reach, "intervalMs": self.interval * 1_000}
         if self.budget is not None:
             options["budget"] = self.budget
         if self.storage_alert is not None:
@@ -357,7 +364,7 @@ class Relayed:
 
     def catch_up(self):
         """Nobody disturbs any more, and the checkpoint follows the chain to its end. A spent budget withholds the
-        calls only until the tip lies `EDGE` blocks above the checkpoint."""
+        calls only until the tip lies `edge` blocks above the checkpoint."""
         moves = ceil((self.public.tip - self.read["checkpoint"]) / KEPT)
         end = self.now + 1_200 + (CHECKPOINT_DELAY * MOMENTUM + 2 * self.reaction) * moves
         while self.now < end:
@@ -367,7 +374,7 @@ class Relayed:
             assert behind < self.refresh and not self.read["proposals"], \
                 f"the checkpoint is {behind} blocks behind and {self.read['proposals']} wait"
         else:
-            assert behind + DEPTH < EDGE, f"the checkpoint is {behind} blocks behind with a gas budget"
+            assert behind + DEPTH < self.edge, f"the checkpoint is {behind} blocks behind with a gas budget"
 
 
 class World(Relayed):
@@ -375,14 +382,14 @@ class World(Relayed):
         self.fixture, vault = Fixture(), Vault(program, directory)
         vault.admit(self.fixture)
         super().__init__(seed, vault, Branch(self.fixture.blocks), shared=8)
-        self.private, self.forked, self.reach = self.public.fork(8), 8, 3
+        self.private, self.forked, self.ahead = self.public.fork(8), 8, 3
         self.nodes = [Node(self) for _ in range(self.random.choice([1, 2, 3]))]
         self.interval, self.refresh = self.random.choice([30, 60, 120]), self.random.choice([1, 8, 48])
         # The miner's luck lasts until its proposal would need less than the relayer to become the checkpoint.
         self.luck = CHECKPOINT_DELAY * MOMENTUM - self.reaction - 20
         self.rival_since, self.out_of_luck = None, False
         self.late_since, self.longest_wait, self.quiet = None, 0, False
-        self.pace, self.burst = self.random.choice([30, 90, 200]), self.random.choice([10, 60, 250])
+        self.pace, self.burst = self.random.choice([30, 90, 200]), self.random.choice([10, 60, 500])
         # A budget of the relayer that does not suffice, or an operator who buys storage quota too late.
         self.shortage = self.random.choice([None, None, "gas", "quota"])
         budget = {"limit": self.random.randrange(5, 40) * 10**6, "windowMs": 3_600_000, "spent": []}
@@ -418,7 +425,7 @@ class World(Relayed):
         for _ in range(self.random.randrange(1, self.burst) if many else 1):
             self.mine(self.public)
         if many and self.shown() < self.public.tip and self.rival_since is None and self.random.random() < 0.7:
-            # A call shows no more than a payload, where the miner ties the public chain before the relayer comes.
+            # No call shows more than `reach` blocks, where the miner ties the public chain before the relayer comes.
             self.new_branch()
             while self.private.tip < self.shown():
                 self.mine(self.private)
@@ -426,22 +433,22 @@ class World(Relayed):
 
     def shown(self):
         """The highest public block that a call can show."""
-        return min(self.public.tip, self.read["checkpoint"] + PAYLOAD)
+        return min(self.public.tip, self.read["checkpoint"] + self.reach)
 
     def new_branch(self):
         if self.rival_since is not None:
             return
         depth = self.random.randrange(1, self.random.choice([4, 7, 14, 14]))
         self.private = self.public.fork(max(self.read["checkpoint"], 8, self.shown() - depth))
-        self.forked, self.reach = self.private.tip, self.random.choice([1, 3, 9])
+        self.forked, self.ahead = self.private.tip, self.random.choice([1, 3, 9])
         self.note("the miner forks at", self.forked, "below the public tip", self.public.tip)
 
     def private_block(self):
-        highest = self.shown() + self.reach
+        highest = self.shown() + self.ahead
         if self.forked < self.read["checkpoint"] + MAX_ADVANCE:
-            # A branch that forks below a full move and reaches the payload's edge first would take the checkpoint. That
-            # is a known limit of the vault, for which a miner needs about half of all work for a day or more.
-            highest = min(highest, self.read["checkpoint"] + PAYLOAD - 1)
+            # A branch that forks below a full move and is the first to reach what a call carries would take the
+            # checkpoint. That is a known limit of the vault, for which a miner needs about half of all work for days.
+            highest = min(highest, self.read["checkpoint"] + self.reach - 1)
         if self.private.tip < highest and not self.out_of_luck:
             free = self.private.refund is None and self.random.random() < 0.4
             self.mine(self.private, self.random.randrange(2) if free else None)
@@ -508,7 +515,7 @@ class World(Relayed):
         elif self.now >= self.rival_since + self.luck and not self.out_of_luck:
             self.overtake()
             self.out_of_luck = True
-        seen = min(max((node.tip for node in self.nodes if node.up), default=0), self.read["checkpoint"] + PAYLOAD)
+        seen = min(max((node.tip for node in self.nodes if node.up), default=0), self.read["checkpoint"] + self.reach)
         if self.paused or not self.off() or seen <= self.best_height():
             self.late_since = None
         elif self.late_since is None:
@@ -520,7 +527,7 @@ class World(Relayed):
 
     def present(self, branch, method, cut=0):
         checkpoint = self.read["checkpoint"]
-        top = min(branch.tip - cut, checkpoint + PAYLOAD)
+        top = min(branch.tip - cut, checkpoint + self.reach)
         if top > checkpoint:
             self.call(STRANGER, method, proof=evidence(branch.headers(checkpoint + 1, top)))
 
@@ -579,7 +586,9 @@ class World(Relayed):
                 return
             proof = final_evidence(stored, branch.headers(height, stored), proof)
         elif branch.tip > checkpoint:
-            proof = evidence(branch.headers(checkpoint + 1, min(branch.tip, checkpoint + WITH_PROOF)), proof)
+            # The vault delivers nothing from as many headers as a call carries.
+            top = min(branch.tip, checkpoint + self.reach - (step == "approve"))
+            proof = evidence(branch.headers(checkpoint + 1, top), proof)
         else:
             return
         name = "refund_delivery" if step == "approve" else "bitcoin_refund"

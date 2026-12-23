@@ -319,7 +319,7 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
           spv=research/zeno-multi-asset-vault
           RANDOM_WORLDS=12 timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
-          grep -q 'test result: ok. 36 passed' "$work/vault.log"
+          grep -q 'test result: ok. 37 passed' "$work/vault.log"
           grep -q 'test result: ok. 3 passed' "$work/vault.log"
           # The standing relayer against the same contract. Always the same worlds, ten for each CPU.
           seq 1 10 40 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_world \
@@ -340,7 +340,7 @@ jobs:
             unzip -p "$work/$asset" mainnet-headers.bin > "$headers"
           fi
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
-            "$work" "$headers" "$first" 1:400 8:2500 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
+            "$work" "$headers" "$first" 1:400 8:2500 48:2000:1008 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
           timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
           grep -q 'test result: ok. 4 passed' "$work/probe.log"
           grep -h 'GAS ' "$work/vault.log" "$work/history.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'

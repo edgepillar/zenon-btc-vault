@@ -1,0 +1,95 @@
+diff --git a/plugins/wasm/zenoexec/chunked_test.go b/plugins/wasm/zenoexec/chunked_test.go
+new file mode 100644
+index 0000000..6e4bfdf
+--- /dev/null
++++ b/plugins/wasm/zenoexec/chunked_test.go
+@@ -0,0 +1,30 @@
++package zenoexec
++
++import (
++	"fmt"
++	"strings"
++	"testing"
++)
++
++// A call to a contract that does not exist fails validation however it
++// comes, so its status shows that the session took the payload.
++func TestSessionChunkedCall(t *testing.T) {
++	s := newSession(t)
++	call := func(bytes int, more string) string {
++		return exec(t, s, fmt.Sprintf(`{"op":"call","sender":%q,"contractId":%q,"payload":%q%s}`,
++			senderHex, strings.Repeat("07", 32), strings.Repeat("ab", bytes), more))
++	}
++	limit := int(s.cfg.MaxCallPayload)
++	for _, bytes := range []int{limit, limit + 1, 20_000, int(s.cfg.MaxChunkedPayload)} {
++		if got := call(bytes, ""); !strings.Contains(got, "VALIDATION_FAILED") {
++			t.Fatalf("a payload of %d bytes = %s", bytes, got)
++		}
++	}
++	if got := call(int(s.cfg.MaxChunkedPayload)+1, ""); errKind(t, got) != "bad_command" {
++		t.Fatalf("a payload above max_chunked_payload = %s, want bad_command", got)
++	}
++	deposit := fmt.Sprintf(`,"deposit":{"asset":%q,"amount":"1"}`, zeroHash)
++	if got := call(limit+1, deposit); errKind(t, got) != "bad_command" {
++		t.Fatalf("a chunked call with a deposit = %s, want bad_command", got)
++	}
++}
+diff --git a/plugins/wasm/zenoexec/session.go b/plugins/wasm/zenoexec/session.go
+index 831341c..e1eb0f1 100644
+--- a/plugins/wasm/zenoexec/session.go
++++ b/plugins/wasm/zenoexec/session.go
+@@ -216,13 +216,27 @@ func (s *Session) run(c command) (any, *execError) {
+ 		if e := s.reserveGas(c.plasmaLimit); e != nil {
+ 			return nil, e
+ 		}
++		if len(c.payload) > int(s.cfg.MaxCallPayload) {
++			// Settlement takes a longer payload only in chunks, without a
++			// deposit.
++			if c.asset != (codec.AssetID{}) || c.amount != (codec.U256{}) {
++				return nil, &execError{"bad_command", "call: deposit: a chunked call carries none"}
++			}
++			return s.applyReceiptAt(codec.ChunkedInputFinalizeArgs{
++				TargetContract: c.contractID,
++				PlasmaLimit:    c.plasmaLimit,
++				PayloadHash:    sha3(c.payload),
++				TotalSize:      uint64(len(c.payload)),
++				ChunksHash:     codec.PayloadChunksHash(c.payload),
++			}, c.sender, c.momentum, c.payload)
++		}
+ 		return s.applyReceiptAt(codec.CallL2Args{
+ 			TargetContract: c.contractID,
+ 			PlasmaLimit:    c.plasmaLimit,
+ 			DepositAsset:   c.asset,
+ 			DepositAmount:  c.amount,
+ 			Payload:        c.payload,
+-		}, c.sender, c.momentum)
++		}, c.sender, c.momentum, nil)
+ 	case "deposit":
+ 		if e := s.reserveGas(c.plasmaLimit); e != nil {
+ 			return nil, e
+@@ -232,7 +246,7 @@ func (s *Session) run(c command) (any, *execError) {
+ 			PlasmaLimit:    c.plasmaLimit,
+ 			DepositAsset:   c.asset,
+ 			DepositAmount:  c.amount,
+-		}, c.sender, c.momentum)
++		}, c.sender, c.momentum, nil)
+ 	case "setStorage":
+ 		return s.setStorage(c)
+ 	case "setWithdrawalCap":
+@@ -253,11 +267,13 @@ func (s *Session) run(c command) (any, *execError) {
+ }
+ 
+ func (s *Session) applyReceipt(args codec.InputArgs, sender types.Address) (any, *execError) {
+-	return s.applyReceiptAt(args, sender, nil)
++	return s.applyReceiptAt(args, sender, nil, nil)
+ }
+ 
+-func (s *Session) applyReceiptAt(args codec.InputArgs, sender types.Address, m *inputMomentum) (any, *execError) {
+-	eff, e := s.applyAt(args, sender, nil, m)
++// applyReceiptAt applies one input in the Momentum m, with sourceData, the
++// payload of a chunked input.
++func (s *Session) applyReceiptAt(args codec.InputArgs, sender types.Address, m *inputMomentum, sourceData []byte) (any, *execError) {
++	eff, e := s.applyAt(args, sender, sourceData, m)
+ 	if e != nil {
+ 		return nil, e
+ 	}

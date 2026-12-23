@@ -8,8 +8,8 @@
 //! the work. It shares every block that the public chain's proposals name, so
 //! nobody can hold the checkpoint back there. In a third of the worlds public
 //! blocks are rare, so that a branch stays above the checkpoint for long. In
-//! another many come between two calls, so that a payload ends below the
-//! public tip, and the miner's branch ties the public chain where it ends.
+//! another many come between two calls, so that no call reaches the public
+//! tip, and the miner's branch ties the public chain where a call ends.
 //! A branch that forks below a full move and gets there first would take the
 //! checkpoint. That is a known limit of the vault, for which a miner needs
 //! about as much work as all others for more than a day, so no branch does.
@@ -28,7 +28,6 @@ const INTERVAL: u64 = 8;
 /// How long a private branch may outweigh the public chain or tie it. With a
 /// step and a round of the relayer that is less than a proposal's delay.
 const LUCK: u64 = CHECKPOINT_DELAY - INTERVAL - 2;
-const PAYLOAD: usize = 185;
 
 /// The worlds that each test plays: RANDOM_WORLDS of them, from RANDOM_FIRST on.
 pub(super) fn worlds() -> std::ops::Range<u64> {
@@ -122,7 +121,7 @@ pub(super) struct World {
 impl World {
     pub(super) fn new(seed: u64) -> World {
         let mut domain = domain();
-        domain.set_plasma_limit(12_000_000);
+        domain.set_plasma_limit(LONG_CALL);
         let contract = deploy(&mut domain);
         // The fixture's chain up to the block before its refund.
         let shared = || Chain {
@@ -142,7 +141,7 @@ impl World {
             checkpoint: 0,
             strong: seed % 2 == 0,
             pace: if seed % 3 == 1 { 1 } else { 3 },
-            burst: [250, 1, 60][(seed % 3) as usize],
+            burst: [500, 1, 60][(seed % 3) as usize],
             fork: 8,
             keep: 6,
             reach: 3,
@@ -187,7 +186,7 @@ impl World {
             self.mine(false, None);
         }
         // The highest public block that a call can show.
-        let shown = self.public.tip().min(self.checkpoint + PAYLOAD);
+        let shown = self.public.tip().min(self.checkpoint + REACH);
         if self.ahead.is_none() && self.dice.one_in(self.keep) {
             // A new branch, which forks at the tip, above every proposal or
             // below some.
@@ -218,7 +217,7 @@ impl World {
                 shown + self.reach
             };
             if self.fork < self.checkpoint + 48 {
-                highest = highest.min(self.checkpoint + PAYLOAD - 1);
+                highest = highest.min(self.checkpoint + REACH - 1);
             }
             if next > highest {
                 break;
@@ -254,7 +253,7 @@ impl World {
     /// the last `cut` blocks.
     pub(super) fn present(&mut self, method: &str, private: bool, cut: usize, by: u8) {
         let chain = if private { &self.private } else { &self.public };
-        let top = (chain.tip() - cut).min(self.checkpoint + PAYLOAD);
+        let top = (chain.tip() - cut).min(self.checkpoint + REACH);
         let evidence = evidence(&chain.part(self.checkpoint + 1, top), &[]);
         let account = self.domain.account(by);
         let receipt = self
@@ -300,7 +299,7 @@ impl World {
             "present_chain"
         };
         self.present(method, false, 0, RELAYER);
-        self.presented = self.public.tip().min(self.checkpoint + PAYLOAD);
+        self.presented = self.public.tip().min(self.checkpoint + REACH);
         self.present("finalize_checkpoint", false, 0, RELAYER);
         self.check();
     }

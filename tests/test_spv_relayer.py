@@ -294,80 +294,80 @@ class DecisionTests(unittest.TestCase):
                              "tip, and is not heavier")
         self.assertEqual(decide(node(MAIN, 48, 114), state(48, 110, tip(FORK, 120), full)).action, "behind")
 
-    def test_finalizes_against_a_tie_at_the_payload_edge(self):
-        # One payload holds 14 headers here, so from the checkpoint at 96 it
+    def test_finalizes_against_a_tie_at_the_edge(self):
+        # One call carries 14 headers here, so from the checkpoint at 96 it
         # reaches 110, where the fork's block ties the main chain. The node's
         # whole chain to 114 is heavier but does not fit, so the relayer
         # waits for block 107's delay to end, finalizes it without fork
         # choice, with the headers up to it alone, and then outweighs the
         # fork's block within the vault's move delay.
-        from vault_evidence import spv_evidence
-        payload = spv_evidence.OVERHEAD["advance_checkpoint"] + 2 + 14 * spv_evidence.COMPACT_HEADER_SIZE
         chain = node(MAIN, 96, 114)
         proposal = Proposal(107, MAIN[106].hash, 100)
-        with mock.patch.object(spv_evidence, "MAX_PAYLOAD", payload):
-            action = decide(chain, state(96, 129, tip(FORK, 110), proposal))
-            self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 107, 130, True))
-            self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints but not the vault's best "
-                             "tip, and is heavier only beyond one payload; no delay has passed")
-            action = decide(chain, state(96, 130, tip(FORK, 110), proposal))
-            self.assertEqual((action.action, action.method, action.checkpoint),
-                             ("overtake", "finalize_checkpoint", 107))
-            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
-            # Evidence that stops at the proposal presents no heavier chain.
-            self.assertFalse(action.presents)
-            self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
-                             "waited out its delay, but not the vault's best tip, and is heavier only beyond one "
-                             "payload; its finalization moves the checkpoint without fork choice")
-            # A node whose whole chain is no heavier is behind.
-            action = decide(node(MAIN, 96, 110), state(96, 130, tip(FORK, 110), proposal))
-            self.assertEqual(action.action, "behind")
-            action = decide(chain, state(96, 130, tip(FORK, 114), proposal))
-            self.assertEqual(action.action, "behind")
-            action = decide(node(MAIN, 107, 114), state(107, 131, tip(FORK, 110)))
-            self.assertEqual((action.action, action.method), ("overtake", "advance_checkpoint"))
-            # With block 99's delay passed and block 107's not, the headers
-            # still reach 107, which the vault stores instead if the call
-            # lands after that delay ends.
-            beside = (Proposal(99, MAIN[98].hash, 100), Proposal(107, MAIN[106].hash, 101))
-            action = decide(chain, state(96, 130, tip(FORK, 110), *beside))
-            self.assertEqual((action.action, action.method, action.checkpoint),
-                             ("overtake", "finalize_checkpoint", 99))
-            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
-            # The fork's own block 109 waits above the shared block 99. While
-            # only block 99's delay has passed, the relayer finalizes it; once
-            # block 109's has too, the vault would store that one, which the
-            # node does not hold.
-            proposals = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 120))
-            action = decide(chain, state(96, 130, tip(FORK, 110), *proposals))
-            self.assertEqual((action.action, action.method, action.checkpoint),
-                             ("overtake", "finalize_checkpoint", 99))
-            self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 99)))
-            self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
-                             "only beyond one payload; its finalization stores the highest one whose delay has "
-                             "passed, which it holds, without fork choice")
-            self.assertEqual(decide(chain, state(96, 150, tip(FORK, 110), *proposals)).action, "behind")
-            action = decide(chain, state(96, 129, tip(FORK, 110), *proposals))
-            self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 99, 130, True))
-            self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
-                             "only beyond one payload; no delay has passed")
-            # A proposal that has waited too long takes a full payload, with
-            # which it needs no second delay, whether or not one runs.
-            full = evidence(heights("main_headers", 97, 110))
-            late = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 150))
-            for waiting, target in (((proposal,), 107), (late, 99)):
-                for started in (0, 159):
-                    vault = replace(state(96, 160, tip(FORK, 110), *waiting), late=started)
-                    action = decide(chain, vault)
-                    self.assertEqual((action.action, action.method, action.checkpoint),
-                                     ("overtake", "finalize_checkpoint", target))
-                    self.assertEqual(action.evidence, full)
-                    self.assertFalse(action.presents)
+
+        def at_edge(*args, late=0):
+            return replace(state(*args), late=late, most=14)
+
+        action = decide(chain, at_edge(96, 129, tip(FORK, 110), proposal))
+        self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 107, 130, True))
+        self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints but not the vault's best "
+                         "tip, and is heavier only beyond the edge; no delay has passed")
+        action = decide(chain, at_edge(96, 130, tip(FORK, 110), proposal))
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "finalize_checkpoint", 107))
+        self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
+        # Evidence that stops at the proposal presents no heavier chain.
+        self.assertFalse(action.presents)
+        self.assertEqual(action.reason, "The node's chain holds the proposed checkpoints, the lowest of which has "
+                         "waited out its delay, but not the vault's best tip, and is heavier only beyond the "
+                         "edge; its finalization moves the checkpoint without fork choice")
+        # A node whose whole chain is no heavier is behind.
+        action = decide(node(MAIN, 96, 110), at_edge(96, 130, tip(FORK, 110), proposal))
+        self.assertEqual(action.action, "behind")
+        action = decide(chain, at_edge(96, 130, tip(FORK, 114), proposal))
+        self.assertEqual(action.action, "behind")
+        action = decide(node(MAIN, 107, 114), at_edge(107, 131, tip(FORK, 110)))
+        self.assertEqual((action.action, action.method), ("overtake", "advance_checkpoint"))
+        # With block 99's delay passed and block 107's not, the headers
+        # still reach 107, which the vault stores instead if the call
+        # lands after that delay ends.
+        beside = (Proposal(99, MAIN[98].hash, 100), Proposal(107, MAIN[106].hash, 101))
+        action = decide(chain, at_edge(96, 130, tip(FORK, 110), *beside))
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "finalize_checkpoint", 99))
+        self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 107)))
+        # The fork's own block 109 waits above the shared block 99. While
+        # only block 99's delay has passed, the relayer finalizes it; once
+        # block 109's has too, the vault would store that one, which the
+        # node does not hold.
+        proposals = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 120))
+        action = decide(chain, at_edge(96, 130, tip(FORK, 110), *proposals))
+        self.assertEqual((action.action, action.method, action.checkpoint),
+                         ("overtake", "finalize_checkpoint", 99))
+        self.assertEqual(action.evidence, evidence(heights("main_headers", 97, 99)))
+        self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
+                         "only beyond the edge; its finalization stores the highest one whose delay has "
+                         "passed, which it holds, without fork choice")
+        self.assertEqual(decide(chain, at_edge(96, 150, tip(FORK, 110), *proposals)).action, "behind")
+        action = decide(chain, at_edge(96, 129, tip(FORK, 110), *proposals))
+        self.assertEqual((action.action, action.checkpoint, action.wake_at, action.poll), ("wait", 99, 130, True))
+        self.assertEqual(action.reason, "The node's chain does not hold every proposed checkpoint and is heavier "
+                         "only beyond the edge; no delay has passed")
+        # A proposal that has waited too long takes a chain to the edge,
+        # with which it needs no second delay, whether or not one runs.
+        full = evidence(heights("main_headers", 97, 110))
+        late = (Proposal(99, MAIN[98].hash, 100), Proposal(109, FORK[108].hash, 150))
+        for waiting, target in (((proposal,), 107), (late, 99)):
+            for started in (0, 159):
+                action = decide(chain, at_edge(96, 160, tip(FORK, 110), *waiting, late=started))
+                self.assertEqual((action.action, action.method, action.checkpoint),
+                                 ("overtake", "finalize_checkpoint", target))
+                self.assertEqual(action.evidence, full)
+                self.assertFalse(action.presents)
 
     def test_starts_a_second_delay_for_a_late_proposal(self):
         # A finalization 60 Momentums or more after the proposal only starts
         # a second delay, and the next one that ends within it stores the
-        # block. The presented chain does not fill a payload.
+        # block. The presented chain does not reach the edge.
         proposal = Proposal(113, FORK[112].hash, 100)
         chain = node(FORK, 96, 120)
 

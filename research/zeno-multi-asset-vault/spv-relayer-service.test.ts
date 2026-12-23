@@ -22,7 +22,7 @@ const CONFIG: ServiceConfig = {
   refresh: 48,
   intervalMs: 60_000,
   lagAlert: 3,
-  plasmaLimit: "12000000",
+  plasmaLimit: "22000000",
   budget: { gasPerDay: 25_000_000, state: "budget.json" },
   alert: ["notify"],
 }
@@ -38,6 +38,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
   const watched = { ...CONFIG, storageAlert: 8_640 }
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
+  const longer = { ...CONFIG, vault: { ...CONFIG.vault, maxHeaders: 1_700 }, plasmaLimit: "100000000" }
+  assert.deepEqual(parseConfig(JSON.stringify(longer)), longer)
   for (const firstCheckpoint of [0, 870_048, 0xffff_ffff]) {
     const later = { ...CONFIG, vault: { ...CONFIG.vault, firstCheckpoint } }
     assert.deepEqual(parseConfig(JSON.stringify(later)), later)
@@ -61,9 +63,13 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ refresh: 49 }, /1 to 48 blocks/],
     [{ lagAlert: 0 }, /interval and a lag alert/],
     [{ intervalMs: 120_001 }, /interval of at most 120000 ms/],
-    [{ plasmaLimit: "0" }, /plasma limit of at least 12000000/],
-    [{ plasmaLimit: "11999999" }, /plasma limit of at least 12000000/],
-    [{ plasmaLimit: "1.2e7" }, /plasma limit of at least 12000000/],
+    [{ plasmaLimit: "0" }, /plasma limit of at least 21610000/],
+    [{ plasmaLimit: "21609999" }, /plasma limit of at least 21610000/],
+    [{ plasmaLimit: "2.2e7" }, /plasma limit of at least 21610000/],
+    [{ vault: { ...CONFIG.vault, maxHeaders: 1_700 } }, /plasma limit of at least 92100000, which a call over 1700 headers/],
+    [{ vault: { ...CONFIG.vault, maxHeaders: 48 } }, /most headers that the vault takes/],
+    [{ vault: { ...CONFIG.vault, maxHeaders: 2_016 } }, /most headers that the vault takes/],
+    [{ vault: { ...CONFIG.vault, maxHeaders: 370.5 } }, /most headers that the vault takes/],
     [{ budget: { gasPerDay: 0, state: "budget.json" } }, /daily gas budget/],
     [{ alert: [] }, /alert command/],
     [{ storageAlert: 0 }, /storage alert/],

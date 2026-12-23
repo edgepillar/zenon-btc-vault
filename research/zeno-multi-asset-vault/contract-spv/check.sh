@@ -13,14 +13,21 @@ work="$(cd "$work" && pwd)"
 source "$research/upstream.sh"
 fetch_zeno "$work"
 # The executor's harness runs every call at Momentum zero, and zeno-testing
-# cannot choose one (Zeno-L2/zeno-executor#3). These patches add an optional
-# momentum to call and deposit commands and TestDomain::set_momentum. They
-# leave execution and metering unchanged.
+# cannot choose one (Zeno-L2/zeno-executor#3). Two patches add an optional
+# momentum to call and deposit commands and TestDomain::set_momentum. A third
+# lets the harness send a call of more than 8,192 bytes as Settlement takes
+# one, as a chunked input. They leave execution and metering unchanged. The
+# fourth is part of the module: it gives a contract 96 KiB for its payload
+# instead of 8 KiB, and a stack of 128 KiB instead of 32 KiB. The runtime
+# writes a call's frame at address 0, so a longer one than the stack would
+# overwrite the module's constants, which follow it.
 git -C "$work/zeno/zeno-executor" reset --quiet --hard
 git -C "$work/zeno/zeno-executor" clean -fdq
 git -C "$work/zeno/zeno-executor" apply "$research/contract-spv/harness/zeno-executor-momentum.patch"
-git -C "$work/sdk" checkout --quiet -- crates/zeno-testing
+git -C "$work/zeno/zeno-executor" apply "$research/contract-spv/harness/zeno-executor-chunked.patch"
+git -C "$work/sdk" checkout --quiet -- crates
 git -C "$work/sdk" apply "$research/contract-spv/harness/zeno-testing-momentum.patch"
+git -C "$work/sdk" apply "$research/contract-spv/harness/zeno-contract-payload.patch"
 build_zeno_exec "$work"
 
 cd "$work/sdk"

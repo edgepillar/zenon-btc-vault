@@ -6,11 +6,14 @@ use bitcoin::block::Header;
 use bitcoin::consensus::deserialize;
 use bitcoin::hashes::{sha256, Hash};
 use vault_spv::{
-    compact_header, median_time, ChainHashes, ChainPoint, CheckpointPin, Error, HeaderChain,
-    Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_HEADERS, U256,
+    compact_header, median_time, ChainPoint, CheckpointPin, Error, HeaderChain, Network,
+    ANCESTOR_TIMES, COMPACT_HEADER_SIZE, U256,
 };
 
 const HEADER_COUNT: usize = 32_258;
+/// The most headers in one chain here, about what the gas of one call on a
+/// mainnet deployment allows.
+const MAX_HEADERS: usize = 1_700;
 const HEADERS_SHA256: &str = "7392b8e1a8701a7db4745224e23823c772c5533988b34ad3e56f772781d1e9b3";
 const TIP_HASH: &str = "0000000078bb40a0a5aae645f86e144cab79209726b98d74e2f311c6d31aa52e";
 const RETARGET_HEIGHT: u32 = 32_256;
@@ -161,8 +164,8 @@ fn verifies_the_pinned_mainnet_range_and_its_first_difficulty_change() {
 }
 
 /// Room for a chain's hashes that lives as long as the test.
-fn hashes() -> &'static mut ChainHashes {
-    Box::leak(Box::default())
+fn hashes() -> &'static mut [[u8; 32]] {
+    Box::leak(vec![[0; 32]; MAX_HEADERS].into_boxed_slice())
 }
 
 fn hex(bytes: &[u8]) -> String {

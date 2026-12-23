@@ -5,8 +5,8 @@ use super::random_chains::{STRANGER, World, worlds};
 use super::*;
 
 const OWNER: u8 = 0xA1;
-/// The most headers that leave room for a proof in one payload.
-const WITH_PROOF: usize = 150;
+/// The most headers of a delivery, one below the edge.
+const WITH_PROOF: usize = REACH - 1;
 
 /// When a forger shows its branch: at every moment, for a step of its refund
 /// alone, or only while the branch extends the vault's best tip, so that no

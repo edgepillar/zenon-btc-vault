@@ -8,7 +8,7 @@ use std::println;
 use std::vec::Vec;
 
 use vault_spv::{
-    COMPACT_HEADER_SIZE, ChainHashes, ChainPoint, CheckpointPin, HeaderChain,
+    COMPACT_HEADER_SIZE, ChainPoint, CheckpointPin, HeaderChain,
     MAX_FUTURE_BLOCK_TIME, Network, compact_header,
 };
 use zeno_contract::{AssetId, ContractId, Hash32, L1Address};
@@ -16,13 +16,21 @@ use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256,
 
 use crate::vault::VaultError;
 use crate::{
-    ADMISSION_FEE, CHECKPOINT_DELAY, CLAIM_LIFE, DELIVERY_DELAY, MOVE_DELAY, PROPOSAL_LIFE, QSR,
-    ZNN,
+    ADMISSION_FEE, CHECKPOINT_DELAY, CLAIM_LIFE, DELIVERY_DELAY, MAX_HEADERS, MOVE_DELAY,
+    PROPOSAL_LIFE, QSR, ZNN,
 };
+
+/// The most headers that one call carries above the checkpoint, and the most
+/// that fit the 8,192 bytes that Settlement takes in one send.
+const REACH: usize = MAX_HEADERS as usize;
+const ONE_SEND: usize = 185;
+/// The plasma limit of a call over `REACH` headers.
+const LONG_CALL: u64 = 24_000_000;
 
 const FIXTURE: &str = include_str!("../fixture.txt");
 
 // vault-spv error indexes that `VaultError::Bitcoin` carries.
+const MALFORMED: u8 = 0;
 const INSUFFICIENT_PROOF_OF_WORK: u8 = 3;
 const STALE_CHAIN: u8 = 4;
 const EQUAL_WORK_FORK: u8 = 5;
@@ -954,7 +962,7 @@ fn parts(name: &str) -> (Vec<u8>, Vec<u8>) {
     let count = usize::from(u16::from_be_bytes([evidence[0], evidence[1]]));
     let end = 2 + COMPACT_HEADER_SIZE * count;
     let genesis = ChainPoint::genesis(Network::Regtest);
-    let mut hashes = std::boxed::Box::<ChainHashes>::default();
+    let mut hashes = std::vec![[0; 32]; REACH];
     let chain =
         HeaderChain::verify(Network::Regtest, genesis, &evidence[2..end], &mut hashes).unwrap();
     let headers = (1..=chain.tip().height)
@@ -1039,6 +1047,43 @@ fn mine_root(headers: &[u8], time: u32, root: &[u8]) -> Vec<u8> {
     let mut all = headers.to_vec();
     all.extend(header);
     all
+}
+
+/// Mines a block with `tx` beside a coinbase of `size` bytes on top of
+/// `headers`. Returns the headers with it and the transaction's proof.
+fn mine_beside(headers: &[u8], tx: &[u8], size: usize) -> (Vec<u8>, Vec<u8>) {
+    use sha2::{Digest, Sha256};
+    let txid = |bytes: &[u8]| -> [u8; 32] { Sha256::digest(Sha256::digest(bytes)).into() };
+    // One input with the null outpoint and a script of two bytes, and one
+    // output whose script takes the rest.
+    let mut coinbase = std::vec![2, 0, 0, 0, 1];
+    coinbase.extend([0; 32]);
+    coinbase.extend([0xff; 4]);
+    coinbase.extend([2, 0x51, 0x51]);
+    coinbase.extend([0xff; 4]);
+    coinbase.push(1);
+    coinbase.extend([0; 8]);
+    let script = size - coinbase.len() - 3 - 4;
+    coinbase.push(0xfd);
+    coinbase.extend(u16::try_from(script).unwrap().to_le_bytes());
+    coinbase.extend(std::vec![0x6a; script]);
+    coinbase.extend([0; 4]);
+    assert_eq!(coinbase.len(), size);
+    let leaves = [txid(&coinbase), txid(tx)];
+    let last = &headers[headers.len() - 80..];
+    let time = u32::from_le_bytes(last[68..72].try_into().unwrap()) + 600;
+    let mined = mine_root(headers, time, &txid(&leaves.concat()));
+    let mut proof = u32::try_from(mined.len() / 80).unwrap().to_be_bytes().to_vec();
+    proof.extend(1u32.to_be_bytes());
+    // One level: each leaf is the other's branch.
+    proof.push(1);
+    proof.extend(leaves[1]);
+    proof.extend(leaves[0]);
+    for bytes in [&coinbase, tx] {
+        proof.extend(u16::try_from(bytes.len()).unwrap().to_be_bytes());
+        proof.extend(bytes);
+    }
+    (mined, proof)
 }
 
 /// The fixture's admission arguments for `depositor`.
@@ -1580,6 +1625,70 @@ fn a_hold_cancels_a_claim_and_the_replacement_is_claimed_again() {
 }
 
 #[test]
+fn an_admission_can_be_paid_for_beforehand() {
+    // Settlement takes no deposit with a call in chunks. Its caller pays
+    // first then. Only an admission by the same caller uses the payment, and
+    // only once it succeeds. This one is over as many headers as the vault
+    // takes, beside the largest coinbase that a proof can name. The runtime
+    // writes such a payload over the start of the module's memory, where it
+    // must not reach the module's constants.
+    let (headers, proof) = parts("admit");
+    let sized = |at: usize| (at + 2, usize::from(u16::from_be_bytes([proof[at], proof[at + 1]])));
+    let (coinbase, length) = sized(9 + 64 * usize::from(proof[8]));
+    let (funding, length) = sized(coinbase + length);
+    let funding = &proof[funding..funding + length];
+    let (mined, proof) = mine_beside(&heights(&headers, 1, 3), funding, usize::from(u16::MAX));
+    let public = extend(&mined, REACH as u32 - 4);
+    let evidence = evidence(&public, &proof);
+    assert!(evidence.len() > 80_000);
+    let payout: u64 = field("payout_sats").parse().unwrap();
+    for times in [1u64, 2] {
+        let mut domain = domain();
+        domain.set_plasma_limit(2 * LONG_CALL);
+        let contract = deploy(&mut domain);
+        let alice = domain.account(0xA1);
+        let relayer = domain.account(0xC3);
+        let other = domain.account(0xD4);
+        let paid = |domain: &mut TestDomain, account: &Account| {
+            let key = sha3_256(&[&[0x25], &account.caller().to_bytes()]);
+            domain
+                .storage(&contract, &key)
+                .map(|value| u64::from_be_bytes(value.try_into().unwrap()))
+        };
+        domain
+            .call(&contract, &relayer, "prepay_admission", ())
+            .assert_error(&VaultError::MissingDeposit);
+        domain
+            .call_with_deposit(&contract, &relayer, "prepay_admission", (), QSR, fee())
+            .assert_error(&VaultError::AdmissionFee);
+        for count in 1..=times {
+            let receipt = domain.call_with_deposit(&contract, &relayer, "prepay_admission", (), ZNN, fee());
+            receipt.assert_success();
+            assert_eq!(receipt.claimed_deposit, fee());
+            assert_eq!(paid(&mut domain, &relayer), Some(count));
+        }
+        let admit = |domain: &mut TestDomain, account: &Account, payout: u64| {
+            let terms = admission(alice.address(), payout, &evidence);
+            domain.call(&contract, account, "admit_funding", terms)
+        };
+        admit(&mut domain, &other, payout).assert_error(&VaultError::MissingDeposit);
+        admit(&mut domain, &relayer, payout + 1).assert_error(&bitcoin(FUNDING_MISMATCH));
+        assert_eq!(paid(&mut domain, &relayer), Some(times));
+        let receipt = admit(&mut domain, &relayer, payout);
+        if times == 1 {
+            report("admit_funding, 370 headers, largest coinbase", evidence.len(), &receipt);
+        }
+        receipt.assert_success();
+        assert_eq!(receipt.claimed_deposit, U256::ZERO);
+        let left = (times > 1).then_some(times - 1);
+        assert_eq!(paid(&mut domain, &relayer), left);
+        let again = if times == 1 { VaultError::MissingDeposit } else { VaultError::FundingAlreadyAdmitted };
+        admit(&mut domain, &relayer, payout).assert_error(&again);
+        assert_eq!(paid(&mut domain, &relayer), left);
+    }
+}
+
+#[test]
 fn a_claim_that_was_not_delivered_in_time_is_made_again() {
     // A claim's delay can run out while nobody could answer, so no delivery
     // comes `CLAIM_LIFE` after it, and the owner's new claim waits a whole
@@ -1831,57 +1940,68 @@ fn a_heavier_chain_that_holds_every_proposal_is_presented_without_a_new_one() {
 }
 
 #[test]
-fn a_full_payload_fits_a_plasma_limit_of_twelve_million() {
-    // A checkpoint call over a full payload of 185 headers costs more than
-    // the executor's default plasma limit of 10,000,000, and one that passes
-    // seven proposals still fits 12,000,000.
+fn a_chain_may_be_longer_than_one_send_carries() {
+    // Settlement takes up to 185 headers in one send and a longer call in
+    // chunks, which the contract sees as one payload. The dearest calls,
+    // over as many headers as the vault takes, fit `LONG_CALL`, and one
+    // header more is refused.
+    let (branch, _) = parts("record");
+    let public = extend(&heights(&branch, 1, 8), REACH as u32 - 7);
+    for long in [ONE_SEND, REACH] {
+        let mut domain = domain();
+        domain.set_plasma_limit(LONG_CALL);
+        let contract = deploy(&mut domain);
+        let relayer = domain.account(0xC3);
+        let call = |domain: &mut TestDomain, method: &str, tip: usize| {
+            let evidence = evidence(&heights(&public, 1, tip), &[]);
+            let receipt = domain.call(&contract, &relayer, method, (evidence.as_slice(),));
+            (receipt, evidence.len())
+        };
+        // Blocks 1, 9, 17, 25, 33 and 41 wait, and the advance over all the
+        // headers proposes the full move of 48 beside them.
+        for (momentum, tip) in [8usize, 16, 24, 32, 40, 48].into_iter().enumerate() {
+            at_momentum(&mut domain, momentum as u64);
+            call(&mut domain, "advance_checkpoint", tip).0.assert_success();
+        }
+        at_momentum(&mut domain, 6);
+        let (receipt, bytes) = call(&mut domain, "advance_checkpoint", long);
+        assert_eq!(bytes + 8 > 8_192, long > ONE_SEND);
+        report(&std::format!("advance_checkpoint, {long} headers"), bytes, &receipt);
+        receipt.assert_success();
+        assert_eq!(
+            proposed(&mut domain, &contract),
+            1 | 1 << 8 | 1 << 16 | 1 << 24 | 1 << 32 | 1 << 40 | 1 << 47
+        );
+        // One finalization over the same headers passes all seven.
+        at_momentum(&mut domain, 6 + CHECKPOINT_DELAY);
+        let (receipt, bytes) = call(&mut domain, "finalize_checkpoint", long);
+        report(&std::format!("finalize_checkpoint, {long} headers, passing seven"), bytes, &receipt);
+        receipt.assert_success();
+        assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
+        assert_eq!(proposed(&mut domain, &contract), 0);
+    }
     let mut domain = domain();
-    domain.set_plasma_limit(12_000_000);
+    domain.set_plasma_limit(2 * LONG_CALL);
     let contract = deploy(&mut domain);
     let relayer = domain.account(0xC3);
-    let (branch, _) = parts("record");
-    let public = extend(&heights(&branch, 1, 8), 177);
-    let call = |domain: &mut TestDomain, method: &str, tip: usize| {
-        let evidence = evidence(&heights(&public, 1, tip), &[]);
-        let receipt = domain.call(&contract, &relayer, method, (evidence.as_slice(),));
-        (receipt, evidence.len())
-    };
-    // Blocks 1, 9, 17, 25, 33 and 41 wait, and the advance over all 185
-    // headers proposes the full move of 48 beside them.
-    for (momentum, tip) in [8usize, 16, 24, 32, 40, 48].into_iter().enumerate() {
-        at_momentum(&mut domain, momentum as u64);
-        call(&mut domain, "advance_checkpoint", tip).0.assert_success();
-    }
-    at_momentum(&mut domain, 6);
-    let (receipt, bytes) = call(&mut domain, "advance_checkpoint", 185);
-    report("advance_checkpoint, 185 headers", bytes, &receipt);
-    assert!(receipt.gas_used > 10_000_000);
-    assert_eq!(
-        proposed(&mut domain, &contract),
-        1 | 1 << 8 | 1 << 16 | 1 << 24 | 1 << 32 | 1 << 40 | 1 << 47
-    );
-    // One finalization over the same headers passes all seven.
-    at_momentum(&mut domain, 6 + CHECKPOINT_DELAY);
-    let (receipt, bytes) = call(&mut domain, "finalize_checkpoint", 185);
-    report("finalize_checkpoint, 185 headers, passing seven", bytes, &receipt);
-    assert!(receipt.gas_used > 10_000_000);
-    assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
-    assert_eq!(proposed(&mut domain, &contract), 0);
+    let evidence = evidence(&public, &[]);
+    domain
+        .call(&contract, &relayer, "present_chain", (evidence.as_slice(),))
+        .assert_error(&bitcoin(MALFORMED));
 }
 
 #[test]
-fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
-    // A miner's block at the payload's edge, 185 blocks above the
-    // checkpoint, only ties the public chain there, and a heavier public tip
-    // does not fit one payload.
+fn a_tie_at_the_edge_does_not_stop_the_checkpoint() {
+    // A miner's block at the edge, `REACH` blocks above the checkpoint, only
+    // ties the public chain there, and no call reaches a heavier public tip.
     let mut domain = domain();
-    domain.set_plasma_limit(12_000_000);
+    domain.set_plasma_limit(LONG_CALL);
     let contract = deploy(&mut domain);
     let miner = domain.account(0xD4);
     let relayer = domain.account(0xC3);
     let (branch, _) = parts("record");
-    let public = extend(&heights(&branch, 1, 8), 225);
-    let private = fork(&heights(&public, 1, 178), 7);
+    let public = extend(&heights(&branch, 1, 8), REACH as u32 + 40);
+    let private = fork(&heights(&public, 1, REACH - 7), 7);
     let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
         let evidence = evidence(headers, &[]);
         let receipt = domain.call(&contract, account, method, (evidence.as_slice(),));
@@ -1892,10 +2012,10 @@ fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
     call(&mut domain, &miner, "advance_checkpoint", &private).0.assert_success();
     assert_eq!(proposed(&mut domain, &contract), 1 << 47);
     at_momentum(&mut domain, 1);
-    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, 185))
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, REACH))
         .0
         .assert_error(&bitcoin(EQUAL_WORK_FORK));
-    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185))
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, REACH))
         .0
         .assert_error(&VaultError::CheckpointTooEarly);
     // Once its delay has passed, a chain that holds the proposal finalizes
@@ -1913,12 +2033,13 @@ fn a_tie_at_the_payload_edge_does_not_stop_the_checkpoint() {
     assert_eq!(domain.storage(&contract, &[0x13]), best);
     assert!(domain.storage(&contract, &[0x1a, 0, 0, 0, 48]).is_some());
     assert_eq!(proposed(&mut domain, &contract), 0);
-    // The payload now reaches 233, and the public chain outweighs the tie.
-    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 49, 233))
+    // A call now reaches 48 blocks higher, and the public chain outweighs
+    // the tie.
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 49, REACH + 48))
         .0
         .assert_success();
     assert_eq!(proposed(&mut domain, &contract), 1 << 47);
-    call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, 185))
+    call(&mut domain, &miner, "advance_checkpoint", &heights(&private, 49, REACH))
         .0
         .assert_error(&bitcoin(STALE_CHAIN));
 }
@@ -2022,22 +2143,22 @@ fn a_late_proposal_becomes_the_checkpoint_after_a_second_delay() {
 }
 
 #[test]
-fn a_late_proposal_does_not_wait_at_the_payload_edge() {
+fn a_late_proposal_does_not_wait_at_the_edge() {
     // The public chain's block 20 waits when a long pause begins. A miner
-    // builds a branch meanwhile that forks above it and reaches the payload's
-    // edge, where the public chain only ties it. The miner calls first: it
-    // starts a second delay for block 20 and proposes the full move of its
-    // own branch. The public chain fills a payload too, so it still
-    // finalizes block 20 at once, the payload reaches higher, and the
-    // miner's block does not become the checkpoint.
+    // builds a branch meanwhile that forks above it and reaches the edge,
+    // where the public chain only ties it. The miner calls first: it starts
+    // a second delay for block 20 and proposes the full move of its own
+    // branch. The public chain reaches the edge too, so it still finalizes
+    // block 20 at once, a call reaches higher, and the miner's block does
+    // not become the checkpoint.
     let mut domain = domain();
-    domain.set_plasma_limit(12_000_000);
+    domain.set_plasma_limit(LONG_CALL);
     let contract = deploy(&mut domain);
     let miner = domain.account(0xD4);
     let relayer = domain.account(0xC3);
     let (branch, _) = parts("record");
-    let public = extend(&heights(&branch, 1, 8), 225);
-    let private = fork(&heights(&public, 1, 30), 155);
+    let public = extend(&heights(&branch, 1, 8), REACH as u32 + 40);
+    let private = fork(&heights(&public, 1, 30), REACH as u32 - 30);
     let call = |domain: &mut TestDomain, account: &Account, method: &str, headers: &[u8]| {
         let evidence = evidence(headers, &[]);
         domain.call(&contract, account, method, (evidence.as_slice(),))
@@ -2048,57 +2169,52 @@ fn a_late_proposal_does_not_wait_at_the_payload_edge() {
     call(&mut domain, &miner, "advance_checkpoint", &private).assert_success();
     assert_eq!(proposed(&mut domain, &contract), 1 << 19 | 1 << 47);
     at_momentum(&mut domain, 10 * PROPOSAL_LIFE + 1);
-    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, 185))
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 1, REACH))
         .assert_error(&bitcoin(EQUAL_WORK_FORK));
     // Fewer headers could leave out a heavier chain, so they wait.
-    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 184))
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, REACH - 1))
         .assert_error(&VaultError::CheckpointTooEarly);
-    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, 185)).assert_success();
+    call(&mut domain, &relayer, "finalize_checkpoint", &heights(&public, 1, REACH)).assert_success();
     assert_eq!(checkpoint_height(&mut domain, &contract), Some(20));
-    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 21, 205)).assert_success();
+    call(&mut domain, &relayer, "advance_checkpoint", &heights(&public, 21, REACH + 20)).assert_success();
     assert_eq!(proposed(&mut domain, &contract), 1 << 47);
     at_momentum(&mut domain, 10 * PROPOSAL_LIFE + CHECKPOINT_DELAY);
-    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 21, 185))
+    call(&mut domain, &miner, "finalize_checkpoint", &heights(&private, 21, REACH))
         .assert_error(&VaultError::CheckpointTooEarly);
 }
 
 #[test]
-fn a_tip_near_the_payload_edge_proposes_a_checkpoint_from_any_call() {
-    // An admission that records a best tip 137 blocks above the checkpoint,
-    // with no proposal waiting, proposes the block that an advance over its
-    // chain would, here the full move of 48. One tip lower, it proposes
-    // nothing.
-    let (branch, _) = parts("record");
-    let (admit_headers, admit_proof) = parts("admit");
-    assert_eq!(admit_headers, heights(&branch, 1, admit_headers.len() / 80));
-    let public = extend(&heights(&branch, 1, 8), 129);
-    let payout: u64 = field("payout_sats").parse().unwrap();
-    for (tip, bits) in [(136, 0), (137, 1 << 47)] {
+fn a_tip_near_the_edge_proposes_a_checkpoint_from_any_call() {
+    // A refund's record that makes a best tip a full move of 48 blocks below
+    // the edge or higher, with no proposal waiting, proposes the block that
+    // an advance over its chain would, here the full move. One tip lower, it
+    // proposes nothing.
+    let near = REACH - 48;
+    let (record_headers, record_proof) = parts("record");
+    let recorded = record_headers.len() / 80;
+    let public = extend(&record_headers, (near - recorded) as u32);
+    for (tip, bits) in [(near - 1, 0), (near, 1 << 47)] {
         let mut domain = domain();
-        domain.set_plasma_limit(12_000_000);
+        domain.set_plasma_limit(LONG_CALL);
         let contract = deploy(&mut domain);
-        let relayer = domain.account(0xC3);
         let alice = domain.account(0xA1);
-        let evidence = evidence(&heights(&public, 1, tip), &admit_proof);
-        let receipt = domain.call_with_deposit(
-            &contract,
-            &relayer,
-            "admit_funding",
-            admission(alice.address(), payout, &evidence),
-            ZNN,
-            fee(),
-        );
+        let (txid, _) = admitted_and_registered(&mut domain, &contract);
+        assert_eq!(proposed(&mut domain, &contract), 0);
+        let evidence = evidence(&heights(&public, 1, tip), &record_proof);
+        let call = (txid, 0u32, evidence.as_slice());
+        let receipt = domain.call(&contract, &alice, "record_bitcoin_refund", call);
         receipt.assert_success();
-        if tip == 137 {
-            report("admit_funding, 137 headers, proposing block 48", evidence.len(), &receipt);
+        if tip == near {
+            let label = std::format!("record_bitcoin_refund, {near} headers, proposing block 48");
+            report(&label, evidence.len(), &receipt);
         }
         assert_eq!(proposed(&mut domain, &contract), bits);
         assert_eq!(proposal_leaves(&mut domain, &contract, 48), (bits != 0, bits != 0));
         // A chain presented alone proposes the same block, so a competing
-        // block at the payload's edge, presented alone, cannot leave the
-        // public chain tied with nothing to finalize.
+        // block at the edge, presented alone, cannot leave the public chain
+        // tied with nothing to finalize.
         let mut alone = self::domain();
-        alone.set_plasma_limit(12_000_000);
+        alone.set_plasma_limit(LONG_CALL);
         let contract = deploy(&mut alone);
         let relayer = alone.account(0xC3);
         let headers = self::evidence(&heights(&public, 1, tip), &[]);

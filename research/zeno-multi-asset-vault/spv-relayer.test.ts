@@ -1,13 +1,15 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
-  CHECKPOINT_HASH_QUOTA, decisionArgs, EDGE, FIRST_CHECKPOINT_QUOTA, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED, relay,
-  RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
+  CHECKPOINT_HASH_QUOTA, decisionArgs, FIRST_CHECKPOINT_QUOTA, MAX_HEADERS, PRESENT_CHAIN, PROPOSAL_QUOTA, QUOTA_EXCEEDED,
+  relay, RETRY_MOMENTUMS, RETRY_QUOTA, RevertedCall, spentGas, type Decision,
   type GasBudget, type RelayerIO, type VaultView,
 } from "./spv-relayer.js"
 
 const HASH = "11".repeat(32)
 const WORK = "00".repeat(31) + "f2"
+// The vault's EDGE: a full move below the most headers that a call carries.
+const EDGE = MAX_HEADERS - 48
 
 function view(overrides: Partial<VaultView> = {}): VaultView {
   return {
@@ -59,17 +61,18 @@ function scripted(views: (VaultView | null)[], decisions: Decision[], gas?: numb
 test("passes the view to the decision as flags", () => {
   assert.deepEqual(decisionArgs(view(), 48), [
     "--checkpoint", "96", "--momentum", "300", "--checkpoint-hash", HASH, "--best-hash", HASH, "--best-work", WORK,
-    "--refresh", "48",
+    "--refresh", "48", "--max-headers", "370",
   ])
   const proposals = [{ height: 97, hash: HASH, momentum: 272n }, { height: 113, hash: "22".repeat(32), momentum: 280n }]
   assert.deepEqual(decisionArgs(view({ checkpointHash: null, bestHash: null, bestWork: null, proposals }), 1), [
     "--checkpoint", "96", "--momentum", "300", "--proposal", "97", HASH, "272", "--proposal", "113",
-    "22".repeat(32), "280", "--refresh", "1",
+    "22".repeat(32), "280", "--refresh", "1", "--max-headers", "370",
   ])
+  assert.deepEqual(decisionArgs(view(), 48, 1_700).slice(-2), ["--max-headers", "1700"])
   assert.throws(() => decisionArgs(view({ bestWork: null }), 48), /both its hash and its work/)
   // The vault's second delay counts only once a late finalization started it.
   assert.deepEqual(decisionArgs(view({ late: 0n }), 48), decisionArgs(view(), 48))
-  assert.deepEqual(decisionArgs(view({ late: 290n }), 48).slice(-4), ["--late", "290", "--refresh", "48"])
+  assert.deepEqual(decisionArgs(view({ late: 290n }), 48).slice(-6, -2), ["--late", "290", "--refresh", "48"])
 })
 
 test("starts a second delay for a late proposal, waits it out and finalizes", async () => {
@@ -622,7 +625,7 @@ test("presents a finalization's heavier chain alone while too little quota is le
   // An answer by finalization, and a finalization over a tip newer than the
   // vault's, present a heavier chain, so with no quota left they go alone
   // and the best tip follows the node. Evidence that stops at the proposal,
-  // as beyond one payload, presents none, so that call waits.
+  // as beyond the edge, presents none, so that call waits.
   const proposal = { height: 100, hash: "22".repeat(32), momentum: 200n }
   const none = { purchased: 1_000, used: 1_000 }
   const { io, events } = scripted(

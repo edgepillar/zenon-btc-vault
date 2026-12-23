@@ -10,8 +10,6 @@ pub const HEADER_SIZE: usize = 80;
 /// block's hash from the header before it and the bits from the difficulty
 /// rule, so the evidence carries neither.
 pub const COMPACT_HEADER_SIZE: usize = 44;
-/// The most headers that one chain holds: more than a call payload carries.
-pub const MAX_HEADERS: usize = 186;
 const RETARGET_INTERVAL: u32 = 2016;
 const TARGET_TIMESPAN: u64 = 14 * 24 * 60 * 60;
 /// How far a header's time may run ahead of the clock that checks it, in
@@ -343,23 +341,6 @@ pub struct Depth {
     pub minimum_work: U256,
 }
 
-/// Room for the hashes of a chain's headers, which `HeaderChain::verify`
-/// fills. A contract keeps it on its stack for the call. The chain only
-/// borrows it, so moving the chain does not copy the hashes.
-pub struct ChainHashes([[u8; 32]; MAX_HEADERS]);
-
-impl ChainHashes {
-    pub const fn new() -> Self {
-        Self([[0; 32]; MAX_HEADERS])
-    }
-}
-
-impl Default for ChainHashes {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Headers that extend a checkpoint, from their compact records.
 /// Construction links each header to its parent, gives it the bits of the
 /// difficulty rule and checks its proof of work.
@@ -380,15 +361,20 @@ pub struct HeaderChain<'a> {
 
 impl<'a> HeaderChain<'a> {
     /// Checks compact records, `COMPACT_HEADER_SIZE` bytes each, from the
-    /// child of `base` upwards, and keeps their hashes in `hashes`.
+    /// child of `base` upwards, and keeps their hashes in `hashes`, whose
+    /// length bounds the chain. The chain only borrows them, so moving it
+    /// does not copy the hashes. A chain holds fewer headers than a period,
+    /// so it reaches at most two of them.
     pub fn verify(
         network: Network,
         base: ChainPoint,
         headers: &'a [u8],
-        hashes: &'a mut ChainHashes,
+        hashes: &'a mut [[u8; 32]],
     ) -> Result<Self, Error> {
+        let records = headers.len() / COMPACT_HEADER_SIZE;
         if !headers.len().is_multiple_of(COMPACT_HEADER_SIZE)
-            || headers.len() / COMPACT_HEADER_SIZE > MAX_HEADERS
+            || records > hashes.len()
+            || records >= RETARGET_INTERVAL as usize
         {
             return Err(Error::Malformed);
         }
@@ -401,7 +387,7 @@ impl<'a> HeaderChain<'a> {
         let records = headers.as_chunks::<COMPACT_HEADER_SIZE>().0;
         // Each record overwrites every field of the header it stands for.
         let mut header = [0; HEADER_SIZE];
-        for (record, slot) in records.iter().zip(hashes.0.iter_mut()) {
+        for (record, slot) in records.iter().zip(hashes.iter_mut()) {
             let height = tip.height.checked_add(1).ok_or(Error::Malformed)?;
             let starts_period = height % RETARGET_INTERVAL == 0;
             let expected = if starts_period {
@@ -441,12 +427,12 @@ impl<'a> HeaderChain<'a> {
                     .ok_or(Error::Malformed)?,
             };
         }
-        let hashes: &'a ChainHashes = hashes;
+        let hashes: &'a [[u8; 32]] = hashes;
         Ok(Self {
             network,
             base,
             headers,
-            hashes: &hashes.0[..records.len()],
+            hashes: &hashes[..records.len()],
             tip,
             works: [first, (cached.0, cached.2)],
         })
