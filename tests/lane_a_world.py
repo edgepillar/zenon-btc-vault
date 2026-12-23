@@ -496,6 +496,8 @@ class World:
         self.blocks, self.heights, self.stale, self.made = [], {}, set(), 0
         # What spent the vault in the blocks that a longer chain dropped.
         self.dropped = []
+        # The highest tip while no block held the payout.
+        self.waited_until = 0
         # When the chain first had so many blocks. A longer chain can replace a block and its time.
         self.reached = {}
         self.funding_rate = None
@@ -567,6 +569,8 @@ class World:
         self.reached.setdefault(len(self.blocks), self.now)
         self.blocks.append({"hash": name, "tx": list(txids), "time": self.now,
                             "previousblockhash": self.blocks[-1]["hash"] if self.blocks else None})
+        if self.find(PAYOUT_TXID) is None:
+            self.waited_until = max(self.waited_until, self.height)
 
     def funded_at(self):
         return self.find(OUTPOINT["txid"])
