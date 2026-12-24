@@ -18,12 +18,15 @@
 //! delays of a deployment. `../registrar-spv.md` has the design and the costs.
 //! This is a prototype that nobody has audited.
 #![cfg_attr(not(test), no_std)]
+#![cfg_attr(target_arch = "wasm32", no_builtins)]
 
 extern crate alloc;
 
 #[cfg(target_arch = "wasm32")]
 mod heap;
 mod leaves;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod memory;
 
 use alloc::vec::Vec;
 

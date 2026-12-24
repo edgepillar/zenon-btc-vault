@@ -22,8 +22,8 @@ source "$research/upstream.sh"
 fetch_zeno "$work"
 # The patches that let a test choose a call's Momentum leave execution and
 # metering unchanged. The third is part of the module: the SDK stores values of
-# up to 32 bytes, and the runtime takes 16 KiB, so it adds two functions for
-# values of any length.
+# up to 32 bytes, and the runtime takes 16 KiB, so it adds functions for values
+# of any length.
 executor="$work/zeno/zeno-executor"
 harness="$research/contract-spv/harness"
 for table in next today; do

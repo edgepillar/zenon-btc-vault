@@ -1,26 +1,34 @@
 // Runs the vault that holds a Bitcoin light client on the isolated devnet, with a live Bitcoin Core node. No call gets
 // more than the 2 million gas that an input has on a domain with validity proofs.
 //
-// Bitcoin Core regtest mines the vault's funding and CSV refund for the devnet's chain ID and depositor. A relayer hands
-// the headers over piece by piece, as `vault_evidence.light_relayer` decides from the client's proven state, and another
-// account keeps the client's clock running. The depositor registers with the proof of the funding, too early at first,
-// and takes the one authorization. Then Core mines a heavier branch that confirms the refund one block later. The
-// relayer answers with it, the refund's old proof stops working, and the proof from the new branch pays the deposit back
-// once the branch has led for the contract's delay. The withdrawal is relayed, released and received on L1.
+// Bitcoin Core regtest mines the vault's funding and CSV refund for the devnet's chain ID and depositor. The relayer,
+// light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
+// hands the headers over piece by piece and keeps the client's clock running. The depositor registers with the proof of
+// the funding, and takes the one authorization. Then the relayer is killed and started again, and Core mines a heavier
+// branch that confirms the refund one block later. The relayer answers with it, the refund's old proof stops working, and
+// the proof from the new branch pays the deposit back once the branch has led for the contract's delay. The withdrawal is
+// relayed, released and received on L1.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
+import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
-import { AccountBlockTemplate, Hash, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
-import { CHAIN_ID, DOMAIN_ID, FUSE_QSR, MNEMONIC, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor } from "../src/devnet.js"
+import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import {
+  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+} from "../src/devnet.js"
 import {
   IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, stageChunked, track, user, verified, type Ctx,
   type Tracked,
 } from "./lib.js"
-import { retried } from "./spv-client.js"
+import type { LightRound } from "./light-relayer.js"
+import type { LightServiceConfig } from "./light-relayer-service.js"
+import { retried, type CallRecord as RelayerCall } from "./spv-client.js"
+import type { Alert } from "./spv-relayer.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
@@ -28,8 +36,8 @@ const run = promisify(execFile)
 
 // What an input gets on a domain with validity proofs.
 const INPUT_GAS = 2_000_000n
-// The contract's rules on regtest, in blocks and Momentums.
-const RULES = { depth: 20, patience: 10, steps: 4, kept: 8 }
+// Of the blocks below its root the client keeps the hash of every eighth.
+const KEPT = 8
 const FUNDING_DELAY = 30n
 const REFUND_DELAY = 60n
 // The contract's errors, and vault-spv's for a block that is not in the best chain.
@@ -39,9 +47,12 @@ const CLOSED = 13
 const BLOCK_NOT_IN_CHAIN = "06"
 // The storage of some 120 blocks with their proofs' heights, and the vault's record.
 const STORAGE = 131_072n
-// The account that keeps the clock running, above those that the devnet uses, and how often it does.
-const CLOCK_ACCOUNT = 12
-const CLOCK_MS = 60_000
+// The relayer's account, above those that the devnet uses. It looks at its node every ten seconds and gives a call half an
+// hour to show in the state. The devnet settles about a batch a minute, and with inputs as often its backlog would never
+// shrink. So the relayer sends one only when the client's clock would stand, which it then does for some Momentums.
+const RELAYER_ACCOUNT = 12
+const RELAYER = { intervalMs: 10_000, margin: 0, lost: 180 }
+const RELAYER_GAS_PER_DAY = 1_000_000_000
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -56,17 +67,6 @@ interface MainBranch {
   refundTxidRpc: string
   refundHeight: number
   tip: number
-}
-
-interface Decision {
-  kind: string
-  method: "relay" | "tick" | null
-  reason: string
-  height: number | null
-  parent: string | null
-  records: string
-  // The last block of the piece.
-  last: string | null
 }
 
 interface CallRecord {
@@ -117,24 +117,24 @@ async function startBitcoin() {
   return { port, cookie, version, stop: () => node.kill("SIGTERM") }
 }
 
-// Runs a repository module with `input` on its standard input and returns the JSON on its last line of output.
-async function python<T>(args: string[], input = ""): Promise<T> {
-  const running = run("python3", ["-B", "-m", ...args], { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024 })
-  running.child.stdin?.end(input)
-  const lines = (await running).stdout.trim().split("\n")
+// Runs a repository module and returns the JSON on its last line of output.
+async function python<T>(args: string[]): Promise<T> {
+  const { stdout } = await run("python3", ["-B", "-m", ...args], { cwd: repo, timeout: 4 * 60 * 1000, maxBuffer: 1024 * 1024 })
+  const lines = stdout.trim().split("\n")
   for (const line of lines.slice(0, -1)) console.log(line)
   return JSON.parse(lines[lines.length - 1]) as T
 }
 
-// A deployment's batch can take longer to reach Settlement than the devnet's tracker allows, so it may wait twice.
-async function deployedAt(tracked: Tracked): Promise<ReceiptResult> {
+// A batch can take longer to reach Settlement than the devnet's tracker waits, so this waits some times more.
+async function settled(tracked: Tracked): Promise<ReceiptResult> {
   await tracked.at("pending")
-  try {
-    return await tracked.at("latest")
-  } catch (e) {
-    if (!(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
-    console.log(`${e.message}; waiting once more`)
-    return await tracked.at("latest")
+  for (let left = 5; ; left -= 1) {
+    try {
+      return await tracked.at("latest")
+    } catch (e) {
+      if (left === 0 || !(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
+      console.log(`${e.message}; waiting once more`)
+    }
   }
 }
 
@@ -142,9 +142,9 @@ async function lightVault(ctx: Ctx) {
   assert.equal(CHAIN_ID, 69)
   assert.equal(DOMAIN_ID, 1)
   const api = ctx.zenon.embedded.settlement
-  const relayer = keyPair("admin")
-  const clock = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(CLOCK_ACCOUNT)
-  await sendAndWait(relayer, ctx.zenon.embedded.plasma.fuse(clock.address, FUSE_QSR))
+  const stranger = keyPair("admin")
+  const relayer = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(RELAYER_ACCOUNT)
+  await sendAndWait(stranger, ctx.zenon.embedded.plasma.fuse(relayer.address, FUSE_QSR))
 
   const wasm = await readFile(`${artifact}.wasm`)
   const iface = parseInterface(JSON.parse(await readFile(`${artifact}.interface.json`, "utf8")))
@@ -152,48 +152,42 @@ async function lightVault(ctx: Ctx) {
     interfaceEncodings: ctx.contracts.interfaceEncodings, maxChunkedPayload: RUNTIME_CONFIG.maxChunkedPayload,
   })
   const staged = await stageChunked(ctx, "vault on a light client", payload)
-  const deployed = await deployedAt(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
+  const deployed = await settled(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
   const vault = Hash.parse(deployed.receipt.contractId)
   const contract = vault.toString()
-  await (await buyStorage(ctx, { contractId: vault }, STORAGE)).at("latest")
+  await settled(await buyStorage(ctx, { contractId: vault }, STORAGE))
   // The funding commits to the contract's ID, which follows from the deployer, its input and the chain ID.
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
   assert.equal(contractId(user.address, deployed.globalInputIndex, Hash.parse(chainId)).toString(), contract)
 
   const calls: CallRecord[] = []
-  // Sends a call and follows it. Settlement receives one account's calls in their order.
-  const submit = async (
+  const call = async (
     caller: KeyPair, method: string, args: Args,
     expected: { deposit?: bigint; abortCode?: number; returnData?: string; outbox?: number } = {},
-  ) => {
+  ): Promise<ReceiptResult> => {
     const data = prepareCall(iface, method, args)
     const tx = expected.deposit === undefined
       ? api.callL2(DOMAIN_ID, vault, INPUT_GAS, data)
       : api.callL2(DOMAIN_ID, vault, INPUT_GAS, data, ZNN_ZTS, expected.deposit)
     const { hash } = await send(caller, tx)
     const code = expected.abortCode ?? 0
-    const tracked = track(ctx, code === 0 ? method : `${method}, expected code ${code}`, hash, (r) => {
+    const receipt = await settled(track(ctx, code === 0 ? method : `${method}, expected code ${code}`, hash, (r) => {
       expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contract)
       assert.equal(r.receipt.abortCode, code)
       if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
       assert.equal(r.outbox.length, expected.outbox ?? 0)
-    })
-    const included = async () => {
-      const receipt = await tracked.at("latest")
-      const record: CallRecord = {
-        method, caller: caller.address.toString(), payloadBytes: data.length, status: receipt.receipt.status,
-        abortCode: receipt.receipt.abortCode, gasUsed: Number(receipt.receipt.gasUsed),
-        globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), sendHash: hash.toString(),
-      }
-      calls.push(record)
-      console.log("LIGHT_VAULT_CALL", JSON.stringify(record))
-      return receipt
+    }))
+    const record: CallRecord = {
+      method, caller: caller.address.toString(), payloadBytes: data.length, status: receipt.receipt.status,
+      abortCode: receipt.receipt.abortCode, gasUsed: Number(receipt.receipt.gasUsed),
+      globalInputIndex: Number(receipt.globalInputIndex), batchId: Number(receipt.batchId), sendHash: hash.toString(),
     }
-    return { included }
+    calls.push(record)
+    console.log("LIGHT_VAULT_CALL", JSON.stringify(record))
+    return receipt
   }
-  const call = async (...args: Parameters<typeof submit>) => await (await submit(...args)).included()
 
   // The client's values, proven against the root of one batch that Settlement holds.
   const open = async () => {
@@ -232,83 +226,76 @@ async function lightVault(ctx: Ctx) {
   const prove = async (txid: string, ...flags: string[]) => {
     const { root } = await head()
     return await python<{ height: number; evidence: string }>([
-      "vault_evidence.light_relayer", ...node, "prove", "--txid", txid, "--root", String(root), "--kept", String(RULES.kept), ...flags,
+      "vault_evidence.light_relayer", ...node, "prove", "--txid", txid, "--root", String(root), "--kept", String(KEPT), ...flags,
     ])
   }
-  const momentum = async () => (await ctx.zenon.ledger.getFrontierMomentum()).height
-  // The relayer's next call, from the client's state, the node and the last block that it has sent. The decision names the
-  // values that it needs one after another.
-  const decide = async (sent: string[]): Promise<Decision> => {
-    const read = await open()
-    const values: Record<string, string | null> = { [HEAD]: await read(HEAD) }
-    for (;;) {
-      const answer = await python<Decision | { missing: string }>([
-        "vault_evidence.light_relayer", ...node, "decide", "--depth", String(RULES.depth), "--patience", String(RULES.patience),
-        "--steps", String(RULES.steps), "--least", "1", ...sent,
-      ], JSON.stringify({ momentum: await momentum(), values }))
-      if (!("missing" in answer)) return answer
-      values[answer.missing] = await read(answer.missing)
-    }
+  // The relayer's process, what it has printed, and the alerts that its command has written down.
+  const files = join(work, "light-relayer")
+  await mkdir(files, { mode: 0o700 })
+  const file = async (name: string, content: string) => {
+    const path = join(files, name)
+    await writeFile(path, content, { flag: "wx", mode: 0o600 })
+    return path
   }
-  // Hands the node's chain over until the client has it. One piece follows the other without waiting for its batch.
-  const follow = async (expected: string, tip: number): Promise<number> => {
-    const pieces: { included: () => Promise<ReceiptResult> }[] = []
-    for (let sent: string[] = []; ; ) {
-      const decision = await decide(sent)
-      const blocks = decision.records.length / 88
-      console.log("LIGHT_VAULT_DECISION", JSON.stringify({ ...decision, records: blocks }))
-      if (decision.method === "relay" && decision.height !== null && decision.last !== null) {
-        if (pieces.length === 0) assert.equal(decision.kind, expected)
-        pieces.push(await submit(relayer, "relay", [
-          BigInt(decision.height), Buffer.from(decision.parent ?? "", "hex"), Buffer.from(decision.records, "hex"),
-        ]))
-        sent = ["--sent", String(decision.height + blocks), decision.last]
-        continue
-      }
-      // Everything is on its way.
-      assert.equal(Number(sent[1]), tip, `The relayer stopped: ${decision.reason}`)
-      break
-    }
-    for (const piece of pieces) await piece.included()
-    assert.equal((await head()).tip, tip)
-    return pieces.length
+  const password = randomBytes(24).toString("hex")
+  const alerts = await file("alerts.log", "")
+  const config = await file("relayer.json", JSON.stringify({
+    zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+    vault: { contract, interface: `${artifact}.interface.json` },
+    key: {
+      file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
+      passwordFile: await file("password", password), index: RELAYER_ACCOUNT, address: relayer.address.toString(),
+    },
+    repository: repo, bitcoin: { rpcPort: bitcoin.port, cookie: bitcoin.cookie }, ...RELAYER, plasmaLimit: INPUT_GAS.toString(),
+    budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(files, "budget.json") },
+    alert: ["sh", "-c", 'cat >> "$1"', "sh", alerts],
+  } satisfies LightServiceConfig))
+  const relayed: RelayerCall[] = []
+  const rounds: LightRound[] = []
+  const startRelayer = () => {
+    const child = spawn(process.execPath, ["--import", "tsx", "flows/light-relayer-service.ts", config], {
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", (code, signal) => resolve([code, signal]))
+    })
+    ended.catch(() => undefined)
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      console.log(line)
+      const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
+      if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as RelayerCall)
+      if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
+    })
+    return { end: async (signal: NodeJS.Signals) => { child.kill(signal); return await ended } }
   }
-
-  // The other account calls `tick` once a minute, which is within the client's patience.
-  let ticking = true
-  const ticks: { included: () => Promise<ReceiptResult> }[] = []
-  const keepTheClock = async () => {
-    while (ticking) {
-      const begun = Date.now()
-      ticks.push(await submit(clock, "tick", []))
-      await new Promise((resolve) => setTimeout(resolve, Math.max(0, begun + CLOCK_MS - Date.now())))
-    }
-  }
+  const waitForTip = async (tip: number) => await waitFor(`the client to reach block ${tip}`, 60 * 60_000, async () => {
+    const value = await (await open())(HEAD)
+    return value !== null && Buffer.from(value, "hex").readUInt32BE(152) === tip ? true : undefined
+  })
   const waitForClock = async (since: bigint, delay: bigint) =>
     await waitFor(`the clock to reach ${since + delay}`, 45 * 60_000, async () => {
       const { clock: now } = await head()
       return now >= since + delay ? now : undefined
     })
 
+  let running: ReturnType<typeof startRelayer> | undefined
   try {
     const main = await mine<MainBranch>("main")
     assert.equal(main.tip, 114)
-    // The first call puts the client into the contract, at regtest's genesis block.
-    await call(relayer, "tick", [])
-    const clockwork = keepTheClock()
-    clockwork.catch(() => undefined)
-    const first = await follow("follow", main.tip)
-    const settled = await head()
+    running = startRelayer()
+    await waitForTip(main.tip)
+    const known = await head()
 
     const funding = await prove(main.fundingTxidRpc)
     const register: Args = [
       BigInt(main.fundingVout), user.address.toString(), Buffer.from(main.recipient, "hex"), Buffer.from(main.outputKey, "hex"),
       Buffer.from(main.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
     ]
-    await waitForClock(settled.clock, FUNDING_DELAY)
+    await waitForClock(known.clock, FUNDING_DELAY)
     const deposit = BigInt(main.payoutSats)
     // Another account cannot use the funding, and gets its deposit back.
-    await call(relayer, "register", register, { deposit, abortCode: 8, outbox: 1 })
+    await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
     await call(user, "register", register, { deposit })
     const outpoint: Args = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
     const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex")]
@@ -317,9 +304,15 @@ async function lightVault(ctx: Ctx) {
 
     const old = await prove(main.refundTxidRpc, "--witness")
     assert.equal(old.height, main.refundHeight)
+    // The relayer keeps nothing that it could not read again but its budget.
+    assert.deepEqual(await running.end("SIGKILL"), [null, "SIGKILL"])
     const fork = await mine<{ tip: number }>("fork")
     assert.equal(fork.tip, 120)
-    const answered = await follow("answer", fork.tip)
+    const before = rounds.length
+    running = startRelayer()
+    await waitForTip(fork.tip)
+    const answers = rounds.slice(before).filter(({ kind }) => kind === "answer")
+    assert.deepEqual(answers[0]?.blocks?.[0], main.refundHeight)
     const led = await head()
     const refunding = await prove(main.refundTxidRpc, "--witness")
     assert.equal(refunding.height, main.refundHeight + 1)
@@ -355,27 +348,30 @@ async function lightVault(ctx: Ctx) {
     await waitFor("the confirmed L1 refund receive", 180_000, async () =>
       (await ctx.zenon.ledger.getAccountBlockByHash(received.hash))?.confirmationDetail ?? undefined)
 
-    ticking = false
-    await clockwork
-    for (const tick of ticks) await tick.included()
+    assert.deepEqual(await running.end("SIGTERM"), [0, null])
+    running = undefined
+    // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
+    const raised = (await readFile(alerts, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
+    assert.deepEqual(raised.filter(({ key }) => key !== "failed"), [])
+    assert.ok(relayed.every(({ status }) => status === "SUCCESS"))
     // The root follows, and of the blocks that it has passed every eighth keeps its hash.
     const last = await head()
     const read = await open()
     assert.ok(last.root >= 90, `The root is at ${last.root} only`)
-    const kept = last.root - last.root % RULES.kept
+    const kept = last.root - last.root % KEPT
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
-    const most = Math.max(...calls.map(({ gasUsed }) => gasUsed))
+    const most = Math.max(...[...calls, ...relayed].map(({ gasUsed }) => gasUsed))
     const receipt = {
       schema: "zenon-btc-vault/light-vault-devnet/v1", contract, codeHash: hex(sha3(wasm)), wasmBytes: wasm.length, chainId,
-      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most, pieces: { first, answered }, ticks: ticks.length,
+      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most, answers: answers.length,
       root: last.root, tip: last.tip, clock: last.clock.toString(),
-      refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() }, calls,
+      refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() }, calls, relayed,
     }
     await writeFile(join(work, "light-vault-devnet.json"), `${JSON.stringify(receipt, null, 2)}\n`)
-    console.log("LIGHT_VAULT_DEVNET", JSON.stringify({ ...receipt, calls: calls.length }))
+    console.log("LIGHT_VAULT_DEVNET", JSON.stringify({ ...receipt, calls: calls.length, relayed: relayed.length }))
   } finally {
-    ticking = false
+    await running?.end("SIGKILL")
     bitcoin.stop()
   }
 }
