@@ -1440,16 +1440,19 @@ Several relayers can serve one vault, and two of them can submit the same call,
 such as two finalizations of one proposal when its delay ends. The later call
 reverts, and the budget counts its gas: a later finalization fails before its
 evidence is read, but a later advance fails only after its headers are checked,
-at nearly the full call's gas. So a relayer can stand by for others. It then
-leaves them each call that can wait for as many Momentums as its operator says,
-up to half the time between a proposal's delay and the age at which it waits
-again, and makes it only if the vault still asks for it. It answers a foreign
-chain at once, and moves a checkpoint `EDGE` blocks behind its node's tip at
-once. After a revert the loop reads the vault again. If the checkpoint, the best
-tip or the proposal has changed since the round read them, another call came
-first, so the round records the lost race and the next round starts at once,
-with no alert. A revert that the vault's state does not explain fails the round,
-with the alerts that the round found, and the loop sends no call with the same
+at nearly the full call's gas.
+
+So a relayer can stand by for others. It leaves them each call that can wait for
+as many Momentums as its operator says, up to half the time between a proposal's
+delay and the age at which it waits again, and makes it itself if the vault
+still asks for it then. An answer to a foreign chain cannot wait, and neither
+can a move of a checkpoint that lies `EDGE` blocks behind its node's tip.
+
+After a revert the loop reads the vault again. If the checkpoint, the best tip
+or the proposal has changed since the round read them, another call came first,
+so the round records the lost race and the next round starts at once, with no
+alert. A revert that the vault's state does not explain fails the round, with
+the alerts that the round found, and the loop sends no call with the same
 evidence again until the vault's state changes, its quota left grows by 64
 bytes, one leaf's overhead, or 360 Momentums pass, about an hour, since time
 alone can cure a revert such as a header too far ahead; the round's failure and
