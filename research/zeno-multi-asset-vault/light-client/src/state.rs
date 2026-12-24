@@ -81,8 +81,18 @@ pub struct Block {
 
 const HEAD: &[u8] = b"head";
 
-fn level_key(height: u32) -> Vec<u8> {
-    [b"level/", &height.to_be_bytes()[..]].concat()
+/// What the records take: a place and a line, the head besides its parts, one
+/// part, and a block.
+const PLACE_SIZE: usize = 80 + 4 * ANCESTOR_TIMES;
+const LINE_SIZE: usize = 8;
+const HEAD_SIZE: usize = 2 * PLACE_SIZE + 16;
+const PART_SIZE: usize = 4 + LINE_SIZE + 8;
+const BLOCK_SIZE: usize = PLACE_SIZE + 2 * LINE_SIZE + 8;
+
+fn level_key(height: u32) -> [u8; 10] {
+    let mut key = *b"level/....";
+    key[6..].copy_from_slice(&height.to_be_bytes());
+    key
 }
 
 /// Takes the values of a record one after another.
@@ -119,13 +129,15 @@ impl Reader<'_> {
 }
 
 fn put_place(record: &mut Vec<u8>, place: &Place) {
-    record.extend(place.point.to_bytes());
-    record.extend(place.times.iter().flat_map(|time| time.to_be_bytes()));
+    record.extend_from_slice(&place.point.to_bytes());
+    for time in &place.times {
+        record.extend_from_slice(&time.to_be_bytes());
+    }
 }
 
 fn put_line(record: &mut Vec<u8>, line: &Line) {
-    record.extend(line.start.to_be_bytes());
-    record.extend(line.index.to_be_bytes());
+    record.extend_from_slice(&line.start.to_be_bytes());
+    record.extend_from_slice(&line.index.to_be_bytes());
 }
 
 /// The client's records in any store.
@@ -135,7 +147,7 @@ pub trait Records: Store {
         let mut reader = Reader(&record);
         let (root, tip) = (reader.place(), reader.place());
         let (clock, last) = (reader.long(), reader.long());
-        let mut parts = Vec::new();
+        let mut parts = Vec::with_capacity(reader.0.len() / PART_SIZE);
         while !reader.0.is_empty() {
             parts.push(Part {
                 from: reader.short(),
@@ -153,15 +165,15 @@ pub trait Records: Store {
     }
 
     fn put_head(&mut self, head: &Head) {
-        let mut record = Vec::new();
+        let mut record = Vec::with_capacity(HEAD_SIZE + PART_SIZE * head.parts.len());
         put_place(&mut record, &head.root);
         put_place(&mut record, &head.tip);
-        record.extend(head.clock.to_be_bytes());
-        record.extend(head.last.to_be_bytes());
+        record.extend_from_slice(&head.clock.to_be_bytes());
+        record.extend_from_slice(&head.last.to_be_bytes());
         for part in &head.parts {
-            record.extend(part.from.to_be_bytes());
+            record.extend_from_slice(&part.from.to_be_bytes());
             put_line(&mut record, &part.line);
-            record.extend(part.since.to_be_bytes());
+            record.extend_from_slice(&part.since.to_be_bytes());
         }
         self.set(HEAD, Some(record));
     }
@@ -171,7 +183,7 @@ pub trait Records: Store {
     fn level(&self, height: u32) -> Vec<Block> {
         let record = self.get(&level_key(height)).unwrap_or_default();
         let mut reader = Reader(&record);
-        let mut blocks = Vec::new();
+        let mut blocks = Vec::with_capacity(reader.0.len() / BLOCK_SIZE);
         while !reader.0.is_empty() {
             blocks.push(Block {
                 place: reader.place(),
@@ -184,12 +196,12 @@ pub trait Records: Store {
     }
 
     fn put_level(&mut self, height: u32, blocks: &[Block]) {
-        let mut record = Vec::new();
+        let mut record = Vec::with_capacity(BLOCK_SIZE * blocks.len());
         for block in blocks {
             put_place(&mut record, &block.place);
             put_line(&mut record, &block.line);
             put_line(&mut record, &block.from);
-            record.extend(block.since.to_be_bytes());
+            record.extend_from_slice(&block.since.to_be_bytes());
         }
         self.set(&level_key(height), Some(record));
     }

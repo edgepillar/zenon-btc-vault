@@ -110,6 +110,7 @@ impl U256 {
         0
     }
 
+    #[cfg(not(feature = "lean"))]
     fn bit(&self, index: u32) -> bool {
         self.0[(index / 64) as usize] >> (index % 64) & 1 == 1
     }
@@ -155,6 +156,7 @@ impl U256 {
         (carry == 0).then_some(Self(limbs))
     }
 
+    #[cfg(not(feature = "lean"))]
     fn div_u64(self, divisor: u64) -> Self {
         let mut limbs = [0; 4];
         let mut remainder = 0u128;
@@ -166,7 +168,25 @@ impl U256 {
         Self(limbs)
     }
 
+    /// The same in digits of 32 bits, which takes no division of 128-bit numbers.
+    /// The divisor must fit in one, as the length of a period in seconds does.
+    #[cfg(feature = "lean")]
+    fn div_u64(self, divisor: u64) -> Self {
+        debug_assert!(divisor >> 32 == 0);
+        let mut limbs = [0; 4];
+        let mut remainder = 0;
+        for index in (0..4).rev() {
+            for shift in [32, 0] {
+                let current = remainder << 32 | (self.0[index] >> shift) & 0xffff_ffff;
+                limbs[index] |= (current / divisor) << shift;
+                remainder = current % divisor;
+            }
+        }
+        Self(limbs)
+    }
+
     /// Shift-and-subtract division. The divisor must be nonzero.
+    #[cfg(not(feature = "lean"))]
     fn div(self, divisor: Self) -> Self {
         let mut quotient = Self::ZERO;
         let mut remainder = Self::ZERO;
@@ -178,6 +198,26 @@ impl U256 {
                 remainder = remainder.wrapping_sub(divisor);
                 quotient.0[(index / 64) as usize] |= 1 << (index % 64);
             }
+        }
+        quotient
+    }
+
+    /// The same from the quotient's highest bit on. A block's work has some
+    /// eighty bits on mainnet, where the plain division takes a step for each
+    /// of 256.
+    #[cfg(feature = "lean")]
+    fn div(self, divisor: Self) -> Self {
+        let mut quotient = Self::ZERO;
+        let Some(top) = self.bits().checked_sub(divisor.bits()) else {
+            return quotient;
+        };
+        let (mut rest, mut part) = (self, divisor.shl(top));
+        for index in (0..=top).rev() {
+            if rest >= part {
+                rest = rest.wrapping_sub(part);
+                quotient.0[(index / 64) as usize] |= 1 << (index % 64);
+            }
+            part = part.shr(1);
         }
         quotient
     }
@@ -257,5 +297,24 @@ mod tests {
         assert_eq!(U256::block_work(mainnet), U256::from_u64(0x1_0001_0001));
         let regtest = U256::from_compact(0x207f_ffff).unwrap();
         assert_eq!(U256::block_work(regtest), U256::from_u64(2));
+    }
+
+    #[test]
+    fn work_is_what_rust_bitcoin_says() {
+        // Every size of a target, with the least, the greatest and other words.
+        let mut word = 0x8000;
+        for size in 3..=32 {
+            for _ in 0..100 {
+                word = (word * 69_069 + 1) % 0x80_0000;
+                for word in [0x8000, 0x7f_ffff, word.max(0x8000)] {
+                    let compact = size << 24 | word;
+                    let target = U256::from_compact(compact).unwrap();
+                    let bits = bitcoin::CompactTarget::from_consensus(compact);
+                    let work = bitcoin::Target::from_compact(bits).to_work();
+                    let expected = U256::from_be_bytes(work.to_be_bytes());
+                    assert_eq!(U256::block_work(target), expected, "{compact:08x}");
+                }
+            }
+        }
     }
 }

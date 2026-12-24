@@ -6,6 +6,11 @@ publish = false
 license = "GPL-3.0-only"
 description = "Allocation-free Bitcoin SPV checks for the Zeno vault contract"
 
+[features]
+# Hashes and divides with less gas and less code than a contract takes for the
+# crate and the plain division. It changes no result.
+lean = []
+
 [dependencies]
 # The pinned Zeno SDK lock already carries this version.
 sha2 = { version = "=0.10.9", default-features = false }
