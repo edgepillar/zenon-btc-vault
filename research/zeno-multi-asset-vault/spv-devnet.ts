@@ -27,7 +27,7 @@
 // only starts a second delay, in which a fifth run answers. Next the domain's
 // executor stops, and a sixth run answers another private proposal that only
 // an executor of the operator's own shows. The seventh presents a chain that
-// goes to Settlement in chunks.
+// goes to Settlement in chunks, while a crowd pushes the price of plasma up.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -43,7 +43,7 @@ import {
   contractId, GatewayClient, nodeSendSource, nodeSettlementSource, parseInterface, prepareCall, prepareDeploy, sha3, zenoSelectorV1,
   type ReceiptResult,
 } from "zeno-client"
-import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
+import { AccountBlockTemplate, BlockTypeEnum, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
   CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_DEV2_URL, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, publishBlock,
   sendAndWait, waitFor,
@@ -52,6 +52,7 @@ import {
   IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, caughtUp, compose, docker, expectStatus, flow, liftSubmitPause, quiesce,
   relay, release, send, serviceContainer, stageChunked, startExecutor, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
+import { accountNode, AccountPublisher } from "./spv-account.js"
 import { leastPlasmaLimit as leastRefundPlasmaLimit, type RefundConfig } from "./spv-refund.js"
 import { REGTEST, type Alert, type Round } from "./spv-relayer.js"
 import { leastPlasmaLimit } from "./spv-relayer-service.js"
@@ -91,11 +92,15 @@ const RELAYER_INTERVAL_MS = 10_000
 // The relayer's gas budget for a day. It covers all of the first instance's
 // calls here but the last.
 const RELAYER_GAS_PER_DAY = 40_000_000
-// The QSR fused for the first instance's account: the plasma of the send that
-// starts a payload in chunks and of one chunk of 15 KiB, but not of a second
-// one, which then waits for the next Momentum. The second instance's account
-// gets as much as the devnet's own.
-const RELAYER_FUSED_QSR = 55_000_000_000n
+// The QSR fused for the first instance's account and for each of a crowd that
+// pushes the price of plasma up: the plasma of nine chunks of 15 KiB at the
+// lowest price. The second instance's account gets as much as the devnet's
+// own.
+const RELAYER_FUSED_QSR = 500_000_000_000n
+// The accounts of the crowd, and between which multiples of the lowest price
+// it keeps the network's while the relayer sends its longest call.
+const CROWD = [15, 16, 17]
+const [BUSY_FROM, BUSY_TO] = [1.5, 3]
 // The ZNN that the operator sends to an instance's account. It pays for thirty
 // calls over as many headers as the vault takes, and an instance alerts below
 // twenty.
@@ -1374,15 +1379,41 @@ async function spvVault(ctx: Ctx) {
 
     // 360 more blocks take the tip further above the checkpoint than one send
     // carries headers. A seventh run, which reads both executors again,
-    // presents them all in one call, which goes to Settlement in two chunks.
-    // Its account pays for them in ZNN and has the plasma of one chunk at a
-    // time.
+    // presents them all in one call, which goes to Settlement in two chunks
+    // and costs its account some ZNN. Meanwhile the network is busy. Three
+    // accounts fill three quarters of every Momentum with blocks of 15 KiB, so
+    // the price of plasma rises by up to a tenth with each. They pay it too,
+    // and pause at three times the lowest one. A block that paid only the
+    // lowest price would stay out until they stop.
+    let busy = true
+    const crowd = CROWD.map((index) => KeyStore.fromMnemonic(MNEMONIC).getKeyPair(index))
+    for (const each of crowd) await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(each.address, RELAYER_FUSED_QSR))
+    const noise = (each: KeyPair) => new AccountBlockTemplate({
+      blockType: BlockTypeEnum.UserSend, toAddress: each.address, tokenStandard: ZNN_ZTS, amount: 0n, data: Buffer.alloc(15 * 1024, 1),
+    })
+    const priceNow = async () => {
+      const { asked, base } = await accountNode(ctx.zenon, crowd[0]).quote(noise(crowd[0]))
+      return asked / base
+    }
+    const crowding = Promise.all(crowd.map(async (each) => {
+      const publisher = new AccountPublisher(accountNode(ctx.zenon, each), each, (what, poll) => waitFor(what, 600_000, poll))
+      while (busy) {
+        if (await priceNow() < BUSY_TO) await publisher.publish(noise(each))
+        else await new Promise((resolve) => setTimeout(resolve, 2_000))
+      }
+    }))
+    // It is awaited once the relayer's call is in.
+    crowding.catch(() => undefined)
+    await waitFor("the price of plasma to rise", 600_000, async () => await priceNow() >= BUSY_FROM ? true : undefined)
     const grown = await python<{ tip: number; block: string }>([
       "tests.regtest_vault_spv_core", "extend", ...node, "--blocks", "360",
     ])
     assert.equal(grown.tip, 489)
     const seventh = await startRelayer(firstRelayer, [mainNode], GATEWAY_DEV2_URL)
     const long = await seventh.next("present 367 headers", submitted("advance", 170))
+    const busiest = await priceNow()
+    busy = false
+    await crowding
     assert.deepEqual(await seventh.stop(), ["advance 170"])
     // The run saw its call in the operator's executor, before Settlement held
     // it in a batch.
@@ -1392,6 +1423,11 @@ async function spvVault(ctx: Ctx) {
     const chunked = calls[calls.length - 1]
     const chunks = Math.ceil(chunked.payloadBytes / settlement.MaxChunkData)
     assert.deepEqual([chunked.method, chunked.evidenceBytes, chunks], ["advance_checkpoint", 2 + 44 * 367, 2])
+    // The block that finished the payload paid more than the lowest price.
+    const last = await ctx.zenon.ledger.getAccountBlockByHash(Hash.parse(chunked.sendHash))
+    assert.ok(last !== null && last.fusedPlasma > BUSY_FROM * last.basePlasma, "The call paid the lowest price for its plasma")
+    const paid = { price: busiest, fusedPlasma: last.fusedPlasma, basePlasma: last.basePlasma }
+    console.log("SPV_VAULT_BUSY", JSON.stringify(paid))
     const prices = await api.getPeripheryConfig()
     const account = await ctx.zenon.ledger.getAccountInfoByAddress(firstRelayer.key.address)
     assert.ok(prices !== null && account !== null)
@@ -1523,7 +1559,7 @@ async function spvVault(ctx: Ctx) {
       schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause, outage,
       bitcoin: { core: bitcoin.version, depositor, main, fork, hidden, restored, grown }, checkpointDelay: CHECKPOINT_DELAY.toString(),
-      proposals, checkpoints, calls, relayer: rounds,
+      proposals, checkpoints, calls, busy: paid, relayer: rounds,
       relayerService: {
         account: firstRelayer.key.address.toString(), starts: firstRelayer.starts, exits: firstRelayer.exits,
         alerts: firstRelayer.alerts, budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent },
