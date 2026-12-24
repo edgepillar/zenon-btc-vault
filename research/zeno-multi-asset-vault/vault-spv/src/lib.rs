@@ -7,6 +7,9 @@
 //! decide what this crate accepts, and the tests run both on the same
 //! evidence.
 //!
+//! With the feature `lean` it hashes and divides with code of its own, which
+//! takes a contract less gas. The vault's recorded module is built without it.
+//!
 //! See `../registrar-spv.md` for the design and the measured gas.
 
 #![no_std]
@@ -15,6 +18,10 @@
 mod chain;
 mod evidence;
 mod final_chain;
+#[cfg(not(feature = "lean"))]
+mod hash;
+#[cfg(feature = "lean")]
+#[path = "lean_hash.rs"]
 mod hash;
 mod merkle;
 mod transaction;
