@@ -58,6 +58,11 @@ impl Kept {
         levels.map(|(_, value)| value.len() / 144).sum()
     }
 
+    /// How many bytes the head takes, which every input reads.
+    pub fn head(&self) -> usize {
+        self.values[&b"head"[..]].len()
+    }
+
     /// The store before the next input, which has touched nothing yet.
     pub fn afresh(&self) -> Self {
         Self {

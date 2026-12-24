@@ -348,6 +348,8 @@ fn an_ordinary_block_touches_five_values_at_any_depth() {
                 // The head, the new height, the new root's, and those of the
                 // two blocks that made one deep enough.
                 assert_eq!(client.store().touched(), (5, 3), "depth {depth}");
+                // A chain that never changed is one part.
+                assert_eq!(client.store().head(), 276);
             }
         }
         // To ask for a block takes the head, its height and the one of the
