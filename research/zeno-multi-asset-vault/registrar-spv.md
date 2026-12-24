@@ -33,7 +33,7 @@ public chain outgrew them within a day's pause.
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
-| Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/src/lib.rs), [`check.sh`](contract-light-client/check.sh) |
+| Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/README.md) |
 | What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
@@ -842,7 +842,7 @@ the root 1.5 million.
 
 #### A vault that holds a light client
 
-[`contract-light-client`](contract-light-client/src/lib.rs) is a vault with that
+[`contract-light-client`](contract-light-client/README.md) is a vault with that
 light client in its own storage. It needs no change of the runtime. A call
 carries a few headers and never the depth, so every call fits the 2 million gas
 of an input on mainnet, at the starting values of the new gas table. Five calls

@@ -1,0 +1,95 @@
+# A vault that holds a Bitcoin light client
+
+This contract takes a deposit of ZNN or QSR for a Bitcoin output and pays it
+back once Bitcoin has confirmed the output's refund. It checks both itself, with
+the [light client](../light-client/README.md) that it keeps in its own storage.
+Every call fits the 2 million gas that Zeno's specification gives an input on
+mainnet, at the starting values of a gas table that is not final.
+
+It is a prototype that nobody has audited. The
+[design note](../registrar-spv.md#a-vault-that-holds-a-light-client) has the
+costs and compares it with the vault in [`contract-spv`](../contract-spv).
+
+## Its calls
+
+| Call | Who | What it does |
+| --- | --- | --- |
+| `relay` | Anyone | Hands over a few headers on top of any block that the client knows |
+| `tick` | Anyone | Keeps the client's clock running while no block comes |
+| `register` | Depositor | Takes the attached deposit, with the proof of the Bitcoin output |
+| `authorize` | Depositor | Issues the vault's one authorization |
+| `refund` | Depositor | Pays the deposit back, with the proof of the output's refund and its witness |
+
+The Bitcoin output commits to the contract, the depositor, the deposit and its
+recipient, as in `contract-spv`. A proof starts with the whole headers from the
+transaction's block up to one whose hash the client has. From the client's root
+on that is the block itself.
+[`light_relayer.py`](../../../vault_evidence/light_relayer.py) builds these
+proofs and decides what a relayer sends.
+
+The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
+[mainnet's](src/mainnet.rs), with a real block as the client's root.
+
+## What has to hold
+
+1. **The client in the contract is the client.** It keeps the same values, byte
+   for byte, as the same client beside it, and starts from the pinned block.
+   - Code: `relay`, `tick`, `client`, `get`, `save`.
+   - Tests: `the_contract_runs_the_client_in_random_worlds`,
+     `the_contract_follows_mainnet`, `the_root_is_regtests_genesis_block`.
+2. **A deposit needs its output.** Bitcoin must have settled an output that
+   commits to the caller, the asset, the amount and the recipient. Each output
+   takes one deposit.
+   - Code: `register`, `settled`, `check_funding`.
+   - Tests: `a_deposit_needs_a_settled_funding_output_with_its_terms`.
+3. **A vault authorizes once.** Only its depositor gets the authorization, under
+   the terms of the deposit and before a refund.
+   - Code: `authorize`, `load`.
+   - Tests: `a_vault_authorizes_once`, `a_refund_ends_an_authorization`.
+4. **Only the output's refund pays back.** The transaction must spend the output
+   through the depositor's leaf. The deposit goes to the depositor, whole and
+   once.
+   - Code: `refund`, `check_csv_refund`.
+   - Tests: `one_call_pays_the_deposit_back`,
+     `other_evidence_pays_nothing_back`.
+5. **Only a settled refund pays back.** Its block must have been so deep in the
+   client's best chain for so long that others could have shown a heavier one.
+   - Code: `settled`, `deep_for`, `linked`.
+   - Tests: `only_the_leading_chain_pays_back`,
+     `a_block_below_the_root_needs_the_headers_up_to_a_kept_one`.
+6. **No call needs more gas than an input has.** That holds over mainnet's
+   blocks, after a fall of the difficulty and for a refund in as large a block
+   as a sample of mainnet has.
+   - Code: `relay`, `settle`, `since`, `sha256d_parts`.
+   - Tests: `the_contract_follows_mainnet`, `what_each_call_costs`.
+
+In [random worlds](../../../tests/light_vault_world.py) a relayer's decisions
+run against the contract, with a miner who forges a refund, pauses and a node
+that lags. The forger is paid only where the miner's branch had led for the
+contract's whole delay, less the time that the relayer needs.
+
+## Known limits
+
+- Those of the [light client](../light-client/README.md#known-limits). Above
+  all, one honest relayer has to show the public chain within the delay.
+- A refund in a block whose coinbase has more than about 2.8 KB does not fit an
+  input of 2 million gas, and its deposit stays in custody. The largest coinbase
+  in a sample of mainnet's blocks has 1.9 KB.
+- Its storage grows by one hash for every eight blocks, some 630 KB of quota a
+  year, and somebody has to buy it.
+- It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,
+  which stores values of up to 32 bytes. The runtime takes 16 KiB.
+- The gas table that it is measured with is not final, and no release has it.
+
+## Running the tests
+
+```sh
+bash check.sh path/to/work-directory [path/to/mainnet-headers.bin]
+```
+
+The script fetches Zeno's sources at the commits in
+[`upstream.sh`](../upstream.sh), and builds the contract and two executors: one
+with today's gas table, and one with the next one's
+[starting values](harness/next_gas_table.py) and 2 million gas for each call.
+Then it runs the tests on both. The second argument is a file of mainnet's
+headers from block 687,456 on, which CI takes from the evidence archive.

@@ -20,15 +20,23 @@ The client keeps the blocks above its root by height, on whichever branch, so th
 block of the node's chain that the client has. Whatever it has of a chain it has from the root on, so few looks find it.
 Each look may need another value of the vault's storage. `decide` raises `Missing` for one that it was not given, so
 that a caller who reads proven values one by one can fetch it and ask again.
+
+A call shows in the proven state only once its batch has reached Settlement. A relayer that has more to send does not
+wait for that: it says which block it has sent last, and the next piece goes on from there.
 """
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
+import json
+from pathlib import Path
 from struct import unpack_from
+import sys
 
-from regtest import require
-from vault_evidence.spv_evidence import compact
+from regtest import BitcoinRPC, require
+from vault_evidence.spv_evidence import (
+    Chain, compact, final_evidence, find_transaction, hash256, tx_proof, witness_proof)
 from vault_evidence.spv_relayer import block_work
 
 HEAD = b"head"
@@ -60,9 +68,13 @@ class Rules:
     most: int = 8
     # How many Momentums before the clock would stand an input goes out, which has to reach Settlement in time.
     margin: int = 0
+    # How many blocks have to wait before an input goes out for them alone. By default as many as the root passes in
+    # one, which costs the least gas for a block. Where another account keeps the clock running, fewer would never go.
+    least: int | None = None
 
     def __post_init__(self):
         require(0 < self.steps <= self.most and 0 <= self.margin < self.patience, "Expected rules that fit each other")
+        require(self.least is None or 0 < self.least <= self.most, "Expected a number of blocks that one input takes")
 
 
 @dataclass(frozen=True)
@@ -151,8 +163,9 @@ def shared(client, node):
     return place
 
 
-def decide(client, node, rules, momentum):
-    """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain."""
+def decide(client, node, rules, momentum, sent=None):
+    """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
+    `sent` is the height and the hash of the last block in calls that the client does not show yet."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -160,6 +173,12 @@ def decide(client, node, rules, momentum):
         return Action("disconnected", f"The node's chain does not hold the client's root {root.height}")
     known = shared(client, node)
     due = client.last + rules.patience - rules.margin
+
+    def work(low, high):
+        return sum(block_work(node.header(height)) for height in range(low + 1, high + 1))
+
+    if sent is not None and known.height < sent[0] <= node.height and node.hash(sent[0]) == sent[1]:
+        known = Place(sent[1], sent[0], known.work + work(known.height, sent[0]))
     waiting = node.height - known.height
 
     def piece(kind, most, reason):
@@ -168,18 +187,92 @@ def decide(client, node, rules, momentum):
 
     # The root moves in an input only once it has its depth in blocks, and then an input takes fewer.
     most = rules.steps if tip.height - root.height >= rules.depth else rules.most
-    if known.hash != tip.hash:
-        work = known.work + sum(block_work(node.header(height)) for height in range(known.height + 1, node.height + 1))
-        if work > tip.work:
+    if known.hash != tip.hash and known.work <= tip.work:
+        if known.work + work(known.height, node.height) > tip.work:
             return piece("answer", most, f"The client follows a chain without the node's block {known.height + 1}")
         if momentum >= due:
             return Action("tick", "The client's clock would stand")
         return Action("behind", f"The client's tip {tip.height} is not on the node's chain, which has no more work",
                       wake_at=due)
-    if waiting >= rules.steps:
+    if waiting >= (rules.least or rules.steps):
         return piece("follow", most, f"{waiting} blocks wait")
     if momentum >= due:
         if waiting:
             return piece("follow", most, "The client's clock would stand")
         return Action("tick", "The client's clock would stand")
     return Action("wait", f"{waiting} blocks wait", wake_at=due)
+
+
+class Node:
+    """A Bitcoin node's best chain, whose headers are read as a decision needs them."""
+
+    def __init__(self, rpc):
+        self.rpc, self.height, self.hashes = rpc, rpc.call("getblockcount"), {}
+
+    def hash(self, height):
+        if height not in self.hashes:
+            self.hashes[height] = bytes.fromhex(self.rpc.call("getblockhash", height))[::-1]
+        return self.hashes[height]
+
+    def header(self, height):
+        return bytes.fromhex(self.rpc.call("getblockheader", self.hash(height)[::-1].hex(), False))
+
+
+def prove(rpc, txid, root, kept, witness):
+    """The height of the block that holds a transaction, and the evidence for it that the contract takes while the
+    client's root is at `root`: the block's header, or below the root the headers up to one whose hash the client
+    keeps."""
+    require(root >= 0 and kept > 0, "Expected the root's height and how many blocks share a kept hash")
+    height = find_transaction(rpc, txid, 0, rpc.call("getblockcount"))
+    top = height if height >= root else min(root, -(-height // kept) * kept)
+    chain = Chain.from_rpc(rpc, height, top, headers=True, whole={height})
+    proof = witness_proof(chain, txid) if witness else tx_proof(chain, txid)
+    return height, final_evidence(top, chain.headers(height, top), proof)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Decide or prove what the vault that holds a light client is sent.")
+    parser.add_argument("--rpc-port", type=int, required=True)
+    parser.add_argument("--cookie", type=Path, required=True)
+    commands = parser.add_subparsers(dest="command", required=True)
+    deciding = commands.add_parser("decide", help="the next call, or the key of a value that it depends on; standard "
+                                   "input holds the Momentum and the values by key, in hex")
+    for name in ("depth", "patience", "steps"):
+        deciding.add_argument(f"--{name}", type=int, required=True, help=f"the client's {name}")
+    deciding.add_argument("--most", type=int, default=Rules.most)
+    deciding.add_argument("--margin", type=int, default=Rules.margin)
+    deciding.add_argument("--least", type=int, help="how many blocks have to wait, the client's steps by default")
+    deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"),
+                          help="the last block in calls that the client does not show yet, its hash as in a header")
+    proving = commands.add_parser("prove", help="the evidence for a transaction")
+    proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
+    proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
+    proving.add_argument("--kept", type=int, required=True, help="how many blocks share a kept hash")
+    proving.add_argument("--witness", action="store_true", help="prove the witness as well, as a refund needs")
+    args = parser.parse_args()
+    rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    if args.command == "prove":
+        height, evidence = prove(rpc, bytes.fromhex(args.txid)[::-1], args.root, args.kept, args.witness)
+        print(json.dumps({"height": height, "evidence": evidence.hex()}))
+        return
+    asked = json.load(sys.stdin)
+    values = {bytes.fromhex(key): None if value is None else bytes.fromhex(value)
+              for key, value in asked["values"].items()}
+    rules = Rules(args.depth, args.patience, args.steps, args.most, args.margin, args.least)
+    sent = None if args.sent is None else (int(args.sent[0]), bytes.fromhex(args.sent[1]))
+    try:
+        action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent)
+    except Missing as missing:
+        print(json.dumps({"missing": missing.key.hex()}))
+        return
+    print(json.dumps({
+        "kind": action.kind, "method": action.method, "reason": action.reason, "height": action.height,
+        "parent": None if action.parent is None else action.parent.hex(),
+        "records": b"".join(map(compact, action.headers)).hex(), "wakeAt": action.wake_at,
+        # The last block of the piece, for the next decision's --sent.
+        "last": hash256(action.headers[-1]).hex() if action.headers else None,
+    }))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,13 +1,23 @@
 """Checks the light client's relayer against chains and storage made up here. `tests/light_vault_world.py` plays it
 against the contract."""
 
+from contextlib import redirect_stdout
+from io import StringIO
+import json
 from random import Random
 from struct import pack
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from regtest import RegtestError
+from tests.test_spv_evidence import CORE_CHAIN, MAIN
+from vault_evidence import light_relayer
 from vault_evidence.light_relayer import Client, Missing, Rules, decide, level_key, shared
-from vault_evidence.spv_evidence import Header, compact
+from vault_evidence.spv_evidence import Chain, Header, compact, tx_proof, witness_proof
+
+RAW = [bytes.fromhex(line.split(" ", 1)[1]) for line in CORE_CHAIN.read_text(encoding="ascii").splitlines()
+       if line.startswith("main ")]
 
 EASY, HARD = 0x207fffff, 0x203fffff
 RULES = Rules(depth=20, patience=10, steps=4)
@@ -61,12 +71,12 @@ def storage(best, *others, root=0, last=0):
     return values
 
 
-def asked(values, node, rules=RULES, momentum=0):
+def asked(values, node, rules=RULES, momentum=0, sent=None):
     """The decision of a caller who fetches one value after another, and how many it needed besides the head."""
     given = {b"head": values[b"head"]}
     while True:
         try:
-            return decide(Client(given), node, rules, momentum), len(given) - 1
+            return decide(Client(given), node, rules, momentum, sent), len(given) - 1
         except Missing as missing:
             assert missing.key not in given
             given[missing.key] = values.get(missing.key)
@@ -84,6 +94,9 @@ class DecisionTests(unittest.TestCase):
                 self.assertEqual(action.headers, tuple(node.header(height) for height in range(31, 35)))
                 records = b"".join(compact(header) for header in action.headers)
                 self.assertEqual(action.arguments, pack(">I", 30) + client.hash(30) + pack(">I", 176) + records)
+        # Somebody else may keep the clock running, and then a block need not wait for others.
+        alone = Rules(depth=20, patience=10, steps=4, least=1)
+        self.assertEqual(asked(storage(client), grow(client, 1), alone)[0].kind, "follow")
         # Before the root has its depth an input takes more.
         young = grow(GENESIS, 19)
         self.assertEqual(len(asked(storage(young), grow(young, 30))[0].headers), 8)
@@ -116,6 +129,27 @@ class DecisionTests(unittest.TestCase):
             if work(given[1], given[1].height) > work(given[0], given[0].height):
                 given.reverse()
         self.assertEqual((pieces, action.kind), ([4, 4, 3], "wait"))
+
+    def test_it_goes_on_from_what_it_has_sent(self):
+        client = grow(GENESIS, 30)
+        node = grow(client, 5, salt=1, at=25)
+        for _ in range(2):
+            # The node's chain grows by the piece that is on its way and then some.
+            node = grow(node, 6, salt=1)
+        values, sent, pieces = storage(client), None, []
+        while True:
+            action = asked(values, node, sent=sent)[0]
+            if action.method is None:
+                break
+            pieces.append((action.kind, action.height, len(action.headers)))
+            sent = action.height + len(action.headers), node.hash(action.height + len(action.headers))
+        # From the block that outweighs the client's tip on, the pieces only follow.
+        self.assertEqual(pieces, [("answer", 25, 4), ("answer", 29, 4), ("follow", 33, 4), ("follow", 37, 4)])
+        self.assertEqual((action.kind, node.height), ("wait", 42))
+        # What it sent counts no more once the node has left that chain.
+        other = grow(client, 9, salt=2, at=25)
+        self.assertEqual(asked(values, other, sent=sent)[0].height, 25)
+        self.assertEqual(asked(values, other, sent=(29, node.hash(29)))[0].height, 25)
 
     def test_it_says_when_the_node_is_no_help(self):
         client = grow(GENESIS, 30)
@@ -152,6 +186,61 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(found.work, work(node, known))
             if known <= private.height:
                 self.assertLessEqual(len(given) - 1, 14)
+
+    def test_the_command_line_asks_for_a_value_and_then_decides(self):
+        client = grow(GENESIS, 30)
+        node = grow(client, 5, salt=1, at=28)
+        values = storage(client)
+        rpc = SimpleNamespace(call=lambda method, *params: {
+            "getblockcount": lambda: node.height,
+            "getblockhash": lambda height: node.hash(height)[::-1].hex(),
+            "getblockheader": lambda block_hash, _: next(
+                block.header.hex() for block in node.blocks if block.hash[::-1].hex() == block_hash),
+        }[method](*params))
+        given = {b"head": values[b"head"]}
+        arguments = ["light_relayer", "--rpc-port", "1", "--cookie", "none", "decide",
+                     "--depth", "20", "--patience", "10", "--steps", "4"]
+        while True:
+            asked = {"momentum": 5, "values": {key.hex(): value and value.hex() for key, value in given.items()}}
+            printed = StringIO()
+            with patch.object(light_relayer, "BitcoinRPC", lambda *_: rpc), patch("sys.argv", arguments), \
+                    patch("sys.stdin", StringIO(json.dumps(asked))), redirect_stdout(printed):
+                light_relayer.main()
+            answer = json.loads(printed.getvalue())
+            if "missing" not in answer:
+                break
+            key = bytes.fromhex(answer["missing"])
+            given[key] = values.get(key)
+        self.assertGreater(len(given), 1)
+        self.assertEqual((answer["kind"], answer["method"], answer["height"]), ("answer", "relay", 28))
+        self.assertEqual(answer["parent"], client.hash(28).hex())
+        self.assertEqual(answer["records"], b"".join(compact(node.header(height)) for height in range(29, 33)).hex())
+        self.assertEqual(answer["last"], node.hash(32).hex())
+
+    def test_evidence_from_below_the_root_goes_up_to_a_kept_block(self):
+        height, refund = 108, MAIN[107].transactions[1].txid
+        chain = Chain(1, MAIN)
+
+        def call(method, *params, **_):
+            if method == "getblockcount":
+                return len(MAIN)
+            if method == "getblockhash":
+                return MAIN[params[0] - 1].hash[::-1].hex()
+            if method == "getrawtransaction":
+                raise RegtestError("no transaction index")
+            block = next(block for block in MAIN if block.hash[::-1].hex() == params[0])
+            if method == "getblockheader":
+                return block.header.hex()
+            return {"tx": [tx.txid[::-1].hex() for tx in block.transactions]} if params[1] else raw[block.hash].hex()
+
+        raw = {block.hash: data for block, data in zip(MAIN, RAW)}
+        # From the root on the block's own header is enough. Below it the client keeps the hashes of blocks 104 and 112,
+        # besides the root's.
+        for root, top in ((90, 108), (108, 108), (110, 110), (114, 112)):
+            for witness, proof in ((True, witness_proof(chain, refund)), (False, tx_proof(chain, refund))):
+                expected = pack(">IH", top, top - height + 1) + chain.headers(height, top) + proof
+                proven = light_relayer.prove(SimpleNamespace(call=call), refund, root, 8, witness)
+                self.assertEqual(proven, (height, expected))
 
     def test_a_vault_without_a_client_is_an_error(self):
         with self.assertRaises(RegtestError):
