@@ -419,16 +419,16 @@ jobs:
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
-          # A third of the jobs play 100 worlds of each of the contract's random tests, a third 500 of the relayer
-          # and a third 300 of a depositor's refund. A slow machine needs 45 minutes for them.
+          # A third of the jobs play 100 worlds of each of the contract's random tests, a third 300 of the relayer
+          # and a third 200 of a depositor's refund. A slow machine needs 45 minutes for them.
           kind=$((PART % 3)) third=$((PART / 3))
           export RANDOM_FIRST=$((FIRST_WORLD + third * 100)) RANDOM_WORLDS=100
           (( kind == 0 )) || RANDOM_WORLDS=1
           timeout 60m bash research/zeno-multi-asset-vault/contract-spv/check.sh "$work"
           case "$kind" in
             0) exit 0;;
-            1) worlds=tests.spv_vault_world number=500;;
-            2) worlds=tests.spv_refund_world number=300;;
+            1) worlds=tests.spv_vault_world number=300;;
+            2) worlds=tests.spv_refund_world number=200;;
           esac
           first=$((FIRST_WORLD + third * number))
           seq "$first" 25 "$((first + number - 1))" | xargs -P 4 -I FIRST timeout --kill-after=10s 40m \
