@@ -2,8 +2,8 @@
 //!
 //!     client-host <guest> <headers> <first height> <start height>
 //!
-//! One input brings the headers that the client needs for a block to be deep enough, and then each block comes in an
-//! input of its own, ten minutes after the one before.
+//! One input brings more headers than the client needs for a block to be deep enough, and then each block comes in an
+//! input of its own, ten minutes after the one before. The root moves by one block with each of the second day's.
 
 use btc_light_client::{LightClient, Momentum, Rules};
 use sp1_sdk::{Elf, Prover, ProverClient, SP1Stdin};
@@ -16,7 +16,8 @@ const RULES: Rules = Rules {
     delay: 360,
     patience: 60,
 };
-const FIRST: usize = 624;
+/// The difficulty falls by 27.9 percent among these, and the client waits for the work of 576 blocks from before.
+const FIRST: usize = 800;
 const DAY: usize = 144;
 
 fn time(header: &[u8; 80]) -> u32 {
@@ -43,7 +44,7 @@ async fn main() {
     let below: [u32; ANCESTOR_TIMES] = core::array::from_fn(|index| time(&below[oldest + index]));
     let client = ProverClient::builder().light().build().await;
     let mut costs = Vec::new();
-    for later in [0, DAY] {
+    for later in [0, DAY, 2 * DAY] {
         let mut input = SP1Stdin::new();
         input.write(&RULES.depth);
         input.write(&RULES.delay);
@@ -76,27 +77,24 @@ async fn main() {
         let shown = [beside.root().to_bytes(), beside.tip().to_bytes()].concat();
         assert_eq!(output.as_slice(), shown);
         assert_eq!(beside.tip().hash, above[taken][4..36]);
-        let passed = beside.root().height - root.height;
-        assert_eq!(
-            passed as usize,
-            if later > 0 {
-                FIRST + later - 5 - 576
-            } else {
-                0
-            }
-        );
+        // A block waits an hour after the one that made it deep enough, which is five more blocks.
+        let deep = (FIRST + later + 1).saturating_sub(576 + 6);
+        let passed = if later > 0 { deep } else { 0 };
+        assert_eq!(beside.root().height, root.height + passed as u32);
         costs.push((
             report.total_instruction_count() + report.total_syscall_count(),
             report.gas().expect("the proving cost"),
         ));
     }
-    let [(low, less), (cycles, units)] = costs[..] else {
+    let [(first, units), (low, less), (high, more)] = costs[..] else {
         unreachable!()
     };
-    println!("PROVING the client's first {FIRST} headers in one input: {low} cycles, {less} units");
     println!(
-        "PROVING the client's next {DAY} blocks: {} cycles, {} units each",
-        (cycles - low) / DAY as u64,
-        (units - less) / DAY as u64,
+        "PROVING the client's first {FIRST} headers in one input: {first} cycles, {units} units"
+    );
+    println!(
+        "PROVING the client's second day, a block an input: {} cycles, {} units a block",
+        (high - low) / DAY as u64,
+        (more - less) / DAY as u64,
     );
 }
