@@ -1,0 +1,53 @@
+diff --git a/crates/zeno-contract/src/effects.rs b/crates/zeno-contract/src/effects.rs
+index 53270d5..8237666 100644
+--- a/crates/zeno-contract/src/effects.rs
++++ b/crates/zeno-contract/src/effects.rs
+@@ -102,7 +102,8 @@ impl Effects {
+     /// of the key whose value is `width` bytes wide. A second write of
+     /// the key replaces its record in place.
+     pub fn write(&mut self, key: &[u8], value: Option<&[u8]>, width: usize) -> Result<(), Full> {
+-        if key.len() > usize::from(u8::MAX) || width == 0 || width > usize::from(u8::MAX) {
++        let most = if value.is_some() { REMOVED - 1 } else { 255 };
++        if key.len() > usize::from(u8::MAX) || width == 0 || width > usize::from(most) {
+             return Err(Full);
+         }
+         if value.is_some_and(|v| v.len() != width) {
+diff --git a/crates/zeno-contract/src/lib.rs b/crates/zeno-contract/src/lib.rs
+index 943a2d1..3137076 100644
+--- a/crates/zeno-contract/src/lib.rs
++++ b/crates/zeno-contract/src/lib.rs
+@@ -18,7 +18,7 @@ mod types;
+ pub use abort::codes;
+ pub use codec::{Codec, Fixed, Key, Outputs, Reader, Writer};
+ pub use ctx::Ctx;
+-pub use storage::{Item, Map};
++pub use storage::{Item, Map, read_bytes, write_bytes};
+ pub use types::{
+     AssetId, Caller, CodeHash, ContractId, Deposit, Hash32, L1Address, Momentum, U256,
+ };
+diff --git a/crates/zeno-contract/src/storage.rs b/crates/zeno-contract/src/storage.rs
+index 03dd169..069a59f 100644
+--- a/crates/zeno-contract/src/storage.rs
++++ b/crates/zeno-contract/src/storage.rs
+@@ -115,6 +115,21 @@ impl<K: Key, V: Fixed> Map<K, V> {
+     }
+ }
+ 
++/// Reads the value of any length at `key` into `out`, and says how long it
++/// is: -1 for an absent one, -2 for one longer than `out`. It does not see what
++/// this call has written.
++pub fn read_bytes(_ctx: &Ctx, key: &[u8], out: &mut [u8]) -> i64 {
++    env::storage_read(key, out)
++}
++
++/// Stores a value of any length at `key`, once in a call. Aborts -4 when the
++/// effects arena is full.
++pub fn write_bytes(_ctx: &mut Ctx, key: &[u8], value: &[u8]) {
++    if effects::with(|e| e.write(key, Some(value), value.len())).is_err() {
++        abort(codes::CAP_EXCEEDED);
++    }
++}
++
+ /// The local key of an item: its namespace byte.
+ fn item_key(ns: u8) -> [u8; 1] {
+     [ns]

@@ -184,6 +184,11 @@ lifecycle on an isolated devnet, with evidence built from a live Core node,
 through to the refund received on L1. This contract and its evidence stay as
 they are.
 
+A [second version](contract-light-client/src/lib.rs) holds a Bitcoin light
+client in its own storage. Five calls take the place of sixteen, and all of them
+[fit](registrar-spv.md#a-vault-that-holds-a-light-client) the smaller inputs
+that Zeno plans for its mainnet. It is a prototype.
+
 ## Recorded handoff
 
 Attempt 1 at `69bab0e` built and tested the pinned contract, verified the

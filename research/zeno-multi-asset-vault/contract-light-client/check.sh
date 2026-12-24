@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Builds the vault on a light client with the Zeno SDK and executor that
+# ../upstream.sh pins, then runs its tests on two executors: the pinned one, and
+# one with the starting values of Zeno's next gas table, where no call may use
+# more than the 2 million gas that an input gets there. With a file of mainnet's
+# headers from block 687,456 on, 80 bytes each, the contract also follows them.
+# Usage: check.sh <work-dir> [<mainnet headers>]
+set -euo pipefail
+
+work="$1"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+research="$(dirname "$here")"
+mkdir -p "$work"
+work="$(cd "$work" && pwd)"
+ignored=()
+if [[ $# -gt 1 ]]; then
+  MAINNET_HEADERS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+  export MAINNET_HEADERS
+  ignored=(--include-ignored)
+fi
+source "$research/upstream.sh"
+fetch_zeno "$work"
+# The patches that let a test choose a call's Momentum leave execution and
+# metering unchanged. The third is part of the module: the SDK stores values of
+# up to 32 bytes, and the runtime takes 16 KiB, so it adds two functions for
+# values of any length.
+executor="$work/zeno/zeno-executor"
+harness="$research/contract-spv/harness"
+for table in next today; do
+  git -C "$executor" reset --quiet --hard
+  git -C "$executor" clean -fdq
+  git -C "$executor" apply "$harness/zeno-executor-momentum.patch"
+  [[ "$table" == today ]] || python3 -B "$here/harness/next_gas_table.py" "$executor"
+  build_zeno_exec "$work"
+  mv "$work/zeno-exec" "$work/zeno-exec-$table"
+done
+
+cd "$work/sdk"
+git checkout --quiet -- crates Cargo.lock Cargo.toml
+git clean -fdq -- examples
+rustc --version
+cargo fetch --locked
+git apply "$harness/zeno-testing-momentum.patch" "$here/harness/zeno-contract-values.patch"
+# The verifier's and the client's dev-dependencies are not in the SDK's lock, so
+# both stay out of its workspace. They still sit in its directory, since Cargo
+# hashes the path of a crate outside it into the module.
+rm -rf vault-spv light-client
+cp -R "$research/vault-spv" "$research/light-client" .
+rm -rf vault-spv/target light-client/target
+python3 -B - <<'PY'
+from pathlib import Path
+
+path = Path("Cargo.toml")
+text = path.read_text(encoding="utf-8")
+members = 'members = ["crates/*", "examples/*", "tests/*"]\n'
+if text.count(members) != 1:
+    raise SystemExit("The SDK's workspace members changed")
+path.write_text(text.replace(members, members + 'exclude = ["vault-spv", "light-client"]\n'), encoding="utf-8")
+PY
+contract=examples/btc_vault_light
+cp -R "$here" "$contract"
+# The tests read the probe's evidence and mine with the light client's miner.
+cp "$research/vault-spv-probe/fixture.txt" "$contract/fixture.txt"
+cp "$research/light-client/tests/common/mod.rs" "$contract/miner.rs"
+sed -E 's#path = "../(light-client|vault-spv)"#path = "../../\1"#' "$here/Cargo.toml" > "$contract/Cargo.toml"
+cargo update --workspace --offline
+python3 -B - <<'PY'
+import re
+import subprocess
+from pathlib import Path
+
+
+def packages(lock):
+    return {block.strip() for block in lock.split("[[package]]")[1:]}
+
+
+old = packages(subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], text=True))
+new = packages(Path("Cargo.lock").read_text(encoding="utf-8"))
+added = sorted(re.search(r'^name = "([^"]+)"', block, re.M).group(1) for block in new - old)
+if added != ["btc-light-client", "btc_vault_light", "vault-spv"] or old - new:
+    raise SystemExit(f"Only the vault, its client and the verifier may change the SDK lock: {added}")
+PY
+cargo build --locked --package cargo-zeno
+ZENO_EXEC="$work/zeno-exec-today" target/debug/cargo-zeno build
+ls -l "$contract/artifacts"
+ZENO_FRESH="$(fresh_artifacts "$contract/artifacts")"
+export ZENO_FRESH
+for table in today next; do
+  echo "GAS with the table of $table"
+  [[ "$table" == today ]] || export INPUT_GAS=2000000
+  ZENO_EXEC="$work/zeno-exec-$table" cargo test --lib --locked --package btc_vault_light -- \
+    --nocapture --test-threads=1 ${ignored[@]+"${ignored[@]}"}
+done

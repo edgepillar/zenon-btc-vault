@@ -1,0 +1,31 @@
+[package]
+name = "btc_vault_light"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+
+[features]
+# Mainnet's rules, with a root and depths as a deployment would choose them.
+mainnet = []
+
+[dependencies]
+btc-light-client = { path = "../light-client" }
+sha3 = { version = "=0.10.8", default-features = false }
+vault-spv = { path = "../vault-spv", features = ["lean"] }
+zeno-contract = { path = "../../crates/zeno-contract" }
+
+[dev-dependencies]
+# The light client's test miner hashes with it.
+sha2 = { version = "=0.10.9", default-features = false }
+zeno-testing = { path = "../../crates/zeno-testing" }
+
+[package.metadata.zeno]
+artifacts = [
+    { name = "btc_vault_light", metadata = "immutable" },
+    { name = "btc_vault_light_mainnet", features = ["mainnet"], metadata = "immutable" },
+]

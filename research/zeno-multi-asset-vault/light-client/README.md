@@ -9,7 +9,9 @@ no `unsafe` code, and it checks headers and proofs with the vault's verifier,
 It is a prototype and no part of Zeno. No domain runs it, and nobody has audited
 it. The [design note](../registrar-spv.md#a-domain-with-validity-proofs) says
 why a vault on a domain with validity proofs needs it and what it costs to
-prove.
+prove. A contract can also
+[hold the client itself](../registrar-spv.md#a-vault-that-holds-a-light-client),
+which costs more but needs nothing of the domain.
 
 ## How a domain would use it
 
