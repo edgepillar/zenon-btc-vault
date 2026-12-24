@@ -295,12 +295,15 @@ fn an_honest_depositor_gets_its_refund() {
     for seed in worlds() {
         let mut vault = Vault::new(seed);
         let (start, which) = (vault.world.dice.below(20), vault.world.dice.below(2));
-        // The others stop after a while. The refund comes soon then, or once
-        // the checkpoint has passed its block, eight steps for each move, if
-        // the public chain has run so far ahead that no call reaches its tip.
+        // The others stop after a while, and no long branch outweighs the
+        // public chain any more, which would hold the checkpoint back. The
+        // refund comes soon then, or once the checkpoint has passed its block,
+        // eight steps for each move, if the public chain has run so far ahead
+        // that no call reaches its tip.
         let (mut step, mut last) = (0, 2 * OTHERS);
         while !vault.delivered() {
             if step == OTHERS {
+                vault.world.strong = false;
                 let (height, _) = vault.world.public.refund.unwrap();
                 let behind = height.saturating_sub(vault.world.checkpoint);
                 last += 10 * behind.div_ceil(48);
