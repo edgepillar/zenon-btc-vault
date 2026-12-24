@@ -297,6 +297,11 @@ jobs:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Each part builds the vault again, which takes a minute, and does a third of the work.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [contract, programs, mainnet]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -313,21 +318,33 @@ jobs:
         shell: bash
         env:
           MAINNET_HEADERS: ${{ inputs.mainnet_headers }}
+          PART: ${{ matrix.part }}
         run: |
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
           spv=research/zeno-multi-asset-vault
-          RANDOM_WORLDS=12 timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
+          worlds=1; [[ "$PART" != contract ]] || worlds=12
+          RANDOM_WORLDS=$worlds timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
           grep -q 'test result: ok. 38 passed' "$work/vault.log"
           grep -q 'test result: ok. 3 passed' "$work/vault.log"
-          # The standing relayer against the same contract. Always the same worlds, ten for each CPU.
-          seq 1 10 40 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_world \
-            "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 10 --first FIRST
-          # A depositor's refund beside it, in twenty worlds.
-          seq 1 5 20 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_refund_world \
-            "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 5 --first FIRST
-          # Both again with mainnet's rules and blocks, whose difficulty changes. The archive keeps the usual ones.
+          if [[ "$PART" == contract ]]; then
+            timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
+            grep -q 'test result: ok. 4 passed' "$work/probe.log"
+            grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
+            exit 0
+          fi
+          if [[ "$PART" == programs ]]; then
+            # The standing relayer against the same contract. Always the same worlds, ten for each CPU.
+            seq 1 10 40 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_world \
+              "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 10 --first FIRST
+            # A depositor's refund beside it, in twenty worlds.
+            seq 1 5 20 | xargs -P 4 -I FIRST timeout --kill-after=10s 10m python3 -B -m tests.spv_refund_world \
+              "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 5 --first FIRST
+            exit 0
+          fi
+          # The contract and the relayer again with mainnet's rules and blocks, whose difficulty changes. The archive
+          # keeps the usual ones.
           headers="$RUNNER_TEMP/mainnet-headers.bin"
           if [[ -n "$MAINNET_HEADERS" ]]; then
             [[ "$MAINNET_HEADERS" =~ ^[1-9][0-9]{0,7}\ [0-9a-f]{64}\ [1-9][0-9]{3,5}$ ]]
@@ -348,11 +365,9 @@ jobs:
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
             --depth 576 --delay 360 --life 720 "$work" "$headers" "$first" 48:3000:1008 "48:$((number - 1845))" \
             2>&1 | tee -a "$work/history.log"
-          timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
-          grep -q 'test result: ok. 4 passed' "$work/probe.log"
-          grep -h 'GAS ' "$work/vault.log" "$work/history.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
+          grep -h 'GAS ' "$work/history.log" | sed 's/^.* GAS /GAS /'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        if: inputs.mainnet_headers
+        if: inputs.mainnet_headers && matrix.part == 'mainnet'
         with:
           name: mainnet-headers
           path: ${{ runner.temp }}/mainnet-headers.bin
