@@ -32,6 +32,7 @@ public chain outgrew them within a day's pause.
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
+| Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
@@ -732,9 +733,39 @@ Three changes could help, and none of them is the vault's to make:
   or the runtime checks for the contract.
 
 The light client is the way with room to spare, and what this note works out
-would go with it: the verifier runs there unchanged, and what a proof has to
-show, the two-step checkpoint, the delays and which chain counts do not depend
-on where the headers are hashed.
+goes with it. [`light-client`](light-client/src/lib.rs) is a prototype on the
+vault's verifier. It is no part of Zeno, and no domain runs it.
+
+Anyone relays headers to it, and it checks each one once. It keeps every known
+block above its root, on whichever branch, so a heavier branch may arrive in
+pieces and no single input has to carry the whole depth. The best chain is the
+one with the most work, and the first of equals. It takes the place of the
+vault's checkpoint, best tip and proposals, for every contract of the domain at
+once.
+
+More confirmations alone would not be enough, for the reason that the
+[vault's checkpoint moves in two steps](#mainnet-parameters): the client sees
+only what somebody relays, so a private branch leads until somebody relays the
+public one. A caller therefore asks for how long a block has been so deep, at
+the root's difficulty, and waits out a delay in which others can answer. The
+root moves by the same rule. Time counts only as far as others could answer in
+it: after a pause of Settlement, however long, the client's clock has moved by a
+small fixed part of the delay. While Settlement runs, any input of the domain
+within that part of the delay keeps the clock at full speed.
+
+A fall of the difficulty slows the root, as it slows the vault's calls. On
+mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
+576 blocks took up to 800 until the root had passed the change.
+
+- In SP1 an ordinary block, relayed by itself, takes 62,000 cycles and 56,000
+  units with a depth of 576. The first 624 headers in one input take 5.2 million
+  units, of which the headers themselves are 2.4 million.
+  [Measurement at `4119d3a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524)
+- The tests compare the client with a plain model in random worlds of some 250
+  blocks each, with branches, pauses, late relayers and headers with bad work or
+  times.
+- Not measured: reading the client's state from the domain's, with a proof of
+  every piece. The guest holds it in memory.
 
 ## Measured cost
 

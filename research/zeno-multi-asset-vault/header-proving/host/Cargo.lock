@@ -309,6 +309,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "btc-light-client"
+version = "0.1.0"
+dependencies = [
+ "vault-spv",
+]
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1339,6 +1346,7 @@ dependencies = [
 name = "header-host"
 version = "0.1.0"
 dependencies = [
+ "btc-light-client",
  "sp1-sdk",
  "tokio",
  "vault-spv",

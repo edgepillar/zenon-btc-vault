@@ -69,6 +69,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "btc-light-client"
+version = "0.1.0"
+dependencies = [
+ "vault-spv",
+]
+
+[[package]]
 name = "byteorder"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -256,6 +263,7 @@ dependencies = [
 name = "header-guest"
 version = "0.1.0"
 dependencies = [
+ "btc-light-client",
  "sp1-zkvm",
  "vault-spv",
 ]
