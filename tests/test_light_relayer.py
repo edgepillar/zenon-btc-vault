@@ -133,6 +133,25 @@ class DecisionTests(unittest.TestCase):
                 given.reverse()
         self.assertEqual((pieces, action.kind), ([4, 4, 3], "wait"))
 
+    def test_after_a_piece_that_needed_too_much_gas_it_sends_less(self):
+        public = grow(GENESIS, 40)
+        private = grow(public, 30, salt=1, at=20)
+        node = grow(public, 11)
+        values = storage(private, public)
+        given = {b"head": values[b"head"]}
+        while True:
+            try:
+                kinds = [decide(Client(given), node, RULES, 0, cap=cap) for cap in (None, 2, 0)]
+                break
+            except Missing as missing:
+                given[missing.key] = values.get(missing.key)
+        self.assertEqual([(each.kind, each.method, len(each.headers)) for each in kinds],
+                         [("answer", "relay", 4), ("answer", "relay", 2), ("answer", "tick", 0)])
+        self.assertEqual(kinds[2].arguments, b"")
+        # A cap changes nothing for a call without blocks.
+        client = grow(GENESIS, 30)
+        self.assertEqual(decide(Client(storage(client, last=100)), client, RULES, 110, cap=0).kind, "tick")
+
     def test_it_goes_on_from_what_it_has_sent(self):
         client = grow(GENESIS, 30)
         node = grow(client, 5, salt=1, at=25)

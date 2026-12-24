@@ -434,6 +434,8 @@ type Values = BTreeMap<Vec<u8>, Vec<u8>>;
 /// The client that the contract holds, run beside it with the same inputs.
 struct Beside {
     client: LightClient<Values>,
+    /// How often one header needed a tick before it.
+    ticked: usize,
 }
 
 impl Beside {
@@ -442,18 +444,36 @@ impl Beside {
         domain.tick().assert_success();
         let (height, root) = (domain.now().height, ChainPoint::from_bytes(&root));
         let client = LightClient::new(rules, root, times, height, Values::new());
-        Self { client }
+        Self { client, ticked: 0 }
     }
 
     /// Gives both the same blocks, which both take or both refuse. A refused call
     /// leaves nothing in the contract, and neither does one that needs more gas
-    /// than an input has.
+    /// than an input has. One header always fits once a tick has moved the root.
     fn relay(&mut self, domain: &mut Domain, height: u32, headers: &[[u8; 80]]) -> Receipt {
         let receipt = domain.relay(height, headers);
         if receipt.status == Status::OutOfGas {
-            assert!(input_gas().is_some() && headers.len() > 1);
+            assert!(input_gas().is_some());
+            if headers.len() == 1 {
+                self.ticked += 1;
+                self.tick(domain);
+                let receipt = domain.relay(height, headers);
+                assert_ne!(receipt.status, Status::OutOfGas, "One header after a tick");
+                return self.follow(domain, height, headers, receipt);
+            }
             return receipt;
         }
+        self.follow(domain, height, headers, receipt)
+    }
+
+    /// Lets the client beside take what the contract took.
+    fn follow(
+        &mut self,
+        domain: &mut Domain,
+        height: u32,
+        headers: &[[u8; 80]],
+        receipt: Receipt,
+    ) -> Receipt {
         let parent = headers[0][4..36].try_into().expect("32 bytes");
         let records: Vec<u8> = headers.iter().flat_map(compact_header).collect();
         let mut client = self.client.clone();
@@ -501,7 +521,7 @@ fn the_contract_runs_the_client_in_random_worlds() {
         header: [0; 80],
         works: true,
     };
-    let (mut taken, mut refused, mut roots) = (0, 0, 0);
+    let (mut taken, mut refused, mut roots, mut ticked) = (0, 0, 0, 0);
     for seed in 1..=12 {
         let mut random = Random::new(seed);
         let mut domain = Domain::new("btc_vault_light");
@@ -536,7 +556,9 @@ fn the_contract_runs_the_client_in_random_worlds() {
         beside.compare(&mut domain);
         assert_eq!(domain.root(), beside.client.root().height);
         roots += domain.root();
+        ticked += beside.ticked;
     }
+    println!("\nGAS random worlds: {ticked} single headers needed a tick before them");
     assert!(
         taken > 400 && refused > 20 && roots > 60,
         "{taken} {refused} {roots}"
