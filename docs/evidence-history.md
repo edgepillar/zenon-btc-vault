@@ -718,6 +718,11 @@ light client.
 [2026-12-24 light client manifest](manifests/evidence-archive-manifest-2026-12-24-btc-light-client.json) ·
 [2026-12-24 light client checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-btc-light-client)
 
+A fifty-third added the log of the run that measured the light client together
+with the proofs of its state.
+[2026-12-24 light client state manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-state.json) ·
+[2026-12-24 light client state checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-state)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

@@ -143,15 +143,32 @@ fn a_changed_proof_opens_nothing() {
         let key = random.path();
         let value = state.get(&key).map(|value| &value[..]);
         let proof = whole.prove(&key).unwrap();
+        let mut changes = vec![
+            proof[..proof.len() - 1].to_vec(),
+            [&proof[..], &[0]].concat(),
+        ];
         for at in 0..proof.len() {
             let mut changed = proof.clone();
             changed[at] ^= 1 << random.below(8);
-            let mut tree = Tree::closed(whole.root());
-            assert_eq!(tree.open(&key, value, &changed), Err(Invalid), "byte {at}");
+            changes.push(changed);
         }
-        for changed in [&proof[..proof.len() - 1], &[&proof[..], &[0]].concat()] {
-            let mut tree = Tree::closed(whole.root());
-            assert_eq!(tree.open(&key, value, changed), Err(Invalid));
+        // The deepest level one lower, or one level more with something there.
+        let set = |at: &usize| proof[1 + at / 8] >> (7 - at % 8) & 1 == 1;
+        if let Some(at) = (0..256).rev().find(set).filter(|at| *at < 255) {
+            let mut changed = proof.clone();
+            changed[1 + (at + 1) / 8] ^= 0x80 >> ((at + 1) % 8);
+            let mut longer = changed.clone();
+            longer.splice(33..33, [7; 32]);
+            changed[1 + at / 8] ^= 0x80 >> (at % 8);
+            changes.extend([changed, longer]);
+        }
+        // Neither from the root alone nor where the walk is open already.
+        let mut opened = Tree::closed(whole.root());
+        opened.open(&key, value, &proof).unwrap();
+        for changed in changes {
+            for mut tree in [Tree::closed(whole.root()), opened.clone()] {
+                assert_eq!(tree.open(&key, value, &changed), Err(Invalid));
+            }
         }
     }
 }
