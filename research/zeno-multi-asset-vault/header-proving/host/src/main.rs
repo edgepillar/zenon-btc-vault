@@ -6,7 +6,7 @@
 //! header, so that what a run costs once stays out of them.
 
 use sp1_sdk::{Elf, Prover, ProverClient, SP1Stdin};
-use vault_spv::{compact_header, CheckpointPin, Network, U256};
+use vault_spv::{compact_header, ChainPoint, CheckpointPin, Network, U256};
 
 #[tokio::main]
 async fn main() {
@@ -41,7 +41,13 @@ async fn main() {
         input.write_vec(records);
         let (output, report) = client.execute(guest.clone(), input).await.expect("a run");
         assert_eq!(report.exit_code, 0, "the guest refused the headers");
-        assert_eq!(output.as_slice().len(), 160, "the guest shows two points");
+        // The guest shows the point that it started from and the one that the headers lead to, which the next header
+        // names as its parent.
+        let (from, to) = output.as_slice().split_at(80);
+        assert_eq!(from, pin.point.to_bytes());
+        let tip = ChainPoint::from_bytes(to.try_into().expect("a chain point"));
+        assert_eq!(tip.height as usize, start + count);
+        assert_eq!(tip.hash, headers[above + count][4..36]);
         let cycles = report.total_instruction_count() + report.total_syscall_count();
         let units = report.gas().expect("the proving cost");
         let (fewer, low, less) = *base.get_or_insert((count, cycles, units));

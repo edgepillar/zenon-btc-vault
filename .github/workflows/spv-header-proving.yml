@@ -29,10 +29,6 @@ jobs:
           echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" | sha256sum --check --strict
           unzip -p "$work/$asset" mainnet-headers.bin > "$work/headers.bin"
           # The block after the difficulty period's start that the vault's replay begins at.
-          LOCKED='' bash research/zeno-multi-asset-vault/header-proving/measure.sh "$work" "$work/headers.bin" 687456 689300 \
+          bash research/zeno-multi-asset-vault/header-proving/measure.sh "$work" "$work/headers.bin" 687456 689300 \
             1 48 370 624 1700 2>&1 | tee "$work/measure.log"
-          grep -c '^PROVING ' "$work/measure.log"
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: locks
-          path: research/zeno-multi-asset-vault/header-proving/*/Cargo.lock
+          test "$(grep -c '^PROVING ' "$work/measure.log")" = 5

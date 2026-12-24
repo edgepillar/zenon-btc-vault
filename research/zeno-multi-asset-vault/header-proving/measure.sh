@@ -29,7 +29,7 @@ chmod -R u+x "$work/toolchain/bin" "$work/toolchain/lib/rustlib/x86_64-unknown-l
 rustup toolchain link succinct "$work/toolchain"
 rustup toolchain install 1.96.0 --profile minimal
 
-(cd "$here/guest" && CARGO_TARGET_DIR="$work/guest-target" "$work/bin/cargo-prove" prove build ${LOCKED-"--locked"} \
+(cd "$here/guest" && CARGO_TARGET_DIR="$work/guest-target" "$work/bin/cargo-prove" prove build --locked \
   --output-directory "$work" --elf-name header-guest)
-CARGO_TARGET_DIR="$work/host-target" cargo +1.96.0 run --release ${LOCKED-"--locked"} --manifest-path "$here/host/Cargo.toml" -- \
+CARGO_TARGET_DIR="$work/host-target" cargo +1.96.0 run --release --locked --manifest-path "$here/host/Cargo.toml" -- \
   "$work/header-guest" "$headers" "$@"
