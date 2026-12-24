@@ -32,3 +32,11 @@ Forged refund, by the blocks that the vault asks for and the delivery delay
 | 7 | 24 hours (8,640 Momentums) | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 5,200 years, over 21 million BTC | 85 days, 10,000 BTC | 6.8 days, 1,100 BTC |
 | 72 | 24 hours (8,640 Momentums) | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 4.7 years, 110,000 BTC | 22 days, 1,600 BTC |
 | 144 | 24 hours (8,640 Momentums) | over a million years, over 21 million BTC | over a million years, over 21 million BTC | over a million years, over 21 million BTC | 110 years, 3 million BTC | 64 days, 3,400 BTC |
+
+How much more often a miner gets through a delay of any length if relayers take a time to answer
+
+| Response | 10% share | 20% share | 30% share | 40% share | 45% share |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 minute | 1.09 times | 1.08 times | 1.07 times | 1.06 times | 1.06 times |
+| 3 minutes | 1.30 times | 1.26 times | 1.22 times | 1.18 times | 1.17 times |
+| 10 minutes | 2.34 times | 2.05 times | 1.82 times | 1.63 times | 1.55 times |

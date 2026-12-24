@@ -556,6 +556,23 @@ withhold it. The ten-minute delivery row depends little on its delay either:
 with none, a 10 percent pool still needs about 120 days or 5,300 BTC instead of
 170 days or 7,500 BTC.
 
+The time that relayers take has a second effect. A lead of the public chain that
+ends before they have shown it does not end the miner's delay. Both effects
+together let a miner through a delay more often than an instant answer would.
+How much more depends on the relayers' time and not on the length of the delay:
+
+| Response | 10% share | 20% share | 30% share | 40% share | 45% share |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 minute | 1.09 times | 1.08 times | 1.07 times | 1.06 times | 1.06 times |
+| 3 minutes | 1.30 times | 1.26 times | 1.22 times | 1.18 times | 1.17 times |
+| 10 minutes | 2.34 times | 2.05 times | 1.82 times | 1.63 times | 1.55 times |
+
+The price falls by less, since a miner that has fallen behind often draws level
+again anyway and starts the delay anew. In a simulation with three minutes, for
+the checkpoint at depth 7 with an hour's delay, a capture takes a pool with 10
+percent about 12 percent less time than the table below gives, one with 20
+percent 8 percent less, and one with 30 percent 5 percent less.
+
 | Checkpoint delay | 10% share | 20% share | 30% share | 40% share | 45% share |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 5 minutes (30 Momentums) | 1.1 years, 19,000 BTC | 5.2 days, 470 BTC | 17 hours, 96 BTC | 6 hours, 45 BTC | 4.3 hours, 36 BTC |
