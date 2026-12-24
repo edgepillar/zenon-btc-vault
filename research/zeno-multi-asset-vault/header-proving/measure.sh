@@ -4,7 +4,7 @@
 # interpreter. It builds the guest with the SP1 release that Zeno's own
 # measurements used, and executes it. A second guest checks the evidence of
 # the gas probe's calls, which prove a transaction as well, and a third runs
-# the light client. With PROVE=<count> it also proves that many headers, which
+# the light client on a proven state. With PROVE=<count> it also proves that many headers, which
 # takes a machine with 16 GB some minutes.
 # Usage: measure.sh <work-dir> <headers> <first height> <start height> <count>...
 set -euo pipefail

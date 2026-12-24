@@ -1,6 +1,8 @@
 //! Branches of different difficulty. Nobody can mine them for a test, so the
 //! blocks here skip the verifier, and only their work is real.
 
+use alloc::collections::BTreeMap;
+
 use super::*;
 
 /// The bits of a block that weighs one, and of one that weighs two.
@@ -14,7 +16,7 @@ fn work(blocks: u64) -> U256 {
 
 /// A client whose blocks have the weights that a test gives them.
 struct World {
-    client: LightClient,
+    client: LightClient<BTreeMap<Vec<u8>, Vec<u8>>>,
     names: u8,
 }
 
@@ -29,7 +31,7 @@ impl World {
         let mut root = ChainPoint::genesis(Network::Regtest);
         root.bits = bits;
         Self {
-            client: LightClient::new(rules, root, [root.time; ANCESTOR_TIMES], 0),
+            client: LightClient::new(rules, root, [root.time; ANCESTOR_TIMES], 0, BTreeMap::new()),
             names: 0,
         }
     }
@@ -42,12 +44,21 @@ impl World {
         };
         self.client.tick(now);
         weights.iter().fold(parent, |parent, weight| {
-            let mut point = *self.client.point(&parent);
+            let mut point = match self.client.store.block(&parent) {
+                Some(block) => block.point,
+                None => *self.client.root(),
+            };
             self.names += 1;
             point.hash = [self.names; 32];
             point.height += 1;
             point.chain_work = point.chain_work.checked_add(work(*weight)).unwrap();
-            self.client.accept(vec![Block { point, parent }]).unwrap();
+            let times = [0; ANCESTOR_TIMES];
+            let block = Block {
+                point,
+                parent,
+                times,
+            };
+            self.client.accept(vec![block]).unwrap();
             point.hash
         })
     }

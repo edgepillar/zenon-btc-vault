@@ -3,7 +3,7 @@
 mod common;
 
 use btc_light_client::{Depth, LightClient, Momentum, Refusal, Rules};
-use common::{header_hash, mine, records, Mined, Random};
+use common::{header_hash, mine, records, Kept, Mined, Random};
 use vault_spv::{compact_header, ChainPoint, Error, Network, ANCESTOR_TIMES, U256};
 
 const DEPTH: u32 = 6;
@@ -21,11 +21,17 @@ fn after(momentums: u64) -> Momentum {
     }
 }
 
-fn client() -> (LightClient, Mined) {
+type Client = LightClient<Kept>;
+
+fn client() -> (Client, Mined) {
+    client_with(DEPTH)
+}
+
+fn client_with(depth: u32) -> (Client, Mined) {
     let genesis = ChainPoint::genesis(Network::Regtest);
     let rules = Rules {
         network: Network::Regtest,
-        depth: DEPTH,
+        depth,
         delay: DELAY,
         patience: PATIENCE,
     };
@@ -38,7 +44,8 @@ fn client() -> (LightClient, Mined) {
         works: true,
     };
     let below = [genesis.time; ANCESTOR_TIMES];
-    (LightClient::new(rules, genesis, below, START.height), block)
+    let client = LightClient::new(rules, genesis, below, START.height, Kept::default());
+    (client, block)
 }
 
 fn branch(from: &Mined, blocks: usize, random: &mut Random) -> Vec<Mined> {
@@ -50,12 +57,12 @@ fn branch(from: &Mined, blocks: usize, random: &mut Random) -> Vec<Mined> {
     (0..blocks).map(|_| next()).collect()
 }
 
-fn relay(client: &mut LightClient, blocks: &[Mined], now: Momentum) -> Result<(), Refusal> {
+fn relay(client: &mut Client, blocks: &[Mined], now: Momentum) -> Result<(), Refusal> {
     client.relay(&blocks[0].parent, &records(blocks), now)
 }
 
 /// Lets the time pass as on a chain where inputs arrive all the time.
-fn pass(client: &mut LightClient, from: u64, to: u64) {
+fn pass(client: &mut Client, from: u64, to: u64) {
     for momentum in from..=to {
         client.tick(after(momentum));
     }
@@ -81,7 +88,7 @@ fn a_private_branch_waits_until_the_public_chain_can_answer() {
     // The blocks below the fork settled long before, so they stay.
     assert_eq!(client.root().height, 0);
     pass(&mut client, 65, 124);
-    assert_eq!((client.root().height, client.known()), (4, 5));
+    assert_eq!((client.root().height, client.store().blocks()), (4, 5));
     assert_eq!(client.deep_for(4, DEPTH), Some(Depth::Final));
     // The private branch is gone, so nobody can bring it back.
     let more = branch(&private[5], 20, &mut random);
@@ -121,7 +128,7 @@ fn the_first_of_two_equal_branches_stays() {
     relay(&mut client, &second[3..], after(2)).unwrap();
     assert_eq!(client.tip().hash, second[3].hash);
     assert_eq!(
-        (client.known(), client.hash_at(1)),
+        (client.store().blocks(), client.hash_at(1)),
         (7, Some(second[0].hash))
     );
 }
@@ -155,7 +162,7 @@ fn a_refused_stretch_changes_nothing() {
     let refused = relay(&mut client, &blocks, after(0));
     let expected = Error::InsufficientProofOfWork;
     assert_eq!(refused, Err(Refusal::Headers(expected)));
-    assert_eq!((client.known(), client.tip().height), (0, 0));
+    assert_eq!((client.store().blocks(), client.tip().height), (0, 0));
     relay(&mut client, &blocks[..3], after(0)).unwrap();
     let again = relay(&mut client, &blocks[1..3], after(0));
     assert_eq!(again, Err(Refusal::NothingNew));
@@ -198,7 +205,13 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
         height,
         time: u64::from(root.time) + 100_000,
     };
-    let mut client = LightClient::new(rules, root, [root.time - 1; ANCESTOR_TIMES], 0);
+    let mut client = LightClient::new(
+        rules,
+        root,
+        [root.time - 1; ANCESTOR_TIMES],
+        0,
+        Kept::default(),
+    );
     let (mut parent, first) = (root.hash, root.height + 1);
     // Seven blocks carry the work of about five at the root's difficulty.
     for (height, header) in &blocks[2..12] {
@@ -234,7 +247,7 @@ fn a_client_with_a_later_root_keeps_the_same_bounds() {
         delay: DELAY,
         patience: PATIENCE,
     };
-    let mut later = LightClient::new(rules, root, below, START.height + DELAY);
+    let mut later = LightClient::new(rules, root, below, START.height + DELAY, Kept::default());
     // The root is block 15, so the median of its eleven times is block 10's.
     for (time, expected) in [
         (blocks[9].time, Err(Refusal::TimeTooOld)),
@@ -267,4 +280,38 @@ fn a_final_block_proves_older_ones() {
     // But from none that a branch may still replace.
     assert!(client.settled(&links(&blocks[2..8]), 8).is_none());
     assert!(client.settled(&links(&blocks[2..6]), 7).is_none());
+}
+
+/// A proof has to show every value that an input touches, which costs more
+/// than the header itself.
+#[test]
+fn an_ordinary_block_touches_eight_values_at_any_depth() {
+    for depth in [6, 60, 576] {
+        let mut random = Random::new(u64::from(depth));
+        let (mut client, genesis) = client_with(depth);
+        let blocks = branch(&genesis, depth as usize + 30, &mut random);
+        let (first, later) = blocks.split_at(depth as usize + 10);
+        relay(&mut client, first, after(0)).unwrap();
+        for (index, block) in later.iter().enumerate() {
+            let momentum = PATIENCE * (index as u64 + 1);
+            let store = client.store().afresh();
+            let rules = Rules {
+                network: Network::Regtest,
+                depth,
+                delay: DELAY,
+                patience: PATIENCE,
+            };
+            client = LightClient::open(rules, store).unwrap();
+            let root = client.root().height;
+            relay(&mut client, &[*block], after(momentum)).unwrap();
+            // From the seventh on, each block moves the root by one.
+            if index > 6 {
+                assert_eq!(client.root().height, root + 1);
+                // The head, the new block and its parent, the levels of the
+                // new block, of the two that made one deep enough and of the
+                // new root, and the new root's block.
+                assert_eq!(client.store().touched(), (8, 5), "depth {depth}");
+            }
+        }
+    }
 }

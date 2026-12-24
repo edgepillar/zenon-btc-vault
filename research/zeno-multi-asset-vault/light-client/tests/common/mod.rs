@@ -1,7 +1,10 @@
-//! A regtest miner and random numbers for the tests.
+//! A regtest miner, a store and random numbers for the tests.
 #![allow(dead_code)]
 
-use btc_light_client::Hash;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use btc_light_client::{Hash, Store};
 use sha2::{Digest, Sha256};
 use vault_spv::{compact_header, HEADER_SIZE};
 
@@ -22,6 +25,48 @@ pub struct Mined {
 pub fn records(blocks: &[Mined]) -> Vec<u8> {
     let records = blocks.iter().map(|block| compact_header(&block.header));
     records.flatten().collect()
+}
+
+/// A store that remembers which keys an input read or wrote.
+#[derive(Clone, Default)]
+pub struct Kept {
+    values: BTreeMap<Vec<u8>, Vec<u8>>,
+    read: RefCell<BTreeSet<Vec<u8>>>,
+    written: BTreeSet<Vec<u8>>,
+}
+
+impl Store for Kept {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.read.borrow_mut().insert(key.to_vec());
+        self.values.get(key).cloned()
+    }
+
+    fn set(&mut self, key: &[u8], value: Option<Vec<u8>>) {
+        self.written.insert(key.to_vec());
+        self.values.set(key, value);
+    }
+}
+
+impl Kept {
+    /// How many blocks the client keeps above its root.
+    pub fn blocks(&self) -> usize {
+        let keys = self.values.keys();
+        keys.filter(|key| key.starts_with(b"block/")).count()
+    }
+
+    /// The store before the next input, which has touched nothing yet.
+    pub fn afresh(&self) -> Self {
+        Self {
+            values: self.values.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// How many values the inputs touched since, and how many they wrote.
+    pub fn touched(&self) -> (usize, usize) {
+        let read = self.read.borrow();
+        (read.union(&self.written).count(), self.written.len())
+    }
 }
 
 /// SplitMix64.

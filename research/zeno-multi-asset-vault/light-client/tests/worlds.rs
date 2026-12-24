@@ -10,7 +10,7 @@ mod common;
 use std::collections::HashMap;
 
 use btc_light_client::{Depth, Hash, LightClient, Momentum, Refusal, Rules};
-use common::{mine, records, Mined, Random};
+use common::{mine, records, Kept, Mined, Random};
 use vault_spv::{ChainPoint, Error, Network, ANCESTOR_TIMES, MAX_FUTURE_BLOCK_TIME};
 
 /// How many inputs a world takes.
@@ -128,10 +128,10 @@ impl Model {
         Ok(())
     }
 
-    fn agree(&self, client: &LightClient, random: &mut Random) {
+    fn agree(&self, client: &LightClient<Kept>, random: &mut Random) {
         assert_eq!(client.root().hash, self.best[self.root]);
         assert_eq!(client.tip().hash, *self.best.last().unwrap());
-        assert_eq!(client.known(), self.known());
+        assert_eq!(client.store().blocks(), self.known());
         for (height, hash) in self.best.iter().enumerate() {
             assert_eq!(client.hash_at(height as u32), Some(*hash));
         }
@@ -172,7 +172,8 @@ fn world(seed: u64, seen: &mut Seen) {
         height: 1_000,
         time: u64::from(genesis.time) + 600,
     };
-    let mut client = LightClient::new(rules, genesis, [genesis.time; ANCESTOR_TIMES], now.height);
+    let below = [genesis.time; ANCESTOR_TIMES];
+    let mut client = LightClient::new(rules, genesis, below, now.height, Kept::default());
     let mut mined = vec![Mined {
         hash: genesis.hash,
         parent: [0; 32],
@@ -189,6 +190,8 @@ fn world(seed: u64, seen: &mut Seen) {
             _ => random.below(4),
         };
         now.height += passed;
+        // Nothing but the store outlives an input.
+        client = LightClient::open(rules, client.store().afresh()).expect("a client");
         now.time += 10 * passed;
         // Someone mines, most often on one of the newest blocks.
         let recent = match random.below(6) {

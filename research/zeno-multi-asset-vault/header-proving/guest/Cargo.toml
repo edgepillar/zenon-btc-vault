@@ -10,9 +10,12 @@ description = "Checks mainnet headers with the vault's verifier inside SP1"
 
 [dependencies]
 btc-light-client = { path = "../../light-client" }
+sha3 = { version = "=0.10.8", default-features = false }
 sp1-zkvm = "=6.10.0"
+state-tree = { path = "../../state-tree" }
 vault-spv = { path = "../../vault-spv" }
 
-# The verifier's own version of the crate, with SP1's circuit for the compression function.
+# The verifier's and the state tree's own versions of the crates, with SP1's circuits for the hashes.
 [patch.crates-io]
 sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", tag = "patch-sha3-0.10.8-sp1-6.10.0" }
