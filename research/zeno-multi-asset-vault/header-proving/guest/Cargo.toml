@@ -1,0 +1,17 @@
+[package]
+name = "header-guest"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-only"
+description = "Checks mainnet headers with the vault's verifier inside SP1"
+
+[workspace]
+
+[dependencies]
+sp1-zkvm = "=6.10.0"
+vault-spv = { path = "../../vault-spv" }
+
+# The verifier's own version of the crate, with SP1's circuit for the compression function.
+[patch.crates-io]
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
