@@ -9,8 +9,8 @@
 //
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
-// or `disconnected`, the gas `budget` is spent, a call was `refused` by the contract, or a round has `failed`. A spent
-// budget withholds every call but an answer to a branch.
+// or `disconnected`, the gas `budget` is spent, the contract `refused` a call, no batch held one for long (`unsettled`), or a
+// round has `failed`. A spent budget withholds every call but an answer to a branch.
 import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
@@ -57,8 +57,8 @@ export interface LightIO {
   decide(
     values: Record<string, string | null>, momentum: bigint, last: bigint, sent: Sent | undefined,
   ): Promise<LightDecision | { missing: string }>
-  // Resolves once Settlement has taken the call. `gas` resolves once a batch holds it, and rejects if the contract
-  // refused it.
+  // Resolves once Settlement has taken the call. `gas` resolves once a batch holds it. It rejects with a RevertedCall if
+  // the contract refused it, and with another error if no batch held it for long.
   submit(decision: LightDecision): Promise<{ gas: Promise<number> }>
   sleep(ms: number): Promise<void>
   log(round: LightRound): void
@@ -107,12 +107,14 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
   // Calls that no batch holds yet, and why the contract refused one of them.
   const pending = new Set<Promise<void>>()
   let refused: string | undefined
+  let unsettled: string | undefined
   while (!stopped()) {
     let pause = intervalMs
     try {
       const view = await io.open()
       if (sent !== undefined && view.momentum > sent.at + BigInt(lost)) sent = undefined
       budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
+      await set("unsettled", unsettled)
       await set("refused", refused)
       refused = undefined
       const decision = await decided(io, view, last, sent)
@@ -128,12 +130,21 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
           sent = { height: decision.height + blocks, hash: decision.last, at: view.momentum }
         }
         const settled = gas.then(
-          (used) => { budget.spent.push({ at: now(), gas: used }) },
+          (used) => {
+            budget.spent.push({ at: now(), gas: used })
+            unsettled = undefined
+          },
           (error: unknown) => {
+            if (!(error instanceof RevertedCall)) {
+              // The call may still come, and `lost` tells when to send its blocks again.
+              unsettled = text(error)
+              return
+            }
             // A refused call has used its gas as well.
-            if (error instanceof RevertedCall) budget.spent.push({ at: now(), gas: error.gasUsed })
-            if (!(error instanceof RevertedCall && error.abortCode === NOTHING_NEW)) refused = text(error)
+            budget.spent.push({ at: now(), gas: error.gasUsed })
+            if (error.abortCode !== NOTHING_NEW) refused = text(error)
             sent = undefined
+            unsettled = undefined
           },
         ).finally(() => pending.delete(settled))
         pending.add(settled)

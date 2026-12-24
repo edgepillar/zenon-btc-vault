@@ -90,6 +90,15 @@ test("a refused call raises an alert, and one that came second does not", async 
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 70])
 })
 
+test("a call that no batch holds raises an alert until one is settled", async () => {
+  const { events, known } = await rounds(
+    [piece("follow", 30, 34), decision("wait"), decision("tick"), decision("wait")], { outcomes: [new Error("Timed out"), 5] },
+  )
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
+    ["follow from 30", "raised unsettled", "tick", "cleared unsettled"])
+  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 34, 34, 34])
+})
+
 test("a spent budget withholds all but an answer", async () => {
   const { events } = await rounds(
     [decision("tick"), piece("follow", 30, 34), decision("tick"), piece("answer", 30, 34), decision("wait")], { limit: 100 },

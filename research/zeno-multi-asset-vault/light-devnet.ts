@@ -47,10 +47,11 @@ const CLOSED = 13
 const BLOCK_NOT_IN_CHAIN = "06"
 // The storage of some 120 blocks with their proofs' heights, and the vault's record.
 const STORAGE = 131_072n
-// The relayer's account, above those that the devnet uses. It looks at its node every ten seconds, sends an input four
-// Momentums before the client's clock would stand, and gives a call ten minutes to show in the state.
+// The relayer's account, above those that the devnet uses. It looks at its node every ten seconds and gives a call half an
+// hour to show in the state. The devnet settles about a batch a minute, and with inputs as often its backlog would never
+// shrink. So the relayer sends one only when the client's clock would stand, which it then does for some Momentums.
 const RELAYER_ACCOUNT = 12
-const RELAYER = { intervalMs: 10_000, margin: 4, lost: 60 }
+const RELAYER = { intervalMs: 10_000, margin: 0, lost: 180 }
 const RELAYER_GAS_PER_DAY = 1_000_000_000
 
 type Args = Parameters<typeof prepareCall>[2]
@@ -124,15 +125,16 @@ async function python<T>(args: string[]): Promise<T> {
   return JSON.parse(lines[lines.length - 1]) as T
 }
 
-// A deployment's batch can take longer to reach Settlement than the devnet's tracker allows, so it may wait twice.
-async function deployedAt(tracked: Tracked): Promise<ReceiptResult> {
+// A batch can take longer to reach Settlement than the devnet's tracker waits, so this waits some times more.
+async function settled(tracked: Tracked): Promise<ReceiptResult> {
   await tracked.at("pending")
-  try {
-    return await tracked.at("latest")
-  } catch (e) {
-    if (!(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
-    console.log(`${e.message}; waiting once more`)
-    return await tracked.at("latest")
+  for (let left = 5; ; left -= 1) {
+    try {
+      return await tracked.at("latest")
+    } catch (e) {
+      if (left === 0 || !(e instanceof Error && / receipt at latest: timed out after \d+ s$/.test(e.message))) throw e
+      console.log(`${e.message}; waiting once more`)
+    }
   }
 }
 
@@ -150,10 +152,10 @@ async function lightVault(ctx: Ctx) {
     interfaceEncodings: ctx.contracts.interfaceEncodings, maxChunkedPayload: RUNTIME_CONFIG.maxChunkedPayload,
   })
   const staged = await stageChunked(ctx, "vault on a light client", payload)
-  const deployed = await deployedAt(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
+  const deployed = await settled(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
   const vault = Hash.parse(deployed.receipt.contractId)
   const contract = vault.toString()
-  await (await buyStorage(ctx, { contractId: vault }, STORAGE)).at("latest")
+  await settled(await buyStorage(ctx, { contractId: vault }, STORAGE))
   // The funding commits to the contract's ID, which follows from the deployer, its input and the chain ID.
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
@@ -170,13 +172,13 @@ async function lightVault(ctx: Ctx) {
       : api.callL2(DOMAIN_ID, vault, INPUT_GAS, data, ZNN_ZTS, expected.deposit)
     const { hash } = await send(caller, tx)
     const code = expected.abortCode ?? 0
-    const receipt = await track(ctx, code === 0 ? method : `${method}, expected code ${code}`, hash, (r) => {
+    const receipt = await settled(track(ctx, code === 0 ? method : `${method}, expected code ${code}`, hash, (r) => {
       expectStatus(r, code === 0 ? "SUCCESS" : "REVERT")
       assert.equal(r.receipt.contractId, contract)
       assert.equal(r.receipt.abortCode, code)
       if (expected.returnData !== undefined) assert.equal(r.returnData, expected.returnData)
       assert.equal(r.outbox.length, expected.outbox ?? 0)
-    }).at("latest")
+    }))
     const record: CallRecord = {
       method, caller: caller.address.toString(), payloadBytes: data.length, status: receipt.receipt.status,
       abortCode: receipt.receipt.abortCode, gasUsed: Number(receipt.receipt.gasUsed),
@@ -283,14 +285,14 @@ async function lightVault(ctx: Ctx) {
     assert.equal(main.tip, 114)
     running = startRelayer()
     await waitForTip(main.tip)
-    const settled = await head()
+    const known = await head()
 
     const funding = await prove(main.fundingTxidRpc)
     const register: Args = [
       BigInt(main.fundingVout), user.address.toString(), Buffer.from(main.recipient, "hex"), Buffer.from(main.outputKey, "hex"),
       Buffer.from(main.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
     ]
-    await waitForClock(settled.clock, FUNDING_DELAY)
+    await waitForClock(known.clock, FUNDING_DELAY)
     const deposit = BigInt(main.payoutSats)
     // Another account cannot use the funding, and gets its deposit back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
