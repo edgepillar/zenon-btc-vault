@@ -22,7 +22,7 @@ import re
 from struct import pack
 import subprocess
 
-from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, Node, Relayed, Vault
+from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, Node, Relayed, Relayer, Vault
 from vault_evidence.mainnet_headers import PERIOD, target
 from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, REGTEST, Header, Parameters
 from vault_evidence.spv_relayer import block_work
@@ -101,8 +101,9 @@ class History(Relayed):
     def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0):
         vault = Vault(program, directory, chain.start, chain.time(chain.start), parameters.most)
         super().__init__(seed, vault, chain, chain.start, parameters)
-        self.nodes, self.interval, self.refresh = [Node(self), Node(self)], interval, refresh
-        self.moves, self.checked, self.presented, self.storage_alert = 0, chain.start, [], 2_000
+        self.relayer = Relayer(self, RELAYER, [Node(self), Node(self)], interval, refresh, storage_alert=2_000)
+        self.relayers = [self.relayer]
+        self.moves, self.checked, self.presented = 0, chain.start, []
         # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
         self.pause, self.ended, self.recovered = pause, None, None
         self.at(0, self.next_block)
@@ -120,13 +121,12 @@ class History(Relayed):
             arrival = self.public.time(self.public.tip + 1) - self.public.time(self.public.start)
             self.at(max(1, arrival - self.now), self.next_block)
         # One of the nodes hears of some blocks late.
-        self.nodes[1].lag = self.random.choice([0, 0, 0, 1, 2])
+        self.relayer.nodes[1].lag = self.random.choice([0, 0, 0, 1, 2])
 
-    def answer(self, op, **asked):
-        if op == "alert" and (asked["key"], asked["state"]) == ("storage", "raised"):
+    def alerted(self, relayer, key, state):
+        if (key, state) == ("storage", "raised"):
             # One hash stays for each 48 blocks, so the operator has to buy storage quota every other month.
             self.at(3_600 * self.random.uniform(0, 12), self.buy)
-        return super().answer(op, **asked)
 
     def call(self, sender, method, arguments=b"", proof=None):
         base, before = self.read["checkpoint"], self.read
@@ -161,14 +161,13 @@ class History(Relayed):
             assert stored == chain.block(kept).hash, f"the vault has another block {kept}"
 
     def play(self):
-        self.restart()
         try:
+            self.relayer.start()
             while self.public.tip < self.public.last:
                 self.step()
             self.catch_up()
         finally:
-            self.end(self.loop)
-            self.end(self.vault.process)
+            self.end()
 
 
 def report(history):
@@ -177,7 +176,7 @@ def report(history):
     changes = {height: f"{target(chain.bits(height - 1)) / target(chain.bits(height)) - 1:+.1%}"
                for height in chain.changes(chain.start + 1, end)}
     print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, depth {history.parameters.depth}, "
-          f"delay {history.parameters.delay}, refresh {history.refresh}, a pause of {history.pause} blocks: "
+          f"delay {history.parameters.delay}, refresh {history.relayer.refresh}, a pause of {history.pause} blocks: "
           f"checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
           f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
