@@ -13,6 +13,7 @@ const RULES: Rules = Rules {
     depth: 100,
     delay: 1_000,
     patience: 100,
+    steps: 8,
 };
 
 type Header = [u8; 80];

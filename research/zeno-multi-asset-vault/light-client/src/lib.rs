@@ -21,7 +21,10 @@
 //! The state lies in the domain's store, where a proof has to show every value
 //! that an input reads or writes. That costs more than to check a header, so
 //! the client keeps together what it needs together: an ordinary block touches
-//! five values, however deep the root lies.
+//! five values, however deep the root lies. And a domain bounds the work of an
+//! input, so none may have to go through a whole branch. When another branch
+//! takes the lead, only the head changes, and the root moves by a few blocks in
+//! each input.
 //!
 //! `../registrar-spv.md` gives the reasons. This is a prototype, and no part
 //! of Zeno.
@@ -37,7 +40,7 @@ use alloc::vec::Vec;
 mod state;
 
 pub use state::Store;
-use state::{Block, Head, Place, Records};
+use state::{Block, Head, Line, Part, Place, Records};
 
 use vault_spv::{
     median_time, ChainPoint, Error, FinalChain, HeaderChain, Inclusion, Network, TxProof,
@@ -59,6 +62,8 @@ pub struct Rules {
     pub delay: u64,
     /// The most that the clock moves between two inputs.
     pub patience: u64,
+    /// How many blocks the root passes at most in one input.
+    pub steps: u32,
 }
 
 /// When an input arrives: its Momentum's height and time.
@@ -114,11 +119,17 @@ impl<S: Store> LightClient<S> {
             point: root,
             times: below,
         };
+        let start = root.point.height;
         let head = Head {
             root,
             tip: root,
             clock: 0,
             last: height,
+            parts: vec![Part {
+                from: start,
+                line: Line { start, index: 0 },
+                since: 0,
+            }],
         };
         store.put_final(root.point.height, &root.point.hash);
         store.put_head(&head);
@@ -127,7 +138,7 @@ impl<S: Store> LightClient<S> {
 
     /// The client that `store` holds.
     pub fn open(rules: Rules, store: S) -> Option<Self> {
-        assert!(rules.depth > 0 && rules.patience < rules.delay);
+        assert!(rules.depth > 0 && rules.steps > 0 && rules.patience < rules.delay);
         let head = store.head()?;
         Some(Self { rules, head, store })
     }
@@ -150,23 +161,68 @@ impl<S: Store> LightClient<S> {
         if height <= self.root().height {
             return self.store.final_hash(height);
         }
-        self.store.level(height).best().map(|block| *block.hash())
+        self.best(height).map(|(block, _)| block.place.point.hash)
     }
 
-    /// A block from the root on that the client knows at `height`.
-    fn place(&self, height: u32, hash: &Hash) -> Option<Place> {
-        let Head { root, tip, .. } = self.head;
-        if let Some(near) = [tip, root]
-            .into_iter()
-            .find(|near| near.point.hash == *hash)
-        {
-            return Some(near);
+    /// The best chain's block at a height above the root, and the clock's time
+    /// when it joined that chain. No block joined it before its parent.
+    fn best(&self, height: u32) -> Option<(Block, u64)> {
+        let parts = self.head.parts.iter().rev();
+        let part = parts.clone().find(|part| part.from <= height)?;
+        let blocks = self.store.level(height).into_iter();
+        let block = blocks.clone().find(|block| block.line == part.line)?;
+        Some((block, block.since.max(part.since)))
+    }
+
+    /// A block from the root on that the client knows at `height`, and its line.
+    fn place(&self, height: u32, hash: &Hash) -> Option<(Place, Line)> {
+        let Head {
+            root, tip, parts, ..
+        } = &self.head;
+        if *hash == tip.point.hash {
+            return Some((*tip, parts.last()?.line));
+        }
+        if *hash == root.point.hash {
+            return Some((*root, parts.first()?.line));
         }
         if height <= root.point.height {
             return None;
         }
-        let level = self.store.level(height);
-        level.find(hash).map(|index| level.blocks[index].place)
+        let mut blocks = self.store.level(height).into_iter();
+        let block = blocks.find(|block| block.place.point.hash == *hash)?;
+        self.leave(height, block.line)?;
+        Some((block.place, block.line))
+    }
+
+    /// Where the chain up to a line's block at `height` leaves the best chain:
+    /// the height of the last block that both have, and the parts of the other
+    /// one above it, highest first. Nothing if that lies below the root.
+    fn leave(&self, mut height: u32, mut line: Line) -> Option<(u32, Vec<Part>)> {
+        let mut parts = Vec::new();
+        let mut part = |from, line| {
+            let since = self.head.clock;
+            parts.push(Part { from, line, since });
+        };
+        loop {
+            // The best chain may hold a part of the same line.
+            let mut end = self.tip().height;
+            for held in self.head.parts.iter().rev() {
+                if held.line == line {
+                    let shared = end.min(height);
+                    if shared < height {
+                        part(shared + 1, line);
+                    }
+                    return Some((shared, parts));
+                }
+                end = held.from.saturating_sub(1);
+            }
+            if line.start <= self.root().height {
+                return None;
+            }
+            part(line.start, line);
+            height = line.start - 1;
+            line = self.store.level(line.start)[line.index as usize].from;
+        }
     }
 
     /// Lets the clock run up to an input of any kind, and moves the root.
@@ -190,10 +246,11 @@ impl<S: Store> LightClient<S> {
     ) -> Result<(), Refusal> {
         self.tick(now);
         let parent = self.place(height, parent);
+        let (parent, mut line) = parent.ok_or(Refusal::UnknownParent)?;
         let Place {
             point: base,
             mut times,
-        } = parent.ok_or(Refusal::UnknownParent)?;
+        } = parent;
         let mut hashes = vec![[0; 32]; records.len() / COMPACT_HEADER_SIZE];
         let chain = HeaderChain::verify(self.rules.network, base, records, &mut hashes)
             .map_err(Refusal::Headers)?;
@@ -214,30 +271,42 @@ impl<S: Store> LightClient<S> {
                 return Err(Refusal::VersionTooOld);
             }
             times.copy_from_slice(&last[1..]);
-            // Those that the client knows come first.
-            if !new.is_empty() || self.store.level(height).find(&point.hash).is_none() {
-                new.push(Block {
-                    place: Place { point, times },
-                    parent: before.hash,
-                });
-            }
             before = point;
+            // Those that the client knows come first.
+            if new.is_empty() {
+                let mut blocks = self.store.level(height).into_iter();
+                if let Some(known) = blocks.find(|block| block.place.point.hash == point.hash) {
+                    line = known.line;
+                    continue;
+                }
+            }
+            new.push(Place { point, times });
         }
-        self.accept(new)
+        self.accept(line, &new)
     }
 
-    /// Keeps blocks that the verifier checked, a chain on a known parent, and
-    /// lets the last one lead if it has more work than the tip.
-    fn accept(&mut self, new: Vec<Block>) -> Result<(), Refusal> {
-        let tip = new.last().ok_or(Refusal::NothingNew)?.place;
-        for block in new {
-            let height = block.place.point.height;
-            let mut level = self.store.level(height);
-            level.blocks.push(block);
-            self.store.put_level(height, &level);
+    /// Keeps blocks that the verifier checked, a chain on a known parent in
+    /// `line`, and lets the last one lead if it has more work than the tip.
+    fn accept(&mut self, mut line: Line, new: &[Place]) -> Result<(), Refusal> {
+        let tip = new.last().ok_or(Refusal::NothingNew)?;
+        for place in new {
+            let start = place.point.height;
+            let mut blocks = self.store.level(start);
+            let from = line;
+            if blocks.iter().any(|block| block.line == from) {
+                let index = blocks.len() as u32;
+                line = Line { start, index };
+            }
+            blocks.push(Block {
+                place: *place,
+                line,
+                from,
+                since: self.head.clock,
+            });
+            self.store.put_level(start, &blocks);
         }
         if tip.point.chain_work > self.tip().chain_work {
-            self.lead(tip);
+            self.lead(tip, line);
             self.store.put_head(&self.head);
         }
         Ok(())
@@ -253,13 +322,13 @@ impl<S: Store> LightClient<S> {
         if height <= root.height {
             return self.store.final_hash(height).map(|_| Depth::Final);
         }
-        let work_at = |height: u32| Some(self.store.level(height).best()?.place.point.chain_work);
+        let work_at = |height: u32| Some(self.best(height)?.0.place.point.chain_work);
         let before = if height == root.height + 1 {
             root.chain_work
         } else {
             let ChainPoint {
                 bits, chain_work, ..
-            } = self.store.level(height).best()?.place.point;
+            } = self.best(height)?.0.place.point;
             chain_work.checked_sub(U256::block_work(U256::from_compact(bits)?))?
         };
         let goal = before.checked_add(self.work_of(depth)?)?;
@@ -282,7 +351,7 @@ impl<S: Store> LightClient<S> {
                 high = middle;
             }
         }
-        Some(Depth::For(self.head.clock - self.store.level(low).since?))
+        Some(Depth::For(self.head.clock - self.best(low)?.1))
     }
 
     /// A transaction in the block of the best chain that has this whole header,
@@ -339,38 +408,29 @@ impl<S: Store> LightClient<S> {
 
     /// Makes the chain up to `tip` the best one. The blocks that it shares
     /// with the last one keep their times.
-    fn lead(&mut self, tip: Place) {
-        for height in tip.point.height + 1..=self.tip().height {
-            let mut level = self.store.level(height);
-            level.since = None;
-            self.store.put_level(height, &level);
+    fn lead(&mut self, tip: &Place, line: Line) {
+        let left = self.leave(tip.point.height, line);
+        let (shared, mut parts) = left.expect("a branch above the root");
+        // Blocks on the old tip go on with its line and have times of their own.
+        if shared == self.tip().height {
+            parts.pop();
         }
-        let before = core::mem::replace(&mut self.head.tip, tip).point.hash;
-        let ChainPoint {
-            mut hash,
-            mut height,
-            ..
-        } = tip.point;
-        while hash != before && hash != self.root().hash {
-            let mut level = self.store.level(height);
-            if level.best().is_some_and(|best| *best.hash() == hash) {
-                return;
-            }
-            let index = level.find(&hash).expect("a known block");
-            level.blocks.swap(0, index);
-            level.since = Some(self.head.clock);
-            self.store.put_level(height, &level);
-            hash = level.blocks[0].parent;
-            height -= 1;
-        }
+        self.head.parts.retain(|part| part.from <= shared);
+        self.head.parts.extend(parts.into_iter().rev());
+        self.head.tip = *tip;
     }
 
     /// Moves the root up as long as the block above it has been deep enough for
     /// long enough. Each step asks for work at its own root's difficulty, so it
     /// does not matter how many steps one input takes.
     fn settle(&mut self) {
-        let Rules { depth, delay, .. } = self.rules;
-        loop {
+        let Rules {
+            depth,
+            delay,
+            steps,
+            ..
+        } = self.rules;
+        for _ in 0..steps {
             let next = self.root().height + 1;
             match self.deep_for(next, depth) {
                 Some(Depth::For(time)) if time >= delay => self.pass(next),
@@ -379,28 +439,16 @@ impl<S: Store> LightClient<S> {
         }
     }
 
-    /// Makes the best chain's block at `height` the root, and drops every
-    /// branch that does not descend from it.
+    /// Makes the best chain's block at `height` the root. The others at this
+    /// height go. Those above that do not descend from it stay until the root
+    /// passes them, but nothing leads to them any more.
     fn pass(&mut self, height: u32) {
-        let blocks = self.store.level(height).blocks;
-        let (root, others) = blocks.split_first().expect("a block of the best chain");
-        self.head.root = root.place;
-        self.store.put_final(height, root.hash());
-        let mut gone: Vec<Hash> = others.iter().map(|block| *block.hash()).collect();
-        // A block goes with its parent, so the search ends at the first height
-        // where none goes.
-        let mut height = height;
-        while !gone.is_empty() {
-            height += 1;
-            let mut level = self.store.level(height);
-            let orphans = level
-                .blocks
-                .extract_if(.., |block| gone.contains(&block.parent));
-            gone = orphans.map(|block| *block.hash()).collect();
-            if !gone.is_empty() {
-                self.store.put_level(height, &level);
-            }
-        }
+        let (block, _) = self.best(height).expect("a block of the best chain");
+        self.head.root = block.place;
+        self.store.put_final(height, &block.place.point.hash);
+        // The first part holds the root.
+        let below = self.head.parts.iter().filter(|part| part.from <= height);
+        self.head.parts.drain(..below.count() - 1);
     }
 }
 

@@ -9,6 +9,7 @@ use vault_spv::{compact_header, ChainPoint, Error, Network, ANCESTOR_TIMES, U256
 const DEPTH: u32 = 6;
 const DELAY: u64 = 60;
 const PATIENCE: u64 = 10;
+const STEPS: u32 = 8;
 const START: Momentum = Momentum {
     height: 5_000,
     time: 1_400_000_000,
@@ -27,14 +28,18 @@ fn client() -> (Client, Mined) {
     client_with(DEPTH)
 }
 
-fn client_with(depth: u32) -> (Client, Mined) {
-    let genesis = ChainPoint::genesis(Network::Regtest);
-    let rules = Rules {
+fn rules_with(depth: u32) -> Rules {
+    Rules {
         network: Network::Regtest,
         depth,
         delay: DELAY,
         patience: PATIENCE,
-    };
+        steps: STEPS,
+    }
+}
+
+fn client_with(depth: u32) -> (Client, Mined) {
+    let genesis = ChainPoint::genesis(Network::Regtest);
     let block = Mined {
         hash: genesis.hash,
         parent: [0; 32],
@@ -44,7 +49,13 @@ fn client_with(depth: u32) -> (Client, Mined) {
         works: true,
     };
     let below = [genesis.time; ANCESTOR_TIMES];
-    let client = LightClient::new(rules, genesis, below, START.height, Kept::default());
+    let client = LightClient::new(
+        rules_with(depth),
+        genesis,
+        below,
+        START.height,
+        Kept::default(),
+    );
     (client, block)
 }
 
@@ -93,9 +104,11 @@ fn a_private_branch_waits_until_the_public_chain_can_answer() {
     // The blocks below the fork settled long before, so they stay.
     assert_eq!(client.root().height, 0);
     pass(&mut client, 65, 124);
-    assert_eq!((client.root().height, client.store().blocks()), (4, 5));
+    assert_eq!(client.root().height, 4);
     assert_eq!(client.deep_for(4, DEPTH), Some(Depth::Final));
-    // The private branch is gone, so nobody can bring it back.
+    // Five public and four private blocks lie above the root, but nobody can go
+    // on with the private branch.
+    assert_eq!(client.store().blocks(), 9);
     let more = branch(&private[5], 20, &mut random);
     let refused = relay(&mut client, &more, after(125));
     assert_eq!(refused, Err(Refusal::UnknownParent));
@@ -205,6 +218,7 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
         depth: 7,
         delay: 2,
         patience: 1,
+        steps: STEPS,
     };
     let now = |height| Momentum {
         height,
@@ -291,17 +305,14 @@ fn a_client_with_a_later_root_keeps_the_same_bounds() {
     let (mut client, genesis) = client();
     let blocks = branch(&genesis, 20, &mut random);
     relay(&mut client, &blocks, after(0)).unwrap();
-    pass(&mut client, 1, DELAY);
+    // The root needs two inputs for its fifteen blocks.
+    let settled = after(DELAY + 1);
+    pass(&mut client, 1, DELAY + 1);
     let root = *client.root();
     assert_eq!(root.height, 15);
     let below = core::array::from_fn(|index| blocks[4 + index].time);
-    let rules = Rules {
-        network: Network::Regtest,
-        depth: DEPTH,
-        delay: DELAY,
-        patience: PATIENCE,
-    };
-    let mut later = LightClient::new(rules, root, below, START.height + DELAY, Kept::default());
+    let rules = rules_with(DEPTH);
+    let mut later = LightClient::new(rules, root, below, settled.height, Kept::default());
     // The root is block 15, so the median of its eleven times is block 10's.
     for (time, expected) in [
         (blocks[9].time, Err(Refusal::TimeTooOld)),
@@ -309,7 +320,7 @@ fn a_client_with_a_later_root_keeps_the_same_bounds() {
     ] {
         let block = mine(&blocks[14], time, true, &mut random);
         for client in [&mut client, &mut later] {
-            assert_eq!(relay(client, &[block], after(DELAY)), expected);
+            assert_eq!(relay(client, &[block], settled), expected);
         }
     }
 }
@@ -322,12 +333,7 @@ fn an_ordinary_block_touches_five_values_at_any_depth() {
         let mut random = Random::new(u64::from(depth));
         let (mut client, genesis) = client_with(depth);
         let blocks = branch(&genesis, depth as usize + 30, &mut random);
-        let rules = Rules {
-            network: Network::Regtest,
-            depth,
-            delay: DELAY,
-            patience: PATIENCE,
-        };
+        let rules = rules_with(depth);
         let (first, later) = blocks.split_at(depth as usize + 10);
         relay(&mut client, first, after(0)).unwrap();
         for (index, block) in later.iter().enumerate() {
@@ -352,5 +358,39 @@ fn an_ordinary_block_touches_five_values_at_any_depth() {
         assert!(client.hash_at(height).is_some());
         assert!(client.deep_for(height, 3).is_some());
         assert_eq!(client.store().touched(), (3, 0), "depth {depth}");
+    }
+}
+
+/// A domain bounds the work of an input, so none may have to go through a whole
+/// branch, neither when it takes the lead nor when the root passes it.
+#[test]
+fn no_input_works_for_a_whole_branch() {
+    let mut random = Random::new(9);
+    let (mut client, genesis) = client_with(200);
+    let next = |client: &Client| {
+        let store = client.store().afresh();
+        LightClient::open(rules_with(200), store).unwrap()
+    };
+    let first = branch(&genesis, 300, &mut random);
+    let heavier = branch(&genesis, 301, &mut random);
+    for piece in first.chunks(20).chain(heavier.chunks(20)) {
+        client = next(&client);
+        relay(&mut client, piece, after(0)).unwrap();
+        // The new heights, their parent's, the first of the branch, those that
+        // the root asks for, and the head.
+        assert!(client.store().touched().0 <= piece.len() + 5);
+    }
+    assert_eq!(client.tip().hash, heavier[300].hash);
+    for momentum in 1..DELAY {
+        client.tick(after(momentum));
+    }
+    // The first 102 of 301 blocks are 200 deep, all at the same moment.
+    for input in 0..13 {
+        client = next(&client);
+        client.tick(after(DELAY + input));
+        assert_eq!(client.root().height, 102.min(8 * (input as u32 + 1)));
+        // The head, and for each step its height and the one that is deep
+        // enough above it.
+        assert!(client.store().touched().0 <= 1 + 2 * STEPS as usize);
     }
 }

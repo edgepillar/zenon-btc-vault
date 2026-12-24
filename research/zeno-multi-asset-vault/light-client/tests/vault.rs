@@ -28,6 +28,7 @@ const RULES: Rules = Rules {
     depth: 20,
     delay: 60,
     patience: 10,
+    steps: 8,
 };
 
 type Bitcoin = LightClient<Kept>;
@@ -266,7 +267,7 @@ fn a_refund_that_the_root_has_passed_still_counts() {
         chain.mine_empty(30, 0);
         let known = domain.bitcoin.tip().height;
         domain.relay(&chain, known).unwrap();
-        domain.pass(60);
+        domain.pass(70);
     }
     assert!(domain.bitcoin.root().height > 100);
     assert_eq!(domain.deliver(&chain, &refund), Ok(()));
