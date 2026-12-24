@@ -32,7 +32,9 @@
 // If the vault's state has changed since the round read it, another call
 // came first, such as another relayer's finalization of the same proposal:
 // the round records the lost race and the next round starts at once, with
-// no alert. A revert that the state does not explain fails the round.
+// no alert. A revert that the state does not explain fails the round. A
+// relayer that stands by leaves the others each call that can wait for some
+// Momentums, so it seldom pays for a call that another one has made.
 
 export interface Proposal {
   height: number
@@ -233,6 +235,10 @@ export interface RelayOptions {
   stopped?: () => boolean
   // Raises `storage` while the vault has fewer bytes of storage quota left.
   storageAlert?: number
+  // For a relayer that stands by for others: how many Momentums it leaves them
+  // each call that can wait. It answers a foreign chain at once. Raises
+  // `stepped-in` once it makes such a call itself, until another one does.
+  standby?: number
 }
 
 const SUBMITS: ReadonlySet<ActionKind> = new Set(["advance", "replace", "queue", "overtake", "finalize", "renew"])
@@ -353,6 +359,13 @@ export function usable({ maxHeaders, depth, delay, life }: VaultParameters): boo
     && depth + KEPT <= maxHeaders && maxHeaders < 2_016 && delay < life
 }
 
+// Whether a relayer can leave its calls to others for so many Momentums. A
+// proposal gets too old for a finalization `life` Momentums after it came, so
+// a standby takes at most half of the time from the delay's end to that.
+export function canStandBy(standby: number, { delay, life }: VaultParameters): boolean {
+  return Number.isSafeInteger(standby) && standby > 0 && 2 * standby <= life - delay
+}
+
 // Whether two reads show the same proposals.
 function sameProposals(a: VaultView, b: VaultView): boolean {
   return a.proposals.length === b.proposals.length && a.proposals.every((proposal, index) => {
@@ -390,6 +403,10 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   if (storageAlert !== undefined && !(Number.isSafeInteger(storageAlert) && storageAlert > 0)) {
     throw new Error("A storage alert needs a positive number of bytes")
   }
+  const { standby } = options
+  if (standby !== undefined && !canStandBy(standby, vault)) {
+    throw new Error("A standby waits from one Momentum to half the time from a proposal's delay to its age limit")
+  }
   const now = options.now ?? Date.now
   const deadline = now() + options.timeoutMs
   const rounds: Round[] = []
@@ -402,6 +419,10 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
   // keeps failing, an answer past a spent budget included, cannot spend gas
   // every interval.
   let refused: { view: VaultView; evidence: string | null; message: string; quota?: string } | undefined
+  // The call that a standby leaves to the others, since which Momentum, and
+  // whether it has made that call itself or, before, the last one.
+  let due: { action: ActionKind; view: VaultView; since: bigint; own: boolean } | undefined
+  let steppedIn = false
   const left = (view: VaultView) => view.quota === undefined ? 0 : view.quota.purchased - view.quota.used
   const repeats = (view: VaultView, call: Decision) => refused !== undefined && sameState(view, refused.view) &&
     call.evidence === refused.evidence && view.momentum < refused.view.momentum + RETRY_MOMENTUMS &&
@@ -465,6 +486,23 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
           submitted = ANSWERS.has(decision.action) || lagging(decision, view, vault.maxHeaders)
         }
       }
+      if (due !== undefined && !sameState(view, due.view)) {
+        steppedIn = due.own
+        due = undefined
+      }
+      // The Momentum at which a standby makes the call itself.
+      let stepsInAt: bigint | undefined
+      if (submitted && standby !== undefined && !ANSWERS.has(decision.action) && !lagging(decision, view, vault.maxHeaders)) {
+        if (due?.action !== decision.action) due = { action: decision.action, view, since: view.momentum, own: false }
+        if (view.momentum < due.since + BigInt(standby)) {
+          stepsInAt = due.since + BigInt(standby)
+          submitted = false
+        } else {
+          due.own = true
+          steppedIn = true
+        }
+      }
+      if (steppedIn) current.set("stepped-in", `No other relayer has made a call that was due for ${standby} Momentums`)
       let gasUsed: number | null = null
       let lostRace: string | undefined
       // A vault whose storage quota is used up refuses each call that writes
@@ -531,6 +569,7 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
           }
         }
         if (typeof gas === "number") gasUsed = gas
+        if (lostRace !== undefined && due !== undefined) due.own = false
         if (budget !== undefined && lostRace === undefined) {
           if (gasUsed === null) throw new Error("The submission did not report its gas")
           budget.spent.push({ at: now(), gas: gasUsed })
@@ -574,6 +613,8 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
       } else if (!submitted && closed?.until !== undefined) {
         // Whoever calls first when Settlement takes calls again can decide.
         await io.waitForMomentum(closed.until, Math.min(options.intervalMs, left))
+      } else if (stepsInAt !== undefined) {
+        await io.waitForMomentum(stepsInAt, Math.min(options.intervalMs, left))
       } else if (!submitted) {
         await io.sleep(Math.min(options.intervalMs, left))
       }

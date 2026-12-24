@@ -43,7 +43,7 @@ test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
   // A mainnet deployment's vault, as `registrar-spv.md` prices it.
   const parameters = { maxHeaders: 1_700, depth: 576, delay: 360, life: 720 }
-  const deep = { ...CONFIG, vault: { ...CONFIG.vault, parameters }, plasmaLimit: "100000000" }
+  const deep = { ...CONFIG, vault: { ...CONFIG.vault, parameters }, plasmaLimit: "100000000", standby: 180 }
   assert.deepEqual(parseConfig(JSON.stringify(deep)), deep)
   for (const firstCheckpoint of [0, 870_048, 0xffff_ffff]) {
     const later = { ...CONFIG, vault: { ...CONFIG.vault, firstCheckpoint } }
@@ -83,6 +83,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ storageAlert: 0 }, /storage alert/],
     [{ storageAlert: 1.5 }, /storage alert/],
     [{ storageAlert: "8640" }, /storage alert/],
+    [{ standby: 0 }, /stand by/],
+    [{ standby: 16 }, /stand by for more than 15 Momentums/],
   ]
   for (const [change, message] of broken) {
     assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), configError(message))

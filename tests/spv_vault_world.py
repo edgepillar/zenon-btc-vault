@@ -220,9 +220,10 @@ class Vault:
 class Relayer:
     """An operator's relayer: the loop in one process after another, with an account, nodes and options of its own."""
 
-    def __init__(self, world, account, nodes, interval, refresh, budget=None, storage_alert=None):
+    def __init__(self, world, account, nodes, interval, refresh, storage_alert=None):
         self.world, self.account, self.nodes, self.interval, self.refresh = world, account, nodes, interval, refresh
-        self.budget, self.storage_alert = budget, storage_alert
+        # Its budget, and how many Momentums it leaves a call that can wait to another relayer, if it does.
+        self.budget, self.standby, self.storage_alert = None, None, storage_alert
         self.loop, self.restarts, self.since = None, 0, None
         self.alerts, self.late_since, self.longest_wait = [], None, 0
 
@@ -253,6 +254,8 @@ class Relayer:
             options["budget"] = self.budget
         if self.storage_alert is not None:
             options["storageAlert"] = self.storage_alert
+        if self.standby is not None:
+            options["standby"] = self.standby
         self.loop = subprocess.Popen(["node", "--no-warnings", str(LOOP), json.dumps(options)], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, text=True)
         world.go_on(self.run(self.loop))
@@ -409,8 +412,9 @@ class Relayed:
         """Nobody disturbs any more, and the checkpoint follows the chain to its end. A spent budget withholds the
         calls only until the tip lies `edge` blocks above the checkpoint."""
         moves = ceil((self.public.tip - self.read["checkpoint"]) / KEPT)
-        reaction = max(relayer.reaction for relayer in self.relayers)
-        end = self.now + 1_200 + (self.parameters.delay * MOMENTUM + 2 * reaction) * moves
+        # What the two calls of a move take, with the delay between them.
+        calls = 2 * max(relayer.reaction + MOMENTUM * (relayer.standby or 0) for relayer in self.relayers)
+        end = self.now + 1_200 + (self.parameters.delay * MOMENTUM + calls) * moves
         while self.now < end:
             self.step()
         behind = self.public.tip - self.parameters.depth - self.read["checkpoint"]
@@ -440,6 +444,8 @@ class World(Relayed):
         self.private, self.forked, self.ahead = self.public.fork(shared), shared, 3
         accounts = self.random.choice([[RELAYER], [RELAYER], [RELAYER, SECOND]])
         self.relayers = [self.relayer(account) for account in accounts]
+        if len(accounts) > 1:
+            self.relayers[1].standby = self.random.choice([None, 6, 15])
         # The miner's luck lasts until its proposal would need less than the relayer to become the checkpoint.
         self.luck = CHECKPOINT_DELAY * MOMENTUM - max(relayer.reaction for relayer in self.relayers) - 20
         self.rival_since, self.out_of_luck, self.quiet = None, False, False
@@ -739,6 +745,7 @@ def main():
         for relayer in world.relayers:
             calls = world.calls[relayer.account]
             print(f"  the {world.names[relayer.account]}: interval {relayer.interval} s, refresh {relayer.refresh}, "
+                  f"{f'standby {relayer.standby}, ' if relayer.standby else ''}"
                   f"{len(relayer.nodes)} nodes, {relayer.restarts} restarts, {len(calls)} calls with "
                   f"{sum(gas for *_, gas in calls) / 1e6:.0f} M gas, of which "
                   f"{sum(gas for _, status, gas in calls if status != 'SUCCESS') / 1e6:.0f} M in "

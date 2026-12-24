@@ -828,6 +828,66 @@ test("raises the alerts that a failed round found", async () => {
   ])
 })
 
+test("leaves a call that can wait to the others while it stands by", async () => {
+  // A new block moves the call's target but not the time at which it is due.
+  // The others miss that call and make the next one.
+  const proposals = [{ height: 114, hash: HASH, momentum: 314n }]
+  const next = view({ checkpoint: 114, momentum: 350n })
+  const { io, events } = scripted(
+    [view(), view({ momentum: 306n }), view({ momentum: 312n }), view({ proposals, momentum: 317n }),
+      view({ proposals, momentum: 344n }), next],
+    [decision("advance"), decision("advance", { checkpoint: 114 }), decision("advance", { checkpoint: 114 }),
+      decision("wait", { checkpoint: 114, wakeAt: "344" }), decision("finalize", { checkpoint: 114 }), decision("idle")],
+  )
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "idle",
+  })
+  const alert = "stepped-in: No other relayer has made a call that was due for 12 Momentums"
+  assert.deepEqual(events, [
+    "wait 312", "wait 312", "submit advance_checkpoint 114", `raised ${alert}`, "wait 344", "wait 356", `cleared ${alert}`,
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.alerts.length]), [
+    ["advance", 0], ["advance", 0], ["advance", 1], ["wait", 1], ["finalize", 1], ["idle", 0],
+  ])
+})
+
+test("takes a race that it lost while it steps in for another's call", async () => {
+  const { io, events } = scripted(
+    [view(), view({ momentum: 312n }), view({ checkpoint: 97 }), view({ checkpoint: 97 })],
+    [decision("advance"), decision("advance"), decision("idle")])
+  io.submit = async () => { throw new RevertedCall("advance_checkpoint", "REVERT", 28, 7) }
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "idle" })
+  assert.deepEqual(events.map((event) => event.split(":")[0]), ["wait 312", "raised stepped-in", "cleared stepped-in"])
+})
+
+test("tries a call that the vault refused as before while it stands by", async () => {
+  // The state stays the same, so the call stays due and the failure raised.
+  const { io, events } = scripted(
+    [view(), view({ momentum: 312n }), view({ momentum: 313n }), view({ momentum: 314n }), view({ momentum: 315n })],
+    [decision("advance"), decision("advance"), decision("advance"), decision("advance")])
+  io.submit = async () => { throw new RevertedCall("advance_checkpoint", "REVERT", 28, 7) }
+  let rounds = 0
+  await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, keepRunning: true, until: () => false, stopped: () => ++rounds > 4,
+  })
+  assert.deepEqual(events.map((event) => event.split(":")[0]), [
+    "wait 312", "raised stepped-in", "raised round-failed", "sleep 5000", "sleep 5000", "sleep 5000",
+  ])
+})
+
+test("answers at once while it stands by, and moves a checkpoint that lies far behind", async () => {
+  const nodes = [{ node: 1, status: "connected" as const, tip: 96 + EDGE, chosen: true }]
+  for (const call of [decision("overtake"), decision("replace"), decision("advance", { nodes })]) {
+    const { io, events } = scripted([view()], [call])
+    await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 15, until: () => true })
+    assert.deepEqual(events, ["submit advance_checkpoint 113"])
+  }
+  for (const standby of [0, 1.5, 16]) {
+    const options = { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby, until: () => true }
+    await assert.rejects(relay(scripted([], []).io, options), /A standby waits/)
+  }
+})
+
 test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {
   const malformed = scripted([view()], [decision("advance", { evidence: null })])
   await assert.rejects(
