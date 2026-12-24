@@ -1,13 +1,93 @@
 # Devnet runs of the SPV-checked vault
 
-Each run of the `spv-vault-devnet` mode of the
-[release workflow](../../.github/workflows/zeno-release-e2e.yml), as
-[`registrar-spv.md`](registrar-spv.md#devnet-run) describes the flow and
-numbers its steps. The first entry describes the run at `d860a33` and its receipt in full; each later
-entry gives what changed from the run before it. The design note keeps the
-latest run's gas for each call. The
+Each run of the flow that [`registrar-spv.md`](registrar-spv.md#devnet-run)
+describes and whose steps it numbers. Since 23 December 2026 the flow has a
+[workflow](../../.github/workflows/spv-devnet.yml) of its own and runs on the
+Zeno sources that [`upstream.sh`](upstream.sh) pins. Before, a mode of the
+[release workflow](../../.github/workflows/zeno-release-e2e.yml) ran it on an
+older devnet. The design note keeps the latest run's gas for each call. The
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive)
 keeps the cited runs' logs and receipts.
+
+## On the newer sources
+
+The run at `bbb3ac8` passed. The flow took 116 minutes once the devnet was up.
+It deployed the module with code hash `4244b794…` twice, at inputs 0 and 22.
+That is the artifact that the executor tests in the same job had run, and the
+hash that `code-hash.txt` records. The table lists every checkpoint that was
+proposed for the first vault. For the relayer's calls it gives the Momentum of
+the round, and they landed a few Momentums later:
+
+| Block | Proposed at Momentum | By | Then |
+| ---: | ---: | --- | --- |
+| 48 | 101 | The flow | Finalized after its delay |
+| 96 | 266 | The flow | Too old at 351, so its finalization started a second delay. Finalized at 382 |
+| 113 | 397 | The relayer's first run, which the flow then killed | Finalized by the second run at 427 |
+| 114 | 439 | The second run | Finalized at 469 |
+| 115 | 495 | The miner | Replaced by the third run at 505 |
+| 116 | 506 | The third run | Finalized by the fourth run at 546 |
+| 117 | 557 | The miner, before a pause | Settlement took no calls from 568 to 619. The miner's finalization at 620 only started a second delay, and the fifth run replaced the block at 629 |
+| 119 | 630 | The fifth run | Finalized at 660 |
+| 120 | 671 | The miner, while nobody settled | Replaced by the sixth run at 675, which saw it in the operator's own executor |
+| 122 | about 678 | The sixth run | Finalized at 706, while Settlement still held block 119 |
+| 170 | 733 | The seventh run, over 367 headers | It still waited when the flow ended |
+
+The first instance of the relayer ran seven times, and its runs started with 0,
+3, 6, 7, 8, 10 and 12 calls in its budget. Its 13 calls used 45,419,566 gas. It
+raised `node-2-failed` in each of its first three runs, whose second node was
+down, and `gateway` and `unsettled` during the outage. The second instance moved
+the second vault's checkpoint to block 96 in four calls with 23,466,117 gas. It
+raised `storage` and `funds` in its first round, and both cleared once the flow
+had bought quota and sent it ZNN, which it received itself. The webhook got 11
+requests and took 10 alerts, since it refused the failure unit's first attempt.
+
+The other depositor's program recorded its refund at input 18 and claimed it at
+input 20. The flow killed it then and started it again. The second run waited
+out the claim's delay and had the deposit paid out at input 26. The domain's
+executor relayed and released it, and it reached the owner's account.
+
+While the seventh run sent its long call, three accounts kept the network busy.
+The price of plasma was 3.11 times the lowest one when the call was in, and the
+block that finished the payload paid 184,130 plasma where the lowest price is
+56,852.
+
+[Devnet run at `bbb3ac8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952/job/159114108899)
+
+The flow does more here than on the older devnet:
+
+- A proposal that has waited for more than 60 Momentums waits a second delay, as
+  that of block 96 does here.
+- Settlement pauses while a miner's proposal waits. The contract of the older
+  runs would have let the miner's block become the checkpoint right after such a
+  pause.
+- The domain's only executor stops, and the relayer goes on with one of its
+  operator's own.
+- One call carries 367 headers in two chunks. In the older runs a call held at
+  most 185.
+- A second deposit goes to another account, whose program gets its refund.
+- The network gets busy while the relayer sends its longest call.
+- Each instance of the relayer gives a sign of life about once a minute, and the
+  flow counts them at the end.
+
+It came to that in steps, and each of these runs passed:
+
+| Run | Minutes | What was new |
+| --- | ---: | --- |
+| [`c776e3e`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51461653593/job/159028254433) | 110 | The outage with the operator's own executor, which follows the domain's batches afterwards. The pause and the call in two chunks came in the days before |
+| [`ce67246`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51462653833/job/159031632556) | 112 | The alert `funds`, and payments that the relayer's service receives itself |
+| [`7646a97`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51470856737/job/159059364775) | 115 | The second deposit and its owner's program |
+| [`62c1a35`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51477222549/job/159080768518) | 116 | That program finds the refund by its unspent output |
+| [`f9f642b`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51478663052/job/159085555839) | 115 | The busy network, whose price the relayer pays |
+
+[One attempt before them](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51436360131/job/158942075388)
+stopped at its last check. The operator's executor carried the name of the
+pillar that settles the domain. It had cut three batches of its own during the
+outage, and halted when that pillar settled the same calls in one.
+
+## On the older devnet
+
+The first entry describes the run at `d860a33` and its receipt in full. Each
+later entry gives what changed from the run before it.
 
 The run passed at `d860a33`; the flow took 83 minutes once the devnet was
 up. It deployed the module with code hash `0250b007…`, the artifact that the
@@ -131,21 +211,20 @@ itself. Until `ede64f9` the second vault's four calls changed by as much as
 the first vault's calls with as many headers, and at `c49a226` they had
 used the same gas as at `616cdc8`, so the quota it had left did not change
 their cost.
-[`spv-devnet-receipt.json`](spv-devnet-receipt.json) is the run's receipt. It
-holds each call's send hash, input index, batch, gas and evidence size, the
-proposals and their Momentums, the proven checkpoint reads, the claim's
-Momentum, the L1 send and receive of the refund, each relayer round's
-Momentum, state, action, reason, gas, alerts and storage quota left, and the
-relayer's account,
-starts, exits, alerts, budget and supervisor: its unit, its credential, the
-checks before the first run, the automatic restarts and each end of the
-unit, its alert channel: the webhook's requests, its deliveries and the
-failure unit's alert, and the storage alert's limit with the first vault's
-quota at the end. For the second vault it holds the contract, its
-deployment's input index, its checkpoint and kept hashes, the quota it was
-bought, its quota before and after the purchase, and the second instance's
-unit, account, refresh and polling intervals, start, exit, end, budget,
-alerts, calls and rounds.
+The run's receipt, like the latest one's in
+[`spv-devnet-receipt.json`](spv-devnet-receipt.json), holds each call's send
+hash, input index, batch, gas and evidence size, the proposals and their
+Momentums, the proven checkpoint reads, the claim's Momentum, the L1 send and
+receive of the refund, each relayer round's Momentum, state, action, reason,
+gas, alerts and storage quota left, and the relayer's account, starts, exits,
+alerts, budget and supervisor: its unit, its credential, the checks before the
+first run, the automatic restarts and each end of the unit, its alert channel:
+the webhook's requests, its deliveries and the failure unit's alert, and the
+storage alert's limit with the first vault's quota at the end. For the second
+vault it holds the contract, its deployment's input index, its checkpoint and
+kept hashes, the quota it was bought, its quota before and after the purchase,
+and the second instance's unit, account, refresh and polling intervals, start,
+exit, end, budget, alerts, calls and rounds.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/50388182860/job/155458738894)
 
 A run at `979501b`, where the relayer reads the vault after each interval

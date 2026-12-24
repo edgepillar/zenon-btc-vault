@@ -154,6 +154,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-23-mainnet-headers.json":
         ("f8fdce06c54ac6a0444817e88af6eb7983600e60bc40b54454f122655b8e43d8",
          "manifest-2026-12-23-mainnet-headers.json", "SHA256SUMS-2026-12-23-mainnet-headers"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-spv-newer-devnet.json":
+        ("114fe9f978aad69e6a32a2224a116f1a2952033d61e0a39d00c7bc928e9061c1",
+         "manifest-2026-12-24-spv-newer-devnet.json", "SHA256SUMS-2026-12-24-spv-newer-devnet"),
 }
 
 
