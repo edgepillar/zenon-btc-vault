@@ -1,4 +1,5 @@
-"""Checks that the guide for reviewers of the SPV vault names code, tests, files and sections that exist."""
+"""Checks that the guide for reviewers of the SPV vault names code, tests, files and sections that exist, and that the
+links of the page for whoever runs a vault lead somewhere too."""
 
 from pathlib import Path
 import re
@@ -24,7 +25,8 @@ class GuideTests(unittest.TestCase):
                 self.assertRegex(sources, rf"#\[test\]\n(?:\s*#\[.*\n)*\s*fn {name}\(")
 
     def test_its_links_lead_to_files_and_sections(self):
-        for target, section in re.findall(r"\]\((?!https:)([^)#]+)(?:#([\w-]+))?\)", GUIDE):
+        pages = GUIDE + (VAULT / "spv-operating.md").read_text(encoding="utf-8")
+        for target, section in re.findall(r"\]\((?!https:)([^)#]+)(?:#([\w-]+))?\)", pages):
             path = VAULT / target
             self.assertTrue(path.exists(), target)
             if section:
