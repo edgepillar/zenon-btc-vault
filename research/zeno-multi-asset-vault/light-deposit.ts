@@ -1,0 +1,109 @@
+// Hands a deposit over to the vault that holds a Bitcoin light client, as a process of its own. It says what the owner's
+// Bitcoin wallet has to pay, and once the wallet has made that transaction and the configuration names it, it waits
+// until the client in the vault has held the transaction's block deep enough for long enough, and then registers the
+// deposit with the proof of its funding. `vault_evidence.light_owner` decides each step, and light-owner.ts has the
+// rest.
+//
+// It starts only with the module that the configuration names, which nobody may be able to change. The bitcoin goes out
+// only to a vault whose client follows the node's chain and that somebody keeps running. The owner alone can take it
+// back after the CSV delay, with the refund key.
+//
+// It ends with 0 once the vault holds the deposit, or before the transaction is there, once it has said what to pay.
+//
+//   tsx light-deposit.ts deposit.json
+import { chainId } from "zeno-client"
+import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
+import { checkLightOwner, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
+import { ConfigError, isInteger, isText } from "./spv-client.js"
+import { follow, isHash, open, runProgram } from "./spv-owner.js"
+
+export interface LightDepositConfig extends LightOwnerConfig {
+  // codeHash is the hash of the module that the owner has reviewed.
+  vault: LightOwnerConfig["vault"] & { codeHash: string }
+  // The name of the domain's network, from which its chain ID follows.
+  network: string
+  deposit: {
+    asset: "ZNN" | "QSR"
+    // In the asset's smallest unit, and in satoshis: the vault takes one unit for each satoshi.
+    amount: number
+    // The payout's Taproot program, the key that takes the bitcoin back, and the key of its cooperative release, all
+    // x-only and in hex.
+    recipient: string
+    refundKey: string
+    cooperativeKey: string
+    // The transaction that pays for it, as Bitcoin Core shows its txid, once the owner's wallet has made it.
+    txid?: string
+  }
+}
+
+interface Step extends LightStep {
+  outputKey: string
+  // What the owner's wallet has to pay, as Bitcoin Core's `send` takes it.
+  payment: { outputs: Record<string, string>[]; options: Record<string, number> } | null
+}
+
+const TOKENS = { ZNN: ZNN_ZTS, QSR: QSR_ZTS }
+
+function fail(message: string): never {
+  throw new ConfigError(`The deposit's configuration ${message}`)
+}
+
+// Checks the configuration's shape and ranges.
+export function parseDepositConfig(text: string): LightDepositConfig {
+  const config = JSON.parse(text) as LightDepositConfig
+  if (typeof config !== "object" || config === null) fail("is not an object")
+  checkLightOwner(config, fail)
+  const { vault: { codeHash }, deposit } = config
+  if (!isHash(codeHash)) fail("needs the hash of the vault's module")
+  if (!isText(config.network)) fail("needs the name of the domain's network")
+  if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 330)) {
+    fail("needs the deposit's asset, ZNN or QSR, and its amount, at least 330 satoshis")
+  }
+  if (![deposit.recipient, deposit.refundKey, deposit.cooperativeKey].every(isHash) || deposit.refundKey === deposit.cooperativeKey) {
+    fail("needs the payout's recipient, the refund key and another cooperative key")
+  }
+  if (deposit.txid !== undefined && !isHash(deposit.txid)) fail("needs the transaction's txid, or none before there is one")
+  return config
+}
+
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+
+async function main(configPath: string): Promise<void> {
+  const { config, key, client } = await open(configPath, parseDepositConfig)
+  const { vault: { contract, codeHash }, deposit } = config
+  const chain = chainId(config.network).toString()
+  if (await client.chain() !== chain) throw new ConfigError(`The gateway's domain is not on the network ${config.network}`)
+  const module = await client.module()
+  if (module.codeHash !== codeHash || !module.immutable) {
+    throw new ConfigError(`The contract ${contract} has another module, or one that its owner can change`)
+  }
+  const token = TOKENS[deposit.asset]
+  const terms = {
+    chain, contract, owner: hex(key.address.getBytes()), asset: settlement.assetIdFromZts(token).toString(),
+    amount: deposit.amount, recipient: deposit.recipient, refundKey: deposit.refundKey, cooperativeKey: deposit.cooperativeKey,
+  }
+  const txid = deposit.txid ?? null
+  console.log("LIGHT_DEPOSIT_STARTED", JSON.stringify({ caller: key.address.toString(), contract, txid }))
+  const io = lightIO(client, config, "deposit", { terms, deposit: { txid } }, txid === null ? null : recordKey(txid))
+  const last = await follow<LightState, Step>({
+    ...io,
+    decide: async (state) => await io.decide(state) as Step,
+    pays: ({ step }) => step === "register",
+    submit: async (step) => {
+      const evidence = Buffer.from(step.evidence ?? "", "hex")
+      const amount = BigInt(deposit.amount)
+      const args = [
+        0n, key.address.toString(), ...[deposit.recipient, step.outputKey, deposit.refundKey].map((value) => Buffer.from(value, "hex")),
+        evidence,
+      ]
+      await client.call(step.method ?? "", args, evidence.length, (record) => console.log("LIGHT_DEPOSIT_CALL", JSON.stringify(record)),
+        { token, amount })
+    },
+    log: ({ step, reason }) => console.log("LIGHT_DEPOSIT_STEP", JSON.stringify({ step, reason })),
+  }, config.intervalMs)
+  client.close()
+  if (last.payment !== null) console.log("LIGHT_DEPOSIT_PAYMENT", JSON.stringify(last.payment))
+  if (last.step === "refused") throw new Error(last.reason)
+}
+
+runProgram(import.meta.url, "LIGHT_DEPOSIT", main)

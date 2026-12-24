@@ -342,7 +342,9 @@ def tx_proof(chain, txid):
             + _sized(block.transactions[0].stripped) + _sized(block.transactions[index].stripped))
 
 
-def witness_proof(chain, txid):
+def witness_proof(chain, txid, apart=False):
+    """A proof with the transaction's witnesses. With `apart` it leaves the coinbase out, for a vault that has taken it
+    in pieces."""
     height, index = chain.locate(txid)
     require(index > 0, "A witness proof cannot prove the coinbase")
     block = chain.block(height)
@@ -358,7 +360,7 @@ def witness_proof(chain, txid):
     coinbase_branch = merkle_branch([tx.txid for tx in block.transactions], 0)
     branch = merkle_branch(wtxids, index)
     return (pack(">IIB", height, index, len(branch)) + b"".join(coinbase_branch) + b"".join(branch)
-            + reserved + _sized(coinbase.stripped) + _sized(block.transactions[index].raw))
+            + reserved + _sized(b"" if apart else coinbase.stripped) + _sized(block.transactions[index].raw))
 
 
 def compact(header):
