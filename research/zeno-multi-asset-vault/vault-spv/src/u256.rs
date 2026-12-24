@@ -302,10 +302,10 @@ mod tests {
     #[test]
     fn work_is_what_rust_bitcoin_says() {
         // Every size of a target, with the least, the greatest and other words.
-        let mut word = 0x8000;
+        let mut word = 0x8000u32;
         for size in 3..=32 {
             for _ in 0..100 {
-                word = (word * 69_069 + 1) % 0x80_0000;
+                word = (word * 69 + 1) % 0x80_0000;
                 for word in [0x8000, 0x7f_ffff, word.max(0x8000)] {
                     let compact = size << 24 | word;
                     let target = U256::from_compact(compact).unwrap();
