@@ -7,9 +7,10 @@ import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
+import { ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, proven } from "./spv-client.js"
 import {
-  AlertOutbox, ConfigError, EXIT_CONFIG, Standstill, callBytes, checkpointHeight, domainView, loadKey, loadSpent, newestView, parseConfig, prepare,
-  proven, saveSpent, sendAlert, type ServiceConfig, type StateRead,
+  AlertOutbox, Standstill, callBytes, loadSpent, newestView, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
+  type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
 

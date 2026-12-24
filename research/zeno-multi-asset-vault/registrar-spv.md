@@ -32,6 +32,8 @@ public chain outgrew them within a day's pause.
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
+| Standing relayer and its service | [`spv-relayer.ts`](spv-relayer.ts), [`spv-relayer-service.ts`](spv-relayer-service.ts) |
+| The owner's refund | [`spv-refund.ts`](spv-refund.ts) |
 | Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
 | Every devnet run | [`spv-devnet-runs.md`](spv-devnet-runs.md) |
 | Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json) |
@@ -1489,9 +1491,9 @@ call. The relayer then has to do its duty in every world:
 The `spv-vault` job of every pull request's checks plays forty of them, always
 the same ones. The `first_world` option of the
 [workflow](../../.github/workflows/zeno-checks.yml) plays others from the number
-that it names on, in ten jobs: 2,500 worlds of the relayer and 500 of each of
-the contract's random tests. Each of the relayer's rules was broken once to see
-that they notice.
+that it names on, in fifteen jobs: 2,500 worlds of the relayer, 1,500 of an
+[owner's refund](#the-owners-refund) and 500 of each of the contract's random
+tests. Each of the relayer's rules was broken once to see that they notice.
 
 [`spv_vault_history.py`](../../tests/spv_vault_history.py) plays mainnet's own
 blocks. The fixtures and the worlds run on regtest, where the difficulty never
@@ -1679,6 +1681,53 @@ the failure unit's trigger, command, timeout and sandbox. In the devnet run
 below the first instance takes over the checkpoint from step 6, from its
 own account, with a one-block refresh interval and a budget of 25 million
 gas a day, and a second instance relays a second vault at the same time.
+
+### The owner's refund
+
+[`spv-refund.ts`](spv-refund.ts) gets a deposit back for its owner, who has
+taken the bitcoin back with a CSV refund. It records the refund, claims it,
+waits out the delivery delay and has the vault pay the deposit out. If a heavier
+chain moves the refund to another block, or confirms another refund of the same
+output, the program puts the record on hold, proves the refund again and claims
+again. It also claims again if a claim has run out, as one does during a long
+pause. The program keeps no state of its own. Each step follows from the vault's
+proven state and the owner's Bitcoin node, so it can be stopped at any time and
+started again. It ends with exit status 0 once the vault has paid, and the
+domain's executor then sends the deposit to the owner's account.
+
+Its configuration names the Zenon node and gateway, the vault, the owner's key
+file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
+that the owner has signed for it. [`spv-client.ts`](spv-client.ts) holds what
+the program shares with the relayer's service: the key, reads that are proven
+against one batch's root, and calls with their receipts, in chunks where they
+are longer than one send. A node with a transaction index finds the refund at
+once. One without is asked for each block's transactions, from the tip down to
+the deposit's block.
+
+[`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
+names a call only if the vault takes it in the state that it was given. Above
+the checkpoint a refund needs its confirmations and their work within the
+headers that one call carries, and the node's chain has to pass the vault's fork
+choice. A delivery also waits for the claim's delay, after a move of the
+checkpoint and after a reorganization, and until the vault's best tip lies on
+the node's chain, which the standing relayer sees to. Below the checkpoint none
+of that matters, and the program proves the refund through header links. A call
+that fails has therefore lost a race, and the program does not send it again
+before something has changed.
+
+[`test_spv_refund.py`](../../tests/test_spv_refund.py) checks each step on
+Bitcoin Core's blocks, where the evidence has to equal the contract tests'
+arguments byte for byte. [`spv-refund.test.ts`](spv-refund.test.ts) checks the
+loop with scripted reads.
+[`spv_refund_world.py`](../../tests/spv_refund_world.py) plays the decisions
+against the contract in the random worlds of the relayer, which runs beside
+them. The public chain comes to hold the refund. The miner's branch may hold it
+in another block, or another refund of the deposit, and strangers take every
+step with it that is open to anyone. The owner's node lags and fails, and
+Settlement pauses. The deposit goes out only for the block that the public chain
+holds, no call of the owner fails unless something changed before it landed, and
+once the others stop the owner is paid. The `spv-vault` job plays twenty of
+these worlds, always the same ones, and `first_world` plays others.
 
 ### Devnet run
 

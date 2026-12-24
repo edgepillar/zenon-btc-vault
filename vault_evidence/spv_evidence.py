@@ -296,6 +296,10 @@ class Chain:
         raise LookupError("The transaction is not in the loaded blocks")
 
 
+class NotInBlocks(LookupError):
+    """The transaction is in none of the blocks that were looked through."""
+
+
 def find_transaction(rpc, txid, low, end):
     """The height of the block from `low` to `end` on the node's active chain
     that holds `txid`. A node with a transaction index names the block;
@@ -312,11 +316,11 @@ def find_transaction(rpc, txid, low, end):
             if low <= header["height"] <= end:
                 return header["height"]
             if header["height"] < low:
-                raise LookupError("The transaction is below the loaded blocks")
+                raise NotInBlocks("The transaction is below the loaded blocks")
     for height in range(end, low - 1, -1):
         if shown in rpc.call("getblock", rpc.call("getblockhash", height), 1)["tx"]:
             return height
-    raise LookupError("The transaction is not in the loaded blocks")
+    raise NotInBlocks("The transaction is not in the loaded blocks")
 
 
 def _sized(data):

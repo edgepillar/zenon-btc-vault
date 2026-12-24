@@ -229,6 +229,7 @@ class Relayed:
         # The Momentum at which a pause ends by itself, if Settlement names one, and whether the last view said that
         # Settlement takes no calls.
         self.until, self.told = None, False
+        self.names = {RELAYER: "relayer", STRANGER: "stranger", OWNER: "forger"}
 
     @property
     def edge(self):
@@ -274,7 +275,7 @@ class Relayed:
         self.calls[sender].append((method, receipt["status"], receipt["gasUsed"]))
         if receipt["status"] == "SUCCESS":
             before, self.read = self.read, self.vault.view()
-            self.note({RELAYER: "relayer", STRANGER: "stranger", OWNER: "forger"}[sender], method, "->",
+            self.note(self.names[sender], method, "->",
                       "checkpoint", self.read["checkpoint"], "proposals", [p["height"] for p in self.read["proposals"]],
                       "best", self.best_height(), "" if before["bestHash"] == self.read["bestHash"] else "new")
             self.check()
@@ -387,11 +388,15 @@ class Relayed:
 
 
 class World(Relayed):
-    def __init__(self, seed, program, directory):
-        self.fixture, vault = Fixture(), Vault(program, directory)
+    # Who tries to get the refund that the miner's branch holds.
+    forging = OWNER
+
+    def __init__(self, seed, program, directory, fixture=None):
+        self.fixture, vault = fixture or Fixture(), Vault(program, directory)
         vault.admit(self.fixture)
-        super().__init__(seed, vault, Branch(self.fixture.blocks), shared=8)
-        self.private, self.forked, self.ahead = self.public.fork(8), 8, 3
+        shared = len(self.fixture.blocks) - 1
+        super().__init__(seed, vault, Branch(self.fixture.blocks), shared)
+        self.private, self.forked, self.ahead = self.public.fork(shared), shared, 3
         self.nodes = [Node(self) for _ in range(self.random.choice([1, 2, 3]))]
         self.interval, self.refresh = self.random.choice([30, 60, 120]), self.random.choice([1, 8, 48])
         # The miner's luck lasts until its proposal would need less than the relayer to become the checkpoint.
@@ -448,7 +453,7 @@ class World(Relayed):
         if self.rival_since is not None:
             return
         depth = self.random.randrange(1, self.random.choice([4, 7, 14, 14]))
-        self.private = self.public.fork(max(self.read["checkpoint"], 8, self.shown() - depth))
+        self.private = self.public.fork(max(self.read["checkpoint"], self.shared, self.shown() - depth))
         self.forked, self.ahead = self.private.tip, self.random.choice([1, 3, 9])
         self.note("the miner forks at", self.forked, "below the public tip", self.public.tip)
 
@@ -489,11 +494,14 @@ class World(Relayed):
         return not self.public.holds(bytes.fromhex(self.read["bestHash"]), self.best_height())
 
     def check(self):
+        self.check_checkpoint()
+        assert self.vault.refund_leaf(0x0c) is None, "a forged refund went out"
+
+    def check_checkpoint(self):
         checkpoint = self.read["checkpoint"]
         if checkpoint:
             assert self.public.holds(bytes.fromhex(self.read["checkpointHash"]), checkpoint), \
                 f"the checkpoint {checkpoint} left the public chain"
-        assert self.vault.refund_leaf(0x0c) is None, "a forged refund went out"
 
     def pause(self):
         """Settlement takes no calls for longer than a claim lives. The miner knows when that begins and ends. It
@@ -581,7 +589,7 @@ class World(Relayed):
             step = "claim" if old else "approve"
         outpoint = self.vault.txid + bytes(4)
         if step == "claim":
-            self.call(OWNER, "claim_refund", outpoint + anchor + leaves["revision"])
+            self.call(self.forging, "claim_refund", outpoint + anchor + leaves["revision"])
             return
         if step == "approve" and leaves["claim"] is None:
             return
@@ -605,7 +613,7 @@ class World(Relayed):
         else:
             return
         name = "refund_delivery" if step == "approve" else "bitcoin_refund"
-        self.call(OWNER, f"{step}_{'final_' if final else ''}{name}", arguments, proof)
+        self.call(self.forging, f"{step}_{'final_' if final else ''}{name}", arguments, proof)
 
     # The operator.
 
