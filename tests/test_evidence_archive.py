@@ -160,6 +160,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-spv-owner-deposit.json":
         ("f64c077fff4a14e62d491e4ff1a25a4298100a5a7a019d454c16e8cc5663b15a",
          "manifest-2026-12-24-spv-owner-deposit.json", "SHA256SUMS-2026-12-24-spv-owner-deposit"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-spv-header-proving.json":
+        ("ae615e2c5b7cac3db56a2714ca6aa57710921bc1854dd7ab4ab6fd2e1ca06009",
+         "manifest-2026-12-24-spv-header-proving.json", "SHA256SUMS-2026-12-24-spv-header-proving"),
 }
 
 

@@ -697,6 +697,12 @@ handed its deposit over.
 [2026-12-24 owner's deposit manifest](manifests/evidence-archive-manifest-2026-12-24-spv-owner-deposit.json) ·
 [2026-12-24 owner's deposit checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-owner-deposit)
 
+A forty-ninth supplement that day added the log of the run that measured what
+the vault's verifier costs to prove
+[outside a contract](../research/zeno-multi-asset-vault/registrar-spv.md#a-domain-with-validity-proofs).
+[2026-12-24 header proving manifest](manifests/evidence-archive-manifest-2026-12-24-spv-header-proving.json) ·
+[2026-12-24 header proving checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-header-proving)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
