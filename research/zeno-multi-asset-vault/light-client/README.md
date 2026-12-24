@@ -1,0 +1,111 @@
+# A Bitcoin light client for a domain's runtime
+
+This crate follows Bitcoin's chain from its headers, inside the state of a Zeno
+domain. A contract can then ask whether a block of the best chain holds a
+transaction, and for how long that block has been so deep. It has no `std` and
+no `unsafe` code, and it checks headers and proofs with the vault's verifier,
+[`vault-spv`](../vault-spv/src/lib.rs).
+
+It is a prototype and no part of Zeno. No domain runs it, and nobody has audited
+it. The [design note](../registrar-spv.md#a-domain-with-validity-proofs) says why
+a vault on a domain with validity proofs needs it and what it costs to prove.
+
+## How a domain would use it
+
+- `LightClient::new` puts a client into the domain's state. It trusts one block,
+  the root, and the times of that block's ten ancestors. Whoever starts the
+  domain has to check that block against nodes of their own.
+- `relay` takes compact headers from anyone, on top of any block that the client
+  knows, together with the time and the height of the input's Momentum.
+- `tick` belongs to every other input of the domain. It keeps the client's clock
+  running.
+- `transaction` and `witness` prove a transaction in a block of the best chain.
+  `deep_for` says for how long the block has been so deep. The
+  [example of a vault](tests/vault.rs) admits a deposit and delivers a refund
+  with these.
+
+`Rules` holds what a domain has to choose:
+
+| Rule | Meaning |
+| --- | --- |
+| `depth` | How deep a block must be for the root to pass it |
+| `delay` | For how many Momentums it must have been so deep |
+| `patience` | The most that the clock moves between two inputs. It has to be small against `delay` |
+
+The note prices [the race](../registrar-spv.md#racing-the-delays) that a miner
+with a private branch has to win.
+
+## What has to hold
+
+1. **A header counts only if Bitcoin Core would take it.** It extends a known
+   block, has the bits of the difficulty rule and the work for them, a time that
+   Bitcoin allows and a version of at least 4.
+   - Code: `relay`, `HeaderChain::verify`, `median_time`.
+   - Tests: `the_client_agrees_with_bitcoin_core`,
+     `a_header_keeps_bitcoins_bounds_on_time`,
+     `a_header_needs_a_version_of_today`,
+     `a_client_with_a_later_root_keeps_the_same_bounds`.
+2. **The best chain is the one with the most work, and the first of equals.** A
+   heavier branch may arrive in pieces, in any order that keeps parents first.
+   - Code: `accept`, `lead`.
+   - Tests: `the_client_agrees_with_a_plain_model`,
+     `the_client_takes_the_side_that_mainnet_took`,
+     `the_first_of_two_equal_branches_stays`,
+     `a_shorter_branch_with_more_work_leads`.
+3. **Depth counts work.** So many blocks must carry the work of as many at the
+   root's difficulty, so cheap blocks after a fall of the difficulty do not
+   confirm sooner.
+   - Code: `deep_for`, `work_of`.
+   - Tests: `light_blocks_count_from_the_one_that_brings_the_work`,
+     `heavy_blocks_count_once_each`,
+     `easier_blocks_count_for_less_until_the_root_passes_the_retarget`.
+4. **Time counts only as far as others could answer in it.** A block that joins
+   the best chain starts at zero, and a pause of any length adds `patience` at
+   most.
+   - Code: `tick`, `lead`.
+   - Tests: `a_pause_gives_a_private_branch_no_time`,
+     `a_private_branch_settles_only_if_it_keeps_up_for_the_whole_delay`.
+5. **The root moves by the same rule, one block at a time, and never back.** No
+   branch from below it counts again, and nothing of one stays in the state.
+   - Code: `settle`, `pass`, `place`.
+   - Tests: `a_private_branch_waits_until_the_public_chain_can_answer`,
+     `nothing_stays_of_a_longer_branch_that_the_root_leaves`,
+     `a_parent_lies_at_its_height`.
+6. **An ordinary block touches five values at any depth.** Each of them costs a
+   proof more than ten times as much as the header.
+   - Code: `level`, `put_level`, `put_head`.
+   - Tests: `an_ordinary_block_touches_five_values_at_any_depth`.
+
+## Known limits
+
+- It sees headers only. A block with invalid transactions counts as long as its
+  work does, as in every light client.
+- It sees only what somebody relays, so one honest relayer has to show the
+  public chain within the delay. Nothing pays relayers yet.
+- Several pauses of Settlement in a row, with less time between them than a
+  relayer needs, each give a private branch `patience`.
+- No depth stops a miner with more than half of the hashrate.
+- The hash of every final block stays in the state, some 52,600 a year.
+- It knows mainnet from block 388,381 on, where versions below 4 ended, and
+  regtest. The rules of testnet and signet are missing.
+- One input takes fewer than 2,016 headers.
+
+## Running the tests
+
+```sh
+cargo test --release --locked
+```
+
+`WORLDS` and `RACES` set how many random worlds and races run, and `FIRST` the
+first of them. The comparison with Bitcoin Core needs a node's answers. From the
+root of the repository:
+
+```sh
+python3 -B -m tests.regtest_light_client_core path/to/empty-directory path/to/bitcoind answers.txt
+CORE_ANSWERS="$PWD/answers.txt" cargo test --release --locked \
+  --manifest-path research/zeno-multi-asset-vault/light-client/Cargo.toml -- --include-ignored
+```
+
+[`measure.sh`](../header-proving/measure.sh) runs the client in SP1, with its
+state in a [tree](../state-tree/src/lib.rs) of the format that Zeno has specified
+for its next phase.
