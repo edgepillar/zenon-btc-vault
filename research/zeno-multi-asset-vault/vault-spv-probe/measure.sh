@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the SPV probe with the Zeno SDK and executor that ../upstream.sh
-# pins, then runs its tests, which print the gas of every call.
+# Builds the SPV probe and ../hash-probe with the Zeno SDK and executor that
+# ../upstream.sh pins, then runs their tests, which print the gas.
 # Usage: measure.sh <work-dir>
 set -euo pipefail
 
@@ -21,7 +21,7 @@ git checkout --quiet -- Cargo.lock Cargo.toml
 rustc --version
 cargo fetch --locked
 # The verifier's dev-dependencies are not in the SDK lock, so it stays out of
-# the SDK workspace; only the probe joins it. It still sits inside the SDK's
+# the SDK workspace; only the probes join it. It still sits inside the SDK's
 # directory: Cargo hashes the absolute path of a path dependency outside that
 # directory into the crate's symbols, and the module built from a different
 # work directory would hash differently.
@@ -38,6 +38,7 @@ if text.count(members) != 1:
 path.write_text(text.replace(members, members + 'exclude = ["vault-spv"]\n'), encoding="utf-8")
 PY
 cp -R "$research/vault-spv-probe" examples/vault_spv_probe
+cp -R "$research/hash-probe" examples/hash_probe
 # The registrar-backed contract, for its per-call floor.
 cp -R "$research/contract" examples/multi_asset_vault
 manifest=examples/vault_spv_probe/Cargo.toml
@@ -57,15 +58,16 @@ def packages(lock):
 old = packages(subprocess.check_output(["git", "show", "HEAD:Cargo.lock"], text=True))
 new = packages(Path("Cargo.lock").read_text(encoding="utf-8"))
 added = sorted(re.search(r'^name = "([^"]+)"', block, re.M).group(1) for block in new - old)
-if added != ["multi_asset_vault", "vault-spv", "vault_spv_probe"] or old - new:
-    raise SystemExit(f"Only the probe and verifier may change the SDK lock: {added}")
+if added != ["hash_probe", "multi_asset_vault", "vault-spv", "vault_spv_probe"] or old - new:
+    raise SystemExit(f"Only the probes and the verifier may change the SDK lock: {added}")
 PY
 cargo build --locked --package cargo-zeno
 ZENO_EXEC="$work/zeno-exec" target/debug/cargo-zeno build
 # The harness deploys from the tested crate's own artifacts directory.
 cp examples/multi_asset_vault/artifacts/multi_asset_vault.* examples/vault_spv_probe/artifacts/
-ls -l examples/vault_spv_probe/artifacts
-ZENO_FRESH="$(fresh_artifacts examples/vault_spv_probe/artifacts)"
-export ZENO_FRESH
-ZENO_EXEC="$work/zeno-exec" cargo test --lib --locked --package vault_spv_probe \
-  -- --nocapture --test-threads=1
+ls -l examples/vault_spv_probe/artifacts examples/hash_probe/artifacts
+for probe in vault_spv_probe hash_probe; do
+  ZENO_FRESH="$(fresh_artifacts "examples/$probe/artifacts")"
+  export ZENO_FRESH
+  ZENO_EXEC="$work/zeno-exec" cargo test --lib --locked --package "$probe" -- --nocapture --test-threads=1
+done

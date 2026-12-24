@@ -331,6 +331,7 @@ jobs:
           if [[ "$PART" == contract ]]; then
             timeout 15m bash "$spv/vault-spv-probe/measure.sh" "$work" 2>&1 | tee "$work/probe.log"
             grep -q 'test result: ok. 4 passed' "$work/probe.log"
+            grep -q 'test result: ok. 2 passed' "$work/probe.log"
             grep -h 'GAS ' "$work/vault.log" "$work/probe.log" | sed 's/^.* GAS /GAS /'
             exit 0
           fi

@@ -30,6 +30,7 @@ public chain outgrew them within a day's pause.
 | Allocation-free verifier | [`vault-spv`](vault-spv/src/lib.rs) |
 | Verifier tests | [`vault-spv/tests`](vault-spv/tests) |
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
+| Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
@@ -184,7 +185,7 @@ compact headers after the method selector and the length prefixes, and fewer
 next to a proof. A longer one goes to it in chunks of 15 KiB: a start, the
 chunks, and a finalize that becomes the domain's input and pays a price in ZNN
 for each byte. Gas then bounds the chain and not the payload. A header costs
-about 50,700 gas, and an input may use 100 million. `MAX_HEADERS` is the most
+about 50,500 gas, and an input may use 100 million. `MAX_HEADERS` is the most
 that the vault takes, 370 in the fixture, so that its tests reach the limit for
 about 20 million gas. A mainnet deployment can take 1,700, about twelve days of
 blocks, for about 89 million. Their records take 74,800 bytes and leave more
@@ -681,7 +682,7 @@ The vault's calls do not fit that:
 | | Gas today, measured | With the starting values of the new table |
 | --- | ---: | ---: |
 | Loading the vault's module, in every call | 451,326 | about 944,000 |
-| Each header of a call | 50,700 | about the same |
+| Each header of a call | 50,500 | about the same |
 | A checkpoint call over 624 headers, for a depth of 576 | about 32 million | about 33 million |
 | The limit of an input | 100 million | 2 million |
 
@@ -693,15 +694,17 @@ would not help much. By
 one call over 624 headers would take almost two hours to prove on eight CPUs,
 and a relayer has to answer within the checkpoint delay.
 
-Three changes could make room, and none of them is the vault's to make:
+Three changes could help, and none of them is the vault's to make:
 
-- Hashing outside the interpreter. Almost all of a header's gas goes into its
-  three SHA-256 compressions, which the contract computes in WASM. A prover with
-  a circuit for SHA-256 does them for about
+- Hashing outside the interpreter. Nine tenths of a header's gas go into
+  [hashing it](#measured-cost), which the contract does in WASM. A prover with a
+  circuit for SHA-256 needs about
   [3,300 units of proving work](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R3-smt-hash.md)
-  instead of about 250,000. As a function of the host, priced by the new table's
-  own rule, they would cost some 550 gas. The specification gives contracts no
-  such function, and forbids one for SHA3-256.
+  for that instead of about 220,000. As a function of the host, priced by the
+  new table's own rule, it would cost some 550 gas, and about a hundred headers
+  would fit a call. That serves a depth of some fifty blocks, and not one of
+  hundreds. The specification gives contracts no such function, and forbids one
+  for SHA3-256.
 - A Bitcoin light client in the domain's runtime. The specification reserves a
   [profile](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/SPEC.md#64-foreign-fact-profile-ladder-secures-external-chain-truth)
   in which the proven state transition checks the headers of a foreign chain
@@ -731,34 +734,38 @@ after all of its checks and writes.
 
 | Call | Evidence | Headers | Gas |
 | --- | ---: | ---: | ---: |
-| `admit_funding` | 1,302 B | 5 | 2,806,464 |
-| `record_bitcoin_refund` | 1,871 B | 16 | 3,513,407 |
-| Hold | 750 B | 17 | 1,864,161 |
-| Re-anchor | 1,744 B | 17 | 3,160,690 |
-| `claim_refund`, no evidence | 0 B | 0 | 592,953 |
-| `approve_refund_delivery`, up to the withdrawal | 1,744 B | 17 | 3,315,620 |
-| `advance_checkpoint` | 750 B | 17 | 1,549,778 |
+| `admit_funding` | 1,302 B | 5 | 2,784,330 |
+| `record_bitcoin_refund` | 1,871 B | 16 | 3,491,273 |
+| Hold | 750 B | 17 | 1,842,027 |
+| Re-anchor | 1,744 B | 17 | 3,138,556 |
+| `claim_refund`, no evidence | 0 B | 0 | 597,600 |
+| `approve_refund_delivery`, up to the withdrawal | 1,744 B | 17 | 3,293,487 |
+| `advance_checkpoint` | 750 B | 17 | 1,527,644 |
 
 | `advance_checkpoint` headers | 8 | 16 | 32 | 64 | 100 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Gas | 1,115,950 | 1,519,782 | 2,327,446 | 3,942,774 | 5,760,018 |
+| Gas | 1,093,816 | 1,497,648 | 2,305,312 | 3,920,640 | 5,737,884 |
 
-Each header adds 50,479 gas in the probe and 50,708 in the SPV-checked
-vault: three SHA-256 compressions and the checks. A txid proof in a
-12-level block costs about 1.30 million gas, the difference between a
-re-anchor and a hold over the same 17 headers: the transaction, the coinbase
-and their two 12-level branches. A witness proof has the same parts and the
-reserved value. Storage follows the executor's gas table: 16,000
-gas the first time a call touches a key, plus 500 gas and 20 gas per 32 bytes
-for each write.
+Each header adds 50,479 gas in the probe and 50,500 in the SPV-checked vault.
+Hashing it takes 44,949 of them, as [`hash-probe`](hash-probe/src/lib.rs)
+measures, and the checks the rest. A txid proof in a 12-level block costs about
+1.30 million gas, the difference between a re-anchor and a hold over the same 17
+headers: the transaction, the coinbase and their two 12-level branches. A
+witness proof has the same parts and the reserved value. Storage follows the
+executor's gas table: 16,000 gas the first time a call touches a key, plus 500
+gas and 20 gas per 32 bytes for each write.
 
 The executor also charges every call 150 gas per 32 bytes of the instrumented
-module before it runs. A call that only returns the chain ID costs 334,416 gas
-on the 48,027-byte probe. The registrar-backed contract is 22,752 bytes, and
-its `admit_funding` costs 181,492 gas when it stops at the registrar check.
-The SDK fixes `opt-level = "z"`. A hand-unrolled SHA-256 might cut the
-per-header cost, at the price of a larger module. That trade is not
-measured.
+module before it runs. A call that only returns the chain ID costs 339,063 gas
+on the 48,258-byte probe. The registrar-backed contract is 22,752 bytes, and its
+`admit_funding` costs 184,492 gas when it stops at the registrar check.
+
+The SDK compiles every contract for size, with `opt-level = "z"`, and so the
+`sha2` crate that hashes in the vault. The probe hashes the same headers once
+more with the compression function written out round by round, padding both
+hashes itself. That takes 28,047 gas a header instead of 44,949, so a header
+would cost the vault a third less, for about 8 KB more of module, or 40,000 gas
+in every call. The contract keeps the crate while it takes no new features.
 
 With mainnet's rules a call whose headers cross a change of the difficulty
 costs about 200,000 gas more. [Mainnet's blocks](#standing-relayer)
