@@ -20,13 +20,8 @@ async fn main() {
     let headers = bytes.as_chunks::<80>().0;
     let (first, start) = (number(first), number(start));
     let above = start - first + 1;
-    let pin = CheckpointPin::derive(
-        Network::Bitcoin,
-        first as u32,
-        &headers[..above],
-        U256::ONE,
-    )
-    .expect("headers that make a pin");
+    let pin = CheckpointPin::derive(Network::Bitcoin, first as u32, &headers[..above], U256::ONE)
+        .expect("headers that make a pin");
     let client = ProverClient::builder().light().build().await;
     let mut base = None;
     for count in counts.iter().map(number) {

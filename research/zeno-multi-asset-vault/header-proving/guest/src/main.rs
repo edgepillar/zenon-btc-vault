@@ -18,7 +18,9 @@ fn main() {
         &mut hashes,
     )
     .expect("headers that follow the point");
-    chain.check_time(now, floor).expect("times within the bounds");
+    chain
+        .check_time(now, floor)
+        .expect("times within the bounds");
     io::commit_slice(&base);
     io::commit_slice(&chain.tip().to_bytes());
 }
