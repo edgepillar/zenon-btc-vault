@@ -19,6 +19,9 @@ jobs:
       - name: Run the vault's verifier in SP1 over mainnet's headers
         shell: bash
         run: |
+          # The SDK's build needs protoc.
+          sudo apt-get update --quiet
+          sudo apt-get install --quiet --yes --no-install-recommends protobuf-compiler
           work="$(mktemp -d "$RUNNER_TEMP/header-proving.XXXXXX")"
           asset=17621056922-mainnet-headers.zip
           curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 --output "$work/$asset" \
