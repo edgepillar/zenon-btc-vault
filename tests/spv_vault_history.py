@@ -5,7 +5,7 @@ real checkpoint, `spv-relayer.ts` shows it the blocks that followed, each when i
 to follow through every change of the difficulty. What it stores is compared with the headers.
 
     python3 -B -m tests.spv_vault_history --start <height> [--depth <blocks>] [--delay <Momentums>] \
-        [--life <Momentums>] <work> <headers> <first height> <refresh>:<blocks>[:<pause>]...
+        [--life <Momentums>] [--second <Momentums>] <work> <headers> <first height> <refresh>:<blocks>[:<pause>]...
 
 In a run with a pause Settlement takes no calls for that many blocks, from the 100th after the first move on. A week
 has about 1,008, which is more than the regtest fixture's vault takes in one call but less than this deployment's.
@@ -22,7 +22,7 @@ import re
 from struct import pack
 import subprocess
 
-from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, Node, Relayed, Relayer, Vault
+from tests.spv_vault_world import KEPT, MOMENTUM, RELAYER, SECOND, Node, Relayed, Relayer, Vault
 from vault_evidence.mainnet_headers import PERIOD, target
 from vault_evidence.spv_evidence import COMPACT_HEADER_SIZE, REGTEST, Header, Parameters
 from vault_evidence.spv_relayer import block_work
@@ -98,11 +98,13 @@ def deploy(work, chain, parameters):
 
 
 class History(Relayed):
-    def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0):
+    def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0, standby=None):
         vault = Vault(program, directory, chain.start, chain.time(chain.start), parameters.most)
         super().__init__(seed, vault, chain, chain.start, parameters)
-        self.relayer = Relayer(self, RELAYER, [Node(self), Node(self)], interval, refresh, storage_alert=2_000)
-        self.relayers = [self.relayer]
+        accounts = [RELAYER] if standby is None else [RELAYER, SECOND]
+        self.relayers = [Relayer(self, account, [Node(self), Node(self)], interval, refresh, storage_alert=2_000)
+                         for account in accounts]
+        self.relayers[-1].standby = standby or None
         self.moves, self.checked, self.presented = 0, chain.start, []
         # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
         self.pause, self.ended, self.recovered = pause, None, None
@@ -120,8 +122,9 @@ class History(Relayed):
         if self.public.tip < self.public.last:
             arrival = self.public.time(self.public.tip + 1) - self.public.time(self.public.start)
             self.at(max(1, arrival - self.now), self.next_block)
-        # One of the nodes hears of some blocks late.
-        self.relayer.nodes[1].lag = self.random.choice([0, 0, 0, 1, 2])
+        # One of each relayer's nodes hears of some blocks late.
+        for relayer in self.relayers:
+            relayer.nodes[1].lag = self.random.choice([0, 0, 0, 1, 2])
 
     def alerted(self, relayer, key, state):
         if (key, state) == ("storage", "raised"):
@@ -129,15 +132,15 @@ class History(Relayed):
             self.at(3_600 * self.random.uniform(0, 12), self.buy)
 
     def call(self, sender, method, arguments=b"", proof=None):
-        base, before = self.read["checkpoint"], self.read
+        base = self.read["checkpoint"]
         receipt = super().call(sender, method, arguments, proof)
         if receipt is None:
             return None
         blocks = int.from_bytes(proof[:2], "big")
         assert len(proof) == 2 + blocks * COMPACT_HEADER_SIZE
         crosses = bool(self.public.changes(base + 1, base + blocks))
-        self.presented.append((method, blocks, crosses, receipt["gasUsed"]))
-        assert receipt["status"] == "SUCCESS" or before is not self.read, receipt
+        if receipt["status"] == "SUCCESS":
+            self.presented.append((method, blocks, crosses, receipt["gasUsed"]))
         return receipt
 
     def check(self):
@@ -162,7 +165,8 @@ class History(Relayed):
 
     def play(self):
         try:
-            self.relayer.start()
+            for relayer in self.relayers:
+                relayer.start()
             while self.public.tip < self.public.last:
                 self.step()
             self.catch_up()
@@ -172,17 +176,25 @@ class History(Relayed):
 
 def report(history):
     chain, end = history.public, history.read["checkpoint"]
+    calls = [call for relayer in history.relayers for call in history.calls[relayer.account]]
     days = (chain.time(chain.last) - chain.time(chain.start)) / 86_400
     changes = {height: f"{target(chain.bits(height - 1)) / target(chain.bits(height)) - 1:+.1%}"
                for height in chain.changes(chain.start + 1, end)}
     print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, depth {history.parameters.depth}, "
-          f"delay {history.parameters.delay}, refresh {history.relayer.refresh}, a pause of {history.pause} blocks: "
-          f"checkpoint {end} after {history.moves} moves, {len(history.presented)} calls with "
-          f"{sum(gas for _, _, gas in history.calls[RELAYER]) / 1e6 / days:.0f} M gas a day, up to "
+          f"delay {history.parameters.delay}, refresh {history.relayers[0].refresh}, a pause of {history.pause} "
+          f"blocks: checkpoint {end} after {history.moves} moves, {len(calls)} calls with "
+          f"{sum(gas for *_, gas in calls) / 1e6 / days:.0f} M gas a day, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
           f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
     if history.pause:
         print(f"MAINNET the checkpoint is in step {history.recovered / 86_400:.1f} days after the pause", flush=True)
+    late = [gas for _, status, gas in calls if status != "SUCCESS"]
+    for second in history.relayers[1:]:
+        print(f"MAINNET a second relayer stood by for {second.standby or 0} Momentums and made "
+              f"{len(history.calls[second.account])} of the calls; {len(late)} came too late, with "
+              f"{sum(late) / 1e6 / days:.0f} M gas a day", flush=True)
+    if len(history.relayers) == 1 or history.relayers[1].standby:
+        assert not late, "a call came too late, although no other relayer should have made it"
     alike = {}
     for method, blocks, crosses, gas in history.presented:
         alike.setdefault((method, blocks), {False: [], True: []})[crosses].append(gas)
@@ -201,6 +213,8 @@ def main():
     parser.add_argument("--interval", type=int, default=600, help="the relayer's interval in seconds")
     for name in ("depth", "delay", "life"):
         parser.add_argument(f"--{name}", type=int, default=getattr(REGTEST, name), help=f"the deployment's {name}")
+    parser.add_argument("--second", type=int, metavar="STANDBY",
+                        help="a second relayer runs too, and leaves its calls to the first for so many Momentums")
     parser.add_argument("runs", nargs="+", metavar="refresh:blocks[:pause]",
                         help="the relayer's refresh interval in blocks, how many blocks it follows, and for how many "
                         "of them Settlement takes no calls")
@@ -211,7 +225,7 @@ def main():
     directory = deploy(work, Recorded(data, args.first, args.start, 0), parameters)
     for refresh, blocks, *pause in runs:
         history = History(1, work / "zeno-exec", directory, Recorded(data, args.first, args.start, blocks),
-                          parameters, args.interval, refresh, *pause)
+                          parameters, args.interval, refresh, *pause or [0], args.second)
         try:
             history.play()
         except AssertionError as error:
