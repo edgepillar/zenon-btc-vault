@@ -719,11 +719,15 @@ Three changes could help, and none of them is the vault's to make:
   about 12 million. SP1 proved them in 259 seconds on a machine with four CPUs,
   and the proof verified. The wrapping that Settlement needs comes on top, by
   [Zeno's measurements](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
-  some twelve minutes on eight. The vault would then ask which blocks are
-  confirmed, and keep only its deposits, claims and delays.
+  some twelve minutes on eight. A proof that a full block holds a transaction
+  takes about 99,000 units, and 109,000 with its witness, against some 6.5
+  million in the contract. The vault would then ask which blocks are confirmed,
+  and keep only its deposits, claims and delays.
   [Measurement at `e589825`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51528545178/job/159249072779)
   ·
   [Proof at `f874907`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51531981670/job/159260237913)
+  ·
+  [Transaction proofs at `cd387c8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51538132698/job/159280258825)
 - A proof of the headers beside the call, as in the table above, that Settlement
   or the runtime checks for the contract.
 

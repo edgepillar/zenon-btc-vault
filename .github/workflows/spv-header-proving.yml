@@ -7,8 +7,6 @@ on:
         description: How many headers to prove as well, such as 624, or none
         type: string
         default: ''
-  push:
-    branches: [claude/spv-inclusion-proving]
 
 permissions:
   contents: read

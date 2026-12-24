@@ -708,6 +708,11 @@ way, in 259 seconds.
 [2026-12-24 header proof manifest](manifests/evidence-archive-manifest-2026-12-24-spv-header-proof.json) ·
 [2026-12-24 header proof checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-header-proof)
 
+A fifty-first added the log of the run that measured the vault's transaction
+proofs there.
+[2026-12-24 inclusion proving manifest](manifests/evidence-archive-manifest-2026-12-24-spv-inclusion-proving.json) ·
+[2026-12-24 inclusion proving checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-inclusion-proving)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
