@@ -39,9 +39,10 @@ fn expected(answer: &str) -> Result<(), Refusal> {
     }
 }
 
-/// The chain that Bitcoin Core keeps, and the headers it accepted.
+/// The chain that Bitcoin Core keeps, and the headers it accepted with their
+/// heights.
 struct Core {
-    headers: HashMap<Hash, [u8; 80]>,
+    headers: HashMap<Hash, (u32, [u8; 80])>,
     best: Vec<Hash>,
 }
 
@@ -50,7 +51,7 @@ impl Core {
     fn follow(&mut self, best: Hash) -> bool {
         let mut new = vec![best];
         while !self.best.contains(new.last().unwrap()) {
-            let header = &self.headers[new.last().unwrap()];
+            let (_, header) = &self.headers[new.last().unwrap()];
             new.push(header[4..36].try_into().unwrap());
         }
         let fork = new.pop().unwrap();
@@ -65,9 +66,13 @@ impl Core {
     fn catch_up(&self, client: &mut LightClient<Kept>, now: Momentum) {
         let holds = |place: &usize| client.hash_at(*place as u32) == Some(self.best[*place]);
         let fork = (0..self.best.len()).rev().find(holds).unwrap();
-        let headers = self.best[fork + 1..].iter().map(|hash| &self.headers[hash]);
+        let headers = self.best[fork + 1..]
+            .iter()
+            .map(|hash| &self.headers[hash].1);
         let records: Vec<u8> = headers.flat_map(compact_header).collect();
-        client.relay(&self.best[fork], &records, now).unwrap();
+        client
+            .relay(fork as u32, &self.best[fork], &records, now)
+            .unwrap();
     }
 
     fn agree(&self, client: &LightClient<Kept>) {
@@ -118,10 +123,12 @@ fn the_client_agrees_with_bitcoin_core() {
                 let header: [u8; 80] = bytes(header);
                 let hash = header_hash(&header);
                 let parent = header[4..36].try_into().unwrap();
-                let said = client.relay(&parent, &compact_header(&header), now);
+                // A parent that the node refused has no height.
+                let place = core.headers.get(&parent).map_or(0, |(height, _)| *height);
+                let said = client.relay(place, &parent, &compact_header(&header), now);
                 assert_eq!(said, expected(answer), "{line}");
                 if said.is_ok() {
-                    core.headers.insert(hash, header);
+                    core.headers.insert(hash, (place + 1, header));
                 }
                 dropped += usize::from(core.follow(bytes(best)));
                 core.agree(&client);

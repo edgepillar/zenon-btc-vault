@@ -2,7 +2,7 @@
 
 use alloc::vec::Vec;
 
-use vault_spv::{ChainPoint, ANCESTOR_TIMES, U256};
+use vault_spv::{ChainPoint, ANCESTOR_TIMES};
 
 use crate::Hash;
 
@@ -26,14 +26,20 @@ impl Store for alloc::collections::BTreeMap<Vec<u8>, Vec<u8>> {
     }
 }
 
+/// A block and the times of its ten ancestors, oldest first, which is all that
+/// a header on it has to fit.
+#[derive(Clone, Copy, Debug)]
+pub struct Place {
+    pub point: ChainPoint,
+    pub times: [u32; ANCESTOR_TIMES],
+}
+
 /// What every input reads.
 #[derive(Clone, Copy, Debug)]
 pub struct Head {
-    pub root: ChainPoint,
-    /// The times of the root's ten ancestors, oldest first.
-    pub below: [u32; ANCESTOR_TIMES],
+    pub root: Place,
     /// The tip of the best chain.
-    pub tip: ChainPoint,
+    pub tip: Place,
     pub clock: u64,
     /// The height of the last input's Momentum.
     pub last: u64,
@@ -42,34 +48,38 @@ pub struct Head {
 /// A block above the root.
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
-    pub point: ChainPoint,
+    pub place: Place,
     pub parent: Hash,
-    /// The times of its ten ancestors, oldest first.
-    pub times: [u32; ANCESTOR_TIMES],
 }
 
-/// A block of the best chain, and the clock's time when it joined it. No block
-/// joined it before its parent.
-#[derive(Clone, Copy, Debug)]
-pub struct Link {
-    pub hash: Hash,
-    pub since: u64,
-    pub work: U256,
+impl Block {
+    pub fn hash(&self) -> &Hash {
+        &self.place.point.hash
+    }
 }
 
-/// The blocks at one height above the root.
+/// The blocks at one height above the root, on whichever branch. If the best
+/// chain reaches the height, its block comes first.
 #[derive(Clone, Debug, Default)]
 pub struct Level {
-    pub best: Option<Link>,
-    /// All of them, on whichever branch.
-    pub known: Vec<Hash>,
+    /// The clock's time when that block joined the best chain. No block joined
+    /// it before its parent.
+    pub since: Option<u64>,
+    pub blocks: Vec<Block>,
+}
+
+impl Level {
+    /// The best chain's block.
+    pub fn best(&self) -> Option<&Block> {
+        self.since.and(self.blocks.first())
+    }
+
+    pub fn find(&self, hash: &Hash) -> Option<usize> {
+        self.blocks.iter().position(|block| block.hash() == hash)
+    }
 }
 
 const HEAD: &[u8] = b"head";
-
-fn block_key(hash: &Hash) -> Vec<u8> {
-    [b"block/", &hash[..]].concat()
-}
 
 fn level_key(height: u32) -> Vec<u8> {
     [b"level/", &height.to_be_bytes()[..]].concat()
@@ -85,17 +95,17 @@ impl Reader<'_> {
         *value
     }
 
-    fn times(&mut self) -> [u32; ANCESTOR_TIMES] {
-        core::array::from_fn(|_| u32::from_be_bytes(self.take()))
-    }
-
-    fn point(&mut self) -> ChainPoint {
-        ChainPoint::from_bytes(&self.take())
+    fn place(&mut self) -> Place {
+        Place {
+            point: ChainPoint::from_bytes(&self.take()),
+            times: core::array::from_fn(|_| u32::from_be_bytes(self.take())),
+        }
     }
 }
 
-fn put_times(record: &mut Vec<u8>, times: &[u32; ANCESTOR_TIMES]) {
-    record.extend(times.iter().flat_map(|time| time.to_be_bytes()));
+fn put_place(record: &mut Vec<u8>, place: &Place) {
+    record.extend(place.point.to_bytes());
+    record.extend(place.times.iter().flat_map(|time| time.to_be_bytes()));
 }
 
 /// The client's records in any store.
@@ -104,42 +114,20 @@ pub trait Records: Store {
         let record = self.get(HEAD)?;
         let mut reader = Reader(&record);
         Some(Head {
-            root: reader.point(),
-            below: reader.times(),
-            tip: reader.point(),
+            root: reader.place(),
+            tip: reader.place(),
             clock: u64::from_be_bytes(reader.take()),
             last: u64::from_be_bytes(reader.take()),
         })
     }
 
     fn put_head(&mut self, head: &Head) {
-        let mut record = head.root.to_bytes().to_vec();
-        put_times(&mut record, &head.below);
-        record.extend(head.tip.to_bytes());
+        let mut record = Vec::new();
+        put_place(&mut record, &head.root);
+        put_place(&mut record, &head.tip);
         record.extend(head.clock.to_be_bytes());
         record.extend(head.last.to_be_bytes());
         self.set(HEAD, Some(record));
-    }
-
-    fn block(&self, hash: &Hash) -> Option<Block> {
-        let record = self.get(&block_key(hash))?;
-        let mut reader = Reader(&record);
-        Some(Block {
-            point: reader.point(),
-            parent: reader.take(),
-            times: reader.times(),
-        })
-    }
-
-    fn put_block(&mut self, block: &Block) {
-        let mut record = block.point.to_bytes().to_vec();
-        record.extend(block.parent);
-        put_times(&mut record, &block.times);
-        self.set(&block_key(&block.point.hash), Some(record));
-    }
-
-    fn remove_block(&mut self, hash: &Hash) {
-        self.set(&block_key(hash), None);
     }
 
     /// The blocks at a height above the root.
@@ -148,28 +136,30 @@ pub trait Records: Store {
             return Level::default();
         };
         let mut reader = Reader(&record);
-        let best = (reader.take() == [1]).then(|| Link {
-            hash: reader.take(),
-            since: u64::from_be_bytes(reader.take()),
-            work: U256::from_be_bytes(reader.take()),
-        });
+        let since = (reader.take() == [1], u64::from_be_bytes(reader.take()));
+        let mut blocks = Vec::new();
+        while !reader.0.is_empty() {
+            blocks.push(Block {
+                place: reader.place(),
+                parent: reader.take(),
+            });
+        }
         Level {
-            best,
-            known: reader.0.as_chunks().0.to_vec(),
+            since: since.0.then_some(since.1),
+            blocks,
         }
     }
 
     fn put_level(&mut self, height: u32, level: &Level) {
-        if level.known.is_empty() {
+        if level.blocks.is_empty() {
             return self.set(&level_key(height), None);
         }
-        let mut record = [u8::from(level.best.is_some())].to_vec();
-        if let Some(link) = &level.best {
-            record.extend(link.hash);
-            record.extend(link.since.to_be_bytes());
-            record.extend(link.work.to_be_bytes());
+        let mut record = [u8::from(level.since.is_some())].to_vec();
+        record.extend(level.since.unwrap_or(0).to_be_bytes());
+        for block in &level.blocks {
+            put_place(&mut record, &block.place);
+            record.extend(block.parent);
         }
-        record.extend(level.known.as_flattened());
         self.set(&level_key(height), Some(record));
     }
 

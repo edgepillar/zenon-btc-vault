@@ -80,8 +80,9 @@ fn main() {
             shown.0.insert(key.to_vec(), value);
         }
         let mut client = LightClient::open(rules, shown).expect("a client");
-        if let Some((parent, records)) = relayed.split_first_chunk() {
-            let taken = client.relay(parent, records, now);
+        if let Some((height, rest)) = relayed.split_first_chunk() {
+            let (parent, records) = rest.split_first_chunk().expect("a parent");
+            let taken = client.relay(u32::from_be_bytes(*height), parent, records, now);
             taken.expect("headers that the client takes");
         } else {
             client.tick(now);

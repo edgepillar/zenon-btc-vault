@@ -773,21 +773,21 @@ The dearest part of this is the client's state. The proven program knows only
 the state's root, so an input brings a proof of every value that the client
 reads, and one that it writes takes the way to the root again. Each such way
 takes about 50,000 units, as much as thirteen headers. The client therefore
-keeps together what it needs together, and an ordinary block touches eight
-values at any depth: the head, the new block, its parent, and the few whose
-place in the chain changes with it.
+keeps together what it needs together: all blocks of a height lie in one value,
+the best chain's first, and the head holds the whole tip. An ordinary block then
+touches five values at any depth and writes three: the head, the new block's
+height, the new root's, and those of the two blocks that made one deep enough.
 
-- In SP1 an ordinary block, relayed by itself, takes 492,000 cycles and 720,000
+- In SP1 an ordinary block, relayed by itself, takes 339,000 cycles and 490,000
   units with a depth of 576, in a state of 100,000 other values. Its input
-  carries about 5.8 kB, nearly all of it proofs. One input with 48 blocks takes
-  8.9 million units, where 12 million are the limit, so a relayer that starts
-  four days behind needs some thirteen inputs.
-  [Measurement at `f4f9a2c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51549044067/job/159316257970)
-- A refund with its witness, in a block of 4,001 transactions, takes 459,000
-  units for a call that asks for it, the proofs of the four values included. At
-  six units for one unit of gas, the specification's rule, that is about 77,000
-  gas.
-  [Measurement at `8899e17`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51552193736/job/159326704610)
+  carries about 3.8 kB, most of it proofs. One input with 48 blocks takes
+  5.2 million units, where 12 million are the limit. At that rate a relayer that
+  starts four days behind needs six inputs.
+  [Measurement at `c5c6c84`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51623344325/job/159564390208)
+- A refund with its witness, in a block of 4,001 transactions, takes 420,000
+  units for a call that asks for it, the proofs of the three values included. At
+  six units for one unit of gas, the specification's rule, that is about 70,000
+  gas. The same run measured it.
 - [`state-tree`](state-tree/src/lib.rs) opens and updates the state from those
   proofs, in the
   [format](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/artifacts/smt-v2-proof-format.md)
@@ -804,9 +804,12 @@ place in the chain changes with it.
   confirmations. On [mainnet's own forks](light-client/tests/mainnet-forks.txt),
   25 between December 2025 and November 2026, it takes the side that mainnet
   took, whichever branch arrives first.
-- [An earlier measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524)
-  held the state in the program's memory without any proof. An ordinary block
-  took 56,000 units there.
+- Earlier measurements show what the state costs. With
+  [the state in the program's memory](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524),
+  without any proof, an ordinary block took 56,000 units. With
+  [a value for every block and another for its height](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51549044067/job/159316257970)
+  it touched eight values and took 720,000 units, and 48 blocks in one input
+  took 8.9 million.
 
 ## Measured cost
 

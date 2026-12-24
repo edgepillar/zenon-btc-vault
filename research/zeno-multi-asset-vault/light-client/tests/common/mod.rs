@@ -50,8 +50,13 @@ impl Store for Kept {
 impl Kept {
     /// How many blocks the client keeps above its root.
     pub fn blocks(&self) -> usize {
-        let keys = self.values.keys();
-        keys.filter(|key| key.starts_with(b"block/")).count()
+        // A height above the root has a mark, a time and its blocks, and one
+        // below only a hash.
+        let levels = self
+            .values
+            .iter()
+            .filter(|(key, _)| key.starts_with(b"level/"));
+        levels.map(|(_, value)| (value.len() - 9) / 152).sum()
     }
 
     /// The store before the next input, which has touched nothing yet.

@@ -161,6 +161,11 @@ struct Seen {
     refused: HashMap<String, usize>,
 }
 
+fn relay(client: &mut LightClient<Kept>, blocks: &[Mined], now: Momentum) -> Result<(), Refusal> {
+    let first = blocks[0];
+    client.relay(first.height - 1, &first.parent, &records(blocks), now)
+}
+
 fn world(seed: u64, seen: &mut Seen) {
     let mut random = Random::new(seed);
     let genesis = ChainPoint::genesis(Network::Regtest);
@@ -247,10 +252,7 @@ fn world(seed: u64, seen: &mut Seen) {
                 continue;
             }
             let expected = model.relay(&stretch, now);
-            assert_eq!(
-                client.relay(&stretch[0].parent, &records(&stretch), now),
-                expected
-            );
+            assert_eq!(relay(&mut client, &stretch, now), expected);
             match expected {
                 Ok(()) => seen.accepted += 1,
                 Err(refusal) => *seen.refused.entry(format!("{refusal:?}")).or_default() += 1,
