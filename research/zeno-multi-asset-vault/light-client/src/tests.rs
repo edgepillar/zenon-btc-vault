@@ -1,9 +1,28 @@
 //! Branches of different difficulty. Nobody can mine them for a test, so the
 //! blocks here skip the verifier, and only their work is real.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+
+/// A store that counts the values that an input touches.
+#[derive(Clone, Default)]
+struct Counted {
+    values: BTreeMap<Vec<u8>, Vec<u8>>,
+    touched: RefCell<BTreeSet<Vec<u8>>>,
+}
+
+impl Store for Counted {
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.touched.borrow_mut().insert(key.to_vec());
+        self.values.get(key).cloned()
+    }
+
+    fn set(&mut self, key: &[u8], value: Option<Vec<u8>>) {
+        self.touched.get_mut().insert(key.to_vec());
+        self.values.set(key, value);
+    }
+}
 
 /// The bits of a block with so many times the work of regtest's.
 fn bits(weight: u32) -> u32 {
@@ -12,23 +31,33 @@ fn bits(weight: u32) -> u32 {
 
 /// A client whose blocks have the weights that a test gives them.
 struct World {
-    client: LightClient<BTreeMap<Vec<u8>, Vec<u8>>>,
-    names: u8,
+    client: LightClient<Counted>,
+    names: u32,
 }
 
 impl World {
     fn new(weight: u32) -> Self {
+        Self::with(weight, 20, 100)
+    }
+
+    fn with(weight: u32, depth: u32, steps: u32) -> Self {
         let rules = Rules {
             network: Network::Regtest,
-            depth: 20,
+            depth,
             delay: 100,
             patience: 99,
-            steps: 100,
+            steps,
         };
         let mut root = ChainPoint::genesis(Network::Regtest);
         root.bits = bits(weight);
         Self {
-            client: LightClient::new(rules, root, [root.time; ANCESTOR_TIMES], 0, BTreeMap::new()),
+            client: LightClient::new(
+                rules,
+                root,
+                [root.time; ANCESTOR_TIMES],
+                0,
+                Counted::default(),
+            ),
             names: 0,
         }
     }
@@ -46,7 +75,7 @@ impl World {
             let (mut place, line) = place.expect("a known parent");
             let point = &mut place.point;
             self.names += 1;
-            point.hash = [self.names; 32];
+            point.hash[..4].copy_from_slice(&self.names.to_be_bytes());
             point.height += 1;
             point.bits = bits(*weight);
             let work = U256::block_work(U256::from_compact(point.bits).unwrap());
@@ -84,7 +113,7 @@ fn nothing_stays_of_a_longer_branch_that_the_root_passes() {
         }
         assert_eq!(world.client.tip().hash, tip);
         assert_eq!(world.client.root().height, root);
-        world.client.store.len()
+        world.client.store.values.len()
     };
     // The first three of 22 blocks are twenty deep. The head stays, four final
     // heights and those up to the longer branch's end.
@@ -125,4 +154,65 @@ fn light_blocks_count_from_the_one_that_brings_the_work() {
         assert_eq!(world.client.deep_for(1, depth), expected, "depth {depth}");
     }
     assert_eq!(world.client.deep_for(1, 11), None);
+}
+
+/// The work of a block with this weight, which is small on regtest.
+fn work(weight: u32) -> u64 {
+    let work = U256::block_work(U256::from_compact(bits(weight)).unwrap());
+    u64::from_be_bytes(*work.to_be_bytes().last_chunk().unwrap())
+}
+
+/// However the difficulty changes on the way, the search for the block that brings
+/// the work finds the one that a walk from the bottom finds.
+#[test]
+fn the_search_finds_what_a_walk_finds() {
+    let mut random = 1u32;
+    for start in 1..=6 {
+        let mut world = World::with(start, 10_000, 1);
+        let (mut weights, mut parent) = (vec![start], world.client.root().hash);
+        for _ in 0..12 {
+            // A stretch of one difficulty.
+            random = random.wrapping_mul(69_069).wrapping_add(1);
+            let (weight, blocks) = (1 + (random >> 16) % 6, 1 + (random >> 24) % 12);
+            for _ in 0..blocks {
+                // Each block joins at its height's time.
+                parent = world.branch(parent, &[weight], weights.len() as u64);
+                weights.push(weight);
+            }
+        }
+        for height in 1..weights.len() {
+            for depth in 1..=weights.len() - height + 1 {
+                let goal = depth as u64 * work(start);
+                let mut sum = 0;
+                let mut walk = (height..weights.len()).filter(|above| {
+                    sum += work(weights[*above]);
+                    sum >= goal && above - height + 1 >= depth
+                });
+                let time = |above| Depth::For((weights.len() - 1 - above) as u64);
+                let expected = walk.next().map(time);
+                let deep = world.client.deep_for(height as u32, depth as u32);
+                assert_eq!(deep, expected, "{start}, {height}, {depth}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fall_of_the_difficulty_costs_an_input_few_values() {
+    for depth in [50, 200, 800] {
+        // Blocks with three quarters of the root's work.
+        let mut world = World::with(4, depth, 4);
+        let mut parent = world.client.root().hash;
+        let mut momentum = 0;
+        let mut most = 0;
+        while world.client.root().height < 100 {
+            momentum += 10;
+            world.client.store.touched.take();
+            parent = world.branch(parent, &[3], momentum);
+            most = most.max(world.client.store.touched.borrow().len());
+        }
+        // Two for the new block, and for up to two steps of the root the heights
+        // that they pass and three or four where the work is reached.
+        assert!(most <= 12, "depth {depth}: {most}");
+    }
 }

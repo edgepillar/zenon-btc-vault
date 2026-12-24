@@ -36,6 +36,7 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 mod state;
 
@@ -96,6 +97,9 @@ pub struct LightClient<S> {
     rules: Rules,
     head: Head,
     store: S,
+    /// The work of a block by its bits, which takes a long division. It is no part
+    /// of the state.
+    works: RefCell<Vec<(u32, U256)>>,
 }
 
 /// For how long the best chain has had the blocks that make one so deep.
@@ -140,7 +144,13 @@ impl<S: Store> LightClient<S> {
     pub fn open(rules: Rules, store: S) -> Option<Self> {
         assert!(rules.depth > 0 && rules.steps > 0 && rules.patience < rules.delay);
         let head = store.head()?;
-        Some(Self { rules, head, store })
+        let works = RefCell::new(Vec::new());
+        Some(Self {
+            rules,
+            head,
+            store,
+            works,
+        })
     }
 
     pub fn store(&self) -> &S {
@@ -167,11 +177,12 @@ impl<S: Store> LightClient<S> {
     /// The best chain's block at a height above the root, and the clock's time
     /// when it joined that chain. No block joined it before its parent.
     fn best(&self, height: u32) -> Option<(Block, u64)> {
-        let parts = self.head.parts.iter().rev();
-        let part = parts.clone().find(|part| part.from <= height)?;
-        let blocks = self.store.level(height).into_iter();
-        let block = blocks.clone().find(|block| block.line == part.line)?;
-        Some((block, block.since.max(part.since)))
+        let mut parts = self.head.parts.iter().rev();
+        let part = parts.find(|part| part.from <= height)?;
+        let mut blocks = self.store.level(height).into_iter();
+        let block = blocks.find(|block| block.line == part.line)?;
+        let since = block.since.max(part.since);
+        Some((block, since))
     }
 
     /// A block from the root on that the client knows at `height`, and its line.
@@ -323,36 +334,64 @@ impl<S: Store> LightClient<S> {
         if height <= root.height {
             return self.store.final_hash(height).map(|_| Depth::Final);
         }
-        let work_at = |height: u32| Some(self.best(height)?.0.place.point.chain_work);
         let before = if height == root.height + 1 {
             root.chain_work
         } else {
-            let ChainPoint {
-                bits, chain_work, ..
-            } = self.best(height)?.0.place.point;
-            chain_work.checked_sub(U256::block_work(U256::from_compact(bits)?))?
+            let block = self.best(height)?.0.place.point;
+            block.chain_work.checked_sub(self.work(block.bits)?)?
         };
         let goal = before.checked_add(self.work_of(depth)?)?;
         let top = height.checked_add(depth.max(1) - 1)?;
         if tip.height < top || tip.chain_work < goal {
             return None;
         }
-        // The lowest block that reaches the goal is the one that made the
-        // block deep enough. It is the first possible one, unless the
-        // difficulty has fallen. Work only grows along the chain.
-        let (mut low, mut high) = (top, top);
-        if work_at(top)? < goal {
-            (low, high) = (top + 1, tip.height);
+        Some(Depth::For(self.head.clock - self.since(goal, top)?))
+    }
+
+    /// Since when the best chain has had the lowest block, from `top` on, that
+    /// brings it to the work `goal`, which the tip has. That is the block at `top`
+    /// itself, unless the difficulty has fallen.
+    fn since(&self, goal: U256, top: u32) -> Option<u64> {
+        let look = |height: u32| {
+            let (block, since) = self.best(height)?;
+            Some((block.place.point.chain_work, since))
+        };
+        let (work, since) = look(top)?;
+        let Some(mut missing) = goal.checked_sub(work).filter(|work| !work.is_zero()) else {
+            return Some(since);
+        };
+        // Each block that this looks at costs a proof, so it first looks where the
+        // block lies if all of them have the tip's difficulty: as many above `top`
+        // as make up for the missing work.
+        let mut parts = vec![self.work(self.tip().bits)?];
+        while let Some(twice) = double(parts[parts.len() - 1]).filter(|part| *part <= missing) {
+            parts.push(twice);
         }
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if work_at(middle)? < goal {
-                low = middle + 1;
-            } else {
-                high = middle;
+        let mut blocks = 0u32;
+        for part in parts.iter().rev() {
+            blocks = blocks.saturating_mul(2);
+            if let Some(rest) = missing.checked_sub(*part) {
+                (blocks, missing) = (blocks.saturating_add(1), rest);
             }
         }
-        Some(Depth::For(self.head.clock - self.best(low)?.1))
+        let rest = u32::from(!missing.is_zero());
+        let guess = top.saturating_add(blocks).saturating_add(rest);
+        // Work only grows along the chain.
+        let (mut low, mut high) = (top + 1, self.tip().height);
+        let mut first = [guess, guess - 1].into_iter();
+        let mut found = None;
+        while low < high {
+            let held = first.find(|height| (low..high).contains(height));
+            let middle = held.unwrap_or(low + (high - low) / 2);
+            let (work, since) = look(middle)?;
+            if work < goal {
+                low = middle + 1;
+            } else {
+                (high, found) = (middle, Some(since));
+            }
+        }
+        // Nothing below the tip was enough.
+        found.or_else(|| Some(look(high)?.1))
     }
 
     /// A transaction in the block of the best chain that has this whole header,
@@ -395,15 +434,26 @@ impl<S: Store> LightClient<S> {
 
     /// The work of `depth` blocks at the root's difficulty.
     fn work_of(&self, depth: u32) -> Option<U256> {
-        let mut part = U256::block_work(U256::from_compact(self.root().bits)?);
+        let mut part = self.work(self.root().bits)?;
         let (mut work, mut rest) = (U256::ZERO, depth);
         while rest > 0 {
             if rest % 2 == 1 {
                 work = work.checked_add(part)?;
             }
             rest /= 2;
-            part = part.checked_add(part)?;
+            part = double(part)?;
         }
+        Some(work)
+    }
+
+    /// The work of one block with these bits.
+    fn work(&self, bits: u32) -> Option<U256> {
+        let mut works = self.works.borrow_mut();
+        if let Some((_, work)) = works.iter().find(|(of, _)| *of == bits) {
+            return Some(*work);
+        }
+        let work = U256::block_work(U256::from_compact(bits)?);
+        works.push((bits, work));
         Some(work)
     }
 
@@ -451,6 +501,10 @@ impl<S: Store> LightClient<S> {
         let below = self.head.parts.iter().filter(|part| part.from <= height);
         self.head.parts.drain(..below.count() - 1);
     }
+}
+
+fn double(work: U256) -> Option<U256> {
+    work.checked_add(work)
 }
 
 /// The version of a header, which its compact record starts with.

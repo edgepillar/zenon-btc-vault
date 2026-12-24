@@ -779,7 +779,9 @@ takes about 50,000 units, as much as thirteen headers. The client therefore
 keeps together what it needs together: all blocks of a height lie in one value,
 and the head holds the whole tip. An ordinary block then touches five values at
 any depth and writes three: the head, the new block's height, the new root's,
-and those of the two blocks that made one deep enough.
+and those of the two blocks that made one deep enough. A fall of the difficulty
+adds a few until the root has passed it. The client then works out from the
+missing work which block made another deep enough, instead of searching for it.
 
 The most that an input may cost also bounds what the client may do at once. When
 a longer branch takes the lead, its last piece must not have to rewrite every
