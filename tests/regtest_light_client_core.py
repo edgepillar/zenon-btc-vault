@@ -70,8 +70,8 @@ def mine(parent, time, version, works, rng):
     for nonce in range(1 << 16):
         header = start + nonce.to_bytes(4, "little")
         block = sha256d(header)
-        # The target is all ones below the highest bit.
-        if (block[31] < 0x80) == works:
+        # The target is 7fffff and zeros, from the highest byte down.
+        if (block[31] < 0x80 and block[29:] != b"\xff\xff\x7f") == works:
             return Block(block, parent.hash, parent.height + 1, time, header, b"\x01" + transaction)
     raise RuntimeError("Expected a nonce")
 

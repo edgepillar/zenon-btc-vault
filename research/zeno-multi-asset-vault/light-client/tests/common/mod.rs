@@ -125,8 +125,8 @@ pub fn mine_version(
     let hash = loop {
         header[76..].copy_from_slice(&nonce.to_le_bytes());
         let hash = header_hash(&header);
-        // The target is all ones below the highest bit.
-        if (hash[31] < 0x80) == works {
+        // The target is 7fffff and zeros, from the highest byte down.
+        if (hash[31] < 0x80 && hash[29..] != [0xff, 0xff, 0x7f]) == works {
             break hash;
         }
         nonce += 1;

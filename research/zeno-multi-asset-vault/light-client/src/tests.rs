@@ -72,6 +72,22 @@ fn a_shorter_branch_with_more_work_leads() {
 }
 
 #[test]
+fn nothing_stays_of_a_longer_branch_that_the_root_leaves() {
+    let mut world = World::new(1);
+    let root = world.client.root().hash;
+    world.branch(root, &[1; 30], 0);
+    let tip = world.branch(root, &[2; 22], 1);
+    assert_eq!(world.client.tip().hash, tip);
+    for height in [100, 101] {
+        world.client.tick(Momentum { height, time: 0 });
+    }
+    // The first three of 22 blocks are twenty deep.
+    assert_eq!(world.client.root().height, 3);
+    // The head, four final heights and the nineteen above them.
+    assert_eq!(world.client.store.len(), 1 + 4 + 19);
+}
+
+#[test]
 fn heavy_blocks_count_once_each() {
     let mut world = World::new(1);
     let root = world.client.root().hash;
