@@ -88,7 +88,10 @@ class DecisionTests(unittest.TestCase):
             self.assertEqual(step(MAIN[:114], state, Deposit(prepaid=1)).step, "admit")
 
     def test_refuses_a_transaction_that_the_vault_would(self):
-        for terms in (replace(TERMS, amount=TERMS.amount - 1), replace(TERMS, recipient=bytes(31) + b"\x01")):
+        # The commitment does not name the cooperative key, but the output shows it.
+        other = taproot.GENERATOR[0].to_bytes(32, "big")
+        for terms in (replace(TERMS, amount=TERMS.amount - 1), replace(TERMS, recipient=bytes(31) + b"\x01"),
+                      replace(TERMS, cooperative_key=other)):
             action = step(MAIN[:114], vault(), Deposit(), terms)
             self.assertEqual((action.step, action.method), ("refused", None))
             self.assertIn("Take the bitcoin back", action.reason)
