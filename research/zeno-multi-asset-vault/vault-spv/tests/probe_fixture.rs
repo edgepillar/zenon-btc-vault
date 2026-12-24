@@ -3,7 +3,9 @@
 
 mod common;
 
+use bitcoin::consensus::encode::serialize;
 use bitcoin::hashes::Hash;
+use bitcoin::{Amount, ScriptBuf, TxOut};
 use common::*;
 use vault_spv::{ChainPoint, Network};
 
@@ -81,6 +83,21 @@ fn generate() -> String {
         &tx_proof(&replacement, bumped.compute_txid()),
     );
 
+    // The refund once more, in a block whose proof is longer than any that a
+    // sample of mainnet's blocks needs: 14 levels, and a coinbase that pays 41
+    // miners. The sample's largest has 1,878 bytes.
+    let mut large = chain.truncated(9);
+    let mut block = fillers(60_000, 5_000);
+    block.push(refund.clone());
+    block.extend(fillers(65_000, 4_000));
+    let miner = TxOut {
+        value: Amount::from_sat(1_000_000),
+        script_pubkey: ScriptBuf::from_bytes([&[0x51, 0x20][..], &[7; 32]].concat()),
+    };
+    large.mine_with_payouts(block, 3, &vec![miner; 41]);
+    let coinbase = serialize(&strip(&large.tip().txdata[0])).len();
+    assert!((1_878..1_950).contains(&coinbase), "{coinbase}");
+
     let lines = [
         ("chain_id", CHAIN_ID.to_owned()),
         ("contract_id", hex(&contract_id())),
@@ -130,6 +147,11 @@ fn generate() -> String {
         (
             "funding_witness",
             hex(&encode_witness_proof(&chain, funding.compute_txid())),
+        ),
+        ("large_block", hex(&serialize(&large.tip().header))),
+        (
+            "large_refund",
+            hex(&encode_witness_proof(&large, refund.compute_txid())),
         ),
     ];
     lines

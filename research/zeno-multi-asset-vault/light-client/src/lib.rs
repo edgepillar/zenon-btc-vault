@@ -45,7 +45,7 @@ use state::{Block, Head, Line, Part, Place, Records};
 
 use vault_spv::{
     median_time, ChainPoint, Error, FinalChain, HeaderChain, Inclusion, Network, TxProof,
-    WitnessProof, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
+    WitnessProof, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
 };
 
 pub type Hash = [u8; 32];
@@ -65,6 +65,9 @@ pub struct Rules {
     pub patience: u64,
     /// How many blocks the root passes at most in one input.
     pub steps: u32,
+    /// Below the root the client keeps the hash of every block whose height is a
+    /// multiple of this. A proof for another one carries the headers up to it.
+    pub kept: u32,
 }
 
 /// When an input arrives: its Momentum's height and time.
@@ -135,14 +138,18 @@ impl<S: Store> LightClient<S> {
                 since: 0,
             }],
         };
-        store.put_final(root.point.height, &root.point.hash);
         store.put_head(&head);
-        Self::open(rules, store).expect("the head")
+        let mut client = Self::open(rules, store).expect("the head");
+        if start.is_multiple_of(rules.kept) {
+            client.keep(&root.point);
+        }
+        client
     }
 
     /// The client that `store` holds.
     pub fn open(rules: Rules, store: S) -> Option<Self> {
-        assert!(rules.depth > 0 && rules.steps > 0 && rules.patience < rules.delay);
+        assert!(rules.depth > 0 && rules.steps > 0 && rules.kept > 0);
+        assert!(rules.patience < rules.delay);
         let head = store.head()?;
         let works = RefCell::new(Vec::new());
         Some(Self {
@@ -166,9 +173,15 @@ impl<S: Store> LightClient<S> {
         &self.head.tip.point
     }
 
-    /// The hash of the best chain's block at `height`, from the first root on.
+    /// The hash of the best chain's block at `height`, if the client has it: from
+    /// the root on, and that of every `kept`-th block between the first root and
+    /// this one.
     pub fn hash_at(&self, height: u32) -> Option<Hash> {
-        if height <= self.root().height {
+        let root = self.root();
+        if height == root.height {
+            return Some(root.hash);
+        }
+        if height < root.height {
             return self.store.final_hash(height);
         }
         self.best(height).map(|(block, _)| block.place.point.hash)
@@ -328,11 +341,11 @@ impl<S: Store> LightClient<S> {
     /// those above it that make it `depth` blocks deep, itself included. That
     /// many blocks must also carry the work of as many at the root's
     /// difficulty. The time counts Momentums that others could answer in. A
-    /// block that the root has passed is final.
+    /// block up to the root is final.
     pub fn deep_for(&self, height: u32, depth: u32) -> Option<Depth> {
         let (root, tip) = (self.root(), self.tip());
         if height <= root.height {
-            return self.store.final_hash(height).map(|_| Depth::Final);
+            return Some(Depth::Final);
         }
         let before = if height == root.height + 1 {
             root.chain_work
@@ -394,34 +407,37 @@ impl<S: Store> LightClient<S> {
         found.or_else(|| Some(look(high)?.1))
     }
 
-    /// A transaction in the block of the best chain that has this whole header,
-    /// however long ago. How deep the block lies says `deep_for`.
+    /// A transaction in a block of the best chain, however long ago. The whole
+    /// headers link that block to the one at `top`, whose hash the client has. One
+    /// header is enough from the root on. How deep the block lies says `deep_for`.
     pub fn transaction<'a>(
         &self,
-        header: &'a [u8; HEADER_SIZE],
+        top: u32,
+        headers: &'a [u8],
         proof: &TxProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
-        let block = self.block_at(proof.height, header)?;
-        Ok(self.counted(block.verify_transaction(proof)?))
+        let chain = self.linked(top, headers)?;
+        Ok(self.counted(chain.verify_transaction(proof)?))
     }
 
     /// The same for a transaction with its witnesses.
     pub fn witness<'a>(
         &self,
-        header: &'a [u8; HEADER_SIZE],
+        top: u32,
+        headers: &'a [u8],
         proof: &WitnessProof<'a>,
     ) -> Result<Inclusion<'a>, Error> {
-        let block = self.block_at(proof.height, header)?;
-        Ok(self.counted(block.verify_witness(proof)?))
+        let chain = self.linked(top, headers)?;
+        Ok(self.counted(chain.verify_witness(proof)?))
     }
 
-    fn block_at<'a>(
-        &self,
-        height: u32,
-        header: &'a [u8; HEADER_SIZE],
-    ) -> Result<FinalChain<'a>, Error> {
-        let hash = self.hash_at(height).ok_or(Error::BlockNotInChain)?;
-        FinalChain::verify(header, height, &hash).map_err(|_| Error::BlockNotInChain)
+    fn linked<'a>(&self, top: u32, headers: &'a [u8]) -> Result<FinalChain<'a>, Error> {
+        let hash = self.hash_at(top).ok_or(Error::BlockNotInChain)?;
+        FinalChain::verify(headers, top, &hash).map_err(|error| match error {
+            // The headers end at another block.
+            Error::UnknownCheckpoint => Error::BlockNotInChain,
+            other => other,
+        })
     }
 
     /// Counts the confirmations up to the best chain's tip.
@@ -490,13 +506,23 @@ impl<S: Store> LightClient<S> {
         }
     }
 
+    /// Leaves the hash of a block that has become the root in the place of its
+    /// level, or nothing.
+    fn keep(&mut self, root: &ChainPoint) {
+        let hash = root
+            .height
+            .is_multiple_of(self.rules.kept)
+            .then_some(&root.hash);
+        self.store.put_final(root.height, hash);
+    }
+
     /// Makes the best chain's block at `height` the root. The others at this
     /// height go. Those above that do not descend from it stay until the root
     /// passes them, but nothing leads to them any more.
     fn pass(&mut self, height: u32) {
         let (block, _) = self.best(height).expect("a block of the best chain");
         self.head.root = block.place;
-        self.store.put_final(height, &block.place.point.hash);
+        self.keep(&block.place.point);
         // The first part holds the root.
         let below = self.head.parts.iter().filter(|part| part.from <= height);
         self.head.parts.drain(..below.count() - 1);

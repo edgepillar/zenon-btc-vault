@@ -250,14 +250,14 @@ pub trait Records: Store {
         self.set(&level_key(height), Some(record));
     }
 
-    /// The hash of the final block at a height up to the root's, which is all
-    /// that stays of its level.
+    /// The hash of the final block at a height below the root's, if it was kept.
+    /// Nothing else stays of its level.
     fn final_hash(&self, height: u32) -> Option<Hash> {
         self.get(&level_key(height))?.try_into().ok()
     }
 
-    fn put_final(&mut self, height: u32, hash: &Hash) {
-        self.set(&level_key(height), Some(hash.to_vec()));
+    fn put_final(&mut self, height: u32, hash: Option<&Hash>) {
+        self.set(&level_key(height), hash.map(|hash| hash.to_vec()));
     }
 }
 

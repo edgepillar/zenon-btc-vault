@@ -21,7 +21,7 @@ index 943a2d1..3137076 100644
  pub use codec::{Codec, Fixed, Key, Outputs, Reader, Writer};
  pub use ctx::Ctx;
 -pub use storage::{Item, Map};
-+pub use storage::{Item, Map, read_bytes, write_bytes};
++pub use storage::{Item, Map, read_bytes, remove_bytes, write_bytes};
  pub use types::{
      AssetId, Caller, CodeHash, ContractId, Deposit, Hash32, L1Address, Momentum, U256,
  };
@@ -29,7 +29,7 @@ diff --git a/crates/zeno-contract/src/storage.rs b/crates/zeno-contract/src/stor
 index 03dd169..069a59f 100644
 --- a/crates/zeno-contract/src/storage.rs
 +++ b/crates/zeno-contract/src/storage.rs
-@@ -115,6 +115,21 @@ impl<K: Key, V: Fixed> Map<K, V> {
+@@ -115,6 +115,29 @@ impl<K: Key, V: Fixed> Map<K, V> {
      }
  }
  
@@ -44,6 +44,14 @@ index 03dd169..069a59f 100644
 +/// effects arena is full.
 +pub fn write_bytes(_ctx: &mut Ctx, key: &[u8], value: &[u8]) {
 +    if effects::with(|e| e.write(key, Some(value), value.len())).is_err() {
++        abort(codes::CAP_EXCEEDED);
++    }
++}
++
++/// Removes the value at `key`, which this call has not written. Aborts -4 when
++/// the effects arena is full.
++pub fn remove_bytes(_ctx: &mut Ctx, key: &[u8]) {
++    if effects::with(|e| e.write(key, None, 1)).is_err() {
 +        abort(codes::CAP_EXCEEDED);
 +    }
 +}

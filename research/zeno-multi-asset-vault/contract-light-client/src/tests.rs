@@ -214,9 +214,9 @@ fn fixture() -> Fixture {
     let (_, funding) = split_evidence(&admit).expect("evidence");
     Fixture {
         payout_sats: field("payout_sats").parse().expect("a number"),
-        funding: [&first[3], funding].concat(),
-        first_refund: [&first[9], refund].concat(),
-        second_refund: [&second[10][..], &bytes("replace_witness")].concat(),
+        funding: evidence(&first, 4, 4, funding),
+        first_refund: evidence(&first, 10, 10, refund),
+        second_refund: evidence(&second, 11, 11, &bytes("replace_witness")),
         first,
         second,
     }
@@ -224,6 +224,15 @@ fn fixture() -> Fixture {
 
 fn root() -> ChainPoint {
     ChainPoint::from_bytes(&ROOT)
+}
+
+/// A proof from the block at `height`, and the headers from there up to `top`. The
+/// first of `headers` is block 1.
+fn evidence(headers: &[[u8; 80]], height: usize, top: usize, proof: &[u8]) -> Vec<u8> {
+    let linked = &headers[height - 1..top];
+    let place = (top as u32).to_be_bytes();
+    let count = (linked.len() as u16).to_be_bytes();
+    [&place, &count[..], linked.as_flattened(), proof].concat()
 }
 
 #[test]
@@ -375,23 +384,49 @@ fn other_evidence_pays_nothing_back() {
     domain.relay(9, &fixture.first[9..13]).assert_success();
     domain.relay(13, &fixture.first[13..16]).assert_success();
     domain.wait(60);
-    // The last bytes are the transaction's lock time, and the first the header's
-    // version.
-    let evidence = &fixture.first_refund;
-    let last = evidence.len() - 1;
-    for (byte, reason) in [(last, WITNESS_COMMITMENT), (0, BLOCK_NOT_IN_CHAIN)] {
-        let mut altered = evidence.clone();
+    // The last bytes are the transaction's lock time, and the seventh begins the
+    // header.
+    let refund = &fixture.first_refund;
+    let last = refund.len() - 1;
+    for (byte, reason) in [(last, WITNESS_COMMITMENT), (6, BLOCK_NOT_IN_CHAIN)] {
+        let mut altered = refund.clone();
         altered[byte] ^= 1;
         let receipt = domain.refund(owner, &altered);
         receipt.assert_error(&bitcoin(reason));
     }
     // The funding itself refunds nothing.
-    let funding = [&fixture.first[3][..], &bytes("funding_witness")].concat();
+    let funding = evidence(&fixture.first, 4, 4, &bytes("funding_witness"));
     let other = domain.refund(owner, &funding);
     other.assert_error(&bitcoin(NOT_CSV_REFUND));
-    let short = domain.refund(owner, &evidence[..79]);
+    let short = domain.refund(owner, &refund[..79]);
     short.assert_error(&bitcoin(MALFORMED));
-    domain.refund(owner, evidence).assert_success();
+    domain.refund(owner, refund).assert_success();
+}
+
+#[test]
+fn a_block_below_the_root_needs_the_headers_up_to_a_kept_one() {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let owner = domain.owner;
+    let mut chain = fixture.first.clone();
+    chain.extend(chain_on(&chain[15], 16, 32));
+    for height in (9..48).step_by(8) {
+        let end = chain.len().min(height + 8);
+        let receipt = domain.relay(height as u32, &chain[height..end]);
+        receipt.assert_success();
+    }
+    domain.wait(120);
+    assert!(domain.root() > 24);
+    // The contract keeps the hashes of blocks 8, 16 and 24, and that of the root.
+    let proof = bytes("record");
+    let (_, proof) = split_evidence(&proof).expect("evidence");
+    for top in 10..16 {
+        let receipt = domain.refund(owner, &evidence(&chain, 10, top, proof));
+        receipt.assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    }
+    let receipt = domain.refund(owner, &evidence(&chain, 10, 16, proof));
+    report("refund with seven headers", &receipt);
+    assert_eq!(receipt.outbox.len(), 1);
 }
 
 type Values = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -442,9 +477,13 @@ impl Beside {
     }
 
     fn compare(&self, domain: &mut Domain) {
-        for (key, value) in self.client.store() {
-            let name = String::from_utf8_lossy(key).into_owned();
-            assert_eq!(domain.leaf(key).as_ref(), Some(value), "{name}");
+        let store = self.client.store();
+        let level = |height: u32| [b"level/", &height.to_be_bytes()[..]].concat();
+        // The heights below the root have lost their values, but for a few.
+        let heights = 0..=self.client.tip().height + 1;
+        for key in heights.map(level).chain([b"head".to_vec()]) {
+            let name = String::from_utf8_lossy(&key).into_owned();
+            assert_eq!(domain.leaf(&key).as_ref(), store.get(&key), "{name}");
         }
     }
 }
@@ -509,22 +548,37 @@ fn report(call: &str, receipt: &Receipt) {
     println!("\nGAS {call}: {}", receipt.gas_used);
 }
 
-fn chain(blocks: u32) -> Vec<[u8; 80]> {
+/// Blocks on regtest's genesis block.
+fn chain(blocks: usize) -> Vec<[u8; 80]> {
+    mined(root().hash, 0, root().time, blocks)
+}
+
+/// Blocks on the one with this header, at `height`.
+fn chain_on(header: &[u8; 80], height: u32, blocks: usize) -> Vec<[u8; 80]> {
+    let time = header[68..72].try_into().expect("4 bytes");
+    mined(
+        header_hash(header),
+        height,
+        u32::from_le_bytes(time),
+        blocks,
+    )
+}
+
+fn mined(hash: [u8; 32], height: u32, time: u32, blocks: usize) -> Vec<[u8; 80]> {
     let mut random = Random::new(7);
     let mut tip = Mined {
-        hash: root().hash,
+        hash,
         parent: [0; 32],
-        height: 0,
-        time: root().time,
+        height,
+        time,
         header: [0; 80],
         works: true,
     };
-    let mut headers = Vec::new();
-    for _ in 0..blocks {
+    let blocks = (0..blocks).map(|_| {
         tip = mine(&tip, tip.time + 600, true, &mut random);
-        headers.push(tip.header);
-    }
-    headers
+        tip.header
+    });
+    blocks.collect()
 }
 
 /// A chain that the contract has up to a height.
@@ -545,6 +599,23 @@ impl Chain {
     }
 }
 
+/// The refund in a block with 14 levels and a coinbase of 1.9 KB, as large as any
+/// in a sample of mainnet's.
+fn large_refund(fixture: &Fixture) {
+    let mut domain = registered(fixture);
+    let owner = domain.owner;
+    let block: [u8; 80] = bytes("large_block").try_into().expect("a header");
+    let mut headers = fixture.first[..9].to_vec();
+    headers.push(block);
+    headers.extend(chain_on(&block, 10, 6));
+    domain.relay(9, &headers[9..13]).assert_success();
+    domain.relay(13, &headers[13..16]).assert_success();
+    domain.wait(60);
+    let evidence = evidence(&headers, 10, 10, &bytes("large_refund"));
+    let name = format!("refund with {} bytes of evidence", evidence.len());
+    report(&name, &domain.refund(owner, &evidence));
+}
+
 #[test]
 fn what_each_call_costs() {
     let fixture = fixture();
@@ -556,6 +627,7 @@ fn what_each_call_costs() {
     domain.relay(13, &fixture.first[13..16]).assert_success();
     domain.wait(60);
     report("refund", &domain.refund(owner, &fixture.first_refund));
+    large_refund(&fixture);
     let mut domain = Domain::new("btc_vault_light");
     domain.relay(0, &fixture.first[..5]).assert_success();
     domain.wait(30);

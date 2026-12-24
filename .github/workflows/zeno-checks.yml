@@ -342,7 +342,7 @@ jobs:
           fi
           if [[ "$PART" == light ]]; then
             timeout 30m bash "$spv/contract-light-client/check.sh" "$work" "$headers" 2>&1 | tee "$work/light.log"
-            test "$(grep -c 'test result: ok. 11 passed' "$work/light.log")" = 2
+            test "$(grep -c 'test result: ok. 12 passed' "$work/light.log")" = 2
             grep '^GAS ' "$work/light.log"
             exit 0
           fi

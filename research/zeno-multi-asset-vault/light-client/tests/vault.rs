@@ -15,8 +15,8 @@ use btc_light_client::{Depth, LightClient, Momentum, Refusal, Rules};
 use common::Kept;
 use regtest::{compact, encode_witness_proof, tx_proof, Chain, COMMITMENT, CSV_DELAY, VAULT_SATS};
 use vault_spv::{
-    check_csv_refund, check_funding, ChainPoint, Error, FundingTerms, Network, RefundTerms,
-    TxProof, WitnessProof, ANCESTOR_TIMES,
+    check_csv_refund, check_funding, split_final_evidence, ChainPoint, Error, FundingTerms,
+    Network, RefundTerms, TxProof, WitnessProof, ANCESTOR_TIMES,
 };
 
 /// How deep a block must be, and for how many Momentums. The root waits longer
@@ -29,6 +29,7 @@ const RULES: Rules = Rules {
     delay: 60,
     patience: 10,
     steps: 8,
+    kept: 16,
 };
 
 type Bitcoin = LightClient<Kept>;
@@ -64,28 +65,25 @@ fn settled(bitcoin: &Bitcoin, height: u32, (depth, delay): (u32, u64)) -> Result
 }
 
 impl Vault {
-    fn admit(&mut self, bitcoin: &Bitcoin, header: &[u8; 80], proof: &[u8]) -> Result<(), Refused> {
+    fn admit(&mut self, bitcoin: &Bitcoin, evidence: &[u8]) -> Result<(), Refused> {
         if self.funded.is_some() {
             return Err(Refused::State);
         }
-        let funding = bitcoin.transaction(header, &TxProof::decode(proof)?)?;
+        let (top, headers, proof) = split_final_evidence(evidence)?;
+        let funding = bitcoin.transaction(top, headers, &TxProof::decode(proof)?)?;
         check_funding(&funding.tx, &self.terms)?;
         settled(bitcoin, funding.height, FUNDING)?;
         self.funded = Some(funding.txid);
         Ok(())
     }
 
-    fn deliver(
-        &mut self,
-        bitcoin: &Bitcoin,
-        header: &[u8; 80],
-        proof: &[u8],
-    ) -> Result<(), Refused> {
+    fn deliver(&mut self, bitcoin: &Bitcoin, evidence: &[u8]) -> Result<(), Refused> {
         let funding_txid = self.funded.ok_or(Refused::State)?;
         if self.delivered {
             return Err(Refused::State);
         }
-        let refund = bitcoin.witness(header, &WitnessProof::decode(proof)?)?;
+        let (top, headers, proof) = split_final_evidence(evidence)?;
+        let refund = bitcoin.witness(top, headers, &WitnessProof::decode(proof)?)?;
         let terms = RefundTerms {
             funding_txid,
             funding_vout: self.terms.vout,
@@ -153,21 +151,28 @@ impl Domain {
 
     fn admit(&mut self, chain: &Chain, funding: &Transaction) -> Result<(), Refused> {
         let txid = funding.compute_txid();
-        let header = header(chain, chain.locate(txid).0);
-        self.vault
-            .admit(&self.bitcoin, &header, &tx_proof(chain, txid))
+        let evidence = self.evidence(chain, chain.locate(txid).0, tx_proof(chain, txid));
+        self.vault.admit(&self.bitcoin, &evidence)
     }
 
     fn deliver(&mut self, chain: &Chain, refund: &Transaction) -> Result<(), Refused> {
         let txid = refund.compute_txid();
-        let header = header(chain, chain.locate(txid).0);
         let proof = encode_witness_proof(chain, txid);
-        self.vault.deliver(&self.bitcoin, &header, &proof)
+        let evidence = self.evidence(chain, chain.locate(txid).0, proof);
+        self.vault.deliver(&self.bitcoin, &evidence)
     }
-}
 
-fn header(chain: &Chain, height: u32) -> [u8; 80] {
-    chain.headers_after(height - 1)[..80].try_into().unwrap()
+    /// A proof from a block, with the headers from there up to the next one whose
+    /// hash the client has. If it has none, the call refuses a single header.
+    fn evidence(&self, chain: &Chain, height: u32, proof: Vec<u8>) -> Vec<u8> {
+        let mut next = height..=self.bitcoin.tip().height;
+        let top = next.find(|height| self.bitcoin.hash_at(*height).is_some());
+        let top = top.unwrap_or(height);
+        let count = (top - height + 1) as u16;
+        let headers = &chain.headers_after(height - 1)[..80 * usize::from(count)];
+        let place = [&top.to_be_bytes()[..], &count.to_be_bytes()].concat();
+        [place, headers.to_vec(), proof].concat()
+    }
 }
 
 /// A vault funded at height 3 and admitted, and the chain up to height 9.
@@ -270,5 +275,12 @@ fn a_refund_that_the_root_has_passed_still_counts() {
         domain.pass(70);
     }
     assert!(domain.bitcoin.root().height > 100);
+    // The client keeps the hash of block 16 and not that of block 10, so the
+    // proof links seven headers.
+    let known = |height| domain.bitcoin.hash_at(height).is_some();
+    assert_eq!(
+        (9..18).filter(|height| known(*height)).collect::<Vec<_>>(),
+        [16]
+    );
     assert_eq!(domain.deliver(&chain, &refund), Ok(()));
 }

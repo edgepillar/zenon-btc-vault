@@ -47,6 +47,7 @@ impl World {
             delay: 100,
             patience: 99,
             steps,
+            kept: 1,
         };
         let mut root = ChainPoint::genesis(Network::Regtest);
         root.bits = bits(weight);

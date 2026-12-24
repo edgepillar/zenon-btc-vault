@@ -14,6 +14,7 @@ const RULES: Rules = Rules {
     delay: 1_000,
     patience: 100,
     steps: 8,
+    kept: 1,
 };
 
 type Header = [u8; 80];
