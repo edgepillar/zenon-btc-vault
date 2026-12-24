@@ -30,10 +30,12 @@ The model favours the miner:
   proposals would pass their delay meanwhile, and end the branch.
 
 It favours the vault in one point. Relayers present the public chain as soon
-as it is heavier than a best tip that their node's chain does not hold, as
-the standing relayer does, so a relayer's response time shortens the delay
-below the one modelled here. A recent delivery must prove the claim's anchor,
-so the branch that races is the one that holds it.
+as it is heavier than a best tip that their node's chain does not hold. A
+real one takes some minutes, and nobody shows a lead of the public chain that
+ends before. `through` counts that, and the last table says how much more
+often a miner then gets through a delay. The prices fall by no more than
+that. A recent delivery must prove the claim's anchor, so the branch that
+races is the one that holds it.
 
 A pool with more than a third of the hashrate can also gain by holding its
 blocks back at first, which this does not count. For such a pool the time
@@ -68,6 +70,8 @@ DELIVERIES = ((7, 60), (7, 360), (7, 2160), (7, 8640), (72, 8640), (144, 8640))
 # quarter of the checkpoint's pace as slack.
 MAX_ADVANCE = 48
 LONGEST_DELAY = 2160
+# How long relayers take to show the public chain, for the last table.
+RESPONSES = (6, 18, 60)
 # The most headers above the checkpoint that one call carries on a mainnet
 # deployment, about 90 million gas of the 100 million that an input may use.
 MAX_HEADERS = 1700
@@ -139,6 +143,30 @@ def window(q, lead, blocks):
         # the delay.
         lost_time += behind * n * at_least[n + 1]
     return Window(held, held_private, lost, lost_private, lost_time)
+
+
+def through(q, momentums, response):
+    """The chance that a branch level with the public chain gets through a
+    delay, if relayers show a lead of the public chain `response` Momentums
+    after it began. It goes on by Momentums, with one block in each at most.
+
+    Against an instant answer the chance grows by about the exponential of
+    the public chain's blocks in that time, however long the delay is."""
+    found = 1 - math.exp(-MOMENTUM_SECONDS / BLOCK_SECONDS)
+    up, down, stay = found * q, found * (1 - q), 1 - found
+    # More blocks than these ahead or behind come too seldom to count.
+    ahead, behind = [1.0] + [0.0] * 120, 10
+    # By the lead's age, and then by the blocks that the branch is behind.
+    leads = [[0.0] * (behind + 2) for _ in range(response)]
+    for _ in range(momentums):
+        level = sum(row[1] for row in leads) * up
+        begun = [0.0, ahead[0] * down] + [0.0] * behind
+        # A lead that has lasted for the response time is shown, and ends the delay.
+        leads = [begun, *([0.0, *(row[k] * stay + (row[k - 1] * down if k > 1 else 0.0) + row[k + 1] * up
+                                  for k in range(1, behind + 1)), 0.0] for row in leads[:-1])][:response]
+        ahead = [level + ahead[0] * stay + ahead[1] * down,
+                 *(ahead[k] * stay + ahead[k - 1] * up + ahead[k + 1] * down for k in range(1, 120)), 0.0]
+    return sum(ahead) + sum(map(sum, leads))
 
 
 def catch_up(q, behind, end):
@@ -348,6 +376,12 @@ def report():
     for blocks, momentums in DELIVERIES:
         cells = [cell(q, blocks, momentums) for q in SHARES]
         lines.append(f"| {blocks} | {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
+    lines += ["", "How much more often a miner gets through a delay of any length if relayers take a time to answer", ""]
+    lines += header("Response")
+    for response in RESPONSES:
+        cells = [f"{through(q, 360, response) / through(q, 360, 0):.2f} times" for q in SHARES]
+        minutes = response * MOMENTUM_SECONDS // 60
+        lines.append(f"| {minutes} minute{'' if minutes == 1 else 's'} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
 

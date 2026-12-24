@@ -2,6 +2,7 @@
 committed report is what the script prints."""
 
 import importlib.util
+import math
 from pathlib import Path
 import random
 import unittest
@@ -17,15 +18,18 @@ REPORT = race.report()
 REFUND_BLOCKS = 7
 
 
-def simulate(rng, strategy, q, needed, blocks):
+def simulate(rng, strategy, q, needed, blocks, response=0.0):
     """One campaign of a miner that follows a strategy, event by event.
-    Returns the block intervals until the capture and the blocks lost."""
+    Returns the block intervals until the capture and the blocks lost. A lead
+    of the public chain ends the delay once it has lasted for `response`."""
     now = lost = 0.0
     while True:
         mine = theirs = 0
-        proposed = None
+        proposed = behind = None
         while mine >= needed and theirs - mine < strategy.end or (mine, theirs) in strategy.stays:
             arrival = now + rng.expovariate(1.0)
+            if behind is not None and min(arrival, (proposed or 0) + blocks) >= behind + response:
+                proposed = behind = None
             if proposed is not None and arrival > proposed + blocks:
                 return proposed + blocks, lost + mine
             now = arrival
@@ -33,10 +37,12 @@ def simulate(rng, strategy, q, needed, blocks):
                 mine += 1
             else:
                 theirs += 1
-            if theirs > mine:
-                proposed = None
-            elif proposed is None and mine >= needed:
-                proposed = now
+            if theirs <= mine:
+                behind = None
+                if proposed is None and mine >= needed:
+                    proposed = now
+            elif proposed is not None and behind is None:
+                behind = now
         if mine <= theirs:
             lost += mine
 
@@ -107,6 +113,26 @@ class DelayRaceTests(unittest.TestCase):
                     cost = race.best(q, needed, blocks, soonest=soonest).cost
                     self.assertAlmostEqual(cost_by_trial(q, needed, blocks, soonest) / cost, 1.0, places=6)
 
+    def test_a_response_time_counts_the_same_for_every_delay(self):
+        for q in (0.1, 0.3, 0.45):
+            # Without one it is the window that the prices take, but for the steps of a Momentum.
+            self.assertAlmostEqual(race.through(q, 360, 0) / race.window(q, 0, 6).held, 1.0, delta=0.02)
+            for response in (6, 18):
+                more = [race.through(q, momentums, response) / race.through(q, momentums, 0) for momentums in (60, 360, 720)]
+                self.assertLess(max(more) - min(more), 0.002)
+                expected = math.exp((1 - q) * race.expected_blocks(response))
+                self.assertAlmostEqual(more[0] / expected, 1.0, delta=0.015)
+
+    def test_a_response_time_lowers_the_price_by_no_more(self):
+        # The same strategies against relayers that take three minutes.
+        rng, response = random.Random(20261225), race.expected_blocks(18)
+        for q, needed, blocks in ((0.4, 8, 6), (0.45, 8, 36)):
+            strategy = race.best(q, needed, blocks, soonest=True)
+            spent = sum(simulate(rng, strategy, q, needed, blocks, response)[0] for _ in range(6000)) / 6000
+            more = race.through(q, 360, 18) / race.through(q, 360, 0)
+            self.assertLess(1 / more - 0.04, spent / strategy.cost)
+            self.assertLess(spent / strategy.cost, 1.0)
+
     def test_the_simulation_agrees(self):
         rng = random.Random(20261223)
         for q, needed, blocks, runs in ((0.4, 8, 24, 1500), (0.45, 12, 6, 1500), (0.3, 8, 0.5, 700)):
@@ -123,7 +149,7 @@ class DelayRaceTests(unittest.TestCase):
     def test_the_design_quotes_the_report(self):
         design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
         rows = [line for line in REPORT.splitlines() if line.startswith("|")]
-        self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6)
+        self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6 + 2 + 3)
         for row in rows:
             self.assertIn(row + "\n", design)
 
