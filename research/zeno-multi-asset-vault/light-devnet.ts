@@ -13,7 +13,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult } from "zeno-client"
+import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import { CHAIN_ID, DOMAIN_ID, FUSE_QSR, MNEMONIC, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor } from "../src/devnet.js"
 import {
@@ -154,7 +154,7 @@ async function lightVault(ctx: Ctx) {
   const deployed = await deployedAt(track(ctx, "vault on a light client", staged.hash, (r) => expectStatus(r, "SUCCESS")))
   const vault = Hash.parse(deployed.receipt.contractId)
   const contract = vault.toString()
-  await (await buyStorage(ctx, { contractId: vault, iface }, STORAGE)).at("latest")
+  await (await buyStorage(ctx, { contractId: vault }, STORAGE)).at("latest")
   // The funding commits to the contract's ID, which follows from the deployer, its input and the chain ID.
   const chainId = (await ctx.gateway.chainInfo(DOMAIN_ID)).unverified.chain_id
   assert.ok(chainId !== null && /^[0-9a-f]{64}$/.test(chainId))
@@ -196,10 +196,11 @@ async function lightVault(ctx: Ctx) {
 
   // The client's values, proven against the root of one batch that Settlement holds.
   const open = async () => {
-    let at: "latest" | bigint = "latest"
+    let at: Tag = "latest"
     return async (key: string): Promise<string | null> => {
       const read = await ctx.contracts.storage(contract, key, at)
       const { value } = verified(read, 1)
+      assert.ok(!("unverified" in read))
       at = read.batchId
       return value
     }
