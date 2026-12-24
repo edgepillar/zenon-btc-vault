@@ -263,6 +263,12 @@ class DecisionTests(unittest.TestCase):
                 expected = pack(">IH", top, top - height + 1) + chain.headers(height, top) + proof
                 proven = light_relayer.prove(SimpleNamespace(call=call), refund, root, 8, witness)
                 self.assertEqual(proven, (height, expected))
+        # A refund's proof can leave its coinbase out, which then goes first.
+        proof = witness_proof(chain, refund)
+        without, coinbase = light_relayer.apart(proof)
+        self.assertEqual(coinbase, MAIN[107].transactions[0].stripped)
+        sized = pack(">H", len(coinbase)) + coinbase
+        self.assertEqual((proof.count(sized), without), (1, proof.replace(sized, bytes(2))))
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):

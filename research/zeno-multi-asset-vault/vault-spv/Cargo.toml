@@ -10,6 +10,9 @@ description = "Allocation-free Bitcoin SPV checks for the Zeno vault contract"
 # Hashes and divides with less gas and less code than a contract takes for the
 # crate and the plain division. It changes no result.
 lean = []
+# Takes a block's coinbase in pieces, for a contract whose calls cannot hold a
+# long one.
+pieces = ["lean"]
 
 [dependencies]
 # The pinned Zeno SDK lock already carries this version.

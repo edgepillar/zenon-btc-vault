@@ -6,7 +6,7 @@
 //! message schedule in between. The second hash starts from the first one's
 //! words.
 
-const START: [u32; 8] = [
+pub(crate) const START: [u32; 8] = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
 ];
 const K: [[u32; 16]; 4] = [
@@ -118,9 +118,25 @@ pub(crate) fn sha256d(data: &[u8]) -> [u8; 32] {
 /// Double SHA-256 of buffers that are adjacent in the hashed message only,
 /// such as a transaction without its marker, flag and witnesses.
 pub(crate) fn sha256d_parts(parts: &[&[u8]]) -> [u8; 32] {
-    let mut state = START;
+    sha256d_after(START, 0, parts)
+}
+
+/// Takes whole 64-byte blocks into the words of a hash.
+#[cfg(feature = "pieces")]
+pub(crate) fn absorb(state: &mut [u32; 8], blocks: &[u8]) {
+    for block in blocks.as_chunks::<64>().0 {
+        let mut words = [0; 16];
+        for (word, bytes) in words.iter_mut().zip(block.as_chunks::<4>().0) {
+            *word = u32::from_be_bytes(*bytes);
+        }
+        compress(state, &words);
+    }
+}
+
+/// The double SHA-256 of a message whose first `length` bytes, whole 64-byte
+/// blocks, have led to the words in `state`, and whose rest is in `parts`.
+pub(crate) fn sha256d_after(mut state: [u32; 8], mut length: usize, parts: &[&[u8]]) -> [u8; 32] {
     let mut words = [0; 16];
-    let mut length = 0;
     for part in parts {
         // Whole words as long as the message has come to the end of one.
         let (whole, mut rest) = part.as_chunks::<4>();

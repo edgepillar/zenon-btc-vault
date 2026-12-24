@@ -81,8 +81,9 @@ jobs:
           deposit_datadir="$(mktemp -d "${work_dir}/regtest-spv-deposit.XXXXXX")"
           python3 -B -m tests.regtest_spv_deposit "$deposit_datadir" "$work_dir/bitcoind"
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
-          # Again with the hash and the division that take a contract less gas.
-          cargo +1.96.0 test --locked --manifest-path "$spv_manifest" --features lean
+          # Again with the hash and the division that take a contract less gas, and
+          # the coinbase in pieces.
+          cargo +1.96.0 test --locked --manifest-path "$spv_manifest" --features pieces
           # The light client on the same verifier, in 2,000 random worlds, in 1,000
           # races with a private branch, and against Bitcoin Core's own answers about
           # a random tree of 2,000 blocks.

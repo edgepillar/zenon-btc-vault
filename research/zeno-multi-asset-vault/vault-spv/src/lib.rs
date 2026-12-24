@@ -8,7 +8,9 @@
 //! evidence.
 //!
 //! With the feature `lean` it hashes and divides with code of its own, which
-//! takes a contract less gas. The vault's recorded module is built without it.
+//! takes a contract less gas. The feature `pieces` adds to that a coinbase that
+//! comes in pieces, and proofs under one that came so. The vault's recorded
+//! module is built without either.
 //!
 //! See `../registrar-spv.md` for the design and the measured gas.
 
@@ -16,6 +18,8 @@
 #![forbid(unsafe_code)]
 
 mod chain;
+#[cfg(feature = "pieces")]
+mod coinbase;
 mod evidence;
 mod final_chain;
 #[cfg(not(feature = "lean"))]
@@ -32,6 +36,8 @@ pub use chain::{
     compact_header, median_time, BestTip, ChainHeader, ChainPoint, CheckpointPin, Depth, Header,
     HeaderChain, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME,
 };
+#[cfg(feature = "pieces")]
+pub use coinbase::{Coinbase, Progress, Reading};
 pub use evidence::{split_evidence, split_final_evidence, Inclusion, TxProof, WitnessProof};
 pub use final_chain::FinalChain;
 pub use merkle::MAX_BRANCH_DEPTH;

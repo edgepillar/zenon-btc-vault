@@ -18,12 +18,15 @@ costs and compares it with the vault in [`contract-spv`](../contract-spv).
 | `tick` | Anyone | Keeps the client's clock running while no block comes |
 | `register` | Depositor | Takes the attached deposit, with the proof of the Bitcoin output |
 | `authorize` | Depositor | Issues the vault's one authorization |
+| `coinbase` | Depositor | Takes the coinbase of the refund's block in pieces, before a `refund` whose proof leaves it out |
 | `refund` | Depositor | Pays the deposit back, with the proof of the output's refund and its witness |
 
 The Bitcoin output commits to the contract, the depositor, the deposit and its
 recipient, as in `contract-spv`. A proof starts with the whole headers from the
 transaction's block up to one whose hash the client has. From the client's root
-on that is the block itself.
+on that is the block itself. The proof carries the block's coinbase without its
+witness. A coinbase too long for that comes with `coinbase` first, in pieces of
+up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
 [`light_relayer.py`](../../../vault_evidence/light_relayer.py) builds these
 proofs and decides what a relayer sends.
 
@@ -59,9 +62,19 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
      `a_block_below_the_root_needs_the_headers_up_to_a_kept_one`.
 6. **No call needs more gas than an input has.** That holds over mainnet's
    blocks, after a fall of the difficulty and for a refund in as large a block
-   as a sample of mainnet has.
-   - Code: `relay`, `settle`, `since`, `sha256d_parts`.
-   - Tests: `the_contract_follows_mainnet`, `what_each_call_costs`.
+   as a sample of mainnet has. A coinbase of any length that a block allows
+   comes in pieces, and one header always fits once a tick has moved the root.
+   - Code: `relay`, `settle`, `since`, `coinbase`, `absorb`.
+   - Tests: `the_contract_follows_mainnet`, `what_each_call_costs`,
+     `a_long_coinbase_comes_in_pieces`,
+     `the_contract_runs_the_client_in_random_worlds`.
+7. **Pieces make one coinbase.** Each piece goes on where the last one ended,
+   and only a whole coinbase that proves its branch to the block counts. The
+   reading takes the same transactions as the whole proof, cut at any byte.
+   - Code: `coinbase`, `start`, `read`, `witness_under`, `same_tree`.
+   - Tests: `pieces_go_on_where_the_last_one_ended`,
+     `every_cut_reads_the_same_coinbase`, `only_a_whole_coinbase_counts`,
+     `a_witness_is_proven_under_the_coinbase_of_its_block`.
 
 In [random worlds](../../../tests/light_vault_world.py) a relayer's decisions
 run against the contract, with a miner who forges a refund, pauses and a node
@@ -107,9 +120,13 @@ command and a sign of life are set up
 
 - Those of the [light client](../light-client/README.md#known-limits). Above
   all, one honest relayer has to show the public chain within the delay.
-- A refund in a block whose coinbase has more than about 3.7 KB does not fit an
-  input of 2 million gas, and its deposit stays in custody. The largest coinbase
-  in a sample of mainnet's blocks has 1.9 KB.
+- A refund in a block whose coinbase does not fit its proof, beyond some 4 KB,
+  takes a call for every 7,936 bytes of the coinbase before it. A coinbase as
+  long as a block allows takes 125 calls of 1.64 million gas each. The largest
+  coinbase in a sample of mainnet's blocks has 1.9 KB.
+- A funding in such a block cannot be registered, since the deposit comes with
+  the proof of its funding. The depositor then takes the bitcoin back with the
+  CSV refund.
 - Its storage grows by one hash for every eight blocks, some 630 KB of quota a
   year, and somebody has to buy it.
 - It needs a [patch](harness/zeno-contract-values.patch) of Zeno's contract SDK,

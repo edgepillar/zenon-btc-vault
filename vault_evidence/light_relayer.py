@@ -245,6 +245,18 @@ def prove(rpc, txid, root, kept, witness):
     return height, final_evidence(top, chain.headers(height, top), proof)
 
 
+# The most bytes of a coinbase that the contract's `coinbase` takes beside its other arguments in one send.
+PIECE = 7_936
+
+
+def apart(proof):
+    """A witness proof without its coinbase, and the coinbase without its witness, which then goes to the contract's
+    `coinbase` first. It takes pieces of up to `PIECE` bytes, each from the byte that the last one returned."""
+    at = 9 + 64 * proof[8] + 32
+    length = int.from_bytes(proof[at:at + 2], "big")
+    return proof[:at] + bytes(2) + proof[at + 2 + length:], proof[at + 2:at + 2 + length]
+
+
 def main():
     parser = argparse.ArgumentParser(description="Decide or prove what the vault that holds a light client is sent.")
     parser.add_argument("--rpc-port", type=int, required=True)
@@ -267,11 +279,20 @@ def main():
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
     proving.add_argument("--kept", type=int, required=True, help="how many blocks share a kept hash")
     proving.add_argument("--witness", action="store_true", help="prove the witness as well, as a refund needs")
+    proving.add_argument("--apart", action="store_true",
+                         help="leave the coinbase out of a witness proof, and print it for the contract's `coinbase`")
     args = parser.parse_args()
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     if args.command == "prove":
+        require(args.witness or not args.apart, "Only a witness proof leaves its coinbase out")
         height, evidence = prove(rpc, bytes.fromhex(args.txid)[::-1], args.root, args.kept, args.witness)
-        print(json.dumps({"height": height, "evidence": evidence.hex()}))
+        coinbase = None
+        if args.apart:
+            # The evidence starts with the top block's height and the headers.
+            headers = 6 + 80 * int.from_bytes(evidence[4:6], "big")
+            proof, coinbase = apart(evidence[headers:])
+            evidence, coinbase = evidence[:headers] + proof, coinbase.hex()
+        print(json.dumps({"height": height, "evidence": evidence.hex(), "coinbase": coinbase}))
         return
     asked = json.load(sys.stdin)
     values = {bytes.fromhex(key): None if value is None else bytes.fromhex(value)
