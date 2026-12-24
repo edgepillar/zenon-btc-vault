@@ -144,11 +144,13 @@ class Vault:
     """The contract in a session of the executor, and what its storage says. It starts at the block `first`, and
     `start` is the time of Momentum zero."""
 
+    module = "multi_asset_vault_spv"
+
     def __init__(self, program, directory, first=0, start=CLOCK, reach=REGTEST.most):
         self.process = subprocess.Popen([program, "run"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        interface = json.loads((directory / "artifacts/multi_asset_vault_spv.interface.json").read_text())
+        interface = json.loads((directory / f"artifacts/{self.module}.interface.json").read_text())
         self.selectors = {method["name"]: method["selector"] for method in interface["methods"]}
-        module = (directory / "artifacts/multi_asset_vault_spv.wasm").read_bytes()
+        module = (directory / f"artifacts/{self.module}.wasm").read_bytes()
         self.momentum, self.contract, self.first, self.start = 0, bytes(32).hex(), first, start
         # The least limit that `spv-relayer-service.ts` takes for this vault. No input may ask for over 100 million.
         self.plasma_limit = 2_000_000 + 53_000 * reach
