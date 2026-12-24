@@ -3,7 +3,8 @@ name: Light vault on a devnet
 # The vault that holds a Bitcoin light client and a live Bitcoin Core node on an isolated Zeno devnet, for about an
 # hour. Every pull request checks the parts without the devnet in zeno-checks.yml.
 on:
-  workflow_dispatch:
+  push:
+    branches: [claude/light-devnet-try]
 
 permissions:
   contents: read
