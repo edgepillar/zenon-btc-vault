@@ -11,7 +11,7 @@ keeps the cited runs' logs and receipts.
 
 ## On the newer sources
 
-The run at `bbb3ac8` passed. The flow took 116 minutes once the devnet was up.
+The run at `a9e6f33` passed. The flow took 115 minutes once the devnet was up.
 It deployed the module with code hash `4244b794…` twice, at inputs 0 and 22.
 That is the artifact that the executor tests in the same job had run, and the
 hash that `code-hash.txt` records. The table lists every checkpoint that was
@@ -21,16 +21,16 @@ the round, and they landed a few Momentums later:
 | Block | Proposed at Momentum | By | Then |
 | ---: | ---: | --- | --- |
 | 48 | 101 | The flow | Finalized after its delay |
-| 96 | 266 | The flow | Too old at 351, so its finalization started a second delay. Finalized at 382 |
-| 113 | 397 | The relayer's first run, which the flow then killed | Finalized by the second run at 427 |
-| 114 | 439 | The second run | Finalized at 469 |
-| 115 | 495 | The miner | Replaced by the third run at 505 |
-| 116 | 506 | The third run | Finalized by the fourth run at 546 |
-| 117 | 557 | The miner, before a pause | Settlement took no calls from 568 to 619. The miner's finalization at 620 only started a second delay, and the fifth run replaced the block at 629 |
-| 119 | 630 | The fifth run | Finalized at 660 |
-| 120 | 671 | The miner, while nobody settled | Replaced by the sixth run at 675, which saw it in the operator's own executor |
-| 122 | about 678 | The sixth run | Finalized at 706, while Settlement still held block 119 |
-| 170 | 733 | The seventh run, over 367 headers | It still waited when the flow ended |
+| 96 | 264 | The flow | Too old at 349, so its finalization started a second delay. Finalized at 380 |
+| 113 | 395 | The relayer's first run, which the flow then killed | Finalized by the second run at 425 |
+| 114 | 437 | The second run | Finalized at 467 |
+| 115 | 493 | The miner | Replaced by the third run at 502 |
+| 116 | 503 | The third run | Finalized by the fourth run at 543 |
+| 117 | 554 | The miner, before a pause | Settlement took no calls from 565 to 616. The miner's finalization at 617 only started a second delay, and the fifth run replaced the block at 626 |
+| 119 | 627 | The fifth run | Finalized at 657 |
+| 120 | 669 | The miner, while nobody settled | Replaced by the sixth run at 673, which saw it in the operator's own executor |
+| 122 | about 676 | The sixth run | Finalized at 704, while Settlement still held block 119 |
+| 170 | 731 | The seventh run, over 367 headers | It still waited when the flow ended |
 
 The first instance of the relayer ran seven times, and its runs started with 0,
 3, 6, 7, 8, 10 and 12 calls in its budget. Its 13 calls used 45,419,566 gas. It
@@ -41,17 +41,22 @@ raised `storage` and `funds` in its first round, and both cleared once the flow
 had bought quota and sent it ZNN, which it received itself. The webhook got 11
 requests and took 10 alerts, since it refused the failure unit's first attempt.
 
-The other depositor's program recorded its refund at input 18 and claimed it at
-input 20. The flow killed it then and started it again. The second run waited
-out the claim's delay and had the deposit paid out at input 26. The domain's
-executor relayed and released it, and it reached the owner's account.
+The other depositor used the owner's programs from the start. The first one
+printed what its wallet would have had to pay, which is what Bitcoin Core had
+mined. Then it admitted the output at input 11 and registered the deposit at
+input 12.
+
+The other depositor's second program recorded its refund at input 18 and claimed
+it at input 20. The flow killed it then and started it again. The second run
+waited out the claim's delay and had the deposit paid out at input 26. The
+domain's executor relayed and released it, and it reached the owner's account.
 
 While the seventh run sent its long call, three accounts kept the network busy.
 The price of plasma was 3.11 times the lowest one when the call was in, and the
 block that finished the payload paid 184,130 plasma where the lowest price is
 56,852.
 
-[Devnet run at `bbb3ac8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952/job/159114108899)
+[Devnet run at `a9e6f33`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51504938421/job/159172264974)
 
 The flow does more here than on the older devnet:
 
@@ -64,7 +69,8 @@ The flow does more here than on the older devnet:
   operator's own.
 - One call carries 367 headers in two chunks. In the older runs a call held at
   most 185.
-- A second deposit goes to another account, whose program gets its refund.
+- A second deposit belongs to another account, whose owner's programs hand it
+  over and get its refund.
 - The network gets busy while the relayer sends its longest call.
 - Each instance of the relayer gives a sign of life about once a minute, and the
   flow counts them at the end.
@@ -78,6 +84,7 @@ It came to that in steps, and each of these runs passed:
 | [`7646a97`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51470856737/job/159059364775) | 115 | The second deposit and its owner's program |
 | [`62c1a35`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51477222549/job/159080768518) | 116 | That program finds the refund by its unspent output |
 | [`f9f642b`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51478663052/job/159085555839) | 115 | The busy network, whose price the relayer pays |
+| [`bbb3ac8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952/job/159114108899) | 116 | Signs of life of both instances |
 
 [One attempt before them](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51436360131/job/158942075388)
 stopped at its last check. The operator's executor carried the name of the
