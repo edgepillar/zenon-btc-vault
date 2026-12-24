@@ -356,14 +356,16 @@ async function service(configPath: string): Promise<void> {
   const longest = new Uint8Array(callBytes((config.vault.parameters ?? REGTEST).maxHeaders))
   const account = async (): Promise<AccountView> => {
     const api = zenon.embedded.settlement
-    const [prices, info, { maxPlasma }] = await Promise.all([
+    const [prices, info, { maxPlasma }, price] = await Promise.all([
       api.getPeripheryConfig(), zenon.ledger.getAccountInfoByAddress(key.address), zenon.embedded.plasma.get(key.address),
+      client.price(),
     ])
+    const asked = (base: number) => Math.ceil(base * price)
     const address = key.address.toString()
     let znn = info?.balanceInfoMap[ZNN_ZTS.toString()]?.balance ?? 0n
     if (longest.length <= settlement.MaxCallPayload) {
       const { data } = client.template(longest)
-      return { address, znn, price: 0n, plasma: maxPlasma, block: settlement.sendPlasma(data.length) }
+      return { address, znn, price: 0n, plasma: maxPlasma, block: asked(settlement.sendPlasma(data.length)) }
     }
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(longest, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, maxPlasma)
@@ -378,7 +380,7 @@ async function service(configPath: string): Promise<void> {
       }
       if (!more) break
     }
-    return { address, znn, price: plan.fee, plasma: maxPlasma, block: plan.maxChunkPlasma }
+    return { address, znn, price: plan.fee, plasma: maxPlasma, block: asked(plan.maxChunkPlasma) }
   }
   // Sends the call and returns the gas that it used.
   const submit = async (decision: Decision): Promise<number> => {

@@ -377,8 +377,14 @@ delay ends. Three things can prevent that:
   and at most 64.
 - A relayer's own call waits. The standing relayer waits up to ten minutes for a
   call to land before it looks again, which is longer than the fixture's
-  checkpoint delay. Where the price of plasma follows demand, a call that was
-  signed before the price rose stays out until it falls.
+  checkpoint delay. Where the price of plasma follows demand, a crowd can also
+  push it up. The relayer pays the price of the moment, and more while a call
+  waits, as far as its fused QSR goes. In the pinned node a Momentum aims at
+  1.05 million plasma, that of 500 fused QSR, and the price rises by up to a
+  tenth with each one that takes more. So whoever wants to keep it at ten times
+  the lowest price needs about 5,000 fused QSR, which are locked and not spent,
+  and a relayer needs as many to get one block of 15 KiB through. Its fused QSR
+  is part of what protects the vault.
 
 [Racing the delays](#racing-the-delays) assumes that none of this happens. The
 [open items](#open-items) list what would help.
@@ -1406,27 +1412,28 @@ delay, and, beside an executor of the operator's own, `executor` while that one
 is down, behind Settlement or at a standstill, and `gateway` while the domain's
 gateway shows no state. Where the caller reads the relayer's own account,
 `funds` begins once its ZNN pays for fewer than 20 calls over as many headers as
-the vault takes, and `plasma` once its fused QSR gives less than one block of
-such a call needs. The loop does not send a call that Settlement would refuse:
-none during a pause of submissions, and none of more than 8,192 bytes while the
-domain's status is paused. It wakes at the Momentum at which a pause of
-submissions ends. Each round reports the quota left when the view carries it. A
-budget counts each call's gas over a window, such as a day. It withholds calls
-while the calls in the window have used its limit, so the last call can overrun
-the limit by its own gas. It never withholds an answer to a proposal or a best
-tip that the node's chain does not hold: that proposal could be finalized once
-its delay passed, and that best tip could deliver a forged refund once the
-delivery delay passed, so the relayer answers it and keeps the budget's alert
-raised. Nor does it withhold any call once the chosen node's tip lies `EDGE`
-blocks above the checkpoint. A private branch that forks below a full move and
-presents the edge first would otherwise take the checkpoint, and an operator's
-budget would decide when. The calls that keep the checkpoint closer than that
-cost at most what moving it at the chain's pace costs, about 23 million gas a
-day. Each answer needs new blocks, because the node's chain must carry more work
-than the vault's best tip, so answers can overrun a budget by at most one call
-per block. A relayer set to keep running alerts on `disconnected` and on a
-failed round, such as a read that failed, and tries again after its interval.
-Otherwise either one stops it. A caller can also stop the loop between rounds.
+the vault takes, and `plasma` once its fused QSR gives less than twice what one
+block of such a call needs at the present price. The loop does not send a call
+that Settlement would refuse: none during a pause of submissions, and none of
+more than 8,192 bytes while the domain's status is paused. It wakes at the
+Momentum at which a pause of submissions ends. Each round reports the quota left
+when the view carries it. A budget counts each call's gas over a window, such as
+a day. It withholds calls while the calls in the window have used its limit, so
+the last call can overrun the limit by its own gas. It never withholds an answer
+to a proposal or a best tip that the node's chain does not hold: that proposal
+could be finalized once its delay passed, and that best tip could deliver a
+forged refund once the delivery delay passed, so the relayer answers it and
+keeps the budget's alert raised. Nor does it withhold any call once the chosen
+node's tip lies `EDGE` blocks above the checkpoint. A private branch that forks
+below a full move and presents the edge first would otherwise take the
+checkpoint, and an operator's budget would decide when. The calls that keep the
+checkpoint closer than that cost at most what moving it at the chain's pace
+costs, about 23 million gas a day. Each answer needs new blocks, because the
+node's chain must carry more work than the vault's best tip, so answers can
+overrun a budget by at most one call per block. A relayer set to keep running
+alerts on `disconnected` and on a failed round, such as a read that failed, and
+tries again after its interval. Otherwise either one stops it. A caller can also
+stop the loop between rounds.
 
 Several relayers can serve one vault, and two of them can submit the same call,
 such as two finalizations of one proposal when its delay ends. The later call
@@ -1624,14 +1631,26 @@ A call of more than 8,192 bytes goes to Settlement in chunks. The service sends
 the start, the chunks and the finalize one after another, pays the price of the
 payload in ZNN with the finalize, and after a round that failed sends only the
 chunks that Settlement does not hold yet; it keeps them for about eight hours.
-Each block of 15 KiB needs about 1.1 million plasma, that of 514 fused QSR. The
-plasma is back a Momentum later, and the service waits for it rather than start
-a proof of work that would take many minutes. So the relayer's account needs ZNN
-for the price and fused QSR for at least one chunk, and each round reads both.
-The administrator can raise the price, and `funds` shows that too. The operator
-then sends ZNN to the account. Nothing but the service may extend that account's
-chain, so the service receives payments itself while its ZNN is short, each that
-pays for at least one call.
+Each block of 15 KiB needs about 1.1 million plasma at the lowest price, that of
+514 fused QSR, and the plasma is back a Momentum later. So the relayer's account
+needs ZNN for the price and fused QSR for at least one chunk, and each round
+reads both. The administrator can raise the price, and `funds` shows that too.
+The operator then sends ZNN to the account. Nothing but the service may extend
+that account's chain, so the service receives payments itself while its ZNN is
+short, each that pays for at least one call.
+
+[`spv-account.ts`](spv-account.ts) publishes the blocks and sees that they land.
+The SDK signs every block at the lowest price of plasma, and one that pays less
+than the price of the moment stays out of every Momentum until the price falls.
+A block therefore pays a quarter more than the node asks, or all that the
+account has. If it no longer pays the price, or has missed two Momentums, the
+program signs the same send again with more plasma, and the node's pool takes
+the new version in place of the old one. It makes the next block only once a
+Momentum holds this one, and after a restart it first sees to a call that the
+run before left waiting. An account whose fused QSR would not do even at the
+lowest price does the proof of work, which takes many minutes for a long call.
+[`spv-account.test.ts`](spv-account.test.ts) checks all of this on an imitated
+node.
 
 [`spv_alert.py`](../../vault_evidence/spv_alert.py) is an alert command that
 posts each alert to the operator's webhook as JSON. It adds the
@@ -1701,10 +1720,10 @@ file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
 that the owner has signed for it. [`spv-client.ts`](spv-client.ts) holds what
 the program shares with the relayer's service: the key, reads that are proven
 against one batch's root, and calls with their receipts, in chunks where they
-are longer than one send. Any Bitcoin node finds the refund as long as the
-refund's own output is unspent. Once the owner has spent it, the node needs a
-transaction index, or is asked for each block's transactions from the tip down
-to the deposit's block.
+are longer than one send, and at the price of the moment. Any Bitcoin node finds
+the refund as long as the refund's own output is unspent. Once the owner has
+spent it, the node needs a transaction index, or is asked for each block's
+transactions from the tip down to the deposit's block.
 
 [`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
 names a call only if the vault takes it in the state that it was given. Above
@@ -1782,52 +1801,52 @@ of the release workflow ran the flow on the older devnet of the
    sends that deposit to its account.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
    own process under systemd, as the instance `spv-relayer@first.service`, from
-   a devnet account of its own with fused plasma and 5 ZNN, which the instance
-   receives when it starts. Before step 2 the flow set up two instances. It
-   installed `spv-relayer@.service` with a drop-in for every instance that runs
-   it as the flow's user from the devnet's checkout, with its files in a
-   directory of its own in the flow's work directory, which only it can write.
-   The drop-in's `ExecStopPost` records how each run ended: systemd unloads an
-   inactive unit, and with it its last exit. Each instance's key is in an
-   encrypted key file with a random password, which `systemd-creds` encrypted
-   with the host's key into the instance's own credential file; the flow wrote
-   the passwords nowhere else. The flow serves the operator's webhook on the
-   loopback interface. It checks the token, a credential that both instances
-   share, and answers its first request with 503. Each instance's alert command
-   and failure unit post to it with a source of their own. Each instance alerts
-   while its vault has fewer than 8,640 bytes of storage quota left, 30 days of
-   the checkpoint hashes that a vault keeps. The transient check from the unit's
-   comment and the first instance with `--check` both opened the key. With the
-   second instance's address the first instance ended with 78 and stayed failed,
-   without a restart, and its failure unit's alert reached the webhook on its
-   second attempt. The second instance, `spv-relayer@second.service`, signs from
-   another account and relays the second vault from step 4 with Core alone,
-   moving its checkpoint only by 48 blocks at a time. From the second vault's
-   genesis checkpoint it proposes block 48 and finalizes it after the delay,
-   then does the same with block 96. A further move would be shorter than 48
-   blocks, so it finds nothing to submit while the first instance runs. Its
-   vault has less quota left than its alert asks for, and its account no ZNN, so
-   it raises `storage` and `funds` in its first round. The first instance's
-   nodes are the flow's Bitcoin Core and a port with nothing behind it, which
-   stands for a node that is down. The proposal of block 96 has waited for more
-   than 60 Momentums by then, so the instance's first finalization only starts a
-   second delay, and its next one stores block 96 and keeps block 48. It then
-   advances to the fork's tip again. While that proposal waits out its delay,
-   the flow kills the instance with SIGKILL. systemd restarts it 30 seconds
-   later with the same configuration, and does not start the failure unit. The
-   second run finds the proposal in the vault's state and, after the delay,
-   finalizes block 113. The `extend` stage mines block 121, and the relayer
-   advances one block and finalizes block 114, which drops block 113. Neither
-   block is the full move of 48 blocks, so the relayer reads the node in every
-   round while each waits, and finds nothing to propose beside it. Its next
-   round finds nothing to submit, and the flow stops it. The flow then buys
-   16,384 more bytes of quota for the second vault and sends 5 ZNN to the second
-   instance's account. The instance receives them, and both of its alerts clear.
-   The flow stops the second instance and reads from the second vault's proven
-   state that its checkpoint is block 96 and that it holds the same blocks 48
-   and 96 as the first vault. Proven reads of `checkpoint_hashes` check each
-   step, and proven reads of each vault's contract view check the quota that the
-   rounds report.
+   a devnet account of its own with 5,000 fused QSR and 5 ZNN, which the
+   instance receives when it starts. Before step 2 the flow set up two
+   instances. It installed `spv-relayer@.service` with a drop-in for every
+   instance that runs it as the flow's user from the devnet's checkout, with its
+   files in a directory of its own in the flow's work directory, which only it
+   can write. The drop-in's `ExecStopPost` records how each run ended: systemd
+   unloads an inactive unit, and with it its last exit. Each instance's key is
+   in an encrypted key file with a random password, which `systemd-creds`
+   encrypted with the host's key into the instance's own credential file; the
+   flow wrote the passwords nowhere else. The flow serves the operator's webhook
+   on the loopback interface. It checks the token, a credential that both
+   instances share, and answers its first request with 503. Each instance's
+   alert command and failure unit post to it with a source of their own. Each
+   instance alerts while its vault has fewer than 8,640 bytes of storage quota
+   left, 30 days of the checkpoint hashes that a vault keeps. The transient
+   check from the unit's comment and the first instance with `--check` both
+   opened the key. With the second instance's address the first instance ended
+   with 78 and stayed failed, without a restart, and its failure unit's alert
+   reached the webhook on its second attempt. The second instance,
+   `spv-relayer@second.service`, signs from another account and relays the
+   second vault from step 4 with Core alone, moving its checkpoint only by 48
+   blocks at a time. From the second vault's genesis checkpoint it proposes
+   block 48 and finalizes it after the delay, then does the same with block 96.
+   A further move would be shorter than 48 blocks, so it finds nothing to submit
+   while the first instance runs. Its vault has less quota left than its alert
+   asks for, and its account no ZNN, so it raises `storage` and `funds` in its
+   first round. The first instance's nodes are the flow's Bitcoin Core and a
+   port with nothing behind it, which stands for a node that is down. The
+   proposal of block 96 has waited for more than 60 Momentums by then, so the
+   instance's first finalization only starts a second delay, and its next one
+   stores block 96 and keeps block 48. It then advances to the fork's tip again.
+   While that proposal waits out its delay, the flow kills the instance with
+   SIGKILL. systemd restarts it 30 seconds later with the same configuration,
+   and does not start the failure unit. The second run finds the proposal in the
+   vault's state and, after the delay, finalizes block 113. The `extend` stage
+   mines block 121, and the relayer advances one block and finalizes block 114,
+   which drops block 113. Neither block is the full move of 48 blocks, so the
+   relayer reads the node in every round while each waits, and finds nothing to
+   propose beside it. Its next round finds nothing to submit, and the flow stops
+   it. The flow then buys 16,384 more bytes of quota for the second vault and
+   sends 5 ZNN to the second instance's account. The instance receives them, and
+   both of its alerts clear. The flow stops the second instance and reads from
+   the second vault's proven state that its checkpoint is block 96 and that it
+   holds the same blocks 48 and 96 as the first vault. Proven reads of
+   `checkpoint_hashes` check each step, and proven reads of each vault's
+   contract view check the quota that the rounds report.
 7. The `private` stage invalidates block 115 and mines eight blocks above
    block 114 on a third branch, one more than the public chain holds. The
    depositor's account, standing in for the miner, proposes its block 115.
@@ -1867,8 +1886,11 @@ of the release workflow ran the flow on the older devnet of the
     first instance for a seventh run, which reads both executors again. It
     presents the 367 headers above block 122 in one call, whose 16 KB go to
     Settlement in two chunks, and proposes block 170. The instance's account
-    pays 0.16 ZNN for the payload, and its fused QSR covers one chunk at a time,
-    so the second one waits for a Momentum.
+    pays 0.16 ZNN for the payload. Meanwhile three other accounts fill three
+    quarters of every Momentum with blocks of 15 KiB, which has pushed the price
+    of plasma above one and a half times the lowest one before the instance
+    starts. They pay it too, and pause while it is above three times the lowest
+    one.
 
 The flow then requires that:
 
@@ -1897,6 +1919,8 @@ The flow then requires that:
   Settlement's batches;
 - the vault's best tip after the seventh run is block 489, and the first
   instance's account spent no ZNN but the price of that run's payload;
+- the block that finished that payload paid more than one and a half times the
+  lowest price of plasma;
 - the second instance's account made four calls for the second vault, an
   advance and a finalization of block 48 and then of block 96, each
   succeeded, and its budget's file holds their gas;
@@ -2077,8 +2101,9 @@ early delivery or finalization fails before the evidence is read, at 12 and
   to 60 and 60 to 120 Momentums in the fixture, still leaves the decision to the
   first call. Both delays must also be longer than the domain's fallback delay
   and the relayers' reaction together. The first part of that falls away for a
-  relayer whose operator runs an executor of its own. One that signs a waiting
-  call again at a higher price would also not wait for the price to fall.
+  relayer whose operator runs an executor of its own. A crowd that pushes the
+  price of plasma up keeps a relayer out only while it has more fused QSR than
+  the relayer.
 - A freshness bound against a stale view. The delivery delay is in place, but
   its tests need the harness patches until
   [Zeno-L2/zeno-executor#3](https://github.com/Zeno-L2/zeno-executor/issues/3)

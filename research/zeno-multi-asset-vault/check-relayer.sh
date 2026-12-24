@@ -19,7 +19,7 @@ for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
   grep -q " $commit\$" "$devnet/sources.txt"
 done
 cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
-cp "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
+cp "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
   "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" \
   "$spv/spv-refund.ts" "$spv/spv-refund.test.ts" "$devnet/flows/"
 
@@ -27,4 +27,4 @@ cd "$devnet"
 timeout 8m npm ci --no-audit --no-fund
 timeout 2m npm run typecheck
 timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
-  flows/spv-refund.test.ts
+  flows/spv-refund.test.ts flows/spv-account.test.ts

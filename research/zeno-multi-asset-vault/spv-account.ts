@@ -1,0 +1,162 @@
+// Publishes the blocks of one account and sees that they land, whatever the
+// network asks for them. On a network with Dynamic Plasma a Momentum takes a
+// block only if it pays the price of the moment for its plasma. That price
+// rises by up to a tenth with every Momentum that is more than a quarter full,
+// and those that pay more come first. The SDK signs every block at the lowest
+// price, so one that is signed while others push the price up stays out until
+// it falls again, for as long as they like. A relayer cannot wait for that.
+//
+// A block here pays a quarter more than the node asks, so that it still lands
+// if it misses two Momentums, and as much as the account has if that is less.
+// While it is out, it is signed again with more plasma once it no longer pays
+// the price, or has missed two Momentums: a node's pool replaces a block by one
+// at the same height that pays more. Both versions carry the same send, so
+// either one counts. The next block is made only once this one is in a
+// Momentum, so that a new version never drops a later block. Plasma is not
+// spent: a Momentum later it is back.
+import {
+  AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, GetRequiredPowParam, HashHeight, SETTLEMENT_ADDRESS, type Hash,
+  type KeyPair, type Zenon,
+} from "znn-typescript-sdk"
+
+// The plasma of a block at the node's frontier.
+export interface Quote {
+  // What the account has left besides its unconfirmed blocks.
+  available: number
+  // What the block costs at the lowest price, and at the price of the moment.
+  base: number
+  asked: number
+}
+
+// A block pays a quarter more than the node asks.
+const MARGIN = 1.25
+// The Momentums that a block may miss before it pays more.
+const MISSED = 2n
+
+// The plasma that a block pays.
+export const offer = (asked: number, available: number): number => Math.min(available, Math.ceil(asked * MARGIN))
+
+// Where the account's next block goes.
+export interface Place {
+  height: number
+  previousHash: Hash
+  momentumAcknowledged: HashHeight
+}
+
+// What the publisher needs from a node, for one account.
+export interface AccountNode {
+  quote(tx: AccountBlockTemplate): Promise<Quote>
+  // The plasma of all QSR fused for the account.
+  most(): Promise<number>
+  next(): Promise<Place>
+  momentum(): Promise<bigint>
+  // The account's lowest block that no Momentum holds yet.
+  pending(): Promise<AccountBlockTemplate | undefined>
+  confirmed(hash: Hash): Promise<boolean>
+  publish(block: AccountBlockTemplate): Promise<void>
+  // Signs the block with proof of work for the plasma that the account lacks.
+  prove(tx: AccountBlockTemplate): Promise<AccountBlockTemplate>
+}
+
+// Tries `poll` again until it gives a value, or throws after a while.
+export type Settle = <T>(what: string, poll: () => Promise<T | undefined>) => Promise<T>
+
+export class AccountPublisher {
+  constructor(private readonly node: AccountNode, private readonly key: KeyPair, private readonly settle: Settle) {}
+
+  // Publishes the block and returns its hash once a Momentum holds it.
+  async publish(tx: AccountBlockTemplate): Promise<Hash> {
+    // A block that an earlier run left behind goes first. Only a call to
+    // Settlement is this program's own to sign again.
+    const left = await this.node.pending()
+    if (left !== undefined) await this.land(left, left.toAddress.toString() === SETTLEMENT_ADDRESS.toString())
+    const pays = await this.settle("the plasma of a block", async () => {
+      const { available, asked, base } = await this.node.quote(tx)
+      if (available >= asked) return offer(asked, available)
+      // The blocks before may still hold some, or the price is too high and
+      // falls again. An account whose QSR would not do even at the lowest
+      // price does the proof of work, many minutes for one with 8 or 15 KiB.
+      return await this.node.most() < base ? 0 : undefined
+    })
+    const block = pays === 0 ? await this.node.prove(tx) : this.sign(tx, await this.node.next(), pays)
+    await this.node.publish(block)
+    return await this.land(block, pays > 0)
+  }
+
+  private sign(tx: AccountBlockTemplate, place: Place, fusedPlasma: number): AccountBlockTemplate {
+    const { height, previousHash, momentumAcknowledged } = place
+    const block = new AccountBlockTemplate({
+      blockType: tx.blockType, toAddress: tx.toAddress, amount: BigInt(tx.amount.toString()), tokenStandard: tx.tokenStandard,
+      fromBlockHash: tx.fromBlockHash, data: tx.data, address: this.key.getAddress(), publicKey: this.key.getPublicKey(),
+      height, previousHash, momentumAcknowledged, fusedPlasma, difficulty: 0, nonce: "0000000000000000",
+    })
+    block.hash = computeAccountBlockHash(block)
+    block.signature = this.key.sign(block.hash.getBytes())
+    return block
+  }
+
+  // Waits until a Momentum holds the block or, if `again`, another version of
+  // it that pays more.
+  private async land(block: AccountBlockTemplate, again: boolean): Promise<Hash> {
+    const versions = [block]
+    let since = await this.node.momentum()
+    return await this.settle(`a Momentum to take ${block.hash}`, async () => {
+      for (const { hash } of versions) {
+        if (await this.node.confirmed(hash)) return hash
+      }
+      if (!again) return undefined
+      const { fusedPlasma: pays } = versions[versions.length - 1]
+      const { available, asked } = await this.node.quote(block)
+      const now = await this.node.momentum()
+      if (asked <= pays && now < since + MISSED) return undefined
+      // The new version takes the plasma of the last one too.
+      const more = offer(Math.max(asked, pays), available + pays)
+      if (more <= pays || more < asked) return undefined
+      const next = this.sign(block, block, more)
+      try {
+        await this.node.publish(next)
+      } catch (error) {
+        // A Momentum may have taken the last version meanwhile.
+        if (await this.node.confirmed(versions[versions.length - 1].hash)) return undefined
+        throw error
+      }
+      versions.push(next)
+      since = now
+      return undefined
+    })
+  }
+}
+
+// The node behind the SDK's client. The SDK leaves out what the node asks at
+// the price of the moment, so the quote is read as the node gives it.
+export function accountNode(zenon: Zenon, key: KeyPair): AccountNode {
+  const address = key.getAddress()
+  const { ledger, embedded: { plasma } } = zenon
+  return {
+    quote: async (tx) => {
+      const param = new GetRequiredPowParam(address, tx.blockType, tx.toAddress, tx.data)
+      if (zenon.client === undefined) throw new Error("The Zenon node is not connected")
+      const answer = await zenon.client.sendRequest("embedded.plasma.getRequiredPoWForAccountBlock", [param.toJson()]) as {
+        availablePlasma: number; basePlasma: number; requiredFusedPlasma?: number
+      }
+      return { available: answer.availablePlasma, base: answer.basePlasma, asked: answer.requiredFusedPlasma ?? answer.basePlasma }
+    },
+    most: async () => (await plasma.get(address)).maxPlasma,
+    next: async () => {
+      const [frontier, momentum] = [await ledger.getFrontierAccountBlock(address), await ledger.getFrontierMomentum()]
+      return {
+        height: (frontier?.height ?? 0) + 1, previousHash: frontier?.hash ?? EMPTY_HASH,
+        momentumAcknowledged: new HashHeight(momentum.hash, momentum.height),
+      }
+    },
+    momentum: async () => BigInt((await ledger.getFrontierMomentum()).height),
+    pending: async () => {
+      const { list } = await ledger.getUnconfirmedBlocksByAddress(address)
+      return list.reduce<AccountBlockTemplate | undefined>((lowest, block) =>
+        lowest === undefined || block.height < lowest.height ? block : lowest, undefined)
+    },
+    confirmed: async (hash) => (await ledger.getAccountBlockByHash(hash))?.confirmationDetail !== undefined,
+    publish: async (block) => { await ledger.publishRawTransaction(block) },
+    prove: async (tx) => await zenon.prepareBlock(tx, key),
+  }
+}
