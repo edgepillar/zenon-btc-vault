@@ -33,6 +33,7 @@ public chain outgrew them within a day's pause.
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
+| Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/src/lib.rs), [`check.sh`](contract-light-client/check.sh) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -697,7 +698,10 @@ would not help much. By
 one call over 624 headers would take almost two hours to prove on eight CPUs,
 and a relayer has to answer within the checkpoint delay.
 
-Three changes could help, and none of them is the vault's to make:
+What does not fit is to check the whole depth in every call. A vault that
+[holds a light client](#a-vault-that-holds-a-light-client) checks each header
+once, and all of its calls fit. Three other changes would cost less, and none of
+them is the vault's to make:
 
 - Hashing outside the interpreter. Nine tenths of a header's gas go into
   [hashing it](#measured-cost), which the contract does in WASM. A prover with a
@@ -733,10 +737,10 @@ Three changes could help, and none of them is the vault's to make:
 - A proof of the headers beside the call, as in the table above, that Settlement
   or the runtime checks for the contract.
 
-The light client is the way with room to spare, and what this note works out
-goes with it. [`light-client`](light-client/README.md) is a prototype on the
-vault's verifier. Its page lists the rules that have to hold, with their code and
-tests. It is no part of Zeno, and no domain runs it.
+The light client in the runtime is the way with the most room, and what this
+note works out goes with it. [`light-client`](light-client/README.md) is a
+prototype on the vault's verifier. Its page lists the rules that have to hold,
+with their code and tests. It is no part of Zeno, and no domain runs it.
 
 Anyone relays headers to it, and it checks each one once. It keeps every known
 block above its root, on whichever branch, so a heavier branch may arrive in
@@ -770,7 +774,8 @@ the time in which somebody could show a heavier chain. If a branch confirms the
 refund in another block, or another refund with a higher fee, the call only
 needs the proof from there. The example takes its Bitcoin transactions from the
 verifier's tests and is no contract: a domain would have to offer the client's
-answers to its contracts first.
+answers to its contracts first. The next section has a contract that holds the
+client itself.
 
 The dearest part of this is the client's state. The proven program knows only
 the state's root, so an input brings a proof of every value that the client
@@ -831,6 +836,82 @@ the root 1.6 million.
   [a value for every block and another for its height](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51549044067/job/159316257970)
   it touched eight values and took 720,000 units, and 48 blocks in one input
   took 8.9 million.
+
+#### A vault that holds a light client
+
+[`contract-light-client`](contract-light-client/src/lib.rs) is a vault with that
+light client in its own storage. It needs no change of the runtime. A call
+carries a few headers and never the depth, so every call fits the 2 million gas
+of an input on mainnet, at the starting values of the new gas table. Five calls
+take the place of sixteen:
+
+- Anyone relays headers with `relay`, and keeps the client's clock running with
+  `tick` while no block comes.
+- The owner hands the deposit over with `register`, which takes the proof of the
+  funding output with it. The funding commits to the same terms as before.
+- `authorize` issues the one authorization.
+- `refund` takes the proof of the depositor's refund and pays the deposit back.
+  A record, a claim, holds, anchors and a delivery are gone, since the client
+  itself waits out the time in which somebody could show a heavier chain.
+
+[`check.sh`](contract-light-client/check.sh) runs its tests twice. The first
+time it takes the pinned executor. The second time it takes a copy with the
+[starting values](contract-light-client/harness/next_gas_table.py) of the new
+table, and gives no call more than 2 million gas. The refund and the funding lie
+in blocks of 4,001 transactions.
+
+| Call | Gas today | With the starting values of the new table |
+| --- | ---: | ---: |
+| `relay` with a block, and a step of the root | 650,830 | 1,041,040 |
+| `relay` with four blocks, and four steps of the root | 1,111,359 | 1,598,839 |
+| `tick` | 446,476 | 777,552 |
+| `register` | 1,182,735 | 1,563,399 |
+| `authorize` | 445,610 | 774,212 |
+| `refund` | 1,172,293 | 1,550,663 |
+
+One of the tests lets a module with mainnet's rules follow 2,600 of mainnet's
+blocks from height 689,300 on, among them the fall of the difficulty by 27.9
+percent. The root waits for a depth of 576 blocks and for six hours. The relayer
+sends an input for every four blocks and at least one an hour. With the new
+table the dearest of them takes 1,938,758 gas, and all of them together 60
+million a day. A relayer that starts four days behind needs 48 inputs. With
+today's table it is 42 million a day, where the checkpoint of `contract-spv`
+takes about 200 million at that depth.
+
+Three things made it fit:
+
+- The client's state. An ordinary block touches five values, and no input works
+  for a whole branch.
+- Hashing and dividing. The `sha2` crate takes about 15,300 gas of the new table
+  for each block of 64 bytes, at the settings that the SDK fixes, and the
+  verifier's plain division a step for each of 256 bits. With its feature `lean`
+  the verifier has code of its own for both, and a block takes 5,300.
+  `contract-spv` keeps the crate, so its module stays the recorded one.
+- Values longer than 32 bytes. The runtime takes up to 16 KiB in one, and the
+  SDK stores no more than 32 bytes. A
+  [patch](contract-light-client/harness/zeno-contract-values.patch) adds two
+  functions for longer ones, since each value costs a proof of its own.
+
+What speaks for the runtime all the same:
+
+- Proving costs more. By the rule of the new table a unit of gas stands for up
+  to six units of proving work, so a block takes up to 2.5 million units here,
+  where the runtime's client takes 490,000. On Zeno's
+  [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
+  the core proofs of a day would take some three and a half hours instead of
+  forty minutes.
+- Three quarters of a `tick` go into loading the module, which has 49 KB. Every
+  call pays for that, whatever it does.
+- A contract cannot ask another one within a call, so every contract that needs
+  Bitcoin holds a client of its own and has to be relayed to.
+- It keeps the hash of every final block, 96 bytes of storage quota each, or 5
+  MB a year. `contract-spv` keeps one for 48 blocks, and a proof carries the
+  headers in between.
+
+The gas is what the new table's starting values give. They are not final, no
+release has them, and nobody has proved such a call. The contract has no relayer
+program yet and has not run on the devnet. It is a prototype that nobody has
+audited.
 
 ## Measured cost
 
@@ -2338,10 +2419,11 @@ finalization fails before the evidence is read, at 12 and 8 percent.
 - Mainnet itself. The vault's calls need the gas of an attested domain, and
   Zeno's specification allows such domains on test networks only. On a
   [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
-  headers would fit a call. The vault can go there once the domain's runtime
-  follows Bitcoin itself. The [prototype](light-client/README.md) of a light
-  client shows that this fits, on the vault's verifier, but it is no part of
-  Zeno.
+  headers would fit a call. A
+  [vault that holds a light client](#a-vault-that-holds-a-light-client) fits
+  there, at the starting values of a gas table that is not final. It is a
+  prototype without a relayer or a devnet run. The same client in the domain's
+  [runtime](light-client/README.md) would cost less, but it is no part of Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
   depths, and the delivery and checkpoint delays. With the two-step advance,

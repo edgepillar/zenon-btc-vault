@@ -1,0 +1,695 @@
+//! Runs the vault on the pinned executor. The Bitcoin evidence comes from the SPV
+//! probe's `fixture.txt` and the miner from the light client's own tests;
+//! `check.sh` copies both next to this crate.
+//!
+//! `check.sh` runs these tests twice: under the gas table of today, and with
+//! `INPUT_GAS=2000000` under the starting values of the next one. No call may
+//! then use more, as on mainnet.
+use std::collections::BTreeMap;
+
+use btc_light_client::{LightClient, Momentum, Rules};
+use vault_spv::{ChainPoint, Network, compact_header, split_evidence};
+use zeno_contract::{AssetId, ContractId, Hash32};
+use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256};
+
+use crate::network::{ROOT, ROOT_TIMES, RULES};
+use crate::vault::VaultError;
+use crate::{QSR, ZNN};
+use miner::{Mined, Random, header_hash, mine};
+
+#[allow(dead_code)]
+#[path = "mainnet.rs"]
+mod mainnet;
+#[path = "../miner.rs"]
+mod miner;
+
+const FIXTURE: &str = include_str!("../fixture.txt");
+/// The input that deploys the contract. The fixture's commitment binds the ID
+/// that follows from it.
+const DEPLOY_INPUT: usize = 20;
+/// The time of the first Momentum, 1 January 2026, long after the blocks'.
+const CLOCK: u64 = 1_767_225_600;
+
+// vault-spv error indexes that `VaultError::Bitcoin` carries.
+const MALFORMED: u8 = 0;
+const BLOCK_NOT_IN_CHAIN: u8 = 6;
+const WITNESS_COMMITMENT: u8 = 11;
+const FUNDING_MISMATCH: u8 = 12;
+
+fn field(name: &str) -> &'static str {
+    let mut lines = FIXTURE.lines().filter_map(|line| line.split_once(' '));
+    lines.find(|(key, _)| *key == name).expect("a field").1
+}
+
+fn bytes(name: &str) -> Vec<u8> {
+    let text = field(name);
+    let digits = (0..text.len()).step_by(2);
+    let byte = |at: usize| u8::from_str_radix(&text[at..at + 2], 16);
+    digits.map(|at| byte(at).expect("hex digits")).collect()
+}
+
+fn hash(name: &str) -> Hash32 {
+    Hash32::new(bytes(name).try_into().expect("32 bytes"))
+}
+
+fn bitcoin(reason: u8) -> VaultError {
+    VaultError::Bitcoin { reason }
+}
+
+/// The gas that an input may use, if `check.sh` runs with the next gas table.
+fn input_gas() -> Option<u64> {
+    let gas = std::env::var("INPUT_GAS").ok()?;
+    Some(gas.parse().expect("a number"))
+}
+
+struct Domain {
+    domain: TestDomain,
+    contract: Contract,
+    owner: Account,
+    anyone: Account,
+    momentum: u64,
+    /// The time of the zeroth Momentum.
+    clock: u64,
+}
+
+impl Domain {
+    fn new(artifact: &str) -> Self {
+        let mut domain = TestDomain::new();
+        let owner = domain.account(0xa1);
+        let missing = domain.contract_at(ContractId::new([0; 32]));
+        for _ in 1..DEPLOY_INPUT {
+            let receipt = domain.call_raw(&missing, &owner, &[], None);
+            assert_eq!(receipt.status, Status::ValidationFailed);
+        }
+        let contract = domain.deploy_immutable(artifact, &owner);
+        let bought = domain.buy_storage(&contract, &owner, 1 << 22);
+        bought.assert_success();
+        if let Some(gas) = input_gas() {
+            domain.set_plasma_limit(gas);
+        }
+        let anyone = domain.account(0xb2);
+        let mut domain = Self {
+            domain,
+            contract,
+            owner,
+            anyone,
+            momentum: 0,
+            clock: CLOCK,
+        };
+        domain.pass(1);
+        domain
+    }
+
+    /// Later calls run so many Momentums later.
+    fn pass(&mut self, momentums: u64) {
+        self.momentum += momentums;
+        let Momentum { height, time } = self.now();
+        self.domain.set_momentum(height, time, [0; 32]);
+    }
+
+    fn now(&self) -> Momentum {
+        Momentum {
+            height: self.momentum,
+            time: self.clock + 10 * self.momentum,
+        }
+    }
+
+    fn relay(&mut self, height: u32, headers: &[[u8; 80]]) -> Receipt {
+        let parent = Hash32::new(headers[0][4..36].try_into().expect("32 bytes"));
+        let records = headers.iter().flat_map(compact_header);
+        let records: Vec<u8> = records.collect();
+        let arguments = (height, parent, &records[..]);
+        self.domain
+            .call(&self.contract, &self.anyone, "relay", arguments)
+    }
+
+    fn tick(&mut self) -> Receipt {
+        self.domain.call(&self.contract, &self.anyone, "tick", ())
+    }
+
+    /// Lets Momentums pass, with a tick within the client's patience.
+    fn wait(&mut self, momentums: u64) {
+        let mut left = momentums;
+        while left > 0 {
+            let step = left.min(RULES.patience);
+            self.pass(step);
+            self.tick().assert_success();
+            left -= step;
+        }
+    }
+
+    fn register(&mut self, from: Account, deposit: (AssetId, u64), evidence: &[u8]) -> Receipt {
+        let owner = self.owner.address();
+        let terms = (
+            0u32,
+            owner,
+            hash("recipient"),
+            hash("output_key"),
+            hash("refund_key"),
+            evidence,
+        );
+        let (asset, amount) = (deposit.0, U256::from(deposit.1));
+        self.domain
+            .call_with_deposit(&self.contract, &from, "register", terms, asset, amount)
+    }
+
+    fn authorize(&mut self, from: Account, asset: AssetId, payout_sats: u64) -> Receipt {
+        let txid = hash("funding_txid");
+        let terms = (txid, 0u32, asset, payout_sats, hash("recipient"));
+        self.domain.call(&self.contract, &from, "authorize", terms)
+    }
+
+    fn refund(&mut self, from: Account, evidence: &[u8]) -> Receipt {
+        let arguments = (hash("funding_txid"), 0u32, evidence);
+        self.domain.call(&self.contract, &from, "refund", arguments)
+    }
+
+    fn leaf(&mut self, key: &[u8]) -> Option<Vec<u8>> {
+        self.domain.storage(&self.contract, key)
+    }
+
+    /// The height of the client's root.
+    fn root(&mut self) -> u32 {
+        let head = self.leaf(b"head").expect("a client");
+        u32::from_be_bytes(head[32..36].try_into().expect("4 bytes"))
+    }
+}
+
+/// The fixture's chains. All start at regtest's genesis block, and block 4 funds
+/// the vault. Block 10 of the first refunds it. The second leaves the first after
+/// block 9 and refunds it in block 11, with a higher fee.
+struct Fixture {
+    first: Vec<[u8; 80]>,
+    second: Vec<[u8; 80]>,
+    payout_sats: u64,
+    funding: Vec<u8>,
+    first_refund: Vec<u8>,
+    second_refund: Vec<u8>,
+}
+
+fn fixture() -> Fixture {
+    let second = bytes("replacement_headers").as_chunks().0.to_vec();
+    // The evidence of the other contract carries its headers, without what a
+    // chain derives.
+    let (record, admit) = (bytes("record"), bytes("admit"));
+    let (compact, refund) = split_evidence(&record).expect("evidence");
+    let mut first: Vec<[u8; 80]> = Vec::new();
+    for record in compact.chunks(vault_spv::COMPACT_HEADER_SIZE) {
+        let mut header = [0; 80];
+        let parent = first.last().map_or(root().hash, header_hash);
+        header[..4].copy_from_slice(&record[..4]);
+        header[4..36].copy_from_slice(&parent);
+        header[36..72].copy_from_slice(&record[4..40]);
+        header[72..76].copy_from_slice(&root().bits.to_le_bytes());
+        header[76..].copy_from_slice(&record[40..]);
+        first.push(header);
+    }
+    assert_eq!(first[..9], second[..9]);
+    let (_, funding) = split_evidence(&admit).expect("evidence");
+    Fixture {
+        payout_sats: field("payout_sats").parse().expect("a number"),
+        funding: [&first[3], funding].concat(),
+        first_refund: [&first[9], refund].concat(),
+        second_refund: [&second[10][..], &bytes("replace_witness")].concat(),
+        first,
+        second,
+    }
+}
+
+fn root() -> ChainPoint {
+    ChainPoint::from_bytes(&ROOT)
+}
+
+#[test]
+fn the_root_is_regtests_genesis_block() {
+    let genesis = ChainPoint::genesis(Network::Regtest);
+    assert_eq!(root(), genesis);
+    assert_eq!(ROOT_TIMES, [genesis.time; 10]);
+}
+
+/// A vault whose deposit the contract has taken, on a chain up to block 9.
+fn registered(fixture: &Fixture) -> Domain {
+    let mut domain = Domain::new("btc_vault_light");
+    let (owner, sats) = (domain.owner, fixture.payout_sats);
+    domain.relay(0, &fixture.first[..5]).assert_success();
+    domain.wait(29);
+    let early = domain.register(owner, (ZNN, sats), &fixture.funding);
+    early.assert_error(&VaultError::TooEarly);
+    domain.wait(1);
+    let receipt = domain.register(owner, (ZNN, sats), &fixture.funding);
+    receipt.assert_success();
+    assert_eq!(receipt.claimed_deposit, U256::from(sats));
+    domain.relay(5, &fixture.first[5..9]).assert_success();
+    domain
+}
+
+#[test]
+fn a_deposit_needs_a_settled_funding_output_with_its_terms() {
+    let fixture = fixture();
+    let mut domain = Domain::new("btc_vault_light");
+    let (owner, sats) = (domain.owner, fixture.payout_sats);
+    let missing = domain.register(owner, (ZNN, sats), &fixture.funding);
+    missing.assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    domain.relay(0, &fixture.first[..5]).assert_success();
+    domain.wait(30);
+    // The output commits to its depositor, asset and amount.
+    let foreign = domain.register(domain.anyone, (ZNN, sats), &fixture.funding);
+    foreign.assert_error(&VaultError::InvalidTarget);
+    for other in [(QSR, sats), (ZNN, sats + 1)] {
+        let receipt = domain.register(owner, other, &fixture.funding);
+        receipt.assert_error(&bitcoin(FUNDING_MISMATCH));
+        assert_eq!(receipt.claimed_deposit, U256::ZERO);
+    }
+    let unknown = (AssetId::from_zts([7; 10]), sats);
+    let receipt = domain.register(owner, unknown, &fixture.funding);
+    receipt.assert_error(&VaultError::UnsupportedAsset);
+    let receipt = domain.register(owner, (ZNN, sats), &fixture.funding);
+    receipt.assert_success();
+    let again = domain.register(owner, (ZNN, sats), &fixture.funding);
+    again.assert_error(&VaultError::AlreadyRegistered);
+}
+
+#[test]
+fn a_vault_authorizes_once() {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let (owner, sats) = (domain.owner, fixture.payout_sats);
+    let foreign = domain.authorize(domain.anyone, ZNN, sats);
+    foreign.assert_error(&VaultError::UnknownVault);
+    for (asset, amount) in [(QSR, sats), (ZNN, sats - 1)] {
+        let altered = domain.authorize(owner, asset, amount);
+        altered.assert_error(&VaultError::TargetMismatch);
+    }
+    domain.authorize(owner, ZNN, sats).assert_success();
+    let again = domain.authorize(owner, ZNN, sats);
+    again.assert_error(&VaultError::Closed);
+}
+
+/// Whether the refund ends the vault after its authorization or without one.
+fn refunds(authorized: bool) {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let (owner, sats) = (domain.owner, fixture.payout_sats);
+    if authorized {
+        domain.authorize(owner, ZNN, sats).assert_success();
+    }
+    let missing = domain.refund(owner, &fixture.first_refund);
+    missing.assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    domain.relay(9, &fixture.first[9..13]).assert_success();
+    domain.relay(13, &fixture.first[13..16]).assert_success();
+    domain.wait(59);
+    let early = domain.refund(owner, &fixture.first_refund);
+    early.assert_error(&VaultError::TooEarly);
+    domain.wait(1);
+    let foreign = domain.refund(domain.anyone, &fixture.first_refund);
+    foreign.assert_error(&VaultError::UnknownVault);
+    let receipt = domain.refund(owner, &fixture.first_refund);
+    receipt.assert_success();
+    let paid = Outbox {
+        source_contract: domain.contract.id().to_bytes(),
+        recipient: owner.address(),
+        asset: ZNN,
+        amount: U256::from(sats),
+    };
+    assert_eq!(receipt.outbox, [paid]);
+    for again in [
+        domain.refund(owner, &fixture.first_refund),
+        domain.authorize(owner, ZNN, sats),
+    ] {
+        again.assert_error(&VaultError::Closed);
+        assert!(again.outbox.is_empty());
+    }
+}
+
+#[test]
+fn one_call_pays_the_deposit_back() {
+    refunds(false);
+}
+
+#[test]
+fn a_refund_ends_an_authorization() {
+    refunds(true);
+}
+
+#[test]
+fn only_the_leading_chain_pays_back() {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let owner = domain.owner;
+    domain.relay(9, &fixture.first[9..13]).assert_success();
+    domain.relay(13, &fixture.first[13..16]).assert_success();
+    domain.wait(59);
+    // A Momentum too early for the first chain, somebody shows a heavier one.
+    for (height, end) in [(9, 13), (13, 17)] {
+        let headers = &fixture.second[height..end];
+        domain.relay(height as u32, headers).assert_success();
+    }
+    domain.wait(1);
+    let gone = domain.refund(owner, &fixture.first_refund);
+    gone.assert_error(&bitcoin(BLOCK_NOT_IN_CHAIN));
+    domain.wait(58);
+    let early = domain.refund(owner, &fixture.second_refund);
+    early.assert_error(&VaultError::TooEarly);
+    domain.wait(1);
+    let receipt = domain.refund(owner, &fixture.second_refund);
+    receipt.assert_success();
+    assert_eq!(receipt.outbox.len(), 1);
+}
+
+#[test]
+fn altered_evidence_pays_nothing_back() {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let owner = domain.owner;
+    domain.relay(9, &fixture.first[9..13]).assert_success();
+    domain.relay(13, &fixture.first[13..16]).assert_success();
+    domain.wait(60);
+    // The last bytes are the transaction's lock time, and the first the header's
+    // version.
+    let evidence = &fixture.first_refund;
+    let last = evidence.len() - 1;
+    for (byte, reason) in [(last, WITNESS_COMMITMENT), (0, BLOCK_NOT_IN_CHAIN)] {
+        let mut altered = evidence.clone();
+        altered[byte] ^= 1;
+        let receipt = domain.refund(owner, &altered);
+        receipt.assert_error(&bitcoin(reason));
+    }
+    let short = domain.refund(owner, &evidence[..79]);
+    short.assert_error(&bitcoin(MALFORMED));
+    domain.refund(owner, evidence).assert_success();
+}
+
+type Values = BTreeMap<Vec<u8>, Vec<u8>>;
+
+/// The client that the contract holds, run beside it with the same inputs.
+struct Beside {
+    client: LightClient<Values>,
+}
+
+impl Beside {
+    /// The contract's client starts with the first call.
+    fn new(domain: &mut Domain, rules: Rules, root: [u8; 80], times: [u32; 10]) -> Self {
+        domain.tick().assert_success();
+        let (height, root) = (domain.now().height, ChainPoint::from_bytes(&root));
+        let client = LightClient::new(rules, root, times, height, Values::new());
+        Self { client }
+    }
+
+    /// Gives both the same blocks, which both take or both refuse. A refused call
+    /// leaves nothing in the contract, and neither does one that needs more gas
+    /// than an input has.
+    fn relay(&mut self, domain: &mut Domain, height: u32, headers: &[[u8; 80]]) -> Receipt {
+        let receipt = domain.relay(height, headers);
+        if receipt.status == Status::OutOfGas {
+            assert!(input_gas().is_some() && headers.len() > 1);
+            return receipt;
+        }
+        let parent = headers[0][4..36].try_into().expect("32 bytes");
+        let records: Vec<u8> = headers.iter().flat_map(compact_header).collect();
+        let mut client = self.client.clone();
+        match client.relay(height, &parent, &records, domain.now()) {
+            Ok(()) => {
+                receipt.assert_success();
+                self.client = client;
+            }
+            Err(refusal) => {
+                receipt.assert_error(&VaultError::from(refusal));
+            }
+        }
+        receipt
+    }
+
+    fn tick(&mut self, domain: &mut Domain) -> Receipt {
+        self.client.tick(domain.now());
+        let receipt = domain.tick();
+        receipt.assert_success();
+        receipt
+    }
+
+    fn compare(&self, domain: &mut Domain) {
+        for (key, value) in self.client.store() {
+            let name = String::from_utf8_lossy(key).into_owned();
+            assert_eq!(domain.leaf(key).as_ref(), Some(value), "{name}");
+        }
+    }
+}
+
+/// The contract keeps, byte for byte, what the client keeps beside it. The tests
+/// of `../light-client` compare that client with a plain model and with Bitcoin
+/// Core.
+#[test]
+fn the_contract_runs_the_client_in_random_worlds() {
+    let genesis = Mined {
+        hash: root().hash,
+        parent: [0; 32],
+        height: 0,
+        time: root().time,
+        header: [0; 80],
+        works: true,
+    };
+    let (mut taken, mut refused, mut roots) = (0, 0, 0);
+    for seed in 1..=12 {
+        let mut random = Random::new(seed);
+        let mut domain = Domain::new("btc_vault_light");
+        let mut beside = Beside::new(&mut domain, RULES, ROOT, ROOT_TIMES);
+        // Everything that anybody has mined, and what the client has taken.
+        let mut known = vec![genesis];
+        for _ in 0..80 {
+            domain.pass(random.below(RULES.patience + 5));
+            if random.below(4) == 0 {
+                beside.tick(&mut domain);
+                continue;
+            }
+            // Mostly on one of the newest blocks, and now and then on any.
+            let back = if random.below(8) == 0 { known.len() } else { 6 };
+            let back = 1 + random.below(back.min(known.len()) as u64) as usize;
+            let mut parent = known[known.len() - back];
+            let mut blocks = Vec::new();
+            for _ in 0..1 + random.below(5) {
+                let time = parent.time + 600;
+                parent = mine(&parent, time, random.below(40) > 0, &mut random);
+                blocks.push(parent);
+            }
+            let headers: Vec<[u8; 80]> = blocks.iter().map(|block| block.header).collect();
+            let receipt = beside.relay(&mut domain, blocks[0].height - 1, &headers);
+            if receipt.status == Status::Success {
+                known.extend(blocks);
+                taken += 1;
+            } else {
+                refused += 1;
+            }
+        }
+        beside.compare(&mut domain);
+        assert_eq!(domain.root(), beside.client.root().height);
+        roots += domain.root();
+    }
+    assert!(
+        taken > 400 && refused > 20 && roots > 60,
+        "{taken} {refused} {roots}"
+    );
+}
+
+fn report(call: &str, receipt: &Receipt) {
+    receipt.assert_success();
+    println!("\nGAS {call}: {}", receipt.gas_used);
+}
+
+fn chain(blocks: u32) -> Vec<[u8; 80]> {
+    let mut random = Random::new(7);
+    let mut tip = Mined {
+        hash: root().hash,
+        parent: [0; 32],
+        height: 0,
+        time: root().time,
+        header: [0; 80],
+        works: true,
+    };
+    let mut headers = Vec::new();
+    for _ in 0..blocks {
+        tip = mine(&tip, tip.time + 600, true, &mut random);
+        headers.push(tip.header);
+    }
+    headers
+}
+
+/// A chain that the contract has up to a height.
+struct Chain {
+    domain: Domain,
+    headers: Vec<[u8; 80]>,
+    height: usize,
+}
+
+impl Chain {
+    fn give(&mut self, blocks: usize) -> Receipt {
+        let headers = &self.headers[self.height..self.height + blocks];
+        let receipt = self.domain.relay(self.height as u32, headers);
+        if receipt.status == Status::Success {
+            self.height += blocks;
+        }
+        receipt
+    }
+}
+
+#[test]
+fn what_each_call_costs() {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let owner = domain.owner;
+    let receipt = domain.authorize(owner, ZNN, fixture.payout_sats);
+    report("authorize", &receipt);
+    domain.relay(9, &fixture.first[9..13]).assert_success();
+    domain.relay(13, &fixture.first[13..16]).assert_success();
+    domain.wait(60);
+    report("refund", &domain.refund(owner, &fixture.first_refund));
+    let mut domain = Domain::new("btc_vault_light");
+    domain.relay(0, &fixture.first[..5]).assert_success();
+    domain.wait(30);
+    let deposit = (ZNN, fixture.payout_sats);
+    report(
+        "register",
+        &domain.register(owner, deposit, &fixture.funding),
+    );
+
+    let mut chain = Chain {
+        domain: Domain::new("btc_vault_light"),
+        headers: chain(450),
+        height: 0,
+    };
+    // As many as an input holds, before the root moves.
+    report("the first block", &chain.give(1));
+    let mut most = 1;
+    while input_gas().is_some() || most < 24 {
+        let receipt = chain.give(most + 1);
+        if receipt.status == Status::OutOfGas {
+            break;
+        }
+        most += 1;
+        if most.is_power_of_two() {
+            report(&format!("{most} blocks"), &receipt);
+        }
+    }
+    println!("\nGAS an input takes up to {most} blocks");
+    // The root goes through what has settled, four blocks in each input.
+    let domain = &mut chain.domain;
+    domain.pass(1);
+    report("tick", &domain.tick());
+    domain.wait(RULES.delay - RULES.patience);
+    domain.pass(RULES.patience);
+    report("tick with four steps of the root", &domain.tick());
+    let settled = chain.height as u32 + 1 - RULES.depth;
+    while domain.root() < settled {
+        domain.pass(1);
+        domain.tick().assert_success();
+    }
+    // Then as many blocks as steps in each input, which makes the root follow.
+    for blocks in [1, 4] {
+        for _ in 0..20 {
+            chain.domain.pass(RULES.patience);
+            chain.give(blocks).assert_success();
+        }
+        let root = chain.domain.root();
+        chain.domain.pass(RULES.patience);
+        let name = format!("blocks and steps of the root, {blocks} each");
+        report(&name, &chain.give(blocks));
+        assert_eq!(chain.domain.root(), root + blocks as u32);
+    }
+}
+
+/// The height of the first header in the file that `MAINNET_HEADERS` names.
+const FIRST: usize = 687_456;
+
+/// Follows mainnet for two weeks with inputs of 2 million gas. The relayer finds
+/// the contract four days behind. Then it sends an input for every four blocks,
+/// and at least one within the client's patience.
+#[test]
+#[ignore = "needs mainnet's headers in MAINNET_HEADERS"]
+fn the_contract_follows_mainnet() {
+    let path = std::env::var("MAINNET_HEADERS").expect("a file of headers");
+    let file = std::fs::read(path).expect("the headers");
+    let rules = mainnet::RULES;
+    let root = ChainPoint::from_bytes(&mainnet::ROOT);
+    let headers = &file.as_chunks::<80>().0[root.height as usize + 1 - FIRST..][..2_600];
+    let changes = |from: usize, blocks: usize| {
+        let first = root.height as usize + 1 + from;
+        (first..first + blocks).any(|height| height % 2016 == 0)
+    };
+    let time = |block: usize| -> u64 {
+        let field = headers[block][68..72].try_into().expect("4 bytes");
+        u32::from_le_bytes(field).into()
+    };
+
+    let mut domain = Domain::new("btc_vault_light_mainnet");
+    let behind = rules.depth as usize;
+    domain.clock = time(behind);
+    domain.pass(1);
+    let mut beside = Beside::new(&mut domain, rules, mainnet::ROOT, mainnet::ROOT_TIMES);
+    let (mut height, mut most, mut inputs) = (0, 24, 0);
+    while height < behind {
+        domain.pass(1);
+        let blocks = most.min(behind - height);
+        let stretch = &headers[height..height + blocks];
+        let receipt = beside.relay(&mut domain, root.height + height as u32, stretch);
+        if receipt.status == Status::OutOfGas {
+            most -= 1;
+        } else {
+            (height, inputs) = (height + blocks, inputs + 1);
+        }
+    }
+    println!("\nGAS mainnet: {behind} blocks in {inputs} inputs of up to {most}");
+
+    // How much each kind of input takes at most, by its blocks and whether the
+    // difficulty changes among them.
+    let mut dearest: BTreeMap<(usize, bool), u64> = BTreeMap::new();
+    let (start, mut last) = (domain.momentum, domain.momentum);
+    let (mut waiting, mut inputs, mut sum) = (0, 0, 0);
+    let mut input = |domain: &mut Domain, at: u64, height: &mut usize, blocks: usize| {
+        domain.pass(at - domain.momentum);
+        let receipt = if blocks == 0 {
+            beside.tick(domain)
+        } else {
+            let stretch = &headers[*height..*height + blocks];
+            beside.relay(domain, root.height + *height as u32, stretch)
+        };
+        receipt.assert_success();
+        let gas = dearest
+            .entry((blocks, changes(*height, blocks)))
+            .or_default();
+        *gas = receipt.gas_used.max(*gas);
+        *height += blocks;
+        (inputs, sum) = (inputs + 1, sum + receipt.gas_used);
+    };
+    for block in behind..headers.len() {
+        // A block arrives when its header says, but not before its parent.
+        let arrives = (time(block).saturating_sub(domain.clock) / 10).max(domain.momentum);
+        while last + rules.patience <= arrives {
+            last += rules.patience;
+            input(&mut domain, last, &mut height, waiting);
+            waiting = 0;
+        }
+        waiting += 1;
+        if waiting == rules.steps as usize {
+            last = arrives;
+            input(&mut domain, arrives, &mut height, waiting);
+            waiting = 0;
+        }
+    }
+    beside.compare(&mut domain);
+    let days = (domain.momentum - start) as f64 / 8_640.0;
+    let behind = height as u32 - (domain.root() - root.height);
+    println!(
+        "GAS mainnet: {:.1} inputs and {:.0} million gas a day for {days:.1} days, the root {behind} blocks behind",
+        f64::from(inputs) / days,
+        sum as f64 / 1e6 / days,
+    );
+    for ((blocks, changed), gas) in dearest {
+        let change = if changed {
+            " with a change of the difficulty"
+        } else {
+            ""
+        };
+        println!("GAS mainnet: {blocks} blocks{change}: {gas} at most");
+    }
+    // The depth counts work, so it takes more blocks after the difficulty has
+    // fallen.
+    assert!((rules.depth..rules.depth * 3 / 2).contains(&behind));
+}

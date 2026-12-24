@@ -297,11 +297,12 @@ jobs:
     if: inputs.audit_release_build != true && inputs.compare_registered_program != true && inputs.replay_taproot_capture != true && inputs.replay_release_proof != true && inputs.measure_phase_a_qc != true && !inputs.first_world
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Each part builds the vault again, which takes a minute, and does a third of the work.
+    # Each part but the last builds the vault again, which takes a minute, and does a third of the work. The last one
+    # checks the vault on a light client.
     strategy:
       fail-fast: false
       matrix:
-        part: [contract, programs, mainnet]
+        part: [contract, programs, mainnet, light]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -324,6 +325,27 @@ jobs:
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
           spv=research/zeno-multi-asset-vault
+          headers="$RUNNER_TEMP/mainnet-headers.bin"
+          if [[ -n "$MAINNET_HEADERS" && "$PART" == mainnet ]]; then
+            [[ "$MAINNET_HEADERS" =~ ^[1-9][0-9]{0,7}\ [0-9a-f]{64}\ [1-9][0-9]{3,5}$ ]]
+            read -r first parent number <<< "$MAINNET_HEADERS"
+            timeout 5m python3 -B -m vault_evidence.mainnet_headers "$first" "$parent" "$number" "$headers"
+          elif [[ "$PART" == mainnet || "$PART" == light ]]; then
+            # The archive keeps the usual ones, whose difficulty changes.
+            first=687456 number=24145 asset=17621056922-mainnet-headers.zip
+            curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 \
+              --output "$work/$asset" \
+              "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
+            echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" |
+              sha256sum --check --strict
+            unzip -p "$work/$asset" mainnet-headers.bin > "$headers"
+          fi
+          if [[ "$PART" == light ]]; then
+            timeout 30m bash "$spv/contract-light-client/check.sh" "$work" "$headers" 2>&1 | tee "$work/light.log"
+            test "$(grep -c 'test result: ok. 11 passed' "$work/light.log")" = 2
+            grep '^GAS ' "$work/light.log"
+            exit 0
+          fi
           worlds=1; [[ "$PART" != contract ]] || worlds=12
           RANDOM_WORLDS=$worlds timeout 30m bash "$spv/contract-spv/check.sh" "$work" 2>&1 | tee "$work/vault.log"
           grep -q 'test result: ok. 38 passed' "$work/vault.log"
@@ -344,22 +366,7 @@ jobs:
               "$work/zeno-exec" "$work/sdk/examples/multi_asset_vault_spv" --worlds 5 --first FIRST
             exit 0
           fi
-          # The contract and the relayer again with mainnet's rules and blocks, whose difficulty changes. The archive
-          # keeps the usual ones.
-          headers="$RUNNER_TEMP/mainnet-headers.bin"
-          if [[ -n "$MAINNET_HEADERS" ]]; then
-            [[ "$MAINNET_HEADERS" =~ ^[1-9][0-9]{0,7}\ [0-9a-f]{64}\ [1-9][0-9]{3,5}$ ]]
-            read -r first parent number <<< "$MAINNET_HEADERS"
-            timeout 5m python3 -B -m vault_evidence.mainnet_headers "$first" "$parent" "$number" "$headers"
-          else
-            first=687456 number=24145 asset=17621056922-mainnet-headers.zip
-            curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 \
-              --output "$work/$asset" \
-              "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
-            echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" |
-              sha256sum --check --strict
-            unzip -p "$work/$asset" mainnet-headers.bin > "$headers"
-          fi
+          # The contract and the relayer again with mainnet's rules and blocks.
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
             "$work" "$headers" "$first" 1:400 8:2500 48:2000:1008 "48:$((number - 1845))" 2>&1 | tee "$work/history.log"
           # The same with the deep checkpoint that registrar-spv.md prices for a mainnet deployment.
