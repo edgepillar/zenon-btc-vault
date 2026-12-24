@@ -18,8 +18,9 @@ prove.
   domain has to check that block against nodes of their own.
 - `relay` takes compact headers from anyone, on top of any block that the client
   knows, together with the time and the height of the input's Momentum.
-- `tick` belongs to every other input of the domain. It keeps the client's clock
-  running.
+- `tick` keeps the client's clock running between two blocks. Once within
+  `patience` is enough, such as once in every batch. It touches two values, and
+  two more for each block that the root passes.
 - `transaction` and `witness` prove a transaction in a block of the best chain.
   `deep_for` says for how long the block has been so deep. The [example of a
   vault](tests/vault.rs) admits a deposit and delivers a refund with these.

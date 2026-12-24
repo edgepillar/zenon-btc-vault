@@ -225,7 +225,8 @@ impl<S: Store> LightClient<S> {
         }
     }
 
-    /// Lets the clock run up to an input of any kind, and moves the root.
+    /// Lets the clock run up to an input, and moves the root. An input that does
+    /// not call this only makes the clock slower.
     pub fn tick(&mut self, now: Momentum) {
         let passed = now.height.saturating_sub(self.head.last);
         self.head.clock += passed.min(self.rules.patience);

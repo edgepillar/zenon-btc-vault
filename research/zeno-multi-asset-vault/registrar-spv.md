@@ -754,8 +754,8 @@ root moves by the same rule. Time counts only as far as others could answer in
 it: after a pause of Settlement, however long, the client's clock has moved by a
 small fixed part of the delay. Several pauses in a row, with less time between
 them than a relayer needs, each give away that part, so it has to be small
-against the delay. While Settlement runs, any input of the domain within that
-part of the delay keeps the clock at full speed.
+against the delay. While Settlement runs, one input of any kind within that part
+of the delay keeps the clock at full speed.
 
 A fall of the difficulty slows the root, as it slows the vault's calls. On
 mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
