@@ -24,8 +24,10 @@ which costs more but needs nothing of the domain.
   `patience` is enough, such as once in every batch. It touches two values, and
   two more for each block that the root passes.
 - `transaction` and `witness` prove a transaction in a block of the best chain.
-  `deep_for` says for how long the block has been so deep. The [example of a
-  vault](tests/vault.rs) admits a deposit and delivers a refund with these.
+  They take whole headers from that block up to one whose hash the client has,
+  which is the block itself from the root on. `deep_for` says for how long the
+  block has been so deep. The [example of a vault](tests/vault.rs) admits a
+  deposit and delivers a refund with these.
 
 `Rules` holds what a domain has to choose:
 
@@ -35,6 +37,7 @@ which costs more but needs nothing of the domain.
 | `delay` | For how many Momentums it must have been so deep |
 | `patience` | The most that the clock moves between two inputs. It has to be small against `delay` |
 | `steps` | How many blocks the root passes at most in one input |
+| `kept` | Below the root the client keeps the hash of each block whose height is a multiple of this |
 
 The note prices [the race](../registrar-spv.md#racing-the-delays) that a miner
 with a private branch has to win.
@@ -73,7 +76,7 @@ with a private branch has to win.
 5. **The root moves by the same rule and never back.** Nobody can go on with a
    branch from below it, and nothing of one stays in the state once the root has
    passed its heights.
-   - Code: `settle`, `pass`, `place`.
+   - Code: `settle`, `pass`, `keep`, `place`.
    - Tests: `a_private_branch_waits_until_the_public_chain_can_answer`,
      `nothing_stays_of_a_longer_branch_that_the_root_passes`,
      `a_parent_lies_at_its_height`.
@@ -99,7 +102,8 @@ with a private branch has to win.
 - No depth stops a miner with more than half of the hashrate.
 - For every height at which a competing block arrived first, a branch costs one
   more value when it takes the lead. Each such block needs a real block's work.
-- The hash of every final block stays in the state, some 52,600 a year.
+- One hash for every `kept` final blocks stays in the state for good, some 6,600
+  a year for 8. A proof from another block carries up to `kept` headers.
 - It knows mainnet from block 388,381 on, where versions below 4 ended, and
   regtest. The rules of testnet and signet are missing.
 - One input takes fewer than 2,016 headers.

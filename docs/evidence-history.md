@@ -738,6 +738,11 @@ input's work had a bound, with the dearest inputs.
 [2026-12-24 bounded light client manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-bounded.json) ·
 [2026-12-24 bounded light client checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-bounded)
 
+A fifty-seventh added the log of the run that measured the light client again,
+once it kept the hash of every eighth final block.
+[2026-12-24 light client hashes manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-kept.json) ·
+[2026-12-24 light client hashes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-kept)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

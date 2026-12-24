@@ -787,6 +787,8 @@ any depth and writes three: the head, the new block's height, the new root's,
 and those of the two blocks that made one deep enough. A fall of the difficulty
 adds a few until the root has passed it. The client then works out from the
 missing work which block made another deep enough, instead of searching for it.
+Below the root only the hash of every eighth block stays. A proof from another
+one carries the headers up to it.
 
 The most that an input may cost also bounds what the client may do at once. When
 a longer branch takes the lead, its last piece must not have to rewrite every
@@ -797,17 +799,17 @@ could not have taken the lead back from a private branch of that length. Now
 blocks belong to lines without a fork, the head names the lines that the best
 chain goes through, and the root passes a few blocks in each input. Forty-eight
 blocks that let a branch of 624 lead take 5.3 million units, and eight steps of
-the root 1.6 million.
+the root 1.5 million.
 
-- In SP1 an ordinary block, relayed by itself, takes 335,000 cycles and 490,000
+- In SP1 an ordinary block, relayed by itself, takes 312,000 cycles and 466,000
   units with a depth of 576, in a state of 100,000 other values. Its input
   carries about 3.8 kB, most of it proofs. One input with 48 blocks takes 4.8
   million units, where 12 million are the limit. At that rate a relayer that
   starts four days behind needs five inputs.
-  [Measurement at `71effad`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51632208883/job/159594046389)
-- A refund with its witness, in a block of 4,001 transactions, takes 425,000
+  [Measurement at `0ba6a2a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51662223246/job/159694007283)
+- A refund with its witness, in a block of 4,001 transactions, takes 406,000
   units for a call that asks for it, the proofs of the three values included. At
-  six units for one unit of gas, the specification's rule, that is about 71,000
+  six units for one unit of gas, the specification's rule, that is about 68,000
   gas. The same run measured it.
 - [`state-tree`](state-tree/src/lib.rs) opens and updates the state from those
   proofs, in the
@@ -858,23 +860,27 @@ take the place of sixteen:
 time it takes the pinned executor. The second time it takes a copy with the
 [starting values](contract-light-client/harness/next_gas_table.py) of the new
 table, and gives no call more than 2 million gas. The refund and the funding lie
-in blocks of 4,001 transactions.
+in blocks of 4,001 transactions, but for the last line. A
+[sample](coinbase-sample/sample.json) of mainnet's blocks has no longer proof
+than that one.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 650,830 | 1,041,040 |
-| `relay` with four blocks, and four steps of the root | 1,111,359 | 1,598,839 |
-| `tick` | 446,476 | 777,552 |
-| `register` | 1,182,735 | 1,563,399 |
-| `authorize` | 445,610 | 774,212 |
-| `refund` | 1,172,293 | 1,550,663 |
+| `relay` with a block, and a step of the root | 654,988 | 1,025,863 |
+| `relay` with four blocks, and four steps of the root | 1,107,279 | 1,595,367 |
+| `tick` | 450,356 | 785,248 |
+| `register` | 1,186,786 | 1,571,516 |
+| `authorize` | 449,481 | 781,899 |
+| `refund` | 1,176,584 | 1,559,020 |
+| `refund` from a block that the root has passed, with seven headers | 1,237,681 | 1,599,091 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,500,538 | 1,916,872 |
 
 One of the tests lets a module with mainnet's rules follow 2,600 of mainnet's
 blocks from height 689,300 on, among them the fall of the difficulty by 27.9
 percent. The root waits for a depth of 576 blocks and for six hours. The relayer
 sends an input for every four blocks and at least one an hour. With the new
-table the dearest of them takes 1,938,758 gas, and all of them together 60
-million a day. A relayer that starts four days behind needs 48 inputs. With
+table the dearest of them takes 1,932,955 gas, and all of them together 60
+million a day. A relayer that starts four days behind needs 52 inputs. With
 today's table it is 42 million a day, where the checkpoint of `contract-spv`
 takes about 200 million at that depth.
 
@@ -896,17 +902,23 @@ What speaks for the runtime all the same:
 
 - Proving costs more. By the rule of the new table a unit of gas stands for up
   to six units of proving work, so a block takes up to 2.5 million units here,
-  where the runtime's client takes 490,000. On Zeno's
+  where the runtime's client takes 466,000. On Zeno's
   [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
   the core proofs of a day would take some three and a half hours instead of
   forty minutes.
-- Three quarters of a `tick` go into loading the module, which has 49 KB. Every
+- Three quarters of a `tick` go into loading the module, which has 50 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
   Bitcoin holds a client of its own and has to be relayed to.
-- It keeps the hash of every final block, 96 bytes of storage quota each, or 5
-  MB a year. `contract-spv` keeps one for 48 blocks, and a proof carries the
-  headers in between.
+- Its storage grows by the hash of every eighth final block, some 630 KB of
+  quota a year. `contract-spv` keeps one for 48 blocks. The gas of the headers
+  in between bounds how few a contract can keep.
+- A refund in a block whose coinbase has more than about 2.8 KB cannot be proven
+  with 2 million gas, and somewhat less after a fall of the difficulty. Its
+  deposit then stays in custody, which the block's miner can cause on purpose.
+  The largest coinbase of the sample has 1.9 KB. `contract-spv` takes up to
+  65,535 bytes. Two calls could share the work, one for the block's coinbase and
+  one for the transaction.
 
 The gas is what the new table's starting values give. They are not final, no
 release has them, and nobody has proved such a call. The contract has no relayer
