@@ -15,11 +15,10 @@ takes it in the state that it was given, so a call that fails lost a race
 against another one, and the next round decides again. `delivered` ends the
 way: the domain's executor then sends the deposit to the owner's account.
 
-A refund whose block the checkpoint has passed is proven through header links
-to a stored checkpoint, whatever chains others present. Above the checkpoint
-the node's chain must outweigh the vault's best tip or end at it, and a
-delivery must hold that tip. The [standing relayer](spv_relayer.py) keeps the
-public chain the vault's best tip, so the owner only waits for it.
+[`spv_owner.py`](spv_owner.py) proves the refund, and says which chains the
+vault takes. A delivery from above the checkpoint must also hold the vault's
+best tip. The [standing relayer](spv_relayer.py) keeps the public chain that
+tip, so the owner only waits for it.
 
 The caller passes the state as one JSON object: `vault` with the checkpoint's
 height and hash, the Momentum that stored it, the best tip's hash and work,
@@ -36,9 +35,9 @@ import json
 from pathlib import Path
 
 from regtest import BitcoinRPC, RegtestError, require
-from vault_evidence.spv_evidence import (
-    REGTEST, Chain, NotInBlocks, Parameters, find_transaction, prove, stored_checkpoints)
-from vault_evidence.spv_relayer import block_work
+from vault_evidence import spv_owner
+from vault_evidence.spv_evidence import REGTEST, NotInBlocks, Parameters, prove, stored_checkpoints
+from vault_evidence.spv_owner import Wait, hash_of, known
 
 
 HELD = bytes(32)
@@ -66,19 +65,12 @@ class Delays:
 
 
 @dataclass(frozen=True)
-class Vault:
-    """The vault's proven state. Hashes are in the header's own byte order.
-    `moved` is None until a finalization has stored a checkpoint, and
-    `reorganized` until a call has presented a chain."""
-    checkpoint: int
-    checkpoint_hash: bytes | None
-    momentum: int
-    best_hash: bytes | None = None
-    best_work: int | None = None
+class Vault(spv_owner.Vault):
+    """The vault's state with the Momentum that stored its checkpoint, None
+    until a finalization has, and that of the last reorganization of its best
+    tip, None until a call has presented a chain."""
     moved: int | None = None
     reorganized: int | None = None
-    first: int = 0
-    parameters: Parameters = REGTEST
     delays: Delays = Delays()
 
 
@@ -98,20 +90,6 @@ class Deposit:
     claim: int | None = None
     claimed: int | None = None
     delivered: bool = False
-
-
-@dataclass(frozen=True)
-class View:
-    """What the owner's node shows: its active chain from the lowest block
-    that a proof may need, the chain work at the vault's checkpoint, and the
-    refund that the chain holds, with its height."""
-    chain: Chain
-    checkpoint_work: int
-    refund: tuple | None = None
-
-    def hash_at(self, height):
-        inside = self.chain.start <= height <= self.chain.tip_height
-        return self.chain.block(height).hash if inside else None
 
 
 @dataclass(frozen=True)
@@ -136,25 +114,25 @@ class Step:
         }
 
 
-def wait(reason, wake_at=None):
-    return Step("wait", reason, wake_at=wake_at)
-
-
 def decide(view, vault, deposit):
     """The owner's next step."""
+    try:
+        return _decide(view, vault, deposit)
+    except Wait as wait:
+        return Step("wait", str(wait), wake_at=wait.wake_at)
+
+
+def _decide(view, vault, deposit):
     if deposit.delivered:
         return Step("delivered", "The vault has paid the deposit out")
     if not deposit.registered:
-        return wait("The vault holds no deposit for this output")
-    if view is None or view.chain.tip_height < vault.checkpoint:
-        return wait("The node's tip is below the vault's checkpoint")
-    if vault.checkpoint_hash is not None and view.hash_at(vault.checkpoint) != vault.checkpoint_hash:
-        return wait("The node's chain does not hold the vault's checkpoint")
+        raise Wait("The vault holds no deposit for this output")
+    spv_owner.check_view(view, vault)
     if deposit.anchor not in (None, HELD) and view.hash_at(deposit.anchor_height) != deposit.anchor:
         return _hold(view, vault, deposit)
-    if view.refund is None:
-        return wait("The node's chain holds no refund of the deposit")
-    txid, height = view.refund
+    if view.found is None:
+        raise Wait("The node's chain holds no refund of the deposit")
+    txid, height = view.found
     if deposit.anchor is None:
         return _prove("record", view, vault, None, "The vault has no record of the refund")
     if deposit.anchor == HELD:
@@ -165,68 +143,32 @@ def decide(view, vault, deposit):
     if deposit.claim is None or now >= deposit.claimed + delays.life:
         if height > vault.checkpoint and view.chain.tip_height >= vault.checkpoint + vault.parameters.most:
             # The claim would run out before a call reaches the tip again.
-            return wait("The node's chain runs so far above the checkpoint that no call can deliver; the refund can be "
-                        "claimed once the checkpoint has passed it")
+            raise Wait("The node's chain runs so far above the checkpoint that no call can deliver; the refund can be "
+                       "claimed once the checkpoint has passed it")
         return Step("claim", "The refund is recorded" if deposit.claim is None else "The claim is too old",
                     "claim_refund", deposit.revision, deposit.anchor)
     ready = deposit.claimed + delays.delivery
     if now < ready:
-        return wait("The claim waits out the delivery delay", ready)
+        raise Wait("The claim waits out the delivery delay", ready)
     if height > vault.checkpoint:
-        blocked = _blocked(view, vault)
-        if blocked is not None:
-            return blocked
+        _check_tip(view, vault)
     return _prove("approve", view, vault, deposit.claim, "The claim has waited long enough")
 
 
-def _blocked(view, vault):
-    """Why the vault delivers nothing from above the checkpoint yet."""
+def _check_tip(view, vault):
+    """Waits while the vault delivers nothing from above the checkpoint."""
     now, delays = vault.momentum, vault.delays
     if vault.moved is not None and now < vault.moved + delays.move:
-        return wait("The checkpoint has just moved", vault.moved + delays.move)
+        raise Wait("The checkpoint has just moved", vault.moved + delays.move)
     if vault.reorganized is not None and now < vault.reorganized + delays.delivery:
-        return wait("The vault's best tip has just been reorganized", vault.reorganized + delays.delivery)
-    if vault.best_hash is not None and all(block.hash != vault.best_hash for block in view.chain.blocks):
-        return wait("The node's chain does not hold the vault's best tip")
-    return None
-
-
-def _presented(view, vault, step):
-    """The node's chain as far as the call can carry it."""
-    room = vault.parameters.most - (step == "approve")
-    top = min(view.chain.tip_height, vault.checkpoint + room)
-    chain = view.chain
-    return Chain(chain.start, chain.blocks[:top - chain.start + 1])
-
-
-def _work_from(chain, first):
-    return sum(block_work(block.header) for block in chain.blocks[first - chain.start:])
-
-
-def _passes(view, vault, chain):
-    """Whether the vault's fork choice takes a call that presents `chain`."""
-    if vault.best_hash is None:
-        return True
-    work = view.checkpoint_work + _work_from(chain, vault.checkpoint + 1)
-    return work > vault.best_work or (work == vault.best_work and chain.blocks[-1].hash == vault.best_hash)
+        raise Wait("The vault's best tip has just been reorganized", vault.reorganized + delays.delivery)
+    if vault.best_hash is not None and not view.holds(vault.best_hash):
+        raise Wait("The node's chain does not hold the vault's best tip")
 
 
 def _prove(step, view, vault, number, reason):
-    """A call that proves the node's refund, or why it has to wait."""
-    txid, height = view.refund
-    stored = stored_checkpoints(vault.checkpoint, vault.first)
-    if height <= vault.checkpoint:
-        method, evidence = prove(view.chain, CALLS[step], stored, txid=txid, vault=vault.parameters)
-        return Step(step, reason, method, number, evidence=evidence)
-    chain = _presented(view, vault, step)
-    depth = vault.delays.confirmations
-    if chain.tip_height - height + 1 < depth:
-        return wait(f"The refund needs {depth} confirmations within what a call carries")
-    if _work_from(chain, height) < depth * block_work(view.chain.block(vault.checkpoint).header):
-        return wait(f"The refund's confirmations carry less work than {depth} blocks at the checkpoint")
-    if not _passes(view, vault, chain):
-        return wait("The vault has seen a chain at least as heavy as the node's")
-    method, evidence = prove(chain, CALLS[step], stored, txid=txid, vault=vault.parameters)
+    """A call that proves the node's refund."""
+    method, evidence = spv_owner.prove_found(view, vault, CALLS[step], vault.delays.confirmations, "refund")
     return Step(step, reason, method, number, evidence=evidence)
 
 
@@ -234,29 +176,15 @@ def _hold(view, vault, deposit):
     """The node's chain does not hold the recorded refund's block."""
     reason = "The node's chain does not hold the block in which the refund was recorded"
     stored = stored_checkpoints(vault.checkpoint, vault.first)
+    chain = view.chain
     if deposit.anchor_height > vault.checkpoint:
-        chain = _presented(view, vault, "hold")
-        if chain.tip_height <= vault.checkpoint or not _passes(view, vault, chain) or (
-                view.checkpoint_work + _work_from(chain, vault.checkpoint + 1) <= deposit.anchor_work):
-            return wait(reason + ", but is no heavier than one that the vault has seen")
-    else:
-        chain = view.chain
+        chain = spv_owner.presented(view, vault, CALLS["hold"])
+        above = spv_owner.work_from(chain, vault.checkpoint + 1)
+        if chain.tip_height <= vault.checkpoint or not spv_owner.passes(view, vault, chain) or (
+                view.checkpoint_work + above <= deposit.anchor_work):
+            raise Wait(reason + ", but is no heavier than one that the vault has seen")
     method, evidence = prove(chain, CALLS["hold"], stored, height=deposit.anchor_height, vault=vault.parameters)
     return Step("hold", reason, method, deposit.revision, evidence=evidence)
-
-
-def _height_of(rpc, txid, low, tip):
-    """The height of a refund's block. As long as nobody has spent the refund's
-    one output, every node knows where it is. Otherwise a node with a
-    transaction index names the block, and one without is asked for each
-    block's transactions from the tip down to `low`."""
-    unspent = rpc.call("gettxout", txid[::-1].hex(), 0, False)
-    if unspent:
-        height = rpc.call("getblockheader", unspent["bestblock"])["height"] - unspent["confirmations"] + 1
-        if height > tip:
-            raise NotInBlocks("The refund's block came after the tip was read")
-        return height
-    return find_transaction(rpc, txid, low, tip)
 
 
 def read_view(rpc, vault, deposit, refunds):
@@ -266,39 +194,24 @@ def read_view(rpc, vault, deposit, refunds):
     tip = rpc.call("getblockcount")
     if tip < vault.checkpoint:
         return None
-    block_hash = lambda height: rpc.call("getblockhash", height)
+    anchored = deposit.anchor not in (None, HELD)
     refund = None
-    if deposit.anchor not in (None, HELD) and deposit.anchor_height <= tip and (
-            bytes.fromhex(block_hash(deposit.anchor_height))[::-1] == deposit.anchor):
+    if anchored and deposit.anchor_height <= tip and (
+            bytes.fromhex(rpc.call("getblockhash", deposit.anchor_height))[::-1] == deposit.anchor):
         refund = deposit.recorded, deposit.anchor_height
     for txid in () if refund else refunds:
         try:
-            refund = txid, _height_of(rpc, txid, max(vault.first + 1, deposit.funded), tip)
+            refund = txid, spv_owner.height_of(rpc, txid, 0, max(vault.first + 1, deposit.funded), tip)
             break
         except NotInBlocks:
             continue
-    # The checkpoint's own block shows the difficulty that the depth counts.
-    needed = [vault.checkpoint] + ([] if refund is None else [refund[1]])
-    if deposit.anchor not in (None, HELD):
-        needed.append(deposit.anchor_height)
-    start = min(needed)
-    work = int(rpc.call("getblockheader", block_hash(vault.checkpoint))["chainwork"], 16)
-    whole = () if refund is None else {refund[1]}
-    return View(Chain.from_rpc(rpc, start, tip, headers=True, whole=whole), work, refund)
-
-
-def _hash(value):
-    data = bytes.fromhex(value)
-    require(len(data) == 32, "Expected a 32-byte hash")
-    return data
+    return spv_owner.read_chain(rpc, vault, tip, refund, [deposit.anchor_height] if anchored else [])
 
 
 def _state(text):
     """The vault, the deposit and the refunds from the caller's JSON."""
     state = json.loads(text)
     vault, deposit = state["vault"], state["deposit"]
-    known = lambda value, read: None if value is None else read(value)
-    number = lambda value: int(value, 16)
     named = state.get("parameters", {})
     parameters, delays = REGTEST, Delays()
     if named:
@@ -307,14 +220,13 @@ def _state(text):
     require(0 < delays.delivery < delays.life and 0 < delays.confirmations <= parameters.depth,
             "A vault cannot have these parameters")
     return (
-        Vault(vault["checkpoint"], known(vault["checkpointHash"], _hash), int(vault["momentum"]),
-              known(vault["bestHash"], _hash), known(vault["bestWork"], number), known(vault["moved"], int),
-              known(vault["reorganized"], int), vault.get("firstCheckpoint", 0), parameters, delays),
-        Deposit(deposit["registered"], deposit["funded"], known(deposit["recorded"], _hash),
-                known(deposit["anchor"], _hash), known(deposit["anchorHeight"], int),
-                known(deposit["anchorWork"], number), known(deposit["revision"], int), known(deposit["claim"], int),
-                known(deposit["claimed"], int), deposit["delivered"]),
-        [_hash(txid)[::-1] for txid in state["refunds"]],
+        Vault(**spv_owner.vault_fields(vault, parameters), moved=known(vault["moved"], int),
+              reorganized=known(vault["reorganized"], int), delays=delays),
+        Deposit(deposit["registered"], deposit["funded"], known(deposit["recorded"], hash_of),
+                known(deposit["anchor"], hash_of), known(deposit["anchorHeight"], int),
+                known(deposit["anchorWork"], lambda work: int(work, 16)), known(deposit["revision"], int),
+                known(deposit["claim"], int), known(deposit["claimed"], int), deposit["delivered"]),
+        [hash_of(txid)[::-1] for txid in state["refunds"]],
     )
 
 

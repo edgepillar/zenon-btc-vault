@@ -1,10 +1,12 @@
-"""Random worlds for a depositor's refund: the owner's program against the contract, beside the standing relayer.
+"""Random worlds for a depositor: the owner's programs against the contract, beside the standing relayer.
 
-They are the worlds of `spv_vault_world.py` with an honest owner. The public chain comes to hold the refund of its
-deposit. `vault_evidence.spv_refund` then decides each of the owner's steps from a node of its own, which lags or fails
-now and then. The miner's branch may hold the refund in another block, or another refund of the deposit, and strangers
-take every step with it that is open to anyone. The deposit goes out only for the block that the public chain holds, no
-call of the owner fails unless something changed before it landed, and soon after the others stop the owner is paid.
+They are the worlds of `spv_vault_world.py` with an honest owner. In half of them `vault_evidence.spv_deposit` first
+hands the deposit over. The public chain comes to hold the refund of its bitcoin, and `vault_evidence.spv_refund` gets
+it back. Both decide from a node of the owner's own, which lags or fails now and then. The miner's branch may hold the
+refund in another block, or another refund of the deposit, and strangers take every step with it that is open to
+anyone. The deposit goes out only for the block that the public chain holds, no call of the owner fails unless
+something changed before it landed, and soon after the others stop the owner is paid. Where the relayer's budget keeps
+the checkpoint far behind, the owner deposits nothing instead.
 
     python3 -B -m tests.spv_refund_world <work>/zeno-exec <work>/sdk/examples/multi_asset_vault_spv
 """
@@ -12,21 +14,26 @@ call of the owner fails unless something changed before it landed, and soon afte
 import argparse
 from contextlib import redirect_stdout
 from io import StringIO
+from hashlib import sha3_256
 import json
 from pathlib import Path
+from random import Random
 import sys
 from unittest.mock import patch
 
 from regtest import RegtestError
-from tests.spv_vault_world import CLAIM_LIFE, GENESIS, MOMENTUM, OWNER, RELAYER, STRANGER, Node, World
-from vault_evidence import spv_refund
+from tests.regtest_vault_spv_core import CHAIN_ID, Vault as BitcoinVault, xonly
+from tests.spv_vault_world import CLAIM_LIFE, DEPTH, GENESIS, MOMENTUM, OWNER, RELAYER, STRANGER, ZNN, Node, World
+from vault_evidence import spv_deposit, spv_refund
 from vault_evidence.spv_evidence import (
-    WITNESS_COMMITMENT, Block, Chain, _merkle_root, evidence, hash256, parse_transaction, tx_proof, witness_proof)
+    MAX_ADVANCE, ONE_SEND, WITNESS_COMMITMENT, Block, Chain, _merkle_root, evidence, hash256, parse_transaction,
+    tx_proof, witness_proof)
 
 SPV = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
 # The deposit's output is in block 102 and can be refunded from block 108 on.
 FUNDED, MATURE = 102, 108
 CLAIM_EXPIRED = 35
+ADMISSION_FEE, OWNER_CALLER = 100_000_000, sha3_256(b"L1_CALLER:" + OWNER).digest()
 
 
 def lines(path):
@@ -45,6 +52,8 @@ class CoreFixture(dict):
         self.blocks = [GENESIS, *mined[:MATURE - 1]]
         headers = b"".join(block.header for block in mined[:FUNDED + 1])
         self["admit"] = evidence(headers, self.raw("funding_proof")).hex()
+        self.funding = mined[FUNDED - 1].transactions[1]
+        assert self.funding.txid == self.raw("funding_txid")
         coinbase, refund = mined[MATURE - 1].transactions
         self.transactions = [[coinbase, refund], self.dearer(coinbase, refund)]
         self["replacement_txid"] = self.transactions[1][1].txid.hex()
@@ -74,8 +83,8 @@ class CoreFixture(dict):
 
 
 class OwnerNode(Node):
-    """The owner's node, which also knows the transactions of the refund's block. It finds them by an index, by the
-    refund's output while that is unspent, or by reading block after block."""
+    """The owner's node, which also knows the transactions of the funding's block and the refund's. It finds them by an
+    index, by an output that is unspent, or by reading block after block."""
 
     def __init__(self, world, finds):
         super().__init__(world)
@@ -89,8 +98,12 @@ class OwnerNode(Node):
             self.heights[chain.block(len(self.heights)).hash[::-1].hex()] = len(self.heights)
         if method in ("getrawtransaction", "gettxout"):
             height, number = chain.refund or (None, 0)
-            known = self.world.fixture.transactions[number][1].txid[::-1].hex()
-            there = method == self.finds and height is not None and height <= self.tip and params[0] == known
+            confirmed = height is not None and height <= self.tip
+            fixture = self.world.fixture
+            there = method == self.finds and confirmed and (
+                params[0] == fixture.transactions[number][1].txid[::-1].hex())
+            if method == self.finds and params[0] == fixture.funding.txid[::-1].hex():
+                height, there = FUNDED, method == "getrawtransaction" or not confirmed
             if method == "gettxout":
                 best = chain.block(self.tip).hash[::-1].hex()
                 return {"bestblock": best, "confirmations": self.tip - height + 1} if there else None
@@ -106,7 +119,8 @@ class OwnerNode(Node):
             return {"height": height, "confirmations": self.tip - height + 1, "chainwork": f"{chain.work(height):064x}"}
         assert method == "getblock", method
         holds = chain.refund is not None and chain.refund[0] == height
-        inside = self.world.fixture.transactions[chain.refund[1]] if holds else []
+        inside = self.world.fixture.transactions[chain.refund[1]] if holds else (
+            chain.block(height).transactions if height == FUNDED else [])
         if params[1] == 1:
             return {"tx": [transaction.txid[::-1].hex() for transaction in inside]}
         return (chain.block(height).header + bytes([len(inside)]) + b"".join(each.raw for each in inside)).hex()
@@ -116,13 +130,24 @@ class RefundWorld(World):
     forging = STRANGER
 
     def __init__(self, seed, program, directory):
+        self.registered = 0 if Random(seed).random() < 0.5 else None
         super().__init__(seed, program, directory, CoreFixture())
         self.names[OWNER] = "owner"
         self.node = OwnerNode(self, self.random.choice(["gettxout", "getrawtransaction", None]))
         self.pause_between, self.delivered, self.steps = self.random.choice([30, 60, 300]), None, []
+        # How deep the owner wants its bitcoin to be, and how much one send carries. The fixture's admissions are short,
+        # so some worlds take less, and the owner pays the fee ahead.
+        self.confirmations, self.room = self.random.choice([2, 6, 20]), self.random.choice([ONE_SEND, 3_000])
         self.at(self.random.uniform(0, 3_600), self.confirm)
         self.at(self.random.uniform(0, 600), self.look)
         self.often(self.owner_trouble, 1_200)
+
+    def deposit(self, vault):
+        """The deposit is there from the start, or the owner's program hands it over."""
+        if self.registered is None:
+            vault.expect(self.fixture)
+        else:
+            super().deposit(vault)
 
     def confirm(self):
         """The public chain confirms one of the refunds."""
@@ -145,8 +170,25 @@ class RefundWorld(World):
             self.delivered = self.now
             self.note("the deposit goes out")
 
+    def prepaid(self):
+        return int.from_bytes(self.vault.leaf(sha3_256(b"\x25" + OWNER_CALLER).digest()) or b"", "big")
+
+    def deposit_state(self):
+        """What the owner's first program reads from the vault, and its deposit's terms."""
+        quota, fixture, key = self.read["quota"], self.fixture, self.vault.refund_leaf(0x17)
+        vault = {name: self.read[name] for name in ("checkpoint", "checkpointHash", "bestHash", "bestWork")}
+        return {
+            "vault": {**vault, "momentum": str(self.vault.momentum)},
+            "deposit": {"refundKey": None if key is None else key.hex(), "registered": False,
+                        "prepaid": str(self.prepaid()), "quota": quota["purchased"] - quota["used"]},
+            "terms": {"chain": CHAIN_ID.hex(), "contract": self.vault.contract, "owner": OWNER.hex(),
+                      "asset": ZNN.hex(), "amount": int(fixture["payout_sats"]), "recipient": fixture["recipient"],
+                      "refundKey": fixture["refund_key"], "cooperativeKey": xonly(BitcoinVault().internal).hex()},
+            "txid": self.vault.txid[::-1].hex(), "confirmations": self.confirmations,
+        }
+
     def state(self):
-        """What the owner's program reads from the vault."""
+        """What the owner's second program reads from the vault."""
         leaf, vault = self.vault.refund_leaf, self.vault
         text = lambda value: None if value is None else value.hex()
         number = lambda value: None if value is None else str(int.from_bytes(value, "big"))
@@ -166,20 +208,25 @@ class RefundWorld(World):
         }
 
     def look(self):
-        """A round of the owner's program, which reads, decides and calls, or waits."""
+        """A round of the owner's program, which reads, decides and calls, or waits. The second follows the first."""
         if self.delivered is not None:
             return
-        argv = ["spv_refund", "--rpc-port", "0", "--cookie", "-", json.dumps(self.state())]
+        if self.registered is None and self.vault.refund_leaf(0x06) is not None:
+            self.registered = self.now
+        program, state = (spv_deposit, self.deposit_state()) if self.registered is None else (spv_refund, self.state())
+        argv = [program.__name__, "--rpc-port", "0", "--cookie", "-", json.dumps(state)]
         wait = self.pause_between
         try:
             with patch.object(sys, "argv", argv), redirect_stdout(StringIO()) as output, \
-                    patch.object(spv_refund, "BitcoinRPC", lambda port, cookie: self.node):
-                spv_refund.main()
+                    patch.object(program, "BitcoinRPC", lambda port, cookie: self.node), \
+                    patch.object(spv_deposit, "ONE_SEND", self.room):
+                program.main()
             step = json.loads(output.getvalue())
         except RegtestError:
             self.at(wait, self.look)
             return
         if step["method"] is None:
+            assert step["step"] in ("wait", "registered"), f"the owner's program ends with {step['reason']}"
             if step["wakeAt"] is not None:
                 wait = min(wait, max(0, int(step["wakeAt"]) * MOMENTUM - self.now))
             self.at(wait + 1, self.look)
@@ -187,12 +234,25 @@ class RefundWorld(World):
         seen = self.read
         self.at(self.random.uniform(5, 40), lambda: self.take(step, seen))
 
+    def arguments(self, step):
+        """What a step's call carries besides its proof, and how much ZNN goes with it."""
+        fixture, outpoint = self.fixture, self.vault.txid + bytes(4)
+        amount = int(fixture["payout_sats"])
+        payout = amount.to_bytes(8, "big") + fixture.raw("recipient")
+        if step["step"] == "prepay":
+            return b"", ADMISSION_FEE
+        if step["step"] == "admit":
+            keys = bytes.fromhex(step["outputKey"]) + fixture.raw("refund_key")
+            return bytes(4) + OWNER + ZNN + payout + keys, None if self.prepaid() else ADMISSION_FEE
+        if step["step"] == "register":
+            return outpoint + payout, amount
+        number = b"" if step["number"] is None else int(step["number"]).to_bytes(8, "big")
+        return outpoint + bytes.fromhex(step["block"] or "") + number, None
+
     def take(self, step, seen):
-        arguments = self.vault.txid + bytes(4) + bytes.fromhex(step["block"] or "")
-        if step["number"] is not None:
-            arguments += int(step["number"]).to_bytes(8, "big")
+        arguments, deposit = self.arguments(step)
         proof = None if step["evidence"] is None else bytes.fromhex(step["evidence"])
-        receipt = self.call(OWNER, step["method"], arguments, proof)
+        receipt = self.call(OWNER, step["method"], arguments, proof, deposit)
         if receipt is not None:
             done = receipt["status"] == "SUCCESS"
             changed = self.read is not seen or receipt["abortCode"] == CLAIM_EXPIRED
@@ -203,8 +263,13 @@ class RefundWorld(World):
 
     def catch_up(self):
         super().catch_up()
-        # The last claim may have run out just now.
-        end = self.now + CLAIM_LIFE * MOMENTUM + 1_200
+        if self.registered is None and self.vault.refund_leaf(0x06) is None and (
+                self.public.tip - self.read["checkpoint"] > DEPTH + 2 * MAX_ADVANCE):
+            # A relayer whose budget is spent keeps the checkpoint only within the edge, and the owner deposits nothing.
+            assert self.shortage == "gas", "nobody disturbs, and the vault does not follow the chain"
+            return
+        # The last claim may have run out just now, and a deposit may only have become possible.
+        end = self.now + CLAIM_LIFE * MOMENTUM + (2_400 if self.registered is not None else 6_000)
         while self.delivered is None and self.now < end:
             self.step()
         assert self.delivered is not None, f"nobody disturbs, and the owner is not paid after {self.steps}"
@@ -224,7 +289,8 @@ def main():
         except AssertionError as error:
             print("\n".join(world.story[-60:]))
             raise SystemExit(f"refund world {seed}: {error}")
-        print(f"REFUND world {seed}: paid after {world.delivered:.0f} s and {' '.join(world.steps)}, "
+        end = "nothing deposited" if world.delivered is None else f"paid after {world.delivered:.0f} s"
+        print(f"REFUND world {seed}: {end} and {' '.join(world.steps) or 'no calls'}, "
               f"{world.pauses} pauses, shortage of {world.shortage}, checkpoint {world.read['checkpoint']} of "
               f"{world.public.tip}, {len(world.calls[RELAYER])} calls by the relayer, {len(world.calls[STRANGER])} by "
               f"strangers and {len(world.calls[OWNER])} by the owner", flush=True)

@@ -35,7 +35,7 @@ public chain outgrew them within a day's pause.
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
 | Standing relayer and its service | [`spv-relayer.ts`](spv-relayer.ts), [`spv-relayer-service.ts`](spv-relayer-service.ts) |
-| The owner's refund | [`spv-refund.ts`](spv-refund.ts) |
+| The owner's deposit and refund | [`spv-deposit.ts`](spv-deposit.ts), [`spv-refund.ts`](spv-refund.ts) |
 | Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
 | Every devnet run | [`spv-devnet-runs.md`](spv-devnet-runs.md) |
 | Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json) |
@@ -1785,6 +1785,52 @@ below the first instance takes over the checkpoint from step 6, from its
 own account, with a one-block refresh interval and a budget of 25 million
 gas a day, and a second instance relays a second vault at the same time.
 
+### The owner's deposit
+
+[`spv-deposit.ts`](spv-deposit.ts) hands a deposit over for its owner. The owner
+locks bitcoin in an output that the release's cooperative key can spend, or the
+owner's refund key after the CSV delay. A second output of the same transaction
+commits to the deposit's terms. The program derives both outputs from the terms
+in its configuration and prints them as Bitcoin Core's `send` takes them. It
+signs nothing on Bitcoin and never sees the refund key's secret. Once the
+owner's wallet has made the transaction, and the configuration names its txid,
+the program proves it to the vault and pays the admission's fee. The deposit
+itself goes out last, once the bitcoin has as many confirmations as the owner
+asks for.
+
+Before the owner pays anything the program checks what the owner relies on. The
+contract must hold the module whose hash the configuration names, proven against
+a batch's root, under the immutable policy. The vault's checkpoint and best tip
+must lie on the owner's node's chain. And the checkpoint must not lie more than
+the depth and two full moves below the node's tip, since then no relayer can be
+at work. The same has to hold before the deposit goes out. A transaction that
+does not pay the output and commit to these terms ends the program, because no
+vault call can admit it, and the owner takes the bitcoin back.
+
+An admission above a deep checkpoint takes more than one send, and Settlement
+takes no deposit with a call in chunks. The program then pays the fee ahead with
+`prepay_admission`. It also waits while the vault has less storage quota left
+than the deposit's 848 bytes.
+
+The program shares its loop, its configuration's common parts and its start with
+the refund's, in [`spv-owner.ts`](spv-owner.ts). Neither keeps any state of its
+own. Each step follows from the vault's proven state and the owner's Bitcoin
+node, so both can be stopped at any time and started again.
+[`spv-client.ts`](spv-client.ts) holds what they share with the relayer's
+service: the key, reads that are proven against one batch's root, and calls with
+their receipts, in chunks where they are longer than one send, and at the price
+of the moment. [`spv_deposit.py`](../../vault_evidence/spv_deposit.py) decides
+each step, and [`taproot.py`](../../vault_evidence/taproot.py) derives the
+output.
+
+[`test_spv_deposit.py`](../../tests/test_spv_deposit.py) checks each step on
+Bitcoin Core's blocks. The output and the commitment have to equal the ones that
+Core mined for the contract's tests. In
+[`regtest_spv_deposit.py`](../../tests/regtest_spv_deposit.py) a Bitcoin Core
+wallet pays what the program asks for, and the refund key alone takes the
+bitcoin back once the CSV delay has passed. The random worlds of the refund play
+the program against the contract.
+
 ### The owner's refund
 
 [`spv-refund.ts`](spv-refund.ts) gets a deposit back for its owner, who has
@@ -1793,20 +1839,15 @@ waits out the delivery delay and has the vault pay the deposit out. If a heavier
 chain moves the refund to another block, or confirms another refund of the same
 output, the program puts the record on hold, proves the refund again and claims
 again. It also claims again if a claim has run out, as one does during a long
-pause. The program keeps no state of its own. Each step follows from the vault's
-proven state and the owner's Bitcoin node, so it can be stopped at any time and
-started again. It ends with exit status 0 once the vault has paid, and the
-domain's executor then sends the deposit to the owner's account.
+pause. It ends with exit status 0 once the vault has paid, and the domain's
+executor then sends the deposit to the owner's account.
 
 Its configuration names the Zenon node and gateway, the vault, the owner's key
 file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
-that the owner has signed for it. [`spv-client.ts`](spv-client.ts) holds what
-the program shares with the relayer's service: the key, reads that are proven
-against one batch's root, and calls with their receipts, in chunks where they
-are longer than one send, and at the price of the moment. Any Bitcoin node finds
-the refund as long as the refund's own output is unspent. Once the owner has
-spent it, the node needs a transaction index, or is asked for each block's
-transactions from the tip down to the deposit's block.
+that the owner has signed for it. Any Bitcoin node finds the refund as long as
+the refund's own output is unspent. Once the owner has spent it, the node needs
+a transaction index, or is asked for each block's transactions from the tip down
+to the deposit's block.
 
 [`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
 names a call only if the vault takes it in the state that it was given. Above
@@ -1821,17 +1862,18 @@ before something has changed.
 
 [`test_spv_refund.py`](../../tests/test_spv_refund.py) checks each step on
 Bitcoin Core's blocks, where the evidence has to equal the contract tests'
-arguments byte for byte. [`spv-refund.test.ts`](spv-refund.test.ts) checks the
+arguments byte for byte. [`spv-owner.test.ts`](spv-owner.test.ts) checks the
 loop with scripted reads.
-[`spv_refund_world.py`](../../tests/spv_refund_world.py) plays the decisions
-against the contract in the random worlds of the relayer, which runs beside
-them. The public chain comes to hold the refund. The miner's branch may hold it
-in another block, or another refund of the deposit, and strangers take every
-step with it that is open to anyone. The owner's node lags and fails, and
-Settlement pauses. The deposit goes out only for the block that the public chain
-holds, no call of the owner fails unless something changed before it landed, and
-once the others stop the owner is paid. The `spv-vault` job plays twenty of
-these worlds, always the same ones, and `first_world` plays others.
+[`spv_refund_world.py`](../../tests/spv_refund_world.py) plays the decisions of
+both programs against the contract in the random worlds of the relayer, which
+runs beside them. In half of the worlds the owner first hands the deposit over.
+The public chain comes to hold the refund. The miner's branch may hold it in
+another block, or another refund of the deposit, and strangers take every step
+with it that is open to anyone. The owner's node lags and fails, and Settlement
+pauses. The deposit goes out only for the block that the public chain holds, no
+call of the owner fails unless something changed before it landed, and once the
+others stop the owner is paid. The `spv-vault` job plays twenty of these worlds,
+always the same ones, and `first_world` plays others.
 
 ### Devnet run
 
@@ -1864,14 +1906,17 @@ of the release workflow ran the flow on the older devnet of the
    relayer admits the funding, paying the admission fee; its admission for
    another account reverts first, and the vault returns that fee through the
    outbox. The depositor registers the ZNN deposit, authorizes the payout and
-   records the refund. The relayer also admits the other output, and its
-   depositor registers.
+   records the refund. The other output's owner uses the
+   [program for a deposit](#the-owners-deposit), as a process of its own.
+   Without a txid it ends with what a wallet would have to pay, which has to be
+   what Core has mined. With the txid it admits the output, registers the
+   deposit and ends with 0.
 4. The `fork` stage makes Core's heavier branch active. The relayer holds the
    anchor and re-anchors the refund at 109. The other deposit's refund is in the
-   fork's block 110, and its owner's [program](#the-owners-refund) takes it from
-   here on, as a process of its own. The flow kills the program once it has
-   claimed and starts it again. For the first deposit the depositor claims by
-   hand. The flow reads the claim's Momentum from the vault's proven state,
+   fork's block 110, and its owner's [second program](#the-owners-refund) takes
+   it from here on, as a process of its own. The flow kills the program once it
+   has claimed and starts it again. For the first deposit the depositor claims
+   by hand. The flow reads the claim's Momentum from the vault's proven state,
    checks that an approval right away reverts, and the relayer proposes block 96
    on the fork. The flow waits until the Zenon chain is 60 Momentums past the
    claim, which also covers the proposal's delay, and the relayer approves the

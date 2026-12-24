@@ -466,13 +466,18 @@ def _final_top(stored, height):
     return min(above)
 
 
+def room(call, vault=REGTEST):
+    """The most headers above the checkpoint that `call` may carry. The vault
+    delivers nothing from a chain of as many headers as one call carries."""
+    return vault.most - (call == "approve_refund_delivery")
+
+
 def prove(chain, call, stored, *, txid=None, height=None, vault=REGTEST):
     """The method and evidence for `call`, given the contract's stored
     checkpoint heights, the highest being the current checkpoint.
 
     `txid` names the transaction to prove; a hold names the anchor's
-    `height` instead, since it proves only that the chain moved on. The vault
-    delivers nothing from a chain of as many headers as one call carries."""
+    `height` instead, since it proves only that the chain moved on."""
     require(call in FINAL, f"Unknown evidence call {call}")
     require((txid is None) == (call == "hold_bitcoin_refund") and (height is None) != (txid is None),
             "A hold takes the anchor height; the other calls take a txid")
@@ -482,9 +487,9 @@ def prove(chain, call, stored, *, txid=None, height=None, vault=REGTEST):
         proof = witness_proof(chain, txid) if call in WITNESS_CALLS else tx_proof(chain, txid)
     checkpoint = max(stored)
     if height > checkpoint:
-        room = vault.most - (call == "approve_refund_delivery")
-        require(chain.tip_height - checkpoint <= room,
-                f"The {call} evidence takes more than {room} headers; advance the checkpoint first")
+        most = room(call, vault)
+        require(chain.tip_height - checkpoint <= most,
+                f"The {call} evidence takes more than {most} headers; advance the checkpoint first")
         return call, _fit(call, evidence(chain.headers(checkpoint + 1, chain.tip_height), proof))
     top = _final_top(stored, height)
     return FINAL[call], _fit(call, final_evidence(top, chain.headers(height, top), proof))

@@ -53,7 +53,9 @@ import {
   relay, release, send, serviceContainer, stageChunked, startExecutor, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
 import { accountNode, AccountPublisher } from "./spv-account.js"
-import { leastPlasmaLimit as leastRefundPlasmaLimit, type RefundConfig } from "./spv-refund.js"
+import type { DepositConfig, Step as DepositStep } from "./spv-deposit.js"
+import { leastPlasmaLimit as leastOwnerPlasmaLimit, type OwnerConfig } from "./spv-owner.js"
+import type { RefundConfig } from "./spv-refund.js"
 import { REGTEST, type Alert, type Round } from "./spv-relayer.js"
 import { leastPlasmaLimit } from "./spv-relayer-service.js"
 
@@ -144,6 +146,7 @@ interface MainBranch {
   recipient: string
   outputKey: string
   refundKey: string
+  cooperativeKey: string
   commitment: string
   refundTxidRpc: string
   fundingHeight: number
@@ -151,7 +154,7 @@ interface MainBranch {
   refundBlock: string
   tip: number
   // The other depositor's output, with the same terms.
-  other: { fundingTxid: string; fundingTxidRpc: string; fundingVout: number; refundTxidRpc: string }
+  other: { fundingTxid: string; fundingTxidRpc: string; fundingVout: number; refundTxidRpc: string; commitment: string }
 }
 
 interface ForkBranch {
@@ -957,13 +960,69 @@ async function spvVault(ctx: Ctx) {
     await call(user, "register", [...outpoint, ...payout], { deposit: BigInt(main.payoutSats) })
     await call(user, "authorize", [...outpoint, ZNN_ASSET.getBytes(), ...payout])
 
-    // Another output of the same vault, in block 103, backs another deposit.
-    const otherAdmission = await prove("admit_funding", "--txid", main.other.fundingTxidRpc)
-    await call(relayer, "admit_funding", [
-      BigInt(main.other.fundingVout), owner.address.toString(), ...admit(user).slice(2, -1), Buffer.from(otherAdmission.evidence, "hex"),
-    ], { evidence: otherAdmission.evidence, deposit: ADMISSION_FEE })
-    const otherOutpoint = [Buffer.from(main.other.fundingTxid, "hex"), BigInt(main.other.fundingVout)]
-    await call(owner, "register", [...otherOutpoint, ...payout], { deposit: BigInt(main.payoutSats) })
+    // Another output of the same vault, in block 103, backs another deposit,
+    // whose owner uses the programs. The first says what a wallet would pay for
+    // it, and then proves the output and hands the deposit over.
+    const ownerFiles = join(work, "spv-owner")
+    await mkdir(ownerFiles, { mode: 0o700 })
+    const ownerPassword = randomBytes(32).toString("hex")
+    const ownerFile = async (name: string, content: string) => {
+      const path = join(ownerFiles, name)
+      await writeFile(path, content, { flag: "wx", mode: 0o600 })
+      return path
+    }
+    const ownerConfig = {
+      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+      vault: { contract, interface: `${artifact}.interface.json` },
+      key: {
+        file: await ownerFile("key.json",
+          JSON.stringify(await new KeyFile(ownerPassword).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
+        passwordFile: await ownerFile("password", ownerPassword), index: OWNER_ACCOUNT, address: owner.address.toString(),
+      },
+      repository: repo, bitcoin: mainNode, intervalMs: OWNER_INTERVAL_MS,
+      plasmaLimit: leastOwnerPlasmaLimit(REGTEST.maxHeaders).toString(),
+    } satisfies OwnerConfig
+    // Runs one of the owner's programs until it ends, or kills it once it has
+    // made the call `last`.
+    const runOwner = async (program: "deposit" | "refund", config: string, last?: string) => {
+      const child = spawn(process.execPath, ["--import", "tsx", `flows/spv-${program}.ts`, config], {
+        stdio: ["ignore", "pipe", "inherit"],
+      })
+      const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
+        child.once("error", reject)
+        child.once("close", (code, signal) => resolve([code, signal]))
+      })
+      const calls: CallRecord[] = []
+      const steps: string[] = []
+      let payment: DepositStep["payment"] = null
+      for await (const line of createInterface({ input: child.stdout })) {
+        console.log(line)
+        const { groups } = /^SPV_(?:DEPOSIT|REFUND)_(?<kind>CALL|STEP|PAYMENT) (?<body>.*)$/.exec(line) ?? {}
+        if (groups === undefined) continue
+        const body: unknown = JSON.parse(groups.body)
+        if (groups.kind === "STEP") steps.push((body as { step: string }).step)
+        if (groups.kind === "PAYMENT") payment = body as DepositStep["payment"]
+        if (groups.kind !== "CALL") continue
+        calls.push(body as CallRecord)
+        if ((body as CallRecord).method === last) child.kill("SIGKILL")
+      }
+      return { ended: await ended, calls, steps, payment }
+    }
+    const depositConfig: DepositConfig = {
+      ...ownerConfig, vault: { ...ownerConfig.vault, codeHash: vault.codeHash }, network: "devnet", confirmations: 6,
+      deposit: {
+        asset: "ZNN", amount: main.payoutSats, recipient: main.recipient, refundKey: main.refundKey, cooperativeKey: main.cooperativeKey,
+      },
+    }
+    const asked = await runOwner("deposit", await ownerFile("payment.json", JSON.stringify(depositConfig)))
+    assert.deepEqual([asked.ended, asked.steps, asked.calls], [[0, null], ["pay"], []])
+    const [output, data] = asked.payment?.outputs ?? []
+    assert.deepEqual([Object.values(output), data], [["0.01250000"], { data: main.other.commitment }])
+    const funded: DepositConfig = { ...depositConfig, deposit: { ...depositConfig.deposit, txid: main.other.fundingTxidRpc } }
+    const handedOver = await runOwner("deposit", await ownerFile("deposit.json", JSON.stringify(funded)))
+    assert.deepEqual([handedOver.ended, handedOver.steps], [[0, null], ["admit", "register", "registered"]])
+    assert.deepEqual(handedOver.calls.map((made) => [made.method, made.status]),
+      [["admit_funding", "SUCCESS"], ["register", "SUCCESS"]])
 
     const recording = await prove("record_bitcoin_refund", "--txid", main.refundTxidRpc)
     assert.equal(recording.method, "record_bitcoin_refund")
@@ -996,52 +1055,18 @@ async function spvVault(ctx: Ctx) {
       revision: Number(reanchored.globalInputIndex),
     }))
 
-    // The other deposit's refund is in the fork's block 110. Its owner's
+    // The other deposit's refund is in the fork's block 110. Its owner's second
     // program takes it out of the vault from here on, while the flow does the
     // same by hand for the first. The flow kills the program once it has
     // claimed, and starts it again. It keeps no state, so the second run finds
     // the claim in the vault and waits for it.
-    const ownerFiles = join(work, "spv-owner")
-    await mkdir(ownerFiles, { mode: 0o700 })
-    const ownerPassword = randomBytes(32).toString("hex")
-    await writeFile(join(ownerFiles, "key.json"),
-      JSON.stringify(await new KeyFile(ownerPassword).encrypt(KeyStore.fromMnemonic(MNEMONIC))), { flag: "wx", mode: 0o600 })
-    await writeFile(join(ownerFiles, "password"), ownerPassword, { flag: "wx", mode: 0o600 })
-    await writeFile(join(ownerFiles, "refund.json"), JSON.stringify({
-      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
-      vault: { contract, interface: `${artifact}.interface.json` },
-      key: {
-        file: join(ownerFiles, "key.json"), passwordFile: join(ownerFiles, "password"), index: OWNER_ACCOUNT,
-        address: owner.address.toString(),
-      },
-      repository: repo, bitcoin: mainNode, deposit: { txid: main.other.fundingTxidRpc, vout: main.other.fundingVout },
-      refunds: [main.other.refundTxidRpc], intervalMs: OWNER_INTERVAL_MS,
-      plasmaLimit: leastRefundPlasmaLimit(REGTEST.maxHeaders).toString(),
-    } satisfies RefundConfig), { flag: "wx", mode: 0o600 })
-    const ownerCalls: CallRecord[] = []
-    const ownerSteps: string[] = []
-    const runOwner = async (last?: string) => {
-      const child = spawn(process.execPath, ["--import", "tsx", "flows/spv-refund.ts", join(ownerFiles, "refund.json")], {
-        stdio: ["ignore", "pipe", "inherit"],
-      })
-      const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
-        child.once("error", reject)
-        child.once("close", (code, signal) => resolve([code, signal]))
-      })
-      for await (const line of createInterface({ input: child.stdout })) {
-        console.log(line)
-        const { groups } = /^SPV_REFUND_(?<kind>CALL|STEP) (?<body>.*)$/.exec(line) ?? {}
-        if (groups?.kind === "STEP") ownerSteps.push((JSON.parse(groups.body) as { step: string }).step)
-        if (groups?.kind !== "CALL") continue
-        const record = JSON.parse(groups.body) as CallRecord
-        ownerCalls.push(record)
-        if (record.method === last) child.kill("SIGKILL")
-      }
-      return await ended
-    }
-    const ownerEnds = (async () => [await runOwner("claim_refund"), await runOwner()])()
-    // It is awaited once the first deposit is out.
-    ownerEnds.catch(() => undefined)
+    const refundConfig = await ownerFile("refund.json", JSON.stringify({
+      ...ownerConfig, deposit: { txid: main.other.fundingTxidRpc, vout: main.other.fundingVout }, refunds: [main.other.refundTxidRpc],
+    } satisfies RefundConfig))
+    const ownerRuns = (async () =>
+      [await runOwner("refund", refundConfig, "claim_refund"), await runOwner("refund", refundConfig)])()
+    // They are awaited once the first deposit is out.
+    ownerRuns.catch(() => undefined)
 
     const claim = await call(user, "claim_refund", [
       ...outpoint, Buffer.from(fork.reanchorBlock, "hex"), BigInt(reanchored.globalInputIndex),
@@ -1125,11 +1150,15 @@ async function spvVault(ctx: Ctx) {
     // The other depositor's program has had its deposit paid out too, for the
     // block that the fork holds. Nobody relays that withdrawal for it but the
     // domain's executor.
-    assert.deepEqual(await ownerEnds, [[null, "SIGKILL"], [0, null]])
-    assert.deepEqual(ownerSteps.filter((step) => step !== "wait"), ["record", "claim", "approve", "delivered"])
-    assert.deepEqual(ownerCalls.map((record) => `${record.method} ${record.status}`), [
+    const refunding = await ownerRuns
+    assert.deepEqual(refunding.map(({ ended }) => ended), [[null, "SIGKILL"], [0, null]])
+    const refundSteps = refunding.flatMap(({ steps }) => steps)
+    assert.deepEqual(refundSteps.filter((step) => step !== "wait"), ["record", "claim", "approve", "delivered"])
+    const refundCalls = refunding.flatMap(({ calls: made }) => made)
+    assert.deepEqual(refundCalls.map((record) => `${record.method} ${record.status}`), [
       "record_bitcoin_refund SUCCESS", "claim_refund SUCCESS", "approve_refund_delivery SUCCESS",
     ])
+    const otherOutpoint = [Buffer.from(main.other.fundingTxid, "hex"), BigInt(main.other.fundingVout)]
     assert.equal((await leaf("refund_delivery_blocks", otherOutpoint)).value, fork.other.refundBlock)
 
     // From here the standing relayer keeps the checkpoint current. Its node
@@ -1591,7 +1620,8 @@ async function spvVault(ctx: Ctx) {
         },
       },
       owner: {
-        account: owner.address.toString(), steps: ownerSteps, calls: ownerCalls, sendHash: ownerPayment.hash.toString(),
+        account: owner.address.toString(), payment: asked.payment, deposit: handedOver.calls, steps: refundSteps, calls: refundCalls,
+        sendHash: ownerPayment.hash.toString(),
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),

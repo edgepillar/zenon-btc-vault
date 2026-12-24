@@ -3,7 +3,7 @@
 This page is for someone who wants to run the
 [SPV-checked vault](contract-spv/src/lib.rs) on a network of their own: how to
 prepare a deployment, how to keep its relayer going, what each alert asks for,
-and how an owner gets a refund. The [design note](registrar-spv.md) gives the
+and how an owner deposits and gets a refund. The [design note](registrar-spv.md) gives the
 reasons.
 
 The vault is a research prototype without an independent audit. Its programs
@@ -17,7 +17,7 @@ today. The domains with validity proofs that Zeno plans for its mainnet
 | Who | Program | What depends on it |
 | --- | --- | --- |
 | At least one relayer | [`spv-relayer-service.ts`](spv-relayer-service.ts) under systemd | Every deposit. The vault believes the heaviest chain that anyone shows it, so somebody honest has to show it the public one in time |
-| Each owner of a deposit | [`spv-refund.ts`](spv-refund.ts), once the bitcoin has gone back | That owner's refund |
+| Each owner of a deposit | [`spv-deposit.ts`](spv-deposit.ts), and [`spv-refund.ts`](spv-refund.ts) once the bitcoin has gone back | That owner's deposit |
 | Anyone | None | A funding can be admitted, and storage quota bought, from any account |
 
 Several relayers can serve one vault without knowing each other. If another one
@@ -132,6 +132,64 @@ An alert is posted once when it begins and once when it ends.
 | `stepped-in` | A standby has made a call that it left to the first relayer for as long as `standby` says | See why the first relayer does not make its calls. If it does, but later, raise `standby` |
 | `round-failed` | A round failed, with the reason | The service tries again after its interval. If it stays, read the reason |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
+
+## An owner's deposit
+
+The owner agrees with whoever releases the bitcoin on the payout's recipient and
+on the key of its cooperative release. The refund key is the owner's own, and
+all three are x-only keys. [`spv-deposit.ts`](spv-deposit.ts) takes them with
+the vault that the owner has chosen:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
+    "interface": "multi_asset_vault_spv.interface.json", "firstCheckpoint": 979560,
+    "parameters": { "maxHeaders": 1700, "depth": 576, "confirmations": 6, "csvDelay": 1008, "admissionFee": "100000000" }
+  },
+  "network": "example",
+  "key": {
+    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "deposit": {
+    "asset": "ZNN", "amount": 1250000,
+    "recipient": "4242424242424242424242424242424242424242424242424242424242424242",
+    "refundKey": "1111111111111111111111111111111111111111111111111111111111111111",
+    "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "confirmations": 12, "intervalMs": 60000, "plasmaLimit": "95100000"
+}
+```
+
+`codeHash` is the hash of the module that the owner has built or reviewed, and
+`network` the name of the domain's network. Start it with
+`tsx spv-deposit.ts deposit.json`. The program checks that the contract holds
+this module and that nobody can change it, that the vault follows the node's
+chain, and that a relayer keeps it moving. Then it prints what the owner's
+wallet has to pay. With Bitcoin Core both go into one transaction, the change
+behind them:
+
+```bash
+bitcoin-cli -named send outputs='[{"bc1p...": "0.01250000"}, {"data": "..."}]' options='{"change_position": 2}'
+```
+
+Add the transaction's `txid` to `deposit` and start the program again. It proves
+the bitcoin to the vault, which takes one ZNN for that here, and hands the
+deposit over once the bitcoin has as many confirmations as `confirmations` says.
+If the wallet replaces the transaction by one with a higher fee, name the new
+one. The program can be stopped and started again at any time. A run that starts
+right after one that has just made a call can make it again. The vault then
+refuses the second one, and what came with it comes back.
+
+The refund key is the only way back to the bitcoin if no payout comes, so keep
+it safe. The program never asks for its secret. If the transaction does not pay
+what the program printed, no vault takes it, and the program says so. The
+bitcoin comes back with the refund key after the CSV delay.
 
 ## An owner's refund
 
