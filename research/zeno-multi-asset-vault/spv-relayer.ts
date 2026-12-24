@@ -60,7 +60,7 @@ export interface AccountView {
   znn: bigint
   price: bigint
   // The plasma that its fused QSR gives, and what that call's largest block
-  // needs.
+  // needs at the price of the moment.
   plasma: number
   block: number
 }
@@ -272,6 +272,10 @@ export const ONE_SEND_EVIDENCE = 8_192 - 4 - 4
 // should still pay for. At a deep checkpoint, whose calls are about a third as
 // long and come six times a day, that is a week and more.
 export const CALLS_AHEAD = 20n
+// How many times the plasma of such a call's largest block its fused QSR
+// should give. The price of plasma rises by up to a tenth in every busy
+// Momentum, so with twice the plasma it can double before no block lands.
+export const PLASMA_AHEAD = 2
 // An amount in ZNN, which has eight decimals.
 const inZnn = (units: bigint) =>
   `${units / 100_000_000n}.${String(units % 100_000_000n).padStart(8, "0")}`.replace(/\.?0+$/, "")
@@ -451,9 +455,9 @@ export async function relay(io: RelayerIO, options: RelayOptions): Promise<Round
         current.set("funds", `The relayer's account ${account.address} holds ${inZnn(account.znn)} ZNN, and a call over ` +
           `${vault.maxHeaders} headers costs ${inZnn(account.price)}`)
       }
-      if (account !== undefined && account.plasma < account.block) {
-        current.set("plasma", `The QSR fused for the relayer's account ${account.address} gives ${account.plasma} plasma, and a ` +
-          `call over ${vault.maxHeaders} headers needs ${account.block} for one block`)
+      if (account !== undefined && account.plasma < PLASMA_AHEAD * account.block) {
+        current.set("plasma", `The QSR fused for the relayer's account ${account.address} gives ${account.plasma} plasma, and one ` +
+          `block of a call over ${vault.maxHeaders} headers takes ${account.block} at the present price`)
       }
       const long = (decision.evidence?.length ?? 0) / 2 > ONE_SEND_EVIDENCE
       let submitted = submits(decision) && (closed === undefined || closed.short === true && !long)

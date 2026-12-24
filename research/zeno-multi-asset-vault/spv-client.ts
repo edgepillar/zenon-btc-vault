@@ -11,9 +11,10 @@ import {
   zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
 } from "zeno-client"
 import {
-  GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
-  type SettlementDomainInfo, type SettlementPauseState,
+  Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair, type SettlementDomainInfo,
+  type SettlementPauseState,
 } from "znn-typescript-sdk"
+import { accountNode, AccountPublisher, type AccountNode } from "./spv-account.js"
 import { RevertedCall, type DomainView } from "./spv-relayer.js"
 
 export const run = promisify(execFile)
@@ -262,10 +263,14 @@ export class VaultClient {
   readonly beside: boolean
   private readonly contractId: Hash
   private readonly sources = new Map<Source["tag"], Source>()
+  private readonly account: AccountNode
+  private readonly publisher: AccountPublisher
 
   private constructor(readonly options: ClientOptions) {
     this.contractId = Hash.parse(options.contract)
     this.beside = options.zenon.executor !== undefined
+    this.account = accountNode(this.zenon, options.key)
+    this.publisher = new AccountPublisher(this.account, options.key, (what, poll) => this.settle(what, poll))
   }
 
   // Connects to the node and to one gateway at least. A program with an
@@ -371,39 +376,24 @@ export class VaultClient {
     }
   }
 
-  // Waits while the account's unconfirmed blocks use the plasma that this one
-  // needs; a Momentum later it is back. A block for which the fused QSR never
-  // suffices goes on without waiting and does the proof of work for the rest,
-  // which takes many minutes for one with 8 or 15 KiB.
-  private async plasma(tx: AccountBlockTemplate): Promise<void> {
-    const { address } = this.options.key
-    const { plasma } = this.zenon.embedded
-    const block = new GetRequiredPowParam(address, tx.blockType, tx.toAddress, tx.data)
-    await this.settle("the plasma of the blocks before", async () => {
-      const { requiredDifficulty } = await plasma.getRequiredPoWForAccountBlock(block)
-      if (requiredDifficulty === 0) return true
-      const { currentPlasma, maxPlasma } = await plasma.get(address)
-      return currentPlasma >= maxPlasma || undefined
-    })
+  // Publishes a block of the program's account and returns its hash once a
+  // Momentum holds it.
+  async publish(tx: AccountBlockTemplate): Promise<Hash> {
+    return await this.publisher.publish(tx)
   }
 
-  // Publishes a block of the program's account and returns its hash once the
-  // node holds it, so that the next block follows it.
-  async publish(tx: AccountBlockTemplate): Promise<Hash> {
-    await this.plasma(tx)
-    const { ledger } = this.zenon
-    const prepared = await this.zenon.prepareBlock(tx, this.options.key)
-    await ledger.publishRawTransaction(prepared)
-    await this.settle(`the node to hold ${prepared.hash}`, async () => (await ledger.getAccountBlockByHash(prepared.hash)) ?? undefined)
-    return prepared.hash
+  // What the node asks for plasma at the moment, as a multiple of the lowest
+  // price.
+  async price(): Promise<number> {
+    const { asked, base } = await this.account.quote(this.template(new Uint8Array()))
+    return asked / base
   }
 
   // Publishes the send that makes `data` an input of the domain. Settlement
   // takes a longer payload in chunks and keeps them under its hash for about
-  // eight hours. It receives the blocks of one account in their order, so they
-  // need not wait for each other, and the chunks that it holds are the first
-  // ones: a try after one that failed sends only the rest. The finalize pays
-  // the payload's fee in ZNN.
+  // eight hours. It receives the blocks of one account in their order, so the
+  // chunks that it holds are the first ones, and a try after one that failed
+  // sends only the rest. The finalize pays the payload's fee in ZNN.
   private async publishCall(data: Uint8Array): Promise<Hash> {
     const { zenon: { domainId }, plasmaLimit, key } = this.options
     const api = this.zenon.embedded.settlement

@@ -342,17 +342,18 @@ test("raises unsettled once an input has waited for a whole delay, and a source'
 })
 
 test("raises funds and plasma while its account cannot pay for its longest calls", async () => {
-  // Twenty calls at 0.1629 ZNN, and one block of 15 KiB.
+  // Twenty calls at 0.1629 ZNN, and twice the plasma of a block of 15 KiB.
   const holds = (znn: bigint, plasma: number) =>
     view({ account: { address: "z1relayer", znn, price: 16_290_000n, plasma, block: 1_078_808 } })
   const { io, events } = scripted(
-    [holds(325_799_999n, 1_078_807), holds(325_800_000n, 1_078_807), holds(0n, 1_078_808), holds(325_800_000n, 1_078_808), view()],
+    [holds(325_799_999n, 2_157_615), holds(325_800_000n, 2_157_615), holds(0n, 2_157_616), holds(325_800_000n, 2_157_616), view()],
     [decision("idle"), decision("idle"), decision("idle"), decision("idle"), decision("idle")],
   )
   let seen = 0
   await relay(io, { refresh: 48, intervalMs: 5, timeoutMs: 60_000, until: () => ++seen === 5 })
   const funds = (znn: string) => `The relayer's account z1relayer holds ${znn} ZNN, and a call over 370 headers costs 0.1629`
-  const plasma = "The QSR fused for the relayer's account z1relayer gives 1078807 plasma, and a call over 370 headers needs 1078808 for one block"
+  const plasma = "The QSR fused for the relayer's account z1relayer gives 2157615 plasma, and one block of a call over 370 headers " +
+    "takes 1078808 at the present price"
   assert.deepEqual(events, [
     `raised funds: ${funds("3.25799999")}`, `raised plasma: ${plasma}`, "sleep 5",
     `cleared funds: ${funds("3.25799999")}`, "sleep 5",

@@ -1,0 +1,164 @@
+// The publisher on an imitated node, whose price of plasma and room in each
+// Momentum the tests choose.
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import {
+  AccountBlockTemplate, computeAccountBlockHash, EMPTY_HASH, Hash, HashHeight, KeyStore, SETTLEMENT_ADDRESS, ZNN_ZTS,
+} from "znn-typescript-sdk"
+import { MNEMONIC } from "../src/devnet.js"
+import { AccountPublisher, offer, type AccountNode } from "./spv-account.js"
+
+const key = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(12)
+const call = (data: string, toAddress = SETTLEMENT_ADDRESS) =>
+  new AccountBlockTemplate({ blockType: 2, toAddress, tokenStandard: ZNN_ZTS, amount: 0n, data: Buffer.from(data) })
+const BASE = 100_000
+
+// One Momentum passes with every unsuccessful poll. `price` is what the next
+// one asks, in thousandths, and `fits` whether it has room for a block that
+// pays so much.
+class Network implements AccountNode {
+  now = 100n
+  readonly pool = new Map<number, AccountBlockTemplate>()
+  readonly taken: AccountBlockTemplate[] = []
+  readonly published: number[] = []
+  proofs = 0
+  constructor(
+    private readonly plasma: number, private readonly price: (now: bigint) => number = () => 1_000,
+    private readonly fits: (pays: number, now: bigint) => boolean = () => true,
+  ) {}
+
+  private asked = () => Math.ceil(BASE * this.price(this.now) / 1_000)
+  quote = async () => ({
+    available: this.plasma - [...this.pool.values()].reduce((sum, block) => sum + block.fusedPlasma, 0),
+    base: BASE, asked: this.asked(),
+  })
+  most = async () => this.plasma
+  momentum = async () => this.now
+  next = async () => {
+    const last = [...this.taken, ...this.pool.values()].at(-1)
+    return { height: (last?.height ?? 0) + 1, previousHash: last?.hash ?? EMPTY_HASH, momentumAcknowledged: new HashHeight(EMPTY_HASH, 100) }
+  }
+  pending = async () => [...this.pool.values()][0]
+  confirmed = async (hash: Hash) => this.taken.some((block) => block.hash.toString() === hash.toString())
+  prove = async (tx: AccountBlockTemplate) => {
+    this.proofs += 1
+    const block = new AccountBlockTemplate({ ...tx, ...await this.next(), fusedPlasma: this.plasma, difficulty: 1 })
+    block.hash = computeAccountBlockHash({ ...block, nonce: "00".repeat(8) })
+    return block
+  }
+  publish = async (block: AccountBlockTemplate) => {
+    const other = this.pool.get(block.height)
+    if (this.taken.some(({ height }) => height === block.height)) throw new Error("the height is taken")
+    if (other !== undefined && block.fusedPlasma <= other.fusedPlasma) throw new Error("the price is worse")
+    assert.equal(block.previousHash.toString(), (this.taken.at(-1)?.hash ?? EMPTY_HASH).toString())
+    this.pool.set(block.height, block)
+    this.published.push(block.fusedPlasma)
+  }
+  pass() {
+    for (const [height, block] of this.pool) {
+      const pays = block.fusedPlasma + (block.difficulty > 0 ? BASE : 0)
+      if (pays < this.asked() || !this.fits(pays, this.now)) continue
+      this.pool.delete(height)
+      this.taken.push(block)
+    }
+    this.now += 1n
+  }
+}
+
+function publisher(network: Network) {
+  return new AccountPublisher(network, key, async (what, poll) => {
+    for (let polls = 0; polls < 40; polls += 1) {
+      const value = await poll()
+      if (value !== undefined) return value
+      network.pass()
+    }
+    throw new Error(`Timed out waiting for ${what}`)
+  })
+}
+
+test("pays a quarter more than is asked, or what the account has", () => {
+  assert.equal(offer(1_000, 5_000), 1_250)
+  assert.equal(offer(1_001, 5_000), 1_252)
+  assert.equal(offer(1_000, 1_100), 1_100)
+})
+
+test("signs a block that lands in the next Momentum, and the next one after it", async () => {
+  const network = new Network(1_000_000)
+  const publish = publisher(network)
+  const [first, second] = [await publish.publish(call("one")), await publish.publish(call("two"))]
+  assert.deepEqual(network.published, [125_000, 125_000])
+  assert.deepEqual(network.taken.map((block) => [block.height, block.data.toString()]), [[1, "one"], [2, "two"]])
+  assert.deepEqual(network.taken.map((block) => block.hash.toString()), [first.toString(), second.toString()])
+  for (const block of network.taken) {
+    assert.equal(block.hash.toString(), computeAccountBlockHash(block).toString())
+    assert.ok(block.signature.length === 64 && block.address.toString() === key.address.toString())
+  }
+})
+
+test("signs a block again as the price rises and while others pay more", async () => {
+  // The price rises by a tenth in every Momentum, which take only what pays
+  // twice the lowest price for the first eight.
+  const network = new Network(1_000_000, (now) => 1_000 * 1.1 ** Number(now - 100n), (pays, now) => pays >= 2 * BASE || now > 108n)
+  const hash = await publisher(network).publish(call("answer"))
+  const [landed] = network.taken
+  assert.equal(network.taken.length, 1)
+  assert.equal(hash.toString(), landed.hash.toString())
+  assert.equal(landed.height, 1)
+  assert.equal(landed.data.toString(), "answer")
+  assert.ok(network.published.length > 2 && landed.fusedPlasma === network.published.at(-1) && landed.fusedPlasma >= 2 * BASE)
+  assert.ok(network.published.every((pays, version) => version === 0 || pays > network.published[version - 1]))
+})
+
+test("waits for the price to fall if the account cannot pay it", async () => {
+  // It could pay 1.1 times the lowest price, and the node asks for more until Momentum 110.
+  const network = new Network(110_000, (now) => now < 110n ? 1_500 : 1_050)
+  await publisher(network).publish(call("later"))
+  assert.deepEqual([network.published, network.proofs, network.taken.length], [[110_000], 0, 1])
+})
+
+test("counts an earlier version that a Momentum took after all", async () => {
+  // The first version is in a Momentum although the pool already holds the
+  // second, as where a producer had not seen that one yet.
+  const network = new Network(1_000_000, () => 1_000, () => false)
+  const { publish } = network
+  network.publish = async (block) => {
+    const first = network.pool.get(1)
+    await publish(block)
+    if (first !== undefined) {
+      network.pool.clear()
+      network.taken.push(first)
+    }
+  }
+  const hash = await publisher(network).publish(call("either"))
+  assert.equal(network.published.length, 2)
+  assert.equal(hash.toString(), network.taken[0].hash.toString())
+  assert.equal(network.taken[0].fusedPlasma, 125_000)
+})
+
+test("does the proof of work only if the account lacks QSR at the lowest price", async () => {
+  const network = new Network(BASE - 1)
+  await publisher(network).publish(call("poor"))
+  assert.deepEqual([network.proofs, network.taken.length], [1, 1])
+})
+
+test("lets a block that an earlier run left behind land first", async () => {
+  // The run before signed it at the lowest price, which has doubled since.
+  const network = new Network(1_000_000, () => 2_000)
+  const behind = new AccountBlockTemplate({ ...call("left behind"), ...await network.next(), fusedPlasma: BASE })
+  behind.hash = computeAccountBlockHash({ ...behind, nonce: "00".repeat(8) })
+  network.pool.set(1, behind)
+  await publisher(network).publish(call("new"))
+  assert.deepEqual(network.taken.map((block) => [block.height, block.data.toString(), block.fusedPlasma]), [
+    [1, "left behind", 250_000], [2, "new", 250_000],
+  ])
+})
+
+test("only waits for a pending block of another kind", async () => {
+  const network = new Network(1_000_000, () => 1_000, (_, now) => now > 110n)
+  const payment = new AccountBlockTemplate({ ...call("payment", key.address), ...await network.next(), fusedPlasma: BASE })
+  payment.hash = computeAccountBlockHash({ ...payment, nonce: "00".repeat(8) })
+  network.pool.set(1, payment)
+  await publisher(network).publish(call("new"))
+  assert.equal(network.taken[0].hash.toString(), payment.hash.toString())
+  assert.deepEqual(network.taken.map((block) => block.fusedPlasma), [BASE, 125_000])
+})
