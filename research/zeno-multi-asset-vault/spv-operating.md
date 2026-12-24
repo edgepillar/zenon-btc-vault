@@ -70,7 +70,13 @@ configuration for the vault above:
   "alert": [
     "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/first/webhook.json"
   ],
-  "storageAlert": 8640
+  "storageAlert": 8640,
+  "heartbeat": {
+    "command": [
+      "/usr/bin/curl", "--fail", "--silent", "--max-time", "20", "--output", "/dev/null", "https://monitor.example/ping/first"
+    ],
+    "everyMs": 300000
+  }
 }
 ```
 
@@ -90,6 +96,13 @@ configuration for the vault above:
   was cut otherwise.
 - **Its budget** bounds what a day may cost, about 200 million gas at a depth of
   576 blocks. A spent budget never holds back an answer to a foreign chain.
+- **A sign of life.** Every alert comes from this machine, so if it or its
+  network is down, none does. The service therefore runs `heartbeat` after it
+  has read the vault, here at most every five minutes. Let a monitor elsewhere
+  alert you when the signs stop.
+- **A second relayer** on another machine, with an account, nodes and a network
+  of its own, keeps the vault safe while the first is down. The two need not
+  know of each other.
 
 ## What each alert asks for
 

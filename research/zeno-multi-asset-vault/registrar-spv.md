@@ -1563,7 +1563,7 @@ own process. Its configuration file names:
 - the daily gas budget and the file that keeps it;
 - the operator's alert command;
 - and, optionally, the storage quota left, in bytes, below which it raises
-  `storage`.
+  `storage`, and a command for a sign of life with its interval.
 
 The service refuses a password file that its group or other users can read, a
 credential that other users can read, a key file with weaker key derivation than
@@ -1616,7 +1616,10 @@ alert to the alert command as one line of JSON on standard input, and kills a
 command that takes more than a minute. An alert that the command does not take
 stays in an outbox, in order, and the service tries it again before each round
 and before it stops. A webhook that is down therefore delays the alerts but does
-not fail the round, and the outbox keeps the last 100.
+not fail the round, and the outbox keeps the last 100. While the machine or its
+network is down no alert can go out at all. So the service can also run a
+command after it has read the vault, at most once in an interval, that reports
+to a monitor elsewhere, and that monitor alerts when the reports stop.
 
 The service keeps running through failed rounds, finishes a call it has sent,
 and stops between rounds on SIGTERM or SIGINT. It prints each round, call and
@@ -1932,6 +1935,7 @@ The flow then requires that:
   source, and every round before the purchase reported less quota left than the
   alert's limit, and every round after it more;
 - every round of the first instance reported at least the alert's limit;
+- each instance gave a sign of life about once a minute while it ran;
 - the second vault's checkpoint is block 96, and it holds the same hashes
   at 48 and 96 as the first vault;
 - and no file in either instance's directory holds a password or the token.
