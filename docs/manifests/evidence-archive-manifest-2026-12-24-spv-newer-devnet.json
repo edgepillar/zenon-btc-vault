@@ -1,0 +1,241 @@
+{
+ "schema": 1,
+ "repository": "edgepillar/zenon-btc-vault",
+ "release_tag": "vault-evidence-archive-2026-12-09",
+ "archived_on": "2026-12-24",
+ "log_retention_days": 90,
+ "method": "Original artifact ZIP files and run log archives downloaded from the GitHub Actions API without modification. Each artifact file's SHA-256 equals the digest GitHub recorded for the artifact. Each log archive was downloaded unchanged from the log endpoint of its run attempt.",
+ "artifacts": [
+  {
+   "artifact_id": 17725930288,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17725930288-spv-vault-devnet-receipt.zip",
+   "bytes": 7134,
+   "sha256": "2c1f98253427441cf57cc0aede22326a8128a5ec83c4e60484fd3ca2a57f240a",
+   "created_at": "2026-12-24T01:21:14Z",
+   "original_expires_at": "2027-03-23T23:16:23Z",
+   "workflow_run_id": 51461653593,
+   "workflow_run_head_sha": "c776e3e15f08c2c83831e3429354833d324b0b80",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51461653593/artifacts/17725930288",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 17725391957,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17725391957-spv-vault-devnet-receipt.zip",
+   "bytes": 7222,
+   "sha256": "bed93bc6c9c0aeae6920f12d09092f43df8f1d143734e352265b9b091d1d8050",
+   "created_at": "2026-12-24T01:26:36Z",
+   "original_expires_at": "2027-03-23T23:22:19Z",
+   "workflow_run_id": 51462653833,
+   "workflow_run_head_sha": "ce6724624da98a9f621665eade176f44fe7c6e35",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51462653833/artifacts/17725391957",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 17729392646,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17729392646-spv-vault-devnet-receipt.zip",
+   "bytes": 7899,
+   "sha256": "090d076b7857d3ffe9b3b1a3e95822956f458f6d0c50fc92bbddc81b472fa8cd",
+   "created_at": "2026-12-24T02:22:44Z",
+   "original_expires_at": "2027-03-24T00:13:10Z",
+   "workflow_run_id": 51470856737,
+   "workflow_run_head_sha": "7646a97c70f508e07a4c0328b289c0442694fbde",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51470856737/artifacts/17729392646",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 17730754198,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17730754198-spv-vault-devnet-receipt.zip",
+   "bytes": 7886,
+   "sha256": "cf093f1ccb635283b5b7780d9b78342ae94ab6c3e6c16de55339f4e170a2df01",
+   "created_at": "2026-12-24T03:01:04Z",
+   "original_expires_at": "2027-03-24T00:53:28Z",
+   "workflow_run_id": 51477222549,
+   "workflow_run_head_sha": "62c1a35f827f0484fb7177d6264909f4168ecab2",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51477222549/artifacts/17730754198",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 17731847301,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17731847301-spv-vault-devnet-receipt.zip",
+   "bytes": 7928,
+   "sha256": "de40a0f2b3c1739d431093a403b20523a35b5233ad5b780aa802cc26d18ad7e0",
+   "created_at": "2026-12-24T03:12:35Z",
+   "original_expires_at": "2027-03-24T01:02:47Z",
+   "workflow_run_id": 51478663052,
+   "workflow_run_head_sha": "f9f642b7001645765afdd6e8b54997c3d195a8ea",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51478663052/artifacts/17731847301",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  },
+  {
+   "artifact_id": 17734514767,
+   "artifact_name": "spv-vault-devnet-receipt",
+   "asset": "17734514767-spv-vault-devnet-receipt.zip",
+   "bytes": 7937,
+   "sha256": "3aabb3279ae834be423a37b1bc60753725052056620f5736fd32d7c2e24bb61d",
+   "created_at": "2026-12-24T04:08:06Z",
+   "original_expires_at": "2027-03-24T01:59:05Z",
+   "workflow_run_id": 51487268952,
+   "workflow_run_head_sha": "bbb3ac8dc63db54a468f11820f870a805251d012",
+   "original_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952/artifacts/17734514767",
+   "selection": "receipt of a cited devnet run",
+   "referenced_by": [
+    "research/zeno-multi-asset-vault/registrar-spv.md",
+    "research/zeno-multi-asset-vault/spv-devnet-runs.md"
+   ],
+   "sha256_pinned_in": []
+  }
+ ],
+ "logs": [
+  {
+   "run": 51436360131,
+   "attempt": 1,
+   "asset": "51436360131-attempt-1-logs.zip",
+   "bytes": 51175,
+   "sha256": "d99e72c407a996cfd152b7331ed729d9711ef57d3f93a567bde4cb70c454f43a",
+   "files": 4,
+   "unpacked_bytes": 243919,
+   "workflow": "zeno-checks.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "e0f301f2179c5aa366158f4260ed72c4003d1081",
+   "created_at": "2026-12-23T20:57:07Z",
+   "conclusion": "failure",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51436360131"
+  },
+  {
+   "run": 51461653593,
+   "attempt": 1,
+   "asset": "51461653593-attempt-1-logs.zip",
+   "bytes": 43314,
+   "sha256": "7234aac100ec218a0a172ded83210dc1f285564eb546c66d5e933019cd72d764",
+   "files": 2,
+   "unpacked_bytes": 210900,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "c776e3e15f08c2c83831e3429354833d324b0b80",
+   "created_at": "2026-12-23T23:16:22Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51461653593"
+  },
+  {
+   "run": 51462653833,
+   "attempt": 1,
+   "asset": "51462653833-attempt-1-logs.zip",
+   "bytes": 43469,
+   "sha256": "9789632eb3e7bfd9f1b1aab3f1c3ef4963dfcf55c1391ea097343cbad352e6b6",
+   "files": 2,
+   "unpacked_bytes": 212486,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "ce6724624da98a9f621665eade176f44fe7c6e35",
+   "created_at": "2026-12-23T23:22:18Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51462653833"
+  },
+  {
+   "run": 51470856737,
+   "attempt": 1,
+   "asset": "51470856737-attempt-1-logs.zip",
+   "bytes": 44460,
+   "sha256": "dc4d8379681458802e3b5010153b5a879b168d36759310f1819b4f635e00a479",
+   "files": 2,
+   "unpacked_bytes": 217389,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "7646a97c70f508e07a4c0328b289c0442694fbde",
+   "created_at": "2026-12-24T00:13:09Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51470856737"
+  },
+  {
+   "run": 51477222549,
+   "attempt": 1,
+   "asset": "51477222549-attempt-1-logs.zip",
+   "bytes": 44403,
+   "sha256": "76d0339cd1ec9387d75df7bb2138c1a19baf2bdb5349eed56ac45b929fc9806a",
+   "files": 2,
+   "unpacked_bytes": 216701,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "62c1a35f827f0484fb7177d6264909f4168ecab2",
+   "created_at": "2026-12-24T00:53:26Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51477222549"
+  },
+  {
+   "run": 51478663052,
+   "attempt": 1,
+   "asset": "51478663052-attempt-1-logs.zip",
+   "bytes": 96740,
+   "sha256": "e7f0404d865a4429dae7568543a29c0922e32d8a564fbec221028580af7b8037",
+   "files": 13,
+   "unpacked_bytes": 443988,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "f9f642b7001645765afdd6e8b54997c3d195a8ea",
+   "created_at": "2026-12-24T01:02:46Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51478663052"
+  },
+  {
+   "run": 51487268952,
+   "attempt": 1,
+   "asset": "51487268952-attempt-1-logs.zip",
+   "bytes": 96425,
+   "sha256": "7ca021012a87832ef7038d1ec2d4f6fe44a09adfbb3886f796966aa547ecc96e",
+   "files": 13,
+   "unpacked_bytes": 447293,
+   "workflow": "spv-devnet.yml",
+   "event": "workflow_dispatch",
+   "head_sha": "bbb3ac8dc63db54a468f11820f870a805251d012",
+   "created_at": "2026-12-24T01:59:03Z",
+   "conclusion": "success",
+   "reasons": [
+    "cited in documentation"
+   ],
+   "run_url": "https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952"
+  }
+ ]
+}
