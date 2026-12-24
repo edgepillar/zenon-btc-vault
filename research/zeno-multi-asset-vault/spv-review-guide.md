@@ -19,7 +19,7 @@ this repository.
 | The verifier, [`vault-spv/src`](vault-spv/src/lib.rs) | 2,000 | Which headers and proofs the contract believes |
 | The build, [`check.sh`](contract-spv/check.sh), [`upstream.sh`](upstream.sh) and four [patches](contract-spv/harness) | 600 | Which code runs. One patch, [`zeno-contract-payload.patch`](contract-spv/harness/zeno-contract-payload.patch), is part of the module, and the others only serve the tests |
 | The relayer, [`spv-relayer.ts`](spv-relayer.ts), [`spv-relayer-service.ts`](spv-relayer-service.ts), [`spv-client.ts`](spv-client.ts), [`spv-account.ts`](spv-account.ts), [`spv_relayer.py`](../../vault_evidence/spv_relayer.py), [`spv_evidence.py`](../../vault_evidence/spv_evidence.py) and [`spv_alert.py`](../../vault_evidence/spv_alert.py) | 3,000 | Whether the public chain reaches the vault in time. It never holds a deposit |
-| The owner's program, [`spv-refund.ts`](spv-refund.ts) and [`spv_refund.py`](../../vault_evidence/spv_refund.py) | 650 | Whether an owner gets its refund without knowing these rules. It signs with the owner's key |
+| The owner's programs, [`spv-deposit.ts`](spv-deposit.ts), [`spv-refund.ts`](spv-refund.ts), [`spv-owner.ts`](spv-owner.ts), [`spv_deposit.py`](../../vault_evidence/spv_deposit.py), [`spv_refund.py`](../../vault_evidence/spv_refund.py), [`spv_owner.py`](../../vault_evidence/spv_owner.py) and [`taproot.py`](../../vault_evidence/taproot.py) | 1,200 | Whether an owner deposits into the right vault, can take the bitcoin back, and gets the deposit back without knowing these rules. They sign with the owner's Zenon key |
 | The prices, [`race.py`](delay-race/race.py) | 350 | The depth and the delays that a deployment picks |
 
 In the design note, start with [Evidence for each

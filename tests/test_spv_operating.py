@@ -8,16 +8,18 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE = (VAULT / "spv-operating.md").read_text(encoding="utf-8")
-RELAYER, REFUND = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", PAGE, re.S))
+RELAYER, DEPOSIT, REFUND = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", PAGE, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
-        for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-refund.ts")}
+        for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
+                     "spv-refund.ts")}
 
 
 def fields(interface):
     """The fields of an exported interface, each with whether it may be left out."""
-    body, = [match[1] for source in CODE.values()
-             for match in re.finditer(rf"^export interface {interface} \{{\n(.*?)^\}}", source, re.M | re.S)]
-    return {name: optional == "?" for name, optional in re.findall(r"^  (\w+)(\??): ", body, re.M)}
+    (base, body), = [match.groups() for source in CODE.values() for match in re.finditer(
+        rf"^export interface {interface}(?: extends (\w+))? \{{\n(.*?)^\}}", source, re.M | re.S)]
+    own = {name: optional == "?" for name, optional in re.findall(r"^  (\w+)(\??): ", body, re.M)}
+    return {**(fields(base) if base else {}), **own}
 
 
 class OperatingTests(unittest.TestCase):
@@ -40,6 +42,7 @@ class OperatingTests(unittest.TestCase):
 
     def test_its_configurations_have_the_programs_fields(self):
         for config, interface, parameters in ((RELAYER, "ServiceConfig", "VaultParameters"),
+                                              (DEPOSIT, "DepositConfig", "DepositParameters"),
                                               (REFUND, "RefundConfig", "RefundParameters")):
             self.fits(config, interface)
             self.fits(config["zenon"], "ZenonConfig")
@@ -47,13 +50,13 @@ class OperatingTests(unittest.TestCase):
             self.fits(config["vault"]["parameters"], parameters)
             self.assertRegex(config["key"]["address"], r"^z1[0-9a-z]{38}$")
             self.assertRegex(config["vault"]["contract"], r"^[0-9a-f]{64}$")
-        for node in (*RELAYER["bitcoin"], REFUND["bitcoin"]):
+        for node in (*RELAYER["bitcoin"], DEPOSIT["bitcoin"], REFUND["bitcoin"]):
             self.fits(node, "NodeConfig")
         for txid in (REFUND["deposit"]["txid"], *REFUND["refunds"]):
             self.assertRegex(txid, r"^[0-9a-f]{64}$")
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
-        for config, name in ((RELAYER, "spv-relayer-service.ts"), (REFUND, "spv-refund.ts")):
+        for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):
             base, each = re.search(r"leastPlasmaLimit = \(maxHeaders: number\) => ([\d_]+)n \+ ([\d_]+)n \* BigInt",
                                    CODE[name]).groups()
             self.assertEqual(int(config["plasmaLimit"]),

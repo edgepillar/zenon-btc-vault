@@ -971,7 +971,7 @@ async function spvVault(ctx: Ctx) {
       await writeFile(path, content, { flag: "wx", mode: 0o600 })
       return path
     }
-    const ownerConfig: OwnerConfig = {
+    const ownerConfig = {
       zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
       vault: { contract, interface: `${artifact}.interface.json` },
       key: {
@@ -981,7 +981,7 @@ async function spvVault(ctx: Ctx) {
       },
       repository: repo, bitcoin: mainNode, intervalMs: OWNER_INTERVAL_MS,
       plasmaLimit: leastOwnerPlasmaLimit(REGTEST.maxHeaders).toString(),
-    }
+    } satisfies OwnerConfig
     // Runs one of the owner's programs until it ends, or kills it once it has
     // made the call `last`.
     const runOwner = async (program: "deposit" | "refund", config: string, last?: string) => {
@@ -1018,8 +1018,8 @@ async function spvVault(ctx: Ctx) {
     assert.deepEqual([asked.ended, asked.steps, asked.calls], [[0, null], ["pay"], []])
     const [output, data] = asked.payment?.outputs ?? []
     assert.deepEqual([Object.values(output), data], [["0.01250000"], { data: main.other.commitment }])
-    const paid = { ...depositConfig, deposit: { ...depositConfig.deposit, txid: main.other.fundingTxidRpc } }
-    const handedOver = await runOwner("deposit", await ownerFile("deposit.json", JSON.stringify(paid)))
+    const funded: DepositConfig = { ...depositConfig, deposit: { ...depositConfig.deposit, txid: main.other.fundingTxidRpc } }
+    const handedOver = await runOwner("deposit", await ownerFile("deposit.json", JSON.stringify(funded)))
     assert.deepEqual([handedOver.ended, handedOver.steps], [[0, null], ["admit", "register", "registered"]])
     assert.deepEqual(handedOver.calls.map((made) => [made.method, made.status]),
       [["admit_funding", "SUCCESS"], ["register", "SUCCESS"]])

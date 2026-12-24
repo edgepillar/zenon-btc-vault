@@ -158,10 +158,14 @@ class Vault:
         self.contract = self.send("deploy", OWNER, module=module.hex(), metadata="immutable")["contractId"]
         self.send("buyStorage", OWNER, bytes=16_384)
 
-    def admit(self, fixture):
-        """The fixture's deposit, which its owner registers."""
+    def expect(self, fixture):
+        """The deposit's output."""
         assert self.contract == fixture["contract_id"], "the fixture binds another contract"
         self.txid = fixture.raw("funding_txid")
+
+    def admit(self, fixture):
+        """The fixture's deposit, which its owner registers."""
+        self.expect(fixture)
         payout, recipient = int(fixture["payout_sats"]).to_bytes(8, "big"), fixture.raw("recipient")
         terms = bytes(4) + OWNER + ZNN + payout + recipient + fixture.raw("output_key") + fixture.raw("refund_key")
         assert self.call(STRANGER, "admit_funding", terms, fixture.raw("admit"), 100_000_000)["status"] == "SUCCESS"
@@ -385,15 +389,17 @@ class Relayed:
         self.watch()
 
     def best_height(self):
-        return self.public.height_with(int(self.read["bestWork"], 16))
+        """The height of the vault's best tip, or the checkpoint's before a call has presented a chain."""
+        work = self.read["bestWork"]
+        return self.read["checkpoint"] if work is None else self.public.height_with(int(work, 16))
 
     def note(self, *words):
         self.story.append(f"{self.now:7.0f} s  " + " ".join(str(word) for word in words))
 
-    def call(self, sender, method, arguments=b"", proof=None):
+    def call(self, sender, method, arguments=b"", proof=None, deposit=None):
         if self.paused:
             return None
-        receipt = self.vault.call(sender, method, arguments, proof)
+        receipt = self.vault.call(sender, method, arguments, proof, deposit)
         self.calls[sender].append((method, receipt["status"], receipt["gasUsed"]))
         if receipt["status"] == "SUCCESS":
             before, self.read = self.read, self.vault.view()
@@ -438,7 +444,7 @@ class World(Relayed):
 
     def __init__(self, seed, program, directory, fixture=None):
         self.fixture, vault = fixture or Fixture(), Vault(program, directory)
-        vault.admit(self.fixture)
+        self.deposit(vault)
         shared = len(self.fixture.blocks) - 1
         super().__init__(seed, vault, Branch(self.fixture.blocks), shared)
         self.private, self.forked, self.ahead = self.public.fork(shared), shared, 3
@@ -465,6 +471,9 @@ class World(Relayed):
                              (self.restart, 1_800)] + [(self.drain, 2_000)] * (self.shortage == "quota") \
                 + [(self.outage, 1_800)] * (len(self.relayers) > 1):
             self.often(event, every)
+
+    def deposit(self, vault):
+        vault.admit(self.fixture)
 
     def relayer(self, account):
         nodes = [Node(self) for _ in range(self.random.choice([1, 2, 3]))]
@@ -563,7 +572,8 @@ class World(Relayed):
 
     def off(self):
         """Whether the vault's best tip is no block of the public chain."""
-        return not self.public.holds(bytes.fromhex(self.read["bestHash"]), self.best_height())
+        best = self.read["bestHash"]
+        return best is not None and not self.public.holds(bytes.fromhex(best), self.best_height())
 
     def check(self):
         self.check_checkpoint()
