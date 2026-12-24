@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
 import { test } from "node:test"
 import { HEAD, NOTHING_NEW, relayLight, type LightDecision, type LightIO, type Sent } from "./light-relayer.js"
+import { parseLightConfig, type LightServiceConfig } from "./light-relayer-service.js"
+import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
 
 const hash = (height: number) => height.toString(16).padStart(64, "0")
@@ -131,4 +134,20 @@ test("it reads the values that the decision asks for", async () => {
     sleep: async () => undefined, log: () => undefined, alert: async () => undefined,
   }, { intervalMs: 1, lost: 1, budget: { limit: 1, windowMs: 1, spent: [] }, stopped: () => decided })
   assert.deepEqual(read, [HEAD, "aa"])
+})
+
+test("the service takes the configuration that its page shows, and refuses a wrong one", async () => {
+  const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
+  const [, shown] = /```json\n(.*?)```/s.exec(page) ?? []
+  assert.ok(shown !== undefined)
+  const config = parseLightConfig(shown)
+  assert.deepEqual([config.vault.rules?.steps, config.margin], [4, 30])
+  const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
+    { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { budget: { gasPerDay: 0, state: "budget.json" } },
+    { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: { rpcPort: 0, cookie: ".cookie" } },
+    { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9 } } },
+  ]
+  for (const change of wrong) {
+    assert.throws(() => parseLightConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
+  }
 })

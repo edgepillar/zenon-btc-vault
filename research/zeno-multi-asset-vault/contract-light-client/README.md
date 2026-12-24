@@ -68,6 +68,39 @@ run against the contract, with a miner who forges a refund, pauses and a node
 that lags. The forger is paid only where the miner's branch had led for the
 contract's whole delay, less the time that the relayer needs.
 
+## Running a relayer
+
+[`light-relayer-service.ts`](../light-relayer-service.ts) is a program that
+keeps the client up to date, with an account of its own and one Bitcoin node.
+For the module with mainnet's rules a configuration looks like this:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "interface": "btc_vault_light_mainnet.interface.json",
+    "rules": { "depth": 576, "patience": 360, "steps": 4 }
+  },
+  "key": {
+    "file": "relayer.key.json", "passwordFile": "relayer.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "intervalMs": 60000, "margin": 30, "lost": 180, "plasmaLimit": "2000000",
+  "budget": { "gasPerDay": 120000000, "state": "budget.json" },
+  "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
+}
+```
+
+`margin` says how many Momentums before the clock would stand it sends an input,
+and `lost` after how many it sends a block again that the client does not show.
+The budget bounds what a day may cost, but never holds back an answer to a
+branch that the node does not follow. An executor of its own, the alert command
+and a sign of life are set up
+[as for the other vault's relayer](../spv-operating.md#the-relayer).
+
 ## Known limits
 
 - Those of the [light client](../light-client/README.md#known-limits). Above
