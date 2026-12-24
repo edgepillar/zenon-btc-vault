@@ -57,10 +57,11 @@ with a private branch has to win.
 3. **Depth counts work.** So many blocks must carry the work of as many at the
    root's difficulty, so cheap blocks after a fall of the difficulty do not
    confirm sooner.
-   - Code: `deep_for`, `work_of`.
+   - Code: `deep_for`, `since`, `work_of`.
    - Tests: `light_blocks_count_from_the_one_that_brings_the_work`,
      `heavy_blocks_count_once_each`,
-     `easier_blocks_count_for_less_until_the_root_passes_the_retarget`.
+     `easier_blocks_count_for_less_until_the_root_passes_the_retarget`,
+     `the_search_finds_what_a_walk_finds`.
 4. **Time counts only as far as others could answer in it.** A block that joins
    the best chain starts at zero, and a pause of any length adds `patience` at
    most.
@@ -76,12 +77,14 @@ with a private branch has to win.
      `a_parent_lies_at_its_height`.
 6. **No input works for a whole branch.** A domain bounds what an input may
    cost, and each value that one touches costs a proof more than ten times as
-   much as a header. An ordinary block touches five values at any depth. Another
-   branch takes the lead by a change in the head, and the root moves by a few
-   blocks in each input.
-   - Code: `lead`, `leave`, `settle`.
+   much as a header. An ordinary block touches five values at any depth, and up
+   to twelve until the root has passed a fall of the difficulty. Another branch
+   takes the lead by a change in the head, and the root moves by a few blocks in
+   each input.
+   - Code: `lead`, `leave`, `settle`, `since`.
    - Tests: `no_input_works_for_a_whole_branch`,
-     `an_ordinary_block_touches_five_values_at_any_depth`.
+     `an_ordinary_block_touches_five_values_at_any_depth`,
+     `a_fall_of_the_difficulty_costs_an_input_few_values`.
 
 ## Known limits
 

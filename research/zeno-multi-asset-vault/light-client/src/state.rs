@@ -1,8 +1,9 @@
 //! How the client's state lies in the domain's store.
 
+use alloc::vec;
 use alloc::vec::Vec;
 
-use vault_spv::{ChainPoint, ANCESTOR_TIMES};
+use vault_spv::{ChainPoint, ANCESTOR_TIMES, U256};
 
 use crate::Hash;
 
@@ -115,7 +116,14 @@ impl Reader<'_> {
 
     fn place(&mut self) -> Place {
         Place {
-            point: ChainPoint::from_bytes(&self.take()),
+            point: ChainPoint {
+                hash: self.take(),
+                height: self.short(),
+                bits: self.short(),
+                time: self.short(),
+                period_start_time: self.short(),
+                chain_work: U256::from_be_bytes(self.take()),
+            },
             times: core::array::from_fn(|_| self.short()),
         }
     }
@@ -128,16 +136,50 @@ impl Reader<'_> {
     }
 }
 
-fn put_place(record: &mut Vec<u8>, place: &Place) {
-    record.extend_from_slice(&place.point.to_bytes());
-    for time in &place.times {
-        record.extend_from_slice(&time.to_be_bytes());
-    }
-}
+/// Puts values into a record of the right length one after another, which takes a
+/// contract much less gas than to append each of them.
+struct Writer<'a>(&'a mut [u8]);
 
-fn put_line(record: &mut Vec<u8>, line: &Line) {
-    record.extend_from_slice(&line.start.to_be_bytes());
-    record.extend_from_slice(&line.index.to_be_bytes());
+impl Writer<'_> {
+    fn put<const N: usize>(&mut self, value: [u8; N]) {
+        let rest = core::mem::take(&mut self.0);
+        let (place, rest) = rest.split_first_chunk_mut().expect("room for the value");
+        *place = value;
+        self.0 = rest;
+    }
+
+    fn short(&mut self, value: u32) {
+        self.put(value.to_be_bytes());
+    }
+
+    fn long(&mut self, value: u64) {
+        self.put(value.to_be_bytes());
+    }
+
+    fn place(&mut self, place: &Place) {
+        let ChainPoint {
+            hash,
+            height,
+            bits,
+            time,
+            period_start_time,
+            chain_work,
+        } = place.point;
+        self.put(hash);
+        self.short(height);
+        self.short(bits);
+        self.short(time);
+        self.short(period_start_time);
+        self.put(chain_work.to_be_bytes());
+        for time in &place.times {
+            self.short(*time);
+        }
+    }
+
+    fn line(&mut self, line: &Line) {
+        self.short(line.start);
+        self.short(line.index);
+    }
 }
 
 /// The client's records in any store.
@@ -165,15 +207,16 @@ pub trait Records: Store {
     }
 
     fn put_head(&mut self, head: &Head) {
-        let mut record = Vec::with_capacity(HEAD_SIZE + PART_SIZE * head.parts.len());
-        put_place(&mut record, &head.root);
-        put_place(&mut record, &head.tip);
-        record.extend_from_slice(&head.clock.to_be_bytes());
-        record.extend_from_slice(&head.last.to_be_bytes());
+        let mut record = vec![0; HEAD_SIZE + PART_SIZE * head.parts.len()];
+        let mut writer = Writer(&mut record);
+        writer.place(&head.root);
+        writer.place(&head.tip);
+        writer.long(head.clock);
+        writer.long(head.last);
         for part in &head.parts {
-            record.extend_from_slice(&part.from.to_be_bytes());
-            put_line(&mut record, &part.line);
-            record.extend_from_slice(&part.since.to_be_bytes());
+            writer.short(part.from);
+            writer.line(&part.line);
+            writer.long(part.since);
         }
         self.set(HEAD, Some(record));
     }
@@ -196,12 +239,13 @@ pub trait Records: Store {
     }
 
     fn put_level(&mut self, height: u32, blocks: &[Block]) {
-        let mut record = Vec::with_capacity(BLOCK_SIZE * blocks.len());
+        let mut record = vec![0; BLOCK_SIZE * blocks.len()];
+        let mut writer = Writer(&mut record);
         for block in blocks {
-            put_place(&mut record, &block.place);
-            put_line(&mut record, &block.line);
-            put_line(&mut record, &block.from);
-            record.extend_from_slice(&block.since.to_be_bytes());
+            writer.place(&block.place);
+            writer.line(&block.line);
+            writer.line(&block.from);
+            writer.long(block.since);
         }
         self.set(&level_key(height), Some(record));
     }
