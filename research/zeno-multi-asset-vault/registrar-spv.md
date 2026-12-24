@@ -34,6 +34,7 @@ public chain outgrew them within a day's pause.
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
 | Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/src/lib.rs), [`check.sh`](contract-light-client/check.sh) |
+| What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -920,10 +921,18 @@ What speaks for the runtime all the same:
   65,535 bytes. Two calls could share the work, one for the block's coinbase and
   one for the transaction.
 
+[`light_relayer.py`](../../vault_evidence/light_relayer.py) decides what a
+relayer sends. It hands the node's chain over, answers a branch that the node
+does not follow as soon as the node's chain has more work, and keeps the clock
+running. A [test](../../tests/light_vault_world.py) runs it against the contract
+in random worlds with a miner who forges a refund, pauses of Settlement, a node
+that lags and calls by strangers. The forger was paid only where the miner's
+branch had led for the contract's whole delay, less the time that the relayer
+needs. No program sends these calls to a domain yet.
+
 The gas is what the new table's starting values give. They are not final, no
-release has them, and nobody has proved such a call. The contract has no relayer
-program yet and has not run on the devnet. It is a prototype that nobody has
-audited.
+release has them, and nobody has proved such a call. The contract has not run on
+the devnet. It is a prototype that nobody has audited.
 
 ## Measured cost
 
@@ -2434,7 +2443,7 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   headers would fit a call. A
   [vault that holds a light client](#a-vault-that-holds-a-light-client) fits
   there, at the starting values of a gas table that is not final. It is a
-  prototype without a relayer or a devnet run. The same client in the domain's
+  prototype that has not run on the devnet. The same client in the domain's
   [runtime](light-client/README.md) would cost less, but it is no part of Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
