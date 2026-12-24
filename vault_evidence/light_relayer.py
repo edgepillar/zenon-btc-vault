@@ -260,7 +260,8 @@ def main():
     deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"),
                           help="the last block in calls that the client does not show yet, its hash as in a header")
     deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
-    deciding.add_argument("--cap", type=int, help="the most blocks of a piece after one needed too much gas, 0 for a tick")
+    deciding.add_argument("--cap", type=int,
+                          help="the most blocks of a piece after one needed too much gas, 0 for a tick first")
     proving = commands.add_parser("prove", help="the evidence for a transaction")
     proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
