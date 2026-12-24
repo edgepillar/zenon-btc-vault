@@ -733,6 +733,11 @@ with all blocks of a height in one value.
 [2026-12-24 light client levels manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-levels.json) ·
 [2026-12-24 light client levels checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-levels)
 
+A fifty-sixth added the log of the run that measured the light client once each
+input's work had a bound, with the dearest inputs.
+[2026-12-24 bounded light client manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-bounded.json) ·
+[2026-12-24 bounded light client checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-bounded)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

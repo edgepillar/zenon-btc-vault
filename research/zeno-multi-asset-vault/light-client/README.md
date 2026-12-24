@@ -7,8 +7,9 @@ no `unsafe` code, and it checks headers and proofs with the vault's verifier,
 [`vault-spv`](../vault-spv/src/lib.rs).
 
 It is a prototype and no part of Zeno. No domain runs it, and nobody has audited
-it. The [design note](../registrar-spv.md#a-domain-with-validity-proofs) says why
-a vault on a domain with validity proofs needs it and what it costs to prove.
+it. The [design note](../registrar-spv.md#a-domain-with-validity-proofs) says
+why a vault on a domain with validity proofs needs it and what it costs to
+prove.
 
 ## How a domain would use it
 
@@ -20,9 +21,8 @@ a vault on a domain with validity proofs needs it and what it costs to prove.
 - `tick` belongs to every other input of the domain. It keeps the client's clock
   running.
 - `transaction` and `witness` prove a transaction in a block of the best chain.
-  `deep_for` says for how long the block has been so deep. The
-  [example of a vault](tests/vault.rs) admits a deposit and delivers a refund
-  with these.
+  `deep_for` says for how long the block has been so deep. The [example of a
+  vault](tests/vault.rs) admits a deposit and delivers a refund with these.
 
 `Rules` holds what a domain has to choose:
 
@@ -31,6 +31,7 @@ a vault on a domain with validity proofs needs it and what it costs to prove.
 | `depth` | How deep a block must be for the root to pass it |
 | `delay` | For how many Momentums it must have been so deep |
 | `patience` | The most that the clock moves between two inputs. It has to be small against `delay` |
+| `steps` | How many blocks the root passes at most in one input |
 
 The note prices [the race](../registrar-spv.md#racing-the-delays) that a miner
 with a private branch has to win.
@@ -47,7 +48,7 @@ with a private branch has to win.
      `a_client_with_a_later_root_keeps_the_same_bounds`.
 2. **The best chain is the one with the most work, and the first of equals.** A
    heavier branch may arrive in pieces, in any order that keeps parents first.
-   - Code: `accept`, `lead`.
+   - Code: `accept`, `lead`, `leave`, `best`.
    - Tests: `the_client_agrees_with_a_plain_model`,
      `the_client_takes_the_side_that_mainnet_took`,
      `the_first_of_two_equal_branches_stays`,
@@ -62,19 +63,24 @@ with a private branch has to win.
 4. **Time counts only as far as others could answer in it.** A block that joins
    the best chain starts at zero, and a pause of any length adds `patience` at
    most.
-   - Code: `tick`, `lead`.
+   - Code: `tick`, `best`.
    - Tests: `a_pause_gives_a_private_branch_no_time`,
      `a_private_branch_settles_only_if_it_keeps_up_for_the_whole_delay`.
-5. **The root moves by the same rule, one block at a time, and never back.** No
-   branch from below it counts again, and nothing of one stays in the state.
+5. **The root moves by the same rule and never back.** Nobody can go on with a
+   branch from below it, and nothing of one stays in the state once the root has
+   passed its heights.
    - Code: `settle`, `pass`, `place`.
    - Tests: `a_private_branch_waits_until_the_public_chain_can_answer`,
-     `nothing_stays_of_a_longer_branch_that_the_root_leaves`,
+     `nothing_stays_of_a_longer_branch_that_the_root_passes`,
      `a_parent_lies_at_its_height`.
-6. **An ordinary block touches five values at any depth.** Each of them costs a
-   proof more than ten times as much as the header.
-   - Code: `level`, `put_level`, `put_head`.
-   - Tests: `an_ordinary_block_touches_five_values_at_any_depth`.
+6. **No input works for a whole branch.** A domain bounds what an input may
+   cost, and each value that one touches costs a proof more than ten times as
+   much as a header. An ordinary block touches five values at any depth. Another
+   branch takes the lead by a change in the head, and the root moves by a few
+   blocks in each input.
+   - Code: `lead`, `leave`, `settle`.
+   - Tests: `no_input_works_for_a_whole_branch`,
+     `an_ordinary_block_touches_five_values_at_any_depth`.
 
 ## Known limits
 
@@ -85,6 +91,8 @@ with a private branch has to win.
 - Several pauses of Settlement in a row, with less time between them than a
   relayer needs, each give a private branch `patience`.
 - No depth stops a miner with more than half of the hashrate.
+- For every height at which a competing block arrived first, a branch costs one
+  more value when it takes the lead. Each such block needs a real block's work.
 - The hash of every final block stays in the state, some 52,600 a year.
 - It knows mainnet from block 388,381 on, where versions below 4 ended, and
   regtest. The rules of testnet and signet are missing.
@@ -107,5 +115,5 @@ CORE_ANSWERS="$PWD/answers.txt" cargo test --release --locked \
 ```
 
 [`measure.sh`](../header-proving/measure.sh) runs the client in SP1, with its
-state in a [tree](../state-tree/src/lib.rs) of the format that Zeno has specified
-for its next phase.
+state in a [tree](../state-tree/src/lib.rs) of the format that Zeno has
+specified for its next phase.
