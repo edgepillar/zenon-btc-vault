@@ -13,8 +13,10 @@ libsecp256k1 makes them. The Rust tests check that they are byte-identical.
 The `main` and `fork` commands mine the same two branches, one at a time, on
 a running node and for another chain ID and depositor. The devnet run of the
 vault mines them between its contract calls, and `extend` mines further
-blocks on the fork. `private` stands in for a miner's private branch above a
-height, and `public` makes the public chain active and heavier again.
+blocks on the fork. With another depositor they also mine a second output of
+the vault, one block after the first, and its refund, which only the fork
+confirms. `private` stands in for a miner's private branch above a height,
+and `public` makes the public chain active and heavier again.
 """
 
 import argparse
@@ -241,16 +243,18 @@ def contains(rpc, block, transaction):
     return transaction.txid()[::-1].hex() in rpc.call("getblock", block, 1)["tx"]
 
 
-def mine_main(rpc, vault):
+def mine_main(rpc, vault, other=None):
     """Mines the main branch from genesis: the maturity blocks, the funding,
-    the CSV refund and its six descendants."""
+    the CSV refund and its six descendants. The funding of an `other` vault
+    follows in the block after the first one's."""
     require(rpc.call("getblockhash", 0) == REGTEST_GENESIS, "Expected the regtest Bitcoin genesis")
     require(rpc.call("getblockcount") == 0, "Expected a chain without blocks above genesis")
     address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
     main = [mine(rpc, address, height) for height in range(1, FUNDING_HEIGHT)]
     funding = vault.funding(coinbase_txid(rpc, main[0]))
     main.append(mine(rpc, address, FUNDING_HEIGHT, [funding]))
-    main += [mine(rpc, address, height) for height in range(FUNDING_HEIGHT + 1, REFUND_HEIGHT)]
+    main.append(mine(rpc, address, FUNDING_HEIGHT + 1, () if other is None else [other_funding(rpc, other)]))
+    main += [mine(rpc, address, height) for height in range(FUNDING_HEIGHT + 2, REFUND_HEIGHT)]
     refund = vault.refund(funding)
     main.append(mine(rpc, address, REFUND_HEIGHT, [refund]))
     main += [mine(rpc, address, height) for height in range(REFUND_HEIGHT + 1, MAIN_TIP + 1)]
@@ -261,16 +265,23 @@ def mine_main(rpc, vault):
     return main, funding, refund
 
 
-def mine_fork(rpc, refund):
+def other_funding(rpc, other):
+    """The funding of another vault, from block 2's coinbase."""
+    return other.funding(coinbase_txid(rpc, rpc.call("getblockhash", 2)))
+
+
+def mine_fork(rpc, refund, other_refund=None):
     """Mines the heavier branch: it replaces the refund's block with an
-    empty one and reconfirms the same signed refund in the next block."""
+    empty one and reconfirms the same signed refund in the next block. The
+    block after that holds `other_refund`."""
     original = rpc.call("getblockhash", REFUND_HEIGHT)
     require(contains(rpc, original, refund), "Expected the refund in the main branch")
     address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
     rpc.call("invalidateblock", original)
     fork = [mine(rpc, address, REFUND_HEIGHT, branch=1)]
     fork.append(mine(rpc, address, REFUND_HEIGHT + 1, [refund], branch=1))
-    fork += [mine(rpc, address, height, branch=1) for height in range(REFUND_HEIGHT + 2, FORK_TIP + 1)]
+    fork.append(mine(rpc, address, REFUND_HEIGHT + 2, () if other_refund is None else [other_refund], branch=1))
+    fork += [mine(rpc, address, height, branch=1) for height in range(REFUND_HEIGHT + 3, FORK_TIP + 1)]
     require(rpc.call("getbestblockhash") == fork[-1], "Expected the fork as the active chain")
     require(contains(rpc, fork[1], refund), "Expected the reconfirmed refund")
     print(f"PASS: the fork reconfirmed the same refund at {REFUND_HEIGHT + 1} "
@@ -311,11 +322,12 @@ def contract_hash(display):
     return bytes.fromhex(display)[::-1].hex()
 
 
-def mine_live(rpc, vault, stage):
+def mine_live(rpc, vault, stage, other=None):
     """Mines one branch on a running node and returns what the contract
-    calls need: the admission terms, the refund and the tip."""
+    calls need: the admission terms, the refund and the tip, and the same of
+    an `other` vault with the same terms but its depositor."""
     if stage == "main":
-        main, funding, refund = mine_main(rpc, vault)
+        main, funding, refund = mine_main(rpc, vault, other)
         # Hashes go in the contract's byte order; the `Rpc` txids are in
         # Bitcoin Core's, for `vault_evidence.spv_evidence --txid`.
         result = {
@@ -332,11 +344,20 @@ def mine_live(rpc, vault, stage):
             "refundHeight": REFUND_HEIGHT,
             "refundBlock": contract_hash(main[REFUND_HEIGHT - 1]),
         }
+        if other is not None:
+            second = other_funding(rpc, other)
+            require(contains(rpc, main[FUNDING_HEIGHT], second), "Expected the other funding one block later")
+            result["other"] = {
+                "fundingTxid": second.txid().hex(), "fundingTxidRpc": second.txid()[::-1].hex(), "fundingVout": 0,
+                "refundTxidRpc": other.refund(second).txid()[::-1].hex(),
+            }
     else:
         require(rpc.call("getblockcount") == MAIN_TIP, "Expected the main branch's tip")
         funding = vault.funding(coinbase_txid(rpc, rpc.call("getblockhash", 1)))
-        fork = mine_fork(rpc, vault.refund(funding))
+        fork = mine_fork(rpc, vault.refund(funding), None if other is None else other.refund(other_funding(rpc, other)))
         result = {"reanchorHeight": REFUND_HEIGHT + 1, "reanchorBlock": contract_hash(fork[1])}
+        if other is not None:
+            result["other"] = {"refundHeight": REFUND_HEIGHT + 2, "refundBlock": contract_hash(fork[2])}
     result["tip"] = rpc.call("getblockcount")
     return result
 
@@ -395,6 +416,7 @@ def main():
         live.add_argument("--chain-id", type=bytes.fromhex, required=True)
         live.add_argument("--depositor", type=bytes.fromhex, required=True)
         live.add_argument("--contract-id", type=bytes.fromhex, required=True)
+        live.add_argument("--other-depositor", type=bytes.fromhex, help="also mine this account's funding and refund")
     more = commands.add_parser("extend", help="mine more blocks on the fork on a running node")
     more.add_argument("--rpc-port", type=int, required=True)
     more.add_argument("--cookie", type=Path, required=True)
@@ -427,7 +449,8 @@ def main():
         print(json.dumps(restore_public(rpc, args.public, args.private, args.blocks)), flush=True)
         return
     vault = Vault(args.chain_id, args.depositor, args.contract_id)
-    print(json.dumps(mine_live(rpc, vault, args.command)), flush=True)
+    other = None if args.other_depositor is None else Vault(args.chain_id, args.other_depositor, args.contract_id)
+    print(json.dumps(mine_live(rpc, vault, args.command, other)), flush=True)
 
 
 if __name__ == "__main__":

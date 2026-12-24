@@ -4,7 +4,9 @@
 // refund one block later. `vault_evidence.spv_evidence` builds each call's
 // evidence from the node, for the checkpoint that the flow reads from the
 // vault's proven state. The delivery's withdrawal is relayed, released and
-// received on L1, after the vault's delivery delay. A standing relayer then
+// received on L1, after the vault's delivery delay. Beside it another
+// depositor's own program, spv-refund.ts, takes a second refund out of the
+// vault, in two runs, the first of which is killed. A standing relayer then
 // takes over the checkpoint: it finalizes the pending proposal, advances
 // twice, the second time by one block, and answers a proposal on a private
 // branch with the public chain. It runs as its own process under systemd, as
@@ -34,6 +36,7 @@ import { createServer as createHttpServer } from "node:http"
 import { createServer, type AddressInfo } from "node:net"
 import { userInfo } from "node:os"
 import { dirname, join } from "node:path"
+import { createInterface } from "node:readline"
 import { StringDecoder } from "node:string_decoder"
 import { promisify } from "node:util"
 import {
@@ -49,6 +52,7 @@ import {
   IMMUTABLE_METADATA, PLASMA_LIMIT, ZNN_ASSET, buyStorage, caughtUp, compose, docker, expectStatus, flow, liftSubmitPause, quiesce,
   relay, release, send, serviceContainer, stageChunked, startExecutor, track, user, verified, type Ctx, type Tracked,
 } from "./lib.js"
+import { leastPlasmaLimit as leastRefundPlasmaLimit, type RefundConfig } from "./spv-refund.js"
 import { REGTEST, type Alert, type Round } from "./spv-relayer.js"
 import { leastPlasmaLimit } from "./spv-relayer-service.js"
 
@@ -101,6 +105,11 @@ const DAY_MS = 24 * 60 * 60 * 1000
 // instance's, above those that the devnet uses.
 const RELAYER_ACCOUNT = 12
 const SECOND_ACCOUNT = 13
+// Another depositor's, whose refund a program of its own takes out of the
+// vault, and the QSR fused for it, which covers one send of 8 KiB.
+const OWNER_ACCOUNT = 14
+const OWNER_FUSED_QSR = 30_000_000_000n
+const OWNER_INTERVAL_MS = 20_000
 // The second instance polls less often: it only waits for the tip.
 const SECOND_INTERVAL_MS = 60_000
 // The storage quota that the flow buys for each vault, and the less that the
@@ -136,9 +145,12 @@ interface MainBranch {
   refundHeight: number
   refundBlock: string
   tip: number
+  // The other depositor's output, with the same terms.
+  other: { fundingTxid: string; fundingTxidRpc: string; fundingVout: number; refundTxidRpc: string }
 }
 
 interface ForkBranch {
+  other: { refundHeight: number; refundBlock: string }
   reanchorHeight: number
   reanchorBlock: string
   tip: number
@@ -331,6 +343,7 @@ async function spvVault(ctx: Ctx) {
   assert.equal(contractId(user.address, BigInt(vault.deployInput), Hash.parse(chainId)).toString(), contract)
   const depositor = hex(user.address.getBytes())
   assert.equal(depositor.length, 40)
+  const owner = KeyStore.fromMnemonic(MNEMONIC).getKeyPair(OWNER_ACCOUNT)
 
   // The relayer reads the checkpoint from the vault's state, proven against
   // the batch root that Settlement records, instead of tracking it.
@@ -373,7 +386,7 @@ async function spvVault(ctx: Ctx) {
   const mine = (stage: "main" | "fork") =>
     python<MainBranch & ForkBranch>([
       "tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", depositor,
-      "--contract-id", contract,
+      "--contract-id", contract, "--other-depositor", hex(owner.address.getBytes()),
     ])
   const prove = async (method: string, ...flags: string[]) => {
     const { height } = await checkpoint()
@@ -904,6 +917,13 @@ async function spvVault(ctx: Ctx) {
       publishBlock(user, AccountBlockTemplate.send(service.key.address, ZNN_ZTS, RELAYER_ZNN))
     await pay(firstRelayer)
 
+    // The other depositor gets plasma and ZNN for its deposit and its calls.
+    await sendAndWait(keyPair("admin"), ctx.zenon.embedded.plasma.fuse(owner.address, OWNER_FUSED_QSR))
+    const lent = await publishBlock(user, AccountBlockTemplate.send(owner.address, ZNN_ZTS, RELAYER_ZNN))
+    await waitFor(`the confirmation of ${lent}`, 180_000, async () =>
+      (await ctx.zenon.ledger.getAccountBlockByHash(lent))?.confirmationDetail ?? undefined)
+    await publishBlock(owner, AccountBlockTemplate.receive(lent))
+
     const main: MainBranch = await mine("main")
     assert.equal(main.tip, 114)
 
@@ -929,6 +949,14 @@ async function spvVault(ctx: Ctx) {
     const payout = [BigInt(main.payoutSats), Buffer.from(main.recipient, "hex")]
     await call(user, "register", [...outpoint, ...payout], { deposit: BigInt(main.payoutSats) })
     await call(user, "authorize", [...outpoint, ZNN_ASSET.getBytes(), ...payout])
+
+    // Another output of the same vault, in block 103, backs another deposit.
+    const otherAdmission = await prove("admit_funding", "--txid", main.other.fundingTxidRpc)
+    await call(relayer, "admit_funding", [
+      BigInt(main.other.fundingVout), owner.address.toString(), ...admit(user).slice(2, -1), Buffer.from(otherAdmission.evidence, "hex"),
+    ], { evidence: otherAdmission.evidence, deposit: ADMISSION_FEE })
+    const otherOutpoint = [Buffer.from(main.other.fundingTxid, "hex"), BigInt(main.other.fundingVout)]
+    await call(owner, "register", [...otherOutpoint, ...payout], { deposit: BigInt(main.payoutSats) })
 
     const recording = await prove("record_bitcoin_refund", "--txid", main.refundTxidRpc)
     assert.equal(recording.method, "record_bitcoin_refund")
@@ -960,6 +988,53 @@ async function spvVault(ctx: Ctx) {
       original: main.refundBlock, block: fork.reanchorBlock, held: Number(held.globalInputIndex),
       revision: Number(reanchored.globalInputIndex),
     }))
+
+    // The other deposit's refund is in the fork's block 110. Its owner's
+    // program takes it out of the vault from here on, while the flow does the
+    // same by hand for the first. The flow kills the program once it has
+    // claimed, and starts it again. It keeps no state, so the second run finds
+    // the claim in the vault and waits for it.
+    const ownerFiles = join(work, "spv-owner")
+    await mkdir(ownerFiles, { mode: 0o700 })
+    const ownerPassword = randomBytes(32).toString("hex")
+    await writeFile(join(ownerFiles, "key.json"),
+      JSON.stringify(await new KeyFile(ownerPassword).encrypt(KeyStore.fromMnemonic(MNEMONIC))), { flag: "wx", mode: 0o600 })
+    await writeFile(join(ownerFiles, "password"), ownerPassword, { flag: "wx", mode: 0o600 })
+    await writeFile(join(ownerFiles, "refund.json"), JSON.stringify({
+      zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
+      vault: { contract, interface: `${artifact}.interface.json` },
+      key: {
+        file: join(ownerFiles, "key.json"), passwordFile: join(ownerFiles, "password"), index: OWNER_ACCOUNT,
+        address: owner.address.toString(),
+      },
+      repository: repo, bitcoin: mainNode, deposit: { txid: main.other.fundingTxidRpc, vout: main.other.fundingVout },
+      refunds: [main.other.refundTxidRpc], intervalMs: OWNER_INTERVAL_MS,
+      plasmaLimit: leastRefundPlasmaLimit(REGTEST.maxHeaders).toString(),
+    } satisfies RefundConfig), { flag: "wx", mode: 0o600 })
+    const ownerCalls: CallRecord[] = []
+    const ownerSteps: string[] = []
+    const runOwner = async (last?: string) => {
+      const child = spawn(process.execPath, ["--import", "tsx", "flows/spv-refund.ts", join(ownerFiles, "refund.json")], {
+        stdio: ["ignore", "pipe", "inherit"],
+      })
+      const ended = new Promise<[number | null, NodeJS.Signals | null]>((resolve, reject) => {
+        child.once("error", reject)
+        child.once("close", (code, signal) => resolve([code, signal]))
+      })
+      for await (const line of createInterface({ input: child.stdout })) {
+        console.log(line)
+        const { groups } = /^SPV_REFUND_(?<kind>CALL|STEP) (?<body>.*)$/.exec(line) ?? {}
+        if (groups?.kind === "STEP") ownerSteps.push((JSON.parse(groups.body) as { step: string }).step)
+        if (groups?.kind !== "CALL") continue
+        const record = JSON.parse(groups.body) as CallRecord
+        ownerCalls.push(record)
+        if (record.method === last) child.kill("SIGKILL")
+      }
+      return await ended
+    }
+    const ownerEnds = (async () => [await runOwner("claim_refund"), await runOwner()])()
+    // It is awaited once the first deposit is out.
+    ownerEnds.catch(() => undefined)
 
     const claim = await call(user, "claim_refund", [
       ...outpoint, Buffer.from(fork.reanchorBlock, "hex"), BigInt(reanchored.globalInputIndex),
@@ -1039,6 +1114,16 @@ async function spvVault(ctx: Ctx) {
       outboxId: item.outboxId, batch: Number(approved.batchId), amount: amount.toString(),
       sendHash: returned.hash.toString(), receiveHash: received.hash.toString(),
     }))
+
+    // The other depositor's program has had its deposit paid out too, for the
+    // block that the fork holds. Nobody relays that withdrawal for it but the
+    // domain's executor.
+    assert.deepEqual(await ownerEnds, [[null, "SIGKILL"], [0, null]])
+    assert.deepEqual(ownerSteps.filter((step) => step !== "wait"), ["record", "claim", "approve", "delivered"])
+    assert.deepEqual(ownerCalls.map((record) => `${record.method} ${record.status}`), [
+      "record_bitcoin_refund SUCCESS", "claim_refund SUCCESS", "approve_refund_delivery SUCCESS",
+    ])
+    assert.equal((await leaf("refund_delivery_blocks", otherOutpoint)).value, fork.other.refundBlock)
 
     // From here the standing relayer keeps the checkpoint current. Its node
     // is the flow's Bitcoin Core; a port with nothing behind it stands for a
@@ -1427,6 +1512,13 @@ async function spvVault(ctx: Ctx) {
     assert.ok(rounds.slice(0, lastDown).every((round) => round.alerts.join() === "node-2-failed"))
     assert.ok(rounds.slice(lastDown).every((round) => round.alerts.every((key) => key === "unsettled" || key === "gateway")))
 
+    // By now the domain's executor has sent the other deposit to its owner.
+    const ownerPayment = await waitFor("the other depositor's payment", 600_000, async () => {
+      const { list } = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(owner.address)
+      return list.find((block) => block.address.toString() === from && block.tokenStandard.toString() === ZNN_ZTS.toString() &&
+        BigInt(block.amount.toString()) === amount)
+    })
+
     const receipt = JSON.stringify({
       schema: 2, chainId: CHAIN_ID, domain: DOMAIN_ID, genesis, executorChain: chainId, contract,
       codeHash: vault.codeHash, wasmBytes: vault.wasmBytes, deployInput: vault.deployInput, pause, outage,
@@ -1454,6 +1546,9 @@ async function spvVault(ctx: Ctx) {
           ends: secondEnds, budget: { limit: RELAYER_GAS_PER_DAY, windowMs: DAY_MS, spent: secondSpent },
           alerts: secondRelayer.alerts, calls: secondCalls, rounds: secondRelayer.rounds,
         },
+      },
+      owner: {
+        account: owner.address.toString(), steps: ownerSteps, calls: ownerCalls, sendHash: ownerPayment.hash.toString(),
       },
       delivery: {
         claimMomentum: claimMomentum.toString(), delay: DELIVERY_DELAY.toString(),

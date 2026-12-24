@@ -9,7 +9,7 @@ from pathlib import Path
 import unittest
 
 from regtest import RegtestError
-from vault_evidence.spv_evidence import Block
+from vault_evidence.spv_evidence import Block, parse_transaction
 from withdrawal_authorization import REGTEST_GENESIS
 
 from tests import regtest_vault_spv_core as generator
@@ -117,6 +117,50 @@ class GeneratorTests(unittest.TestCase):
         fork = quietly(generator.mine_live, rpc, generator.Vault(), "fork")
         self.assertEqual(fork, {"reanchorHeight": generator.REFUND_HEIGHT + 1,
                                 "reanchorBlock": ARGUMENTS["reanchor_block"], "tip": generator.FORK_TIP})
+
+    def test_mines_another_depositors_output_and_its_refund(self):
+        class RecordingRPC(ReplayRPC):
+            """Takes any block and keeps its transactions."""
+
+            def __init__(self):
+                super().__init__()
+                self.mined = []
+
+            def call(self, method, *params):
+                if method == "generateblock":
+                    self.mined.append(params[1])
+                    return {"hash": f"{len(self.mined):064x}"}
+                height = int(params[0], 16) if params and isinstance(params[0], str) and len(params[0]) == 64 else None
+                if method == "getblockcount":
+                    return len(self.mined)
+                if method in ("getblockhash", "getbestblockhash"):
+                    height = len(self.mined) if method == "getbestblockhash" else params[0]
+                    return f"{height:064x}" if height else REGTEST_GENESIS
+                if method == "getblockheader":
+                    return {"height": height}
+                if method == "invalidateblock":
+                    del self.mined[height - 1:]
+                    return None
+                if method == "getblock" and params[1] == 1:
+                    raws = [bytes.fromhex(raw) for raw in self.mined[height - 1]]
+                    return {"tx": [parse_transaction(raw)[0].txid[::-1].hex() for raw in raws]}
+                if method == "getblock":
+                    output = {"scriptPubKey": {"hex": generator.MINER_SCRIPT.hex()}}
+                    return {"tx": [{"txid": f"{height:064x}", "vout": [output]}]}
+                return super().call(method, *params)
+
+        rpc, other = RecordingRPC(), generator.Vault(depositor=bytes(20))
+        txids = lambda height: rpc.call("getblock", f"{height:064x}", 1)["tx"]
+        main = quietly(generator.mine_live, rpc, generator.Vault(), "main", other)
+        self.assertEqual(txids(generator.FUNDING_HEIGHT), [main["fundingTxidRpc"]])
+        self.assertEqual(txids(generator.FUNDING_HEIGHT + 1), [main["other"]["fundingTxidRpc"]])
+        self.assertNotEqual(main["other"]["fundingTxidRpc"], main["fundingTxidRpc"])
+        # Only the fork confirms its refund.
+        self.assertEqual(sum(len(block) for block in rpc.mined), 3)
+        fork = quietly(generator.mine_live, rpc, generator.Vault(), "fork", other)
+        self.assertEqual(txids(generator.REFUND_HEIGHT + 1), [main["refundTxidRpc"]])
+        self.assertEqual(fork["other"]["refundHeight"], generator.REFUND_HEIGHT + 2)
+        self.assertEqual(txids(fork["other"]["refundHeight"]), [main["other"]["refundTxidRpc"]])
 
     def test_the_commitment_binds_the_chain_contract_and_depositor(self):
         chain_id, depositor = bytes(range(32)), b"\x00" + bytes(range(1, 20))
