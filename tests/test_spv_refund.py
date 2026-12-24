@@ -23,9 +23,19 @@ CLAIMED = replace(RECORDED, claim=31, claimed=300)
 
 
 class Node(FakeRPC):
-    """Also serves each block's chain work."""
+    """Also serves each block's chain work, and the refund's output as long as it is `unspent`."""
+
+    def __init__(self, chain_blocks, index=True, unspent=False):
+        super().__init__(chain_blocks, index)
+        self.unspent = unspent
 
     def call(self, method, *params, limit=None):
+        if method == "gettxout":
+            self.calls.append((method, *params))
+            holds = [height for height, block in enumerate(self.hashes, 1) if params[0] in self.txids[block]]
+            if not (self.unspent and holds and params[1:] == (0, False)):
+                return None
+            return {"bestblock": self.hashes[-1], "confirmations": len(self.hashes) - holds[0] + 1}
         answer = super().call(method, *params, limit=limit)
         if method == "getblockheader" and len(params) == 1:
             answer["chainwork"] = format(work(answer["height"]), "064x")
@@ -115,6 +125,22 @@ class DecisionTests(unittest.TestCase):
         # Once the checkpoint has passed the refund, no call has to reach the tip.
         passed = replace(tight, checkpoint=108, checkpoint_hash=ANCHOR)
         self.assertEqual(step(MAIN[:114], passed, CLAIMED).step, "approve")
+
+    def test_finds_the_refund_by_its_output_an_index_or_its_blocks(self):
+        whole = lambda rpc, verbosity: len(rpc.read(verbosity))
+        for index, unspent, scanned in ((False, True, 0), (True, False, 0), (False, False, 7)):
+            rpc = Node(MAIN[:114], index, unspent)
+            view = read_view(rpc, vault(), Deposit(funded=102), [REFUND])
+            self.assertEqual((view.refund, whole(rpc, 0), whole(rpc, 1)), ((REFUND, 108), 1, scanned))
+        # A recorded refund whose block is still there needs no search.
+        rpc = Node(MAIN[:114], False)
+        self.assertEqual(read_view(rpc, vault(), RECORDED, [OTHER]).refund, (REFUND, 108))
+        self.assertEqual(whole(rpc, 1), 0)
+        # A block that came after the tip was read shows the refund to the next round.
+        late = Node(MAIN[:108], unspent=True)
+        with mock.patch.object(late, "call", side_effect=lambda method, *params, **more:
+                               107 if method == "getblockcount" else Node.call(late, method, *params, **more)):
+            self.assertIsNone(read_view(late, vault(), Deposit(funded=102), [REFUND]).refund)
 
     def test_waits_while_the_node_does_not_follow_the_vault(self):
         self.waits(step(MAIN[:100], vault(110), RECORDED), "below the vault's checkpoint")

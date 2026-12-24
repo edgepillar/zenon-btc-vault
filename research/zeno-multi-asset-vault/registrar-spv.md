@@ -1700,9 +1700,10 @@ file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
 that the owner has signed for it. [`spv-client.ts`](spv-client.ts) holds what
 the program shares with the relayer's service: the key, reads that are proven
 against one batch's root, and calls with their receipts, in chunks where they
-are longer than one send. A node with a transaction index finds the refund at
-once. One without is asked for each block's transactions, from the tip down to
-the deposit's block.
+are longer than one send. Any Bitcoin node finds the refund as long as the
+refund's own output is unspent. Once the owner has spent it, the node needs a
+transaction index, or is asked for each block's transactions from the tip down
+to the deposit's block.
 
 [`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
 names a call only if the vault takes it in the state that it was given. Above

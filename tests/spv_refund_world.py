@@ -74,11 +74,12 @@ class CoreFixture(dict):
 
 
 class OwnerNode(Node):
-    """The owner's node, which also knows the transactions of the refund's block, with or without an index of them."""
+    """The owner's node, which also knows the transactions of the refund's block. It finds them by an index, by the
+    refund's output while that is unspent, or by reading block after block."""
 
-    def __init__(self, world, index):
+    def __init__(self, world, finds):
         super().__init__(world)
-        self.index, self.heights = index, {}
+        self.finds, self.heights = finds, {}
 
     def call(self, method, *params, limit=None):
         chain = self.world.public
@@ -86,10 +87,14 @@ class OwnerNode(Node):
             raise RegtestError("The node is down")
         while len(self.heights) <= chain.tip:
             self.heights[chain.block(len(self.heights)).hash[::-1].hex()] = len(self.heights)
-        if method == "getrawtransaction":
+        if method in ("getrawtransaction", "gettxout"):
             height, number = chain.refund or (None, 0)
             known = self.world.fixture.transactions[number][1].txid[::-1].hex()
-            if not self.index or height is None or height > self.tip or params[0] != known:
+            there = method == self.finds and height is not None and height <= self.tip and params[0] == known
+            if method == "gettxout":
+                best = chain.block(self.tip).hash[::-1].hex()
+                return {"bestblock": best, "confirmations": self.tip - height + 1} if there else None
+            if not there:
                 raise RegtestError("No such transaction")
             return {"blockhash": chain.block(height).hash[::-1].hex()}
         if method in ("getblockcount", "getblockhash"):
@@ -113,7 +118,7 @@ class RefundWorld(World):
     def __init__(self, seed, program, directory):
         super().__init__(seed, program, directory, CoreFixture())
         self.names[OWNER] = "owner"
-        self.node = OwnerNode(self, self.random.random() < 0.5)
+        self.node = OwnerNode(self, self.random.choice(["gettxout", "getrawtransaction", None]))
         self.pause_between, self.delivered, self.steps = self.random.choice([30, 60, 300]), None, []
         self.at(self.random.uniform(0, 3_600), self.confirm)
         self.at(self.random.uniform(0, 600), self.look)

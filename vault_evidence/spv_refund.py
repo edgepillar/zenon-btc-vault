@@ -245,11 +245,24 @@ def _hold(view, vault, deposit):
     return Step("hold", reason, method, deposit.revision, evidence=evidence)
 
 
+def _height_of(rpc, txid, low, tip):
+    """The height of a refund's block. As long as nobody has spent the refund's
+    one output, every node knows where it is. Otherwise a node with a
+    transaction index names the block, and one without is asked for each
+    block's transactions from the tip down to `low`."""
+    unspent = rpc.call("gettxout", txid[::-1].hex(), 0, False)
+    if unspent:
+        height = rpc.call("getblockheader", unspent["bestblock"])["height"] - unspent["confirmations"] + 1
+        if height > tip:
+            raise NotInBlocks("The refund's block came after the tip was read")
+        return height
+    return find_transaction(rpc, txid, low, tip)
+
+
 def read_view(rpc, vault, deposit, refunds):
     """What the node shows, or None while its tip is below the checkpoint. A
-    recorded refund whose block the chain still holds is there. A node with a
-    transaction index finds another at once, and one without is asked for each
-    block down from the tip to the funding's."""
+    recorded refund whose block the chain still holds is there, and another
+    one is looked for."""
     tip = rpc.call("getblockcount")
     if tip < vault.checkpoint:
         return None
@@ -260,7 +273,7 @@ def read_view(rpc, vault, deposit, refunds):
         refund = deposit.recorded, deposit.anchor_height
     for txid in () if refund else refunds:
         try:
-            refund = txid, find_transaction(rpc, txid, max(vault.first + 1, deposit.funded), tip)
+            refund = txid, _height_of(rpc, txid, max(vault.first + 1, deposit.funded), tip)
             break
         except NotInBlocks:
             continue
