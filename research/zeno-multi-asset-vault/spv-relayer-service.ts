@@ -80,6 +80,11 @@ export interface ServiceConfig {
   // so that the operator buys more before a call fails for want of it. Only
   // for a domain that keeps storage quotas.
   storageAlert?: number
+  // The operator's command for a sign of life, which the service runs after it
+  // has read the vault, at most once in everyMs. A monitor elsewhere tells the
+  // operator when the signs stop. If this machine or its network is down, no
+  // alert can.
+  heartbeat?: { command: string[]; everyMs: number }
 }
 
 function fail(message: string): never {
@@ -112,6 +117,11 @@ export function parseConfig(text: string): ServiceConfig {
   }
   if (config.storageAlert !== undefined && !isInteger(config.storageAlert, 1)) {
     fail("needs a positive number of bytes for its storage alert")
+  }
+  const { heartbeat } = config
+  if (heartbeat !== undefined && !(Array.isArray(heartbeat.command) && heartbeat.command.length > 0 &&
+    heartbeat.command.every(isText) && isInteger(heartbeat.everyMs, 1))) {
+    fail("needs a command and an interval for its heartbeat")
   }
   return config
 }
@@ -185,9 +195,14 @@ export function saveSpent(path: string, spent: GasBudget["spent"]): void {
   renameSync(`${path}.next`, path)
 }
 
-// Hands one alert to the operator's command, which must exit with 0 within
-// `timeoutMs`. A command still running then is killed.
+// Hands one alert to the operator's command.
 export async function sendAlert(command: string[], alert: Alert, timeoutMs = ALERT_TIMEOUT_MS): Promise<void> {
+  await runCommand("alert", command, JSON.stringify(alert) + "\n", timeoutMs)
+}
+
+// Runs a command of the operator's, which must exit with 0 within
+// `timeoutMs`. One that is still running then is killed.
+async function runCommand(kind: "alert" | "heartbeat", command: string[], input: string, timeoutMs: number): Promise<void> {
   const [program, ...args] = command
   const child = spawn(program, args, { stdio: ["pipe", "ignore", "inherit"] })
   let timedOut = false
@@ -201,12 +216,39 @@ export async function sendAlert(command: string[], alert: Alert, timeoutMs = ALE
       child.once("close", resolve)
       // A command that exits without reading its input closes the pipe.
       child.stdin.on("error", () => undefined)
-      child.stdin.end(JSON.stringify(alert) + "\n")
+      child.stdin.end(input)
     })
-    if (timedOut) throw new Error(`The alert command did not finish in ${timeoutMs} ms`)
-    if (code !== 0) throw new Error(`The alert command exited with ${code}`)
+    if (timedOut) throw new Error(`The ${kind} command did not finish in ${timeoutMs} ms`)
+    if (code !== 0) throw new Error(`The ${kind} command exited with ${code}`)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// Gives a sign of life through the operator's command, at most once in
+// `everyMs`. One that fails is due again at once.
+export class Heartbeat {
+  private last = Number.NEGATIVE_INFINITY
+  private running = false
+  constructor(
+    private readonly command: string[], private readonly everyMs: number, private readonly now: () => number = Date.now,
+    private readonly timeoutMs = ALERT_TIMEOUT_MS,
+  ) {}
+
+  // Returns why the command failed, if it did.
+  async beat(): Promise<string | undefined> {
+    const at = this.now()
+    if (this.running || at < this.last + this.everyMs) return undefined
+    this.running = true
+    try {
+      await runCommand("heartbeat", this.command, "", this.timeoutMs)
+      this.last = at
+      return undefined
+    } catch (error) {
+      return message(error)
+    } finally {
+      this.running = false
+    }
   }
 }
 
@@ -402,11 +444,18 @@ async function service(configPath: string): Promise<void> {
       }))
     }
   }
+  const { heartbeat } = config
+  const heart = heartbeat === undefined ? undefined : new Heartbeat(heartbeat.command, heartbeat.everyMs)
   const io: RelayerIO = {
-    // Each round first tries the alerts that are still pending.
+    // Each round first tries the alerts that are still pending. A sign of life
+    // does not hold it up.
     view: async () => {
       if (outbox.pending.length > 0) await deliver()
-      return await view()
+      const seen = await view()
+      void heart?.beat().then((error) => {
+        if (error !== undefined) console.log("SPV_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
+      })
+      return seen
     },
     decide, submit,
     waitForMomentum: async (at, timeoutMs) => {

@@ -575,6 +575,8 @@ async function spvVault(ctx: Ctx) {
       intervalMs: service.intervalMs, lagAlert: 3, plasmaLimit: RELAYER_PLASMA_LIMIT.toString(),
       budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(service.files, "budget.json") },
       alert: ["python3", "-I", "-B", alertCommand, service.webhook], storageAlert: STORAGE_ALERT,
+      // A line in a file stands for a monitor elsewhere.
+      heartbeat: { command: ["sh", "-c", 'echo alive >> "$0"', join(service.files, "alive")], everyMs: 60_000 },
     }
     await writeFile(service.config, JSON.stringify(config), { mode: 0o600 })
   }
@@ -1504,6 +1506,11 @@ async function spvVault(ctx: Ctx) {
       round.alerts.join() === (round.storageLeft < STORAGE_ALERT ? "storage,funds" : "funds")))
     assert.ok(secondRelayer.rounds.slice(clearedAt).every((round) =>
       round.alerts.length === 0 && round.storageLeft !== undefined && round.storageLeft >= STORAGE_ALERT))
+    // Each instance gave a sign of life about every minute while it ran.
+    for (const [service, least] of [[firstRelayer, 20], [secondRelayer, 10]] as const) {
+      const signs = (await readFile(join(service.files, "alive"), "utf8")).split("\n").length - 1
+      assert.ok(signs >= least, `${service.unit} gave ${signs} signs of life`)
+    }
     // The first vault kept more quota than the alert asks for in every round.
     const firstQuota = await quotaOf(contract)
     assert.ok(firstRelayer.rounds.every((round) => round.storageLeft !== undefined && round.storageLeft >= STORAGE_ALERT))
