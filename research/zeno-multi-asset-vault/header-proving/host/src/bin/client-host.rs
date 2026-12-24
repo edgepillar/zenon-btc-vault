@@ -91,11 +91,12 @@ impl Domain {
         self.client = LightClient::open(self.rules, before.clone()).expect("a client");
         let mut relayed = Vec::new();
         if let Some(first) = headers.first() {
+            let height = self.client.tip().height;
             let parent: Hash = first[4..36].try_into().expect("32 bytes");
             let records: Vec<u8> = headers.iter().flat_map(compact_header).collect();
-            let taken = self.client.relay(&parent, &records, now);
+            let taken = self.client.relay(height, &parent, &records, now);
             taken.expect("headers that the client takes");
-            relayed = [&parent[..], &records].concat();
+            relayed = [&height.to_be_bytes()[..], &parent, &records].concat();
         } else {
             self.client.tick(now);
         }

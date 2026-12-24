@@ -88,11 +88,13 @@ impl Relayed {
         Self { client, now }
     }
 
-    fn relay(&mut self, header: &Header) {
+    fn relay(&mut self, height: u32, header: &Header) {
         self.now.height += 1;
         let parent = header[4..36].try_into().unwrap();
         let record = compact_header(header);
-        self.client.relay(&parent, &record, self.now).unwrap();
+        self.client
+            .relay(height - 1, &parent, &record, self.now)
+            .unwrap();
     }
 
     /// Whether the best chain ends with `branch`, all of it above the root.
@@ -115,22 +117,24 @@ fn the_client_takes_the_side_that_mainnet_took() {
         // The losing branch arrives first and leads until the other has more
         // work. Then the count of its depth starts anew.
         let mut relayed = Relayed::new(fork);
-        for header in &fork.stale {
-            relayed.relay(header);
+        for (height, header) in (first..).zip(&fork.stale) {
+            relayed.relay(height, header);
         }
-        for header in &fork.main[..length] {
-            relayed.relay(header);
+        for (height, header) in (first..).zip(&fork.main[..length]) {
+            relayed.relay(height, header);
             assert!(relayed.follows(fork, &fork.stale));
         }
         let waited = Some(Depth::For(2 * length as u64 - 1));
         assert_eq!(relayed.client.deep_for(first, 1), waited);
-        relayed.relay(&fork.main[length]);
+        relayed.relay(first + length as u32, &fork.main[length]);
         assert!(relayed.follows(fork, &fork.main));
         assert_eq!(relayed.client.deep_for(first, 1), Some(Depth::For(0)));
         // The other way round nothing changes.
         let mut relayed = Relayed::new(fork);
-        for header in fork.main.iter().chain(&fork.stale) {
-            relayed.relay(header);
+        for branch in [&fork.main, &fork.stale] {
+            for (height, header) in (first..).zip(branch) {
+                relayed.relay(height, header);
+            }
         }
         assert!(relayed.follows(fork, &fork.main));
         let waited = Some(Depth::For(2 * length as u64));

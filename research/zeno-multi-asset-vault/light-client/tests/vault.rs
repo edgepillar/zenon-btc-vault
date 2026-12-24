@@ -146,7 +146,8 @@ impl Domain {
     fn relay(&mut self, chain: &Chain, height: u32) -> Result<(), Refusal> {
         let headers = chain.headers_after(height);
         let parent = headers[4..36].try_into().unwrap();
-        self.bitcoin.relay(&parent, &compact(&headers), self.now())
+        self.bitcoin
+            .relay(height, &parent, &compact(&headers), self.now())
     }
 
     fn admit(&mut self, chain: &Chain, funding: &Transaction) -> Result<(), Refused> {

@@ -58,7 +58,12 @@ fn branch(from: &Mined, blocks: usize, random: &mut Random) -> Vec<Mined> {
 }
 
 fn relay(client: &mut Client, blocks: &[Mined], now: Momentum) -> Result<(), Refusal> {
-    client.relay(&blocks[0].parent, &records(blocks), now)
+    client.relay(
+        blocks[0].height - 1,
+        &blocks[0].parent,
+        &records(blocks),
+        now,
+    )
 }
 
 /// Lets the time pass as on a chain where inputs arrive all the time.
@@ -166,7 +171,7 @@ fn a_refused_stretch_changes_nothing() {
     relay(&mut client, &blocks[..3], after(0)).unwrap();
     let again = relay(&mut client, &blocks[1..3], after(0));
     assert_eq!(again, Err(Refusal::NothingNew));
-    let empty = client.relay(&genesis.hash, &[], after(0));
+    let empty = client.relay(0, &genesis.hash, &[], after(0));
     assert_eq!(empty, Err(Refusal::NothingNew));
 }
 
@@ -217,7 +222,7 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
     for (height, header) in &blocks[2..12] {
         assert_eq!(client.deep_for(first, 7), None, "below {height}");
         client
-            .relay(&parent, &compact_header(header), now(0))
+            .relay(*height - 1, &parent, &compact_header(header), now(0))
             .unwrap();
         parent = header_hash(header);
     }
@@ -229,6 +234,24 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
     client.tick(now(2));
     assert_eq!(client.root().height, first + 3);
     assert_eq!(client.tip().height, first + 9);
+}
+
+#[test]
+fn a_parent_lies_at_its_height() {
+    let mut random = Random::new(8);
+    let (mut client, genesis) = client();
+    let (best, other) = (
+        branch(&genesis, 3, &mut random),
+        branch(&genesis, 2, &mut random),
+    );
+    relay(&mut client, &best, after(0)).unwrap();
+    relay(&mut client, &other, after(0)).unwrap();
+    let block = branch(&other[0], 1, &mut random);
+    let mut attempt = |height| client.relay(height, &other[0].hash, &records(&block), after(0));
+    for height in [0, 2, 3, 4, u32::MAX] {
+        assert_eq!(attempt(height), Err(Refusal::UnknownParent));
+    }
+    assert_eq!(attempt(1), Ok(()));
 }
 
 #[test]
@@ -294,33 +317,40 @@ fn a_client_with_a_later_root_keeps_the_same_bounds() {
 /// A proof has to show every value that an input touches, which costs more
 /// than the header itself.
 #[test]
-fn an_ordinary_block_touches_eight_values_at_any_depth() {
+fn an_ordinary_block_touches_five_values_at_any_depth() {
     for depth in [6, 60, 576] {
         let mut random = Random::new(u64::from(depth));
         let (mut client, genesis) = client_with(depth);
         let blocks = branch(&genesis, depth as usize + 30, &mut random);
+        let rules = Rules {
+            network: Network::Regtest,
+            depth,
+            delay: DELAY,
+            patience: PATIENCE,
+        };
         let (first, later) = blocks.split_at(depth as usize + 10);
         relay(&mut client, first, after(0)).unwrap();
         for (index, block) in later.iter().enumerate() {
             let momentum = PATIENCE * (index as u64 + 1);
             let store = client.store().afresh();
-            let rules = Rules {
-                network: Network::Regtest,
-                depth,
-                delay: DELAY,
-                patience: PATIENCE,
-            };
             client = LightClient::open(rules, store).unwrap();
             let root = client.root().height;
             relay(&mut client, &[*block], after(momentum)).unwrap();
             // From the seventh on, each block moves the root by one.
             if index > 6 {
                 assert_eq!(client.root().height, root + 1);
-                // The head, the new block and its parent, the levels of the
-                // new block, of the two that made one deep enough and of the
-                // new root, and the new root's block.
-                assert_eq!(client.store().touched(), (8, 5), "depth {depth}");
+                // The head, the new height, the new root's, and those of the
+                // two blocks that made one deep enough.
+                assert_eq!(client.store().touched(), (5, 3), "depth {depth}");
             }
         }
+        // To ask for a block takes the head, its height and the one of the
+        // block that made it deep enough.
+        let store = client.store().afresh();
+        let client = LightClient::open(rules, store).unwrap();
+        let height = client.tip().height - 5;
+        assert!(client.hash_at(height).is_some());
+        assert!(client.deep_for(height, 3).is_some());
+        assert_eq!(client.store().touched(), (3, 0), "depth {depth}");
     }
 }
