@@ -938,7 +938,10 @@ running. A [test](../../tests/light_vault_world.py) runs it against the contract
 in random worlds with a miner who forges a refund, pauses of Settlement, a node
 that lags and calls by strangers. The forger was paid only where the miner's
 branch had led for the contract's whole delay, less the time that the relayer
-needs. No program sends these calls to a domain yet.
+needs. It also reads from the vault's storage how deep a block lies, and for how
+long, as the contract does: in every refund that the worlds ask for, the
+contract pays exactly when that reading says so. No program sends these calls to
+a domain yet.
 
 Under the new table the runtime charges for the contract's quota leaf after the
 call, and the input's gas has to cover that as well. Where many branches have

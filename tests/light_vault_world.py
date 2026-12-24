@@ -17,7 +17,7 @@ from pathlib import Path
 from random import Random
 
 from tests.spv_vault_world import OWNER, RELAYER, STRANGER, Branch, Fixture, Vault, end
-from vault_evidence.light_relayer import HEAD, Action, Client, Missing, Rules, decide, shared
+from vault_evidence.light_relayer import FINAL, HEAD, Action, Client, Missing, Rules, decide, shared
 from vault_evidence.spv_evidence import final_evidence
 
 # The contract's rules on regtest. A refund waits for so many blocks and for the delay.
@@ -26,8 +26,8 @@ DELAY, REFUND_DEPTH, KEPT = 60, 7, 8
 # A block comes every ten minutes.
 BLOCK = 60
 INPUT_GAS = 2_000_000
-# The contract's error for headers that the client has already.
-NOTHING_NEW = 6
+# The contract's errors for headers that the client has already, and for a block that is not deep enough.
+NOTHING_NEW, TOO_EARLY = 6, 7
 
 
 class LightVault(Vault):
@@ -71,6 +71,8 @@ class World:
         self.ahead = []
         self.longest, self.running, self.mining = 0, 0, True
         self.story = []
+        # Whether the client held each refund's block, and whether deep enough for long enough.
+        self.refunds = []
 
     @property
     def now(self):
@@ -107,7 +109,17 @@ class World:
         if top > client.tip.height:
             return None
         proof = final_evidence(top, chain.headers(height, top), height.to_bytes(4, "big") + witness)
-        return self.call(OWNER, "refund", self.vault.txid + bytes(4), proof)
+        # The contract pays exactly when the client in its storage, read here, holds the block deep enough for long
+        # enough.
+        held, deep = self.read(lambda client: (client.hash_at(height) == chain.block(height).hash,
+                                               client.deep_for(height, REFUND_DEPTH)))
+        settled = deep == FINAL or deep is not None and deep >= DELAY
+        receipt = self.call(OWNER, "refund", self.vault.txid + bytes(4), proof)
+        self.refunds.append((held, settled))
+        assert (receipt["status"] == "SUCCESS") == (held and settled), (held, deep, receipt)
+        if held and not settled:
+            assert receipt["abortCode"] == TOO_EARLY, receipt
+        return receipt
 
     def blocks(self):
         """What the miners find in one Momentum."""
@@ -281,7 +293,8 @@ def main():
         print(f"LIGHT world {seed}: a miner with {world.share}, {world.pauses} pauses, {world.public.tip} blocks, "
               f"the {'forger' if world.forged else 'owner'} was paid, {len(world.gas)} calls of the relayer with "
               f"{sum(world.gas) / 1e6 / days:.0f} M gas a day and {max(world.gas) / 1e6:.2f} M at most, "
-              f"behind for {world.longest} Momentums at most", flush=True)
+              f"behind for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
+              f"{sum(held and not settled for held, settled in world.refunds)} too early", flush=True)
 
 
 if __name__ == "__main__":

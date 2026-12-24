@@ -13,7 +13,7 @@ from unittest.mock import patch
 from regtest import RegtestError
 from tests.test_spv_evidence import CORE_CHAIN, MAIN
 from vault_evidence import light_relayer
-from vault_evidence.light_relayer import Client, Missing, Rules, decide, level_key, shared
+from vault_evidence.light_relayer import FINAL, Client, Missing, Rules, decide, level_key, shared
 from vault_evidence.spv_evidence import Chain, Header, compact, tx_proof, witness_proof
 
 RAW = [bytes.fromhex(line.split(" ", 1)[1]) for line in CORE_CHAIN.read_text(encoding="ascii").splitlines()
@@ -57,7 +57,8 @@ def work(node, height):
 
 
 def place(node, height):
-    return node.hash(height) + pack(">4I", height, 0, 0, 0) + work(node, height).to_bytes(32, "big") + bytes(40)
+    bits = node.header(height)[72:76][::-1]
+    return node.hash(height) + pack(">I", height) + bits + bytes(8) + work(node, height).to_bytes(32, "big") + bytes(40)
 
 
 def storage(best, *others, root=0, last=0):
@@ -69,6 +70,24 @@ def storage(best, *others, root=0, last=0):
             if chain.hash(height) not in level:
                 values[level_key(height)] = level + record
     return values
+
+
+def learned(best, other, fork, clock):
+    """What a client stores that learned of block `h` of `best` at the clock's time 10·h, and then of `other`, which
+    leaves it after block `fork`, at 10·h + 5. The best chain is the one with more work."""
+    if work(other, other.height) > work(best, best.height):
+        best, other = other, best
+    line, side = pack(">II", 0, 0), pack(">II", fork + 1, 0 if fork + 1 > best.height else 1)
+    head = place(best, 0) + place(best, best.height) + pack(">QQ", clock, 0) + pack(">I", 0) + line + pack(">Q", 0)
+    values = {}
+    for chain, own, at in ((best, line, 0), (other, side, 5)):
+        for height in range(1, chain.height + 1):
+            record = values.get(level_key(height), b"")
+            if chain.hash(height) not in record:
+                mine = line if height <= fork else own
+                parent = line if height <= fork + 1 else own
+                values[level_key(height)] = record + place(chain, height) + mine + parent + pack(">Q", 10 * height + at)
+    return {b"head": head, **values}
 
 
 def asked(values, node, rules=RULES, momentum=0, sent=None):
@@ -269,6 +288,22 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(coinbase, MAIN[107].transactions[0].stripped)
         sized = pack(">H", len(coinbase)) + coinbase
         self.assertEqual((proof.count(sized), without), (1, proof.replace(sized, bytes(2))))
+
+    def test_it_reads_how_deep_a_block_is_for_how_long(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 400))
+        # Block 8 makes block 5 four deep, and came at 80.
+        self.assertEqual((client.deep_for(5, 4), client.deep_for(5, 1), client.deep_for(0, 9)), (320, 350, FINAL))
+        self.assertEqual((client.deep_for(27, 4), client.deep_for(28, 4), client.hash_at(12)), (100, None, chain.hash(12)))
+        # Below the root's difficulty a block needs more blocks on it: here twice as many.
+        easy = grow(Node([block(bytes(32), HARD)]), 30)
+        client = Client(learned(easy, Node(easy.blocks[:1]), 0, 400))
+        self.assertEqual((client.deep_for(5, 4), client.deep_for(9, 6)), (400 - 120, 400 - 200))
+        # A branch with more work leads, and its own blocks count from when the client learned of them.
+        side = grow(chain, 6, bits=HARD, at=24)
+        client = Client(learned(chain, side, 24, 400))
+        self.assertEqual((client.hash_at(25), client.hash_at(30)), (side.hash(25), side.hash(30)))
+        self.assertEqual((client.deep_for(25, 2), client.deep_for(20, 4)), (400 - 260, 400 - 230))
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):

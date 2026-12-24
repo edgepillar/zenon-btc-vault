@@ -21,6 +21,9 @@ block of the node's chain that the client has. Whatever it has of a chain it has
 Each look may need another value of the vault's storage. `decide` raises `Missing` for one that it was not given, so
 that a caller who reads proven values one by one can fetch it and ask again.
 
+`Client.deep_for` reads how deep a block lies in the client's best chain, and for how many Momentums, as the contract's
+`deep_for` does, so a depositor knows when a call will be paid.
+
 A call shows in the proven state only once its batch has reached Settlement. A relayer that has more to send does not
 wait for that: it says which block it has sent last and at which Momentum, and the next piece goes on from there.
 """
@@ -40,11 +43,18 @@ from vault_evidence.spv_evidence import (
 from vault_evidence.spv_relayer import block_work
 
 HEAD = b"head"
-PLACE_SIZE, BLOCK_SIZE = 120, 144
+PLACE_SIZE, BLOCK_SIZE, PART_SIZE = 120, 144, 20
+# What `deep_for` answers for a block up to the root.
+FINAL = "final"
 
 
 def level_key(height):
     return b"level/" + height.to_bytes(4, "big")
+
+
+def bits_work(bits):
+    """The work of a block with these bits, as the contract counts it."""
+    return block_work(bytes(72) + bits.to_bytes(4, "little") + bytes(4))
 
 
 class Missing(LookupError):
@@ -99,7 +109,64 @@ class Client:
         head = self.value(HEAD)
         require(head is not None and len(head) >= 2 * PLACE_SIZE + 16, "The vault holds no light client yet")
         self.root, self.tip = Place.read(head), Place.read(head, PLACE_SIZE)
+        self.root_bits = unpack_from(">I", head, 36)[0]
         self.clock, self.last = unpack_from(">QQ", head, 2 * PLACE_SIZE)
+        # The best chain from the root up, in parts that each lie in one line: (from, line, since).
+        rest = head[2 * PLACE_SIZE + 16:]
+        self.parts = [(unpack_from(">I", rest, at)[0], unpack_from(">II", rest, at + 4),
+                       unpack_from(">Q", rest, at + 12)[0]) for at in range(0, len(rest), PART_SIZE)]
+
+    def best(self, height):
+        """The best chain's block above the root at `height`, its work and its bits, and the clock's time when it joined
+        that chain, as the contract's `best` reads them."""
+        part = next((part for part in reversed(self.parts) if part[0] <= height), None)
+        if part is None:
+            return None
+        level = self.value(level_key(height)) or b""
+        for at in range(0, len(level), BLOCK_SIZE):
+            if unpack_from(">II", level, at + PLACE_SIZE) == part[1]:
+                place = Place.read(level, at)
+                since = unpack_from(">Q", level, at + PLACE_SIZE + 16)[0]
+                return place, unpack_from(">I", level, at + 36)[0], max(since, part[2])
+        return None
+
+    def hash_at(self, height):
+        """The hash of the best chain's block at `height`, if the client has it."""
+        if height == self.root.height:
+            return self.root.hash
+        if height < self.root.height:
+            kept = self.value(level_key(height))
+            return kept if kept is not None and len(kept) == 32 else None
+        found = self.best(height)
+        return None if found is None else found[0].hash
+
+    def deep_for(self, height, depth):
+        """For how many Momentums of the clock the best chain has held the block at `height` with as many blocks on it
+        as make it `depth` deep, and the work of as many at the root's difficulty. FINAL up to the root, and None if it
+        is not so deep. The contract's `deep_for` answers the same."""
+        root, tip = self.root, self.tip
+        if height <= root.height:
+            return FINAL
+        if height == root.height + 1:
+            before = root.work
+        else:
+            found = self.best(height)
+            if found is None:
+                return None
+            place, bits, _ = found
+            before = place.work - bits_work(bits)
+        goal, top = before + depth * bits_work(self.root_bits), height + max(depth, 1) - 1
+        if tip.height < top or tip.work < goal:
+            return None
+        # Work only grows along the chain, so the lowest block from `top` on that has the goal's work tells since when.
+        low, high = top, tip.height
+        while low < high:
+            middle = (low + high) // 2
+            if self.best(middle)[0].work < goal:
+                low = middle + 1
+            else:
+                high = middle
+        return self.clock - self.best(low)[2]
 
     def value(self, key):
         if key not in self.values:
