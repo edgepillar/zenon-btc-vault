@@ -338,6 +338,7 @@ def mine_live(rpc, vault, stage, other=None):
             "recipient": RECIPIENT.hex(),
             "outputKey": vault.output_key.hex(),
             "refundKey": vault.refund_key.hex(),
+            "cooperativeKey": xonly(vault.internal).hex(),
             "commitment": vault.commitment().hex(),
             "refundTxidRpc": refund.txid()[::-1].hex(),
             "fundingHeight": FUNDING_HEIGHT,
@@ -349,7 +350,7 @@ def mine_live(rpc, vault, stage, other=None):
             require(contains(rpc, main[FUNDING_HEIGHT], second), "Expected the other funding one block later")
             result["other"] = {
                 "fundingTxid": second.txid().hex(), "fundingTxidRpc": second.txid()[::-1].hex(), "fundingVout": 0,
-                "refundTxidRpc": other.refund(second).txid()[::-1].hex(),
+                "refundTxidRpc": other.refund(second).txid()[::-1].hex(), "commitment": other.commitment().hex(),
             }
     else:
         require(rpc.call("getblockcount") == MAIN_TIP, "Expected the main branch's tip")

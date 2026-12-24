@@ -1,7 +1,7 @@
 // What the vault's programs share: the common parts of their configuration,
 // the key that they sign with, reads of the vault's state that are proven
 // against a batch's root, and calls with their receipts. The standing relayer
-// (spv-relayer-service.ts) and the depositor's refund (spv-refund.ts) use it.
+// (spv-relayer-service.ts) and the owner's programs (spv-owner.ts) use it.
 import { execFile } from "node:child_process"
 import { readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
@@ -12,7 +12,7 @@ import {
 } from "zeno-client"
 import {
   Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair, type SettlementDomainInfo,
-  type SettlementPauseState,
+  type SettlementPauseState, type TokenStandard,
 } from "znn-typescript-sdk"
 import { accountNode, AccountPublisher, type AccountNode } from "./spv-account.js"
 import { RevertedCall, type DomainView } from "./spv-relayer.js"
@@ -257,6 +257,12 @@ export interface ClientOptions {
   needsQuota?: boolean
 }
 
+// What a call hands over to the vault.
+export interface Attached {
+  token: TokenStandard
+  amount: bigint
+}
+
 export class VaultClient {
   readonly zenon = Zenon.getInstance()
   // Whether the operator runs an executor beside this program.
@@ -364,6 +370,20 @@ export class VaultClient {
     }
   }
 
+  // The hash of the contract's module as it was deployed, and whether nobody
+  // can change it, proven like the state.
+  async module(): Promise<{ codeHash: string | null; immutable: boolean }> {
+    const { contracts } = await this.source("latest")
+    const { result } = proven(await retried(() => contracts.contract(this.options.contract, "latest")), 5, "the module")
+    return { codeHash: result.sourceCodeHash, immutable: result.upgradePolicy === "IMMUTABLE" }
+  }
+
+  // The chain ID that the domain's gateway names.
+  async chain(): Promise<string | null> {
+    const { gateway } = await this.source("latest")
+    return (await gateway.chainInfo(this.options.zenon.domainId)).unverified.chain_id
+  }
+
   // Once published, a block is waited for even when the program is told to
   // stop, so a call's record is complete.
   async settle<T>(what: string, poll: () => Promise<T | undefined>): Promise<T> {
@@ -394,10 +414,13 @@ export class VaultClient {
   // eight hours. It receives the blocks of one account in their order, so the
   // chunks that it holds are the first ones, and a try after one that failed
   // sends only the rest. The finalize pays the payload's fee in ZNN.
-  private async publishCall(data: Uint8Array): Promise<Hash> {
+  private async publishCall(data: Uint8Array, attached?: Attached): Promise<Hash> {
     const { zenon: { domainId }, plasmaLimit, key } = this.options
     const api = this.zenon.embedded.settlement
-    if (data.length <= settlement.MaxCallPayload) return await this.publish(api.callL2(domainId, this.contractId, plasmaLimit, data))
+    if (data.length <= settlement.MaxCallPayload) {
+      return await this.publish(api.callL2(domainId, this.contractId, plasmaLimit, data, attached?.token, attached?.amount))
+    }
+    if (attached !== undefined) throw new Error("A payload in chunks carries no deposit")
     const prices = await api.getPeripheryConfig()
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(data, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
@@ -421,12 +444,15 @@ export class VaultClient {
   // Sends a call of the vault, requires Settlement to accept it, and returns
   // its record once an executor has included it. `evidence` is the length of
   // the argument that proves something. A call that the vault reverted throws
-  // after `log` has its record, since it still spent its gas.
-  async call(method: string, args: Args, evidence: number, log: (record: CallRecord) => void): Promise<CallRecord> {
+  // after `log` has its record, since it still spent its gas. What such a call
+  // handed over comes back through the domain's outbox.
+  async call(
+    method: string, args: Args, evidence: number, log: (record: CallRecord) => void, attached?: Attached,
+  ): Promise<CallRecord> {
     const { contract, iface, key } = this.options
     const { ledger } = this.zenon
     const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
-    const hash = await this.publishCall(data)
+    const hash = await this.publishCall(data, attached)
     const receive = await this.settle(`the receive of ${hash}`, async () =>
       (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined)
     const confirmed = await this.settle(`the confirmation of ${receive.hash}`, async () => {
