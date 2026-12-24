@@ -32,7 +32,7 @@ public chain outgrew them within a day's pause.
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
-| Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/src/lib.rs) |
+| Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -734,8 +734,9 @@ Three changes could help, and none of them is the vault's to make:
   or the runtime checks for the contract.
 
 The light client is the way with room to spare, and what this note works out
-goes with it. [`light-client`](light-client/src/lib.rs) is a prototype on the
-vault's verifier. It is no part of Zeno, and no domain runs it.
+goes with it. [`light-client`](light-client/README.md) is a prototype on the
+vault's verifier. Its page lists the rules that have to hold, with their code and
+tests. It is no part of Zeno, and no domain runs it.
 
 Anyone relays headers to it, and it checks each one once. It keeps every known
 block above its root, on whichever branch, so a heavier branch may arrive in
@@ -2325,7 +2326,7 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   Zeno's specification allows such domains on test networks only. On a
   [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
   headers would fit a call. The vault can go there once the domain's runtime
-  follows Bitcoin itself. The [prototype](light-client/src/lib.rs) of a light
+  follows Bitcoin itself. The [prototype](light-client/README.md) of a light
   client shows that this fits, on the vault's verifier, but it is no part of
   Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
