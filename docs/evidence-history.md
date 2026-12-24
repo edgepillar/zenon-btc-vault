@@ -743,6 +743,11 @@ once it kept the hash of every eighth final block.
 [2026-12-24 light client hashes manifest](manifests/evidence-archive-manifest-2026-12-24-light-client-kept.json) ·
 [2026-12-24 light client hashes checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-client-kept)
 
+A fifty-eighth added the log of the devnet run of the vault on a light client,
+whose relayer ran as a process of its own.
+[2026-12-24 light vault devnet manifest](manifests/evidence-archive-manifest-2026-12-24-light-vault-devnet.json) ·
+[2026-12-24 light vault devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-light-vault-devnet)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
