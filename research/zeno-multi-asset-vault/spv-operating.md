@@ -1,0 +1,147 @@
+# Running the SPV-checked vault
+
+This page is for someone who wants to run the
+[SPV-checked vault](contract-spv/src/lib.rs) on a network of their own: how to
+prepare a deployment, how to keep its relayer going, what each alert asks for,
+and how an owner gets a refund. The [design note](registrar-spv.md) gives the
+reasons.
+
+The vault is a research prototype without an independent audit. Its programs
+have run on isolated devnets with regtest coins. Do not put real funds into it.
+
+## Who runs what
+
+| Who | Program | What depends on it |
+| --- | --- | --- |
+| At least one relayer | [`spv-relayer-service.ts`](spv-relayer-service.ts) under systemd | Every deposit. The vault believes the heaviest chain that anyone shows it, so somebody honest has to show it the public one in time |
+| Each owner of a deposit | [`spv-refund.ts`](spv-refund.ts), once the bitcoin has gone back | That owner's refund |
+| Anyone | None | A funding can be admitted, and storage quota bought, from any account |
+
+Several relayers can serve one vault without knowing each other. If another one
+is faster, a relayer's call may revert, and it goes on without an alert.
+
+## Before a deployment
+
+1. Choose the constants of the module.
+   [Mainnet parameters](registrar-spv.md#mainnet-parameters) says what each has
+   to cover. The repository plays mainnet's own blocks against a vault that
+   takes 1,700 headers in a call, with a checkpoint 576 blocks deep, a
+   checkpoint delay of 360 Momentums and a proposal life of 720.
+2. Pin a recent block as the first checkpoint.
+   [`checkpoint_pin.rs`](vault-spv/examples/checkpoint_pin.rs) derives the
+   constants from the real headers. Take the height and the chain work from a
+   node that you trust.
+3. Build the module with [`check.sh`](contract-spv/check.sh), which also runs
+   its tests. Let somebody else build it too and compare the hash.
+4. Deploy it with the immutable policy. Its contract ID is part of every
+   funding, so nothing moves to another deployment later.
+5. Buy storage quota for it: about 105 KB for a year of checkpoint hashes, and
+   704 bytes for each deposit, besides what refunds take.
+
+## The relayer
+
+[`spv-relayer@.service`](spv-relayer@.service) is a systemd template with one
+instance for each vault. Its comments say how to install it, encrypt the key's
+password and the webhook's token, and check a configuration before it runs. A
+configuration for the vault above:
+
+```json
+{
+  "zenon": {
+    "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "executor": "http://127.0.0.1:36004",
+    "chainId": 1, "domainId": 1
+  },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "interface": "/opt/spv-relayer/multi_asset_vault_spv.interface.json", "firstCheckpoint": 979560,
+    "parameters": { "maxHeaders": 1700, "depth": 576, "delay": 360, "life": 720 }
+  },
+  "key": {
+    "file": "/etc/spv-relayer/first/key.json", "passwordCredential": "relayer-password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": [
+    { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+    { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
+  ],
+  "refresh": 48, "intervalMs": 60000, "lagAlert": 3, "plasmaLimit": "92100000",
+  "budget": { "gasPerDay": 400000000, "state": "/var/lib/spv-relayer/first/budget.json" },
+  "alert": [
+    "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/first/webhook.json"
+  ],
+  "storageAlert": 8640
+}
+```
+
+- **Its account.** Only this process may use it. Calls in chunks cost ZNN, and
+  one chunk needs the plasma of 514 fused QSR. Fuse a little more than that, and
+  send ZNN to the account. The service receives it by itself.
+- **Its Bitcoin nodes.** Use at least two that find their peers in different
+  ways. The relayer follows the heaviest chain that holds the vault's checkpoint
+  and says which node differs.
+- **An executor of your own** is optional. With one the relayer sees calls while
+  nobody settles the domain, and answers in time. Its configuration has to name
+  a pillar that does not settle this domain, or it halts at the first batch that
+  was cut otherwise.
+- **Its budget** bounds what a day may cost, about 200 million gas at a depth of
+  576 blocks. A spent budget never holds back an answer to a foreign chain.
+
+## What each alert asks for
+
+An alert is posted once when it begins and once when it ends.
+
+| Alert | What it says | What to do |
+| --- | --- | --- |
+| `behind` | The vault has seen a chain at least as heavy as the node's | Act within the checkpoint delay. See whether your nodes are up to date. If they are, somebody shows the vault a private branch, and every relayer has to stay up until the public chain outweighs it |
+| `disconnected` | No node's chain holds the vault's checkpoint | Compare the checkpoint with other nodes. If yours are wrong, repair them. If the vault is, its checkpoint is on another branch for good, and nobody should deposit any more |
+| `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
+| `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
+| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can |
+| `quota` | The next call needs more quota than the vault has | Buy quota now. Until then the relayer only shows its chain, and the checkpoint soon stands still |
+| `paused` | Settlement does not take calls, or none in chunks | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
+| `unsettled` | Inputs have waited for a batch for a whole checkpoint delay | The domain's executor is down. Without an executor of your own the relayer is blind until it is back |
+| `executor` | Your own executor is down, behind or stands still | Read its log. If it halted at a batch, remove its data and let it start over, under another pillar's name |
+| `gateway` | The domain's gateway shows no state | The relayer goes on with your own executor. Tell the domain's operator |
+| `funds` | The relayer's ZNN pays for fewer than 20 of its longest calls | Send ZNN to the account that the alert names |
+| `plasma` | The relayer's fused QSR does not cover one block of its longest call | Fuse QSR for the account that the alert names |
+| `round-failed` | A round failed, with the reason | The service tries again after its interval. If it stays, read the reason |
+| `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
+
+## An owner's refund
+
+An owner whose payout did not come takes the bitcoin back with its CSV refund.
+Then this program gets the deposit from the vault:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "interface": "multi_asset_vault_spv.interface.json", "firstCheckpoint": 979560,
+    "parameters": {
+      "maxHeaders": 1700, "depth": 576, "confirmations": 7, "deliveryDelay": 360, "claimLife": 720, "moveDelay": 60
+    }
+  },
+  "key": {
+    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "deposit": { "txid": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd", "vout": 0 },
+  "refunds": ["efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"],
+  "intervalMs": 60000, "plasmaLimit": "95100000"
+}
+```
+
+Start it with `tsx spv-refund.ts refund.json` before or after the refund has
+confirmed, and let it run until it ends. It says what it waits for. It can be
+stopped and started again at any time. If a refund was replaced by one with a
+higher fee, name both. Once the vault has paid, the domain's executor sends the
+deposit on to the owner's account after the domain's withdrawal delay, and the
+owner receives it there with any wallet.
+
+The owner's account needs plasma for its calls, and ZNN while the refund lies
+far above the checkpoint, since long calls go in chunks. Once the checkpoint has
+passed the refund, the calls are short and no longer depend on the relayer.

@@ -26,6 +26,7 @@ public chain outgrew them within a day's pause.
 | Part | Path |
 | --- | --- |
 | Guide for reviewers | [`spv-review-guide.md`](spv-review-guide.md) |
+| Running a vault, its relayer and a refund | [`spv-operating.md`](spv-operating.md) |
 | Allocation-free verifier | [`vault-spv`](vault-spv/src/lib.rs) |
 | Verifier tests | [`vault-spv/tests`](vault-spv/tests) |
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
