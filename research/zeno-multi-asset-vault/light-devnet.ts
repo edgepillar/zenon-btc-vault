@@ -20,6 +20,7 @@ import {
   IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, stageChunked, track, user, verified, type Ctx,
   type Tracked,
 } from "./lib.js"
+import { retried } from "./spv-client.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
@@ -198,7 +199,8 @@ async function lightVault(ctx: Ctx) {
   const open = async () => {
     let at: Tag = "latest"
     return async (key: string): Promise<string | null> => {
-      const read = await ctx.contracts.storage(contract, key, at)
+      // The gateway and the node can be a batch apart, which passes.
+      const read = await retried(() => ctx.contracts.storage(contract, key, at))
       const { value } = verified(read, 1)
       assert.ok(!("unverified" in read))
       at = read.batchId
