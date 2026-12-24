@@ -3,11 +3,12 @@
 //
 // Bitcoin Core regtest mines the vault's funding and CSV refund for the devnet's chain ID and depositor. The relayer,
 // light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
-// hands the headers over piece by piece and keeps the client's clock running. The depositor registers with the proof of
-// the funding, and takes the one authorization. Then the relayer is killed and started again, and Core mines a heavier
-// branch that confirms the refund one block later. The relayer answers with it, the refund's old proof stops working, and
-// the proof from the new branch pays the deposit back once the branch has led for the contract's delay. The withdrawal is
-// relayed, released and received on L1.
+// hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
+// light-deposit.ts, says what to pay and registers the deposit once the client has settled the funding, and the depositor
+// takes the one authorization. Then the relayer is killed and started again, and Core mines a heavier branch that confirms
+// the refund one block later. The relayer answers with it, and the refund's old proof stops working. The depositor's other
+// program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the deposit back. The
+// withdrawal is relayed, released and received on L1.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -19,15 +20,18 @@ import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
 import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
 import {
-  CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
+  ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
 import {
   IMMUTABLE_METADATA, ZNN_ASSET, buyStorage, expectStatus, flow, relay, release, send, stageChunked, track, user, verified, type Ctx,
   type Tracked,
 } from "./lib.js"
+import type { LightDepositConfig } from "./light-deposit.js"
+import type { LightOwnerConfig } from "./light-owner.js"
+import type { LightRefundConfig } from "./light-refund.js"
 import type { LightRound } from "./light-relayer.js"
 import type { LightServiceConfig } from "./light-relayer-service.js"
-import { retried, type CallRecord as RelayerCall } from "./spv-client.js"
+import { retried, type CallRecord as ProgramCall } from "./spv-client.js"
 import type { Alert } from "./spv-relayer.js"
 
 const [artifact, work, repo] = process.argv.slice(2)
@@ -38,11 +42,10 @@ const run = promisify(execFile)
 const INPUT_GAS = 2_000_000n
 // Of the blocks below its root the client keeps the hash of every eighth.
 const KEPT = 8
-const FUNDING_DELAY = 30n
-const REFUND_DELAY = 60n
 // The contract's errors, and vault-spv's for a block that is not in the best chain.
 const BITCOIN_EVIDENCE = 1
 const TOO_EARLY = 7
+const REGISTERED = 10
 const CLOSED = 13
 const BLOCK_NOT_IN_CHAIN = "06"
 // The storage of some 120 blocks with their proofs' heights, and the vault's record.
@@ -53,6 +56,8 @@ const STORAGE = 131_072n
 const RELAYER_ACCOUNT = 12
 const RELAYER = { intervalMs: 10_000, margin: 0, lost: 180 }
 const RELAYER_GAS_PER_DAY = 1_000_000_000
+// The depositor's programs look as often. The funding and the refund lie above block 90.
+const OWNER = { intervalMs: 10_000, from: 90 }
 
 type Args = Parameters<typeof prepareCall>[2]
 
@@ -64,6 +69,8 @@ interface MainBranch {
   recipient: string
   outputKey: string
   refundKey: string
+  cooperativeKey: string
+  commitment: string
   refundTxidRpc: string
   refundHeight: number
   tip: number
@@ -239,18 +246,21 @@ async function lightVault(ctx: Ctx) {
   }
   const password = randomBytes(24).toString("hex")
   const alerts = await file("alerts.log", "")
-  const config = await file("relayer.json", JSON.stringify({
+  const keys = {
+    file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
+    passwordFile: await file("password", password),
+  }
+  const common = {
     zenon: { node: NODE_URL, gateway: GATEWAY_URL, chainId: CHAIN_ID, domainId: DOMAIN_ID },
     vault: { contract, interface: `${artifact}.interface.json` },
-    key: {
-      file: await file("key.json", JSON.stringify(await new KeyFile(password).encrypt(KeyStore.fromMnemonic(MNEMONIC)))),
-      passwordFile: await file("password", password), index: RELAYER_ACCOUNT, address: relayer.address.toString(),
-    },
-    repository: repo, bitcoin: { rpcPort: bitcoin.port, cookie: bitcoin.cookie }, ...RELAYER, plasmaLimit: INPUT_GAS.toString(),
+    repository: repo, bitcoin: { rpcPort: bitcoin.port, cookie: bitcoin.cookie }, plasmaLimit: INPUT_GAS.toString(),
+  }
+  const config = await file("relayer.json", JSON.stringify({
+    ...common, key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...RELAYER,
     budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(files, "budget.json") },
     alert: ["sh", "-c", 'cat >> "$1"', "sh", alerts],
   } satisfies LightServiceConfig))
-  const relayed: RelayerCall[] = []
+  const relayed: ProgramCall[] = []
   const rounds: LightRound[] = []
   const startRelayer = () => {
     const child = spawn(process.execPath, ["--import", "tsx", "flows/light-relayer-service.ts", config], {
@@ -264,39 +274,74 @@ async function lightVault(ctx: Ctx) {
     createInterface({ input: child.stdout }).on("line", (line) => {
       console.log(line)
       const { groups } = /^LIGHT_RELAYER_(?<kind>CALL|ROUND) (?<body>.*)$/.exec(line) ?? {}
-      if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as RelayerCall)
+      if (groups?.kind === "CALL") relayed.push(JSON.parse(groups.body) as ProgramCall)
       if (groups?.kind === "ROUND") rounds.push(JSON.parse(groups.body) as LightRound)
     })
     return { end: async (signal: NodeJS.Signals) => { child.kill(signal); return await ended } }
+  }
+  // Runs one of the depositor's programs until it ends.
+  const ownerConfig = {
+    ...common, key: { ...keys, index: ACCOUNTS.user, address: user.address.toString() }, ...OWNER,
+  } satisfies LightOwnerConfig
+  const owned: ProgramCall[] = []
+  const runOwner = async (program: "deposit" | "refund", name: string, own: LightDepositConfig | LightRefundConfig) => {
+    const child = spawn(process.execPath, ["--import", "tsx", `flows/light-${program}.ts`, await file(name, JSON.stringify(own))], {
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    const ended = new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject)
+      child.once("close", resolve)
+    })
+    const made: ProgramCall[] = []
+    const steps: string[] = []
+    let payment: { outputs: Record<string, string>[] } | undefined
+    for await (const line of createInterface({ input: child.stdout })) {
+      console.log(line)
+      const { groups } = /^LIGHT_(?:DEPOSIT|REFUND)_(?<kind>CALL|STEP|PAYMENT) (?<body>.*)$/.exec(line) ?? {}
+      if (groups?.kind === "CALL") made.push(JSON.parse(groups.body) as ProgramCall)
+      if (groups?.kind === "STEP") steps.push((JSON.parse(groups.body) as { step: string }).step)
+      if (groups?.kind === "PAYMENT") payment = JSON.parse(groups.body) as typeof payment
+    }
+    owned.push(...made)
+    // It says why it waits, and then what it does.
+    return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment }
   }
   const waitForTip = async (tip: number) => await waitFor(`the client to reach block ${tip}`, 60 * 60_000, async () => {
     const value = await (await open())(HEAD)
     return value !== null && Buffer.from(value, "hex").readUInt32BE(152) === tip ? true : undefined
   })
-  const waitForClock = async (since: bigint, delay: bigint) =>
-    await waitFor(`the clock to reach ${since + delay}`, 45 * 60_000, async () => {
-      const { clock: now } = await head()
-      return now >= since + delay ? now : undefined
-    })
-
   let running: ReturnType<typeof startRelayer> | undefined
   try {
     const main = await mine<MainBranch>("main")
     assert.equal(main.tip, 114)
     running = startRelayer()
     await waitForTip(main.tip)
-    const known = await head()
+
+    // The depositor's program says what to pay, and hands the deposit over once the client has settled that.
+    const depositing: LightDepositConfig = {
+      ...ownerConfig, vault: { ...ownerConfig.vault, codeHash: hex(sha3(wasm)) }, network: "devnet",
+      deposit: {
+        asset: "ZNN", amount: main.payoutSats, recipient: main.recipient, refundKey: main.refundKey, cooperativeKey: main.cooperativeKey,
+      },
+    }
+    const asked = await runOwner("deposit", "payment.json", depositing)
+    assert.deepEqual([asked.ended, asked.steps, asked.made], [0, ["pay"], []])
+    const [output, data] = asked.payment?.outputs ?? []
+    assert.deepEqual([Object.values(output ?? {}), data], [[(main.payoutSats / 1e8).toFixed(8)], { data: main.commitment }])
+    const paying = { ...depositing, deposit: { ...depositing.deposit, txid: main.fundingTxidRpc } }
+    const handedOver = await runOwner("deposit", "deposit.json", paying)
+    assert.deepEqual([handedOver.ended, handedOver.steps], [0, ["register", "registered"]])
+    assert.deepEqual(handedOver.made.map(({ method, status }) => [method, status]), [["register", "SUCCESS"]])
 
     const funding = await prove(main.fundingTxidRpc)
     const register: Args = [
       BigInt(main.fundingVout), user.address.toString(), Buffer.from(main.recipient, "hex"), Buffer.from(main.outputKey, "hex"),
       Buffer.from(main.refundKey, "hex"), Buffer.from(funding.evidence, "hex"),
     ]
-    await waitForClock(known.clock, FUNDING_DELAY)
     const deposit = BigInt(main.payoutSats)
-    // Another account cannot use the funding, and gets its deposit back.
+    // Another account cannot use the funding, and neither can the depositor again. Both get their deposits back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
-    await call(user, "register", register, { deposit })
+    await call(user, "register", register, { deposit, abortCode: REGISTERED, outbox: 1 })
     const outpoint: Args = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
     const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex")]
     await call(user, "authorize", authorize)
@@ -313,23 +358,29 @@ async function lightVault(ctx: Ctx) {
     await waitForTip(fork.tip)
     const answers = rounds.slice(before).filter(({ kind }) => kind === "answer")
     assert.deepEqual(answers[0]?.blocks?.[0], main.refundHeight)
-    const led = await head()
     const refunding = await prove(main.refundTxidRpc, "--witness")
     assert.equal(refunding.height, main.refundHeight + 1)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
     await call(user, "refund", refund(old.evidence), { abortCode: BITCOIN_EVIDENCE, returnData: BLOCK_NOT_IN_CHAIN })
     await call(user, "refund", refund(refunding.evidence), { abortCode: TOO_EARLY })
-    await waitForClock(led.clock, REFUND_DELAY)
 
     const address = user.address.toString()
     const unreceived = await ctx.zenon.ledger.getUnreceivedBlocksByAddress(user.address)
     const existing = new Set(unreceived.list.map((block) => block.hash.toString()))
-    // The root may have moved past the refund's block meanwhile.
-    const { evidence } = await prove(main.refundTxidRpc, "--witness")
-    const paid = await call(user, "refund", refund(evidence), { outbox: 1 })
+    // The depositor's program waits for the delay, and proves the refund wherever the root is by then.
+    const got = await runOwner("refund", "refund.json", {
+      ...ownerConfig, deposit: { txid: main.fundingTxidRpc, refunds: [main.refundTxidRpc] },
+    })
+    assert.deepEqual([got.ended, got.steps], [0, ["refund", "refunded"]])
+    assert.deepEqual(got.made.map(({ method, status }) => [method, status]), [["refund", "SUCCESS"]])
+    const paid = await settled(track(ctx, "refund of the depositor's program", Hash.parse(got.made[0].sendHash), (r) => {
+      expectStatus(r, "SUCCESS")
+      assert.equal(r.outbox.length, 1)
+    }))
     const item = paid.outbox[0]
     assert.deepEqual([item.kind, item.sourceContract, item.recipient, item.assetId, item.amount],
       ["L1_WITHDRAWAL", contract, address, ZNN_ASSET.toString(), String(main.payoutSats)])
+    const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
     const from = api.releaseWithdrawals(DOMAIN_ID).toAddress.toString()
@@ -361,15 +412,16 @@ async function lightVault(ctx: Ctx) {
     const kept = last.root - last.root % KEPT
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
-    const most = Math.max(...[...calls, ...relayed].map(({ gasUsed }) => gasUsed))
+    const most = Math.max(...[...calls, ...owned, ...relayed].map(({ gasUsed }) => gasUsed))
     const receipt = {
-      schema: "zenon-btc-vault/light-vault-devnet/v1", contract, codeHash: hex(sha3(wasm)), wasmBytes: wasm.length, chainId,
+      schema: "zenon-btc-vault/light-vault-devnet/v2", contract, codeHash: hex(sha3(wasm)), wasmBytes: wasm.length, chainId,
       bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most, answers: answers.length,
       root: last.root, tip: last.tip, clock: last.clock.toString(),
-      refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() }, calls, relayed,
+      refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() },
+      calls, owned, relayed,
     }
     await writeFile(join(work, "light-vault-devnet.json"), `${JSON.stringify(receipt, null, 2)}\n`)
-    console.log("LIGHT_VAULT_DEVNET", JSON.stringify({ ...receipt, calls: calls.length, relayed: relayed.length }))
+    console.log("LIGHT_VAULT_DEVNET", JSON.stringify({ ...receipt, calls: calls.length, owned: owned.length, relayed: relayed.length }))
   } finally {
     await running?.end("SIGKILL")
     bitcoin.stop()

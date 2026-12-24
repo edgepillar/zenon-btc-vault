@@ -140,7 +140,7 @@ client has settled the payment's block, and then registers the deposit.
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "patience": 360, "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
   },
   "network": "example",
   "key": {
@@ -171,7 +171,7 @@ back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
   "vault": {
     "contract": "abababababababababababababababababababababababababababababababab",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "patience": 360, "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
   },
   "key": {
     "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
@@ -187,9 +187,10 @@ back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
 }
 ```
 
-`from` is the height from which the node looks for the owner's transactions.
-Both programs have run against the contract only through their decisions, and
-not on a devnet yet.
+`from` is the height from which the node looks for the owner's transactions. No
+bitcoin and no deposit goes out once the client has had no input for `quiet`
+Momentums, 720 by default. Both programs have run against the contract only
+through their decisions, and not on a devnet yet.
 
 ## Known limits
 
