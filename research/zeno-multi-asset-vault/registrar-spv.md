@@ -2087,10 +2087,10 @@ Seven calls must revert:
 - a second delivery (abort 24, `RefundDeliveryExists`).
 
 The flow's receipt records every call, each round of both instances, the owner's
-program and the services. [`spv-devnet-runs.md`](spv-devnet-runs.md) describes
-it and every run of the flow. The latest, at `bbb3ac8`, passed in 116 minutes,
+programs and the services. [`spv-devnet-runs.md`](spv-devnet-runs.md) describes
+it and every run of the flow. The latest, at `a9e6f33`, passed in 115 minutes,
 and the table gives its gas for each call.
-[Devnet run at `bbb3ac8`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51487268952/job/159114108899)
+[Devnet run at `a9e6f33`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51504938421/job/159172264974)
 
 | Call on the devnet | Evidence | Gas |
 | --- | ---: | ---: |
@@ -2103,8 +2103,6 @@ and the table gives its gas for each call.
 | `admit_funding`, 66 headers | 3,306 B | 4,945,402 |
 | `register`, with the ZNN deposit | 0 B | 783,996 |
 | `authorize` | 0 B | 875,238 |
-| `admit_funding` of the other deposit, 66 headers | 3,306 B | 4,945,402 |
-| `register` of the other deposit | 0 B | 783,996 |
 | `record_bitcoin_refund`, 66 headers | 3,391 B | 5,045,843 |
 | `hold_bitcoin_refund`, 72 headers | 3,170 B | 4,849,548 |
 | `reanchor_bitcoin_refund` from the lighter branch, reverted | 3,220 B | 4,223,609 |
@@ -2131,7 +2129,9 @@ and the table gives its gas for each call.
 | `advance_checkpoint` with the public chain during the outage, 10 headers | 442 B | 1,568,701 |
 | `finalize_checkpoint` of public block 122, 10 headers | 442 B | 1,594,764 |
 | `advance_checkpoint` in two chunks, 367 headers | 16,150 B | 19,547,512 |
-| `record_bitcoin_refund` by the other depositor's program, 72 headers | 3,655 B | 5,348,840 |
+| `admit_funding` by the other depositor's program, 66 headers | 3,306 B | 4,945,402 |
+| `register` by it | 0 B | 783,996 |
+| `record_bitcoin_refund` by its second program, 72 headers | 3,655 B | 5,348,840 |
 | `claim_refund` by it | 0 B | 927,178 |
 | `approve_refund_delivery` by it, 72 headers | 3,484 B | 5,332,420 |
 | `advance_checkpoint` of block 48 for the second vault, 120 headers | 5,282 B | 7,080,419 |
