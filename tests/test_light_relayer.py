@@ -235,19 +235,23 @@ class DecisionTests(unittest.TestCase):
         rpc = SimpleNamespace(call=lambda method, *params: {
             "getblockcount": lambda: node.height,
             "getblockhash": lambda height: node.hash(height)[::-1].hex(),
-            "getblockheader": lambda block_hash, _: next(
+            "getblockheader": lambda block_hash, verbose=True: {"chainwork": "46"} if verbose else next(
                 block.header.hex() for block in node.blocks if block.hash[::-1].hex() == block_hash),
         }[method](*params))
+        down = SimpleNamespace(call=lambda *_: (_ for _ in ()).throw(ConnectionRefusedError()))
         given = {b"head": values[b"head"]}
-        arguments = ["light_relayer", "--rpc-port", "1", "--cookie", "none", "decide",
-                     "--depth", "20", "--patience", "10", "--steps", "4"]
+        # The first of the two nodes does not answer.
+        arguments = ["light_relayer", "--rpc-port", "1", "--cookie", "none", "--rpc-port", "2", "--cookie", "none",
+                     "decide", "--depth", "20", "--patience", "10", "--steps", "4"]
         while True:
             asked = {"momentum": 5, "values": {key.hex(): value and value.hex() for key, value in given.items()}}
             printed = StringIO()
-            with patch.object(light_relayer, "BitcoinRPC", lambda *_: rpc), patch("sys.argv", arguments), \
-                    patch("sys.stdin", StringIO(json.dumps(asked))), redirect_stdout(printed):
+            nodes = patch.object(light_relayer, "BitcoinRPC", lambda port, _: rpc if port == 2 else down)
+            with nodes, patch("sys.argv", arguments), patch("sys.stdin", StringIO(json.dumps(asked))), \
+                    redirect_stdout(printed):
                 light_relayer.main()
             answer = json.loads(printed.getvalue())
+            self.assertEqual((answer["node"], [alert["key"] for alert in answer["alerts"]]), (2, ["node-1-failed"]))
             if "missing" not in answer:
                 break
             key = bytes.fromhex(answer["missing"])
@@ -314,6 +318,41 @@ class DecisionTests(unittest.TestCase):
         client = Client(values)
         self.assertEqual((client.deep_for(24, 1), client.deep_for(24, 2), client.deep_for(25, 1)),
                          (400 - 240, 400 - 330, 400 - 330))
+
+    def test_it_follows_the_heaviest_node_that_holds_the_root(self):
+        def rpc(node, height=None):
+            """A node that has a chain up to a height, or none that answers."""
+            def call(method, *params, **_):
+                if node is None:
+                    raise ConnectionRefusedError
+                if method == "getblockcount":
+                    return node.height if height is None else height
+                if method == "getblockhash":
+                    return node.hash(params[0])[::-1].hex()
+                at = next(at for at in range(node.height + 1) if node.hash(at)[::-1].hex() == params[0])
+                return node.header(at).hex() if params[1:] == (False,) else {"chainwork": f"{work(node, at):064x}"}
+            return SimpleNamespace(call=call)
+
+        chain = grow(GENESIS, 30)
+        root = Client(storage(chain, root=5)).root
+        heavy, light = grow(chain, 3, bits=HARD, at=20), grow(chain, 4, salt=1, at=27)
+        stranger = grow(GENESIS, 40, salt=2)
+        for nodes, chosen, alerts in (
+                ([rpc(chain)], 1, []),
+                ([rpc(chain, 28), rpc(chain)], 2, []),
+                ([rpc(chain, 27), rpc(chain)], 2, ["node-1-lagging"]),
+                ([rpc(chain), rpc(chain)], 1, []),
+                ([rpc(None), rpc(stranger), rpc(chain, 4), rpc(chain)], 4,
+                 ["node-1-failed", "node-2-disconnected", "node-3-below"]),
+                # Work counts and not height.
+                ([rpc(grow(heavy, 5)), rpc(chain)], 1, ["node-2-branch"]),
+                ([rpc(light), rpc(chain)], 1, ["node-2-branch"]),
+                # Without a chain that holds the root the decision says what is wrong.
+                ([rpc(chain, 4), rpc(stranger)], 2, ["node-1-below"])):
+            number, found = light_relayer.choose(light_relayer.look_all(nodes, root))
+            self.assertEqual((number, sorted(found)), (chosen, alerts))
+        with self.assertRaises(RegtestError):
+            light_relayer.choose(light_relayer.look_all([rpc(None), rpc(None)], root))
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):

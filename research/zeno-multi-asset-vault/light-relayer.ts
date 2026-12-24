@@ -11,8 +11,9 @@
 //
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
-// or `disconnected`, the gas `budget` is spent, the contract `refused` a call, no batch held one for long (`unsettled`), or a
-// round has `failed`. A spent budget withholds every call but an answer to a branch.
+// or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the contract `refused`
+// a call, no batch held one for long (`unsettled`), or a round has `failed`. A spent budget withholds every call but an
+// answer to a branch.
 import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
@@ -35,6 +36,13 @@ export interface LightDecision {
   last: string | null
   // The Momentum at which the decision may change without a new block.
   wakeAt: number | null
+  // What the operator has to know of the nodes that the decision does not follow, by keys that start with `node-`.
+  alerts?: NodeAlert[]
+}
+
+export interface NodeAlert {
+  key: string
+  message: string
 }
 
 // The last block in calls that the client does not show yet.
@@ -134,6 +142,9 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       const withheld = decision.method !== null && decision.kind !== "answer" && spent >= budget.limit
       await set("budget", withheld ? `The relayer's calls have used ${spent} of ${budget.limit} gas` : undefined)
       for (const kind of ["behind", "disconnected"] as const) await set(kind, decision.kind === kind ? decision.reason : undefined)
+      const nodes = new Map((decision.alerts ?? []).map(({ key, message }) => [key, message]))
+      for (const key of [...raised.keys()]) if (key.startsWith("node-") && !nodes.has(key)) await set(key, undefined)
+      for (const [key, message] of nodes) await set(key, message)
       if (decision.method !== null && !withheld) {
         const { gas } = await io.submit(decision)
         last = view.momentum

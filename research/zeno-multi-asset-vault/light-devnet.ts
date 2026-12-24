@@ -54,7 +54,7 @@ const STORAGE = 131_072n
 // hour to show in the state. The devnet settles about a batch a minute, and with inputs as often its backlog would never
 // shrink. So the relayer sends one only when the client's clock would stand, which it then does for some Momentums.
 const RELAYER_ACCOUNT = 12
-const RELAYER = { intervalMs: 10_000, margin: 0, lost: 180 }
+const RELAYER = { intervalMs: 10_000, lagAlert: 3, margin: 0, lost: 180 }
 const RELAYER_GAS_PER_DAY = 1_000_000_000
 // The depositor's programs look as often. The funding and the refund lie above block 90.
 const OWNER = { intervalMs: 10_000, from: 90 }
@@ -256,7 +256,7 @@ async function lightVault(ctx: Ctx) {
     repository: repo, bitcoin: { rpcPort: bitcoin.port, cookie: bitcoin.cookie }, plasmaLimit: INPUT_GAS.toString(),
   }
   const config = await file("relayer.json", JSON.stringify({
-    ...common, key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...RELAYER,
+    ...common, bitcoin: [common.bitcoin], key: { ...keys, index: RELAYER_ACCOUNT, address: relayer.address.toString() }, ...RELAYER,
     budget: { gasPerDay: RELAYER_GAS_PER_DAY, state: join(files, "budget.json") },
     alert: ["sh", "-c", 'cat >> "$1"', "sh", alerts],
   } satisfies LightServiceConfig))
