@@ -150,7 +150,10 @@ were easy to make.
 
 [What remains open](registrar-spv.md#open-items) lists the known limits: among
 others a private branch that is the first to reach the edge of a call, recent
-deliveries that a miner can put off, and miners with half of the hashrate.
+deliveries that a miner can put off, miners with half of the hashrate, and the
+gas of the
+[domains with validity proofs](registrar-spv.md#a-domain-with-validity-proofs)
+that Zeno plans for its mainnet.
 
 ## How to run it
 

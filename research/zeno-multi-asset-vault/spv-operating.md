@@ -8,6 +8,9 @@ reasons.
 
 The vault is a research prototype without an independent audit. Its programs
 have run on isolated devnets with regtest coins. Do not put real funds into it.
+It needs a domain that lets an input use 100 million gas, as on Zeno's devnet
+today. The domains with validity proofs that Zeno plans for its mainnet
+[allow far less](registrar-spv.md#a-domain-with-validity-proofs).
 
 ## Who runs what
 
