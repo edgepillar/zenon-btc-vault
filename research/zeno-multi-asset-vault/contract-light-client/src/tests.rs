@@ -35,6 +35,7 @@ const MALFORMED: u8 = 0;
 const BLOCK_NOT_IN_CHAIN: u8 = 6;
 const WITNESS_COMMITMENT: u8 = 11;
 const FUNDING_MISMATCH: u8 = 12;
+const NOT_CSV_REFUND: u8 = 13;
 
 fn field(name: &str) -> &'static str {
     let mut lines = FIXTURE.lines().filter_map(|line| line.split_once(' '));
@@ -138,7 +139,12 @@ impl Domain {
         }
     }
 
-    fn register(&mut self, from: Account, deposit: (AssetId, u64), evidence: &[u8]) -> Receipt {
+    fn register(
+        &mut self,
+        from: Account,
+        deposit: (AssetId, impl Into<U256>),
+        evidence: &[u8],
+    ) -> Receipt {
         let owner = self.owner.address();
         let terms = (
             0u32,
@@ -148,7 +154,7 @@ impl Domain {
             hash("refund_key"),
             evidence,
         );
-        let (asset, amount) = (deposit.0, U256::from(deposit.1));
+        let (asset, amount) = (deposit.0, deposit.1.into());
         self.domain
             .call_with_deposit(&self.contract, &from, "register", terms, asset, amount)
     }
@@ -260,6 +266,11 @@ fn a_deposit_needs_a_settled_funding_output_with_its_terms() {
         receipt.assert_error(&bitcoin(FUNDING_MISMATCH));
         assert_eq!(receipt.claimed_deposit, U256::ZERO);
     }
+    // The lower half of an amount is not the amount.
+    let mut amount = U256::from(sats).to_be_bytes();
+    amount[23] = 1;
+    let more = domain.register(owner, (ZNN, U256::from_be_bytes(amount)), &fixture.funding);
+    more.assert_error(&VaultError::InvalidTarget);
     let unknown = (AssetId::from_zts([7; 10]), sats);
     let receipt = domain.register(owner, unknown, &fixture.funding);
     receipt.assert_error(&VaultError::UnsupportedAsset);
@@ -357,7 +368,7 @@ fn only_the_leading_chain_pays_back() {
 }
 
 #[test]
-fn altered_evidence_pays_nothing_back() {
+fn other_evidence_pays_nothing_back() {
     let fixture = fixture();
     let mut domain = registered(&fixture);
     let owner = domain.owner;
@@ -374,6 +385,10 @@ fn altered_evidence_pays_nothing_back() {
         let receipt = domain.refund(owner, &altered);
         receipt.assert_error(&bitcoin(reason));
     }
+    // The funding itself refunds nothing.
+    let funding = [&fixture.first[3][..], &bytes("funding_witness")].concat();
+    let other = domain.refund(owner, &funding);
+    other.assert_error(&bitcoin(NOT_CSV_REFUND));
     let short = domain.refund(owner, &evidence[..79]);
     short.assert_error(&bitcoin(MALFORMED));
     domain.refund(owner, evidence).assert_success();

@@ -126,6 +126,11 @@ fn generate() -> String {
             "replace_proof",
             hex(&tx_proof(&replacement, bumped.compute_txid())),
         ),
+        // A proof with a witness that is no refund.
+        (
+            "funding_witness",
+            hex(&encode_witness_proof(&chain, funding.compute_txid())),
+        ),
     ];
     lines
         .iter()
