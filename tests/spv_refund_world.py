@@ -5,7 +5,8 @@ hands the deposit over. The public chain comes to hold the refund of its bitcoin
 it back. Both decide from a node of the owner's own, which lags or fails now and then. The miner's branch may hold the
 refund in another block, or another refund of the deposit, and strangers take every step with it that is open to
 anyone. The deposit goes out only for the block that the public chain holds, no call of the owner fails unless
-something changed before it landed, and soon after the others stop the owner is paid.
+something changed before it landed, and soon after the others stop the owner is paid. Where the relayer's budget keeps
+the checkpoint far behind, the owner deposits nothing instead.
 
     python3 -B -m tests.spv_refund_world <work>/zeno-exec <work>/sdk/examples/multi_asset_vault_spv
 """
@@ -22,11 +23,11 @@ from unittest.mock import patch
 
 from regtest import RegtestError
 from tests.regtest_vault_spv_core import CHAIN_ID, Vault as BitcoinVault, xonly
-from tests.spv_vault_world import CLAIM_LIFE, GENESIS, MOMENTUM, OWNER, RELAYER, STRANGER, ZNN, Node, World
+from tests.spv_vault_world import CLAIM_LIFE, DEPTH, GENESIS, MOMENTUM, OWNER, RELAYER, STRANGER, ZNN, Node, World
 from vault_evidence import spv_deposit, spv_refund
 from vault_evidence.spv_evidence import (
-    ONE_SEND, WITNESS_COMMITMENT, Block, Chain, _merkle_root, evidence, hash256, parse_transaction, tx_proof,
-    witness_proof)
+    MAX_ADVANCE, ONE_SEND, WITNESS_COMMITMENT, Block, Chain, _merkle_root, evidence, hash256, parse_transaction,
+    tx_proof, witness_proof)
 
 SPV = Path(__file__).parents[1] / "research/zeno-multi-asset-vault"
 # The deposit's output is in block 102 and can be refunded from block 108 on.
@@ -262,8 +263,13 @@ class RefundWorld(World):
 
     def catch_up(self):
         super().catch_up()
-        # The last claim may have run out just now, or the owner's bitcoin may have become deep enough.
-        end = self.now + CLAIM_LIFE * MOMENTUM + 2_400
+        if self.registered is None and self.vault.refund_leaf(0x06) is None and (
+                self.public.tip - self.read["checkpoint"] > DEPTH + 2 * MAX_ADVANCE):
+            # A relayer whose budget is spent keeps the checkpoint only within the edge, and the owner deposits nothing.
+            assert self.shortage == "gas", "nobody disturbs, and the vault does not follow the chain"
+            return
+        # The last claim may have run out just now, and a deposit may only have become possible.
+        end = self.now + CLAIM_LIFE * MOMENTUM + (2_400 if self.registered is not None else 6_000)
         while self.delivered is None and self.now < end:
             self.step()
         assert self.delivered is not None, f"nobody disturbs, and the owner is not paid after {self.steps}"
@@ -283,7 +289,8 @@ def main():
         except AssertionError as error:
             print("\n".join(world.story[-60:]))
             raise SystemExit(f"refund world {seed}: {error}")
-        print(f"REFUND world {seed}: paid after {world.delivered:.0f} s and {' '.join(world.steps)}, "
+        end = "nothing deposited" if world.delivered is None else f"paid after {world.delivered:.0f} s"
+        print(f"REFUND world {seed}: {end} and {' '.join(world.steps) or 'no calls'}, "
               f"{world.pauses} pauses, shortage of {world.shortage}, checkpoint {world.read['checkpoint']} of "
               f"{world.public.tip}, {len(world.calls[RELAYER])} calls by the relayer, {len(world.calls[STRANGER])} by "
               f"strangers and {len(world.calls[OWNER])} by the owner", flush=True)
