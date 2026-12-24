@@ -94,7 +94,7 @@ pub(super) struct World {
     pub(super) refunds: Vec<Vec<u8>>,
     pub(super) checkpoint: usize,
     /// Whether a long branch can outweigh the public chain too.
-    strong: bool,
+    pub(super) strong: bool,
     /// The most public blocks of a step, usually and now and then.
     pace: usize,
     burst: usize,
