@@ -703,6 +703,11 @@ the vault's verifier costs to prove
 [2026-12-24 header proving manifest](manifests/evidence-archive-manifest-2026-12-24-spv-header-proving.json) ·
 [2026-12-24 header proving checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-header-proving)
 
+A fiftieth added the log of the run that proved 624 of mainnet's headers that
+way, in 259 seconds.
+[2026-12-24 header proof manifest](manifests/evidence-archive-manifest-2026-12-24-spv-header-proof.json) ·
+[2026-12-24 header proof checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-header-proof)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

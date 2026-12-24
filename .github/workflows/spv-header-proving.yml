@@ -2,6 +2,11 @@ name: Proving cost of Bitcoin headers
 
 on:
   workflow_dispatch:
+    inputs:
+      prove:
+        description: How many headers to prove as well, such as 624, or none
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -9,13 +14,26 @@ permissions:
 jobs:
   headers:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Run the vault's verifier in SP1 over mainnet's headers
         shell: bash
+        env:
+          HEADERS_TO_PROVE: ${{ inputs.prove }}
+          # What lets a proof fit into the machine's 16 GB, by Zeno's measurements: small shards, one at a time.
+          ELEMENT_THRESHOLD: 33554432
+          SP1_WORKER_NUM_SPLICING_WORKERS: 1
+          SP1_WORKER_SPLICING_BUFFER_SIZE: 1
+          SP1_WORKER_NUMBER_OF_SEND_SPLICE_WORKERS_PER_SPLICE: 1
+          SP1_WORKER_SEND_SPLICE_INPUT_BUFFER_SIZE_PER_SPLICE: 1
+          SP1_WORKER_GLOBAL_MEMORY_BUFFER_SIZE: 1
+          SP1_WORKER_NUM_CORE_WORKERS: 1
+          SP1_WORKER_CORE_BUFFER_SIZE: 1
+          SP1_WORKER_NUM_SETUP_WORKERS: 1
+          SP1_WORKER_SETUP_BUFFER_SIZE: 1
         run: |
           # The SDK's build needs protoc and its standard definitions.
           sudo apt-get update --quiet
@@ -26,7 +44,12 @@ jobs:
             "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
           echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" | sha256sum --check --strict
           unzip -p "$work/$asset" mainnet-headers.bin > "$work/headers.bin"
+          if [[ -n "$HEADERS_TO_PROVE" ]]; then
+            [[ "$HEADERS_TO_PROVE" =~ ^[1-9][0-9]{0,3}$ ]]
+            export PROVE="$HEADERS_TO_PROVE"
+          fi
           # The block after the difficulty period's start that the vault's replay begins at.
           bash research/zeno-multi-asset-vault/header-proving/measure.sh "$work" "$work/headers.bin" 687456 689300 \
             1 48 370 624 1700 2>&1 | tee "$work/measure.log"
           test "$(grep -c '^PROVING ' "$work/measure.log")" = 5
+          [[ -z "$HEADERS_TO_PROVE" ]] || grep '^PROVED ' "$work/measure.log"
