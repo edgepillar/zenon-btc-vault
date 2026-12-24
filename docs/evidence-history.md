@@ -684,8 +684,9 @@ On 2026-12-24 a forty-seventh supplement added the logs of seven devnet runs of
 the SPV vault on the newer Zeno sources, and the receipts of the six that
 passed.
 [The page of the runs](../research/zeno-multi-asset-vault/spv-devnet-runs.md#on-the-newer-sources)
-says what each of them added. In the seventh the operator's own executor halted,
-because it carried the name of the pillar that settles the domain.
+says what each of them added. In the one that stopped, the operator's own
+executor had halted, because it carried the name of the pillar that settles the
+domain.
 [2026-12-24 newer devnet manifest](manifests/evidence-archive-manifest-2026-12-24-spv-newer-devnet.json) ·
 [2026-12-24 newer devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-newer-devnet)
 
