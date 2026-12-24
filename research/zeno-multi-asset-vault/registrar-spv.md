@@ -33,6 +33,7 @@ public chain outgrew them within a day's pause.
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
 | Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/src/lib.rs) |
+| State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
@@ -757,15 +758,31 @@ A fall of the difficulty slows the root, as it slows the vault's calls. On
 mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
 576 blocks took up to 800 until the root had passed the change.
 
-- In SP1 an ordinary block, relayed by itself, takes 62,000 cycles and 56,000
-  units with a depth of 576. The first 624 headers in one input take 5.2 million
-  units, of which the headers themselves are 2.4 million.
-  [Measurement at `4119d3a`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524)
+The dearest part of this is the client's state. The proven program knows only
+the state's root, so an input brings a proof of every value that the client
+reads, and one that it writes takes the way to the root again. Each such way
+takes about 50,000 units, as much as thirteen headers. The client therefore
+keeps together what it needs together, and an ordinary block touches eight
+values at any depth: the head, the new block, its parent, and the few whose
+place in the chain changes with it.
+
+- In SP1 an ordinary block, relayed by itself, takes 492,000 cycles and 720,000
+  units with a depth of 576, in a state of 100,000 other values. Its input
+  carries about 5.8 kB, nearly all of it proofs. One input with 48 blocks takes
+  8.9 million units, where 12 million are the limit, so a relayer that starts
+  four days behind needs some thirteen inputs.
+  [Measurement at `f4f9a2c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51549044067/job/159316257970)
+- [`state-tree`](state-tree/src/lib.rs) opens and updates the state from those
+  proofs, in the
+  [format](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/artifacts/smt-v2-proof-format.md)
+  that Zeno has specified for its next phase. It agrees with the published
+  vectors, and with the format's definition over random states and writes.
 - The tests compare the client with a plain model in random worlds of some 250
   blocks each, with branches, pauses, late relayers and headers with bad work or
   times.
-- Not measured: reading the client's state from the domain's, with a proof of
-  every piece. The guest holds it in memory.
+- [An earlier measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524)
+  held the state in the program's memory without any proof. An ordinary block
+  took 56,000 units there.
 
 ## Measured cost
 

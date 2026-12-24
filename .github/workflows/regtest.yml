@@ -84,6 +84,13 @@ jobs:
           # The light client on the same verifier, in 2,000 random worlds.
           WORLDS=2000 cargo +1.96.0 test --release --locked \
             --manifest-path research/zeno-multi-asset-vault/light-client/Cargo.toml
+          # The state tree that its measurement opens, against the vectors that Zeno published.
+          export SMT_VECTORS="$work_dir/smt-v2-test-vectors.json"
+          curl --disable --fail --silent --show-error --proto '=https' --retry 3 --max-time 60 --output "$SMT_VECTORS" \
+            https://raw.githubusercontent.com/Zeno-L2/zeno-docs/7bedf539165d426e3fa6d96a7e6bde64d0411888/artifacts/smt-v2-test-vectors.json
+          echo "57db4c13c6475e87a767f8098ebc9be01628e922b064f16caec40e1ca8230f1a  $SMT_VECTORS" | sha256sum --check --strict
+          cargo +1.96.0 test --release --locked \
+            --manifest-path research/zeno-multi-asset-vault/state-tree/Cargo.toml -- --include-ignored
           script="$(cargo +1.96.0 run --locked --manifest-path "$manifest" -- --stage-2-script "$checkpoint_digest")"
           python3 -B -m tests.regtest_phase_a_anchor \
             "$anchor_datadir" "$work_dir/bitcoind" --spv-evidence "$anchor_evidence" --stage-2-script "$script"

@@ -17,6 +17,11 @@
 //! clock moves by `patience` at most. After a pause of any length others still
 //! have `delay` less `patience` to answer.
 //!
+//! The state lies in the domain's store, where a proof has to show every value
+//! that an input reads or writes. That costs more than to check a header, so
+//! the client keeps together what it needs together: an ordinary block touches
+//! eight values, however deep the root lies.
+//!
 //! `../registrar-spv.md` gives the reasons. This is a prototype, and no part
 //! of Zeno.
 
@@ -25,9 +30,13 @@
 
 extern crate alloc;
 
-use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
+
+mod state;
+
+pub use state::Store;
+use state::{Block, Head, Link, Records};
 
 use vault_spv::{
     median_time, ChainPoint, FinalChain, HeaderChain, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE,
@@ -69,35 +78,12 @@ pub enum Refusal {
     NothingNew,
 }
 
-/// A block above the root.
-#[derive(Clone, Copy, Debug)]
-struct Block {
-    point: ChainPoint,
-    parent: Hash,
-}
-
-/// A block of the best chain, and the clock's time when it joined it.
-#[derive(Clone, Copy, Debug)]
-struct Link {
-    hash: Hash,
-    since: u64,
-}
-
+/// A Bitcoin chain in the state of a domain.
 #[derive(Clone, Debug)]
-pub struct LightClient {
+pub struct LightClient<S> {
     rules: Rules,
-    root: ChainPoint,
-    /// The times of the root's ten ancestors, oldest first.
-    below: [u32; ANCESTOR_TIMES],
-    /// Every known block that descends from the root.
-    blocks: BTreeMap<Hash, Block>,
-    /// The same blocks by height.
-    levels: BTreeMap<u32, Vec<Hash>>,
-    /// The best chain by height, from the first root on. No block joined it
-    /// before its parent.
-    best: BTreeMap<u32, Link>,
-    clock: u64,
-    last: u64,
+    head: Head,
+    store: S,
 }
 
 /// For how long the best chain has had the blocks that make one so deep.
@@ -107,53 +93,63 @@ pub enum Depth {
     Final,
 }
 
-impl LightClient {
-    /// A client that trusts `root`, whose ten ancestors have the times `below`,
-    /// oldest first.
-    pub fn new(rules: Rules, root: ChainPoint, below: [u32; ANCESTOR_TIMES], height: u64) -> Self {
-        assert!(rules.depth > 0 && rules.patience < rules.delay);
-        let link = Link {
-            hash: root.hash,
-            since: 0,
-        };
-        Self {
-            rules,
+impl<S: Store> LightClient<S> {
+    /// Puts a client into `store` that trusts `root`, whose ten ancestors have
+    /// the times `below`, oldest first.
+    pub fn new(
+        rules: Rules,
+        root: ChainPoint,
+        below: [u32; ANCESTOR_TIMES],
+        height: u64,
+        mut store: S,
+    ) -> Self {
+        let head = Head {
             root,
             below,
-            blocks: BTreeMap::new(),
-            levels: BTreeMap::new(),
-            best: BTreeMap::from([(root.height, link)]),
+            tip: root,
             clock: 0,
             last: height,
-        }
+        };
+        store.put_final(root.height, &root.hash);
+        store.put_head(&head);
+        Self::open(rules, store).expect("the head")
+    }
+
+    /// The client that `store` holds.
+    pub fn open(rules: Rules, store: S) -> Option<Self> {
+        assert!(rules.depth > 0 && rules.patience < rules.delay);
+        let head = store.head()?;
+        Some(Self { rules, head, store })
+    }
+
+    pub fn store(&self) -> &S {
+        &self.store
     }
 
     pub fn root(&self) -> &ChainPoint {
-        &self.root
+        &self.head.root
     }
 
     /// The tip of the best chain.
     pub fn tip(&self) -> &ChainPoint {
-        let (_, link) = self.best.last_key_value().expect("the root at least");
-        self.point(&link.hash)
-    }
-
-    /// How many blocks the client keeps above its root.
-    pub fn known(&self) -> usize {
-        self.blocks.len()
+        &self.head.tip
     }
 
     /// The hash of the best chain's block at `height`, from the first root on.
     pub fn hash_at(&self, height: u32) -> Option<Hash> {
-        self.best.get(&height).map(|link| link.hash)
+        if height <= self.head.root.height {
+            return self.store.final_hash(height);
+        }
+        Some(self.store.level(height).best?.hash)
     }
 
     /// Lets the clock run up to an input of any kind, and moves the root.
     pub fn tick(&mut self, now: Momentum) {
-        let passed = now.height.saturating_sub(self.last);
-        self.clock += passed.min(self.rules.patience);
-        self.last = self.last.max(now.height);
+        let passed = now.height.saturating_sub(self.head.last);
+        self.head.clock += passed.min(self.rules.patience);
+        self.head.last = self.head.last.max(now.height);
         self.settle();
+        self.store.put_head(&self.head);
     }
 
     /// Takes the compact records of headers that follow the block `parent`,
@@ -161,44 +157,56 @@ impl LightClient {
     /// already do no harm.
     pub fn relay(&mut self, parent: &Hash, records: &[u8], now: Momentum) -> Result<(), Refusal> {
         self.tick(now);
-        if *parent != self.root.hash && !self.blocks.contains_key(parent) {
-            return Err(Refusal::UnknownParent);
-        }
-        let base = *self.point(parent);
+        let (base, mut times) = if *parent == self.head.root.hash {
+            (self.head.root, self.head.below)
+        } else {
+            let block = self.store.block(parent).ok_or(Refusal::UnknownParent)?;
+            (block.point, block.times)
+        };
         let mut hashes = vec![[0; 32]; records.len() / COMPACT_HEADER_SIZE];
         let chain = HeaderChain::verify(self.rules.network, base, records, &mut hashes)
             .map_err(Refusal::Headers)?;
-        let mut times = self.times(&base);
+        let mut before = base;
         let mut new = Vec::new();
         for height in base.height + 1..=chain.tip().height {
             let point = chain.point_at(height).expect("a checked header");
-            if point.time <= median_time(&times) {
+            let mut last = [before.time; ANCESTOR_TIMES + 1];
+            last[..ANCESTOR_TIMES].copy_from_slice(&times);
+            if point.time <= median_time(&last) {
                 return Err(Refusal::TimeTooOld);
             }
             if u64::from(point.time) > now.time.saturating_add(MAX_FUTURE_BLOCK_TIME) {
                 return Err(Refusal::TimeTooNew);
             }
-            times.rotate_left(1);
-            times[ANCESTOR_TIMES] = point.time;
-            if !self.blocks.contains_key(&point.hash) {
-                let parent = chain.hash_at(height - 1).unwrap_or(base.hash);
-                new.push(Block { point, parent });
+            times.copy_from_slice(&last[1..]);
+            // Those that the client knows come first.
+            if !new.is_empty() || self.store.block(&point.hash).is_none() {
+                let parent = before.hash;
+                new.push(Block {
+                    point,
+                    parent,
+                    times,
+                });
             }
+            before = point;
         }
         self.accept(new)
     }
 
-    /// Keeps blocks that the verifier checked, each with a known parent, and
+    /// Keeps blocks that the verifier checked, a chain on a known parent, and
     /// lets the last one lead if it has more work than the tip.
     fn accept(&mut self, new: Vec<Block>) -> Result<(), Refusal> {
         let tip = *new.last().ok_or(Refusal::NothingNew)?;
         for block in new {
-            let level = self.levels.entry(block.point.height).or_default();
-            level.push(block.point.hash);
-            self.blocks.insert(block.point.hash, block);
+            let height = block.point.height;
+            let mut level = self.store.level(height);
+            level.known.push(block.point.hash);
+            self.store.put_level(height, &level);
+            self.store.put_block(&block);
         }
-        if tip.point.chain_work > self.tip().chain_work {
+        if tip.point.chain_work > self.head.tip.chain_work {
             self.lead(tip);
+            self.store.put_head(&self.head);
         }
         Ok(())
     }
@@ -209,47 +217,48 @@ impl LightClient {
     /// difficulty. The time counts Momentums that others could answer in. A
     /// block that the root has passed is final.
     pub fn deep_for(&self, height: u32, depth: u32) -> Option<Depth> {
-        if height <= self.root.height {
-            return self.best.get(&height).map(|_| Depth::Final);
+        let Head { root, tip, .. } = &self.head;
+        if height <= root.height {
+            return self.store.final_hash(height).map(|_| Depth::Final);
         }
-        let work = |height: u32| Some(self.point(&self.best.get(&height)?.hash).chain_work);
-        let goal = work(height - 1)?.checked_add(self.work_of(depth)?)?;
-        let tip = self.tip();
-        let mut top = height.checked_add(depth.max(1) - 1)?;
+        let link = |height: u32| self.store.level(height).best;
+        let before = match height - 1 {
+            below if below == root.height => root.chain_work,
+            below => link(below)?.work,
+        };
+        let goal = before.checked_add(self.work_of(depth)?)?;
+        let top = height.checked_add(depth.max(1) - 1)?;
         if tip.height < top || tip.chain_work < goal {
             return None;
         }
-        // Work only grows along the chain, so the lowest block that reaches
-        // the goal is the one that made the block deep enough.
-        let mut end = tip.height;
-        while top < end {
-            let middle = top + (end - top) / 2;
-            if work(middle)? < goal {
-                top = middle + 1;
+        // The lowest block that reaches the goal is the one that made the
+        // block deep enough. It is the first possible one, unless the
+        // difficulty has fallen. Work only grows along the chain.
+        let (mut low, mut high) = (top, top);
+        if link(top)?.work < goal {
+            (low, high) = (top + 1, tip.height);
+        }
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if link(middle)?.work < goal {
+                low = middle + 1;
             } else {
-                end = middle;
+                high = middle;
             }
         }
-        Some(Depth::For(self.clock - self.best[&top].since))
+        Some(Depth::For(self.head.clock - link(low)?.since))
     }
 
     /// The links from a final block down to an older one, whose whole headers
     /// the caller brings, for proofs of the transactions in them.
     pub fn settled<'a>(&self, headers: &'a [u8], top: u32) -> Option<FinalChain<'a>> {
-        let hash = self.hash_at(top).filter(|_| top <= self.root.height)?;
+        let hash = self.hash_at(top).filter(|_| top <= self.head.root.height)?;
         FinalChain::verify(headers, top, &hash).ok()
-    }
-
-    /// The root or a known block above it.
-    fn point(&self, hash: &Hash) -> &ChainPoint {
-        self.blocks
-            .get(hash)
-            .map_or(&self.root, |block| &block.point)
     }
 
     /// The work of `depth` blocks at the root's difficulty.
     fn work_of(&self, depth: u32) -> Option<U256> {
-        let mut part = U256::block_work(U256::from_compact(self.root.bits)?);
+        let mut part = U256::block_work(U256::from_compact(self.head.root.bits)?);
         let (mut work, mut rest) = (U256::ZERO, depth);
         while rest > 0 {
             if rest % 2 == 1 {
@@ -261,44 +270,32 @@ impl LightClient {
         Some(work)
     }
 
-    /// The times of a known block and its ten ancestors, oldest first.
-    fn times(&self, point: &ChainPoint) -> [u32; ANCESTOR_TIMES + 1] {
-        let mut times = [0; ANCESTOR_TIMES + 1];
-        let mut hash = point.hash;
-        let mut slots = times.iter_mut().rev();
-        while let Some(block) = self.blocks.get(&hash) {
-            match slots.next() {
-                Some(slot) => *slot = block.point.time,
-                None => return times,
-            }
-            hash = block.parent;
-        }
-        let trusted = core::iter::once(self.root.time).chain(self.below.into_iter().rev());
-        for (slot, time) in slots.zip(trusted) {
-            *slot = time;
-        }
-        times
-    }
-
     /// Makes the chain up to `tip` the best one. The blocks that it shares
     /// with the last one keep their times.
     fn lead(&mut self, tip: Block) {
-        self.best.split_off(&(tip.point.height + 1));
+        for height in tip.point.height + 1..=self.head.tip.height {
+            let mut level = self.store.level(height);
+            level.best = None;
+            self.store.put_level(height, &level);
+        }
+        let before = core::mem::replace(&mut self.head.tip, tip.point);
         let mut block = tip;
         loop {
-            let Block { point, parent } = block;
-            let link = Link {
-                hash: point.hash,
-                since: self.clock,
-            };
-            match self.best.get(&point.height) {
-                Some(known) if known.hash == link.hash => return,
-                _ => self.best.insert(point.height, link),
-            };
-            match self.blocks.get(&parent) {
-                Some(next) => block = *next,
-                None => return,
+            let Block { point, parent, .. } = block;
+            let mut level = self.store.level(point.height);
+            if level.best.is_some_and(|link| link.hash == point.hash) {
+                return;
             }
+            level.best = Some(Link {
+                hash: point.hash,
+                since: self.head.clock,
+                work: point.chain_work,
+            });
+            self.store.put_level(point.height, &level);
+            if parent == before.hash || parent == self.head.root.hash {
+                return;
+            }
+            block = self.store.block(&parent).expect("a known parent");
         }
     }
 
@@ -308,41 +305,44 @@ impl LightClient {
     fn settle(&mut self) {
         let Rules { depth, delay, .. } = self.rules;
         loop {
-            let next = self.root.height + 1;
+            let next = self.head.root.height + 1;
             match self.deep_for(next, depth) {
-                Some(Depth::For(time)) if time >= delay => {}
+                Some(Depth::For(time)) if time >= delay => self.pass(next),
                 _ => return,
             }
-            let root = self.blocks[&self.best[&next].hash].point;
-            self.below.rotate_left(1);
-            self.below[ANCESTOR_TIMES - 1] = self.root.time;
-            self.root = root;
-            self.prune();
         }
     }
 
-    /// Drops the root from the blocks above it, and every branch that does not
-    /// descend from it.
-    fn prune(&mut self) {
-        let mut height = self.root.height;
-        let mut gone = self.levels.remove(&height).expect("the root's level");
-        for hash in &gone {
-            self.blocks.remove(hash);
+    /// Makes the best chain's block at `height` the root, and drops every
+    /// branch that does not descend from it.
+    fn pass(&mut self, height: u32) {
+        let level = self.store.level(height);
+        let hash = level.best.expect("a block of the best chain").hash;
+        let root = self.store.block(&hash).expect("a known block");
+        self.head.root = root.point;
+        self.head.below = root.times;
+        self.store.put_final(height, &hash);
+        for hash in &level.known {
+            self.store.remove_block(hash);
         }
-        gone.retain(|hash| *hash != self.root.hash);
+        let mut gone = level.known;
+        gone.retain(|other| *other != hash);
         // A block goes with its parent, so the search ends at the first height
         // where none goes.
+        let mut height = height;
         while !gone.is_empty() {
             height += 1;
-            let Some(level) = self.levels.get_mut(&height) else {
-                return;
-            };
-            let blocks = &mut self.blocks;
-            gone = level
-                .extract_if(.., |hash| gone.contains(&blocks[hash].parent))
-                .collect();
+            let mut level = self.store.level(height);
+            let orphans = level.known.extract_if(.., |hash| {
+                let block = self.store.block(hash).expect("a known block");
+                gone.contains(&block.parent)
+            });
+            gone = orphans.collect();
             for hash in &gone {
-                blocks.remove(hash);
+                self.store.remove_block(hash);
+            }
+            if !gone.is_empty() {
+                self.store.put_level(height, &level);
             }
         }
     }

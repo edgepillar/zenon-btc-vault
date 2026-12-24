@@ -172,6 +172,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-btc-light-client.json":
         ("dda318afbf25d855a3e494f52e50b4a44a865d9fb188c75fefcf35ca4a625584",
          "manifest-2026-12-24-btc-light-client.json", "SHA256SUMS-2026-12-24-btc-light-client"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-light-client-state.json":
+        ("4fd110355f71e3ac9e8e148c58f512f381d87cd4997e9fe1d5fd3e4c7e629c9e",
+         "manifest-2026-12-24-light-client-state.json", "SHA256SUMS-2026-12-24-light-client-state"),
 }
 
 
