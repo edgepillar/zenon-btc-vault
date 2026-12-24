@@ -405,6 +405,10 @@ checkpoints carry the same trust as in the current handoff.
 
 ### Mainnet parameters
 
+These are the parameters for Bitcoin's mainnet on an attested domain. What a
+[domain with validity proofs](#a-domain-with-validity-proofs) would change comes
+later.
+
 At height 979,560 mainnet's difficulty was 145.09 T. A block then carries
 about 6.2 × 10²³ hashes of work and earned its miner about 3.14 BTC on
 average over the 15 blocks up to that height, according to mempool.space.
@@ -651,14 +655,66 @@ only after a stall as long ([What remains trusted](#what-remains-trusted)).
 | Checkpoint | Needed, because an input's gas allows about 1,900 headers | A proof can start at genesis and drop the checkpoint trust |
 | Extra checks | Gas grows with each check | Signatures, Taproot commitments and MuSig2 key aggregation fit in the proof |
 | Fork choice and freshness | Contract state | Still needed: a proof shows that a chain exists, not that it is the best one |
-| Zeno validity proofs | Proof A replays the contract, so it covers these checks | A separate statement |
+| Zeno validity proofs | Proof A replays the contract, so it covers these checks, but a domain with such proofs [leaves too little gas](#a-domain-with-validity-proofs) for them | A separate statement |
 
-The in-contract path is the smaller step for the next contract version. It
-removes the registrar's attestation without a protocol change, and the batch
-validity proof replays its checks. A proof-carrying path suits checkpoint
-advancement, where one proof could replace a long header range, and the
-release side, which already uses Proof B. Neither path removes the
-header-source and fork-choice trust.
+The in-contract path was the smaller step, and the SPV-checked vault takes it.
+It removes the registrar's attestation without a protocol change. A
+proof-carrying path suits checkpoint advancement, where one proof could replace
+a long header range, and the release side, which already uses Proof B. Neither
+path removes the header-source and fork-choice trust.
+
+### A domain with validity proofs
+
+The vault needs today's kind of domain. In Zeno's
+[release 0.1.1](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/STATUS.md),
+which runs the devnet here, the domain's executors attest each batch, and an
+input may use 100 million gas. The
+[specification of the next phase](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/SPEC.md#19-constants),
+as of 23 December 2026, allows such domains on test networks only. On mainnet a
+batch has to carry a validity proof, so gas then stands for the work of proving
+a call. An input gets 2 million by default, under a
+[gas table](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/SPEC.md#c4-gas-opcode-table-host-function-gas-effect-charge-out-of-gas-ordered-post-execution-validation)
+of its own whose values are not final.
+
+The vault's calls do not fit that:
+
+| | Gas today, measured | With the starting values of the new table |
+| --- | ---: | ---: |
+| Loading the vault's module, in every call | 451,326 | about 944,000 |
+| Each header of a call | 50,700 | about the same |
+| A checkpoint call over 624 headers, for a depth of 576 | about 32 million | about 33 million |
+| The limit of an input | 100 million | 2 million |
+
+So about a dozen headers fit beside the storage that a checkpoint call reads and
+writes. That is enough for the fixture's depth of 7 blocks and for no depth that
+[the race](#racing-the-delays) prices. A higher limit for the vault's domain
+would not help much. By
+[Zeno's measurements](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
+one call over 624 headers would take almost two hours to prove on eight CPUs,
+and a relayer has to answer within the checkpoint delay.
+
+Three changes could make room, and none of them is the vault's to make:
+
+- Hashing outside the interpreter. Almost all of a header's gas goes into its
+  three SHA-256 compressions, which the contract computes in WASM. A prover with
+  a circuit for SHA-256 does them for about
+  [3,300 units of proving work](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R3-smt-hash.md)
+  instead of about 250,000. As a function of the host, priced by the new table's
+  own rule, they would cost some 550 gas. The specification gives contracts no
+  such function, and forbids one for SHA3-256.
+- A Bitcoin light client in the domain's runtime. The specification reserves a
+  [profile](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/SPEC.md#64-foreign-fact-profile-ladder-secures-external-chain-truth)
+  in which the proven state transition checks the headers of a foreign chain
+  itself, and the
+  [outline](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/OUTLINE.md)
+  names one for Bitcoin. The vault would then ask which blocks are confirmed,
+  and keep only its deposits, claims and delays.
+- A proof of the headers beside the call, as in the table above, that Settlement
+  or the runtime checks for the contract.
+
+The rules that this note works out do not depend on where the headers are
+hashed: what a proof has to show, the two-step checkpoint, the delays, and which
+chain counts. A light client for Bitcoin needs them too.
 
 ## Measured cost
 
@@ -2159,6 +2215,11 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   four times harder, for as much more work each, so a branch that ends below the
   edge can outweigh the public chain's part of a call with fewer blocks but not
   with less work.
+- Mainnet itself. The vault's calls need the gas of an attested domain, and
+  Zeno's specification allows such domains on test networks only. On a
+  [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
+  headers would fit a call. The vault can go there once the runtime hashes for
+  the contract, or checks Bitcoin's headers itself.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
   depths, and the delivery and checkpoint delays. With the two-step advance,
