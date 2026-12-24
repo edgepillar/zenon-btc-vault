@@ -1,24 +1,24 @@
 use crate::hash::{sha256d, sha256d_parts};
 use crate::Error;
 
-struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     bytes: &'a [u8],
-    position: usize,
+    pub(crate) position: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+    pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self { bytes, position: 0 }
     }
 
-    fn take(&mut self, length: usize) -> Result<&'a [u8], Error> {
+    pub(crate) fn take(&mut self, length: usize) -> Result<&'a [u8], Error> {
         let end = self.position.checked_add(length).ok_or(Error::Malformed)?;
         let slice = self.bytes.get(self.position..end).ok_or(Error::Malformed)?;
         self.position = end;
         Ok(slice)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<&'a [u8; N], Error> {
+    pub(crate) fn array<const N: usize>(&mut self) -> Result<&'a [u8; N], Error> {
         Ok(self.take(N)?.try_into().expect("exact length"))
     }
 
@@ -28,6 +28,21 @@ impl<'a> Reader<'a> {
 
     fn u64(&mut self) -> Result<u64, Error> {
         Ok(u64::from_le_bytes(*self.array()?))
+    }
+
+    /// A canonical CompactSize of up to 32 bits.
+    #[cfg(feature = "pieces")]
+    pub(crate) fn size(&mut self) -> Result<u32, Error> {
+        let (value, minimum) = match self.take(1)?[0] {
+            0xfd => (u32::from(u16::from_le_bytes(*self.array()?)), 0xfd),
+            0xfe => (self.u32()?, 0x1_0000),
+            0xff => return Err(Error::Malformed),
+            small => return Ok(u32::from(small)),
+        };
+        if value < minimum {
+            return Err(Error::Malformed);
+        }
+        Ok(value)
     }
 
     /// A canonical CompactSize no larger than the bytes that remain.
@@ -44,7 +59,7 @@ impl<'a> Reader<'a> {
         Ok(value as usize)
     }
 
-    fn var_bytes(&mut self) -> Result<&'a [u8], Error> {
+    pub(crate) fn var_bytes(&mut self) -> Result<&'a [u8], Error> {
         let length = self.count()?;
         self.take(length)
     }

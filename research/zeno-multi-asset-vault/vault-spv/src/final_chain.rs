@@ -9,7 +9,11 @@
 //! checkpoint. Its proof of work was checked when the checkpoint advanced.
 
 use crate::chain::{Header, HEADER_SIZE};
+#[cfg(feature = "pieces")]
+use crate::coinbase::Coinbase;
 use crate::evidence::{prove_txid, prove_wtxid, Inclusion, TxProof, WitnessProof};
+#[cfg(feature = "pieces")]
+use crate::evidence::{prove_txid_under, prove_wtxid_under};
 use crate::Error;
 
 /// Headers that link blocks at or below the checkpoint to a stored one.
@@ -99,6 +103,31 @@ impl<'a> FinalChain<'a> {
     pub fn verify_witness(&self, proof: &WitnessProof<'a>) -> Result<Inclusion<'a>, Error> {
         let header = self.header_at(proof.height).ok_or(Error::BlockNotInChain)?;
         let (tx, txid) = prove_wtxid(header.merkle_root(), proof)?;
+        Ok(self.inclusion(tx, txid, proof.height))
+    }
+
+    /// `verify_transaction` with a coinbase that the caller has read, whose own
+    /// field in the proof does not count.
+    #[cfg(feature = "pieces")]
+    pub fn verify_transaction_under(
+        &self,
+        coinbase: &Coinbase,
+        proof: &TxProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let header = self.header_at(proof.height).ok_or(Error::BlockNotInChain)?;
+        let (tx, txid) = prove_txid_under(header.merkle_root(), coinbase, proof)?;
+        Ok(self.inclusion(tx, txid, proof.height))
+    }
+
+    /// `verify_witness` with a coinbase that the caller has read.
+    #[cfg(feature = "pieces")]
+    pub fn verify_witness_under(
+        &self,
+        coinbase: &Coinbase,
+        proof: &WitnessProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let header = self.header_at(proof.height).ok_or(Error::BlockNotInChain)?;
+        let (tx, txid) = prove_wtxid_under(header.merkle_root(), coinbase, proof)?;
         Ok(self.inclusion(tx, txid, proof.height))
     }
 

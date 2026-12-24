@@ -43,6 +43,8 @@ mod state;
 pub use state::Store;
 use state::{Block, Head, Line, Part, Place, Records};
 
+#[cfg(feature = "pieces")]
+use vault_spv::Coinbase;
 use vault_spv::{
     median_time, ChainPoint, Error, FinalChain, HeaderChain, Inclusion, Network, TxProof,
     WitnessProof, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
@@ -429,6 +431,33 @@ impl<S: Store> LightClient<S> {
     ) -> Result<Inclusion<'a>, Error> {
         let chain = self.linked(top, headers)?;
         Ok(self.counted(chain.verify_witness(proof)?))
+    }
+
+    /// `transaction` with a coinbase that the caller has read, whose own field in
+    /// the proof does not count.
+    #[cfg(feature = "pieces")]
+    pub fn transaction_under<'a>(
+        &self,
+        top: u32,
+        headers: &'a [u8],
+        coinbase: &Coinbase,
+        proof: &TxProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let chain = self.linked(top, headers)?;
+        Ok(self.counted(chain.verify_transaction_under(coinbase, proof)?))
+    }
+
+    /// `witness` with a coinbase that the caller has read.
+    #[cfg(feature = "pieces")]
+    pub fn witness_under<'a>(
+        &self,
+        top: u32,
+        headers: &'a [u8],
+        coinbase: &Coinbase,
+        proof: &WitnessProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let chain = self.linked(top, headers)?;
+        Ok(self.counted(chain.verify_witness_under(coinbase, proof)?))
     }
 
     fn linked<'a>(&self, top: u32, headers: &'a [u8]) -> Result<FinalChain<'a>, Error> {

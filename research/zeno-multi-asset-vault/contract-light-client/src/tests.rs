@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use btc_light_client::{LightClient, Momentum, Rules};
-use vault_spv::{ChainPoint, Network, compact_header, split_evidence};
+use sha2::{Digest, Sha256};
+use vault_spv::{ChainPoint, Network, WitnessProof, compact_header, split_evidence};
 use zeno_contract::{AssetId, ContractId, Hash32};
 use zeno_testing::{Account, Contract, Outbox, Receipt, Status, TestDomain, U256};
 
@@ -33,6 +34,7 @@ const CLOCK: u64 = 1_767_225_600;
 // vault-spv error indexes that `VaultError::Bitcoin` carries.
 const MALFORMED: u8 = 0;
 const BLOCK_NOT_IN_CHAIN: u8 = 6;
+const MERKLE_MISMATCH: u8 = 9;
 const WITNESS_COMMITMENT: u8 = 11;
 const FUNDING_MISMATCH: u8 = 12;
 const NOT_CSV_REFUND: u8 = 13;
@@ -168,6 +170,12 @@ impl Domain {
     fn refund(&mut self, from: Account, evidence: &[u8]) -> Receipt {
         let arguments = (hash("funding_txid"), 0u32, evidence);
         self.domain.call(&self.contract, &from, "refund", arguments)
+    }
+
+    fn coinbase(&mut self, from: Account, at: u32, piece: &[u8]) -> Receipt {
+        let arguments = (hash("funding_txid"), 0u32, at, piece);
+        self.domain
+            .call(&self.contract, &from, "coinbase", arguments)
     }
 
     fn leaf(&mut self, key: &[u8]) -> Option<Vec<u8>> {
@@ -427,6 +435,129 @@ fn a_block_below_the_root_needs_the_headers_up_to_a_kept_one() {
     let receipt = domain.refund(owner, &evidence(&chain, 10, 16, proof));
     report("refund with seven headers", &receipt);
     assert_eq!(receipt.outbox.len(), 1);
+}
+
+/// The bytes of a piece, in whole blocks of the hash. A send holds 8,192 with the
+/// other arguments.
+const PIECE: usize = 7_936;
+
+fn hash256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(Sha256::digest(bytes)).into()
+}
+
+/// The large block with a coinbase of so many bytes, and the proof of the refund
+/// in it without that coinbase.
+fn longer_coinbase(length: usize) -> ([u8; 80], Vec<u8>, Vec<u8>) {
+    let bytes = [bytes("large_block"), bytes("large_refund")];
+    let [block, proof] = &bytes;
+    let whole = WitnessProof::decode(proof).expect("a proof");
+    // One more output with a long script behind the others, before the lock time.
+    let (rest, lock_time) = whole.coinbase.split_last_chunk::<4>().expect("a lock time");
+    let mut coinbase = rest.to_vec();
+    let outputs = 4 + 1 + 36 + 1 + usize::from(rest[41]) + 4;
+    assert!(rest[outputs] < 0xfc, "The count takes one byte");
+    coinbase[outputs] += 1;
+    let script = length - whole.coinbase.len() - 8 - 5;
+    coinbase.extend([0; 8]);
+    coinbase.push(0xfe);
+    coinbase.extend((script as u32).to_le_bytes());
+    coinbase.extend(std::iter::repeat_n(0x51, script));
+    coinbase.extend(lock_time);
+    assert_eq!(coinbase.len(), length);
+
+    let siblings = whole.coinbase_branch.chunks(32);
+    let root = siblings.fold(hash256(&coinbase), |node, sibling| {
+        hash256(&[&node, sibling].concat())
+    });
+    let mut header: [u8; 80] = block[..].try_into().expect("a header");
+    header[36..68].copy_from_slice(&root);
+    // Regtest's target leaves the hash's highest bit free.
+    while hash256(&header)[31] > 0x7f {
+        let nonce = u32::from_le_bytes(header[76..].try_into().expect("4 bytes"));
+        header[76..].copy_from_slice(&(nonce + 1).to_le_bytes());
+    }
+    let start = 9 + 2 * whole.branch.len() + 32;
+    let rest = &proof[start + 2 + whole.coinbase.len()..];
+    let proof = [&proof[..start], &[0, 0], rest].concat();
+    (header, coinbase, proof)
+}
+
+/// Sends a coinbase in as many calls as it needs, and returns the dearest.
+fn send(domain: &mut Domain, coinbase: &[u8]) -> (usize, u64) {
+    let (mut at, mut calls, mut most) = (0, 0, 0);
+    loop {
+        let piece = &coinbase[at..coinbase.len().min(at + PIECE)];
+        let receipt = domain.coinbase(domain.owner, at as u32, piece);
+        receipt.assert_success();
+        (calls, most) = (calls + 1, most.max(receipt.gas_used));
+        at = receipt.decode_return::<u32>() as usize;
+        if at == 0 {
+            return (calls, most);
+        }
+    }
+}
+
+/// A vault whose refund is settled in a block with a coinbase of so many bytes.
+fn under_a_long_coinbase(length: usize) -> (Domain, Vec<u8>, Vec<u8>) {
+    let fixture = fixture();
+    let mut domain = registered(&fixture);
+    let (block, coinbase, proof) = longer_coinbase(length);
+    let mut headers = fixture.first[..9].to_vec();
+    headers.push(block);
+    headers.extend(chain_on(&block, 10, 6));
+    domain.relay(9, &headers[9..13]).assert_success();
+    domain.relay(13, &headers[13..16]).assert_success();
+    domain.wait(60);
+    (domain, coinbase, evidence(&headers, 10, 10, &proof))
+}
+
+#[test]
+fn a_long_coinbase_comes_in_pieces() {
+    // As long as a coinbase can be beside the transactions of that block.
+    let (mut domain, coinbase, refund) = under_a_long_coinbase(990_000);
+    let owner = domain.owner;
+    let early = domain.refund(owner, &refund);
+    early.assert_error(&VaultError::MissingPiece);
+    let (calls, most) = send(&mut domain, &coinbase);
+    println!("\nGAS a piece of {PIECE} bytes of a coinbase: {most}, in {calls} calls");
+    let receipt = domain.refund(owner, &refund);
+    report("refund under a coinbase of 990,000 bytes", &receipt);
+    assert_eq!(receipt.outbox.len(), 1);
+}
+
+#[test]
+fn pieces_go_on_where_the_last_one_ended() {
+    let (mut domain, coinbase, refund) = under_a_long_coinbase(20_000);
+    let owner = domain.owner;
+    let first = &coinbase[..PIECE];
+    let early = domain.coinbase(owner, 64, &coinbase[64..PIECE]);
+    early.assert_error(&VaultError::MissingPiece);
+    let foreign = domain.coinbase(domain.anyone, 0, first);
+    foreign.assert_error(&VaultError::UnknownVault);
+    let receipt = domain.coinbase(owner, 0, first);
+    receipt.assert_success();
+    let at: u32 = receipt.decode_return();
+    let piece = &coinbase[at as usize..at as usize + PIECE];
+    for wrong in [at - 64, at + 64] {
+        let receipt = domain.coinbase(owner, wrong, piece);
+        receipt.assert_error(&VaultError::MissingPiece);
+    }
+    // A part is no coinbase, and neither does another one serve.
+    let part = domain.refund(owner, &refund);
+    part.assert_error(&VaultError::MissingPiece);
+    let (_, other, _) = longer_coinbase(20_001);
+    send(&mut domain, &other);
+    let other = domain.refund(owner, &refund);
+    other.assert_error(&bitcoin(MERKLE_MISMATCH));
+    // The first piece starts again, and an authorization keeps what is there.
+    send(&mut domain, &coinbase);
+    let sats = fixture().payout_sats;
+    domain.authorize(owner, ZNN, sats).assert_success();
+    let receipt = domain.refund(owner, &refund);
+    receipt.assert_success();
+    assert_eq!(receipt.outbox.len(), 1);
+    let closed = domain.coinbase(owner, 0, first);
+    closed.assert_error(&VaultError::Closed);
 }
 
 type Values = BTreeMap<Vec<u8>, Vec<u8>>;

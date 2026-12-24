@@ -37,13 +37,14 @@ def main(executor):
     table["post_execution_effect_charges"]["state_diff_entry"]["base"] += WALK
     path.write_text(json.dumps(table, indent=2) + "\n", encoding="utf-8")
 
-    # The runtime reads and writes the quota leaf itself.
+    # The runtime reads and writes the quota leaf itself, and the input's gas has to cover both.
     path = wasm / "effects.go"
     text = path.read_text(encoding="utf-8")
-    charge = "gasUsed += module.WitnessKeyCost()\n"
-    if text.count(charge) != 1:
-        raise SystemExit("The executor charges for the quota leaf elsewhere")
-    path.write_text(text.replace(charge, charge.replace("\n", f" + {WALK}\n")), encoding="utf-8")
+    for charge in ("if remaining-charge < module.WitnessKeyCost() {\n", "gasUsed += module.WitnessKeyCost()\n"):
+        if text.count(charge) != 1:
+            raise SystemExit("The executor charges for the quota leaf elsewhere")
+        text = text.replace(charge, charge.replace("WitnessKeyCost()", f"WitnessKeyCost()+{WALK}"))
+    path.write_text(text, encoding="utf-8")
 
 
 if __name__ == "__main__":

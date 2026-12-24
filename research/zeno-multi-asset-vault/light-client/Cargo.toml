@@ -6,6 +6,10 @@ publish = false
 license = "GPL-3.0-only"
 description = "A Bitcoin light client for the runtime of a Zeno domain, on the vault's verifier"
 
+[features]
+# Proves a witness under a coinbase that came in pieces before.
+pieces = ["vault-spv/pieces"]
+
 [workspace]
 
 [dependencies]

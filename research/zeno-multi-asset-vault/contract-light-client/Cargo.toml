@@ -14,9 +14,9 @@ doctest = false
 mainnet = []
 
 [dependencies]
-btc-light-client = { path = "../light-client" }
+btc-light-client = { path = "../light-client", features = ["pieces"] }
 sha3 = { version = "=0.10.8", default-features = false }
-vault-spv = { path = "../vault-spv", features = ["lean"] }
+vault-spv = { path = "../vault-spv", features = ["pieces"] }
 zeno-contract = { path = "../../crates/zeno-contract" }
 
 [dev-dependencies]

@@ -34,8 +34,8 @@ use btc_light_client::{Depth, LightClient, Momentum as Now, Refusal};
 use leaves::{Leaves, load};
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
-    ChainPoint, FundingTerms, RefundTerms, TxProof, WitnessProof, check_csv_refund, check_funding,
-    split_final_evidence,
+    ChainPoint, Coinbase, FundingTerms, Progress, Reading, RefundTerms, TxProof, WitnessProof,
+    check_csv_refund, check_funding, split_final_evidence,
 };
 use zeno_contract::prelude::*;
 use zeno_contract::write_bytes;
@@ -97,6 +97,9 @@ mod vault {
         TargetMismatch = 12,
         /// The vault has issued its authorization or paid its deposit back.
         Closed = 13,
+        /// The piece of a coinbase does not go on where the last one ended, or the
+        /// vault has none that is whole.
+        MissingPiece = 14,
     }
 
     impl From<vault_spv::Error> for VaultError {
@@ -135,6 +138,10 @@ mod vault {
         refund_key: Hash32,
         state: u8,
         input: u64,
+        /// What the vault has read of the coinbase of its refund's block, in
+        /// `Reading::SIZE` bytes, or of a whole one in `Coinbase::SIZE`. Most
+        /// refunds carry theirs, which leaves this empty.
+        coinbase: Vec<u8>,
     }
 
     const VAULT_SIZE: usize = 20 + 10 + 8 + 32 + 32 + 1 + 8;
@@ -159,6 +166,7 @@ mod vault {
                 refund_key: Hash32::new(take(&mut rest)),
                 state: take::<1>(&mut rest)[0],
                 input: u64::from_be_bytes(take(&mut rest)),
+                coinbase: rest.to_vec(),
             };
             if l1_caller(vault.depositor) != ctx.caller() {
                 return Err(VaultError::UnknownVault);
@@ -167,7 +175,7 @@ mod vault {
         }
 
         fn save(&self, ctx: &mut Ctx, key: &[u8; 32]) {
-            let mut record = Vec::with_capacity(VAULT_SIZE);
+            let mut record = Vec::with_capacity(VAULT_SIZE + self.coinbase.len());
             record.extend_from_slice(&self.depositor.to_bytes());
             record.extend_from_slice(&self.asset.to_zts());
             record.extend_from_slice(&self.payout_sats.to_be_bytes());
@@ -175,6 +183,7 @@ mod vault {
             record.extend_from_slice(&self.refund_key.to_bytes());
             record.push(self.state);
             record.extend_from_slice(&self.input.to_be_bytes());
+            record.extend_from_slice(&self.coinbase);
             write_bytes(ctx, key, &record);
         }
     }
@@ -291,7 +300,9 @@ mod vault {
         };
         let client = client(ctx);
         let (top, headers, proof) = split_final_evidence(evidence)?;
-        let funding = client.transaction(top, headers, &TxProof::decode(proof)?)?;
+        let proof = TxProof::decode(proof)?;
+        let coinbase = Coinbase::read(proof.coinbase)?;
+        let funding = client.transaction_under(top, headers, &coinbase, &proof)?;
         check_funding(&funding.tx, &terms)?;
         settled(&client, funding.height, FUNDING)?;
         let key = Vault::key(Hash32::new(funding.txid), funding_vout);
@@ -306,6 +317,7 @@ mod vault {
             refund_key,
             state: REGISTERED,
             input: ctx.input_index(),
+            coinbase: Vec::new(),
         };
         vault.save(ctx, &key);
         ctx.claim_deposit(deposit.amount);
@@ -339,6 +351,49 @@ mod vault {
         Ok(())
     }
 
+    /// Takes a piece of the coinbase of the refund's block, without its witness,
+    /// from byte `at` on. The proof of a refund carries the coinbase, and beside a
+    /// long one it does not fit a call. So the depositor may send the coinbase
+    /// before and leave it out of the proof. It returns the byte at which the next
+    /// piece has to start, or 0 once the vault has the whole. A piece at byte 0
+    /// starts again.
+    #[method(returns(next))]
+    pub fn coinbase(
+        ctx: &mut Ctx,
+        funding_txid: Hash32,
+        funding_vout: u32,
+        at: u32,
+        piece: &[u8],
+    ) -> Result<u32, VaultError> {
+        let key = Vault::key(funding_txid, funding_vout);
+        let mut vault = Vault::load(ctx, &key)?;
+        if vault.state == REFUNDED {
+            return Err(VaultError::Closed);
+        }
+        let progress = if at == 0 {
+            Reading::start(piece)?
+        } else {
+            let read = vault.coinbase.as_slice().try_into();
+            let reading = Reading::from_bytes(read.map_err(|_| VaultError::MissingPiece)?);
+            if reading.at() != at {
+                return Err(VaultError::MissingPiece);
+            }
+            reading.read(piece)?
+        };
+        let next = match progress {
+            Progress::Reading(reading) => {
+                vault.coinbase = reading.to_bytes().to_vec();
+                reading.at()
+            }
+            Progress::Whole(coinbase) => {
+                vault.coinbase = coinbase.to_bytes().to_vec();
+                0
+            }
+        };
+        vault.save(ctx, &key);
+        Ok(next)
+    }
+
     /// Pays the deposit back once Bitcoin has confirmed the depositor's refund of
     /// the funding output, which `evidence` proves with its witness. That ends an
     /// authorization as well, since the refund has spent the output. Only the
@@ -357,7 +412,14 @@ mod vault {
         }
         let client = client(ctx);
         let (top, headers, proof) = split_final_evidence(evidence)?;
-        let refund = client.witness(top, headers, &WitnessProof::decode(proof)?)?;
+        let proof = WitnessProof::decode(proof)?;
+        let coinbase = if proof.coinbase.is_empty() {
+            let whole = vault.coinbase.as_slice().try_into();
+            Coinbase::from_bytes(whole.map_err(|_| VaultError::MissingPiece)?)
+        } else {
+            Coinbase::read(proof.coinbase)?
+        };
+        let refund = client.witness_under(top, headers, &coinbase, &proof)?;
         let terms = RefundTerms {
             funding_txid: funding_txid.to_bytes(),
             funding_vout,
@@ -368,6 +430,7 @@ mod vault {
         check_csv_refund(&refund.tx, &terms)?;
         settled(&client, refund.height, REFUND)?;
         vault.state = REFUNDED;
+        vault.coinbase = Vec::new();
         vault.input = ctx.input_index();
         vault.save(ctx, &key);
         ctx.withdraw(vault.depositor, vault.asset, U256::from(vault.payout_sats));

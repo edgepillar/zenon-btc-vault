@@ -1,4 +1,6 @@
 use crate::chain::{Depth, HeaderChain, COMPACT_HEADER_SIZE, HEADER_SIZE};
+#[cfg(feature = "pieces")]
+use crate::coinbase::Coinbase;
 use crate::hash::sha256d_parts;
 use crate::merkle::branch_root;
 use crate::transaction::Transaction;
@@ -6,7 +8,7 @@ use crate::Error;
 
 /// BIP141 witness commitment prefix: OP_RETURN, a 36-byte push and the
 /// commitment header.
-const WITNESS_COMMITMENT: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
+pub(crate) const WITNESS_COMMITMENT: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
 
 /// A transaction and its txid branch in a block of the presented chain,
 /// with the block's coinbase and its txid branch, which fix the tree's
@@ -295,6 +297,62 @@ pub(crate) fn prove_wtxid<'a>(
     }
     let root = branch_root(tx.wtxid(), proof.index, proof.branch)?;
     if sha256d_parts(&[&root, proof.reserved_value]) != commitment.script_pubkey[6..38] {
+        return Err(Error::WitnessCommitment);
+    }
+    Ok((tx, tx.txid()))
+}
+
+/// `prove_txid` with a coinbase that the caller has read, whose own field in the
+/// proof does not count. This and the next function repeat the last checks of the
+/// two above, since sharing them changes the recorded vault's module.
+#[cfg(feature = "pieces")]
+pub(crate) fn prove_txid_under<'a>(
+    merkle_root: &[u8; 32],
+    coinbase: &Coinbase,
+    proof: &TxProof<'a>,
+) -> Result<(Transaction<'a>, [u8; 32]), Error> {
+    let (tx, index, branch) = (parse_leaf(proof.tx)?, proof.index, proof.branch);
+    same_tree(merkle_root, coinbase, proof.coinbase_branch, index, branch)?;
+    let txid = tx.txid();
+    if branch_root(txid, index, branch)? != *merkle_root {
+        return Err(Error::MerkleMismatch);
+    }
+    Ok((tx, txid))
+}
+
+/// Requires a branch at another position than the coinbase's, as deep as that one,
+/// whose depth is the tree's.
+#[cfg(feature = "pieces")]
+fn same_tree(
+    merkle_root: &[u8; 32],
+    coinbase: &Coinbase,
+    coinbase_branch: &[u8],
+    index: u32,
+    branch: &[u8],
+) -> Result<(), Error> {
+    if index == 0
+        || coinbase_branch.len() != branch.len()
+        || branch_root(coinbase.txid, 0, coinbase_branch)? != *merkle_root
+    {
+        return Err(Error::MerkleMismatch);
+    }
+    Ok(())
+}
+
+/// `prove_wtxid` with a coinbase that the caller has read.
+#[cfg(feature = "pieces")]
+pub(crate) fn prove_wtxid_under<'a>(
+    merkle_root: &[u8; 32],
+    coinbase: &Coinbase,
+    proof: &WitnessProof<'a>,
+) -> Result<(Transaction<'a>, [u8; 32]), Error> {
+    let (tx, index, branch) = (parse_leaf(proof.tx)?, proof.index, proof.branch);
+    same_tree(merkle_root, coinbase, proof.coinbase_branch, index, branch)?;
+    if !tx.has_witness() {
+        return Err(Error::WitnessCommitment);
+    }
+    let root = branch_root(tx.wtxid(), index, branch)?;
+    if sha256d_parts(&[&root, proof.reserved_value]) != coinbase.commitment {
         return Err(Error::WitnessCommitment);
     }
     Ok((tx, tx.txid()))
