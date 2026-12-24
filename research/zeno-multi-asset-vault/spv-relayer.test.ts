@@ -835,7 +835,7 @@ test("leaves a call that can wait to the others while it stands by", async () =>
   const proposals = [{ height: 114, hash: HASH, momentum: 314n }]
   const next = view({ checkpoint: 114, momentum: 350n })
   const { io, events } = scripted(
-    [view(), view({ momentum: 306n }), view({ momentum: 312n }), view({ proposals, momentum: 317n }),
+    [view(), view({ momentum: 311n }), view({ momentum: 312n }), view({ proposals, momentum: 317n }),
       view({ proposals, momentum: 344n }), next],
     [decision("advance"), decision("advance", { checkpoint: 114 }), decision("advance", { checkpoint: 114 }),
       decision("wait", { checkpoint: 114, wakeAt: "344" }), decision("finalize", { checkpoint: 114 }), decision("idle")],
@@ -850,6 +850,15 @@ test("leaves a call that can wait to the others while it stands by", async () =>
   assert.deepEqual(rounds.map((r) => [r.action, r.alerts.length]), [
     ["advance", 0], ["advance", 0], ["advance", 1], ["wait", 1], ["finalize", 1], ["idle", 0],
   ])
+})
+
+test("leaves the others as long for another call that the same state asks for", async () => {
+  const proposals = [{ height: 113, hash: HASH, momentum: 300n }]
+  const { io, events } = scripted(
+    [view({ proposals, momentum: 325n }), view({ proposals, momentum: 330n }), view({ proposals, momentum: 342n })],
+    [decision("queue", { checkpoint: 130 }), decision("finalize"), decision("finalize")])
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "finalize" })
+  assert.deepEqual(events.slice(0, 3), ["wait 337", "wait 342", "submit finalize_checkpoint 113"])
 })
 
 test("takes a race that it lost while it steps in for another's call", async () => {
