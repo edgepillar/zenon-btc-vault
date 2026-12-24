@@ -45,7 +45,20 @@ impl<'a> Reader<'a> {
         Ok(value)
     }
 
+    /// A canonical CompactSize no larger than the bytes that remain. With the
+    /// feature `pieces` it shares the reading with `size`, which leaves the
+    /// recorded vault's module as it was.
+    #[cfg(feature = "pieces")]
+    fn count(&mut self) -> Result<usize, Error> {
+        let value = self.size()? as usize;
+        if value > self.bytes.len() - self.position {
+            return Err(Error::Malformed);
+        }
+        Ok(value)
+    }
+
     /// A canonical CompactSize no larger than the bytes that remain.
+    #[cfg(not(feature = "pieces"))]
     fn count(&mut self) -> Result<usize, Error> {
         let (value, minimum) = match self.take(1)?[0] {
             0xfd => (u64::from(u16::from_le_bytes(*self.array()?)), 0xfd),

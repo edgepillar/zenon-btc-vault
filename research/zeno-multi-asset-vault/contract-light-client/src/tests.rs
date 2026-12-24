@@ -457,10 +457,17 @@ fn longer_coinbase(length: usize) -> ([u8; 80], Vec<u8>, Vec<u8>) {
     let outputs = 4 + 1 + 36 + 1 + usize::from(rest[41]) + 4;
     assert!(rest[outputs] < 0xfc, "The count takes one byte");
     coinbase[outputs] += 1;
-    let script = length - whole.coinbase.len() - 8 - 5;
+    // Its length takes three bytes up to 65,535, and five above.
+    let wide = length - whole.coinbase.len() - 8 > 0x1_0000 + 5;
+    let script = length - whole.coinbase.len() - 8 - if wide { 5 } else { 3 };
     coinbase.extend([0; 8]);
-    coinbase.push(0xfe);
-    coinbase.extend((script as u32).to_le_bytes());
+    if wide {
+        coinbase.push(0xfe);
+        coinbase.extend((script as u32).to_le_bytes());
+    } else {
+        coinbase.push(0xfd);
+        coinbase.extend((script as u16).to_le_bytes());
+    }
     coinbase.extend(std::iter::repeat_n(0x51, script));
     coinbase.extend(lock_time);
     assert_eq!(coinbase.len(), length);

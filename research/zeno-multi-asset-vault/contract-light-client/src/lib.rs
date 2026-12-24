@@ -10,6 +10,7 @@
 //! show a heavier chain, so the vault needs no checkpoint, proposals, holds or
 //! claims of its own. One call takes a deposit for a funding output that Bitcoin
 //! has confirmed, and one gives it back for a refund that Bitcoin has confirmed.
+//! A coinbase too long for the refund's proof comes before it, in pieces.
 //! The terms, the admission commitment and the one authorization are those of
 //! `../contract-spv`.
 //!

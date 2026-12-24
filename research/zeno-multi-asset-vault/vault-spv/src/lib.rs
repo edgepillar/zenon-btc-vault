@@ -8,7 +8,9 @@
 //! evidence.
 //!
 //! With the feature `lean` it hashes and divides with code of its own, which
-//! takes a contract less gas. The vault's recorded module is built without it.
+//! takes a contract less gas. The feature `pieces` adds to that a coinbase that
+//! comes in pieces, and proofs under one that came so. The vault's recorded
+//! module is built without either.
 //!
 //! See `../registrar-spv.md` for the design and the measured gas.
 

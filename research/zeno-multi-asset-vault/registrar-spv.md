@@ -845,7 +845,7 @@ the root 1.5 million.
 [`contract-light-client`](contract-light-client/README.md) is a vault with that
 light client in its own storage. It needs no change of the runtime. A call
 carries a few headers and never the depth, so every call fits the 2 million gas
-of an input on mainnet, at the starting values of the new gas table. Five calls
+of an input on mainnet, at the starting values of the new gas table. Six calls
 take the place of sixteen:
 
 - Anyone relays headers with `relay`, and keeps the client's clock running with
@@ -856,6 +856,8 @@ take the place of sixteen:
 - `refund` takes the proof of the depositor's refund and pays the deposit back.
   A record, a claim, holds, anchors and a delivery are gone, since the client
   itself waits out the time in which somebody could show a heavier chain.
+- `coinbase` takes the coinbase of the refund's block in pieces, where it does
+  not fit the refund's proof.
 
 [`check.sh`](contract-light-client/check.sh) runs its tests twice. The first
 time it takes the pinned executor. The second time it takes a copy with the
@@ -867,21 +869,23 @@ than that one.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 608,751 | 959,189 |
-| `relay` with four blocks, and four steps of the root | 1,022,123 | 1,483,607 |
-| `tick` | 422,317 | 739,159 |
-| `register` | 1,125,137 | 1,487,415 |
-| `authorize` | 416,553 | 729,557 |
-| `refund` | 1,118,035 | 1,478,639 |
-| `refund` from a block that the root has passed, with seven headers | 1,181,815 | 1,521,641 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,433,799 | 1,828,301 |
+| `relay` with a block, and a step of the root | 631,573 | 1,004,686 |
+| `relay` with four blocks, and four steps of the root | 1,045,189 | 1,506,794 |
+| `tick` | 445,043 | 784,509 |
+| `register` | 1,148,176 | 1,533,930 |
+| `authorize` | 439,712 | 775,650 |
+| `refund` | 1,140,550 | 1,524,502 |
+| `refund` from a block that the root has passed, with seven headers | 1,204,619 | 1,568,165 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,405,754 | 1,798,350 |
+| `coinbase` with a piece of 7,936 bytes | 1,279,288 | 1,640,856 |
+| `refund` under a coinbase of 990,000 bytes that came in 125 pieces | 1,207,454 | 1,594,924 |
 
 One of the tests lets a module with mainnet's rules follow 2,600 of mainnet's
 blocks from height 689,300 on, among them the fall of the difficulty by 27.9
 percent. The root waits for a depth of 576 blocks and for six hours. The relayer
 sends an input for every four blocks and at least one an hour. With the new
-table the dearest of them takes 1,794,992 gas, and all of them together 56
-million a day. A relayer that starts four days behind needs 45 inputs. With
+table the dearest of them takes 1,840,996 gas, and all of them together 58
+million a day. A relayer that starts four days behind needs 47 inputs. With
 today's table it is 39 million a day, where the checkpoint of `contract-spv`
 takes about 200 million at that depth.
 
@@ -910,20 +914,22 @@ What speaks for the runtime all the same:
   where the runtime's client takes 466,000. On Zeno's
   [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
   the core proofs of a day would take over three hours instead of forty minutes.
-- Three quarters of a `tick` go into loading the module, which has 47 KB. Every
+- Three quarters of a `tick` go into loading the module, which has 51 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
   Bitcoin holds a client of its own and has to be relayed to.
 - Its storage grows by the hash of every eighth final block, some 630 KB of
   quota a year. `contract-spv` keeps one for 48 blocks. The gas of the headers
   in between bounds how few a contract can keep.
-- A refund in a block whose coinbase has more than about 3.7 KB cannot be proven
-  with 2 million gas, and somewhat less after a fall of the difficulty. Its
-  deposit then stays in custody, which the block's miner can cause on purpose.
-  The largest coinbase of the sample has 1.9 KB. `contract-spv` takes up to
-  65,535 bytes. A first call for the coinbase alone would raise that to some 5
-  KB only, for a longer module in every call, so the contract does without. A
-  whole answer would hash the coinbase in pieces over several calls.
+- A long coinbase takes calls of its own. A refund's proof carries the coinbase
+  of its block, and beyond some 4 KB it does not fit 2 million gas beside the
+  rest. The depositor then sends the coinbase with `coinbase` first, in pieces
+  of up to 7,936 bytes, and the vault keeps SHA-256's state between two of them.
+  A coinbase as long as a block allows takes 125 calls of 1.64 million gas each,
+  so a miner can no longer lock a deposit in custody. A funding in such a block
+  cannot be registered, and its depositor takes the bitcoin back with the CSV
+  refund. The largest coinbase of the sample has 1.9 KB. `contract-spv` takes up
+  to 65,535 bytes in a call in chunks.
 
 [`light_relayer.py`](../../vault_evidence/light_relayer.py) decides what a
 relayer sends. It hands the node's chain over, answers a branch that the node
