@@ -34,8 +34,28 @@ pub struct Place {
     pub times: [u32; ANCESTOR_TIMES],
 }
 
-/// What every input reads.
+/// Blocks one upon the other, without a fork. The first child of a block that
+/// the client learns of goes on with its parent's line, and every other child
+/// starts a line of its own. A line is named after its first block: by its
+/// height, and by its place among the blocks of that height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub start: u32,
+    pub index: u32,
+}
+
+/// The part of the best chain from a height on, up to the next part. It lies in
+/// one line.
 #[derive(Clone, Copy, Debug)]
+pub struct Part {
+    pub from: u32,
+    pub line: Line,
+    /// The clock's time when it became a part of the best chain.
+    pub since: u64,
+}
+
+/// What every input reads.
+#[derive(Clone, Debug)]
 pub struct Head {
     pub root: Place,
     /// The tip of the best chain.
@@ -43,40 +63,20 @@ pub struct Head {
     pub clock: u64,
     /// The height of the last input's Momentum.
     pub last: u64,
+    /// The best chain from the root up. A part begins wherever the chain once
+    /// changed, so there are few of them.
+    pub parts: Vec<Part>,
 }
 
-/// A block above the root.
+/// A block above the root, on whichever branch.
 #[derive(Clone, Copy, Debug)]
 pub struct Block {
     pub place: Place,
-    pub parent: Hash,
-}
-
-impl Block {
-    pub fn hash(&self) -> &Hash {
-        &self.place.point.hash
-    }
-}
-
-/// The blocks at one height above the root, on whichever branch. If the best
-/// chain reaches the height, its block comes first.
-#[derive(Clone, Debug, Default)]
-pub struct Level {
-    /// The clock's time when that block joined the best chain. No block joined
-    /// it before its parent.
-    pub since: Option<u64>,
-    pub blocks: Vec<Block>,
-}
-
-impl Level {
-    /// The best chain's block.
-    pub fn best(&self) -> Option<&Block> {
-        self.since.and(self.blocks.first())
-    }
-
-    pub fn find(&self, hash: &Hash) -> Option<usize> {
-        self.blocks.iter().position(|block| block.hash() == hash)
-    }
+    pub line: Line,
+    /// Its parent's line.
+    pub from: Line,
+    /// The clock's time when the client learned of it.
+    pub since: u64,
 }
 
 const HEAD: &[u8] = b"head";
@@ -95,10 +95,25 @@ impl Reader<'_> {
         *value
     }
 
+    fn short(&mut self) -> u32 {
+        u32::from_be_bytes(self.take())
+    }
+
+    fn long(&mut self) -> u64 {
+        u64::from_be_bytes(self.take())
+    }
+
     fn place(&mut self) -> Place {
         Place {
             point: ChainPoint::from_bytes(&self.take()),
-            times: core::array::from_fn(|_| u32::from_be_bytes(self.take())),
+            times: core::array::from_fn(|_| self.short()),
+        }
+    }
+
+    fn line(&mut self) -> Line {
+        Line {
+            start: self.short(),
+            index: self.short(),
         }
     }
 }
@@ -108,16 +123,32 @@ fn put_place(record: &mut Vec<u8>, place: &Place) {
     record.extend(place.times.iter().flat_map(|time| time.to_be_bytes()));
 }
 
+fn put_line(record: &mut Vec<u8>, line: &Line) {
+    record.extend(line.start.to_be_bytes());
+    record.extend(line.index.to_be_bytes());
+}
+
 /// The client's records in any store.
 pub trait Records: Store {
     fn head(&self) -> Option<Head> {
         let record = self.get(HEAD)?;
         let mut reader = Reader(&record);
+        let (root, tip) = (reader.place(), reader.place());
+        let (clock, last) = (reader.long(), reader.long());
+        let mut parts = Vec::new();
+        while !reader.0.is_empty() {
+            parts.push(Part {
+                from: reader.short(),
+                line: reader.line(),
+                since: reader.long(),
+            });
+        }
         Some(Head {
-            root: reader.place(),
-            tip: reader.place(),
-            clock: u64::from_be_bytes(reader.take()),
-            last: u64::from_be_bytes(reader.take()),
+            root,
+            tip,
+            clock,
+            last,
+            parts,
         })
     }
 
@@ -127,38 +158,38 @@ pub trait Records: Store {
         put_place(&mut record, &head.tip);
         record.extend(head.clock.to_be_bytes());
         record.extend(head.last.to_be_bytes());
+        for part in &head.parts {
+            record.extend(part.from.to_be_bytes());
+            put_line(&mut record, &part.line);
+            record.extend(part.since.to_be_bytes());
+        }
         self.set(HEAD, Some(record));
     }
 
-    /// The blocks at a height above the root.
-    fn level(&self, height: u32) -> Level {
-        let Some(record) = self.get(&level_key(height)) else {
-            return Level::default();
-        };
+    /// The blocks at a height above the root, in the order in which the client
+    /// learned of them.
+    fn level(&self, height: u32) -> Vec<Block> {
+        let record = self.get(&level_key(height)).unwrap_or_default();
         let mut reader = Reader(&record);
-        let since = (reader.take() == [1], u64::from_be_bytes(reader.take()));
         let mut blocks = Vec::new();
         while !reader.0.is_empty() {
             blocks.push(Block {
                 place: reader.place(),
-                parent: reader.take(),
+                line: reader.line(),
+                from: reader.line(),
+                since: reader.long(),
             });
         }
-        Level {
-            since: since.0.then_some(since.1),
-            blocks,
-        }
+        blocks
     }
 
-    fn put_level(&mut self, height: u32, level: &Level) {
-        if level.blocks.is_empty() {
-            return self.set(&level_key(height), None);
-        }
-        let mut record = [u8::from(level.since.is_some())].to_vec();
-        record.extend(level.since.unwrap_or(0).to_be_bytes());
-        for block in &level.blocks {
+    fn put_level(&mut self, height: u32, blocks: &[Block]) {
+        let mut record = Vec::new();
+        for block in blocks {
             put_place(&mut record, &block.place);
-            record.extend(block.parent);
+            put_line(&mut record, &block.line);
+            put_line(&mut record, &block.from);
+            record.extend(block.since.to_be_bytes());
         }
         self.set(&level_key(height), Some(record));
     }

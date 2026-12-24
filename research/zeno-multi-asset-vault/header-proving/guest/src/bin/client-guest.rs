@@ -54,6 +54,7 @@ fn main() {
         depth: io::read(),
         delay: io::read(),
         patience: io::read(),
+        steps: io::read(),
     };
     let mut root: Hash = io::read_vec().try_into().expect("a root");
     io::commit_slice(&root);

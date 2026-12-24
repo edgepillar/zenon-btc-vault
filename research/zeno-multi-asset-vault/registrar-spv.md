@@ -754,8 +754,8 @@ root moves by the same rule. Time counts only as far as others could answer in
 it: after a pause of Settlement, however long, the client's clock has moved by a
 small fixed part of the delay. Several pauses in a row, with less time between
 them than a relayer needs, each give away that part, so it has to be small
-against the delay. While Settlement runs, any input of the domain within that
-part of the delay keeps the clock at full speed.
+against the delay. While Settlement runs, one input of any kind within that part
+of the delay keeps the clock at full speed.
 
 A fall of the difficulty slows the root, as it slows the vault's calls. On
 mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
@@ -777,19 +777,30 @@ the state's root, so an input brings a proof of every value that the client
 reads, and one that it writes takes the way to the root again. Each such way
 takes about 50,000 units, as much as thirteen headers. The client therefore
 keeps together what it needs together: all blocks of a height lie in one value,
-the best chain's first, and the head holds the whole tip. An ordinary block then
-touches five values at any depth and writes three: the head, the new block's
-height, the new root's, and those of the two blocks that made one deep enough.
+and the head holds the whole tip. An ordinary block then touches five values at
+any depth and writes three: the head, the new block's height, the new root's,
+and those of the two blocks that made one deep enough.
 
-- In SP1 an ordinary block, relayed by itself, takes 339,000 cycles and 490,000
+The most that an input may cost also bounds what the client may do at once. When
+a longer branch takes the lead, its last piece must not have to rewrite every
+height above the fork, and a root that lagged behind must not pass every block
+that has become deep enough. The first versions of the prototype did both. With
+a few hundred blocks that costs more than an input may, so the public chain
+could not have taken the lead back from a private branch of that length. Now
+blocks belong to lines without a fork, the head names the lines that the best
+chain goes through, and the root passes a few blocks in each input. Forty-eight
+blocks that let a branch of 624 lead take 5.3 million units, and eight steps of
+the root 1.6 million.
+
+- In SP1 an ordinary block, relayed by itself, takes 335,000 cycles and 490,000
   units with a depth of 576, in a state of 100,000 other values. Its input
-  carries about 3.8 kB, most of it proofs. One input with 48 blocks takes
-  5.2 million units, where 12 million are the limit. At that rate a relayer that
-  starts four days behind needs six inputs.
-  [Measurement at `c5c6c84`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51623344325/job/159564390208)
-- A refund with its witness, in a block of 4,001 transactions, takes 420,000
+  carries about 3.8 kB, most of it proofs. One input with 48 blocks takes 4.8
+  million units, where 12 million are the limit. At that rate a relayer that
+  starts four days behind needs five inputs.
+  [Measurement at `71effad`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51632208883/job/159594046389)
+- A refund with its witness, in a block of 4,001 transactions, takes 425,000
   units for a call that asks for it, the proofs of the three values included. At
-  six units for one unit of gas, the specification's rule, that is about 70,000
+  six units for one unit of gas, the specification's rule, that is about 71,000
   gas. The same run measured it.
 - [`state-tree`](state-tree/src/lib.rs) opens and updates the state from those
   proofs, in the

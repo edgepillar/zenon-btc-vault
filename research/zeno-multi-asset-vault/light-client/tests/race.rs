@@ -36,7 +36,8 @@ fn show(client: &mut LightClient<Kept>, chain: &Chain, now: Momentum) {
     let blocks = &chain[fork.height as usize + 1..];
     if fork.height >= client.root().height && !blocks.is_empty() {
         let shown = client.relay(fork.height, &fork.hash, &records(blocks), now);
-        shown.unwrap();
+        // The relay's own steps may have moved the root past the fork.
+        assert!(shown.is_ok() || fork.height < client.root().height);
     }
 }
 
@@ -74,6 +75,7 @@ fn race(seed: u64, seen: &mut Seen) {
         depth: 1 + random.below(6) as u32,
         delay,
         patience: 1 + random.below(delay / 4),
+        steps: 1 + random.below(8) as u32,
     };
     let reaction = 1 + random.below(delay / 3);
     // Some races pause often and some hardly ever.

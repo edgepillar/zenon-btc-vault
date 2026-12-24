@@ -18,6 +18,7 @@ const RULES: Rules = Rules {
     depth: 30,
     delay: 60,
     patience: 20,
+    steps: 8,
 };
 
 fn bytes<const N: usize>(hex: &str) -> [u8; N] {

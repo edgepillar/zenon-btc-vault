@@ -59,10 +59,11 @@ impl Model {
             && self.chain(hash).get(self.root) == Some(&self.best[self.root])
     }
 
+    /// Every block above the root stays, even if it does not descend from it.
     fn known(&self) -> usize {
-        let above = |hash: &&Hash| self.accepted[*hash].height as usize > self.root;
-        let hashes = self.accepted.keys().filter(above);
-        hashes.filter(|hash| self.descends(hash)).count()
+        let blocks = self.accepted.values();
+        let above = blocks.filter(|block| block.height as usize > self.root);
+        above.count()
     }
 
     fn deep_for(&self, height: usize, depth: usize) -> Option<Depth> {
@@ -86,7 +87,7 @@ impl Model {
             _ => false,
         };
         if let Some(root) = (self.root + 1..self.best.len()).rev().find(deep) {
-            self.root = root;
+            self.root = root.min(self.root + self.rules.steps as usize);
         }
     }
 
@@ -175,6 +176,7 @@ fn world(seed: u64, seen: &mut Seen) {
         depth: 1 + random.below(6) as u32,
         delay,
         patience: 1 + random.below(delay - 1),
+        steps: 1 + random.below(8) as u32,
     };
     let mut now = Momentum {
         height: 1_000,

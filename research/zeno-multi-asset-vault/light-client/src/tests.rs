@@ -23,6 +23,7 @@ impl World {
             depth: 20,
             delay: 100,
             patience: 99,
+            steps: 100,
         };
         let mut root = ChainPoint::genesis(Network::Regtest);
         root.bits = bits(weight);
@@ -42,7 +43,7 @@ impl World {
         weights.iter().fold(parent, |parent, weight| {
             let mut heights = 0..=self.client.tip().height;
             let place = heights.find_map(|height| self.client.place(height, &parent));
-            let mut place = place.expect("a known parent");
+            let (mut place, line) = place.expect("a known parent");
             let point = &mut place.point;
             self.names += 1;
             point.hash = [self.names; 32];
@@ -50,7 +51,7 @@ impl World {
             point.bits = bits(*weight);
             let work = U256::block_work(U256::from_compact(point.bits).unwrap());
             point.chain_work = point.chain_work.checked_add(work).unwrap();
-            self.client.accept(vec![Block { place, parent }]).unwrap();
+            self.client.accept(line, &[place]).unwrap();
             place.point.hash
         })
     }
@@ -72,19 +73,32 @@ fn a_shorter_branch_with_more_work_leads() {
 }
 
 #[test]
-fn nothing_stays_of_a_longer_branch_that_the_root_leaves() {
+fn nothing_stays_of_a_longer_branch_that_the_root_passes() {
     let mut world = World::new(1);
     let root = world.client.root().hash;
     world.branch(root, &[1; 30], 0);
-    let tip = world.branch(root, &[2; 22], 1);
-    assert_eq!(world.client.tip().hash, tip);
-    for height in [100, 101] {
-        world.client.tick(Momentum { height, time: 0 });
+    let mut tip = world.branch(root, &[2; 22], 1);
+    let settle = |world: &mut World, tip: Hash, height: u64, root: u32| {
+        for height in [height, height + 1] {
+            world.client.tick(Momentum { height, time: 0 });
+        }
+        assert_eq!(world.client.tip().hash, tip);
+        assert_eq!(world.client.root().height, root);
+        world.client.store.len()
+    };
+    // The first three of 22 blocks are twenty deep. The head stays, four final
+    // heights and those up to the longer branch's end.
+    assert_eq!(settle(&mut world, tip, 100, 3), 1 + 4 + 27);
+    // But nobody can go on with that branch.
+    for height in 4..=30 {
+        for block in world.client.store.level(height) {
+            let known = world.client.place(height, &block.place.point.hash);
+            assert_eq!(known.is_some(), block.place.point.bits == bits(2));
+        }
     }
-    // The first three of 22 blocks are twenty deep.
-    assert_eq!(world.client.root().height, 3);
-    // The head, four final heights and the nineteen above them.
-    assert_eq!(world.client.store.len(), 1 + 4 + 19);
+    tip = world.branch(tip, &[2; 40], 102);
+    // The first 43 of 62 blocks, and nineteen above them.
+    assert_eq!(settle(&mut world, tip, 300, 43), 1 + 44 + 19);
 }
 
 #[test]

@@ -181,6 +181,9 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-light-client-levels.json":
         ("a7b94db7fb90b95a61bc6c18e4101c845a645f9195aff0913f5554522540faf2",
          "manifest-2026-12-24-light-client-levels.json", "SHA256SUMS-2026-12-24-light-client-levels"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-24-light-client-bounded.json":
+        ("91571687f85c3e83eaa62f46ead5c60fb82fd962324de2c5ec692c89d948d910",
+         "manifest-2026-12-24-light-client-bounded.json", "SHA256SUMS-2026-12-24-light-client-bounded"),
 }
 
 
