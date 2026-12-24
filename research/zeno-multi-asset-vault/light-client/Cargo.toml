@@ -12,5 +12,8 @@ description = "A Bitcoin light client for the runtime of a Zeno domain, on the v
 vault-spv = { path = "../vault-spv" }
 
 [dev-dependencies]
-# The verifier's own version, to mine the tests' blocks.
+# The versions that the verifier and its tests use. The example of a vault takes
+# its Bitcoin chain and transactions from those tests.
+bitcoin = "=0.32.11"
 sha2 = { version = "=0.10.9", default-features = false }
+sha3 = "=0.10.8"

@@ -42,5 +42,5 @@ run() {
 run evidence-host -- "$work/evidence-guest" "$here/../vault-spv-probe/fixture.txt"
 # The difficulty changes 172 blocks above the start, and the client then waits
 # for more blocks, so its days begin later.
-run client-host -- "$work/client-guest" "$headers" "$1" "$(($2 + 200))"
+run client-host -- "$work/client-guest" "$headers" "$1" "$(($2 + 200))" "$here/../vault-spv-probe/fixture.txt"
 run header-host -- "$work/header-guest" "$headers" "$@"

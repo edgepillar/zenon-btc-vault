@@ -758,6 +758,17 @@ A fall of the difficulty slows the root, as it slows the vault's calls. On
 mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
 576 blocks took up to 800 until the root had passed the change.
 
+A vault beside such a client asks much less of Bitcoin. The contract has sixteen
+calls for the checkpoint, the deposits and the refunds, where an
+[example](light-client/tests/vault.rs) on the client has two: one admits a
+deposit, and one delivers a refund. The checkpoint, the proposals, and the
+claims, holds and anchors of a refund go away, since the client itself waits out
+the time in which somebody could show a heavier chain. If a branch confirms the
+refund in another block, or another refund with a higher fee, the call only
+needs the proof from there. The example takes its Bitcoin transactions from the
+verifier's tests and is no contract: a domain would have to offer the client's
+answers to its contracts first.
+
 The dearest part of this is the client's state. The proven program knows only
 the state's root, so an input brings a proof of every value that the client
 reads, and one that it writes takes the way to the root again. Each such way
@@ -772,6 +783,11 @@ place in the chain changes with it.
   8.9 million units, where 12 million are the limit, so a relayer that starts
   four days behind needs some thirteen inputs.
   [Measurement at `f4f9a2c`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51549044067/job/159316257970)
+- A refund with its witness, in a block of 4,001 transactions, takes 459,000
+  units for a call that asks for it, the proofs of the four values included. At
+  six units for one unit of gas, the specification's rule, that is about 77,000
+  gas.
+  [Measurement at `8899e17`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51552193736/job/159326704610)
 - [`state-tree`](state-tree/src/lib.rs) opens and updates the state from those
   proofs, in the
   [format](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/artifacts/smt-v2-proof-format.md)
