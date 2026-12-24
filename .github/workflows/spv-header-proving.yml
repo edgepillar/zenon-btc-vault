@@ -1,0 +1,32 @@
+name: Proving cost of Bitcoin headers
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  headers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the vault's verifier in SP1 over mainnet's headers
+        shell: bash
+        run: |
+          # The SDK's build needs protoc and its standard definitions.
+          sudo apt-get update --quiet
+          sudo apt-get install --quiet --yes --no-install-recommends protobuf-compiler libprotobuf-dev
+          work="$(mktemp -d "$RUNNER_TEMP/header-proving.XXXXXX")"
+          asset=17621056922-mainnet-headers.zip
+          curl --disable --fail --silent --show-error --location --proto '=https' --retry 3 --max-time 120 --output "$work/$asset" \
+            "https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/$asset"
+          echo "4832139793fa92246e62e8bdd2cb0b2181e1c4871d6f30ecc3a4b34ef1dd7826  $work/$asset" | sha256sum --check --strict
+          unzip -p "$work/$asset" mainnet-headers.bin > "$work/headers.bin"
+          # The block after the difficulty period's start that the vault's replay begins at.
+          bash research/zeno-multi-asset-vault/header-proving/measure.sh "$work" "$work/headers.bin" 687456 689300 \
+            1 48 370 624 1700 2>&1 | tee "$work/measure.log"
+          test "$(grep -c '^PROVING ' "$work/measure.log")" = 5

@@ -31,6 +31,7 @@ public chain outgrew them within a day's pause.
 | Verifier tests | [`vault-spv/tests`](vault-spv/tests) |
 | Gas probe contract | [`vault-spv-probe`](vault-spv-probe/src/lib.rs) |
 | Gas probe for hashing headers | [`hash-probe`](hash-probe/src/lib.rs) |
+| Proving cost of headers outside a contract | [`header-proving`](header-proving/measure.sh) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
@@ -710,14 +711,21 @@ Three changes could help, and none of them is the vault's to make:
   in which the proven state transition checks the headers of a foreign chain
   itself, and the
   [outline](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/phase-2/OUTLINE.md)
-  names one for Bitcoin. The vault would then ask which blocks are confirmed,
-  and keep only its deposits, claims and delays.
+  names one for Bitcoin. [`header-proving`](header-proving/measure.sh) runs the
+  vault's own verifier that way, over mainnet's blocks and in the SP1 release
+  that Zeno measured with. Each header takes 2,500 cycles there and about 3,770
+  units of proving work, a sixtieth of what it takes in the contract. The 624
+  headers of a deep checkpoint take 2.4 million units, where one input may cost
+  about 12 million. The vault would then ask which blocks are confirmed, and
+  keep only its deposits, claims and delays.
+  [Measurement at `e589825`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51528545178/job/159249072779)
 - A proof of the headers beside the call, as in the table above, that Settlement
   or the runtime checks for the contract.
 
-The rules that this note works out do not depend on where the headers are
-hashed: what a proof has to show, the two-step checkpoint, the delays, and which
-chain counts. A light client for Bitcoin needs them too.
+The light client is the way with room to spare, and what this note works out
+would go with it: the verifier runs there unchanged, and what a proof has to
+show, the two-step checkpoint, the delays and which chain counts do not depend
+on where the headers are hashed.
 
 ## Measured cost
 
@@ -2225,8 +2233,8 @@ finalization fails before the evidence is read, at 12 and 8 percent.
 - Mainnet itself. The vault's calls need the gas of an attested domain, and
   Zeno's specification allows such domains on test networks only. On a
   [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
-  headers would fit a call. The vault can go there once the runtime hashes for
-  the contract, or checks Bitcoin's headers itself.
+  headers would fit a call. The vault can go there once the domain's runtime
+  checks Bitcoin's headers itself, which its verifier can do unchanged.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
   depths, and the delivery and checkpoint delays. With the two-step advance,
