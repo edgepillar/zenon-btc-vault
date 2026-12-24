@@ -867,25 +867,25 @@ than that one.
 
 | Call | Gas today | With the starting values of the new table |
 | --- | ---: | ---: |
-| `relay` with a block, and a step of the root | 654,988 | 1,025,863 |
-| `relay` with four blocks, and four steps of the root | 1,107,279 | 1,595,367 |
-| `tick` | 450,356 | 785,248 |
-| `register` | 1,186,786 | 1,571,516 |
-| `authorize` | 449,481 | 781,899 |
-| `refund` | 1,176,584 | 1,559,020 |
-| `refund` from a block that the root has passed, with seven headers | 1,237,681 | 1,599,091 |
-| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,500,538 | 1,916,872 |
+| `relay` with a block, and a step of the root | 608,751 | 959,189 |
+| `relay` with four blocks, and four steps of the root | 1,022,123 | 1,483,607 |
+| `tick` | 422,317 | 739,159 |
+| `register` | 1,125,137 | 1,487,415 |
+| `authorize` | 416,553 | 729,557 |
+| `refund` | 1,118,035 | 1,478,639 |
+| `refund` from a block that the root has passed, with seven headers | 1,181,815 | 1,521,641 |
+| `refund` in a block with 14 levels and a coinbase of 1.9 KB | 1,433,799 | 1,828,301 |
 
 One of the tests lets a module with mainnet's rules follow 2,600 of mainnet's
 blocks from height 689,300 on, among them the fall of the difficulty by 27.9
 percent. The root waits for a depth of 576 blocks and for six hours. The relayer
 sends an input for every four blocks and at least one an hour. With the new
-table the dearest of them takes 1,932,955 gas, and all of them together 60
-million a day. A relayer that starts four days behind needs 52 inputs. With
-today's table it is 42 million a day, where the checkpoint of `contract-spv`
+table the dearest of them takes 1,794,992 gas, and all of them together 56
+million a day. A relayer that starts four days behind needs 45 inputs. With
+today's table it is 39 million a day, where the checkpoint of `contract-spv`
 takes about 200 million at that depth.
 
-Three things made it fit:
+Four things made it fit:
 
 - The client's state. An ordinary block touches five values, and no input works
   for a whole branch.
@@ -894,32 +894,36 @@ Three things made it fit:
   verifier's plain division a step for each of 256 bits. With its feature `lean`
   the verifier has code of its own for both, and a block takes 5,300.
   `contract-spv` keeps the crate, so its module stays the recorded one.
+- Copying. The compiler's own functions for it take 3 KB of the module, which
+  every call pays for, and are made for long stretches. The contract has
+  [small ones](contract-light-client/src/memory.rs) instead, which save some
+  seven percent of the dearest input.
 - Values longer than 32 bytes. The runtime takes up to 16 KiB in one, and the
   SDK stores no more than 32 bytes. A
-  [patch](contract-light-client/harness/zeno-contract-values.patch) adds two
+  [patch](contract-light-client/harness/zeno-contract-values.patch) adds
   functions for longer ones, since each value costs a proof of its own.
 
 What speaks for the runtime all the same:
 
 - Proving costs more. By the rule of the new table a unit of gas stands for up
-  to six units of proving work, so a block takes up to 2.5 million units here,
+  to six units of proving work, so a block takes up to 2.3 million units here,
   where the runtime's client takes 466,000. On Zeno's
   [reference machine](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
-  the core proofs of a day would take some three and a half hours instead of
-  forty minutes.
-- Three quarters of a `tick` go into loading the module, which has 50 KB. Every
+  the core proofs of a day would take over three hours instead of forty minutes.
+- Three quarters of a `tick` go into loading the module, which has 47 KB. Every
   call pays for that, whatever it does.
 - A contract cannot ask another one within a call, so every contract that needs
   Bitcoin holds a client of its own and has to be relayed to.
 - Its storage grows by the hash of every eighth final block, some 630 KB of
   quota a year. `contract-spv` keeps one for 48 blocks. The gas of the headers
   in between bounds how few a contract can keep.
-- A refund in a block whose coinbase has more than about 2.8 KB cannot be proven
+- A refund in a block whose coinbase has more than about 3.7 KB cannot be proven
   with 2 million gas, and somewhat less after a fall of the difficulty. Its
   deposit then stays in custody, which the block's miner can cause on purpose.
   The largest coinbase of the sample has 1.9 KB. `contract-spv` takes up to
-  65,535 bytes. Two calls could share the work, one for the block's coinbase and
-  one for the transaction.
+  65,535 bytes. A first call for the coinbase alone would raise that to some 5
+  KB only, for a longer module in every call, so the contract does without. A
+  whole answer would hash the coinbase in pieces over several calls.
 
 [`light_relayer.py`](../../vault_evidence/light_relayer.py) decides what a
 relayer sends. It hands the node's chain over, answers a branch that the node

@@ -72,7 +72,7 @@ contract's whole delay, less the time that the relayer needs.
 
 - Those of the [light client](../light-client/README.md#known-limits). Above
   all, one honest relayer has to show the public chain within the delay.
-- A refund in a block whose coinbase has more than about 2.8 KB does not fit an
+- A refund in a block whose coinbase has more than about 3.7 KB does not fit an
   input of 2 million gas, and its deposit stays in custody. The largest coinbase
   in a sample of mainnet's blocks has 1.9 KB.
 - Its storage grows by one hash for every eight blocks, some 630 KB of quota a
