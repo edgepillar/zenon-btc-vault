@@ -1,0 +1,156 @@
+// The loop of a relayer for the vault that holds a Bitcoin light client.
+//
+// Each round reads the client from the vault's proven state, asks `vault_evidence.light_relayer` what the relayer's Bitcoin
+// node implies, and sends the call it names. The state shows a call only once its batch has reached Settlement, which can
+// take minutes, while a private branch wants an answer at once and the client's clock an input every few Momentums. So the
+// loop goes on as soon as Settlement has taken a call. It remembers the last block that it has sent, and when it sent its
+// last input, and tells the decision both. It forgets the block again if its call fails, or if the client does not show it
+// for `lost` Momentums.
+//
+// The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
+// own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
+// or `disconnected`, the gas `budget` is spent, a call was `refused` by the contract, or a round has `failed`. A spent
+// budget withholds every call but an answer to a branch.
+import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
+
+// The time between two Momentums.
+export const MOMENTUM_MS = 10_000
+// The contract's error for headers that the client has already: another relayer was first with them.
+export const NOTHING_NEW = 6
+
+export interface LightDecision {
+  kind: "answer" | "follow" | "tick" | "wait" | "behind" | "disconnected"
+  method: "relay" | "tick" | null
+  reason: string
+  // For a `relay`: the block that the headers follow, their compact records, and the hash of the last one.
+  height: number | null
+  parent: string | null
+  records: string
+  last: string | null
+  // The Momentum at which the decision may change without a new block.
+  wakeAt: number | null
+}
+
+// The last block in calls that the client does not show yet.
+export interface Sent {
+  height: number
+  hash: string
+  at: bigint
+}
+
+// The vault's storage at one batch, by raw key in hex.
+export interface LightView {
+  momentum: bigint
+  read(key: string): Promise<string | null>
+}
+
+export interface LightRound {
+  momentum: string
+  kind: LightDecision["kind"]
+  reason: string
+  // The first and the last block of a piece.
+  blocks: [number, number] | null
+}
+
+export interface LightIO {
+  open(): Promise<LightView>
+  decide(
+    values: Record<string, string | null>, momentum: bigint, last: bigint, sent: Sent | undefined,
+  ): Promise<LightDecision | { missing: string }>
+  // Resolves once Settlement has taken the call. `gas` resolves once a batch holds it, and rejects if the contract
+  // refused it.
+  submit(decision: LightDecision): Promise<{ gas: Promise<number> }>
+  sleep(ms: number): Promise<void>
+  log(round: LightRound): void
+  alert(alert: Alert): Promise<void>
+}
+
+export interface LightOptions {
+  intervalMs: number
+  // After how many Momentums a block that the client does not show counts as not sent.
+  lost: number
+  budget: GasBudget
+  stopped(): boolean
+  now?(): number
+}
+
+export const HEAD = Buffer.from("head").toString("hex")
+export const RECORD_DIGITS = 88
+
+const text = (error: unknown) => error instanceof Error ? error.message : String(error)
+
+// Reads the client value by value, as the decision asks for them.
+async function decided(io: LightIO, view: LightView, last: bigint, sent: Sent | undefined): Promise<LightDecision> {
+  const values: Record<string, string | null> = { [HEAD]: await view.read(HEAD) }
+  for (;;) {
+    const answer = await io.decide(values, view.momentum, last, sent)
+    if (!("missing" in answer)) return answer
+    if (answer.missing in values) throw new Error(`The decision asks for ${answer.missing} again`)
+    values[answer.missing] = await view.read(answer.missing)
+  }
+}
+
+export async function relayLight(io: LightIO, options: LightOptions): Promise<void> {
+  const { budget, intervalMs, lost, stopped, now = Date.now } = options
+  const raised = new Map<string, string>()
+  const set = async (key: string, message: string | undefined) => {
+    if (message !== undefined && !raised.has(key)) {
+      raised.set(key, message)
+      await io.alert({ key, state: "raised", message })
+    } else if (message === undefined && raised.has(key)) {
+      raised.delete(key)
+      await io.alert({ key, state: "cleared", message: "" })
+    }
+  }
+  let sent: Sent | undefined
+  let last = 0n
+  // Calls that no batch holds yet, and why the contract refused one of them.
+  const pending = new Set<Promise<void>>()
+  let refused: string | undefined
+  while (!stopped()) {
+    let pause = intervalMs
+    try {
+      const view = await io.open()
+      if (sent !== undefined && view.momentum > sent.at + BigInt(lost)) sent = undefined
+      budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
+      await set("refused", refused)
+      refused = undefined
+      const decision = await decided(io, view, last, sent)
+      const blocks = decision.records.length / RECORD_DIGITS
+      const spent = spentGas(budget, now())
+      const withheld = decision.method !== null && decision.kind !== "answer" && spent >= budget.limit
+      await set("budget", withheld ? `The relayer's calls have used ${spent} of ${budget.limit} gas` : undefined)
+      for (const kind of ["behind", "disconnected"] as const) await set(kind, decision.kind === kind ? decision.reason : undefined)
+      if (decision.method !== null && !withheld) {
+        const { gas } = await io.submit(decision)
+        last = view.momentum
+        if (decision.height !== null && decision.last !== null) {
+          sent = { height: decision.height + blocks, hash: decision.last, at: view.momentum }
+        }
+        const settled = gas.then(
+          (used) => { budget.spent.push({ at: now(), gas: used }) },
+          (error: unknown) => {
+            // A refused call has used its gas as well.
+            if (error instanceof RevertedCall) budget.spent.push({ at: now(), gas: error.gasUsed })
+            if (!(error instanceof RevertedCall && error.abortCode === NOTHING_NEW)) refused = text(error)
+            sent = undefined
+          },
+        ).finally(() => pending.delete(settled))
+        pending.add(settled)
+        pause = 0
+      } else if (decision.wakeAt !== null) {
+        pause = Math.min(pause, Math.max(0, Number(BigInt(decision.wakeAt) - view.momentum) * MOMENTUM_MS))
+      }
+      io.log({
+        momentum: view.momentum.toString(), kind: decision.kind, reason: decision.reason,
+        blocks: decision.height === null || blocks === 0 ? null : [decision.height + 1, decision.height + blocks],
+      })
+      await set("failed", undefined)
+    } catch (error) {
+      await set("failed", text(error))
+    }
+    // A decision that names the present as its next moment still leaves the node and the gateway a second.
+    if (!stopped()) await io.sleep(Math.max(pause, 1_000))
+  }
+  await Promise.allSettled([...pending])
+}

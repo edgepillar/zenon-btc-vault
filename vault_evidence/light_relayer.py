@@ -22,7 +22,7 @@ Each look may need another value of the vault's storage. `decide` raises `Missin
 that a caller who reads proven values one by one can fetch it and ask again.
 
 A call shows in the proven state only once its batch has reached Settlement. A relayer that has more to send does not
-wait for that: it says which block it has sent last, and the next piece goes on from there.
+wait for that: it says which block it has sent last and at which Momentum, and the next piece goes on from there.
 """
 
 from __future__ import annotations
@@ -163,16 +163,17 @@ def shared(client, node):
     return place
 
 
-def decide(client, node, rules, momentum, sent=None):
+def decide(client, node, rules, momentum, sent=None, last=0):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
-    `sent` is the height and the hash of the last block in calls that the client does not show yet."""
+    `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
+    Momentum of the last call."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
     if node.hash(root.height) != root.hash:
         return Action("disconnected", f"The node's chain does not hold the client's root {root.height}")
     known = shared(client, node)
-    due = client.last + rules.patience - rules.margin
+    due = max(client.last, last) + rules.patience - rules.margin
 
     def work(low, high):
         return sum(block_work(node.header(height)) for height in range(low + 1, high + 1))
@@ -201,6 +202,14 @@ def decide(client, node, rules, momentum, sent=None):
             return piece("follow", most, "The client's clock would stand")
         return Action("tick", "The client's clock would stand")
     return Action("wait", f"{waiting} blocks wait", wake_at=due)
+
+
+def begin(rules, momentum, last=0):
+    """The next call to a vault that nobody has called yet. Its first call puts the client into its storage."""
+    due = last + rules.patience if last else 0
+    if momentum >= due:
+        return Action("tick", "The vault holds no light client yet")
+    return Action("wait", "The first call does not show yet", wake_at=due)
 
 
 class Node:
@@ -244,6 +253,7 @@ def main():
     deciding.add_argument("--least", type=int, help="how many blocks have to wait, the client's steps by default")
     deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"),
                           help="the last block in calls that the client does not show yet, its hash as in a header")
+    deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
     proving = commands.add_parser("prove", help="the evidence for a transaction")
     proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
@@ -261,7 +271,10 @@ def main():
     rules = Rules(args.depth, args.patience, args.steps, args.most, args.margin, args.least)
     sent = None if args.sent is None else (int(args.sent[0]), bytes.fromhex(args.sent[1]))
     try:
-        action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent)
+        if values.get(HEAD, b"") is None:
+            action = begin(rules, asked["momentum"], args.last)
+        else:
+            action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent, args.last)
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex()}))
         return

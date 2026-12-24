@@ -1,0 +1,219 @@
+// The relayer of the vault that holds a Bitcoin light client, as its own process. It reads a JSON configuration, signs with
+// its own key from an encrypted Zenon key file, decides with `vault_evidence.light_relayer` from a Bitcoin node, and runs the
+// loop of light-relayer.ts until SIGTERM or SIGINT. It keeps its gas budget in a state file, hands each alert to its
+// operator's command, and gives a sign of life, as spv-relayer-service.ts does. A configuration, key, interface or budget
+// state that it cannot start with ends it with exit status 78. With --check it only checks them.
+//
+//   tsx light-relayer-service.ts light-relayer.json
+//   tsx light-relayer-service.ts --check light-relayer.json
+import { realpathSync } from "node:fs"
+import { spawn } from "node:child_process"
+import { readFile } from "node:fs/promises"
+import { fileURLToPath } from "node:url"
+import { parseInterface } from "zeno-client"
+import { relayLight, type LightDecision, type LightIO } from "./light-relayer.js"
+import {
+  checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, VaultClient, type KeyConfig,
+  type NodeConfig, type ZenonConfig,
+} from "./spv-client.js"
+import { AlertOutbox, Heartbeat, loadSpent, saveSpent, sendAlert } from "./spv-relayer-service.js"
+import type { GasBudget } from "./spv-relayer.js"
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const DECISION_TIMEOUT_MS = 4 * 60 * 1000
+
+// What the contract's module fixes of its client, in blocks and Momentums.
+export interface ClientRules {
+  depth: number
+  patience: number
+  steps: number
+}
+
+// Regtest's, in contract-light-client/src/regtest.rs.
+export const REGTEST_CLIENT: Readonly<ClientRules> = { depth: 20, patience: 10, steps: 4 }
+
+export interface LightServiceConfig {
+  zenon: ZenonConfig
+  vault: { contract: string; interface: string; rules?: ClientRules }
+  // The key of the relayer's own account, which nothing else may use.
+  key: KeyConfig
+  // The checkout whose `vault_evidence` decides each round.
+  repository: string
+  bitcoin: NodeConfig
+  // How often it looks at its node.
+  intervalMs: number
+  // How many Momentums before the client's clock would stand an input goes out.
+  margin: number
+  // After how many Momentums a block that the client does not show counts as not sent. It has to be longer than a batch
+  // takes to reach Settlement.
+  lost: number
+  // The input gas budget of each call, as Settlement's CallL2 takes it.
+  plasmaLimit: string
+  budget: { gasPerDay: number; state: string }
+  alert: string[]
+  heartbeat?: { command: string[]; everyMs: number }
+}
+
+function fail(reason: string): never {
+  throw new ConfigError(`The relayer's configuration ${reason}`)
+}
+
+export function parseLightConfig(text: string): LightServiceConfig {
+  const config = JSON.parse(text) as LightServiceConfig
+  if (typeof config !== "object" || config === null) fail("is not an object")
+  checkCommon(config, fail)
+  const { rules = REGTEST_CLIENT } = config.vault
+  if (typeof rules !== "object" || rules === null || !isInteger(rules.depth, 1) || !isInteger(rules.patience, 2) ||
+    !isInteger(rules.steps, 1) || rules.steps > 8) {
+    fail("needs the client's depth, its patience of at least 2 Momentums and its steps, at most 8")
+  }
+  checkNode(config.bitcoin, fail)
+  if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
+  if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
+  if (!isInteger(config.lost, 1)) fail("needs a number of Momentums after which a block counts as lost")
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
+  if (!config.budget || !isInteger(config.budget.gasPerDay, 1) || !isText(config.budget.state)) {
+    fail("needs a daily gas budget and its state file")
+  }
+  const command = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.every(isText)
+  if (!command(config.alert)) fail("needs the alert command")
+  const { heartbeat } = config
+  if (heartbeat !== undefined && !(command(heartbeat.command) && isInteger(heartbeat.everyMs, 1))) {
+    fail("needs a command and an interval for its heartbeat")
+  }
+  return config
+}
+
+// What the service starts with. Any failure here is a ConfigError.
+export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = process.env) {
+  try {
+    const config = parseLightConfig(await readFile(configPath, "utf8"))
+    const key = await loadKey(config.key, env)
+    const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
+    const spent = await loadSpent(config.budget.state)
+    return { config, key, iface, spent }
+  } catch (error) {
+    if (error instanceof ConfigError) throw error
+    throw new ConfigError(message(error))
+  }
+}
+
+// Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output.
+async function python<T>(repository: string, args: string[], input: string): Promise<T> {
+  const child = spawn("python3", ["-B", "-m", ...args], {
+    cwd: repository, stdio: ["pipe", "pipe", "inherit"], timeout: DECISION_TIMEOUT_MS,
+  })
+  const chunks: Buffer[] = []
+  child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk))
+  child.stdin.on("error", () => undefined)
+  child.stdin.end(input)
+  const code = await new Promise<number | null>((resolve, reject) => {
+    child.once("error", reject)
+    child.once("close", resolve)
+  })
+  if (code !== 0) throw new Error(`The decision ended with ${code}`)
+  const lines = Buffer.concat(chunks).toString("utf8").trim().split("\n")
+  return JSON.parse(lines[lines.length - 1]) as T
+}
+
+async function check(configPath: string): Promise<void> {
+  const { config, key, spent } = await prepareLight(configPath)
+  console.log("LIGHT_RELAYER_CHECKED", JSON.stringify({
+    caller: key.address.toString(), contract: config.vault.contract, spent: spent.length,
+  }))
+}
+
+async function service(configPath: string): Promise<void> {
+  const { config, key, iface, spent } = await prepareLight(configPath)
+  const { contract, rules = REGTEST_CLIENT } = config.vault
+  const budget: GasBudget = { limit: config.budget.gasPerDay, windowMs: DAY_MS, spent }
+  const client = await VaultClient.connect({
+    zenon: config.zenon, contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit),
+  })
+
+  let stopping = false
+  const wakers = new Set<() => void>()
+  const sleep = (ms: number) => new Promise<void>((resolve) => {
+    if (stopping) return resolve()
+    const wake = () => {
+      clearTimeout(timer)
+      wakers.delete(wake)
+      resolve()
+    }
+    const timer = setTimeout(wake, ms)
+    wakers.add(wake)
+  })
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      stopping = true
+      for (const wake of [...wakers]) wake()
+    })
+  }
+
+  const outbox = new AlertOutbox((alert) => sendAlert(config.alert, alert))
+  // A failure to deliver is reported, not thrown, so that it does not fail the round.
+  const deliver = async () => {
+    const error = await outbox.flush()
+    if (error !== undefined) {
+      console.log("LIGHT_RELAYER_ALERT_UNDELIVERED", JSON.stringify({ pending: outbox.pending.length, dropped: outbox.dropped, error }))
+    }
+  }
+  const { heartbeat } = config
+  const heart = heartbeat === undefined ? undefined : new Heartbeat(heartbeat.command, heartbeat.everyMs)
+  const io: LightIO = {
+    open: async () => {
+      if (outbox.pending.length > 0) await deliver()
+      // The own executor shows a call before Settlement holds its batch.
+      const tag = client.beside ? "pending" : "latest"
+      const { leaf } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
+      const momentum = await client.momentum()
+      void heart?.beat().then((error) => {
+        if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
+      })
+      return { momentum, read: async (raw) => await leaf(`0x${raw}`) }
+    },
+    decide: async (values, momentum, last, sent) => await python<LightDecision | { missing: string }>(config.repository, [
+      "vault_evidence.light_relayer", "--rpc-port", String(config.bitcoin.rpcPort), "--cookie", config.bitcoin.cookie, "decide",
+      "--depth", String(rules.depth), "--patience", String(rules.patience), "--steps", String(rules.steps),
+      "--margin", String(config.margin), "--last", String(last),
+      ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
+    ], JSON.stringify({ momentum: Number(momentum), values })),
+    submit: async ({ method, height, parent, records }) => {
+      if (method === null) throw new Error("No call to send")
+      const headers = Buffer.from(records, "hex")
+      const args = method === "tick" ? [] : [BigInt(height ?? 0), Buffer.from(parent ?? "", "hex"), headers]
+      const { record } = await client.send(method, args, headers.length, (made) =>
+        console.log("LIGHT_RELAYER_CALL", JSON.stringify(made)))
+      return { gas: record.then(({ gasUsed }) => gasUsed) }
+    },
+    sleep,
+    log: (round) => {
+      saveSpent(config.budget.state, budget.spent)
+      console.log("LIGHT_RELAYER_ROUND", JSON.stringify(round))
+    },
+    alert: async (alert) => {
+      console.log("LIGHT_RELAYER_ALERT", JSON.stringify(alert))
+      outbox.add(alert)
+      await deliver()
+    },
+  }
+  console.log("LIGHT_RELAYER_STARTED", JSON.stringify({ caller: key.address.toString(), contract, spent: budget.spent.length }))
+  await relayLight(io, { intervalMs: config.intervalMs, lost: config.lost, budget, stopped: () => stopping })
+  saveSpent(config.budget.state, budget.spent)
+  client.close()
+  if (outbox.pending.length > 0) await deliver()
+  console.log("LIGHT_RELAYER_STOPPED", JSON.stringify({ spent: budget.spent.length, undelivered: outbox.pending.length }))
+}
+
+const invoked = process.argv[1]
+if (invoked !== undefined && realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url))) {
+  const checking = process.argv[2] === "--check"
+  const main = checking ? check : service
+  main(process.argv[checking ? 3 : 2] ?? "").then(
+    () => process.exit(0),
+    (error) => {
+      console.log("LIGHT_RELAYER_FAILED", message(error))
+      process.exit(error instanceof ConfigError ? EXIT_CONFIG : 1)
+    },
+  )
+}
