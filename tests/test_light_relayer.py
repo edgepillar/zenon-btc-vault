@@ -110,6 +110,9 @@ class DecisionTests(unittest.TestCase):
         self.assertEqual(asked(values, client, rules, 108)[0].kind, "tick")
         action, _ = asked(values, grow(client, 2), rules, 108)
         self.assertEqual((action.kind, len(action.headers)), ("follow", 2))
+        # An input that the client does not show yet has kept it running.
+        waiting = decide(Client(values), client, rules, 112, last=106)
+        self.assertEqual((waiting.kind, waiting.wake_at), ("wait", 114))
 
     def test_it_answers_a_branch_piece_by_piece(self):
         public = grow(GENESIS, 40)
@@ -242,9 +245,11 @@ class DecisionTests(unittest.TestCase):
                 proven = light_relayer.prove(SimpleNamespace(call=call), refund, root, 8, witness)
                 self.assertEqual(proven, (height, expected))
 
-    def test_a_vault_without_a_client_is_an_error(self):
+    def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):
             Client({b"head": None})
+        for momentum, last, kind in ((100, 0, "tick"), (100, 95, "wait"), (105, 95, "tick")):
+            self.assertEqual(light_relayer.begin(RULES, momentum, last).kind, kind)
 
 
 if __name__ == "__main__":

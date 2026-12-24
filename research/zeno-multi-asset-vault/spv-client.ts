@@ -237,7 +237,9 @@ export interface Source {
 
 // The storage of the vault at one batch.
 export interface Snapshot {
-  // A leaf's value in hex, or null for one that is not there.
+  // A leaf's value in hex, or null for one that is not there. A name that starts
+  // with 0x is the leaf's own key in hex, for a leaf that the vault's interface
+  // does not name.
   leaf(name: string, keys?: Args): Promise<string | null>
   // The storage quota in bytes, where the domain keeps one.
   quota(): Promise<{ purchased: number; used: number } | undefined>
@@ -337,7 +339,7 @@ export class VaultClient {
     const { gateway, contracts } = await this.source(tag)
     const own = tag === "pending"
     const read = async (name: string, keys: Args, at: Tag) => {
-      const key = hex(zenoSelectorV1.storageKey(iface, name, keys))
+      const key = name.startsWith("0x") ? name.slice(2) : hex(zenoSelectorV1.storageKey(iface, name, keys))
       const { result, ...where } = proven(await retried(() => contracts.storage(contract, key, at)), 1, name, own)
       return { value: result.value, ...where }
     }
@@ -449,7 +451,15 @@ export class VaultClient {
   async call(
     method: string, args: Args, evidence: number, log: (record: CallRecord) => void, attached?: Attached,
   ): Promise<CallRecord> {
-    const { contract, iface, key } = this.options
+    return await (await this.send(method, args, evidence, log, attached)).record
+  }
+
+  // The same for a caller who goes on once Settlement has accepted the call, and
+  // has to take care of what its record rejects with.
+  async send(
+    method: string, args: Args, evidence: number, log: (record: CallRecord) => void, attached?: Attached,
+  ): Promise<{ record: Promise<CallRecord> }> {
+    const { iface } = this.options
     const { ledger } = this.zenon
     const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
     const hash = await this.publishCall(data, attached)
@@ -462,10 +472,17 @@ export class VaultClient {
     // Settlement writes 1 as the receive block's data when it accepts a call.
     const accepted = Buffer.from(confirmed.data)
     if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
+    return { record: this.record(method, evidence, data.length, hash, log) }
+  }
+
+  private async record(
+    method: string, evidence: number, payload: number, hash: Hash, log: (record: CallRecord) => void,
+  ): Promise<CallRecord> {
+    const { contract, key } = this.options
     const receipt = await this.receipt(hash)
     if (receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} is another contract's`)
     const record: CallRecord = {
-      method, caller: key.address.toString(), evidenceBytes: evidence, payloadBytes: data.length,
+      method, caller: key.address.toString(), evidenceBytes: evidence, payloadBytes: payload,
       status: receipt.receipt.status, abortCode: receipt.receipt.abortCode, returnData: receipt.returnData,
       gasUsed: Number(receipt.receipt.gasUsed), globalInputIndex: Number(receipt.globalInputIndex),
       batchId: Number(receipt.batchId), sendHash: hash.toString(),

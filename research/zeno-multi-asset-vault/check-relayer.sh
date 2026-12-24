@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Copies the devnet flows of both vaults, the standing relayer and the owner's
-# two programs into a checkout of the zeno-devnet that upstream.sh pins,
+# Copies the devnet flows of both vaults, their relayers and the owner's two
+# programs into a checkout of the zeno-devnet that upstream.sh pins,
 # <work-dir>/devnet, installs the devnet's packages, type-checks them all and
 # runs the programs' tests, without starting a devnet. Every pull request
 # runs it, and run-spv-devnet.sh runs the flow in the same checkout.
@@ -20,6 +20,9 @@ for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
 done
 cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
 cp "$spv/light-devnet.ts" "$devnet/flows/light-vault-devnet.ts"
+cp "$spv/light-relayer.ts" "$spv/light-relayer.test.ts" "$spv/light-relayer-service.ts" "$devnet/flows/"
+# A test reads the configuration that this page shows.
+cp "$spv/contract-light-client/README.md" "$devnet/flows/light-relayer.md"
 cp "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
   "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" \
   "$spv/spv-owner.ts" "$spv/spv-owner.test.ts" "$spv/spv-deposit.ts" "$spv/spv-deposit.test.ts" \
@@ -29,4 +32,4 @@ cd "$devnet"
 timeout 8m npm ci --no-audit --no-fund
 timeout 2m npm run typecheck
 timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
-  flows/spv-owner.test.ts flows/spv-deposit.test.ts flows/spv-refund.test.ts flows/spv-account.test.ts
+  flows/light-relayer.test.ts flows/spv-owner.test.ts flows/spv-deposit.test.ts flows/spv-refund.test.ts flows/spv-account.test.ts
