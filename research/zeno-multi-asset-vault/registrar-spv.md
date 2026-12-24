@@ -35,6 +35,7 @@ public chain outgrew them within a day's pause.
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
 | Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/README.md) |
 | What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
+| That relayer, and the vault's devnet flow with its receipt | [`light-relayer-service.ts`](light-relayer-service.ts), [`light-devnet.ts`](light-devnet.ts), [`light-devnet-receipt.json`](light-devnet-receipt.json) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -938,7 +939,7 @@ running. A [test](../../tests/light_vault_world.py) runs it against the contract
 in random worlds with a miner who forges a refund, pauses of Settlement, a node
 that lags and calls by strangers. The forger was paid only where the miner's
 branch had led for the contract's whole delay, less the time that the relayer
-needs. No program sends these calls to a domain yet.
+needs.
 
 Under the new table the runtime charges for the contract's quota leaf after the
 call, and the input's gas has to cover that as well. Where many branches have
@@ -948,8 +949,11 @@ once a tick had moved the root. So after a piece that needs too much gas the
 relayer sends half as many blocks, and a tick before a single one.
 
 The gas is what the new table's starting values give. They are not final, no
-release has them, and nobody has proved such a call. The contract has not run on
-the devnet. It is a prototype that nobody has audited.
+release has them, and nobody has proved such a call. On 24 December 2026 the
+contract [ran on the devnet](spv-devnet-runs.md#the-vault-on-a-light-client)
+with [`light-relayer-service.ts`](light-relayer-service.ts) as its relayer,
+through a heavier branch that confirmed the refund again. It is a prototype that
+nobody has audited.
 
 ## Measured cost
 
@@ -2460,7 +2464,7 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   headers would fit a call. A
   [vault that holds a light client](#a-vault-that-holds-a-light-client) fits
   there, at the starting values of a gas table that is not final. It is a
-  prototype that has not run on the devnet. The same client in the domain's
+  prototype that has run on the devnet. The same client in the domain's
   [runtime](light-client/README.md) would cost less, but it is no part of Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation

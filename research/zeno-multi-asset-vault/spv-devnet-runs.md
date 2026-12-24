@@ -9,6 +9,41 @@ older devnet. The design note keeps the latest run's gas for each call. The
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive)
 keeps the cited runs' logs and receipts.
 
+## The vault on a light client
+
+[`light-devnet.ts`](light-devnet.ts) runs the
+[vault that holds a light client](contract-light-client/README.md) on the same
+devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
+The run at `8448471`, which the tag `light-vault-devnet-2026-12-24` keeps,
+passed on 24 December 2026 in 56 minutes once the devnet was up. It deployed the
+module of #289, with code hash `3d5ba672…` and 46,746 bytes. Bitcoin Core 32.1
+mined the funding at block 102 and its CSV refund at 108.
+[`light-relayer-service.ts`](light-relayer-service.ts) ran as a process of its
+own, with an account and an encrypted key file. It put the client into the
+contract and handed the blocks over. After the one authorization the flow killed
+it, Core mined a heavier branch that confirmed the same refund at 109 and led at
+120, and the flow started the relayer again. Its second run answered with the
+branch in two pieces. The old refund's proof then failed with code 1, the new
+one with code 7 until the branch had led for the contract's delay, and then it
+paid the deposit back. The withdrawal was relayed, released and received on L1.
+
+The relayer made 44 calls, 24 relays and 20 ticks, all of them successful, with
+34,820,221 gas. The dearest took 1,153,802, of the 2 million that the flow gave
+each call. It raised no alert. A register by another account failed with code 8,
+the owner's took 723,891 gas, the authorization 416,553, a second one failed
+with code 13, and the refund that paid took 727,903. The authorization used
+exactly the gas that the contract's tests measure for it with today's table. At
+the end the client's root was at block 92, its tip at 120 and its clock at 278.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51673915257/job/159732744237)
+
+Two runs before it failed. The first stopped at the flow's type check. In the
+second the flow decided for the relayer itself and sent an input every few
+Momentums, while the devnet settled about a batch a minute. Its backlog grew,
+and a register waited longer for its batch than the flow allowed. The relayer
+now sends an input only when the client's clock would stand, and the flow waits
+longer for a batch.
+
 ## On the newer sources
 
 The run at `a9e6f33` passed. The flow took 115 minutes once the devnet was up.
