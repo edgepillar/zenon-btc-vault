@@ -51,5 +51,5 @@ jobs:
           # The block after the difficulty period's start that the vault's replay begins at.
           bash research/zeno-multi-asset-vault/header-proving/measure.sh "$work" "$work/headers.bin" 687456 689300 \
             1 48 370 624 1700 2>&1 | tee "$work/measure.log"
-          test "$(grep -c '^PROVING ' "$work/measure.log")" = 5
+          test "$(grep -c '^PROVING ' "$work/measure.log")" = 7
           [[ -z "$HEADERS_TO_PROVE" ]] || grep '^PROVED ' "$work/measure.log"

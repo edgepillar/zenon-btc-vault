@@ -2,8 +2,10 @@
 # Measures what it costs to prove a stretch of mainnet's headers when the
 # vault's verifier runs in the prover itself, without a contract's
 # interpreter. It builds the guest with the SP1 release that Zeno's own
-# measurements used, and executes it. With PROVE=<count> it also proves that
-# many headers, which takes a machine with 16 GB some minutes.
+# measurements used, and executes it. A second guest checks the evidence of
+# the gas probe's calls, which prove a transaction as well. With PROVE=<count>
+# it also proves that many headers, which takes a machine with 16 GB some
+# minutes.
 # Usage: measure.sh <work-dir> <headers> <first height> <start height> <count>...
 set -euo pipefail
 
@@ -30,7 +32,12 @@ chmod -R u+x "$work/toolchain/bin" "$work/toolchain/lib/rustlib/x86_64-unknown-l
 rustup toolchain link succinct "$work/toolchain"
 rustup toolchain install 1.96.0 --profile minimal
 
-(cd "$here/guest" && CARGO_TARGET_DIR="$work/guest-target" "$work/bin/cargo-prove" prove build --locked \
-  --output-directory "$work" --elf-name header-guest)
-CARGO_TARGET_DIR="$work/host-target" cargo +1.96.0 run --release --locked --manifest-path "$here/host/Cargo.toml" -- \
-  "$work/header-guest" "$headers" "$@"
+for guest in header-guest evidence-guest; do
+  (cd "$here/guest" && CARGO_TARGET_DIR="$work/guest-target" "$work/bin/cargo-prove" prove build --locked \
+    --binaries "$guest" --output-directory "$work" --elf-name "$guest")
+done
+run() {
+  CARGO_TARGET_DIR="$work/host-target" cargo +1.96.0 run --release --locked --manifest-path "$here/host/Cargo.toml" --bin "$@"
+}
+run evidence-host -- "$work/evidence-guest" "$here/../vault-spv-probe/fixture.txt"
+run header-host -- "$work/header-guest" "$headers" "$@"
