@@ -1,0 +1,167 @@
+"""Checks the decisions of a deposit's owner in the vault that holds a light client, against chains and storage made up
+here. `tests/light_vault_world.py` checks the reading of the client's depth against the contract."""
+
+from types import SimpleNamespace
+import unittest
+
+from regtest import RegtestError
+from tests.test_light_relayer import GENESIS, RAW, grow, learned
+from tests.test_spv_evidence import MAIN
+from vault_evidence import light_owner
+from vault_evidence.light_owner import FUNDING, READING, REFUND, REFUNDED, Vault, deposit, refund, vault_key
+from vault_evidence.light_relayer import PIECE, Client
+from vault_evidence.spv_deposit import Terms
+from vault_evidence.spv_evidence import hash256
+
+# The x coordinates of the generator and of twice it are keys on the curve.
+KEYS = (bytes.fromhex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
+        bytes.fromhex("c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"))
+TERMS = Terms(bytes(range(32)), bytes(32), b"\x11" * 20, b"\x22" * 32, 50_000, b"\x33" * 32, *KEYS)
+FUNDING_TX, REFUND_TX = b"\xf1" * 32, b"\xf2" * 32
+PAID = SimpleNamespace(outputs=list(TERMS.outputs))
+
+
+class Node:
+    """A node with a chain and transactions in some of its blocks, whose proofs carry a coinbase of `coinbase` bytes."""
+
+    def __init__(self, chain, held, coinbase=200):
+        self.chain, self.held, self.coinbase = chain, held, coinbase
+        self.height = chain.height
+
+    def hash(self, height):
+        return self.chain.hash(height)
+
+    def find(self, txid):
+        return self.held.get(txid)
+
+    def prove(self, txid, root, witness):
+        coinbase = bytes([len(self.held), 7]) * (self.coinbase // 2)
+        return b"proof of " + txid + (b"witness" if witness else b""), coinbase
+
+    @staticmethod
+    def without_coinbase(evidence):
+        return evidence + b" without its coinbase"
+
+
+def record(state=1, coinbase=b"", depositor=TERMS.owner):
+    return Vault(depositor, b"\x00" * 10, TERMS.amount, TERMS.recipient, TERMS.refund_key, state, coinbase)
+
+
+class DepositTests(unittest.TestCase):
+    def test_it_registers_once_the_client_has_settled_the_funding(self):
+        chain = grow(GENESIS, 30)
+        # Block 10 holds the funding, and block 11 makes it two deep at the clock's time 110.
+        client = Client(learned(chain, GENESIS, 0, 130))
+        node = Node(chain, {FUNDING_TX: (10, PAID)})
+        early = deposit(client, None, node, TERMS, FUNDING_TX, 15, 10)
+        self.assertEqual((early.step, early.wake_at), ("wait", 25))
+        self.assertIn("deep enough for 20 of the 30", early.reason)
+        late = Client(learned(chain, GENESIS, 0, 140))
+        step = deposit(late, None, node, TERMS, FUNDING_TX, 15, 10)
+        self.assertEqual((step.step, step.method, step.evidence), ("register", "register", b"proof of " + FUNDING_TX))
+        self.assertEqual(deposit(late, record(), node, TERMS, FUNDING_TX, 15, 10).step, "registered")
+
+    def test_it_pays_only_into_a_vault_that_follows_the_node_and_runs(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 300))
+        self.assertEqual(deposit(client, None, Node(chain, {}), TERMS, None, 20, 10).step, "pay")
+        # The client's tip is not on the node's chain, or nobody has called the vault for long.
+        other = grow(GENESIS, 31, salt=1)
+        for node, expected in ((Node(other, {}), "wait"), (Node(grow(chain, 1), {}), "pay")):
+            self.assertEqual(deposit(client, None, node, TERMS, None, 20, 10).step, expected)
+        self.assertIn("no relayer", deposit(client, None, Node(chain, {}), TERMS, None, 21, 10).reason)
+
+    def test_it_refuses_what_the_vault_cannot_take(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 400))
+        wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])
+        self.assertEqual(deposit(client, None, Node(chain, {FUNDING_TX: (10, wrong)}), TERMS, FUNDING_TX, 20, 10).step,
+                         "refused")
+        long = Node(chain, {FUNDING_TX: (10, PAID)}, coinbase=light_owner.LONGEST_FUNDING + 2)
+        step = deposit(client, None, long, TERMS, FUNDING_TX, 20, 10)
+        self.assertEqual(step.step, "refused")
+        self.assertIn("too long", step.reason)
+        # Not on the node's chain yet, or not in the client's best chain.
+        self.assertIn("does not hold the transaction", deposit(client, None, Node(chain, {}), TERMS, FUNDING_TX, 20,
+                                                               10).reason)
+        branch = grow(chain, 3, salt=2, at=8)
+        forked = Node(branch, {FUNDING_TX: (10, PAID)})
+        self.assertEqual(deposit(Client(learned(chain, branch, 8, 400)), None, forked, TERMS, FUNDING_TX, 20, 10).step,
+                         "wait")
+
+
+class RefundTests(unittest.TestCase):
+    def test_it_asks_for_the_refund_once_the_client_has_settled_it(self):
+        chain = grow(GENESIS, 30)
+        node = Node(chain, {REFUND_TX: (20, None)})
+        early = refund(Client(learned(chain, GENESIS, 0, 300)), record(), node, TERMS.owner, [b"\x00" * 32, REFUND_TX],
+                       100)
+        # Block 26 makes block 20 seven deep, at 260.
+        self.assertEqual((early.step, early.wake_at), ("wait", 120))
+        step = refund(Client(learned(chain, GENESIS, 0, 320)), record(), node, TERMS.owner, [REFUND_TX], 100)
+        self.assertEqual((step.step, step.method), ("refund", "refund"))
+        self.assertEqual(step.evidence, b"proof of " + REFUND_TX + b"witness")
+        for kept, expected in ((record(REFUNDED), "refunded"), (None, "unknown"),
+                               (record(depositor=b"\x99" * 20), "unknown")):
+            self.assertEqual(refund(Client(learned(chain, GENESIS, 0, 320)), kept, node, TERMS.owner, [REFUND_TX],
+                                    100).step, expected)
+        self.assertIn("None of the refunds", refund(Client(learned(chain, GENESIS, 0, 320)), record(), Node(chain, {}),
+                                                    TERMS.owner, [REFUND_TX], 100).reason)
+
+    def test_a_long_coinbase_goes_first_in_pieces(self):
+        chain = grow(GENESIS, 30)
+        client = Client(learned(chain, GENESIS, 0, 400))
+        node = Node(chain, {REFUND_TX: (20, None)}, coinbase=3 * PIECE)
+        coinbase = node.prove(REFUND_TX, 0, True)[1]
+        reading = bytes(32) + (2 * PIECE).to_bytes(4, "big") + bytes(READING - 36)
+        steps = [refund(client, record(coinbase=kept), node, TERMS.owner, [REFUND_TX], 100)
+                 for kept in (b"", reading, hash256(coinbase) + bytes(32), b"\x01" * 64)]
+        self.assertEqual([(step.step, step.at) for step in steps],
+                         [("coinbase", 0), ("coinbase", 2 * PIECE), ("refund", None), ("coinbase", 0)])
+        self.assertEqual((steps[0].evidence, steps[1].evidence), (coinbase[:PIECE], coinbase[2 * PIECE:]))
+        self.assertTrue(steps[2].evidence.endswith(b" without its coinbase"))
+
+
+class NodeTests(unittest.TestCase):
+    def test_its_proofs_carry_the_coinbase_or_leave_it_out(self):
+        raw = {block.hash: data for block, data in zip(MAIN, RAW)}
+
+        def call(method, *params, **_):
+            if method == "getblockcount":
+                return len(MAIN)
+            if method == "getblockhash":
+                return MAIN[params[0] - 1].hash[::-1].hex()
+            if method == "getrawtransaction":
+                raise RegtestError("no transaction index")
+            block = next(block for block in MAIN if block.hash[::-1].hex() == params[0])
+            if method == "getblockheader":
+                return block.header.hex()
+            return {"tx": [tx.txid[::-1].hex() for tx in block.transactions]} if params[1] else raw[block.hash].hex()
+
+        node = light_owner.Node(SimpleNamespace(call=call), low=90)
+        refunding = MAIN[107].transactions[1]
+        self.assertEqual(node.find(refunding.txid)[0], 108)
+        self.assertIsNone(light_owner.Node(SimpleNamespace(call=call), low=109).find(refunding.txid))
+        coinbase = MAIN[107].transactions[0].stripped
+        for witness in (False, True):
+            evidence, carried = node.prove(refunding.txid, 100, witness)
+            self.assertEqual(carried, coinbase)
+            self.assertEqual(evidence.count(coinbase), 1)
+        without = node.without_coinbase(evidence)
+        self.assertEqual(len(without), len(evidence) - len(coinbase))
+
+
+class RecordTests(unittest.TestCase):
+    def test_a_record_reads_as_the_contract_writes_it(self):
+        kept = TERMS.owner + b"\x01" * 10 + (50_000).to_bytes(8, "big") + TERMS.recipient + TERMS.refund_key + b"\x02"
+        vault = Vault.read(kept + (9).to_bytes(8, "big") + b"\x07" * 64)
+        self.assertEqual((vault.payout, vault.state, vault.coinbase), (50_000, 2, b"\x07" * 64))
+        with self.assertRaises(Exception):
+            Vault.read(kept)
+        self.assertEqual(vault_key(FUNDING_TX, 0).hex()[:8], light_owner.sha3_256(b"vault" + FUNDING_TX + bytes(4))
+                         .hexdigest()[:8])
+        self.assertEqual((FUNDING.depth, REFUND.delay), (2, 60))
+
+
+if __name__ == "__main__":
+    unittest.main()
