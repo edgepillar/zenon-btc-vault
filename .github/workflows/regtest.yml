@@ -81,12 +81,13 @@ jobs:
           deposit_datadir="$(mktemp -d "${work_dir}/regtest-spv-deposit.XXXXXX")"
           python3 -B -m tests.regtest_spv_deposit "$deposit_datadir" "$work_dir/bitcoind"
           cargo +1.96.0 test --locked --manifest-path "$spv_manifest"
-          # The light client on the same verifier, in 2,000 random worlds, and against
-          # Bitcoin Core's own answers about a random tree of 2,000 blocks.
+          # The light client on the same verifier, in 2,000 random worlds, in 1,000
+          # races with a private branch, and against Bitcoin Core's own answers about
+          # a random tree of 2,000 blocks.
           client_datadir="$(mktemp -d "${work_dir}/regtest-light-client.XXXXXX")"
           export CORE_ANSWERS="$work_dir/light-client-core.txt"
           python3 -B -m tests.regtest_light_client_core "$client_datadir" "$work_dir/bitcoind" "$CORE_ANSWERS"
-          WORLDS=2000 cargo +1.96.0 test --release --locked \
+          WORLDS=2000 RACES=1000 cargo +1.96.0 test --release --locked \
             --manifest-path research/zeno-multi-asset-vault/light-client/Cargo.toml -- --include-ignored
           # The state tree that its measurement opens, against the vectors that Zeno published.
           export SMT_VECTORS="$work_dir/smt-v2-test-vectors.json"

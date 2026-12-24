@@ -751,8 +751,10 @@ public one. A caller therefore asks for how long a block has been so deep, at
 the root's difficulty, and waits out a delay in which others can answer. The
 root moves by the same rule. Time counts only as far as others could answer in
 it: after a pause of Settlement, however long, the client's clock has moved by a
-small fixed part of the delay. While Settlement runs, any input of the domain
-within that part of the delay keeps the clock at full speed.
+small fixed part of the delay. Several pauses in a row, with less time between
+them than a relayer needs, each give away that part, so it has to be small
+against the delay. While Settlement runs, any input of the domain within that
+part of the delay keeps the clock at full speed.
 
 A fall of the difficulty slows the root, as it slows the vault's calls. On
 mainnet's blocks around 3 July 2021, when it fell by 27.9 percent, a depth of
@@ -796,6 +798,11 @@ height, the new root's, and those of the two blocks that made one deep enough.
 - The tests compare the client with a plain model in random worlds of some 250
   blocks each, with branches, pauses, late relayers and headers with bad work,
   times or versions.
+- Random [races](light-client/tests/race.rs) test the rule itself. A miner shows
+  a branch of their own to the client only, Settlement pauses, and one honest
+  relayer needs its time to answer. The client took the branch for settled only
+  where the public chain had not led for as long as the relayer needs, for the
+  whole delay less that time and less what the pauses gave away.
 - Bitcoin Core judges the client as well. In CI a
   [script](../../tests/regtest_light_client_core.py) gives a node a random tree
   of 2,000 regtest blocks and writes down its answers. The
@@ -2318,7 +2325,9 @@ finalization fails before the evidence is read, at 12 and 8 percent.
   Zeno's specification allows such domains on test networks only. On a
   [domain with validity proofs](#a-domain-with-validity-proofs) about a dozen
   headers would fit a call. The vault can go there once the domain's runtime
-  checks Bitcoin's headers itself, which its verifier can do unchanged.
+  follows Bitcoin itself. The [prototype](light-client/src/lib.rs) of a light
+  client shows that this fits, on the vault's verifier, but it is no part of
+  Zeno.
 - Mainnet parameters, priced under [Mainnet parameters](#mainnet-parameters):
   the checkpoint depth `D`, the relayers' refresh interval, the confirmation
   depths, and the delivery and checkpoint delays. With the two-step advance,
