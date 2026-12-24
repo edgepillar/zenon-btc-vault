@@ -1,7 +1,7 @@
 //! Random worlds: miners extend any block of a regtest chain, some with bad
-//! work or times, and relayers bring stretches of any branch in any order.
-//! After each input the client must agree with a plain model, which keeps every
-//! accepted block and every past best chain and works everything out anew.
+//! work, times or versions, and relayers bring stretches of any branch in any
+//! order. After each input the client must agree with a plain model, which keeps
+//! every accepted block and every past best chain and works everything out anew.
 //!
 //! `FIRST=<n> WORLDS=<n> cargo test --release --test worlds` runs others.
 
@@ -10,7 +10,7 @@ mod common;
 use std::collections::HashMap;
 
 use btc_light_client::{Depth, Hash, LightClient, Momentum, Refusal, Rules};
-use common::{mine, records, Kept, Mined, Random};
+use common::{mine_version, records, Kept, Mined, Random};
 use vault_spv::{ChainPoint, Error, Network, ANCESTOR_TIMES, MAX_FUTURE_BLOCK_TIME};
 
 /// How many inputs a world takes.
@@ -112,6 +112,9 @@ impl Model {
             if u64::from(block.time) > now.time + MAX_FUTURE_BLOCK_TIME {
                 return Err(Refusal::TimeTooNew);
             }
+            if block.header[..4] != 4i32.to_le_bytes() {
+                return Err(Refusal::VersionTooOld);
+            }
             times.push(block.time);
         }
         let old = self.accepted.len();
@@ -206,11 +209,15 @@ fn world(seed: u64, seen: &mut Seen) {
                 _ => parent.time.max(now.time as u32 - 300) + random.below(20) as u32,
             };
             let works = random.below(60) > 0;
-            let block = mine(&parent, time, works, &mut random);
+            let version = match random.below(80) {
+                0 => random.below(4) as i32,
+                _ => 4,
+            };
+            let block = mine_version(version, &parent, time, works, &mut random);
             places.insert(block.hash, mined.len());
             mined.push(block);
             // Few miners build on a block that nobody accepts.
-            if works || random.below(8) == 0 {
+            if works && version == 4 || random.below(8) == 0 {
                 parent = block;
             }
         }
@@ -278,5 +285,5 @@ fn the_client_agrees_with_a_plain_model() {
     let least = worlds as usize;
     assert!(seen.accepted > least && seen.reorganized > least / 2);
     assert!(seen.settled > least && seen.pruned > least / 20);
-    assert_eq!(seen.refused.len(), 5, "every refusal");
+    assert_eq!(seen.refused.len(), 6, "every refusal");
 }

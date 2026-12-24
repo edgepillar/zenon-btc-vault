@@ -3,7 +3,7 @@
 mod common;
 
 use btc_light_client::{Depth, LightClient, Momentum, Refusal, Rules};
-use common::{header_hash, mine, records, Kept, Mined, Random};
+use common::{header_hash, mine, mine_version, records, Kept, Mined, Random};
 use vault_spv::{compact_header, ChainPoint, Error, Network, ANCESTOR_TIMES, U256};
 
 const DEPTH: u32 = 6;
@@ -229,6 +229,37 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
     client.tick(now(2));
     assert_eq!(client.root().height, first + 3);
     assert_eq!(client.tip().height, first + 9);
+}
+
+#[test]
+fn a_header_needs_a_version_of_today() {
+    let mut random = Random::new(7);
+    let (mut client, genesis) = client();
+    // The highest bit of a version is its sign.
+    for (version, expected) in [
+        (3, Err(Refusal::VersionTooOld)),
+        (0, Err(Refusal::VersionTooOld)),
+        (i32::MIN + 4, Err(Refusal::VersionTooOld)),
+        (4, Ok(())),
+        (0x2000_0000, Ok(())),
+        (i32::MAX, Ok(())),
+    ] {
+        let block = mine_version(version, &genesis, genesis.time + 600, true, &mut random);
+        assert_eq!(relay(&mut client, &[block], after(0)), expected);
+    }
+    // One such header is enough to refuse those around it.
+    let mut blocks = branch(&genesis, 2, &mut random);
+    blocks.push(mine_version(
+        2,
+        &blocks[1],
+        genesis.time + 1_800,
+        true,
+        &mut random,
+    ));
+    blocks.extend(branch(&blocks[2], 1, &mut random));
+    let refused = relay(&mut client, &blocks, after(0));
+    assert_eq!(refused, Err(Refusal::VersionTooOld));
+    assert_eq!(client.tip().height, 1);
 }
 
 #[test]
