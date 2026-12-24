@@ -96,9 +96,11 @@ For the module with mainnet's rules a configuration looks like this:
 
 `margin` says how many Momentums before the clock would stand it sends an input,
 and `lost` after how many it sends a block again that the client does not show.
-The budget bounds what a day may cost, but never holds back an answer to a
-branch that the node does not follow. An executor of its own, the alert command
-and a sign of life are set up
+After a piece that needs more gas than an input has, it sends half as many
+blocks, and a tick before a single one, since the root's steps come first in an
+input. The budget bounds what a day may cost, but never holds back an answer to
+a branch that the node does not follow. An executor of its own, the alert
+command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer).
 
 ## Known limits
@@ -123,6 +125,7 @@ bash check.sh path/to/work-directory [path/to/mainnet-headers.bin]
 The script fetches Zeno's sources at the commits in
 [`upstream.sh`](../upstream.sh), and builds the contract and two executors: one
 with today's gas table, and one with the next one's
-[starting values](harness/next_gas_table.py) and 2 million gas for each call.
+[starting values](harness/next_gas_table.py) and 2 million gas for each call,
+which also cover the charge for the quota leaf after the call.
 Then it runs the tests on both. The second argument is a file of mainnet's
 headers from block 687,456 on, which CI takes from the evidence archive.

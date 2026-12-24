@@ -125,7 +125,10 @@ class Action:
 
     @property
     def method(self):
-        return {"answer": "relay", "follow": "relay", "tick": "tick"}.get(self.kind)
+        """A piece without blocks is the tick that goes before one."""
+        if self.kind in ("answer", "follow"):
+            return "relay" if self.headers else "tick"
+        return {"tick": "tick"}.get(self.kind)
 
     @property
     def arguments(self):
@@ -163,10 +166,11 @@ def shared(client, node):
     return place
 
 
-def decide(client, node, rules, momentum, sent=None, last=0):
+def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
     `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
-    Momentum of the last call."""
+    Momentum of the last call. `cap` bounds the blocks of a piece after one has needed more gas than an input has. At 0
+    a tick goes first, since the root's steps in an input come before its blocks."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -183,7 +187,9 @@ def decide(client, node, rules, momentum, sent=None, last=0):
     waiting = node.height - known.height
 
     def piece(kind, most, reason):
-        heights = range(known.height + 1, known.height + 1 + min(most, waiting))
+        if cap == 0:
+            return Action(kind, f"{reason}, and a tick moves the root before one block")
+        heights = range(known.height + 1, known.height + 1 + min(most, waiting, cap or most))
         return Action(kind, reason, known.height, known.hash, tuple(map(node.header, heights)))
 
     # The root moves in an input only once it has its depth in blocks, and then an input takes fewer.
@@ -254,6 +260,7 @@ def main():
     deciding.add_argument("--sent", nargs=2, metavar=("HEIGHT", "HASH"),
                           help="the last block in calls that the client does not show yet, its hash as in a header")
     deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
+    deciding.add_argument("--cap", type=int, help="the most blocks of a piece after one needed too much gas, 0 for a tick")
     proving = commands.add_parser("prove", help="the evidence for a transaction")
     proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
@@ -274,7 +281,7 @@ def main():
         if values.get(HEAD, b"") is None:
             action = begin(rules, asked["momentum"], args.last)
         else:
-            action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent, args.last)
+            action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent, args.last, args.cap)
     except Missing as missing:
         print(json.dumps({"missing": missing.key.hex()}))
         return

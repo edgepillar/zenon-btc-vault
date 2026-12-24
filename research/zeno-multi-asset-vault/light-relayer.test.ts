@@ -27,7 +27,7 @@ async function rounds(
   decisions: (LightDecision | Error)[], options: { limit?: number; lost?: number; outcomes?: (number | Error)[] } = {},
 ) {
   const events: string[] = []
-  const known: { last: bigint; sent: Sent | undefined }[] = []
+  const known: { last: bigint; sent: Sent | undefined; cap: number | undefined }[] = []
   const budget: GasBudget = { limit: options.limit ?? 1_000, windowMs: 1_000_000, spent: [] }
   let momentum = 100n
   const io: LightIO = {
@@ -35,8 +35,8 @@ async function rounds(
       momentum += 10n
       return { momentum, read: async () => "" }
     },
-    decide: async (_values, _momentum, last, sent) => {
-      known.push({ last, sent })
+    decide: async (_values, _momentum, last, sent, cap) => {
+      known.push({ last, sent, cap })
       const next = decisions.shift()
       assert.ok(next !== undefined)
       if (next instanceof Error) throw next
@@ -63,7 +63,7 @@ test("it goes on as soon as Settlement has taken a call", async () => {
   ])
   assert.deepEqual(events, ["answer from 25", "sleep 1000", "answer from 29", "sleep 1000", "tick", "sleep 1000", "sleep 30000"])
   // It tells the decision what it has sent, and when.
-  assert.deepEqual(known, [
+  assert.deepEqual(known.map(({ last, sent }) => ({ last, sent })), [
     { last: 0n, sent: undefined }, { last: 110n, sent: { height: 29, hash: hash(29), at: 110n } },
     { last: 120n, sent: { height: 33, hash: hash(33), at: 120n } }, { last: 130n, sent: { height: 33, hash: hash(33), at: 120n } },
     { last: 130n, sent: { height: 33, hash: hash(33), at: 120n } },
@@ -100,6 +100,30 @@ test("a call that no batch holds raises an alert until one is settled", async ()
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised unsettled", "tick", "cleared unsettled"])
   assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 34, 34, 34])
+})
+
+test("after a piece that needed too much gas it sends less, and a tick before one block", async () => {
+  const { events, known } = await rounds([
+    piece("answer", 20, 24), piece("answer", 20, 22), piece("answer", 20, 21), decision("answer", { method: "tick" }),
+    piece("answer", 20, 21),
+    piece("answer", 21, 23), piece("answer", 23, 27), piece("answer", 27, 31),
+  ], {
+    outcomes: [
+      new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000),
+      new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), 100, 100, 100, 100, 100,
+    ],
+  })
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, 2, 1, 0, 1, 2, 4, undefined])
+  // None of that is a reason for an alert, and a spent budget does not hold back the tick of an answer.
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep") && !event.startsWith("answer")), ["tick"])
+})
+
+test("a block that needs too much gas after a tick raises an alert", async () => {
+  const ticked = decision("answer", { method: "tick" })
+  const { events } = await rounds([piece("answer", 20, 21), ticked, piece("answer", 20, 21), decision("wait")], {
+    outcomes: [new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), 100, new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000)],
+  })
+  assert.ok(events.includes("raised refused"))
 })
 
 test("a spent budget withholds all but an answer", async () => {

@@ -172,11 +172,12 @@ async function service(configPath: string): Promise<void> {
       })
       return { momentum, read: async (raw) => await leaf(`0x${raw}`) }
     },
-    decide: async (values, momentum, last, sent) => await python<LightDecision | { missing: string }>(config.repository, [
+    decide: async (values, momentum, last, sent, cap) => await python<LightDecision | { missing: string }>(config.repository, [
       "vault_evidence.light_relayer", "--rpc-port", String(config.bitcoin.rpcPort), "--cookie", config.bitcoin.cookie, "decide",
       "--depth", String(rules.depth), "--patience", String(rules.patience), "--steps", String(rules.steps),
       "--margin", String(config.margin), "--last", String(last),
       ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
+      ...(cap === undefined ? [] : ["--cap", String(cap)]),
     ], JSON.stringify({ momentum: Number(momentum), values })),
     submit: async ({ method, height, parent, records }) => {
       if (method === null) throw new Error("No call to send")
