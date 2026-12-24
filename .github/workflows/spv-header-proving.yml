@@ -2,8 +2,6 @@ name: Proving cost of Bitcoin headers
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/spv-proving-cost]
 
 permissions:
   contents: read
