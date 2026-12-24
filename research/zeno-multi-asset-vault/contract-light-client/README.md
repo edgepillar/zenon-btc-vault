@@ -8,7 +8,9 @@ mainnet, at the starting values of a gas table that is not final.
 
 It is a prototype that nobody has audited. The
 [design note](../registrar-spv.md#a-vault-that-holds-a-light-client) has the
-costs and compares it with the vault in [`contract-spv`](../contract-spv).
+costs and compares it with the vault in [`contract-spv`](../contract-spv). It
+has [run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client) with
+the relayer below.
 
 ## Its calls
 
