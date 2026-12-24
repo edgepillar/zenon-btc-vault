@@ -118,7 +118,8 @@ class DelayRaceTests(unittest.TestCase):
             # Without one it is the window that the prices take, but for the steps of a Momentum.
             self.assertAlmostEqual(race.through(q, 360, 0) / race.window(q, 0, 6).held, 1.0, delta=0.02)
             for response in (6, 18):
-                more = [race.through(q, momentums, response) / race.through(q, momentums, 0) for momentums in (60, 360, 720)]
+                more = [race.through(q, momentums, response) / race.through(q, momentums, 0)
+                        for momentums in (60, 360, 720)]
                 self.assertLess(max(more) - min(more), 0.002)
                 expected = math.exp((1 - q) * race.expected_blocks(response))
                 self.assertAlmostEqual(more[0] / expected, 1.0, delta=0.015)

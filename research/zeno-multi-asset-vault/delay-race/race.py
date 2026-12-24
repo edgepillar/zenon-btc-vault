@@ -376,7 +376,8 @@ def report():
     for blocks, momentums in DELIVERIES:
         cells = [cell(q, blocks, momentums) for q in SHARES]
         lines.append(f"| {blocks} | {duration(momentums)} ({momentums:,} Momentums) | " + " | ".join(cells) + " |")
-    lines += ["", "How much more often a miner gets through a delay of any length if relayers take a time to answer", ""]
+    lines += ["", "How much more often a miner gets through a delay of any length if relayers take a time to answer",
+              ""]
     lines += header("Response")
     for response in RESPONSES:
         cells = [f"{through(q, 360, response) / through(q, 360, 0):.2f} times" for q in SHARES]
