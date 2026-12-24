@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Copies the vault's devnet flow and its standing relayer into a checkout of
-# the zeno-devnet that upstream.sh pins, <work-dir>/devnet, installs the
-# devnet's packages, type-checks the flow and the relayer against them and
-# runs the relayer's tests, without starting a devnet. Every pull request
+# Copies the vault's devnet flow, its standing relayer and the owner's refund
+# program into a checkout of the zeno-devnet that upstream.sh pins,
+# <work-dir>/devnet, installs the devnet's packages, type-checks them all and
+# runs the programs' tests, without starting a devnet. Every pull request
 # runs it, and run-spv-devnet.sh runs the flow in the same checkout.
 # Usage: check-relayer.sh <work-dir>
 set -euo pipefail
@@ -19,10 +19,12 @@ for commit in "$NODE_SHA" "$EXECUTOR_SHA" "$SDK_SHA"; do
   grep -q " $commit\$" "$devnet/sources.txt"
 done
 cp "$spv/spv-devnet.ts" "$devnet/flows/spv-vault-devnet.ts"
-cp "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
-  "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" "$devnet/flows/"
+cp "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
+  "$spv/spv-relayer-service.ts" "$spv/spv-relayer-service.test.ts" \
+  "$spv/spv-refund.ts" "$spv/spv-refund.test.ts" "$devnet/flows/"
 
 cd "$devnet"
 timeout 8m npm ci --no-audit --no-fund
 timeout 2m npm run typecheck
-timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts
+timeout 2m npm exec --offline -- tsx --test flows/spv-relayer.test.ts flows/spv-relayer-service.test.ts \
+  flows/spv-refund.test.ts

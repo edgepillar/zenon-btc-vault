@@ -49,7 +49,7 @@ def seconds(value):
 class RelayerUnitTest(unittest.TestCase):
     def setUp(self):
         self.service = unit()["Service"]
-        self.source = (VAULT / "spv-relayer-service.ts").read_text()
+        self.source = "".join((VAULT / name).read_text() for name in ("spv-client.ts", "spv-relayer-service.ts"))
 
     def test_does_not_restart_what_cannot_start(self):
         status = re.search(r"^export const EXIT_CONFIG = (\d+)$", self.source, re.M)

@@ -32,6 +32,8 @@ public chain outgrew them within a day's pause.
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
 | Vault build and test script | [`contract-spv/check.sh`](contract-spv/check.sh) |
+| Standing relayer and its service | [`spv-relayer.ts`](spv-relayer.ts), [`spv-relayer-service.ts`](spv-relayer-service.ts) |
+| The owner's refund | [`spv-refund.ts`](spv-refund.ts) |
 | Devnet flow and its receipt | [`spv-devnet.ts`](spv-devnet.ts), [`spv-devnet-receipt.json`](spv-devnet-receipt.json) |
 | Every devnet run | [`spv-devnet-runs.md`](spv-devnet-runs.md) |
 | Mainnet coinbase sample | [`coinbase-sample/sample.py`](coinbase-sample/sample.py), [`sample.json`](coinbase-sample/sample.json) |
@@ -1489,9 +1491,9 @@ call. The relayer then has to do its duty in every world:
 The `spv-vault` job of every pull request's checks plays forty of them, always
 the same ones. The `first_world` option of the
 [workflow](../../.github/workflows/zeno-checks.yml) plays others from the number
-that it names on, in ten jobs: 2,500 worlds of the relayer and 500 of each of
-the contract's random tests. Each of the relayer's rules was broken once to see
-that they notice.
+that it names on, in fifteen jobs: 2,500 worlds of the relayer, 1,500 of an
+[owner's refund](#the-owners-refund) and 500 of each of the contract's random
+tests. Each of the relayer's rules was broken once to see that they notice.
 
 [`spv_vault_history.py`](../../tests/spv_vault_history.py) plays mainnet's own
 blocks. The fixtures and the worlds run on regtest, where the difficulty never
@@ -1680,6 +1682,54 @@ below the first instance takes over the checkpoint from step 6, from its
 own account, with a one-block refresh interval and a budget of 25 million
 gas a day, and a second instance relays a second vault at the same time.
 
+### The owner's refund
+
+[`spv-refund.ts`](spv-refund.ts) gets a deposit back for its owner, who has
+taken the bitcoin back with a CSV refund. It records the refund, claims it,
+waits out the delivery delay and has the vault pay the deposit out. If a heavier
+chain moves the refund to another block, or confirms another refund of the same
+output, the program puts the record on hold, proves the refund again and claims
+again. It also claims again if a claim has run out, as one does during a long
+pause. The program keeps no state of its own. Each step follows from the vault's
+proven state and the owner's Bitcoin node, so it can be stopped at any time and
+started again. It ends with exit status 0 once the vault has paid, and the
+domain's executor then sends the deposit to the owner's account.
+
+Its configuration names the Zenon node and gateway, the vault, the owner's key
+file, a Bitcoin node, the deposit's Bitcoin output and the txid of every refund
+that the owner has signed for it. [`spv-client.ts`](spv-client.ts) holds what
+the program shares with the relayer's service: the key, reads that are proven
+against one batch's root, and calls with their receipts, in chunks where they
+are longer than one send. Any Bitcoin node finds the refund as long as the
+refund's own output is unspent. Once the owner has spent it, the node needs a
+transaction index, or is asked for each block's transactions from the tip down
+to the deposit's block.
+
+[`spv_refund.py`](../../vault_evidence/spv_refund.py) decides each step. It
+names a call only if the vault takes it in the state that it was given. Above
+the checkpoint a refund needs its confirmations and their work within the
+headers that one call carries, and the node's chain has to pass the vault's fork
+choice. A delivery also waits for the claim's delay, after a move of the
+checkpoint and after a reorganization, and until the vault's best tip lies on
+the node's chain, which the standing relayer sees to. Below the checkpoint none
+of that matters, and the program proves the refund through header links. A call
+that fails has therefore lost a race, and the program does not send it again
+before something has changed.
+
+[`test_spv_refund.py`](../../tests/test_spv_refund.py) checks each step on
+Bitcoin Core's blocks, where the evidence has to equal the contract tests'
+arguments byte for byte. [`spv-refund.test.ts`](spv-refund.test.ts) checks the
+loop with scripted reads.
+[`spv_refund_world.py`](../../tests/spv_refund_world.py) plays the decisions
+against the contract in the random worlds of the relayer, which runs beside
+them. The public chain comes to hold the refund. The miner's branch may hold it
+in another block, or another refund of the deposit, and strangers take every
+step with it that is open to anyone. The owner's node lags and fails, and
+Settlement pauses. The deposit goes out only for the block that the public chain
+holds, no call of the owner fails unless something changed before it landed, and
+once the others stop the owner is paid. The `spv-vault` job plays twenty of
+these worlds, always the same ones, and `first_world` plays others.
+
 ### Devnet run
 
 The [`spv-devnet.yml`](../../.github/workflows/spv-devnet.yml) workflow runs the
@@ -1697,32 +1747,38 @@ of the release workflow ran the flow on the older devnet of the
    pending receipt, so the flow waits for that receipt and then gives it
    twice the devnet's 300 seconds to reach the latest batch.
 2. The `main` stage mines the funding and the CSV refund on Bitcoin Core for
-   that chain ID, the vault's contract ID and the devnet account that
-   deposits.
+   that chain ID, the vault's contract ID and the devnet account that deposits.
+   One block after the funding it mines another output of the vault, for another
+   account.
 3. Before each call, the flow reads the vault's checkpoint from its state
-   through the gateway, proven against the batch root that Settlement
-   records, and `spv_evidence.py --checkpoint` builds the evidence from the
-   node. The first advance proposes block 48. A second proposal on the same
-   chain and a finalization right away revert; the flow reads the
-   proposal's Momentum from the vault's proven state, waits 30 Momentums
-   past it and finalizes block 48. The finalization reads the proposal's
-   height and hash from the vault's proven state, and `answer_proposal`
-   checks that the node's chain holds it. The relayer admits the funding,
-   paying the admission fee; its admission for another account reverts
-   first, and the vault returns that fee through the outbox. The depositor
-   registers the ZNN deposit, authorizes the payout and records the
-   refund.
+   through the gateway, proven against the batch root that Settlement records,
+   and `spv_evidence.py --checkpoint` builds the evidence from the node. The
+   first advance proposes block 48. A second proposal on the same chain and a
+   finalization right away revert; the flow reads the proposal's Momentum from
+   the vault's proven state, waits 30 Momentums past it and finalizes block 48.
+   The finalization reads the proposal's height and hash from the vault's proven
+   state, and `answer_proposal` checks that the node's chain holds it. The
+   relayer admits the funding, paying the admission fee; its admission for
+   another account reverts first, and the vault returns that fee through the
+   outbox. The depositor registers the ZNN deposit, authorizes the payout and
+   records the refund. The relayer also admits the other output, and its
+   depositor registers.
 4. The `fork` stage makes Core's heavier branch active. The relayer holds the
-   anchor and re-anchors the refund at 109, and the depositor claims it. The
-   flow reads the claim's Momentum from the vault's proven state, checks
-   that an approval right away reverts, and the relayer proposes block 96 on
-   the fork. The flow waits until the Zenon chain is 60 Momentums past the
-   claim, which also covers the proposal's delay, and the relayer approves
-   the delivery with evidence from block 48. During that wait the flow
-   deploys the same module as a second vault, buys it 4,096 bytes of storage
-   quota instead of the first vault's 16,384, and starts the second instance
-   of the relayer's unit for it, as step 6 describes.
-5. The flow relays and releases the withdrawal, then receives it on L1.
+   anchor and re-anchors the refund at 109. The other deposit's refund is in the
+   fork's block 110, and its owner's [program](#the-owners-refund) takes it from
+   here on, as a process of its own. The flow kills the program once it has
+   claimed and starts it again. For the first deposit the depositor claims by
+   hand. The flow reads the claim's Momentum from the vault's proven state,
+   checks that an approval right away reverts, and the relayer proposes block 96
+   on the fork. The flow waits until the Zenon chain is 60 Momentums past the
+   claim, which also covers the proposal's delay, and the relayer approves the
+   delivery with evidence from block 48. During that wait the flow deploys the
+   same module as a second vault, buys it 4,096 bytes of storage quota instead
+   of the first vault's 16,384, and starts the second instance of the relayer's
+   unit for it, as step 6 describes.
+5. The flow relays and releases the withdrawal, then receives it on L1. The
+   other depositor's program ends with 0 meanwhile, and the domain's executor
+   sends that deposit to its account.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
    own process under systemd, as the instance `spv-relayer@first.service`, from
    a devnet account of its own with fused plasma and 5 ZNN, which the instance
@@ -1815,6 +1871,9 @@ of the release workflow ran the flow on the older devnet of the
 
 The flow then requires that:
 
+- the other depositor's program recorded its refund, claimed it and had it paid
+  out for the fork's block 110, in two runs, the first of which the flow killed,
+  and the deposit reached its account;
 - the first instance's account made thirteen calls, and each succeeded;
 - the killed run left its three calls in the budget's file;
 - systemd restarted the first instance once, after the kill;

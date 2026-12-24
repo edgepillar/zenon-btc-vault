@@ -1,0 +1,483 @@
+// What the vault's programs share: the common parts of their configuration,
+// the key that they sign with, reads of the vault's state that are proven
+// against a batch's root, and calls with their receipts. The standing relayer
+// (spv-relayer-service.ts) and the depositor's refund (spv-refund.ts) use it.
+import { execFile } from "node:child_process"
+import { readFile, stat } from "node:fs/promises"
+import { join } from "node:path"
+import { promisify } from "node:util"
+import {
+  GatewayClient, interfaceEncoderFor, nodeSendSource, nodeSettlementSource, NotFoundError, parseInterface, StaleAnswerError,
+  zenoSelectorV1, type ContractsProfile, type ReadAnswer, type ReceiptResult, type RootChecked, type Tag,
+} from "zeno-client"
+import {
+  GetRequiredPowParam, Hash, KeyFile, settlement, Zenon, type AccountBlockTemplate, type KeyFileEncryptedData, type KeyPair,
+  type SettlementDomainInfo, type SettlementPauseState,
+} from "znn-typescript-sdk"
+import { RevertedCall, type DomainView } from "./spv-relayer.js"
+
+export const run = promisify(execFile)
+export const POLL_MS = 2_000
+const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000
+// How often a read is tried while the gateway and the node are a batch
+// apart, which passes.
+const READ_ATTEMPTS = 5
+// The exit status for what a program cannot start with, sysexits.h's
+// EX_CONFIG.
+export const EXIT_CONFIG = 78
+
+// A configuration, key, interface or state that a program cannot start with.
+export class ConfigError extends Error {}
+
+export type Interface = ReturnType<typeof parseInterface>
+type Args = Parameters<ReturnType<typeof interfaceEncoderFor>["encodeCall"]>[2]
+
+export interface ZenonConfig {
+  // executor is the gateway beside the operator's own executor, if there is
+  // one. Its state is ahead of Settlement's by the batches that nobody has
+  // settled yet, so the program sees a call soon after Settlement received
+  // it, also while the domain's executor is down. The pillarName in that
+  // executor's configuration must be none that settles the domain's batches:
+  // it halts where its own pillar settled a batch that it had cut otherwise.
+  node: string
+  gateway: string
+  executor?: string
+  chainId: number
+  domainId: number
+}
+
+export interface KeyConfig {
+  // An encrypted key file in the Zenon wallet's format, its password, the
+  // account index and the address that index must derive. The password is in
+  // a file that only its owner can read, or in the systemd credential that
+  // passwordCredential names.
+  file: string
+  passwordFile?: string
+  passwordCredential?: string
+  index: number
+  address: string
+}
+
+export interface NodeConfig {
+  rpcPort: number
+  cookie: string
+}
+
+// What a program prints about each call that it makes, in the devnet flow's
+// record format.
+export interface CallRecord {
+  method: string
+  caller: string
+  evidenceBytes: number
+  payloadBytes: number
+  status: string
+  abortCode: number
+  returnData: string
+  gasUsed: number
+  globalInputIndex: number
+  batchId: number
+  sendHash: string
+}
+
+export const isInteger = (value: unknown, least: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= least
+export const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0
+export const message = (error: unknown) => error instanceof Error ? error.message : String(error)
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
+
+// Checks the parts of a configuration that every program has.
+export function checkCommon(
+  config: {
+    zenon: ZenonConfig; vault: { contract: string; interface: string; firstCheckpoint?: number }; key: KeyConfig; repository: string
+  },
+  fail: (message: string) => never,
+): void {
+  const { zenon, vault, key } = config
+  if (!zenon || !isText(zenon.node) || !isText(zenon.gateway)) fail("needs the Zenon node and gateway URLs")
+  if (zenon.executor !== undefined && !isText(zenon.executor)) fail("needs the URL of the gateway beside its own executor")
+  if (!isInteger(zenon.chainId, 1) || !isInteger(zenon.domainId, 0)) fail("needs a chain ID and a domain ID")
+  if (!vault || !/^[0-9a-f]{64}$/.test(vault.contract) || !isText(vault.interface)) {
+    fail("needs the vault's contract ID in hex and its interface file")
+  }
+  if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
+    fail("needs the height of the vault's first checkpoint as a whole number of blocks")
+  }
+  if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
+    fail("needs the key file, an account index and its address")
+  }
+  if ((key.passwordFile === undefined) === (key.passwordCredential === undefined)) {
+    fail("needs either a password file or a password credential")
+  }
+  if (key.passwordFile !== undefined && !isText(key.passwordFile)) fail("needs the password file's path")
+  if (key.passwordCredential !== undefined && !(typeof key.passwordCredential === "string" &&
+    /^[A-Za-z0-9_.@-]{1,255}$/.test(key.passwordCredential) && !/^\.\.?$/.test(key.passwordCredential))) {
+    fail("needs a password credential's name, which cannot hold a slash")
+  }
+  if (!isText(config.repository)) fail("needs the repository")
+}
+
+export function checkNode(node: NodeConfig, fail: (message: string) => never): void {
+  if (!isInteger(node?.rpcPort, 1) || node.rpcPort > 65_535 || !isText(node.cookie)) {
+    fail("needs each Bitcoin node's RPC port and cookie file")
+  }
+}
+
+// The file that holds the key's password: its password file, or its
+// credential in the directory where systemd places the service's
+// credentials.
+export function passwordPath(key: KeyConfig, env: NodeJS.ProcessEnv = process.env): string {
+  if (key.passwordFile !== undefined) return key.passwordFile
+  const directory = env.CREDENTIALS_DIRECTORY
+  if (!directory) {
+    throw new ConfigError(`The password credential ${key.passwordCredential} needs CREDENTIALS_DIRECTORY, which systemd sets`)
+  }
+  return join(directory, key.passwordCredential ?? "")
+}
+
+// The program's key, decrypted from its key file. A password file must not
+// be readable by its group or others, and a credential not by others:
+// systemd lets the service's user read its credential through an ACL, whose
+// mask shows as the group's bits. The key file must use at least the SDK's
+// default key derivation.
+export async function loadKey(key: KeyConfig, env: NodeJS.ProcessEnv = process.env): Promise<KeyPair> {
+  const passwordFile = passwordPath(key, env)
+  const info = await stat(passwordFile)
+  const shared = key.passwordFile !== undefined ? 0o077 : 0o007
+  if ((info.mode & shared) !== 0) throw new ConfigError(`The password file ${passwordFile} is readable by others`)
+  const password = (await readFile(passwordFile, "utf8")).replace(/\r?\n$/, "")
+  if (password.length === 0) throw new ConfigError(`The password file ${passwordFile} is empty`)
+  const data = JSON.parse(await readFile(key.file, "utf8")) as KeyFileEncryptedData
+  if (typeof data?.crypto?.argon2Params !== "object" || data.crypto.argon2Params === null) {
+    throw new ConfigError(`The key file ${key.file} is not an encrypted key file`)
+  }
+  if (KeyFile.needsUpgrade(data)) {
+    throw new ConfigError(`The key file ${key.file} uses weaker key derivation than the SDK's default`)
+  }
+  let pair: KeyPair
+  try {
+    pair = (await new KeyFile(password).decrypt(data)).getKeyPair(key.index)
+  } catch {
+    throw new ConfigError(`The key file ${key.file} does not open with the password in ${passwordFile}`)
+  }
+  if (pair.address.toString() !== key.address) {
+    throw new ConfigError(`Account ${key.index} of the key file is ${pair.address}, not ${key.address}`)
+  }
+  return pair
+}
+
+// What a read proves through `proofs` leaves against its batch's root, with
+// both. Settlement must record the root, except where the operator's own
+// executor answers for a batch that Settlement does not hold yet.
+export function proven<T>(
+  read: RootChecked<ReadAnswer<T>>, proofs: number, what: string, own = false,
+): { result: T; batch: bigint; root: string } {
+  const answer = "unverified" in read ? (own ? read.unverified : undefined) : read
+  if (answer === undefined || answer.result === null || read.check.proofs !== proofs || !read.check.pathsChecked) {
+    throw new Error(`The read of ${what} is not verified`)
+  }
+  return { result: answer.result, batch: answer.batchId, root: answer.postStateRoot }
+}
+
+// An executor can cut its batches again until Settlement holds them.
+class RecutError extends Error {}
+
+// Whether the client's error says only that the gateway and the node are a
+// batch apart, that the gateway does not hold the answer yet, or that a batch
+// changed between two reads.
+const passes = (error: unknown) =>
+  error instanceof StaleAnswerError || error instanceof NotFoundError || error instanceof RecutError
+
+export async function retried<T>(read: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await read()
+    } catch (error) {
+      if (attempt === READ_ATTEMPTS || !passes(error)) throw error
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+    }
+  }
+}
+
+// What Settlement says about the domain, from its record and the pause for
+// all domains at the node's frontier. A submit pause refuses every input and
+// ends by itself, unless the administrator lifts it before. A paused status
+// has no end of its own, and refuses deposits and payloads in chunks but not
+// a call without a deposit that fits one send.
+export function domainView(
+  info: Pick<SettlementDomainInfo, "status" | "backlogSinceHeight" | "pauseState">, all: SettlementPauseState | null,
+): DomainView {
+  const view: DomainView = info.backlogSinceHeight === 0 ? {} : { waitingSince: BigInt(info.backlogSinceHeight) }
+  const ends = [all, info.pauseState].flatMap((pause) => pause?.submitPaused ? [pause.submitEndHeight] : [])
+  if (ends.length > 0) {
+    const until = BigInt(Math.max(...ends))
+    return { ...view, closed: { reason: `submissions are paused until Momentum ${until} at the latest`, until } }
+  }
+  if (info.status !== settlement.DomainStatus.ACTIVE) {
+    return { ...view, closed: { reason: "the domain's status is paused", short: true } }
+  }
+  return view
+}
+
+// The vault's checkpoint height from its stored checkpoint fields, whose
+// first four bytes hold it. Until a finalization stores them, the vault is
+// at its constant first checkpoint.
+export function checkpointHeight(fields: string | null, firstCheckpoint = 0): number {
+  return fields === null ? firstCheckpoint : Buffer.from(fields, "hex").readUInt32BE(0)
+}
+
+// Where the vault's state comes from: the domain's gateway at the newest
+// batch that Settlement holds, or the one beside the operator's own executor
+// at that executor's newest batch.
+export interface Source {
+  gateway: GatewayClient
+  contracts: ContractsProfile
+  tag: "latest" | "pending"
+}
+
+// The storage of the vault at one batch.
+export interface Snapshot {
+  // A leaf's value in hex, or null for one that is not there.
+  leaf(name: string, keys?: Args): Promise<string | null>
+  // The storage quota in bytes, where the domain keeps one.
+  quota(): Promise<{ purchased: number; used: number } | undefined>
+  // How many of the domain's inputs led to this state. Two executors can cut
+  // the same inputs into other batches, so a batch's number does not tell
+  // which of their states is newer.
+  inputs(): Promise<bigint>
+}
+
+export interface ClientOptions {
+  zenon: ZenonConfig
+  contract: string
+  iface: Interface
+  key: KeyPair
+  plasmaLimit: bigint
+  // Whether the caller cannot do without the domain's storage quotas.
+  needsQuota?: boolean
+}
+
+export class VaultClient {
+  readonly zenon = Zenon.getInstance()
+  // Whether the operator runs an executor beside this program.
+  readonly beside: boolean
+  private readonly contractId: Hash
+  private readonly sources = new Map<Source["tag"], Source>()
+
+  private constructor(readonly options: ClientOptions) {
+    this.contractId = Hash.parse(options.contract)
+    this.beside = options.zenon.executor !== undefined
+  }
+
+  // Connects to the node and to one gateway at least. A program with an
+  // executor of its operator's own goes on while either is down, and connects
+  // to it once it answers.
+  static async connect(options: ClientOptions): Promise<VaultClient> {
+    Zenon.setChainID(options.zenon.chainId)
+    Zenon.setNetworkID(options.zenon.chainId)
+    const client = new VaultClient(options)
+    await client.zenon.initialize(options.zenon.node)
+    const reached = await Promise.allSettled([client.source("latest"), ...(client.beside ? [client.source("pending")] : [])])
+    const faults = reached.flatMap((result) => result.status === "rejected" ? [result.reason as unknown] : [])
+    const wrong = faults.find((fault) => fault instanceof ConfigError)
+    if (wrong !== undefined || faults.length === reached.length) throw wrong ?? faults[0]
+    return client
+  }
+
+  close(): void {
+    for (const { gateway } of this.sources.values()) gateway.close()
+  }
+
+  async source(tag: Source["tag"]): Promise<Source> {
+    const known = this.sources.get(tag)
+    if (known !== undefined) return known
+    const { zenon: { gateway: url, executor, domainId }, needsQuota } = this.options
+    const { ledger } = this.zenon
+    const gateway = await GatewayClient.connect(tag === "latest" ? url : executor ?? "", {
+      settlement: nodeSettlementSource(ledger), sends: nodeSendSource(ledger),
+    })
+    const contracts = await gateway.contracts(domainId)
+    if (needsQuota && !contracts.features.storageQuota) {
+      throw new ConfigError(`Domain ${domainId} keeps no storage quotas, so the storage alert cannot apply`)
+    }
+    const connected: Source = { gateway, contracts, tag }
+    this.sources.set(tag, connected)
+    return connected
+  }
+
+  async momentum(): Promise<bigint> {
+    return BigInt((await this.zenon.ledger.getFrontierMomentum()).height)
+  }
+
+  // Settlement's word on the domain, and how many inputs it has taken.
+  async domain(): Promise<{ domain: DomainView; received: bigint }> {
+    const { domainId } = this.options.zenon
+    const api = this.zenon.embedded.settlement
+    const [info, pauses] = await Promise.all([api.getDomainInfo(domainId), api.getPauseState()])
+    if (info === null) throw new Error(`Settlement has no domain ${domainId}`)
+    return { domain: domainView(info, pauses.global), received: BigInt(info.receivedInputCount) }
+  }
+
+  // Opens the vault's storage at the newest batch of a source, which the first
+  // leaf fixes. Every other read comes from that batch, so a call that the
+  // executor includes between the reads cannot mix two states. A leaf is
+  // proven against the batch's root.
+  async snapshot(tag: Source["tag"], first: string): Promise<Snapshot> {
+    const { contract, iface, zenon: { domainId } } = this.options
+    const { gateway, contracts } = await this.source(tag)
+    const own = tag === "pending"
+    const read = async (name: string, keys: Args, at: Tag) => {
+      const key = hex(zenoSelectorV1.storageKey(iface, name, keys))
+      const { result, ...where } = proven(await retried(() => contracts.storage(contract, key, at)), 1, name, own)
+      return { value: result.value, ...where }
+    }
+    const opened = await read(first, [], tag)
+    const at = opened.batch
+    const same = (root: string) => {
+      if (root !== opened.root) throw new RecutError(`Batch ${at} changed while the vault was read`)
+    }
+    return {
+      leaf: async (name, keys = []) => {
+        if (name === first && keys.length === 0) return opened.value
+        const { value, root } = await read(name, keys, at)
+        same(root)
+        return value
+      },
+      // Five leaves prove it: the contract's code hash, source code hash,
+      // upgrade policy, owner and quota.
+      quota: async () => {
+        if (!contracts.features.storageQuota) return undefined
+        const { result } = proven(await retried(() => contracts.contract(contract, at)), 5, "the quota", own)
+        if (result.quota === null) throw new Error(`No contract holds code at ${contract}`)
+        return { purchased: Number(result.quota.purchased), used: Number(result.quota.used) }
+      },
+      inputs: async () => {
+        const answer = await retried(() => gateway.getBatch(domainId, at))
+        const batch = "unverified" in answer ? answer.unverified : { ...answer.unproven, postStateRoot: answer.postStateRoot }
+        same(batch.postStateRoot)
+        return batch.lastInputSeq + 1n
+      },
+    }
+  }
+
+  // Once published, a block is waited for even when the program is told to
+  // stop, so a call's record is complete.
+  async settle<T>(what: string, poll: () => Promise<T | undefined>): Promise<T> {
+    const deadline = Date.now() + RECEIPT_TIMEOUT_MS
+    for (;;) {
+      const value = await poll()
+      if (value !== undefined) return value
+      if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${what}`)
+      await new Promise((resolve) => setTimeout(resolve, POLL_MS))
+    }
+  }
+
+  // Waits while the account's unconfirmed blocks use the plasma that this one
+  // needs; a Momentum later it is back. A block for which the fused QSR never
+  // suffices goes on without waiting and does the proof of work for the rest,
+  // which takes many minutes for one with 8 or 15 KiB.
+  private async plasma(tx: AccountBlockTemplate): Promise<void> {
+    const { address } = this.options.key
+    const { plasma } = this.zenon.embedded
+    const block = new GetRequiredPowParam(address, tx.blockType, tx.toAddress, tx.data)
+    await this.settle("the plasma of the blocks before", async () => {
+      const { requiredDifficulty } = await plasma.getRequiredPoWForAccountBlock(block)
+      if (requiredDifficulty === 0) return true
+      const { currentPlasma, maxPlasma } = await plasma.get(address)
+      return currentPlasma >= maxPlasma || undefined
+    })
+  }
+
+  // Publishes a block of the program's account and returns its hash once the
+  // node holds it, so that the next block follows it.
+  async publish(tx: AccountBlockTemplate): Promise<Hash> {
+    await this.plasma(tx)
+    const { ledger } = this.zenon
+    const prepared = await this.zenon.prepareBlock(tx, this.options.key)
+    await ledger.publishRawTransaction(prepared)
+    await this.settle(`the node to hold ${prepared.hash}`, async () => (await ledger.getAccountBlockByHash(prepared.hash)) ?? undefined)
+    return prepared.hash
+  }
+
+  // Publishes the send that makes `data` an input of the domain. Settlement
+  // takes a longer payload in chunks and keeps them under its hash for about
+  // eight hours. It receives the blocks of one account in their order, so they
+  // need not wait for each other, and the chunks that it holds are the first
+  // ones: a try after one that failed sends only the rest. The finalize pays
+  // the payload's fee in ZNN.
+  private async publishCall(data: Uint8Array): Promise<Hash> {
+    const { zenon: { domainId }, plasmaLimit, key } = this.options
+    const api = this.zenon.embedded.settlement
+    if (data.length <= settlement.MaxCallPayload) return await this.publish(api.callL2(domainId, this.contractId, plasmaLimit, data))
+    const prices = await api.getPeripheryConfig()
+    if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
+    const plan = settlement.planChunkedInput(data, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, 0)
+    const record = await api.getChunkedInputRecord(domainId, key.address, plan.payloadHash)
+    const live = record !== null && !record.isExpired
+    if (!live) {
+      await this.publish(api.chunkedInputStart(domainId, this.contractId, plasmaLimit, plan.payloadHash, plan.totalSize, plan.chunkCount))
+    }
+    for (const chunk of plan.chunks.slice(live ? record.receivedCount : 0)) {
+      await this.publish(api.chunkedInputChunk(domainId, plan.payloadHash, chunk.index, chunk.chunkHash, chunk.data))
+    }
+    return await this.publish(api.chunkedInputFinalize(domainId, plan.payloadHash, plan.fee))
+  }
+
+  // The template of a call that carries `data` in one send.
+  template(data: Uint8Array): AccountBlockTemplate {
+    const { zenon: { domainId }, plasmaLimit } = this.options
+    return this.zenon.embedded.settlement.callL2(domainId, this.contractId, plasmaLimit, data)
+  }
+
+  // Sends a call of the vault, requires Settlement to accept it, and returns
+  // its record once an executor has included it. `evidence` is the length of
+  // the argument that proves something. A call that the vault reverted throws
+  // after `log` has its record, since it still spent its gas.
+  async call(method: string, args: Args, evidence: number, log: (record: CallRecord) => void): Promise<CallRecord> {
+    const { contract, iface, key } = this.options
+    const { ledger } = this.zenon
+    const data = interfaceEncoderFor(iface.encoding).encodeCall(iface, method, args)
+    const hash = await this.publishCall(data)
+    const receive = await this.settle(`the receive of ${hash}`, async () =>
+      (await ledger.getAccountBlockByHash(hash))?.pairedAccountBlock ?? undefined)
+    const confirmed = await this.settle(`the confirmation of ${receive.hash}`, async () => {
+      const block = await ledger.getAccountBlockByHash(receive.hash)
+      return block?.confirmationDetail ? block : undefined
+    })
+    // Settlement writes 1 as the receive block's data when it accepts a call.
+    const accepted = Buffer.from(confirmed.data)
+    if (!(accepted.length === 8 && accepted.readBigUInt64BE() === 1n)) throw new Error(`Settlement rejected ${hash}`)
+    const receipt = await this.receipt(hash)
+    if (receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} is another contract's`)
+    const record: CallRecord = {
+      method, caller: key.address.toString(), evidenceBytes: evidence, payloadBytes: data.length,
+      status: receipt.receipt.status, abortCode: receipt.receipt.abortCode, returnData: receipt.returnData,
+      gasUsed: Number(receipt.receipt.gasUsed), globalInputIndex: Number(receipt.globalInputIndex),
+      batchId: Number(receipt.batchId), sendHash: hash.toString(),
+    }
+    log(record)
+    if (record.status !== "SUCCESS") throw new RevertedCall(method, record.status, record.abortCode, record.gasUsed)
+    return record
+  }
+
+  // The own executor's receipt counts as soon as it has run the call.
+  // Otherwise the client checks the receipt against the batch that Settlement
+  // holds, and says so once it holds one.
+  private async receipt(hash: Hash): Promise<ReceiptResult> {
+    return await this.settle(`the receipt of ${hash}`, async (): Promise<ReceiptResult | undefined> => {
+      const own = this.beside
+        ? await this.source("pending").then(({ gateway }) => gateway.getReceipt(hash.toString())).catch(() => undefined)
+        : undefined
+      if (own !== undefined) return own.unverified
+      try {
+        const { gateway } = await this.source("latest")
+        const { unverified: answer } = await gateway.getReceipt(hash.toString())
+        return answer.tag !== "pending" && await gateway.verifyReceipt(hash.toString(), answer) ? answer : undefined
+      } catch (error) {
+        // Beside an own executor the program can do without the domain's
+        // gateway.
+        if (this.beside || passes(error)) return undefined
+        throw error
+      }
+    })
+  }
+}
