@@ -79,7 +79,8 @@ configuration for the vault above:
   plasma of 514 fused QSR at the lowest price. Others can push that price up,
   and the relayer then pays it as far as its fused QSR goes. Fused QSR is not
   spent, so fuse many times as much. With 5,000 QSR the calls land until the
-  price is above nine times the lowest one.
+  price is above nine times the lowest one. Count only what you have fused
+  yourself, since others can fuse QSR for the account and take it back.
 - **Its Bitcoin nodes.** Use at least two that find their peers in different
   ways. The relayer follows the heaviest chain that holds the vault's checkpoint
   and says which node differs.
