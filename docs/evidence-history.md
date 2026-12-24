@@ -690,6 +690,13 @@ domain.
 [2026-12-24 newer devnet manifest](manifests/evidence-archive-manifest-2026-12-24-spv-newer-devnet.json) ·
 [2026-12-24 newer devnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-newer-devnet)
 
+The same day a forty-eighth supplement added the log and the receipt of the
+vault's next devnet run, at `a9e6f33`, in which the second depositor's own
+[program](../research/zeno-multi-asset-vault/registrar-spv.md#the-owners-deposit)
+handed its deposit over.
+[2026-12-24 owner's deposit manifest](manifests/evidence-archive-manifest-2026-12-24-spv-owner-deposit.json) ·
+[2026-12-24 owner's deposit checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-24-spv-owner-deposit)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |
