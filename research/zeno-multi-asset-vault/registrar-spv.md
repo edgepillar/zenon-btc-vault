@@ -1746,32 +1746,38 @@ of the release workflow ran the flow on the older devnet of the
    pending receipt, so the flow waits for that receipt and then gives it
    twice the devnet's 300 seconds to reach the latest batch.
 2. The `main` stage mines the funding and the CSV refund on Bitcoin Core for
-   that chain ID, the vault's contract ID and the devnet account that
-   deposits.
+   that chain ID, the vault's contract ID and the devnet account that deposits.
+   One block after the funding it mines another output of the vault, for another
+   account.
 3. Before each call, the flow reads the vault's checkpoint from its state
-   through the gateway, proven against the batch root that Settlement
-   records, and `spv_evidence.py --checkpoint` builds the evidence from the
-   node. The first advance proposes block 48. A second proposal on the same
-   chain and a finalization right away revert; the flow reads the
-   proposal's Momentum from the vault's proven state, waits 30 Momentums
-   past it and finalizes block 48. The finalization reads the proposal's
-   height and hash from the vault's proven state, and `answer_proposal`
-   checks that the node's chain holds it. The relayer admits the funding,
-   paying the admission fee; its admission for another account reverts
-   first, and the vault returns that fee through the outbox. The depositor
-   registers the ZNN deposit, authorizes the payout and records the
-   refund.
+   through the gateway, proven against the batch root that Settlement records,
+   and `spv_evidence.py --checkpoint` builds the evidence from the node. The
+   first advance proposes block 48. A second proposal on the same chain and a
+   finalization right away revert; the flow reads the proposal's Momentum from
+   the vault's proven state, waits 30 Momentums past it and finalizes block 48.
+   The finalization reads the proposal's height and hash from the vault's proven
+   state, and `answer_proposal` checks that the node's chain holds it. The
+   relayer admits the funding, paying the admission fee; its admission for
+   another account reverts first, and the vault returns that fee through the
+   outbox. The depositor registers the ZNN deposit, authorizes the payout and
+   records the refund. The relayer also admits the other output, and its
+   depositor registers.
 4. The `fork` stage makes Core's heavier branch active. The relayer holds the
-   anchor and re-anchors the refund at 109, and the depositor claims it. The
-   flow reads the claim's Momentum from the vault's proven state, checks
-   that an approval right away reverts, and the relayer proposes block 96 on
-   the fork. The flow waits until the Zenon chain is 60 Momentums past the
-   claim, which also covers the proposal's delay, and the relayer approves
-   the delivery with evidence from block 48. During that wait the flow
-   deploys the same module as a second vault, buys it 4,096 bytes of storage
-   quota instead of the first vault's 16,384, and starts the second instance
-   of the relayer's unit for it, as step 6 describes.
-5. The flow relays and releases the withdrawal, then receives it on L1.
+   anchor and re-anchors the refund at 109. The other deposit's refund is in the
+   fork's block 110, and its owner's [program](#the-owners-refund) takes it from
+   here on, as a process of its own. The flow kills the program once it has
+   claimed and starts it again. For the first deposit the depositor claims by
+   hand. The flow reads the claim's Momentum from the vault's proven state,
+   checks that an approval right away reverts, and the relayer proposes block 96
+   on the fork. The flow waits until the Zenon chain is 60 Momentums past the
+   claim, which also covers the proposal's delay, and the relayer approves the
+   delivery with evidence from block 48. During that wait the flow deploys the
+   same module as a second vault, buys it 4,096 bytes of storage quota instead
+   of the first vault's 16,384, and starts the second instance of the relayer's
+   unit for it, as step 6 describes.
+5. The flow relays and releases the withdrawal, then receives it on L1. The
+   other depositor's program ends with 0 meanwhile, and the domain's executor
+   sends that deposit to its account.
 6. The [standing relayer](#standing-relayer) takes over the checkpoint as its
    own process under systemd, as the instance `spv-relayer@first.service`, from
    a devnet account of its own with fused plasma and 5 ZNN, which the instance
@@ -1864,6 +1870,9 @@ of the release workflow ran the flow on the older devnet of the
 
 The flow then requires that:
 
+- the other depositor's program recorded its refund, claimed it and had it paid
+  out for the fork's block 110, in two runs, the first of which the flow killed,
+  and the deposit reached its account;
 - the first instance's account made thirteen calls, and each succeeded;
 - the killed run left its three calls in the budget's file;
 - systemd restarted the first instance once, after the kill;
