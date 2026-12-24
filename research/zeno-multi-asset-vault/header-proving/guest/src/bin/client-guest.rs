@@ -1,15 +1,15 @@
 //! The light client's work in a domain's proof. The program knows only the root of the domain's state. Each input brings
-//! headers, and a proof of every value that the client touches with them. The proof shows the root that the state had
-//! and the one that the inputs lead to.
+//! headers or asks for a transaction, with a proof of every value that the client touches for it. The proof shows the
+//! root that the state had, the transactions that the client found, and the root that the inputs lead to.
 #![no_main]
 sp1_zkvm::entrypoint!(main);
 
-use btc_light_client::{LightClient, Momentum, Rules, Store};
+use btc_light_client::{Depth, LightClient, Momentum, Rules, Store};
 use sha3::{Digest, Sha3_256};
 use sp1_zkvm::io;
 use state_tree::{Hash, Tree};
 use std::collections::BTreeMap;
-use vault_spv::Network;
+use vault_spv::{Network, WitnessProof};
 
 /// The values that an input's proofs show, and what the client makes of them.
 struct Shown(BTreeMap<Vec<u8>, Value>);
@@ -47,7 +47,10 @@ fn part<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
 
 fn main() {
     let rules = Rules {
-        network: Network::Bitcoin,
+        network: match io::read() {
+            true => Network::Bitcoin,
+            false => Network::Regtest,
+        },
         depth: io::read(),
         delay: io::read(),
         patience: io::read(),
@@ -59,8 +62,7 @@ fn main() {
             height: io::read(),
             time: io::read(),
         };
-        let parent = io::read_vec().try_into().expect("a hash");
-        let (records, proofs) = (io::read_vec(), io::read_vec());
+        let (relayed, asked, proofs) = (io::read_vec(), io::read_vec(), io::read_vec());
         let mut tree = Tree::closed(root);
         let mut shown = Shown(BTreeMap::new());
         let mut rest = &proofs[..];
@@ -78,8 +80,23 @@ fn main() {
             shown.0.insert(key.to_vec(), value);
         }
         let mut client = LightClient::open(rules, shown).expect("a client");
-        let taken = client.relay(&parent, &records, now);
-        taken.expect("headers that the client takes");
+        if let Some((parent, records)) = relayed.split_first_chunk() {
+            let taken = client.relay(parent, records, now);
+            taken.expect("headers that the client takes");
+        } else {
+            client.tick(now);
+        }
+        if let Some((header, rest)) = asked.split_first_chunk() {
+            let (depth, proof) = rest.split_first_chunk().expect("a depth");
+            let proof = WitnessProof::decode(proof).expect("a proof");
+            let found = client.witness(header, &proof).expect("a transaction");
+            let Some(Depth::For(time)) = client.deep_for(found.height, u32::from_be_bytes(*depth))
+            else {
+                panic!("the block is not so deep");
+            };
+            io::commit_slice(&found.txid);
+            io::commit_slice(&time.to_be_bytes());
+        }
         let values = client.store().0.values();
         let writes = values.filter(|value| value.written);
         let writes = writes.map(|value| (&value.path, value.now.as_deref()));

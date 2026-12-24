@@ -260,28 +260,6 @@ fn a_client_with_a_later_root_keeps_the_same_bounds() {
     }
 }
 
-#[test]
-fn a_final_block_proves_older_ones() {
-    let mut random = Random::new(7);
-    let (mut client, genesis) = client();
-    let blocks = branch(&genesis, 12, &mut random);
-    relay(&mut client, &blocks, after(0)).unwrap();
-    pass(&mut client, 1, DELAY);
-    assert_eq!(client.root().height, 7);
-    let links =
-        |blocks: &[Mined]| -> Vec<u8> { blocks.iter().flat_map(|block| block.header).collect() };
-    // From any block that the root has passed, however long ago.
-    for top in [5, 7] {
-        let headers = links(&blocks[2..top]);
-        let chain = client.settled(&headers, top as u32).expect("links");
-        assert_eq!(chain.hash_at(3), Some(blocks[2].hash));
-        assert_eq!(chain.top(), top as u32);
-    }
-    // But from none that a branch may still replace.
-    assert!(client.settled(&links(&blocks[2..8]), 8).is_none());
-    assert!(client.settled(&links(&blocks[2..6]), 7).is_none());
-}
-
 /// A proof has to show every value that an input touches, which costs more
 /// than the header itself.
 #[test]

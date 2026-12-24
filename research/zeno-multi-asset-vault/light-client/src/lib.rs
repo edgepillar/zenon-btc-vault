@@ -39,8 +39,8 @@ pub use state::Store;
 use state::{Block, Head, Link, Records};
 
 use vault_spv::{
-    median_time, ChainPoint, FinalChain, HeaderChain, Network, ANCESTOR_TIMES, COMPACT_HEADER_SIZE,
-    MAX_FUTURE_BLOCK_TIME, U256,
+    median_time, ChainPoint, Error, FinalChain, HeaderChain, Inclusion, Network, TxProof,
+    WitnessProof, ANCESTOR_TIMES, COMPACT_HEADER_SIZE, HEADER_SIZE, MAX_FUTURE_BLOCK_TIME, U256,
 };
 
 pub type Hash = [u8; 32];
@@ -69,7 +69,7 @@ pub enum Refusal {
     /// root.
     UnknownParent,
     /// The verifier refused them.
-    Headers(vault_spv::Error),
+    Headers(Error),
     /// A header's time is not after the median time past of its parent.
     TimeTooOld,
     /// A header's time is more than two hours after the Momentum's.
@@ -249,11 +249,42 @@ impl<S: Store> LightClient<S> {
         Some(Depth::For(self.head.clock - link(low)?.since))
     }
 
-    /// The links from a final block down to an older one, whose whole headers
-    /// the caller brings, for proofs of the transactions in them.
-    pub fn settled<'a>(&self, headers: &'a [u8], top: u32) -> Option<FinalChain<'a>> {
-        let hash = self.hash_at(top).filter(|_| top <= self.head.root.height)?;
-        FinalChain::verify(headers, top, &hash).ok()
+    /// A transaction in the block of the best chain that has this whole header,
+    /// however long ago. How deep the block lies says `deep_for`.
+    pub fn transaction<'a>(
+        &self,
+        header: &'a [u8; HEADER_SIZE],
+        proof: &TxProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let block = self.block_at(proof.height, header)?;
+        Ok(self.counted(block.verify_transaction(proof)?))
+    }
+
+    /// The same for a transaction with its witnesses.
+    pub fn witness<'a>(
+        &self,
+        header: &'a [u8; HEADER_SIZE],
+        proof: &WitnessProof<'a>,
+    ) -> Result<Inclusion<'a>, Error> {
+        let block = self.block_at(proof.height, header)?;
+        Ok(self.counted(block.verify_witness(proof)?))
+    }
+
+    fn block_at<'a>(
+        &self,
+        height: u32,
+        header: &'a [u8; HEADER_SIZE],
+    ) -> Result<FinalChain<'a>, Error> {
+        let hash = self.hash_at(height).ok_or(Error::BlockNotInChain)?;
+        FinalChain::verify(header, height, &hash).map_err(|_| Error::BlockNotInChain)
+    }
+
+    /// Counts the confirmations up to the best chain's tip.
+    fn counted<'a>(&self, inclusion: Inclusion<'a>) -> Inclusion<'a> {
+        Inclusion {
+            confirmations: self.head.tip.height - inclusion.height + 1,
+            ..inclusion
+        }
     }
 
     /// The work of `depth` blocks at the root's difficulty.
