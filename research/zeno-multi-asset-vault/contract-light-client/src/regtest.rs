@@ -14,6 +14,7 @@ pub const RULES: Rules = Rules {
     delay: 60,
     patience: 10,
     steps: 4,
+    kept: 8,
 };
 pub const FUNDING: Settled = Settled {
     depth: 2,

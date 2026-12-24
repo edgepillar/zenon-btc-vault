@@ -9,7 +9,7 @@ use sha3::{Digest, Sha3_256};
 use sp1_zkvm::io;
 use state_tree::{Hash, Tree};
 use std::collections::BTreeMap;
-use vault_spv::{Network, WitnessProof};
+use vault_spv::{split_final_evidence, Network, WitnessProof};
 
 /// The values that an input's proofs show, and what the client makes of them.
 struct Shown(BTreeMap<Vec<u8>, Value>);
@@ -55,6 +55,7 @@ fn main() {
         delay: io::read(),
         patience: io::read(),
         steps: io::read(),
+        kept: io::read(),
     };
     let mut root: Hash = io::read_vec().try_into().expect("a root");
     io::commit_slice(&root);
@@ -88,10 +89,11 @@ fn main() {
         } else {
             client.tick(now);
         }
-        if let Some((header, rest)) = asked.split_first_chunk() {
-            let (depth, proof) = rest.split_first_chunk().expect("a depth");
+        if let Some((depth, evidence)) = asked.split_first_chunk() {
+            let (top, headers, proof) = split_final_evidence(evidence).expect("evidence");
             let proof = WitnessProof::decode(proof).expect("a proof");
-            let found = client.witness(header, &proof).expect("a transaction");
+            let found = client.witness(top, headers, &proof);
+            let found = found.expect("a transaction");
             let Some(Depth::For(time)) = client.deep_for(found.height, u32::from_be_bytes(*depth))
             else {
                 panic!("the block is not so deep");

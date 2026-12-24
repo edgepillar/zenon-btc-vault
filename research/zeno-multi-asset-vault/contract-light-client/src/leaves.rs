@@ -5,7 +5,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use btc_light_client::Store;
-use zeno_contract::{Ctx, read_bytes, write_bytes};
+use zeno_contract::{Ctx, read_bytes, remove_bytes, write_bytes};
 
 /// Most values are shorter: a height with one block, or a head of few parts.
 const COMMON: usize = 512;
@@ -49,9 +49,10 @@ impl<'a> Leaves<'a> {
 impl Written {
     pub fn save(self, ctx: &mut Ctx) {
         for leaf in self.0.iter().filter(|leaf| leaf.written) {
-            // The client removes nothing.
-            let value = leaf.value.as_deref().expect("a value");
-            write_bytes(ctx, &leaf.key, value);
+            match &leaf.value {
+                Some(value) => write_bytes(ctx, &leaf.key, value),
+                None => remove_bytes(ctx, &leaf.key),
+            }
         }
     }
 }

@@ -76,6 +76,7 @@ fn race(seed: u64, seen: &mut Seen) {
         delay,
         patience: 1 + random.below(delay / 4),
         steps: 1 + random.below(8) as u32,
+        kept: 1,
     };
     let reaction = 1 + random.below(delay / 3);
     // Some races pause often and some hardly ever.

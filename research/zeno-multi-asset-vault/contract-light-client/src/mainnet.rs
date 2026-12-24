@@ -14,6 +14,7 @@ pub const RULES: Rules = Rules {
     delay: 2_160,
     patience: 360,
     steps: 4,
+    kept: 8,
 };
 /// A deposit and its refund wait for a day of blocks and six hours.
 pub const FUNDING: Settled = Settled {

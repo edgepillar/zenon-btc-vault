@@ -14,8 +14,8 @@ use state_tree::{Hash, Tree};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use vault_spv::{
-    compact_header, ChainPoint, CheckpointPin, HeaderChain, Network, WitnessProof, ANCESTOR_TIMES,
-    U256,
+    compact_header, split_final_evidence, ChainPoint, CheckpointPin, HeaderChain, Network,
+    WitnessProof, ANCESTOR_TIMES, U256,
 };
 
 /// Four days deep for an hour. An input every ten minutes keeps the clock running.
@@ -25,6 +25,7 @@ const RULES: Rules = Rules {
     delay: 360,
     patience: 60,
     steps: 8,
+    kept: 8,
 };
 const OTHERS: u32 = 100_000;
 const DAY: usize = 144;
@@ -113,10 +114,11 @@ impl Domain {
         } else {
             self.client.tick(now);
         }
-        if let Some((header, rest)) = asked.split_first_chunk() {
-            let (depth, proof) = rest.split_first_chunk().expect("a depth");
+        if let Some((depth, evidence)) = asked.split_first_chunk() {
+            let (top, headers, proof) = split_final_evidence(evidence).expect("evidence");
             let proof = WitnessProof::decode(proof).expect("a proof");
-            let found = self.client.witness(header, &proof).expect("a transaction");
+            let found = self.client.witness(top, headers, &proof);
+            let found = found.expect("a transaction");
             let time = self
                 .client
                 .deep_for(found.height, u32::from_be_bytes(*depth));
@@ -161,6 +163,7 @@ impl Domain {
         input.write(&self.rules.delay);
         input.write(&self.rules.patience);
         input.write(&self.rules.steps);
+        input.write(&self.rules.kept);
         input.write_vec(self.tree.root().to_vec());
         input.write(&(inputs as u32));
         input
@@ -291,9 +294,12 @@ async fn main() {
     let headers = field("replacement_headers");
     let headers = headers.as_chunks::<80>().0;
     domain.run(headers, &[], &mut SP1Stdin::new());
+    // The depth, and the evidence: one header, from height 11 up to it.
     let asked = [
-        &headers[10][..],
-        &7u32.to_be_bytes(),
+        &7u32.to_be_bytes()[..],
+        &11u32.to_be_bytes(),
+        &1u16.to_be_bytes(),
+        &headers[10],
         &field("replace_witness"),
     ]
     .concat();

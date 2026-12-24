@@ -137,7 +137,8 @@ impl Model {
         assert_eq!(client.tip().hash, *self.best.last().unwrap());
         assert_eq!(client.store().blocks(), self.known());
         for (height, hash) in self.best.iter().enumerate() {
-            assert_eq!(client.hash_at(height as u32), Some(*hash));
+            let kept = height >= self.root || height % self.rules.kept as usize == 0;
+            assert_eq!(client.hash_at(height as u32), kept.then_some(*hash));
         }
         assert_eq!(client.hash_at(self.best.len() as u32), None);
         for _ in 0..4 {
@@ -177,6 +178,7 @@ fn world(seed: u64, seen: &mut Seen) {
         delay,
         patience: 1 + random.below(delay - 1),
         steps: 1 + random.below(8) as u32,
+        kept: 1 + random.below(4) as u32,
     };
     let mut now = Momentum {
         height: 1_000,

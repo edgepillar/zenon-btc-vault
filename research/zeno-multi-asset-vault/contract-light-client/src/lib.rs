@@ -32,6 +32,7 @@ use leaves::{Leaves, load};
 use sha3::{Digest, Sha3_256};
 use vault_spv::{
     ChainPoint, FundingTerms, RefundTerms, TxProof, WitnessProof, check_csv_refund, check_funding,
+    split_final_evidence,
 };
 use zeno_contract::prelude::*;
 use zeno_contract::write_bytes;
@@ -239,9 +240,10 @@ mod vault {
         client.store().take().save(ctx);
     }
 
-    /// Takes the attached deposit for the funding output that `evidence` proves:
-    /// the whole header of its block, and the transaction's proof. The output
-    /// has to commit to these terms and to the caller, who is `depositor`. The
+    /// Takes the attached deposit for the funding output that `evidence` proves.
+    /// That is the height of a block whose hash the client has, the number of whole
+    /// headers up to it from the output's block on, those headers and the
+    /// transaction's proof. The output has to commit to these terms and to the caller, who is `depositor`. The
     /// fixture maps one unit of the asset to one satoshi.
     #[method(payable)]
     pub fn register(
@@ -285,8 +287,8 @@ mod vault {
             commitment: Some(commitment.finalize().into()),
         };
         let client = client(ctx);
-        let (header, proof) = split(evidence)?;
-        let funding = client.transaction(header, &TxProof::decode(proof)?)?;
+        let (top, headers, proof) = split_final_evidence(evidence)?;
+        let funding = client.transaction(top, headers, &TxProof::decode(proof)?)?;
         check_funding(&funding.tx, &terms)?;
         settled(&client, funding.height, FUNDING)?;
         let key = Vault::key(Hash32::new(funding.txid), funding_vout);
@@ -351,8 +353,8 @@ mod vault {
             return Err(VaultError::Closed);
         }
         let client = client(ctx);
-        let (header, proof) = split(evidence)?;
-        let refund = client.witness(header, &WitnessProof::decode(proof)?)?;
+        let (top, headers, proof) = split_final_evidence(evidence)?;
+        let refund = client.witness(top, headers, &WitnessProof::decode(proof)?)?;
         let terms = RefundTerms {
             funding_txid: funding_txid.to_bytes(),
             funding_vout,
@@ -367,12 +369,6 @@ mod vault {
         vault.save(ctx, &key);
         ctx.withdraw(vault.depositor, vault.asset, U256::from(vault.payout_sats));
         Ok(())
-    }
-
-    /// The header of a block and a proof from it.
-    fn split(evidence: &[u8]) -> Result<(&[u8; 80], &[u8]), VaultError> {
-        let parts = evidence.split_first_chunk();
-        parts.ok_or(vault_spv::Error::Malformed.into())
     }
 }
 

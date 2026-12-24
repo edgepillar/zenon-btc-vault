@@ -35,6 +35,7 @@ fn rules_with(depth: u32) -> Rules {
         delay: DELAY,
         patience: PATIENCE,
         steps: STEPS,
+        kept: 1,
     }
 }
 
@@ -219,6 +220,7 @@ fn easier_blocks_count_for_less_until_the_root_passes_the_retarget() {
         delay: 2,
         patience: 1,
         steps: STEPS,
+        kept: 1,
     };
     let now = |height| Momentum {
         height,
