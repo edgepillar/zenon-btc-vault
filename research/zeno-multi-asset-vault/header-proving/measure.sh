@@ -2,7 +2,8 @@
 # Measures what it costs to prove a stretch of mainnet's headers when the
 # vault's verifier runs in the prover itself, without a contract's
 # interpreter. It builds the guest with the SP1 release that Zeno's own
-# measurements used, and executes it. It makes no proof.
+# measurements used, and executes it. With PROVE=<count> it also proves that
+# many headers, which takes a machine with 16 GB some minutes.
 # Usage: measure.sh <work-dir> <headers> <first height> <start height> <count>...
 set -euo pipefail
 

@@ -716,9 +716,14 @@ Three changes could help, and none of them is the vault's to make:
   that Zeno measured with. Each header takes 2,500 cycles there and about 3,770
   units of proving work, a sixtieth of what it takes in the contract. The 624
   headers of a deep checkpoint take 2.4 million units, where one input may cost
-  about 12 million. The vault would then ask which blocks are confirmed, and
-  keep only its deposits, claims and delays.
+  about 12 million. SP1 proved them in 259 seconds on a machine with four CPUs,
+  and the proof verified. The wrapping that Settlement needs comes on top, by
+  [Zeno's measurements](https://github.com/Zeno-L2/zeno-docs/blob/7bedf539165d426e3fa6d96a7e6bde64d0411888/research/proving/R2-wasm-proving-cost.md)
+  some twelve minutes on eight. The vault would then ask which blocks are
+  confirmed, and keep only its deposits, claims and delays.
   [Measurement at `e589825`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51528545178/job/159249072779)
+  ·
+  [Proof at `f874907`](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51531981670/job/159260237913)
 - A proof of the headers beside the call, as in the table above, that Settlement
   or the runtime checks for the contract.
 

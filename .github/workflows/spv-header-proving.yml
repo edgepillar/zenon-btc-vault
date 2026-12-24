@@ -7,8 +7,6 @@ on:
         description: How many headers to prove as well, such as 624, or none
         type: string
         default: ''
-  push:
-    branches: [claude/spv-header-proof]
 
 permissions:
   contents: read
@@ -24,7 +22,7 @@ jobs:
       - name: Run the vault's verifier in SP1 over mainnet's headers
         shell: bash
         env:
-          HEADERS_TO_PROVE: ${{ inputs.prove || '624' }}
+          HEADERS_TO_PROVE: ${{ inputs.prove }}
           # What lets a proof fit into the machine's 16 GB, by Zeno's measurements: small shards, one at a time.
           ELEMENT_THRESHOLD: 33554432
           SP1_WORKER_NUM_SPLICING_WORKERS: 1
