@@ -262,7 +262,8 @@ export const PRESENT_CHAIN = "present_chain"
 // checkpoint's unless that is a multiple; the first one also writes the
 // checkpoint's other leaves. When it passes the last proposal, the
 // proposals' bits give way to the reserve. A finalization that starts a
-// second delay writes no new storage.
+// second delay writes no new storage, but the one after that delay has to
+// store the block, so the loop holds the first back without that quota too.
 export const FIRST_TIP_QUOTA = 576
 export const PROPOSAL_QUOTA = 168
 export const CHECKPOINT_HASH_QUOTA = 96
@@ -289,7 +290,6 @@ const inZnn = (units: bigint) =>
 // The most new storage quota that `decision` can write on `view`.
 export function quotaNeed(decision: Decision, view: VaultView): number {
   if (view.bestHash === null) return FIRST_TIP_QUOTA
-  if (decision.action === "renew") return 0
   if (decision.method === FINALIZE) {
     const target = decision.checkpoint ?? view.checkpoint
     const passed = view.proposals.filter((proposal) => proposal.height <= target).length

@@ -692,6 +692,11 @@ class World(Relayed):
 
     # The operator.
 
+    def alerted(self, relayer, key, state):
+        if self.quiet and (key, state) == ("quota", "raised"):
+            # A checkpoint that follows a chain of thousands of blocks uses up the quota once more.
+            self.at(60, self.buy)
+
     def drain(self):
         """Admissions of small deposits, for one, use up the vault's storage quota, until its operator buys more. Each
         leaf takes 64 bytes of quota besides its value."""

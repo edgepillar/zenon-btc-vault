@@ -79,14 +79,13 @@ test("passes the view to the decision as flags", () => {
 })
 
 test("starts a second delay for a late proposal, waits it out and finalizes", async () => {
-  // The call writes no storage, so it needs no quota, and the vault read
-  // after it shows only that the second delay has begun.
+  // The vault read after the first call shows only that the second delay has
+  // begun.
   const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
-  const quota = { purchased: 1_000, used: 999 }
-  const full = { purchased: 1_000, used: 700 }
+  const quota = { purchased: 1_000, used: 700 }
   const { io, events } = scripted(
-    [view({ proposals, quota }), view({ proposals, late: 300n, momentum: 301n, quota: full }),
-      view({ proposals, late: 300n, momentum: 330n, quota: full })],
+    [view({ proposals, quota }), view({ proposals, late: 300n, momentum: 301n, quota }),
+      view({ proposals, late: 300n, momentum: 330n, quota })],
     [decision("renew"), decision("wait", { checkpoint: 113, wakeAt: "330" }), decision("finalize")], 7,
   )
   const rounds = await relay(io, {
@@ -98,6 +97,18 @@ test("starts a second delay for a late proposal, waits it out and finalizes", as
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
     ["renew", 7, []], ["wait", null, []], ["finalize", 7, []],
   ])
+})
+
+test("starts no second delay while the vault lacks the quota to finalize after it", async () => {
+  const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
+  const { io, events } = scripted(
+    [view({ proposals, quota: { purchased: 1_000, used: 905 } }), view({ proposals, quota: { purchased: 1_000, used: 905 } }),
+      view({ proposals, quota: { purchased: 1_000, used: 904 } })],
+    [decision("renew"), decision("renew"), decision("renew")], 7,
+  )
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: () => true })
+  const alert = "quota: The vault has 95 bytes of storage quota left, and its finalize_checkpoint needs 96"
+  assert.deepEqual(events, [`raised ${alert}`, "sleep 5000", "sleep 5000", "submit finalize_checkpoint 113", `cleared ${alert}`])
 })
 
 test("counts a second delay that another call started as a change", async () => {
