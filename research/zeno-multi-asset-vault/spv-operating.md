@@ -19,6 +19,7 @@ have run on isolated devnets with regtest coins. Do not put real funds into it.
 
 Several relayers can serve one vault without knowing each other. If another one
 is faster, a relayer's call may revert, and it goes on without an alert.
+[One of them can stand by](#the-relayer) for the other.
 
 ## Before a deployment
 
@@ -102,7 +103,10 @@ configuration for the vault above:
   alert you when the signs stop.
 - **A second relayer** on another machine, with an account, nodes and a network
   of its own, keeps the vault safe while the first is down. The two need not
-  know of each other.
+  know of each other, but when both make the same call, one of them pays for
+  nothing. With `"standby": 60` in its configuration the second one leaves each
+  call that can wait to the first for 60 Momentums, about ten minutes. It still
+  answers a foreign chain at once. Give both the same `refresh`.
 
 ## What each alert asks for
 
@@ -122,6 +126,7 @@ An alert is posted once when it begins and once when it ends.
 | `gateway` | The domain's gateway shows no state | The relayer goes on with your own executor. Tell the domain's operator |
 | `funds` | The relayer's ZNN pays for fewer than 20 of its longest calls | Send ZNN to the account that the alert names |
 | `plasma` | The relayer's fused QSR gives less than twice what one block of its longest call takes at the present price | Fuse more QSR for the account that the alert names. If the price has risen, somebody may be keeping the relayer out |
+| `stepped-in` | A standby has made a call that it left to the first relayer for as long as `standby` says | See why the first relayer does not make its calls. If it does, but later, raise `standby` |
 | `round-failed` | A round failed, with the reason | The service tries again after its interval. If it stays, read the reason |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 

@@ -79,14 +79,13 @@ test("passes the view to the decision as flags", () => {
 })
 
 test("starts a second delay for a late proposal, waits it out and finalizes", async () => {
-  // The call writes no storage, so it needs no quota, and the vault read
-  // after it shows only that the second delay has begun.
+  // The vault read after the first call shows only that the second delay has
+  // begun.
   const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
-  const quota = { purchased: 1_000, used: 999 }
-  const full = { purchased: 1_000, used: 700 }
+  const quota = { purchased: 1_000, used: 700 }
   const { io, events } = scripted(
-    [view({ proposals, quota }), view({ proposals, late: 300n, momentum: 301n, quota: full }),
-      view({ proposals, late: 300n, momentum: 330n, quota: full })],
+    [view({ proposals, quota }), view({ proposals, late: 300n, momentum: 301n, quota }),
+      view({ proposals, late: 300n, momentum: 330n, quota })],
     [decision("renew"), decision("wait", { checkpoint: 113, wakeAt: "330" }), decision("finalize")], 7,
   )
   const rounds = await relay(io, {
@@ -98,6 +97,18 @@ test("starts a second delay for a late proposal, waits it out and finalizes", as
   assert.deepEqual(rounds.map((r) => [r.action, r.gasUsed, r.alerts]), [
     ["renew", 7, []], ["wait", null, []], ["finalize", 7, []],
   ])
+})
+
+test("starts no second delay while the vault lacks the quota to finalize after it", async () => {
+  const proposals = [{ height: 113, hash: HASH, momentum: 200n }]
+  const { io, events } = scripted(
+    [view({ proposals, quota: { purchased: 1_000, used: 905 } }), view({ proposals, quota: { purchased: 1_000, used: 905 } }),
+      view({ proposals, quota: { purchased: 1_000, used: 904 } })],
+    [decision("renew"), decision("renew"), decision("renew")], 7,
+  )
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, until: () => true })
+  const alert = "quota: The vault has 95 bytes of storage quota left, and its finalize_checkpoint needs 96"
+  assert.deepEqual(events, [`raised ${alert}`, "sleep 5000", "sleep 5000", "submit finalize_checkpoint 113", `cleared ${alert}`])
 })
 
 test("counts a second delay that another call started as a change", async () => {
@@ -827,6 +838,75 @@ test("raises the alerts that a failed round found", async () => {
     "submit finalize_checkpoint", "raised quota: The vault refused finalize_checkpoint for want of storage quota",
     `raised round-failed: finalize_checkpoint ended with ${QUOTA_EXCEEDED}, abort code 0`,
   ])
+})
+
+test("leaves a call that can wait to the others while it stands by", async () => {
+  // A new block moves the call's target but not the time at which it is due.
+  // The others miss that call and make the next one.
+  const proposals = [{ height: 114, hash: HASH, momentum: 314n }]
+  const next = view({ checkpoint: 114, momentum: 350n })
+  const { io, events } = scripted(
+    [view(), view({ momentum: 311n }), view({ momentum: 312n }), view({ proposals, momentum: 317n }),
+      view({ proposals, momentum: 344n }), next],
+    [decision("advance"), decision("advance", { checkpoint: 114 }), decision("advance", { checkpoint: 114 }),
+      decision("wait", { checkpoint: 114, wakeAt: "344" }), decision("finalize", { checkpoint: 114 }), decision("idle")],
+  )
+  const rounds = await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "idle",
+  })
+  const alert = "stepped-in: No other relayer has made a call that was due for 12 Momentums"
+  assert.deepEqual(events, [
+    "wait 312", "wait 312", "submit advance_checkpoint 114", `raised ${alert}`, "wait 344", "wait 356", `cleared ${alert}`,
+  ])
+  assert.deepEqual(rounds.map((r) => [r.action, r.alerts.length]), [
+    ["advance", 0], ["advance", 0], ["advance", 1], ["wait", 1], ["finalize", 1], ["idle", 0],
+  ])
+})
+
+test("leaves the others as long for another call that the same state asks for", async () => {
+  const proposals = [{ height: 113, hash: HASH, momentum: 300n }]
+  const { io, events } = scripted(
+    [view({ proposals, momentum: 325n }), view({ proposals, momentum: 330n }), view({ proposals, momentum: 342n })],
+    [decision("queue", { checkpoint: 130 }), decision("finalize"), decision("finalize")])
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "finalize" })
+  assert.deepEqual(events.slice(0, 3), ["wait 337", "wait 342", "submit finalize_checkpoint 113"])
+})
+
+test("takes a race that it lost while it steps in for another's call", async () => {
+  const { io, events } = scripted(
+    [view(), view({ momentum: 312n }), view({ checkpoint: 97 }), view({ checkpoint: 97 })],
+    [decision("advance"), decision("advance"), decision("idle")])
+  io.submit = async () => { throw new RevertedCall("advance_checkpoint", "REVERT", 28, 7) }
+  await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, until: (d) => d.action === "idle" })
+  assert.deepEqual(events.map((event) => event.split(":")[0]), ["wait 312", "raised stepped-in", "cleared stepped-in"])
+})
+
+test("tries a call that the vault refused as before while it stands by", async () => {
+  // The state stays the same, so the call stays due and the failure raised.
+  const { io, events } = scripted(
+    [view(), view({ momentum: 312n }), view({ momentum: 313n }), view({ momentum: 314n }), view({ momentum: 315n })],
+    [decision("advance"), decision("advance"), decision("advance"), decision("advance")])
+  io.submit = async () => { throw new RevertedCall("advance_checkpoint", "REVERT", 28, 7) }
+  let rounds = 0
+  await relay(io, {
+    refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 12, keepRunning: true, until: () => false, stopped: () => ++rounds > 4,
+  })
+  assert.deepEqual(events.map((event) => event.split(":")[0]), [
+    "wait 312", "raised stepped-in", "raised round-failed", "sleep 5000", "sleep 5000", "sleep 5000",
+  ])
+})
+
+test("answers at once while it stands by, and moves a checkpoint that lies far behind", async () => {
+  const nodes = [{ node: 1, status: "connected" as const, tip: 96 + EDGE, chosen: true }]
+  for (const call of [decision("overtake"), decision("replace"), decision("advance", { nodes })]) {
+    const { io, events } = scripted([view()], [call])
+    await relay(io, { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby: 15, until: () => true })
+    assert.deepEqual(events, ["submit advance_checkpoint 113"])
+  }
+  for (const standby of [0, 1.5, 16]) {
+    const options = { refresh: 1, intervalMs: 5_000, timeoutMs: 60_000, standby, until: () => true }
+    await assert.rejects(relay(scripted([], []).io, options), /A standby waits/)
+  }
 })
 
 test("refuses malformed decisions, a bad refresh or budget and an overrun", async () => {

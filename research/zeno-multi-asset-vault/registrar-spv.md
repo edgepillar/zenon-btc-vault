@@ -1410,71 +1410,80 @@ storage quota left than the limit, `paused` while Settlement does not take every
 call, `unsettled` once an input has waited for a batch for a whole checkpoint
 delay, and, beside an executor of the operator's own, `executor` while that one
 is down, behind Settlement or at a standstill, and `gateway` while the domain's
-gateway shows no state. Where the caller reads the relayer's own account,
-`funds` begins once its ZNN pays for fewer than 20 calls over as many headers as
-the vault takes, and `plasma` once its fused QSR gives less than twice what one
-block of such a call needs at the present price. The loop does not send a call
-that Settlement would refuse: none during a pause of submissions, and none of
-more than 8,192 bytes while the domain's status is paused. It wakes at the
-Momentum at which a pause of submissions ends. Each round reports the quota left
-when the view carries it. A budget counts each call's gas over a window, such as
-a day. It withholds calls while the calls in the window have used its limit, so
-the last call can overrun the limit by its own gas. It never withholds an answer
-to a proposal or a best tip that the node's chain does not hold: that proposal
-could be finalized once its delay passed, and that best tip could deliver a
-forged refund once the delivery delay passed, so the relayer answers it and
-keeps the budget's alert raised. Nor does it withhold any call once the chosen
-node's tip lies `EDGE` blocks above the checkpoint. A private branch that forks
-below a full move and presents the edge first would otherwise take the
-checkpoint, and an operator's budget would decide when. The calls that keep the
-checkpoint closer than that cost at most what moving it at the chain's pace
-costs, about 23 million gas a day. Each answer needs new blocks, because the
-node's chain must carry more work than the vault's best tip, so answers can
-overrun a budget by at most one call per block. A relayer set to keep running
-alerts on `disconnected` and on a failed round, such as a read that failed, and
-tries again after its interval. Otherwise either one stops it. A caller can also
-stop the loop between rounds.
+gateway shows no state. A relayer that stands by for others raises `stepped-in`
+once it has made a call that it leaves to them, until another one makes one.
+Where the caller reads the relayer's own account, `funds` begins once its ZNN
+pays for fewer than 20 calls over as many headers as the vault takes, and
+`plasma` once its fused QSR gives less than twice what one block of such a call
+needs at the present price. The loop does not send a call that Settlement would
+refuse: none during a pause of submissions, and none of more than 8,192 bytes
+while the domain's status is paused. It wakes at the Momentum at which a pause
+of submissions ends. Each round reports the quota left when the view carries it.
+A budget counts each call's gas over a window, such as a day. It withholds calls
+while the calls in the window have used its limit, so the last call can overrun
+the limit by its own gas. It never withholds an answer to a proposal or a best
+tip that the node's chain does not hold: that proposal could be finalized once
+its delay passed, and that best tip could deliver a forged refund once the
+delivery delay passed, so the relayer answers it and keeps the budget's alert
+raised. Nor does it withhold any call once the chosen node's tip lies `EDGE`
+blocks above the checkpoint. A private branch that forks below a full move and
+presents the edge first would otherwise take the checkpoint, and an operator's
+budget would decide when. The calls that keep the checkpoint closer than that
+cost at most what moving it at the chain's pace costs, about 23 million gas a
+day. Each answer needs new blocks, because the node's chain must carry more work
+than the vault's best tip, so answers can overrun a budget by at most one call
+per block. A relayer set to keep running alerts on `disconnected` and on a
+failed round, such as a read that failed, and tries again after its interval.
+Otherwise either one stops it. A caller can also stop the loop between rounds.
 
 Several relayers can serve one vault, and two of them can submit the same call,
 such as two finalizations of one proposal when its delay ends. The later call
 reverts, and the budget counts its gas: a later finalization fails before its
 evidence is read, but a later advance fails only after its headers are checked,
-at nearly the full call's gas. After a revert the loop reads the vault again. If
-the checkpoint, the best tip or the proposal has changed since the round read
-them, another call came first, so the round records the lost race and the next
-round starts at once, with no alert. A revert that the vault's state does not
-explain fails the round, with the alerts that the round found, and the loop
-sends no call with the same evidence again until the vault's state changes, its
-quota left grows by 64 bytes, one leaf's overhead, or 360 Momentums pass, about
-an hour, since time alone can cure a revert such as a header too far ahead; the
-round's failure and any `quota` alert stay raised meanwhile. A call that keeps
-failing, an answer past a spent budget included, therefore costs at most one
-call for each new block, change of the vault, real purchase of quota or hour.
-The decision says whether its evidence presents a chain heavier than the vault's
-best tip, up to the tip that one call reaches. A call with such evidence that
-the vault refuses for want of storage quota is different: presenting the same
-chain needs none once the vault has a best tip, so the loop sends
-`present_chain` with the same evidence at once and raises `quota`. The vault
-then still takes the node's chain as its best tip, and a caller who buys quota
-for its own calls cannot keep a private branch there. The round reports
-`presentedOnly` and that call's gas and does not count as the decided call. If
-that call reverts too, the loop reads the vault again in the same way, so the
-round fails unless another call came first. The loop also counts the quota that
-the decided call writes, as the vault's tests measure it: 576 bytes for the
-first best tip; 168 for a proposal beside a waiting one, none for the first
-proposal, which the reserve covers, and none for a replacement, which drops a
-proposal first; and for a finalization, 96 for the new checkpoint's hash and 96
-more for a multiple of 48 that it passes, less 96 for the old checkpoint's hash
-unless that is a multiple, plus 380 for the checkpoint's other leaves the first
-time, less 168 for each proposal that it passes, plus 168 when it passes the
-last one, whose bits give way to the reserve. With less quota left than that,
-the loop raises `quota`. A call whose evidence presents a heavier chain, an
-answer by either method or a finalization over a newer tip, then goes as
-`present_chain` at once rather than after a failed call, and any other call
-waits, since it could only fail. An answer whose node's chain is heavier only
-beyond the edge carries headers up to the proposal alone and presents nothing,
-so it waits too. [`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop
-with scripted rounds.
+at nearly the full call's gas.
+
+So a relayer can stand by for others. It leaves them each call that can wait for
+as many Momentums as its operator says, up to half the time between a proposal's
+delay and the age at which it waits again, and makes it itself if the vault
+still asks for it then. An answer to a foreign chain cannot wait, and neither
+can a move of a checkpoint that lies `EDGE` blocks behind its node's tip.
+
+After a revert the loop reads the vault again. If the checkpoint, the best tip
+or the proposal has changed since the round read them, another call came first,
+so the round records the lost race and the next round starts at once, with no
+alert. A revert that the vault's state does not explain fails the round, with
+the alerts that the round found, and the loop sends no call with the same
+evidence again until the vault's state changes, its quota left grows by 64
+bytes, one leaf's overhead, or 360 Momentums pass, about an hour, since time
+alone can cure a revert such as a header too far ahead; the round's failure and
+any `quota` alert stay raised meanwhile. A call that keeps failing, an answer
+past a spent budget included, therefore costs at most one call for each new
+block, change of the vault, real purchase of quota or hour. The decision says
+whether its evidence presents a chain heavier than the vault's best tip, up to
+the tip that one call reaches. A call with such evidence that the vault refuses
+for want of storage quota is different: presenting the same chain needs none
+once the vault has a best tip, so the loop sends `present_chain` with the same
+evidence at once and raises `quota`. The vault then still takes the node's chain
+as its best tip, and a caller who buys quota for its own calls cannot keep a
+private branch there. The round reports `presentedOnly` and that call's gas and
+does not count as the decided call. If that call reverts too, the loop reads the
+vault again in the same way, so the round fails unless another call came first.
+The loop also counts the quota that the decided call writes, as the vault's
+tests measure it: 576 bytes for the first best tip; 168 for a proposal beside a
+waiting one, none for the first proposal, which the reserve covers, and none for
+a replacement, which drops a proposal first; and for a finalization, 96 for the
+new checkpoint's hash and 96 more for a multiple of 48 that it passes, less 96
+for the old checkpoint's hash unless that is a multiple, plus 380 for the
+checkpoint's other leaves the first time, less 168 for each proposal that it
+passes, plus 168 when it passes the last one, whose bits give way to the
+reserve. With less quota left than that, the loop raises `quota`. A call whose
+evidence presents a heavier chain, an answer by either method or a finalization
+over a newer tip, then goes as `present_chain` at once rather than after a
+failed call, and any other call waits, since it could only fail. An answer whose
+node's chain is heavier only beyond the edge carries headers up to the proposal
+alone and presents nothing, so it waits too.
+[`spv-relayer.test.ts`](spv-relayer.test.ts) checks the loop with scripted
+rounds.
 
 [`spv_vault_world.py`](../../tests/spv_vault_world.py) plays the same loop and
 the same decisions against the contract on the executor. In its worlds blocks
@@ -1485,9 +1494,13 @@ Settlement takes no calls for 20 to 45 minutes now and then; the miner proposes
 and claims just before and calls first afterwards. The miner's depositor forges
 a refund, strangers make short proposals, nodes lag or fail, and the relayer
 restarts, uses up its gas budget for an hour or a day, or finds the vault's
-quota used up. The miner has as much luck as leaves the relayer the time that it
-needs, its interval and 100 seconds for a round that has just begun and for a
-call. The relayer then has to do its duty in every world:
+quota used up. In a third of the worlds a second relayer runs with nodes and
+options of its own, in most of those as a standby. Neither knows of the other,
+and each is down at times, for an hour on average, though not before the other
+has run for long enough to show the vault the public chain. The miner has as
+much luck as leaves the relayer the time that it needs, its interval and 100
+seconds for a round that has just begun and for a call. Each relayer that runs
+then has to do its duty in every world:
 
 - A best tip that is not on its nodes' chain gives way within that time to a
   heavier chain that they show.
@@ -1499,7 +1512,7 @@ call. The relayer then has to do its duty in every world:
 The `spv-vault` job of every pull request's checks plays forty of them, always
 the same ones. The `first_world` option of the
 [workflow](../../.github/workflows/zeno-checks.yml) plays others from the number
-that it names on, in fifteen jobs: 2,500 worlds of the relayer, 1,500 of an
+that it names on, in fifteen jobs: 1,500 worlds of the relayer, 1,000 of an
 [owner's refund](#the-owners-refund) and 500 of each of the contract's random
 tests. Each of the relayer's rules was broken once to see that they notice.
 
@@ -1524,9 +1537,12 @@ the checkpoint depth of 576 blocks and the delay of an hour that
 [Racing the delays](#racing-the-delays) prices. It follows the 22,300 blocks for
 198 million gas a day, over chains of up to 639 headers and for up to 34 million
 gas in one call. After a week without calls it is in step again 1.1 days later,
-over chains of up to 1,643 headers and for up to 84 million gas. The same job
-plays them all. Seven rules for the difficulty in the contract and its verifier
-were broken, and the run noticed each.
+over chains of up to 1,643 headers and for up to 84 million gas. A week of
+blocks also runs with a second relayer. When neither knows of the other, 25
+calls take the place of 16, because nine come too late. When the second one
+stands by for 60 Momentums, it makes none. The same job plays them all. Seven
+rules for the difficulty in the contract and its verifier were broken, and the
+run noticed each.
 
 The headers are in the
 [evidence archive](../../docs/evidence-history.md#permanent-evidence-archive).
@@ -1563,7 +1579,8 @@ own process. Its configuration file names:
 - the daily gas budget and the file that keeps it;
 - the operator's alert command;
 - and, optionally, the storage quota left, in bytes, below which it raises
-  `storage`, and a command for a sign of life with its interval.
+  `storage`, a command for a sign of life with its interval, and for how many
+  Momentums it leaves the calls that can wait to another relayer.
 
 The service refuses a password file that its group or other users can read, a
 credential that other users can read, a key file with weaker key derivation than

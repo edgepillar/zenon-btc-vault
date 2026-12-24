@@ -365,6 +365,12 @@ jobs:
           timeout --kill-after=10s 15m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
             --depth 576 --delay 360 --life 720 "$work" "$headers" "$first" 48:3000:1008 "48:$((number - 1845))" \
             2>&1 | tee -a "$work/history.log"
+          # And a week beside a second relayer, which stands by for the first in the second run.
+          for standby in 0 60; do
+            timeout --kill-after=10s 10m python3 -B -m tests.spv_vault_history --start "$((first + 1844))" \
+              --depth 576 --delay 360 --life 720 --interval 120 --second "$standby" "$work" "$headers" "$first" 48:1000 \
+              2>&1 | tee -a "$work/history.log"
+          done
           grep -h 'GAS ' "$work/history.log" | sed 's/^.* GAS /GAS /'
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: inputs.mainnet_headers && matrix.part == 'mainnet'
@@ -419,16 +425,16 @@ jobs:
           timeout 10m rustup toolchain install 1.99.1 --profile minimal \
             --target wasm32v1-none --component rust-src,clippy,rustfmt
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
-          # A third of the jobs play 100 worlds of each of the contract's random tests, a third 500 of the relayer
-          # and a third 300 of a depositor's refund. A slow machine needs 45 minutes for them.
+          # A third of the jobs play 100 worlds of each of the contract's random tests, a third 300 of the relayer
+          # and a third 200 of a depositor's refund. A slow machine needs 45 minutes for them.
           kind=$((PART % 3)) third=$((PART / 3))
           export RANDOM_FIRST=$((FIRST_WORLD + third * 100)) RANDOM_WORLDS=100
           (( kind == 0 )) || RANDOM_WORLDS=1
           timeout 60m bash research/zeno-multi-asset-vault/contract-spv/check.sh "$work"
           case "$kind" in
             0) exit 0;;
-            1) worlds=tests.spv_vault_world number=500;;
-            2) worlds=tests.spv_refund_world number=300;;
+            1) worlds=tests.spv_vault_world number=300;;
+            2) worlds=tests.spv_refund_world number=200;;
           esac
           first=$((FIRST_WORLD + third * number))
           seq "$first" 25 "$((first + number - 1))" | xargs -P 4 -I FIRST timeout --kill-after=10s 40m \

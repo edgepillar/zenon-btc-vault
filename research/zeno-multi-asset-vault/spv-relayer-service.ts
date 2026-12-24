@@ -27,8 +27,8 @@ import {
   VaultClient, type KeyConfig, type NodeConfig, type ZenonConfig,
 } from "./spv-client.js"
 import {
-  CALLS_AHEAD, REGTEST, relay, usable, type AccountView, type Alert, type Decision, type GasBudget, type Proposal, type RelayerIO,
-  type Round, type VaultParameters, type VaultView,
+  CALLS_AHEAD, canStandBy, REGTEST, relay, usable, type AccountView, type Alert, type Decision, type GasBudget, type Proposal,
+  type RelayerIO, type Round, type VaultParameters, type VaultView,
 } from "./spv-relayer.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -80,6 +80,9 @@ export interface ServiceConfig {
   // so that the operator buys more before a call fails for want of it. Only
   // for a domain that keeps storage quotas.
   storageAlert?: number
+  // For a relayer beside another one: for how many Momentums it leaves each
+  // call that can wait to that one. Raises `stepped-in` once it makes one.
+  standby?: number
   // The operator's command for a sign of life, which the service runs after it
   // has read the vault, at most once in everyMs. A monitor elsewhere tells the
   // operator when the signs stop. If this machine or its network is down, no
@@ -117,6 +120,9 @@ export function parseConfig(text: string): ServiceConfig {
   }
   if (config.storageAlert !== undefined && !isInteger(config.storageAlert, 1)) {
     fail("needs a positive number of bytes for its storage alert")
+  }
+  if (config.standby !== undefined && !canStandBy(config.standby, parameters)) {
+    fail(`cannot stand by for more than ${Math.floor((parameters.life - parameters.delay) / 2)} Momentums`)
   }
   const { heartbeat } = config
   if (heartbeat !== undefined && !(Array.isArray(heartbeat.command) && heartbeat.command.length > 0 &&
@@ -485,7 +491,7 @@ async function service(configPath: string): Promise<void> {
   }))
   await relay(io, {
     refresh: config.refresh, vault: config.vault.parameters, intervalMs: config.intervalMs, timeoutMs: Number.POSITIVE_INFINITY, budget,
-    keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert,
+    keepRunning: true, until: () => false, stopped: () => stopping, storageAlert: config.storageAlert, standby: config.standby,
   })
   saveSpent(config.budget.state, budget.spent)
   client.close()
