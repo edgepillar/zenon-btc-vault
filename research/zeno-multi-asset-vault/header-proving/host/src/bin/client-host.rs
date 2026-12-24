@@ -16,8 +16,7 @@ const RULES: Rules = Rules {
     delay: 360,
     patience: 60,
 };
-/// The difficulty falls by 27.9 percent among these, and the client waits for the work of 576 blocks from before.
-const FIRST: usize = 800;
+const FIRST: usize = 624;
 const DAY: usize = 144;
 
 fn time(header: &[u8; 80]) -> u32 {
