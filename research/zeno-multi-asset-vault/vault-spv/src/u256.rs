@@ -202,24 +202,53 @@ impl U256 {
         quotient
     }
 
-    /// The same from the quotient's highest bit on. A block's work has some
-    /// eighty bits on mainnet, where the plain division takes a step for each
-    /// of 256.
+    /// Long division in digits of 32 bits, Knuth's algorithm D. The divisor must be
+    /// nonzero. The plain division above takes a step for each of 256 bits.
     #[cfg(feature = "lean")]
     fn div(self, divisor: Self) -> Self {
+        // Both grow by as many bits as the divisor's highest digit lacks.
+        let size = divisor.bits().div_ceil(32) as usize;
+        let shift = 32 * size as u32 - divisor.bits();
+        let divisor = divisor.shl(shift).digits();
+        let mut rest = [0; 9];
+        rest[..8].copy_from_slice(&self.shl(shift).digits());
+        rest[8] = (u128::from(self.0[3]) << shift >> 64) as u32;
         let mut quotient = Self::ZERO;
-        let Some(top) = self.bits().checked_sub(divisor.bits()) else {
-            return quotient;
-        };
-        let (mut rest, mut part) = (self, divisor.shl(top));
-        for index in (0..=top).rev() {
-            if rest >= part {
-                rest = rest.wrapping_sub(part);
-                quotient.0[(index / 64) as usize] |= 1 << (index % 64);
+        for place in (0..=8 - size).rev() {
+            let rest = &mut rest[place..=place + size];
+            // The highest digits give the quotient's digit, or one or two more.
+            let high = u64::from(rest[size]) << 32 | u64::from(rest[size - 1]);
+            let mut digit = (high / u64::from(divisor[size - 1])).min(u64::from(u32::MAX));
+            let mut carry = 0;
+            for (rest, part) in rest.iter_mut().zip(&divisor[..size]) {
+                let product = digit * u64::from(*part) + carry;
+                let (left, borrow) = rest.overflowing_sub(product as u32);
+                *rest = left;
+                carry = (product >> 32) + u64::from(borrow);
             }
-            part = part.shr(1);
+            let (left, mut negative) = rest[size].overflowing_sub(carry as u32);
+            rest[size] = left;
+            while negative {
+                digit -= 1;
+                let mut carry = 0;
+                for (rest, part) in rest.iter_mut().zip(&divisor[..size]) {
+                    let sum = u64::from(*rest) + u64::from(*part) + carry;
+                    *rest = sum as u32;
+                    carry = sum >> 32;
+                }
+                let (left, carried) = rest[size].overflowing_add(carry as u32);
+                rest[size] = left;
+                negative = !carried;
+            }
+            quotient.0[place / 2] |= digit << (32 * (place % 2));
         }
         quotient
+    }
+
+    /// The digits of 32 bits, the lowest first.
+    #[cfg(feature = "lean")]
+    fn digits(self) -> [u32; 8] {
+        core::array::from_fn(|index| (self.0[index / 2] >> (32 * (index % 2))) as u32)
     }
 
     /// Decodes a compact target. Refuses the negative, zero and overflowing
@@ -297,6 +326,44 @@ mod tests {
         assert_eq!(U256::block_work(mainnet), U256::from_u64(0x1_0001_0001));
         let regtest = U256::from_compact(0x207f_ffff).unwrap();
         assert_eq!(U256::block_work(regtest), U256::from_u64(2));
+    }
+
+    /// Numbers of every size, many of them with digits of ones or zeros, where a
+    /// division in digits guesses wrong most often.
+    #[test]
+    fn a_quotient_leaves_less_than_the_divisor() {
+        let mut state = 1u64;
+        let mut number = || {
+            let mut digits = [0u32; 8];
+            for digit in &mut digits {
+                state = state.wrapping_mul(6_364_136_223_846_793_005) + 1;
+                *digit = match state >> 61 {
+                    0 | 1 => u32::MAX,
+                    2 | 3 => 0,
+                    4 => 1 << 31,
+                    _ => (state >> 24) as u32,
+                };
+            }
+            state = state.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            let limb = |at: usize| u64::from(digits[2 * at + 1]) << 32 | u64::from(digits[2 * at]);
+            U256([limb(0), limb(1), limb(2), limb(3)]).shr((state >> 56) as u32)
+        };
+        for _ in 0..200_000 {
+            let (dividend, divisor) = (number(), number());
+            if divisor.is_zero() {
+                continue;
+            }
+            let quotient = dividend.div(divisor);
+            // The product of both, digit by digit, and what it leaves.
+            let mut product = U256::ZERO;
+            for at in (0..4).rev() {
+                product = product.shl(64);
+                let part = divisor.checked_mul_u64(quotient.0[at]).expect("no more");
+                product = product.checked_add(part).expect("no more");
+            }
+            let rest = dividend.checked_sub(product).expect("no more");
+            assert!(rest < divisor, "{dividend:?} by {divisor:?}");
+        }
     }
 
     #[test]
