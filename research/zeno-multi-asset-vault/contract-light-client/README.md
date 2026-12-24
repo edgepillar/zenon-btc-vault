@@ -76,10 +76,12 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
      `every_cut_reads_the_same_coinbase`, `only_a_whole_coinbase_counts`,
      `a_witness_is_proven_under_the_coinbase_of_its_block`.
 
-In [random worlds](../../../tests/light_vault_world.py) a relayer's decisions
-run against the contract, with a miner who forges a refund, pauses and a node
-that lags. The forger is paid only where the miner's branch had led for the
-contract's whole delay, less the time that the relayer needs.
+In [random worlds](../../../tests/light_vault_world.py) a relayer's and an
+owner's decisions run against the contract, with a miner who forges a refund,
+pauses and a node that lags. The forger is paid only where, during the
+contract's whole delay, the public chain never led for longer than the relayer
+needs to answer. The owner's calls go out when the decision says so, and the
+contract has to take them then.
 
 ## Running a relayer
 
@@ -115,6 +117,77 @@ input. The budget bounds what a day may cost, but never holds back an answer to
 a branch that the node does not follow. An executor of its own, the alert
 command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer).
+
+## A deposit and its refund
+
+Two programs take the owner's steps, and
+[`light_owner.py`](../../../vault_evidence/light_owner.py) decides each from the
+vault's proven state and the owner's Bitcoin node. They keep no state, so they
+can be stopped at any time and started again.
+
+[`light-deposit.ts`](../light-deposit.ts) first says what the owner's Bitcoin
+wallet has to pay, once the client follows the node's chain and somebody keeps
+it running. With the payment's `txid` in the configuration it waits until the
+client has settled the payment's block, and then registers the deposit.
+`rules.settled` is the module's `FUNDING`:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
+    "interface": "btc_vault_light_mainnet.interface.json",
+    "rules": { "patience": 360, "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+  },
+  "network": "example",
+  "key": {
+    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "deposit": {
+    "asset": "ZNN", "amount": 1250000,
+    "recipient": "4242424242424242424242424242424242424242424242424242424242424242",
+    "refundKey": "1111111111111111111111111111111111111111111111111111111111111111",
+    "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "from": 979000, "intervalMs": 60000, "plasmaLimit": "2000000"
+}
+```
+
+Once the owner has taken the bitcoin back,
+[`light-refund.ts`](../light-refund.ts) waits until the client has settled the
+refund's block, sends a long coinbase ahead in pieces, and gets the deposit
+back. `rules.settled` is the module's `REFUND`, `txid` the payment, and
+`refunds` every refund of it that the owner has signed:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "interface": "btc_vault_light_mainnet.interface.json",
+    "rules": { "patience": 360, "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+  },
+  "key": {
+    "file": "owner.key.json", "passwordFile": "owner.password", "index": 0,
+    "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  },
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "deposit": {
+    "txid": "3333333333333333333333333333333333333333333333333333333333333333",
+    "refunds": ["4444444444444444444444444444444444444444444444444444444444444444"]
+  },
+  "from": 979000, "intervalMs": 60000, "plasmaLimit": "2000000"
+}
+```
+
+`from` is the height from which the node looks for the owner's transactions.
+Both programs have run against the contract only through their decisions, and
+not on a devnet yet.
 
 ## Known limits
 

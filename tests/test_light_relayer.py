@@ -283,18 +283,22 @@ class DecisionTests(unittest.TestCase):
                 proven = light_relayer.prove(SimpleNamespace(call=call), refund, root, 8, witness)
                 self.assertEqual(proven, (height, expected))
         # A refund's proof can leave its coinbase out, which then goes first.
-        proof = witness_proof(chain, refund)
-        without, coinbase = light_relayer.apart(proof)
+        rpc = SimpleNamespace(call=call)
+        whole, without = (light_relayer.prove(rpc, refund, 90, 8, True, apart)[1] for apart in (False, True))
+        coinbase = light_relayer.coinbase_of(rpc, height)
         self.assertEqual(coinbase, MAIN[107].transactions[0].stripped)
         sized = pack(">H", len(coinbase)) + coinbase
-        self.assertEqual((proof.count(sized), without), (1, proof.replace(sized, bytes(2))))
+        self.assertEqual((whole.count(sized), without), (1, whole.replace(sized, bytes(2))))
+        with self.assertRaises(RegtestError):
+            light_relayer.prove(rpc, refund, 90, 8, False, True)
 
     def test_it_reads_how_deep_a_block_is_for_how_long(self):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 400))
         # Block 8 makes block 5 four deep, and came at 80.
         self.assertEqual((client.deep_for(5, 4), client.deep_for(5, 1), client.deep_for(0, 9)), (320, 350, FINAL))
-        self.assertEqual((client.deep_for(27, 4), client.deep_for(28, 4), client.hash_at(12)), (100, None, chain.hash(12)))
+        self.assertEqual((client.deep_for(27, 4), client.deep_for(28, 4)), (100, None))
+        self.assertEqual(client.hash_at(12), chain.hash(12))
         # Below the root's difficulty a block needs more blocks on it: here twice as many.
         easy = grow(Node([block(bytes(32), HARD)]), 30)
         client = Client(learned(easy, Node(easy.blocks[:1]), 0, 400))
@@ -304,6 +308,12 @@ class DecisionTests(unittest.TestCase):
         client = Client(learned(chain, side, 24, 400))
         self.assertEqual((client.hash_at(25), client.hash_at(30)), (side.hash(25), side.hash(30)))
         self.assertEqual((client.deep_for(25, 2), client.deep_for(20, 4)), (400 - 260, 400 - 230))
+        # Blocks that the client had before their chain took the lead count from then on: here from 25 on at 330.
+        values = learned(chain, GENESIS, 0, 400)
+        values[b"head"] += pack(">I", 25) + pack(">II", 0, 0) + pack(">Q", 330)
+        client = Client(values)
+        self.assertEqual((client.deep_for(24, 1), client.deep_for(24, 2), client.deep_for(25, 1)),
+                         (400 - 240, 400 - 330, 400 - 330))
 
     def test_the_first_call_puts_the_client_into_the_vault(self):
         with self.assertRaises(RegtestError):

@@ -35,6 +35,7 @@ public chain outgrew them within a day's pause.
 | Prototype of a Bitcoin light client for a domain's runtime | [`light-client`](light-client/README.md) |
 | Prototype of a vault that holds that light client itself | [`contract-light-client`](contract-light-client/README.md) |
 | What a relayer of that vault sends, and its random worlds | [`light_relayer.py`](../../vault_evidence/light_relayer.py), [`light_vault_world.py`](../../tests/light_vault_world.py) |
+| What an owner of a deposit in it sends, and the programs that do | [`light_owner.py`](../../vault_evidence/light_owner.py), [`light-deposit.ts`](light-deposit.ts), [`light-refund.ts`](light-refund.ts) |
 | State tree of Zeno's next phase, for its measurement | [`state-tree`](state-tree/src/lib.rs) |
 | Measurement script | [`vault-spv-probe/measure.sh`](vault-spv-probe/measure.sh) |
 | SPV-checked vault | [`contract-spv`](contract-spv/src/lib.rs) |
@@ -936,12 +937,15 @@ relayer sends. It hands the node's chain over, answers a branch that the node
 does not follow as soon as the node's chain has more work, and keeps the clock
 running. A [test](../../tests/light_vault_world.py) runs it against the contract
 in random worlds with a miner who forges a refund, pauses of Settlement, a node
-that lags and calls by strangers. The forger was paid only where the miner's
-branch had led for the contract's whole delay, less the time that the relayer
-needs. It also reads from the vault's storage how deep a block lies, and for how
-long, as the contract does: in every refund that the worlds ask for, the
-contract pays exactly when that reading says so. No program sends these calls to
-a domain yet.
+that lags and calls by strangers. The forger was paid only where, during the
+contract's whole delay, the public chain never led for longer than the relayer
+needs to answer. It also reads from the vault's storage how deep a block lies,
+and for how long, as the contract does: in every refund that the worlds ask for,
+the contract pays exactly when that reading says so.
+[`light_owner.py`](../../vault_evidence/light_owner.py) decides with it when an
+owner's deposit and refund go out, and two
+[programs](contract-light-client/README.md#a-deposit-and-its-refund) send them.
+No program sends these calls to a domain yet.
 
 Under the new table the runtime charges for the contract's quota leaf after the
 call, and the input's gas has to cover that as well. Where many branches have

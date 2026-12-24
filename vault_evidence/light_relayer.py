@@ -300,15 +300,16 @@ class Node:
         return bytes.fromhex(self.rpc.call("getblockheader", self.hash(height)[::-1].hex(), False))
 
 
-def prove(rpc, txid, root, kept, witness):
+def prove(rpc, txid, root, kept, witness, apart=False):
     """The height of the block that holds a transaction, and the evidence for it that the contract takes while the
     client's root is at `root`: the block's header, or below the root the headers up to one whose hash the client
-    keeps."""
+    keeps. With `apart` a witness proof leaves out the block's coinbase, which `coinbase_of` gives."""
     require(root >= 0 and kept > 0, "Expected the root's height and how many blocks share a kept hash")
+    require(witness or not apart, "Only a witness proof leaves its coinbase out")
     height = find_transaction(rpc, txid, 0, rpc.call("getblockcount"))
     top = height if height >= root else min(root, -(-height // kept) * kept)
     chain = Chain.from_rpc(rpc, height, top, headers=True, whole={height})
-    proof = witness_proof(chain, txid) if witness else tx_proof(chain, txid)
+    proof = witness_proof(chain, txid, apart) if witness else tx_proof(chain, txid)
     return height, final_evidence(top, chain.headers(height, top), proof)
 
 
@@ -316,12 +317,10 @@ def prove(rpc, txid, root, kept, witness):
 PIECE = 7_936
 
 
-def apart(proof):
-    """A witness proof without its coinbase, and the coinbase without its witness, which then goes to the contract's
-    `coinbase` first. It takes pieces of up to `PIECE` bytes, each from the byte that the last one returned."""
-    at = 9 + 64 * proof[8] + 32
-    length = int.from_bytes(proof[at:at + 2], "big")
-    return proof[:at] + bytes(2) + proof[at + 2 + length:], proof[at + 2:at + 2 + length]
+def coinbase_of(rpc, height):
+    """The coinbase of a block without its witness. The contract's `coinbase` takes it in pieces of up to `PIECE` bytes,
+    each from the byte that the last one returned."""
+    return Chain.from_rpc(rpc, height, height).block(height).transactions[0].stripped
 
 
 def main():
@@ -351,14 +350,8 @@ def main():
     args = parser.parse_args()
     rpc = BitcoinRPC(args.rpc_port, args.cookie)
     if args.command == "prove":
-        require(args.witness or not args.apart, "Only a witness proof leaves its coinbase out")
-        height, evidence = prove(rpc, bytes.fromhex(args.txid)[::-1], args.root, args.kept, args.witness)
-        coinbase = None
-        if args.apart:
-            # The evidence starts with the top block's height and the headers.
-            headers = 6 + 80 * int.from_bytes(evidence[4:6], "big")
-            proof, coinbase = apart(evidence[headers:])
-            evidence, coinbase = evidence[:headers] + proof, coinbase.hex()
+        height, evidence = prove(rpc, bytes.fromhex(args.txid)[::-1], args.root, args.kept, args.witness, args.apart)
+        coinbase = coinbase_of(rpc, height).hex() if args.apart else None
         print(json.dumps({"height": height, "evidence": evidence.hex(), "coinbase": coinbase}))
         return
     asked = json.load(sys.stdin)

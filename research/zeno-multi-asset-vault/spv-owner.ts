@@ -47,9 +47,14 @@ export interface VaultState {
   firstCheckpoint: number
 }
 
-export interface OwnerState {
-  vault: VaultState
+// What the loop compares between two rounds.
+export interface Followed {
+  vault: { momentum: string }
   deposit: object
+}
+
+export interface OwnerState extends Followed {
+  vault: VaultState
 }
 
 // A step names the method that it calls. One without a method waits, or ends
@@ -62,7 +67,7 @@ export interface OwnerStep {
   wakeAt: string | null
 }
 
-export interface OwnerIO<State extends OwnerState, Step extends OwnerStep> {
+export interface OwnerIO<State extends Followed, Step extends OwnerStep> {
   read(): Promise<{ state: State; domain?: DomainView }>
   decide(state: State): Promise<Step>
   // Whether the step's call carries a deposit.
@@ -80,7 +85,7 @@ export interface OwnerIO<State extends OwnerState, Step extends OwnerStep> {
 export const leastPlasmaLimit = (maxHeaders: number) => 5_000_000n + 53_000n * BigInt(maxHeaders)
 
 // Whether two reads show the same vault and deposit, whatever the Momentum.
-const same = (a: OwnerState, b: OwnerState) =>
+const same = (a: Followed, b: Followed) =>
   JSON.stringify([{ ...a.vault, momentum: "" }, a.deposit]) === JSON.stringify([{ ...b.vault, momentum: "" }, b.deposit])
 
 // Takes step after step until one ends the program, and returns that one. A
@@ -88,7 +93,7 @@ const same = (a: OwnerState, b: OwnerState) =>
 // again. So is a call that the vault refused. Mostly another call came first
 // and the next round finds it, or a claim ran out on the way, but it is not
 // sent again as long as nothing has changed, since each try costs gas.
-export async function follow<State extends OwnerState, Step extends OwnerStep>(
+export async function follow<State extends Followed, Step extends OwnerStep>(
   io: OwnerIO<State, Step>, intervalMs: number,
 ): Promise<Step> {
   let refused: { state: State; method: string } | undefined
@@ -163,8 +168,16 @@ export const reversed = (display: string) => Buffer.from(display, "hex").reverse
 // A stored number, as text.
 export const number = (value: string | null) => value === null ? null : BigInt(`0x${value}`).toString()
 
+// What `open` needs of a configuration.
+export interface Openable {
+  zenon: ZenonConfig
+  vault: { contract: string; interface: string }
+  key: KeyConfig
+  plasmaLimit: string
+}
+
 // Reads the configuration, the vault's interface and the key, and connects.
-export async function open<Config extends OwnerConfig>(path: string, parse: (text: string) => Config) {
+export async function open<Config extends Openable>(path: string, parse: (text: string) => Config) {
   const start = async () => {
     try {
       const config = parse(await readFile(path, "utf8"))
@@ -211,12 +224,17 @@ export function reads<State extends OwnerState>(
       }),
       domain: (await client.domain()).domain,
     }),
-    wait: async (ms, at) => {
-      const deadline = Date.now() + ms
-      while (Date.now() < deadline && (at === undefined || await client.momentum() < at)) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, Math.max(deadline - Date.now(), 0))))
-      }
-    },
+    wait: waiter(client),
+  }
+}
+
+// Resolves once the Momentum reaches `at`, if there is one, or after `ms`.
+export function waiter(client: VaultClient): (ms: number, at?: bigint) => Promise<void> {
+  return async (ms, at) => {
+    const deadline = Date.now() + ms
+    while (Date.now() < deadline && (at === undefined || await client.momentum() < at)) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(POLL_MS, Math.max(deadline - Date.now(), 0))))
+    }
   }
 }
 

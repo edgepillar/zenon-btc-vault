@@ -22,25 +22,21 @@ PAID = SimpleNamespace(outputs=list(TERMS.outputs))
 
 
 class Node:
-    """A node with a chain and transactions in some of its blocks, whose proofs carry a coinbase of `coinbase` bytes."""
+    """A node with a chain and transactions in some of its blocks, whose coinbases have `coinbase` bytes."""
 
     def __init__(self, chain, held, coinbase=200):
-        self.chain, self.held, self.coinbase = chain, held, coinbase
+        self.chain, self.held = chain, held
+        self.coinbase = bytes(at % 251 for at in range(coinbase))
         self.height = chain.height
 
     def hash(self, height):
         return self.chain.hash(height)
 
     def find(self, txid):
-        return self.held.get(txid)
+        return (*self.held[txid], self.coinbase) if txid in self.held else None
 
-    def prove(self, txid, root, witness):
-        coinbase = bytes([len(self.held), 7]) * (self.coinbase // 2)
-        return b"proof of " + txid + (b"witness" if witness else b""), coinbase
-
-    @staticmethod
-    def without_coinbase(evidence):
-        return evidence + b" without its coinbase"
+    def prove(self, txid, root, witness, apart=False):
+        return b" ".join([b"proof of", txid, *[b"witness"] * witness, *[b"apart"] * apart])
 
 
 def record(state=1, coinbase=b"", depositor=TERMS.owner):
@@ -56,6 +52,8 @@ class DepositTests(unittest.TestCase):
         early = deposit(client, None, node, TERMS, FUNDING_TX, 15, 10)
         self.assertEqual((early.step, early.wake_at), ("wait", 25))
         self.assertIn("deep enough for 20 of the 30", early.reason)
+        last = deposit(Client(learned(chain, GENESIS, 0, 139)), None, node, TERMS, FUNDING_TX, 15, 10)
+        self.assertEqual((last.step, last.wake_at), ("wait", 16))
         late = Client(learned(chain, GENESIS, 0, 140))
         step = deposit(late, None, node, TERMS, FUNDING_TX, 15, 10)
         self.assertEqual((step.step, step.method, step.evidence), ("register", "register", b"proof of " + FUNDING_TX))
@@ -100,7 +98,7 @@ class RefundTests(unittest.TestCase):
         self.assertEqual((early.step, early.wake_at), ("wait", 120))
         step = refund(Client(learned(chain, GENESIS, 0, 320)), record(), node, TERMS.owner, [REFUND_TX], 100)
         self.assertEqual((step.step, step.method), ("refund", "refund"))
-        self.assertEqual(step.evidence, b"proof of " + REFUND_TX + b"witness")
+        self.assertEqual(step.evidence, b"proof of " + REFUND_TX + b" witness")
         for kept, expected in ((record(REFUNDED), "refunded"), (None, "unknown"),
                                (record(depositor=b"\x99" * 20), "unknown")):
             self.assertEqual(refund(Client(learned(chain, GENESIS, 0, 320)), kept, node, TERMS.owner, [REFUND_TX],
@@ -112,14 +110,14 @@ class RefundTests(unittest.TestCase):
         chain = grow(GENESIS, 30)
         client = Client(learned(chain, GENESIS, 0, 400))
         node = Node(chain, {REFUND_TX: (20, None)}, coinbase=3 * PIECE)
-        coinbase = node.prove(REFUND_TX, 0, True)[1]
+        coinbase = node.coinbase
         reading = bytes(32) + (2 * PIECE).to_bytes(4, "big") + bytes(READING - 36)
         steps = [refund(client, record(coinbase=kept), node, TERMS.owner, [REFUND_TX], 100)
                  for kept in (b"", reading, hash256(coinbase) + bytes(32), b"\x01" * 64)]
         self.assertEqual([(step.step, step.at) for step in steps],
                          [("coinbase", 0), ("coinbase", 2 * PIECE), ("refund", None), ("coinbase", 0)])
         self.assertEqual((steps[0].evidence, steps[1].evidence), (coinbase[:PIECE], coinbase[2 * PIECE:]))
-        self.assertTrue(steps[2].evidence.endswith(b" without its coinbase"))
+        self.assertTrue(steps[2].evidence.endswith(b" witness apart"))
 
 
 class NodeTests(unittest.TestCase):
@@ -143,12 +141,10 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(node.find(refunding.txid)[0], 108)
         self.assertIsNone(light_owner.Node(SimpleNamespace(call=call), low=109).find(refunding.txid))
         coinbase = MAIN[107].transactions[0].stripped
-        for witness in (False, True):
-            evidence, carried = node.prove(refunding.txid, 100, witness)
-            self.assertEqual(carried, coinbase)
-            self.assertEqual(evidence.count(coinbase), 1)
-        without = node.without_coinbase(evidence)
-        self.assertEqual(len(without), len(evidence) - len(coinbase))
+        _, found, carried = node.find(refunding.txid)
+        self.assertEqual((found.txid, carried), (refunding.txid, coinbase))
+        proofs = [node.prove(refunding.txid, 100, *how) for how in ((False,), (True,), (True, True))]
+        self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
 
 
 class RecordTests(unittest.TestCase):

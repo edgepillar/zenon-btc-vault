@@ -99,7 +99,7 @@ export async function prepareLight(configPath: string, env: NodeJS.ProcessEnv = 
 }
 
 // Runs a module of the repository with `input` on its standard input and returns the JSON on its last line of output.
-async function python<T>(repository: string, args: string[], input: string): Promise<T> {
+export async function python<T>(repository: string, args: string[], input: string): Promise<T> {
   const child = spawn("python3", ["-B", "-m", ...args], {
     cwd: repository, stdio: ["pipe", "pipe", "inherit"], timeout: DECISION_TIMEOUT_MS,
   })

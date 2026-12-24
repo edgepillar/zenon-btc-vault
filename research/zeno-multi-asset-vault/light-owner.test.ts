@@ -1,0 +1,98 @@
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { test } from "node:test"
+import { parseDepositConfig, type LightDepositConfig } from "./light-deposit.js"
+import { decided, recordKey } from "./light-owner.js"
+import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
+import { ConfigError } from "./spv-client.js"
+
+const COMMON = {
+  zenon: { node: "ws://127.0.0.1:35998", gateway: "https://gateway.example", chainId: 1, domainId: 1 },
+  vault: {
+    contract: "ab".repeat(32), interface: "btc_vault_light_mainnet.interface.json",
+    rules: { patience: 360, kept: 8, settled: { depth: 144, delay: 2_160 } },
+  },
+  key: { file: "owner.key.json", passwordFile: "owner.password", index: 0, address: `z1q${"q".repeat(37)}` },
+  repository: "/opt/zenon-btc-vault",
+  bitcoin: { rpcPort: 8332, cookie: "/var/lib/bitcoind/.cookie" },
+  intervalMs: 60_000, plasmaLimit: "2000000", from: 979_000,
+}
+const DEPOSIT: LightDepositConfig = {
+  ...COMMON,
+  vault: { ...COMMON.vault, codeHash: "01".repeat(32) },
+  network: "example",
+  deposit: {
+    asset: "ZNN", amount: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32), cooperativeKey: "22".repeat(32),
+  },
+}
+const REFUND: LightRefundConfig = { ...COMMON, deposit: { txid: "aa".repeat(32), refunds: ["bb".repeat(32)] } }
+
+// Each of these replaces a part that both configurations have.
+const WRONG: object[] = [
+  { plasmaLimit: "1999999" }, { plasmaLimit: "2e6" }, { intervalMs: 0 }, { from: -1 }, { from: 0.5 }, { repository: "" },
+  { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
+  ...[
+    { patience: 0 }, { kept: 0 }, { settled: { depth: 0, delay: 2_160 } }, { settled: { depth: 144, delay: 360 } }, { settled: undefined },
+  ].map((change) => ({ vault: { ...DEPOSIT.vault, rules: { ...COMMON.vault.rules, ...change } } })),
+]
+
+test("both programs take a whole configuration and refuse a wrong one", () => {
+  const programs: [(text: string) => object, object][] = [[parseDepositConfig, DEPOSIT], [parseRefundConfig, REFUND]]
+  for (const [parse, config] of programs) {
+    assert.deepEqual(parse(JSON.stringify(config)), config)
+    for (const change of WRONG) {
+      assert.throws(() => parse(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
+    }
+    assert.throws(() => parse("null"), ConfigError)
+  }
+  // The regtest fixture's rules need no mention.
+  const { rules: _, ...vault } = DEPOSIT.vault
+  assert.equal(parseDepositConfig(JSON.stringify({ ...DEPOSIT, vault })).vault.rules, undefined)
+})
+
+test("the contract's page shows a configuration of each program", async () => {
+  // check-relayer.sh copies the page here.
+  const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
+  const [, deposit, refund] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
+  assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.settled.depth, 144)
+  assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
+})
+
+test("a deposit names its module, network and terms", () => {
+  const { deposit, vault } = DEPOSIT
+  const paid = { ...DEPOSIT, deposit: { ...deposit, txid: "cc".repeat(32) } }
+  assert.deepEqual(parseDepositConfig(JSON.stringify(paid)), paid)
+  for (const change of [
+    { vault: { ...vault, codeHash: "01" } }, { network: "" },
+    ...[
+      { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { refundKey: deposit.cooperativeKey }, { txid: "cc" },
+    ].map((part) => ({ deposit: { ...deposit, ...part } })),
+  ]) {
+    assert.throws(() => parseDepositConfig(JSON.stringify({ ...DEPOSIT, ...change })), ConfigError, JSON.stringify(change))
+  }
+})
+
+test("a refund names the output and every signed refund", () => {
+  for (const deposit of [undefined, { txid: "aa", refunds: ["bb".repeat(32)] }, { txid: "aa".repeat(32), refunds: [] },
+    { txid: "aa".repeat(32), refunds: ["bb"] }, { txid: "aa".repeat(32) }]) {
+    assert.throws(() => parseRefundConfig(JSON.stringify({ ...REFUND, deposit })), ConfigError, JSON.stringify(deposit))
+  }
+})
+
+test("the record's key is the one that the decision asks for", () => {
+  // `vault_evidence.light_owner.vault_key` gives the same.
+  assert.equal(recordKey(`${"01".repeat(31)}02`), "e790b3d878d469adb91f41fbf0b11469aab74fc89de4e282456737cff7a6d162")
+})
+
+test("a decision gets each value that it asks for once", async () => {
+  const read: string[] = []
+  const ask = async (values: Record<string, string | null>) =>
+    "b" in values ? { step: `${values.a} ${values.b}` } : { missing: "b" }
+  const fetch = async (key: string) => {
+    read.push(key)
+    return null
+  }
+  assert.deepEqual(await decided<{ step: string }>({ a: "00" }, ask, fetch), { step: "00 null" })
+  assert.deepEqual(read, ["b"])
+  await assert.rejects(decided<{ step: string }>({ a: "00" }, async () => ({ missing: "a" }), fetch), /asks for a again/)
+})

@@ -37,7 +37,7 @@ from pathlib import Path
 import sys
 
 from regtest import BitcoinRPC, RegtestError, require
-from vault_evidence.light_relayer import FINAL, HEAD, PIECE, Client, Missing, apart, prove
+from vault_evidence.light_relayer import FINAL, HEAD, PIECE, Client, Missing, prove
 from vault_evidence.spv_deposit import ALL, DUST, Terms, payment
 from vault_evidence.spv_evidence import Chain, NotInBlocks, find_transaction, hash256
 from vault_evidence.spv_owner import Wait, hash_of, known
@@ -140,16 +140,16 @@ def deposit(client, record, node, terms, txid, momentum, patience, settled=FUNDI
         found = node.find(txid)
         if found is None:
             raise Wait("The node's chain does not hold the transaction yet")
-        height, transaction = found
+        height, transaction, coinbase = found
         if not terms.paid_by(transaction):
             return Step("refused", "The transaction does not pay the deposit's output first and commit to its terms, "
                         "so the vault cannot take the deposit. Take the bitcoin back")
-        _settled(client, node, height, settled, momentum)
-        evidence, coinbase = node.prove(txid, client.root.height, witness=False)
         if len(coinbase) > LONGEST_FUNDING:
             return Step("refused", f"The funding's block has a coinbase of {len(coinbase)} bytes, too long for the "
                         "vault's call. Take the bitcoin back")
-        return Step("register", f"The client has settled the funding's block {height}", "register", evidence)
+        _settled(client, node, height, settled, momentum)
+        return Step("register", f"The client has settled the funding's block {height}", "register",
+                    node.prove(txid, client.root.height, witness=False))
     except Wait as wait:
         return Step("wait", str(wait), wake_at=wait.wake_at)
 
@@ -165,15 +165,15 @@ def refund(client, record, node, owner, refunds, momentum, settled=REFUND):
         found = next(((txid, place) for txid in refunds if (place := node.find(txid)) is not None), None)
         if found is None:
             raise Wait("None of the refunds is in the node's chain yet")
-        txid, (height, _) = found
+        txid, (height, _, coinbase) = found
         _settled(client, node, height, settled, momentum)
-        evidence, coinbase = node.prove(txid, client.root.height, witness=True)
         if len(coinbase) <= WHOLE:
-            return Step("refund", f"The client has settled the refund's block {height}", "refund", evidence)
+            return Step("refund", f"The client has settled the refund's block {height}", "refund",
+                        node.prove(txid, client.root.height, witness=True))
         kept = record.coinbase
         if len(kept) == WHOLE_COINBASE and kept[:32] == hash256(coinbase):
             return Step("refund", f"The vault has the coinbase of the refund's block {height}", "refund",
-                        node.without_coinbase(evidence))
+                        node.prove(txid, client.root.height, witness=True, apart=True))
         # A reading of another coinbase leads to the wrong one, and then the next starts again.
         at = int.from_bytes(kept[32:36], "big") if len(kept) == READING else 0
         return Step("coinbase", f"The refund's block {height} has a coinbase of {len(coinbase)} bytes, which goes "
@@ -193,29 +193,19 @@ class Node:
         return bytes.fromhex(self.rpc.call("getblockhash", height))[::-1]
 
     def find(self, txid):
-        """The height of the block that holds a transaction, and the transaction, or None."""
+        """The height of the block that holds a transaction, the transaction, and the block's coinbase without its
+        witness, or None."""
         try:
             height = find_transaction(self.rpc, txid, self.low, self.height)
         except NotInBlocks:
             return None
         block = Chain.from_rpc(self.rpc, height, height).block(height)
-        return height, next(transaction for transaction in block.transactions if transaction.txid == txid)
+        found = next(transaction for transaction in block.transactions if transaction.txid == txid)
+        return height, found, block.transactions[0].stripped
 
-    def prove(self, txid, root, witness):
-        """The evidence for a transaction as the contract takes it while the client's root is at `root`, and the
-        coinbase of its block."""
-        _, evidence = prove(self.rpc, txid, root, self.kept, witness)
-        headers = 6 + 80 * int.from_bytes(evidence[4:6], "big")
-        if witness:
-            return evidence, apart(evidence[headers:])[1]
-        # A txid proof carries the coinbase in the same place, without the reserved value.
-        at = headers + 9 + 64 * evidence[headers + 8]
-        return evidence, evidence[at + 2:at + 2 + int.from_bytes(evidence[at:at + 2], "big")]
-
-    @staticmethod
-    def without_coinbase(evidence):
-        headers = 6 + 80 * int.from_bytes(evidence[4:6], "big")
-        return evidence[:headers] + apart(evidence[headers:])[0]
+    def prove(self, txid, root, witness, apart=False):
+        """The evidence for a transaction as the contract takes it while the client's root is at `root`."""
+        return prove(self.rpc, txid, root, self.kept, witness, apart)[1]
 
 
 def _terms(named):
