@@ -19,6 +19,7 @@ have run on isolated devnets with regtest coins. Do not put real funds into it.
 
 Several relayers can serve one vault without knowing each other. If another one
 is faster, a relayer's call may revert, and it goes on without an alert.
+[One of them can stand by](#the-relayer) for the other.
 
 ## Before a deployment
 
@@ -70,13 +71,23 @@ configuration for the vault above:
   "alert": [
     "/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "/etc/spv-relayer/first/webhook.json"
   ],
-  "storageAlert": 8640
+  "storageAlert": 8640,
+  "heartbeat": {
+    "command": [
+      "/usr/bin/curl", "--fail", "--silent", "--max-time", "20", "--output", "/dev/null", "https://monitor.example/ping/first"
+    ],
+    "everyMs": 300000
+  }
 }
 ```
 
-- **Its account.** Only this process may use it. Calls in chunks cost ZNN, and
-  one chunk needs the plasma of 514 fused QSR. Fuse a little more than that, and
-  send ZNN to the account. The service receives it by itself.
+- **Its account.** Only this process may use it. Calls in chunks cost ZNN. Send
+  it to the account, and the service receives it by itself. One chunk needs the
+  plasma of 514 fused QSR at the lowest price. Others can push that price up,
+  and the relayer then pays it as far as its fused QSR goes. Fused QSR is not
+  spent, so fuse many times as much. With 5,000 QSR the calls land until the
+  price is above nine times the lowest one. Count only what you have fused
+  yourself, since others can fuse QSR for the account and take it back.
 - **Its Bitcoin nodes.** Use at least two that find their peers in different
   ways. The relayer follows the heaviest chain that holds the vault's checkpoint
   and says which node differs.
@@ -86,6 +97,16 @@ configuration for the vault above:
   was cut otherwise.
 - **Its budget** bounds what a day may cost, about 200 million gas at a depth of
   576 blocks. A spent budget never holds back an answer to a foreign chain.
+- **A sign of life.** Every alert comes from this machine, so if it or its
+  network is down, none does. The service therefore runs `heartbeat` after it
+  has read the vault, here at most every five minutes. Let a monitor elsewhere
+  alert you when the signs stop.
+- **A second relayer** on another machine, with an account, nodes and a network
+  of its own, keeps the vault safe while the first is down. The two need not
+  know of each other, but when both make the same call, one of them pays for
+  nothing. With `"standby": 60` in its configuration the second one leaves each
+  call that can wait to the first for 60 Momentums, about ten minutes. It still
+  answers a foreign chain at once. Give both the same `refresh`.
 
 ## What each alert asks for
 
@@ -104,7 +125,8 @@ An alert is posted once when it begins and once when it ends.
 | `executor` | Your own executor is down, behind or stands still | Read its log. If it halted at a batch, remove its data and let it start over, under another pillar's name |
 | `gateway` | The domain's gateway shows no state | The relayer goes on with your own executor. Tell the domain's operator |
 | `funds` | The relayer's ZNN pays for fewer than 20 of its longest calls | Send ZNN to the account that the alert names |
-| `plasma` | The relayer's fused QSR does not cover one block of its longest call | Fuse QSR for the account that the alert names |
+| `plasma` | The relayer's fused QSR gives less than twice what one block of its longest call takes at the present price | Fuse more QSR for the account that the alert names. If the price has risen, somebody may be keeping the relayer out |
+| `stepped-in` | A standby has made a call that it left to the first relayer for as long as `standby` says | See why the first relayer does not make its calls. If it does, but later, raise `standby` |
 | `round-failed` | A round failed, with the reason | The service tries again after its interval. If it stays, read the reason |
 | `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
@@ -142,6 +164,7 @@ higher fee, name both. Once the vault has paid, the domain's executor sends the
 deposit on to the owner's account after the domain's withdrawal delay, and the
 owner receives it there with any wallet.
 
-The owner's account needs plasma for its calls, and ZNN while the refund lies
-far above the checkpoint, since long calls go in chunks. Once the checkpoint has
-passed the refund, the calls are short and no longer depend on the relayer.
+The owner's account needs fused QSR for the plasma of its calls, about 280 for
+one of 8 KB at the lowest price, and ZNN while the refund lies far above the
+checkpoint, since long calls go in chunks. Once the checkpoint has passed the
+refund, the calls are short and no longer depend on the relayer.

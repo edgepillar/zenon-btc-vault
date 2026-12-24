@@ -37,6 +37,15 @@
 # below which the instance alerts, so that the vault's quota is topped up
 # before a call fails for want of it.
 #
+# If this machine or its network is down, nothing here can alert. Set
+# "heartbeat" in relayer.json to a command that reports to a monitor
+# elsewhere, such as
+#
+#   {"command": ["/usr/bin/curl", "--fail", "--silent", "--max-time", "20", "--output", "/dev/null",
+#    "https://monitor.example/ping/NAME"], "everyMs": 300000}
+#
+# and let that monitor alert when the reports stop.
+#
 # When an instance fails and systemd will not restart it, after exit status
 # 78 or after five starts in ten minutes, OnFailure= starts
 # spv-relayer-failure@NAME.service, which posts one alert to the same

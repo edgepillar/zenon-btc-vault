@@ -83,6 +83,11 @@ export interface ServiceConfig {
   // For a relayer beside another one: for how many Momentums it leaves each
   // call that can wait to that one. Raises `stepped-in` once it makes one.
   standby?: number
+  // The operator's command for a sign of life, which the service runs after it
+  // has read the vault, at most once in everyMs. A monitor elsewhere tells the
+  // operator when the signs stop. If this machine or its network is down, no
+  // alert can.
+  heartbeat?: { command: string[]; everyMs: number }
 }
 
 function fail(message: string): never {
@@ -118,6 +123,11 @@ export function parseConfig(text: string): ServiceConfig {
   }
   if (config.standby !== undefined && !canStandBy(config.standby, parameters)) {
     fail(`cannot stand by for more than ${Math.floor((parameters.life - parameters.delay) / 2)} Momentums`)
+  }
+  const { heartbeat } = config
+  if (heartbeat !== undefined && !(Array.isArray(heartbeat.command) && heartbeat.command.length > 0 &&
+    heartbeat.command.every(isText) && isInteger(heartbeat.everyMs, 1))) {
+    fail("needs a command and an interval for its heartbeat")
   }
   return config
 }
@@ -191,9 +201,14 @@ export function saveSpent(path: string, spent: GasBudget["spent"]): void {
   renameSync(`${path}.next`, path)
 }
 
-// Hands one alert to the operator's command, which must exit with 0 within
-// `timeoutMs`. A command still running then is killed.
+// Hands one alert to the operator's command.
 export async function sendAlert(command: string[], alert: Alert, timeoutMs = ALERT_TIMEOUT_MS): Promise<void> {
+  await runCommand("alert", command, JSON.stringify(alert) + "\n", timeoutMs)
+}
+
+// Runs a command of the operator's, which must exit with 0 within
+// `timeoutMs`. One that is still running then is killed.
+async function runCommand(kind: "alert" | "heartbeat", command: string[], input: string, timeoutMs: number): Promise<void> {
   const [program, ...args] = command
   const child = spawn(program, args, { stdio: ["pipe", "ignore", "inherit"] })
   let timedOut = false
@@ -207,12 +222,39 @@ export async function sendAlert(command: string[], alert: Alert, timeoutMs = ALE
       child.once("close", resolve)
       // A command that exits without reading its input closes the pipe.
       child.stdin.on("error", () => undefined)
-      child.stdin.end(JSON.stringify(alert) + "\n")
+      child.stdin.end(input)
     })
-    if (timedOut) throw new Error(`The alert command did not finish in ${timeoutMs} ms`)
-    if (code !== 0) throw new Error(`The alert command exited with ${code}`)
+    if (timedOut) throw new Error(`The ${kind} command did not finish in ${timeoutMs} ms`)
+    if (code !== 0) throw new Error(`The ${kind} command exited with ${code}`)
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// Gives a sign of life through the operator's command, at most once in
+// `everyMs`. One that fails is due again at once.
+export class Heartbeat {
+  private last = Number.NEGATIVE_INFINITY
+  private running = false
+  constructor(
+    private readonly command: string[], private readonly everyMs: number, private readonly now: () => number = Date.now,
+    private readonly timeoutMs = ALERT_TIMEOUT_MS,
+  ) {}
+
+  // Returns why the command failed, if it did.
+  async beat(): Promise<string | undefined> {
+    const at = this.now()
+    if (this.running || at < this.last + this.everyMs) return undefined
+    this.running = true
+    try {
+      await runCommand("heartbeat", this.command, "", this.timeoutMs)
+      this.last = at
+      return undefined
+    } catch (error) {
+      return message(error)
+    } finally {
+      this.running = false
+    }
   }
 }
 
@@ -362,14 +404,16 @@ async function service(configPath: string): Promise<void> {
   const longest = new Uint8Array(callBytes((config.vault.parameters ?? REGTEST).maxHeaders))
   const account = async (): Promise<AccountView> => {
     const api = zenon.embedded.settlement
-    const [prices, info, { maxPlasma }] = await Promise.all([
+    const [prices, info, { maxPlasma }, price] = await Promise.all([
       api.getPeripheryConfig(), zenon.ledger.getAccountInfoByAddress(key.address), zenon.embedded.plasma.get(key.address),
+      client.price(),
     ])
+    const asked = (base: number) => Math.ceil(base * price)
     const address = key.address.toString()
     let znn = info?.balanceInfoMap[ZNN_ZTS.toString()]?.balance ?? 0n
     if (longest.length <= settlement.MaxCallPayload) {
       const { data } = client.template(longest)
-      return { address, znn, price: 0n, plasma: maxPlasma, block: settlement.sendPlasma(data.length) }
+      return { address, znn, price: 0n, plasma: maxPlasma, block: asked(settlement.sendPlasma(data.length)) }
     }
     if (prices === null) throw new Error("Settlement names no price for a payload in chunks")
     const plan = settlement.planChunkedInput(longest, { znnPerByteOfPayload: prices.znnPerByteOfPayload }, maxPlasma)
@@ -384,7 +428,7 @@ async function service(configPath: string): Promise<void> {
       }
       if (!more) break
     }
-    return { address, znn, price: plan.fee, plasma: maxPlasma, block: plan.maxChunkPlasma }
+    return { address, znn, price: plan.fee, plasma: maxPlasma, block: asked(plan.maxChunkPlasma) }
   }
   // Sends the call and returns the gas that it used.
   const submit = async (decision: Decision): Promise<number> => {
@@ -406,11 +450,18 @@ async function service(configPath: string): Promise<void> {
       }))
     }
   }
+  const { heartbeat } = config
+  const heart = heartbeat === undefined ? undefined : new Heartbeat(heartbeat.command, heartbeat.everyMs)
   const io: RelayerIO = {
-    // Each round first tries the alerts that are still pending.
+    // Each round first tries the alerts that are still pending. A sign of life
+    // does not hold it up.
     view: async () => {
       if (outbox.pending.length > 0) await deliver()
-      return await view()
+      const seen = await view()
+      void heart?.beat().then((error) => {
+        if (error !== undefined) console.log("SPV_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
+      })
+      return seen
     },
     decide, submit,
     waitForMomentum: async (at, timeoutMs) => {

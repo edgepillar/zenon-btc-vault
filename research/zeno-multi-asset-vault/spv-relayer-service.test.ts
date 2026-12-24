@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -9,7 +9,7 @@ import { KeyFile, KeyStore } from "znn-typescript-sdk"
 import { MNEMONIC } from "../src/devnet.js"
 import { ConfigError, EXIT_CONFIG, checkpointHeight, domainView, loadKey, proven } from "./spv-client.js"
 import {
-  AlertOutbox, Standstill, callBytes, loadSpent, newestView, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
+  AlertOutbox, Heartbeat, Standstill, callBytes, loadSpent, newestView, parseConfig, prepare, saveSpent, sendAlert, type ServiceConfig,
   type StateRead,
 } from "./spv-relayer-service.js"
 import type { Alert } from "./spv-relayer.js"
@@ -39,7 +39,7 @@ test("accepts a complete configuration and refuses a broken one", () => {
   assert.deepEqual(parseConfig(JSON.stringify(credential)), credential)
   const beside = { ...CONFIG, zenon: { ...CONFIG.zenon, executor: "http://127.0.0.1:36002" } }
   assert.deepEqual(parseConfig(JSON.stringify(beside)), beside)
-  const watched = { ...CONFIG, storageAlert: 8_640 }
+  const watched = { ...CONFIG, storageAlert: 8_640, heartbeat: { command: ["ping-monitor"], everyMs: 300_000 } }
   assert.deepEqual(parseConfig(JSON.stringify(watched)), watched)
   // A mainnet deployment's vault, as `registrar-spv.md` prices it.
   const parameters = { maxHeaders: 1_700, depth: 576, delay: 360, life: 720 }
@@ -85,6 +85,8 @@ test("accepts a complete configuration and refuses a broken one", () => {
     [{ storageAlert: "8640" }, /storage alert/],
     [{ standby: 0 }, /stand by/],
     [{ standby: 16 }, /stand by for more than 15 Momentums/],
+    [{ heartbeat: { command: [], everyMs: 300_000 } }, /heartbeat/],
+    [{ heartbeat: { command: ["ping-monitor"], everyMs: 0 } }, /heartbeat/],
   ]
   for (const [change, message] of broken) {
     assert.throws(() => parseConfig(JSON.stringify({ ...CONFIG, ...change })), configError(message))
@@ -294,6 +296,29 @@ test("hands each alert to the operator's command", async () => {
   await assert.rejects(sendAlert(["sleep", "30"], { key: "x", state: "raised", message: "x" }, 300),
     /did not finish in 300 ms/)
   assert.ok(Date.now() - started < 10_000)
+})
+
+test("gives a sign of life at most once in its interval, and again at once after one that failed", async () => {
+  const dir = await directory()
+  const [signs, broken] = [join(dir, "signs"), join(dir, "broken")]
+  const command = ["sh", "-c", 'test ! -e "$1" && echo alive >> "$0"', signs, broken]
+  let now = 1_000
+  const heart = new Heartbeat(command, 300, () => now)
+  const count = async () => (await readFile(signs, "utf8")).split("\n").length - 1
+  // Two at once are one.
+  assert.deepEqual(await Promise.all([heart.beat(), heart.beat()]), [undefined, undefined])
+  assert.equal(await count(), 1)
+  now = 1_299
+  await heart.beat()
+  assert.equal(await count(), 1)
+  await writeFile(broken, "")
+  now = 1_300
+  assert.match(await heart.beat() ?? "", /heartbeat command exited with 1/)
+  await rm(broken)
+  now = 1_301
+  assert.equal(await heart.beat(), undefined)
+  assert.equal(await count(), 2)
+  assert.match(await new Heartbeat(["sleep", "30"], 1, () => now, 300).beat() ?? "", /did not finish in 300 ms/)
 })
 
 test("keeps the alerts that the command does not take, in order, and tries them again", async () => {
