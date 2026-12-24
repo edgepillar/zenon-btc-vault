@@ -9,6 +9,7 @@ description = "Checks mainnet headers with the vault's verifier inside SP1"
 [workspace]
 
 [dependencies]
+btc-light-client = { path = "../../light-client" }
 sp1-zkvm = "=6.10.0"
 vault-spv = { path = "../../vault-spv" }
 
