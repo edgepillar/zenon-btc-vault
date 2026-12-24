@@ -98,8 +98,18 @@ pub fn header_hash(header: &[u8; 80]) -> Hash {
 /// A block on `parent`, whose hash meets regtest's target or, if not `works`,
 /// just does not.
 pub fn mine(parent: &Mined, time: u32, works: bool, random: &mut Random) -> Mined {
+    mine_version(4, parent, time, works, random)
+}
+
+pub fn mine_version(
+    version: i32,
+    parent: &Mined,
+    time: u32,
+    works: bool,
+    random: &mut Random,
+) -> Mined {
     let mut header = [0; 80];
-    header[0] = 4;
+    header[..4].copy_from_slice(&version.to_le_bytes());
     header[4..36].copy_from_slice(&parent.hash);
     for word in header[36..68].chunks_mut(8) {
         word.copy_from_slice(&random.next().to_le_bytes());

@@ -1,9 +1,10 @@
 //! A Bitcoin light client for the runtime of a Zeno domain.
 //!
 //! Anyone relays headers. The client checks each one once, with the vault's
-//! verifier, and keeps every known block above its root, on whichever branch,
+//! verifier and the rules on times and versions, and takes those that Bitcoin
+//! Core takes. It keeps every known block above its root, on whichever branch,
 //! so a heavier branch may arrive piece by piece. The best chain is the one
-//! with the most work, and the first of equals.
+//! with the most work, and the first of equals, as in Bitcoin Core.
 //!
 //! The client sees only what somebody relays, so a miner's private branch is
 //! the best chain until somebody relays the public one. A caller therefore
@@ -45,6 +46,10 @@ use vault_spv::{
 
 pub type Hash = [u8; 32];
 
+/// The least version of a header since BIP 65, which mainnet follows from block
+/// 388,381 on. Every root lies above that.
+const MIN_VERSION: i32 = 4;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub network: Network,
@@ -74,6 +79,8 @@ pub enum Refusal {
     TimeTooOld,
     /// A header's time is more than two hours after the Momentum's.
     TimeTooNew,
+    /// A header's version is below 4, the least since BIP 65.
+    VersionTooOld,
     /// The client knows all of the headers.
     NothingNew,
 }
@@ -168,7 +175,8 @@ impl<S: Store> LightClient<S> {
             .map_err(Refusal::Headers)?;
         let mut before = base;
         let mut new = Vec::new();
-        for height in base.height + 1..=chain.tip().height {
+        let versions = records.chunks(COMPACT_HEADER_SIZE).map(version);
+        for (height, version) in (base.height + 1..).zip(versions) {
             let point = chain.point_at(height).expect("a checked header");
             let mut last = [before.time; ANCESTOR_TIMES + 1];
             last[..ANCESTOR_TIMES].copy_from_slice(&times);
@@ -177,6 +185,9 @@ impl<S: Store> LightClient<S> {
             }
             if u64::from(point.time) > now.time.saturating_add(MAX_FUTURE_BLOCK_TIME) {
                 return Err(Refusal::TimeTooNew);
+            }
+            if version < MIN_VERSION {
+                return Err(Refusal::VersionTooOld);
             }
             times.copy_from_slice(&last[1..]);
             // Those that the client knows come first.
@@ -377,6 +388,11 @@ impl<S: Store> LightClient<S> {
             }
         }
     }
+}
+
+/// The version of a header, which its compact record starts with.
+fn version(record: &[u8]) -> i32 {
+    i32::from_le_bytes(record[..4].try_into().expect("four bytes"))
 }
 
 #[cfg(test)]

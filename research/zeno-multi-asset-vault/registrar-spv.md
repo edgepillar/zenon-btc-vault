@@ -794,8 +794,16 @@ place in the chain changes with it.
   that Zeno has specified for its next phase. It agrees with the published
   vectors, and with the format's definition over random states and writes.
 - The tests compare the client with a plain model in random worlds of some 250
-  blocks each, with branches, pauses, late relayers and headers with bad work or
-  times.
+  blocks each, with branches, pauses, late relayers and headers with bad work,
+  times or versions.
+- Bitcoin Core judges the client as well. In CI a
+  [script](../../tests/regtest_light_client_core.py) gives a node a random tree
+  of 2,000 regtest blocks and writes down its answers. The
+  [client](light-client/tests/core.rs) has to take and refuse the same headers,
+  follow the same best chain after each of them and count the same
+  confirmations. On [mainnet's own forks](light-client/tests/mainnet-forks.txt),
+  25 between December 2025 and November 2026, it takes the side that mainnet
+  took, whichever branch arrives first.
 - [An earlier measurement](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51544336287/job/159300662524)
   held the state in the program's memory without any proof. An ordinary block
   took 56,000 units there.
