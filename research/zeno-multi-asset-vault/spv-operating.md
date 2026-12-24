@@ -179,7 +179,9 @@ Add the transaction's `txid` to `deposit` and start the program again. It proves
 the bitcoin to the vault, which takes one ZNN for that here, and hands the
 deposit over once the bitcoin has as many confirmations as `confirmations` says.
 If the wallet replaces the transaction by one with a higher fee, name the new
-one. The program can be stopped and started again at any time.
+one. The program can be stopped and started again at any time. A run that starts
+right after one that has just made a call can make it again. The vault then
+refuses the second one, and what came with it comes back.
 
 The refund key is the only way back to the bitcoin if no payout comes, so keep
 it safe. The program never asks for its secret. If the transaction does not pay

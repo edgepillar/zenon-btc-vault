@@ -1762,8 +1762,11 @@ output.
 
 [`test_spv_deposit.py`](../../tests/test_spv_deposit.py) checks each step on
 Bitcoin Core's blocks. The output and the commitment have to equal the ones that
-Core mined for the contract's tests. The random worlds of the refund play it
-too.
+Core mined for the contract's tests. In
+[`regtest_spv_deposit.py`](../../tests/regtest_spv_deposit.py) a Bitcoin Core
+wallet pays what the program asks for, and the refund key alone takes the
+bitcoin back once the CSV delay has passed. The random worlds of the refund play
+the program against the contract.
 
 ### The owner's refund
 
