@@ -5,7 +5,9 @@
 // take minutes, while a private branch wants an answer at once and the client's clock an input every few Momentums. So the
 // loop goes on as soon as Settlement has taken a call. It remembers the last block that it has sent, and when it sent its
 // last input, and tells the decision both. It forgets the block again if its call fails, or if the client does not show it
-// for `lost` Momentums.
+// for `lost` Momentums. After a piece that needed more gas than an input has, it sends half as many blocks, and a tick
+// before a single one, since the root's steps in an input come before its blocks. Each piece that fits lets it send twice
+// as many again.
 //
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
@@ -17,6 +19,10 @@ import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relaye
 export const MOMENTUM_MS = 10_000
 // The contract's error for headers that the client has already: another relayer was first with them.
 export const NOTHING_NEW = 6
+// A receipt's status for a call that needed more gas than it had.
+export const OUT_OF_GAS = "OUT_OF_GAS"
+// The most blocks that a cap holds before it goes.
+const UNCAPPED = 8
 
 export interface LightDecision {
   kind: "answer" | "follow" | "tick" | "wait" | "behind" | "disconnected"
@@ -55,7 +61,7 @@ export interface LightRound {
 export interface LightIO {
   open(): Promise<LightView>
   decide(
-    values: Record<string, string | null>, momentum: bigint, last: bigint, sent: Sent | undefined,
+    values: Record<string, string | null>, momentum: bigint, last: bigint, sent: Sent | undefined, cap: number | undefined,
   ): Promise<LightDecision | { missing: string }>
   // Resolves once Settlement has taken the call. `gas` resolves once a batch holds it. It rejects with a RevertedCall if
   // the contract refused it, and with another error if no batch held it for long.
@@ -80,10 +86,12 @@ export const RECORD_DIGITS = 88
 const text = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 // Reads the client value by value, as the decision asks for them.
-async function decided(io: LightIO, view: LightView, last: bigint, sent: Sent | undefined): Promise<LightDecision> {
+async function decided(
+  io: LightIO, view: LightView, last: bigint, sent: Sent | undefined, cap: number | undefined,
+): Promise<LightDecision> {
   const values: Record<string, string | null> = { [HEAD]: await view.read(HEAD) }
   for (;;) {
-    const answer = await io.decide(values, view.momentum, last, sent)
+    const answer = await io.decide(values, view.momentum, last, sent, cap)
     if (!("missing" in answer)) return answer
     if (answer.missing in values) throw new Error(`The decision asks for ${answer.missing} again`)
     values[answer.missing] = await view.read(answer.missing)
@@ -108,6 +116,9 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
   const pending = new Set<Promise<void>>()
   let refused: string | undefined
   let unsettled: string | undefined
+  // The most blocks of a piece after one needed too much gas, and 0 for a tick first, and whether that tick has gone.
+  let cap: number | undefined
+  let ticked = false
   while (!stopped()) {
     let pause = intervalMs
     try {
@@ -117,7 +128,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       await set("unsettled", unsettled)
       await set("refused", refused)
       refused = undefined
-      const decision = await decided(io, view, last, sent)
+      const decision = await decided(io, view, last, sent, cap)
       const blocks = decision.records.length / RECORD_DIGITS
       const spent = spentGas(budget, now())
       const withheld = decision.method !== null && decision.kind !== "answer" && spent >= budget.limit
@@ -133,6 +144,13 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
           (used) => {
             budget.spent.push({ at: now(), gas: used })
             unsettled = undefined
+            if (cap === 0 && blocks === 0) {
+              cap = 1
+              ticked = true
+            } else if (cap !== undefined && blocks > 0) {
+              cap = 2 * blocks >= UNCAPPED ? undefined : 2 * blocks
+              ticked = false
+            }
           },
           (error: unknown) => {
             if (!(error instanceof RevertedCall)) {
@@ -142,7 +160,12 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
             }
             // A refused call has used its gas as well.
             budget.spent.push({ at: now(), gas: error.gasUsed })
-            if (error.abortCode !== NOTHING_NEW) refused = text(error)
+            if (error.status === OUT_OF_GAS && blocks > 0) {
+              // One block that does not fit after a tick needs the operator.
+              if (blocks === 1 && ticked) refused = text(error)
+              cap = Math.floor(blocks / 2)
+              ticked = false
+            } else if (error.abortCode !== NOTHING_NEW) refused = text(error)
             sent = undefined
             unsettled = undefined
           },

@@ -934,6 +934,13 @@ that lags and calls by strangers. The forger was paid only where the miner's
 branch had led for the contract's whole delay, less the time that the relayer
 needs. No program sends these calls to a domain yet.
 
+Under the new table the runtime charges for the contract's quota leaf after the
+call, and the input's gas has to cover that as well. Where many branches have
+blocks at the same heights, one block and the root's steps can need more than an
+input has together. In the contract's random worlds a single block did, and fit
+once a tick had moved the root. So after a piece that needs too much gas the
+relayer sends half as many blocks, and a tick before a single one.
+
 The gas is what the new table's starting values give. They are not final, no
 release has them, and nobody has proved such a call. The contract has not run on
 the devnet. It is a prototype that nobody has audited.
