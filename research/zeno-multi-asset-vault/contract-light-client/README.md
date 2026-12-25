@@ -102,7 +102,10 @@ held for the blocks from height 959,144 on
    be, and for how long, before a deposit, before a refund, and before the
    client's root passes it. The
    [prices of a forgery](../registrar-spv.md#a-vault-that-holds-a-light-client)
-   follow from them.
+   follow from them. `CSV_DELAY` says how many blocks after the funding its
+   depositor can take the bitcoin back alone. The deposit takes about 180 of
+   them with these rules, and the payout has to confirm in the rest. So it is
+   1,008 there, a week.
 2. Pin a recent block as the client's root. The module trusts it without a
    proof, so take one that is at least a day old, from a node that you trust.
    [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches
@@ -205,7 +208,9 @@ can be stopped at any time and started again.
 wallet has to pay, once the client follows the node's chain and somebody keeps
 it running. With the payment's `txid` in the configuration it waits until the
 client has settled the payment's block, and then registers the deposit.
-`rules.settled` is the module's `FUNDING`:
+`rules.settled` is the module's `FUNDING`, and `csvDelay` its `CSV_DELAY`. With
+another delay the vault does not take the deposit, and the bitcoin comes back
+only after the delay that the owner has named:
 
 ```json
 {
@@ -214,7 +219,7 @@ client has settled the payment's block, and then registers the deposit.
     "contract": "abababababababababababababababababababababababababababababababab",
     "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
     "interface": "btc_vault_light_mainnet.interface.json",
-    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 } }
+    "rules": { "kept": 8, "settled": { "depth": 144, "delay": 2160 }, "csvDelay": 1008 }
   },
   "network": "example",
   "key": {

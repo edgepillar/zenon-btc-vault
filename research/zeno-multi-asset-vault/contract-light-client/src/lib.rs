@@ -46,7 +46,7 @@ use zeno_contract::write_bytes;
 #[cfg_attr(not(feature = "mainnet"), path = "regtest.rs")]
 mod network;
 
-use network::{FUNDING, REFUND, ROOT, ROOT_TIMES, RULES};
+use network::{CSV_DELAY, FUNDING, REFUND, ROOT, ROOT_TIMES, RULES};
 
 /// How deep a block must be, and for how many Momentums.
 #[derive(Clone, Copy)]
@@ -55,7 +55,10 @@ pub struct Settled {
     delay: u64,
 }
 
-const CSV_DELAY: u16 = 6;
+// The depositor alone can take the bitcoin back `CSV_DELAY` blocks after its
+// funding. The payout needs at least as long as the deposit takes, at 60 of
+// Zenon's Momentums for each of Bitcoin's blocks.
+const _: () = assert!(CSV_DELAY as u64 > 2 * (FUNDING.depth as u64 + FUNDING.delay / 60));
 
 // The L1 ZNN and QSR token standard bytes in the SDK's layout.
 const ZNN: AssetId =

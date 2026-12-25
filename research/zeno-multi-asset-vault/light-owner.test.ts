@@ -19,7 +19,7 @@ const COMMON = {
 }
 const DEPOSIT: LightDepositConfig = {
   ...COMMON,
-  vault: { ...COMMON.vault, codeHash: "01".repeat(32) },
+  vault: { ...COMMON.vault, codeHash: "01".repeat(32), rules: { ...COMMON.vault.rules, csvDelay: 1_008 } },
   network: "example",
   deposit: {
     asset: "ZNN", amount: 1_250_000, recipient: "42".repeat(32), refundKey: "11".repeat(32), cooperativeKey: "22".repeat(32),
@@ -34,7 +34,7 @@ const WRONG: object[] = [
   { bitcoin: { rpcPort: 0, cookie: ".cookie" } }, { bitcoin: undefined },
   ...[
     { kept: 0 }, { settled: { depth: 0, delay: 2_160 } }, { settled: { depth: 144, delay: 0 } }, { settled: undefined },
-  ].map((change) => ({ vault: { ...DEPOSIT.vault, rules: { ...COMMON.vault.rules, ...change } } })),
+  ].map((change) => ({ vault: { ...DEPOSIT.vault, rules: { ...DEPOSIT.vault.rules, ...change } } })),
 ]
 
 test("both programs take a whole configuration and refuse a wrong one", () => {
@@ -55,7 +55,7 @@ test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
   const [, deposit, refund] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
-  assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.settled.depth, 144)
+  assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.csvDelay, 1_008)
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
 })
 
@@ -65,6 +65,8 @@ test("a deposit names its module, network and terms", () => {
   assert.deepEqual(parseDepositConfig(JSON.stringify(paid)), paid)
   for (const change of [
     { vault: { ...vault, codeHash: "01" } }, { network: "" },
+    // Without the module's CSV delay the bitcoin would go into an output that the vault does not take.
+    ...[undefined, 0, 65_536].map((csvDelay) => ({ vault: { ...vault, rules: { ...vault.rules, csvDelay } } })),
     ...[
       { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { refundKey: deposit.cooperativeKey }, { txid: "cc" },
     ].map((part) => ({ deposit: { ...deposit, ...part } })),

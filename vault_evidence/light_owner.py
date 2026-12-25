@@ -60,7 +60,7 @@ class Settled:
 
 
 # The regtest fixture's, in contract-light-client/src/regtest.rs.
-FUNDING, REFUND = Settled(2, 30), Settled(7, 60)
+FUNDING, REFUND, CSV_DELAY = Settled(2, 30), Settled(7, 60), 6
 # Two hours without an input: twice the longest that a relayer leaves mainnet's rules without one.
 QUIET = 720
 
@@ -213,10 +213,10 @@ class Node:
         return prove(self.rpc, txid, root, self.kept, witness, apart)[1]
 
 
-def _terms(named):
+def _terms(named, csv_delay):
     terms = Terms(
         *(hash_of(named[key]) for key in ("chain", "contract")), bytes.fromhex(named["owner"]), hash_of(named["asset"]),
-        named["amount"], *(hash_of(named[key]) for key in ("recipient", "refundKey", "cooperativeKey")))
+        named["amount"], *(hash_of(named[key]) for key in ("recipient", "refundKey", "cooperativeKey")), csv_delay)
     require(len(terms.owner) == 20 and any(terms.recipient) and DUST <= terms.amount <= ALL,
             "The vault takes no deposit with these terms")
     return terms
@@ -248,7 +248,7 @@ def main():
         node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0), rules.get("kept", 8))
         momentum = asked["momentum"]
         if args.way == "deposit":
-            terms = _terms(asked["terms"])
+            terms = _terms(asked["terms"], rules.get("csvDelay", CSV_DELAY))
             step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled)
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}

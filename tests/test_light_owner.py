@@ -1,8 +1,14 @@
 """Checks the decisions of a deposit's owner in the vault that holds a light client, against chains and storage made up
 here. `tests/light_vault_world.py` checks the reading of the client's depth against the contract."""
 
+from contextlib import redirect_stdout
+from dataclasses import replace
+import io
+import json
+import sys
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 from regtest import RegtestError
 from tests.test_light_relayer import GENESIS, RAW, grow, learned
@@ -86,6 +92,30 @@ class DepositTests(unittest.TestCase):
         forked = Node(branch, {FUNDING_TX: (10, PAID)})
         self.assertEqual(deposit(Client(learned(chain, branch, 8, 400)), None, forked, TERMS, FUNDING_TX, 20, 20).step,
                          "wait")
+
+    def test_reads_the_deposit_from_json(self):
+        chain = grow(GENESIS, 30)
+        node = Node(chain, {})
+        node.rpc = SimpleNamespace(call=lambda method, script: {"address": f"address of {script}"})
+        asked = {
+            "momentum": 20, "from": 0, "deposit": {"txid": None},
+            "values": {key.hex(): value.hex() for key, value in learned(chain, GENESIS, 0, 300).items()},
+            "terms": {
+                "chain": TERMS.chain.hex(), "contract": TERMS.contract.hex(), "owner": TERMS.owner.hex(),
+                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "recipient": TERMS.recipient.hex(),
+                "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
+        mainnet = {"kept": 8, "settled": {"depth": 144, "delay": 2_160}, "csvDelay": 1_008}
+        for more, terms in (({}, TERMS), ({"rules": mainnet}, replace(TERMS, csv_delay=1_008))):
+            argv = ["light_owner", "--rpc-port", "8332", "--cookie", ".cookie", "deposit"]
+            with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**asked, **more}))), \
+                    mock.patch.object(light_owner, "Node", lambda *_: node):
+                light_owner.main()
+            answer = json.loads(output.getvalue())
+            self.assertEqual((answer["step"], answer["outputKey"]), ("pay", terms.output_key.hex()))
+            self.assertEqual(answer["payment"]["outputs"], [
+                {f"address of 5120{terms.output_key.hex()}": "0.00050000"}, {"data": terms.commitment.hex()}])
+        self.assertNotEqual(replace(TERMS, csv_delay=1_008).output_key, TERMS.output_key)
 
 
 class RefundTests(unittest.TestCase):
