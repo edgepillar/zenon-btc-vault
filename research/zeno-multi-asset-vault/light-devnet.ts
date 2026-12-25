@@ -373,10 +373,12 @@ async function lightVault(ctx: Ctx) {
     })
     assert.deepEqual([got.ended, got.steps], [0, ["refund", "refunded"]])
     assert.deepEqual(got.made.map(({ method, status }) => [method, status]), [["refund", "SUCCESS"]])
-    const paid = await settled(track(ctx, "refund of the depositor's program", Hash.parse(got.made[0].sendHash), (r) => {
-      expectStatus(r, "SUCCESS")
-      assert.equal(r.outbox.length, 1)
-    }))
+    // The program has waited until Settlement held the call's batch.
+    const { sendHash } = got.made[0]
+    const paid = (await ctx.gateway.getReceipt(sendHash)).unverified
+    assert.ok(paid.tag !== "pending" && await ctx.gateway.verifyReceipt(sendHash, paid))
+    expectStatus(paid, "SUCCESS")
+    assert.equal(paid.outbox.length, 1)
     const item = paid.outbox[0]
     assert.deepEqual([item.kind, item.sourceContract, item.recipient, item.assetId, item.amount],
       ["L1_WITHDRAWAL", contract, address, ZNN_ASSET.toString(), String(main.payoutSats)])
