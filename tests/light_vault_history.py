@@ -12,27 +12,19 @@ call gets more than 2 million gas, and the relayer's operator has to hear of wha
 
 import argparse
 from collections import deque
-import json
 from pathlib import Path
 from random import Random
-import re
 
 from tests.light_vault_world import HEAD, INPUT_GAS, Domain, LightVault, Relayer
-from tests.spv_vault_history import Recorded
+from tests.spv_vault_history import Recorded, shown_configuration
 from tests.spv_vault_world import MOMENTUM, RELAYER
 from vault_evidence.light_relayer import Rules
 
-CONTRACT = Path(__file__).parents[1] / "research/zeno-multi-asset-vault/contract-light-client"
 DAY = 86_400 // MOMENTUM
 
 
 class MainnetVault(LightVault):
     module = "btc_vault_light_mainnet"
-
-
-def shown_configuration():
-    """The relayer's configuration on the contract's page, the first one there."""
-    return json.loads(re.search(r"```json\n(.*?)```", (CONTRACT / "README.md").read_text(encoding="utf-8"), re.S)[1])
 
 
 class Documented(Relayer):
@@ -122,7 +114,7 @@ def main():
     parser.add_argument("first", type=int, help="the height of the first header")
     parser.add_argument("--budget", type=int, help="the relayer's gas for a day, instead of the page's")
     args = parser.parse_args()
-    config = shown_configuration()
+    config = shown_configuration("contract-light-client/README.md")
     if args.budget is not None:
         config["budget"]["gasPerDay"] = args.budget
     root = args.first + 1_844

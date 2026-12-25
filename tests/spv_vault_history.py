@@ -76,10 +76,9 @@ class Recorded:
                 if self.bits(height) != self.bits(height - 1)]
 
 
-def shown_configuration():
-    """The relayer's configuration on the page for operators, the first one there."""
-    page = (VAULT / "spv-operating.md").read_text(encoding="utf-8")
-    return json.loads(re.search(r"```json\n(.*?)```", page, re.S)[1])
+def shown_configuration(page):
+    """A relayer's configuration on a page of the documentation, the first one there."""
+    return json.loads(re.search(r"```json\n(.*?)```", (VAULT / page).read_text(encoding="utf-8"), re.S)[1])
 
 
 def deploy(work, chain, parameters):
@@ -248,7 +247,7 @@ def main():
     data, work = args.headers.read_bytes(), args.work.resolve()
     parameters, budget = Parameters(1_700, args.depth, args.delay, args.life), None
     if args.page:
-        config = shown_configuration()
+        config = shown_configuration("spv-operating.md")
         named, budget = config["vault"]["parameters"], config["budget"]["gasPerDay"]
         parameters = Parameters(named["maxHeaders"], named["depth"], named["delay"], named["life"])
         assert all(refresh == config["refresh"] for refresh, *_ in runs), "The page has another refresh interval"
