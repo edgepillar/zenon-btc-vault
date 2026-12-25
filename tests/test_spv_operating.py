@@ -15,12 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
                     for name in ("spv-operating.md", "contract-light-client/README.md"))
-RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE = (
+RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE, LIGHT_STATUS = (
     json.loads(block) for page in (PAGE, LIGHT_PAGE) for block in re.findall(r"```json\n(.*?)```", page, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
                      "spv-refund.ts", "light-relayer-service.ts", "light-owner.ts", "light-deposit.ts",
-                     "light-refund.ts", "light-release.ts")}
+                     "light-refund.ts", "light-release.ts", "light-status.ts")}
 # Each configuration, its program with the function that checks it, its interface, and that of the vault's parameters.
 SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("parameters", "VaultParameters")),
          (DEPOSIT, "spv-deposit", "parseConfig", "DepositConfig", ("parameters", "DepositParameters")),
@@ -28,7 +28,8 @@ SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("para
          (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", ("rules", "ClientRules")),
          (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", ("rules", "LightRules")),
          (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")),
-         (LIGHT_RELEASE, "light-release", "parseReleaseConfig", "LightReleaseConfig", ("rules", "ReleaseRules")))
+         (LIGHT_RELEASE, "light-release", "parseReleaseConfig", "LightReleaseConfig", ("rules", "ReleaseRules")),
+         (LIGHT_STATUS, "light-status", "parseStatusConfig", "LightStatusConfig", None))
 
 
 def fields(interface):
@@ -67,16 +68,29 @@ class OperatingTests(unittest.TestCase):
         rows = re.findall(r"^\| (`.*?`) \|", LIGHT_PAGE.split("| Alert |")[1].split("\n\n")[0], re.M)
         self.assertEqual(sorted(key for row in rows for key in re.findall(r"`([\w-]+)`", row)), sorted(raised))
 
+    def test_the_light_vaults_page_names_every_finding_of_a_status(self):
+        found = set(re.findall(r"findings\.(\w+) = ", CODE["light-status.ts"]))
+        survey = (ROOT / "vault_evidence/light_status.py").read_text(encoding="utf-8")
+        found |= set(re.findall(r"findings\[\"(\w+)\"\]", survey))
+        found |= set(re.findall(r"return seen, \{\"(\w+)\"", survey))
+        rows = re.findall(r"^\| (`.*?`) \|", LIGHT_PAGE.split("| Finding |")[1].split("\n\n")[0], re.M)
+        self.assertEqual(sorted(key for row in rows for key in re.findall(r"`(\w+)`", row)), sorted(found))
+        # A watcher is no stricter than the relayer, whose clock stands after its patience.
+        self.assertEqual(LIGHT_STATUS["limits"]["silent"], LIGHT_RELAYER["vault"]["rules"]["patience"])
+        self.assertEqual(LIGHT_STATUS["limits"]["storage"], LIGHT_RELAYER["storageAlert"])
+
     def test_the_configurations_have_the_programs_fields(self):
-        for config, _, _, interface, (parameters, of_vault) in SHOWN:
+        for config, _, _, interface, named in SHOWN:
             self.fits(config, interface)
             self.fits(config["zenon"], "ZenonConfig")
             if config is LIGHT_RELEASE:
                 self.assertRegex(config["deposit"]["owner"], r"^z1[0-9a-z]{38}$")
-            else:
+            elif config is not LIGHT_STATUS:
                 self.fits(config["key"], "KeyConfig")
                 self.assertRegex(config["key"]["address"], r"^z1[0-9a-z]{38}$")
-            self.fits(config["vault"][parameters], of_vault)
+            if named is not None:
+                parameters, of_vault = named
+                self.fits(config["vault"][parameters], of_vault)
             self.assertRegex(config["vault"]["contract"], r"^[0-9a-f]{64}$")
             nodes = config["bitcoin"]
             for node in nodes if isinstance(nodes, list) else [nodes]:

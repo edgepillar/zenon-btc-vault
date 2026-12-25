@@ -24,7 +24,7 @@ cp "$spv/light-signet.ts" "$devnet/flows/light-vault-signet.ts"
 cp "$spv/light-flow.ts" "$devnet/flows/"
 cp "$spv/light-relayer.ts" "$spv/light-relayer.test.ts" "$spv/light-relayer-service.ts" "$devnet/flows/"
 cp "$spv/light-owner.ts" "$spv/light-owner.test.ts" "$spv/light-deposit.ts" "$spv/light-refund.ts" \
-  "$spv/light-release.ts" "$devnet/flows/"
+  "$spv/light-release.ts" "$spv/light-status.ts" "$devnet/flows/"
 # A test reads the configuration that this page shows.
 cp "$spv/contract-light-client/README.md" "$devnet/flows/light-relayer.md"
 cp "$spv/spv-account.ts" "$spv/spv-account.test.ts" "$spv/spv-client.ts" "$spv/spv-relayer.ts" "$spv/spv-relayer.test.ts" \
