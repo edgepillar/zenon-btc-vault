@@ -436,7 +436,9 @@ async function lightVault(ctx: Ctx) {
     const most = Math.max(...[...calls, ...owned, ...relayed].map(({ gasUsed }) => gasUsed))
     const receipt = {
       schema: "zenon-btc-vault/light-vault-devnet/v2", contract, codeHash: hex(sha3(wasm)), wasmBytes: wasm.length, chainId,
-      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most, answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
+      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most,
+      // A piece that waited for the end of the pause counts once.
+      answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       root: last.root, tip: last.tip, clock: last.clock.toString(),
       refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() },
       calls, owned, relayed,
