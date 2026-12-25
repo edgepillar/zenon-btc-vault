@@ -16,8 +16,9 @@
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
 // or `disconnected`, another node needs a look (such as `node-2-lagging`), the gas `budget` is spent, the vault runs out
-// of `storage`, the contract `refused` a call, no batch held one for long (`unsettled`), or a round has `failed`. A spent
-// budget withholds every call but an answer to a branch.
+// of `storage`, Settlement has `paused` and takes no calls, the contract `refused` a call, no batch held one for long
+// (`unsettled`), or a round has `failed`. A spent budget withholds every call but an answer to a branch. While Settlement
+// takes no calls the loop sends none, and it goes on once the pause ends.
 import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relayer.js"
 
 // The time between two Momentums.
@@ -65,6 +66,8 @@ export interface LightView {
   // The storage quota that the vault has left, in bytes, if the caller reads it. A call that needs more fails, and with
   // it the relayer's answer to a branch.
   storageLeft?: number
+  // Why Settlement takes no calls now, if the caller asks it, and the Momentum at which that ends at the latest.
+  closed?: { reason: string; until?: bigint }
 }
 
 export interface LightRound {
@@ -148,9 +151,10 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       const view = await io.open()
       if (sent !== undefined && view.momentum > sent.at + BigInt(lost)) sent = undefined
       budget.spent = budget.spent.filter((entry) => entry.at > now() - budget.windowMs)
-      const { storageLeft } = view
+      const { storageLeft, closed } = view
       await set("storage", storageLeft !== undefined && storageLeft < storageAlert
         ? `The vault has ${storageLeft} bytes of storage quota left` : undefined)
+      await set("paused", closed === undefined ? undefined : `Settlement takes no calls: ${closed.reason}`)
       await set("unsettled", unsettled)
       await set("refused", refused)
       refused = undefined
@@ -163,7 +167,9 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
       const nodes = new Map((decision.alerts ?? []).map(({ key, message }) => [key, message]))
       for (const key of [...raised.keys()]) if (key.startsWith("node-") && !nodes.has(key)) await set(key, undefined)
       for (const [key, message] of nodes) await set(key, message)
-      if (decision.method !== null && !withheld) {
+      if (decision.method !== null && closed !== undefined) {
+        if (closed.until !== undefined) pause = Math.min(pause, Math.max(0, Number(closed.until - view.momentum) * MOMENTUM_MS))
+      } else if (decision.method !== null && !withheld) {
         const { gas } = await io.submit(decision)
         last = view.momentum
         if (decision.height !== null && decision.last !== null) {

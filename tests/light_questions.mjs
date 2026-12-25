@@ -47,4 +47,9 @@ export async function ask(op, fields, seen) {
   return answer.value
 }
 
+// What the world says of a pause, as Settlement's own word on the domain has it.
+export const domain = (closed) => closed === null ? {} : {
+  closed: { ...closed, ...(closed.until === undefined ? {} : { until: BigInt(closed.until) }) },
+}
+
 export const load = async (name) => await import(`../research/zeno-multi-asset-vault/${name}.ts`)

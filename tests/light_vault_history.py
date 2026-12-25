@@ -71,6 +71,11 @@ class History(Domain):
         while self.used and self.used[0][0] <= self.now - DAY:
             self.used.popleft()
 
+    @property
+    def closed(self):
+        """What Settlement says of the domain while its status is paused, without an end."""
+        return {"reason": "a pause"} if self.pause else None
+
     def client(self):
         return self.read(lambda client: client)
 
@@ -131,9 +136,9 @@ def main():
         relayer.start()
         play(world, 600, "after it is back", [])
         world.pause = True
-        play(world, 1_000, "a week in which Settlement takes no calls", ["raised failed"], up=False)
+        play(world, 1_000, "a week in which Settlement takes no calls", ["raised paused"], up=False)
         world.pause = False
-        play(world, 600, "after the week", ["cleared failed"])
+        play(world, 600, "after the week", ["cleared paused"])
     finally:
         relayer.stop()
         world.close()

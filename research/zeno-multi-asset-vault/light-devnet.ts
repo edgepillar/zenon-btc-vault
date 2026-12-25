@@ -18,7 +18,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
-import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
   ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
@@ -360,11 +360,18 @@ async function lightVault(ctx: Ctx) {
     assert.deepEqual(await running.end("SIGKILL"), [null, "SIGKILL"])
     const fork = await mine<{ tip: number }>("fork")
     assert.equal(fork.tip, 120)
+    // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
+    // whole answer to the branch back, and sends it once the pause is over.
+    const setPause = (active: boolean) =>
+      send(keyPair("admin"), api.pause(DOMAIN_ID, false, settlement.PauseScope.PAUSE_SUBMIT, active))
+    await setPause(true)
     const before = rounds.length
+    const answers = () => rounds.slice(before).filter(({ kind }) => kind === "answer")
     running = startRelayer()
+    await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
+    await setPause(false)
     await waitForTip(fork.tip)
-    const answers = rounds.slice(before).filter(({ kind }) => kind === "answer")
-    assert.deepEqual(answers[0]?.blocks?.[0], main.refundHeight)
+    assert.deepEqual(answers().slice(0, 3).map(({ blocks }) => blocks?.[0]), Array(3).fill(main.refundHeight))
     const refunding = await prove(main.refundTxidRpc, "--witness")
     assert.equal(refunding.height, main.refundHeight + 1)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
@@ -412,9 +419,11 @@ async function lightVault(ctx: Ctx) {
     running = undefined
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
     const raised = (await readFile(alerts, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
-    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed"])
+    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
+    const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
     // The relayer's second process says it again, and it stays so.
-    assert.deepEqual(raised.filter(({ key }) => key === "node-1-failed").map(({ state }) => state), ["raised", "raised"])
+    assert.deepEqual(states("node-1-failed"), ["raised", "raised"])
+    assert.deepEqual(states("paused"), ["raised", "cleared"])
     assert.ok(relayed.every(({ status }) => status === "SUCCESS"))
     // The root follows, and of the blocks that it has passed every eighth keeps its hash.
     const last = await head()

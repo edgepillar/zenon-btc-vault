@@ -182,12 +182,15 @@ async function service(configPath: string): Promise<void> {
       const { leaf, quota } = await retried(() => client.snapshot(tag, `0x${Buffer.from("head").toString("hex")}`))
       const kept = await retried(quota)
       const momentum = await client.momentum()
+      // Every call of the relayer fits one send, which a paused status lets pass.
+      const { closed } = (await client.domain()).domain
       void heart?.beat().then((error) => {
         if (error !== undefined) console.log("LIGHT_RELAYER_HEARTBEAT_FAILED", JSON.stringify({ error }))
       })
       return {
         momentum, read: async (raw) => await leaf(`0x${raw}`),
         ...(kept === undefined ? {} : { storageLeft: kept.purchased - kept.used }),
+        ...(closed === undefined || closed.short ? {} : { closed }),
       }
     },
     decide: async (values, momentum, last, sent, cap) => {
