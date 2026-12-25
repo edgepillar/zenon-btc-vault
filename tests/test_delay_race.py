@@ -150,7 +150,7 @@ class DelayRaceTests(unittest.TestCase):
     def test_the_design_quotes_the_report(self):
         design = (ROOT / "research" / "zeno-multi-asset-vault" / "registrar-spv.md").read_text(encoding="utf-8")
         rows = [line for line in REPORT.splitlines() if line.startswith("|")]
-        self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6 + 2 + 3)
+        self.assertEqual(len(rows), 2 + 5 + 2 + 9 + 2 + 6 + 2 + 2 + 2 + 3)
         for row in rows:
             self.assertIn(row + "\n", design)
 
