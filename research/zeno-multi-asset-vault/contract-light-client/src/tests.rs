@@ -885,12 +885,13 @@ fn what_each_call_costs() {
     }
 }
 
-/// The height of the first header in the file that `MAINNET_HEADERS` names.
+/// The height of the first header in the file that `MAINNET_HEADERS` names, if
+/// `MAINNET_FIRST` does not say another one.
 const FIRST: usize = 687_456;
 
-/// Follows mainnet for two weeks with inputs of 2 million gas. The relayer finds
-/// the contract four days behind. Then it sends an input for every four blocks,
-/// and at least one within the client's patience.
+/// Follows mainnet through all the blocks of the file, with inputs of 2 million
+/// gas. The relayer finds the contract four days behind. Then it sends an input
+/// for every four blocks, and at least one within the client's patience.
 #[test]
 #[ignore = "needs mainnet's headers in MAINNET_HEADERS"]
 fn the_contract_follows_mainnet() {
@@ -898,7 +899,9 @@ fn the_contract_follows_mainnet() {
     let file = std::fs::read(path).expect("the headers");
     let rules = mainnet::RULES;
     let root = ChainPoint::from_bytes(&mainnet::ROOT);
-    let headers = &file.as_chunks::<80>().0[root.height as usize + 1 - FIRST..][..2_600];
+    let first = std::env::var("MAINNET_FIRST");
+    let first = first.map_or(FIRST, |first| first.parse().expect("a height"));
+    let headers = &file.as_chunks::<80>().0[root.height as usize + 1 - first..];
     let changes = |from: usize, blocks: usize| {
         let first = root.height as usize + 1 + from;
         (first..first + blocks).any(|height| height % 2016 == 0)
@@ -966,6 +969,11 @@ fn the_contract_follows_mainnet() {
     beside.compare(&mut domain);
     let days = (domain.momentum - start) as f64 / 8_640.0;
     let behind = height as u32 - (domain.root() - root.height);
+    println!(
+        "GAS mainnet: {} blocks from {} on",
+        headers.len(),
+        root.height
+    );
     println!(
         "GAS mainnet: {:.1} inputs and {:.0} million gas a day for {days:.1} days, the root {behind} blocks behind",
         f64::from(inputs) / days,
