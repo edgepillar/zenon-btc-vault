@@ -997,7 +997,8 @@ call, and the input's gas has to cover that as well. Where many branches have
 blocks at the same heights, one block and the root's steps can need more than an
 input has together. In the contract's random worlds a single block did, and fit
 once a tick had moved the root. So after a piece that needs too much gas the
-relayer sends half as many blocks, and a tick before a single one.
+relayer sends half as many blocks, and ticks right before a single one, one at
+first and then twice as many.
 
 The gas is what the new table's starting values give. They are not final, no
 release has them, and nobody has proved such a call. The contract has

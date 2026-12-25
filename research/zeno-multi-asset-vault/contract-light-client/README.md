@@ -65,7 +65,8 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
 6. **No call needs more gas than an input has.** That holds over mainnet's
    blocks, after a fall of the difficulty and for a refund in as large a block
    as a sample of mainnet has. A coinbase of any length that a block allows
-   comes in pieces, and one header always fits once a tick has moved the root.
+   comes in pieces, and one header always fits once the root has no more steps
+   to make.
    - Code: `relay`, `settle`, `since`, `coinbase`, `absorb`.
    - Tests: `the_contract_follows_mainnet`, `what_each_call_costs`,
      `a_long_coinbase_comes_in_pieces`,
@@ -144,12 +145,13 @@ branch. For the module with mainnet's rules a configuration looks like this:
 `margin` says how many Momentums before the clock would stand it sends an input,
 and `lost` after how many it sends a block again that the client does not show.
 After a piece that needs more gas than an input has, it sends half as many
-blocks, and a tick before a single one, since the root's steps come first in an
-input. The budget bounds what a day may cost, but never holds back an answer to
-a branch that the node does not follow. Below `storageAlert` bytes of storage
-quota left it raises the `storage` alert. The client needs about 1.7 KB more a
-day, and a call that finds none fails, an answer to a branch too. Anyone can buy
-the vault more.
+blocks, and only after eight that fit twice as many again. A tick goes right
+before a single block that did not fit, since the root's steps come first in an
+input, and more ticks if that is not enough. The budget bounds what a day may
+cost, but never holds back an answer to a branch that the node does not follow.
+Below `storageAlert` bytes of storage quota left it raises the `storage` alert.
+The client needs about 1.7 KB more a day, and a call that finds none fails, an
+answer to a branch too. Anyone can buy the vault more.
 
 An executor of its own, the alert command and a sign of life are set up, and its
 alerts read,

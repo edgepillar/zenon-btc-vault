@@ -5,9 +5,13 @@
 // take minutes, while a private branch wants an answer at once and the client's clock an input every few Momentums. So the
 // loop goes on as soon as Settlement has taken a call. It remembers the last block that it has sent, and when it sent its
 // last input, and tells the decision both. It forgets the block again if its call fails, or if the client does not show it
-// for `lost` Momentums. After a piece that needed more gas than an input has, it sends half as many blocks, and a tick
-// before a single one, since the root's steps in an input come before its blocks. Each piece that fits lets it send twice
-// as many again.
+// for `lost` Momentums.
+//
+// After a piece that needed more gas than an input has, it sends half as many blocks, and only after eight pieces that fit
+// twice as many again. Right before a single block that did not fit it sends a tick, since the root's steps in an input
+// come before its blocks. If the root has many steps to make, that is not enough, and it sends two ticks before the next
+// try, then four, and then eight. Whatever went out before it heard of a failure rests on the piece that failed, so it goes again,
+// and its own failure says nothing new.
 //
 // The caller supplies the reads, the decision and the submission, so the loop holds no keys and no network clients of its
 // own. It raises an alert when a condition that needs the operator begins, and clears it when it ends: the node is `behind`
@@ -20,10 +24,14 @@ import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relaye
 export const MOMENTUM_MS = 10_000
 // A receipt's status for a call that needed more gas than it had.
 export const OUT_OF_GAS = "OUT_OF_GAS"
-// The most blocks that a cap holds before it goes.
+// The most blocks that a cap holds before it goes, and how many pieces have to fit before it grows.
 const UNCAPPED = 8
+const FITTING = 8
+// The most ticks that go before a single block.
+const MOST_TICKS = 8
 
 export interface LightDecision {
+  // `behind` comes with a tick when the client's clock would stand.
   kind: "answer" | "follow" | "tick" | "wait" | "behind" | "disconnected"
   method: "relay" | "tick" | null
   reason: string
@@ -127,9 +135,13 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
   const pending = new Set<Promise<void>>()
   let refused: string | undefined
   let unsettled: string | undefined
-  // The most blocks of a piece after one needed too much gas, and 0 for a tick first, and whether that tick has gone.
+  // The most blocks of a piece after one needed too much gas, and 0 for a tick first. How many ticks go before a single
+  // block and how many of them are left, how many pieces have fitted since, and how many failures the loop has heard of.
   let cap: number | undefined
-  let ticked = false
+  let ticks = 0
+  let left = 0
+  let fitted = 0
+  let failures = 0
   while (!stopped()) {
     let pause = intervalMs
     try {
@@ -157,16 +169,22 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
         if (decision.height !== null && decision.last !== null) {
           sent = { height: decision.height + blocks, hash: decision.last, at: view.momentum }
         }
+        const heard = failures
+        // The block goes right after its tick, before the root has more steps to make.
+        if (cap === 0 && blocks === 0) {
+          left -= 1
+          if (left <= 0) cap = 1
+        }
         const settled = gas.then(
           (used) => {
             budget.spent.push({ at: now(), gas: used })
             unsettled = undefined
-            if (cap === 0 && blocks === 0) {
-              cap = 1
-              ticked = true
-            } else if (cap !== undefined && blocks > 0) {
-              cap = 2 * blocks >= UNCAPPED ? undefined : 2 * blocks
-              ticked = false
+            if (blocks === 0) return
+            ticks = 0
+            fitted += 1
+            if (cap !== undefined && fitted >= FITTING) {
+              cap = 2 * cap >= UNCAPPED ? undefined : 2 * cap
+              fitted = 0
             }
           },
           (error: unknown) => {
@@ -177,11 +195,16 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
             }
             // A refused call has used its gas as well.
             budget.spent.push({ at: now(), gas: error.gasUsed })
+            if (heard < failures) return
+            failures += 1
+            fitted = 0
             if (error.status === OUT_OF_GAS && blocks > 0) {
-              // One block that does not fit after a tick needs the operator.
-              if (blocks === 1 && ticked) refused = text(error)
               cap = Math.floor(blocks / 2)
-              ticked = false
+              if (blocks === 1) {
+                // One block that does not fit after so many ticks needs the operator.
+                if (ticks === MOST_TICKS) refused = text(error)
+                ticks = left = ticks === 0 ? 1 : Math.min(2 * ticks, MOST_TICKS)
+              }
             } else refused = text(error)
             sent = undefined
             unsettled = undefined

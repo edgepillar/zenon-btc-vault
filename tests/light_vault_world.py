@@ -43,8 +43,8 @@ BLOCK = 60
 INPUT_GAS = 2_000_000
 # After so many Momentums beside the state's delay a block that the client does not show counts as not sent.
 LOST = 60
-# The contract's error for a block that is not deep enough.
-TOO_EARLY = 7
+# The contract's errors for headers on a block that it does not know, and for a block that is not deep enough.
+UNKNOWN_PARENT, TOO_EARLY = 2, 7
 
 
 class LightVault(Vault):
@@ -57,6 +57,10 @@ class LightVault(Vault):
 
     def client(self):
         return Client({HEAD: self.leaf(HEAD)})
+
+    def call(self, *call, limit=INPUT_GAS, **more):
+        self.plasma_limit = limit
+        return super().call(*call, **more)
 
 
 class Node:
@@ -111,6 +115,9 @@ class Relayer:
         self.world, self.account, self.interval, self.latency = world, account, interval, latency
         self.lag, self.seen, self.gas, self.alerts = 0, 8, [], set()
         self.flying, self.sent, self.process = deque(), 0, None
+        # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
+        # after one.
+        self.limit, self.lost = world.random.choice([INPUT_GAS, INPUT_GAS, 1_300_000]), 0
 
     def start(self):
         options = {"intervalMs": 1_000 * MOMENTUM * self.interval, "lost": LOST + self.world.late,
@@ -138,10 +145,13 @@ class Relayer:
         world, now = self.world, self.world.now
         while self.flying and self.flying[0][0] <= now and not world.pause:
             _, number, method, arguments = self.flying.popleft()
-            receipt = world.call(self.account, method, arguments)
+            receipt = world.call(self.account, method, arguments, limit=self.limit)
             self.gas.append(receipt["gasUsed"])
-            # Also if somebody else was first with the same blocks.
-            assert receipt["status"] == "SUCCESS", receipt
+            if receipt["status"] != "SUCCESS":
+                # A piece that needs too much gas, or one after it, whose parent the client then does not know.
+                self.lost += 1
+                assert self.limit < INPUT_GAS, receipt
+                assert receipt["status"] == "OUT_OF_GAS" or receipt["abortCode"] == UNKNOWN_PARENT, receipt
             if number in self.own:
                 self.untold.append((now + world.late, {"id": number, **{key: receipt[key] for key in (
                     "status", "abortCode", "gasUsed")}}))
@@ -382,8 +392,7 @@ class World:
                 self.forged = True
                 # The relayer sees the public chain lead in its next round, and hands it over from the fork on. It can
                 # do nothing about a lead that ends before.
-                needs = self.late + self.relayer.interval + (self.relayer.latency + 1) * (
-                    2 + (branch.tip - height + 8) // RULES.steps)
+                needs = self.needed(client, branch.tip - height + 8)
                 late = [(client.clock - clock, clock - led) for clock, led in self.ahead
                         if client.clock - clock < DELAY and clock - led > needs]
                 self.note(f"the forger is paid at {client.clock}")
@@ -459,6 +468,16 @@ class World:
             self.attack()
         self.check()
 
+    def needed(self, client, blocks):
+        """How many Momentums the relayer needs at most to hand over so many blocks."""
+        relayer = self.relayer
+        look, piece = self.late + relayer.interval, relayer.latency + 1
+        if relayer.limit == INPUT_GAS:
+            return look + piece * (3 + blocks // RULES.steps)
+        # It has to hear of what did not fit, and then sends smaller pieces, and first the ticks that the root needs.
+        steps = max(0, client.tip.height - client.root.height - RULES.depth)
+        return 5 * look + piece * (8 + 2 * blocks + steps)
+
     def check(self):
         """While Settlement runs, the contract is on a lighter chain than the node's, or more than an input's blocks
         behind, for no longer than the relayer needs. Its clock never stands."""
@@ -473,8 +492,7 @@ class World:
                 continue
             if name not in self.off:
                 place = self.read(lambda client: shared(client, Node(self.public, self.seen)))
-                pieces = 1 + (self.seen - place.height) // RULES.steps
-                self.off[name] = 0, self.late + self.relayer.interval + (self.relayer.latency + 1) * (2 + pieces)
+                self.off[name] = 0, self.needed(client, self.seen - place.height)
             momentums, enough = self.off[name]
             assert momentums < enough, f"{momentums + 1} Momentums {name}"
             self.off[name] = momentums + 1, enough
@@ -553,7 +571,7 @@ def main():
         print(f"LIGHT world {seed}: a miner with {world.share}, a state {world.late} Momentums behind, "
               f"{world.pauses} pauses, {world.public.tip} blocks, "
               f"the {'forger' if world.forged else 'owner'} was paid, {len(gas)} calls of the relayer with "
-              f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas) / 1e6:.2f} M at most, "
+              f"{sum(gas) / 1e6 / days:.0f} M gas a day and {max(gas) / 1e6:.2f} M at most, {world.relayer.lost} of them lost, "
               f"{0 if helper is None else len(helper.gas)} calls of another, "
               f"off the node's chain for {world.longest} Momentums at most, {len(world.refunds)} refunds asked for, "
               f"{sum(held and not settled for held, settled in world.refunds)} too early, "

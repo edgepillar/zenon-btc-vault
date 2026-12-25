@@ -4,7 +4,7 @@
 // next step from them and the owner's Bitcoin node. A decision may ask for more values of the same batch, as the
 // relayer's does. spv-owner.ts takes the steps.
 import { createHash } from "node:crypto"
-import { python } from "./light-relayer-service.js"
+import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
 import {
   checkCommon, checkNode, isInteger, retried, type KeyConfig, type NodeConfig, type Snapshot, type VaultClient, type ZenonConfig,
 } from "./spv-client.js"
@@ -34,9 +34,6 @@ export interface LightRules {
   kept: number
   settled: { depth: number; delay: number }
 }
-
-// The least gas that every call of the vault fits, with the starting values of Zeno's next gas table.
-export const LIGHT_PLASMA_LIMIT = 2_000_000n
 
 export interface LightStep extends OwnerStep {
   step: "pay" | "register" | "wait" | "registered" | "refused" | "coinbase" | "refund" | "refunded" | "unknown"
