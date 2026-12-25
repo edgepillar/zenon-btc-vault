@@ -15,14 +15,26 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run, at `784795a`, passed on 25 December 2026 in 77 minutes once the
+The latest run, at `da4022b`, passed on 25 December 2026 in 77 minutes once the
+devnet was up. [`light-status.ts`](light-status.ts) looked at the vault three
+times, as somebody outside with a Bitcoin node and no key. Once the client was
+level with the node it found nothing wrong. While Settlement paused and Core's
+heavier branch waited for the relayer it named the pause, the other branch and
+the 13 blocks that the client lacked, and ended with an error. After the payout
+all was well again, and it said that the second deposit was authorized. Every
+call took the same gas as in the run before.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has them all. An
+attempt before this one stopped at the first look: the program's answer had a
+field with the name by which the decisions ask for a value.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51850745222/job/160302784084)
+
+The run before, at `784795a`, passed on the same day in 77 minutes once the
 devnet was up. After the second deposit the depositor's own program took the
 authorization of the payout, with 439,715 gas, which the flow had done before.
 Every call took the same gas as in the run before.
-[`light-devnet-receipt.json`](light-devnet-receipt.json) has them all.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51832919399/job/160245700053)
 
-The run before, at `b75dd24`, passed on the same day in 77 minutes once the
+Another one, at `b75dd24`, passed on the same day in 77 minutes once the
 devnet was up. It was the first to end with a payout. After the depositor had
 got the first deposit back, Core mined another payment to the vault.
 [`light-release.ts`](light-release.ts), the program of whoever holds the
