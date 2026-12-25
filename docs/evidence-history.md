@@ -753,6 +753,11 @@ depositor's own programs registered the deposit and got it back.
 [2026-12-25 light vault owner manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-owner.json) ·
 [2026-12-25 light vault owner checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-owner)
 
+A sixtieth added the log of the run in which both vaults followed mainnet's
+blocks up to that day.
+[2026-12-25 light vault mainnet manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-mainnet.json) ·
+[2026-12-25 light vault mainnet checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-mainnet)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

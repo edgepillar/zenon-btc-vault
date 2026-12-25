@@ -47,7 +47,7 @@ on:
           - historical
           - three-call
       mainnet_headers:
-        description: Play other mainnet blocks against the SPV vault, named by the first height, the hash of the block before and the number
+        description: Play other mainnet blocks against both vaults, named by the first height, the hash of the block before and the number
         default: ''
       first_world:
         description: Play only random worlds of the SPV vault and its relayer, from this number on
@@ -326,10 +326,12 @@ jobs:
           work="$(mktemp -d "$RUNNER_TEMP/spv-vault.XXXXXX")"
           spv=research/zeno-multi-asset-vault
           headers="$RUNNER_TEMP/mainnet-headers.bin"
-          if [[ -n "$MAINNET_HEADERS" && "$PART" == mainnet ]]; then
+          other=()
+          if [[ -n "$MAINNET_HEADERS" && ( "$PART" == mainnet || "$PART" == light ) ]]; then
             [[ "$MAINNET_HEADERS" =~ ^[1-9][0-9]{0,7}\ [0-9a-f]{64}\ [1-9][0-9]{3,5}$ ]]
             read -r first parent number <<< "$MAINNET_HEADERS"
             timeout 5m python3 -B -m vault_evidence.mainnet_headers "$first" "$parent" "$number" "$headers"
+            other=("$first")
           elif [[ "$PART" == mainnet || "$PART" == light ]]; then
             # The archive keeps the usual ones, whose difficulty changes.
             first=687456 number=24145 asset=17621056922-mainnet-headers.zip
@@ -341,7 +343,8 @@ jobs:
             unzip -p "$work/$asset" mainnet-headers.bin > "$headers"
           fi
           if [[ "$PART" == light ]]; then
-            timeout 30m bash "$spv/contract-light-client/check.sh" "$work" "$headers" 2>&1 | tee "$work/light.log"
+            timeout 30m bash "$spv/contract-light-client/check.sh" "$work" "$headers" "${other[@]}" 2>&1 |
+              tee "$work/light.log"
             test "$(grep -c 'test result: ok. 15 passed' "$work/light.log")" = 2
             grep '^GAS ' "$work/light.log"
             # A relayer's decisions against the same contract, with a miner who forges a refund. Always the same worlds.

@@ -85,6 +85,30 @@ contract's whole delay, the public chain never led for longer than the relayer
 needs to answer. The owner's calls go out when the decision says so, and the
 contract has to take them then.
 
+## Before a deployment
+
+1. Choose the rules in [`mainnet.rs`](src/mainnet.rs): how deep a block has to
+   be, and for how long, before a deposit, before a refund, and before the
+   client's root passes it. The
+   [prices of a forgery](../registrar-spv.md#a-vault-that-holds-a-light-client)
+   follow from them.
+2. Pin a recent block as the client's root. The module trusts it without a
+   proof, so take one that is at least a day old, from a node that you trust.
+   [`mainnet_headers.py`](../../../vault_evidence/mainnet_headers.py) fetches
+   the headers around it from public nodes and checks their work.
+   [`light_root.py`](../../../vault_evidence/light_root.py) reads the root's
+   constants from them and puts them into `mainnet.rs`.
+3. Build the module with [`check.sh`](check.sh), which also runs its tests. With
+   the headers and the first one's height it takes the block 1,844 above that
+   one as the root, and lets the module follow all the others up to today. Let
+   somebody else do the same and compare the hash of `btc_vault_light_mainnet`.
+4. Deploy it with the immutable policy. Its contract ID is part of every
+   funding, so nothing moves to another deployment later.
+5. Buy storage quota for it: up to 180 KB for the blocks above the root, some
+   630 KB for each year of kept hashes, and about 200 bytes for each deposit.
+6. Start [a relayer](#running-a-relayer) before the first deposit, and better
+   two by different people. The first call puts the client into the contract.
+
 ## Running a relayer
 
 [`light-relayer-service.ts`](../light-relayer-service.ts) is a program that
@@ -232,13 +256,14 @@ Momentums, 720 by default. Both programs have
 ## Running the tests
 
 ```sh
-bash check.sh path/to/work-directory [path/to/mainnet-headers.bin]
+bash check.sh path/to/work-directory [path/to/mainnet-headers.bin [first-height]]
 ```
 
 The script fetches Zeno's sources at the commits in
 [`upstream.sh`](../upstream.sh), and builds the contract and two executors: one
 with today's gas table, and one with the next one's
 [starting values](harness/next_gas_table.py) and 2 million gas for each call,
-which also cover the charge for the quota leaf after the call.
-Then it runs the tests on both. The second argument is a file of mainnet's
-headers from block 687,456 on, which CI takes from the evidence archive.
+which also cover the charge for the quota leaf after the call. Then it runs the
+tests on both. The second argument is a file of mainnet's headers from block
+687,456 on, which CI takes from the evidence archive. With other headers and the
+first one's height it pins a root among them.

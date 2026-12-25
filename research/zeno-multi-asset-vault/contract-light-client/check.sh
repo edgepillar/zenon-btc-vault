@@ -4,7 +4,9 @@
 # one with the starting values of Zeno's next gas table, where no call may use
 # more than the 2 million gas that an input gets there. With a file of mainnet's
 # headers from block 687,456 on, 80 bytes each, the contract also follows them.
-# Usage: check.sh <work-dir> [<mainnet headers>]
+# With other headers and the first one's height, the module for mainnet gets a
+# root among them, 1,844 blocks above the first.
+# Usage: check.sh <work-dir> [<mainnet headers> [<first height>]]
 set -euo pipefail
 
 work="$1"
@@ -17,6 +19,9 @@ if [[ $# -gt 1 ]]; then
   MAINNET_HEADERS="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
   export MAINNET_HEADERS
   ignored=(--include-ignored)
+fi
+if [[ $# -gt 2 ]]; then
+  export MAINNET_FIRST="$3"
 fi
 source "$research/upstream.sh"
 fetch_zeno "$work"
@@ -62,6 +67,10 @@ cp -R "$here" "$contract"
 # The tests read the probe's evidence and mine with the light client's miner.
 cp "$research/vault-spv-probe/fixture.txt" "$contract/fixture.txt"
 cp "$research/light-client/tests/common/mod.rs" "$contract/miner.rs"
+if [[ -n "${MAINNET_FIRST:-}" ]]; then
+  PYTHONPATH="$research/../.." python3 -B -m vault_evidence.light_root "$MAINNET_HEADERS" "$MAINNET_FIRST" \
+    "$((MAINNET_FIRST + 1844))" "$contract/src/mainnet.rs"
+fi
 sed -E 's#path = "../(light-client|vault-spv)"#path = "../../\1"#' "$here/Cargo.toml" > "$contract/Cargo.toml"
 cargo update --workspace --offline
 python3 -B - <<'PY'
