@@ -773,6 +773,11 @@ December 2026 with the relayers' documented configurations.
 [2026-12-25 relayer budgets manifest](manifests/evidence-archive-manifest-2026-12-25-relayer-budgets.json) ·
 [2026-12-25 relayer budgets checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-relayer-budgets)
 
+A sixty-fourth added the log of the devnet run in which Settlement pauses while
+a branch waits for the relayer's answer.
+[2026-12-25 light vault pause manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-pause.json) ·
+[2026-12-25 light vault pause checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-pause)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

@@ -1,5 +1,5 @@
 // Runs the loop of the light vault's relayer in the world of `light_vault_world.py`.
-import { ask as question, clock, load } from "./light_questions.mjs"
+import { ask as question, clock, domain, load } from "./light_questions.mjs"
 
 const { relayLight } = await load("light-relayer")
 const { RevertedCall } = await load("spv-relayer")
@@ -18,8 +18,8 @@ const ask = (op, fields) => question(op, fields, ({ shown }) => {
 const options = JSON.parse(process.argv[2])
 await relayLight({
   open: async () => {
-    const momentum = BigInt(await ask("open"))
-    return { momentum, read: (key) => ask("read", { key }) }
+    const { momentum, closed } = await ask("open")
+    return { momentum: BigInt(momentum), read: (key) => ask("read", { key }), ...domain(closed) }
   },
   decide: (values, momentum, last, sent, cap) => ask("decide", {
     values, momentum: Number(momentum), last: Number(last), sent: sent && [sent.height, sent.hash], cap,

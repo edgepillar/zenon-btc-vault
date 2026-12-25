@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { HEAD, relayLight, type LightDecision, type LightIO, type Sent } from "./light-relayer.js"
+import { HEAD, relayLight, type LightDecision, type LightIO, type LightView, type Sent } from "./light-relayer.js"
 import { parseLightConfig, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
@@ -26,7 +26,8 @@ function piece(kind: "answer" | "follow", from: number, to: number): LightDecisi
 async function rounds(
   decisions: (LightDecision | Error)[],
   options: {
-    limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]; during?(round: number): void
+    limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]
+    closed?: LightView["closed"][]; during?(round: number): void
   } = {},
 ) {
   const events: string[] = []
@@ -37,7 +38,10 @@ async function rounds(
     open: async () => {
       momentum += 10n
       const storageLeft = options.storage?.shift()
-      return { momentum, read: async () => "", ...(storageLeft === undefined ? {} : { storageLeft }) }
+      const closed = options.closed?.shift()
+      return {
+        momentum, read: async () => "", ...(storageLeft === undefined ? {} : { storageLeft }), ...(closed === undefined ? {} : { closed }),
+      }
     },
     decide: async (_values, _momentum, last, sent, cap) => {
       known.push({ last, sent, cap })
@@ -97,6 +101,16 @@ test("a refused call raises an alert", async () => {
   // The loop forgets what a refused call has sent.
   assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, undefined, undefined, 34, 34])
   assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 100])
+})
+
+test("it sends nothing while Settlement takes no calls, and goes on once the pause ends", async () => {
+  const reason = "a pause"
+  const { events, known } = await rounds(
+    [piece("follow", 30, 34), piece("answer", 30, 34), decision("wait", { wakeAt: 131 }), decision("tick"), decision("wait")],
+    { closed: [{ reason }, { reason, until: 122n }, { reason, until: 200n }] },
+  )
+  assert.deepEqual(events, ["raised paused", "sleep 30000", "sleep 20000", "sleep 10000", "cleared paused", "tick", "sleep 1000"])
+  assert.deepEqual(known.map(({ sent }) => sent), [undefined, undefined, undefined, undefined, undefined])
 })
 
 test("a call that no batch holds raises an alert until one is settled", async () => {

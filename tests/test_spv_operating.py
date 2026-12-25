@@ -1,17 +1,31 @@
-"""Checks that the page for whoever runs the SPV vault knows every alert, and that its configurations fit."""
+"""Checks that the page for whoever runs the SPV vault knows every alert, and that the programs take the configurations
+on that page and on the light vault's."""
 
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
-PAGE = (VAULT / "spv-operating.md").read_text(encoding="utf-8")
-RELAYER, DEPOSIT, REFUND = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", PAGE, re.S))
+PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
+                    for name in ("spv-operating.md", "contract-light-client/README.md"))
+RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND = (
+    json.loads(block) for page in (PAGE, LIGHT_PAGE) for block in re.findall(r"```json\n(.*?)```", page, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
-                     "spv-refund.ts")}
+                     "spv-refund.ts", "light-relayer-service.ts", "light-owner.ts", "light-deposit.ts",
+                     "light-refund.ts")}
+# Each configuration, its program with the function that checks it, its interface, and that of the vault's parameters.
+SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("parameters", "VaultParameters")),
+         (DEPOSIT, "spv-deposit", "parseConfig", "DepositConfig", ("parameters", "DepositParameters")),
+         (REFUND, "spv-refund", "parseConfig", "RefundConfig", ("parameters", "RefundParameters")),
+         (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", ("rules", "ClientRules")),
+         (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", ("rules", "LightRules")),
+         (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")))
 
 
 def fields(interface):
@@ -40,20 +54,52 @@ class OperatingTests(unittest.TestCase):
         rows = re.findall(r"^\| (`.*?`) \|", PAGE.split("## What each alert asks for")[1], re.M)
         self.assertEqual(sorted(key for row in rows for key in re.findall(r"`([\w-]+)`", row)), sorted(raised))
 
-    def test_its_configurations_have_the_programs_fields(self):
-        for config, interface, parameters in ((RELAYER, "ServiceConfig", "VaultParameters"),
-                                              (DEPOSIT, "DepositConfig", "DepositParameters"),
-                                              (REFUND, "RefundConfig", "RefundParameters")):
+    def test_the_light_vaults_page_says_what_to_do_about_every_alert(self):
+        relayer = (VAULT / "light-relayer.ts").read_text(encoding="utf-8")
+        decision = (ROOT / "vault_evidence/light_relayer.py").read_text(encoding="utf-8")
+        raised = set(re.findall(r"await set\(\"([\w-]+)\"", relayer))
+        raised |= {f"node-1-{what}" for what in re.findall(r"alerts\[f\"node-\{number\}-(\w+)\"\]", decision)}
+        self.assertIn('for (const kind of ["behind", "disconnected"] as const) await set(kind,', relayer)
+        raised |= {"behind", "disconnected", "unit-failed"}
+        rows = re.findall(r"^\| (`.*?`) \|", LIGHT_PAGE.split("| Alert |")[1].split("\n\n")[0], re.M)
+        self.assertEqual(sorted(key for row in rows for key in re.findall(r"`([\w-]+)`", row)), sorted(raised))
+
+    def test_the_configurations_have_the_programs_fields(self):
+        for config, _, _, interface, (parameters, of_vault) in SHOWN:
             self.fits(config, interface)
             self.fits(config["zenon"], "ZenonConfig")
             self.fits(config["key"], "KeyConfig")
-            self.fits(config["vault"]["parameters"], parameters)
+            self.fits(config["vault"][parameters], of_vault)
             self.assertRegex(config["key"]["address"], r"^z1[0-9a-z]{38}$")
             self.assertRegex(config["vault"]["contract"], r"^[0-9a-f]{64}$")
-        for node in (*RELAYER["bitcoin"], DEPOSIT["bitcoin"], REFUND["bitcoin"]):
-            self.fits(node, "NodeConfig")
-        for txid in (REFUND["deposit"]["txid"], *REFUND["refunds"]):
-            self.assertRegex(txid, r"^[0-9a-f]{64}$")
+            nodes = config["bitcoin"]
+            for node in nodes if isinstance(nodes, list) else [nodes]:
+                self.fits(node, "NodeConfig")
+        for refund in (REFUND, LIGHT_REFUND):
+            for txid in (refund["deposit"]["txid"], *refund["deposit"].get("refunds", refund.get("refunds"))):
+                self.assertRegex(txid, r"^[0-9a-f]{64}$")
+
+    @unittest.skipUnless(shutil.which("node") or os.environ.get("CI"), "Node.js runs the programs")
+    def test_the_programs_take_the_configurations(self):
+        asked = [(program, check, config) for config, program, check, *_ in SHOWN]
+        # Without a node each program complains.
+        asked += [(program, check, {**config, "bitcoin": None}) for program, check, config in asked]
+        found = json.loads(subprocess.run(
+            ["node", "--no-warnings", str(Path(__file__).with_name("shown_configurations.mjs")), json.dumps(asked)],
+            check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout)
+        self.assertEqual(found[:len(SHOWN)], [None] * len(SHOWN))
+        self.assertNotIn(None, found[len(SHOWN):])
+
+    def test_the_light_vaults_page_has_the_rules_of_its_module(self):
+        source = (VAULT / "contract-light-client/src/mainnet.rs").read_text(encoding="utf-8")
+        rules, funding = (
+            {name: int(value.replace("_", "")) for name, value in re.findall(r"^    (\w+): ([\d_]+),$", body, re.M)}
+            for body in re.findall(r"^pub const (?:RULES|FUNDING): \w+ = \w+ \{\n(.*?)^\};", source, re.M | re.S))
+        self.assertIn("pub const REFUND: Settled = FUNDING;", source)
+        self.assertEqual(LIGHT_RELAYER["vault"]["rules"],
+                         {name: rules[name] for name in ("depth", "patience", "steps")})
+        for config in (LIGHT_DEPOSIT, LIGHT_REFUND):
+            self.assertEqual(config["vault"]["rules"], {"kept": rules["kept"], "settled": funding})
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
         for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):

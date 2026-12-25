@@ -5,10 +5,11 @@
 // light-relayer-service.ts, runs as a process of its own with an account of its own. It puts the client into the contract,
 // hands the headers over piece by piece and keeps the client's clock running. The depositor's own program,
 // light-deposit.ts, says what to pay and registers the deposit once the client has settled the funding, and the depositor
-// takes the one authorization. Then the relayer is killed and started again, and Core mines a heavier branch that confirms
-// the refund one block later. The relayer answers with it, and the refund's old proof stops working. The depositor's other
-// program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the deposit back. The
-// withdrawal is relayed, released and received on L1.
+// takes the one authorization. Then the relayer is killed, Core mines a heavier branch that confirms the refund one block
+// later, and Settlement's administrator pauses the domain. The relayer starts again, tells its operator of the pause and
+// sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
+// depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
+// deposit back. The withdrawal is relayed, released and received on L1.
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -18,7 +19,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { promisify } from "node:util"
 import { contractId, parseInterface, prepareCall, prepareDeploy, sha3, type ReceiptResult, type Tag } from "zeno-client"
-import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, type KeyPair } from "znn-typescript-sdk"
+import { AccountBlockTemplate, Hash, KeyFile, KeyStore, ZNN_ZTS, settlement, type KeyPair } from "znn-typescript-sdk"
 import {
   ACCOUNTS, CHAIN_ID, DOMAIN_ID, FUSE_QSR, GATEWAY_URL, MNEMONIC, NODE_URL, RUNTIME_CONFIG, keyPair, sendAndWait, waitFor,
 } from "../src/devnet.js"
@@ -360,11 +361,18 @@ async function lightVault(ctx: Ctx) {
     assert.deepEqual(await running.end("SIGKILL"), [null, "SIGKILL"])
     const fork = await mine<{ tip: number }>("fork")
     assert.equal(fork.tip, 120)
+    // Settlement's administrator pauses the domain before the relayer is back. The relayer tells its operator, keeps the
+    // whole answer to the branch back, and sends it once the pause is over.
+    const setPause = (active: boolean) =>
+      send(keyPair("admin"), api.pause(DOMAIN_ID, false, settlement.PauseScope.PAUSE_SUBMIT, active))
+    await setPause(true)
     const before = rounds.length
+    const answers = () => rounds.slice(before).filter(({ kind }) => kind === "answer")
     running = startRelayer()
+    await waitFor("the relayer to wait for the end of the pause", 600_000, async () => answers().length >= 3 ? true : undefined)
+    await setPause(false)
     await waitForTip(fork.tip)
-    const answers = rounds.slice(before).filter(({ kind }) => kind === "answer")
-    assert.deepEqual(answers[0]?.blocks?.[0], main.refundHeight)
+    assert.deepEqual(answers().slice(0, 3).map(({ blocks }) => blocks?.[0]), Array(3).fill(main.refundHeight))
     const refunding = await prove(main.refundTxidRpc, "--witness")
     assert.equal(refunding.height, main.refundHeight + 1)
     const refund = (evidence: string): Args => [...outpoint, Buffer.from(evidence, "hex")]
@@ -412,9 +420,11 @@ async function lightVault(ctx: Ctx) {
     running = undefined
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
     const raised = (await readFile(alerts, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
-    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed"])
+    assert.deepEqual([...new Set(raised.map(({ key }) => key))].filter((key) => key !== "failed"), ["node-1-failed", "paused"])
+    const states = (alert: string) => raised.filter(({ key }) => key === alert).map(({ state }) => state)
     // The relayer's second process says it again, and it stays so.
-    assert.deepEqual(raised.filter(({ key }) => key === "node-1-failed").map(({ state }) => state), ["raised", "raised"])
+    assert.deepEqual(states("node-1-failed"), ["raised", "raised"])
+    assert.deepEqual(states("paused"), ["raised", "cleared"])
     assert.ok(relayed.every(({ status }) => status === "SUCCESS"))
     // The root follows, and of the blocks that it has passed every eighth keeps its hash.
     const last = await head()
@@ -426,7 +436,9 @@ async function lightVault(ctx: Ctx) {
     const most = Math.max(...[...calls, ...owned, ...relayed].map(({ gasUsed }) => gasUsed))
     const receipt = {
       schema: "zenon-btc-vault/light-vault-devnet/v2", contract, codeHash: hex(sha3(wasm)), wasmBytes: wasm.length, chainId,
-      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most, answers: answers.length,
+      bitcoinCore: bitcoin.version, inputGas: Number(INPUT_GAS), dearestCall: most,
+      // A piece that waited for the end of the pause counts once.
+      answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
       root: last.root, tip: last.tip, clock: last.clock.toString(),
       refund: { height: refunding.height, sendHash: returned.hash.toString(), receiveHash: received.hash.toString() },
       calls, owned, relayed,

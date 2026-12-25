@@ -17,7 +17,7 @@ world.
 """
 
 import argparse
-from collections import deque
+from collections import Counter, deque
 from contextlib import redirect_stdout
 from io import StringIO
 import json
@@ -150,9 +150,11 @@ class Program:
     """A program of Node.js in one process after another. The world answers its questions, which takes time."""
 
     def __init__(self, world):
-        self.world, self.process = world, None
+        # How many processes have run in all.
+        self.world, self.process, self.starts = world, None, 0
 
     def begin(self, name, options):
+        self.starts += 1
         script = Path(__file__).with_name(f"light_{name}_loop.mjs")
         self.process = subprocess.Popen(["node", "--no-warnings", str(script), json.dumps(options)],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -211,12 +213,11 @@ class Owner(Program):
     def __init__(self, world, way, node, held):
         super().__init__(world)
         # The decision that the program asks, the depositor's node, and what the decision takes besides the state.
-        self.way, self.node, self.held, self.starts = way, node, held, 0
+        self.way, self.node, self.held = way, node, held
         self.key = light_owner.vault_key(world.vault.txid, 0).hex()
         self.calls, self.last, self.paid = [], None, False
 
     def start(self):
-        self.starts += 1
         self.begin("owner", {"key": self.key, "intervalMs": 1_000 * MOMENTUM * 3})
 
     def log(self, op, step, reason):
@@ -227,7 +228,7 @@ class Owner(Program):
         world = self.world
         if op == "open":
             yield 2
-            closed = {"closed": {"reason": "Settlement pauses", "short": False}} if world.pause else {}
+            closed = {"closed": world.closed and {**world.closed, "short": False}}
             return {"momentum": world.now, "head": self.proven(HEAD.hex()), "record": self.proven(self.key), **closed}
         if op == "read":
             return self.proven(asked["key"])
@@ -278,7 +279,9 @@ class Relayer(Program):
     def __init__(self, world, account, interval, latency):
         super().__init__(world)
         self.account, self.interval, self.latency = account, interval, latency
-        self.lag, self.seen, self.gas, self.alerts = 0, 8, [], set()
+        # How often it has raised each alert, and whether it knows that Settlement pauses.
+        self.alerts, self.closed = Counter(), None
+        self.lag, self.seen, self.gas = 0, 8, []
         self.flying, self.sent = deque(), 0
         # Some operators give a call so little gas that a full piece does not always fit. A tick does, and a block right
         # after one.
@@ -328,13 +331,15 @@ class Relayer(Program):
         world = self.world
         if op == "open":
             yield 1
-            return world.now
+            self.closed = world.closed
+            return {"momentum": world.now, "closed": self.closed}
         if op == "read":
             return self.proven(asked["key"])
         if op == "decide":
             yield 1
             return self.decide(**asked)
         if op == "submit":
+            assert self.closed is None, "The relayer calls although Settlement takes no calls"
             if world.pause:
                 raise RegtestError("Settlement takes no calls")
             arguments = b""
@@ -352,7 +357,7 @@ class Relayer(Program):
             yield asked["ms"] / 1_000
         else:
             assert op == "alert", op
-            self.alerts.add(asked["key"])
+            self.alerts[asked["key"]] += asked["state"] == "raised"
             world.note(f"alert {asked['state']} {asked['key']}: {asked['message'][:90]}")
         return None
 
@@ -422,7 +427,7 @@ class World(Domain):
         self.relayer = Relayer(self, RELAYER, self.random.choice([3, 6]), self.random.randint(1, 2))
         # The guarantee rests on the one relayer that is always up.
         self.helper = Relayer(self, SECOND, 4, 1) if self.random.random() < 0.3 else None
-        self.owner, self.pause, self.pauses, self.forged = None, 0, 0, False
+        self.owner, self.pause, self.until, self.pauses, self.forged = None, 0, 0, 0, False
         # For how long the contract has been off the node's chain, by how, and what is enough for the relayer.
         self.off = {}
         # The client's clock whenever the relayer's node had a heavier chain than the miner, and when that lead began.
@@ -436,6 +441,11 @@ class World(Domain):
     @property
     def seen(self):
         return self.relayer.seen
+
+    @property
+    def closed(self):
+        """What Settlement says of the domain in a pause."""
+        return {"reason": "a pause", "until": self.until} if self.pause else None
 
     def register(self):
         fixture, chain = self.fixture, self.public
@@ -562,6 +572,8 @@ class World(Domain):
             # A long one leaves the relayer many pieces to hand over.
             self.pause = random.randint(20, 200) if random.random() < 0.7 else random.randint(600, 1_800)
             self.pauses += 1
+            # Settlement says when the pause ends at the latest. Its administrator can lift it before.
+            self.until = self.now + self.pause + random.choice([0, 0, 50])
             self.note(f"Settlement pauses for {self.pause}")
         client = self.vault.client()
         if self.private is None or self.seen > self.private.tip:
@@ -670,8 +682,11 @@ def main():
             raise SystemExit(f"seed {seed}, a miner with {world.share} of the hashrate: {error}")
         finally:
             world.close()
-        # Nothing else than a pause or a private branch asks for its operator.
-        assert world.relayer.alerts <= {"behind", *["failed"] * bool(world.pauses)}, world.relayer.alerts
+        # Nothing else than a pause or a private branch asks for its operator. A call can still fail when a pause has
+        # just begun.
+        alerts = world.relayer.alerts
+        assert set(alerts) <= {"behind", "paused", "failed"} and alerts["failed"] <= world.pauses, alerts
+        assert alerts["paused"] < world.pauses + world.relayer.starts, alerts
         days = world.now / 8_640
         # An input for every few Momentums, as regtest's patience asks for, and not one in each.
         assert sum(world.relayer.gas) < 1_300e6 * days + 20e6, "The relayer sends more than it has to"

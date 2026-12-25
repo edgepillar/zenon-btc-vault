@@ -168,13 +168,31 @@ bytes of storage quota left it raises the `storage` alert. The client needs
 about 1.7 KB more a day, and 210 KB at once after a week's pause. A call that
 finds none fails, an answer to a branch too. Anyone can buy the vault more.
 
-An executor of its own, the alert command and a sign of life are set up, and its
-alerts read,
+Each of its calls fits one send, so it costs no ZNN. The longest has about 400
+bytes, for which the account needs some 30 fused QSR at the lowest price of
+plasma. QSR is not spent, and others can push that price up, so fuse many times
+as much. An account with less does proof of work for each call.
+
+An executor of its own, the alert command and a sign of life are set up
 [as for the other vault's relayer](../spv-operating.md#the-relayer). The same
 [systemd template](../spv-relayer@.service) runs it with a drop-in whose
-`ExecStart=` names `flows/light-relayer-service.ts`. `refused` is an alert of
-its own: the contract has turned down a call. Two relayers do not get in each
-other's way. A `relay` of blocks that the client has already is a `tick`.
+`ExecStart=` names `flows/light-relayer-service.ts`. Two relayers do not get in
+each other's way. A `relay` of blocks that the client has already is a `tick`.
+
+An alert is posted once when it begins and once when it ends.
+
+| Alert | What it says | What to do |
+| --- | --- | --- |
+| `behind` | The node is below the client's root, or the client follows a branch that the node's chain does not outweigh | See whether your nodes are up to date. If they are, somebody shows the client a private branch. The relayer answers as soon as the public chain has more work, so keep it running |
+| `disconnected` | No node's chain holds the client's root | Compare the root with other nodes. If yours are wrong, repair them. If the client is, it follows another branch for good, and nobody should deposit any more |
+| `node-1-failed`, `node-1-below`, `node-1-disconnected`, `node-1-branch`, `node-1-lagging` | One of several nodes is down, short, on another chain, or behind | Repair it. The relayer goes on with the others |
+| `budget` | The day's gas is used up | See what used it. If the calls were normal, raise `gasPerDay` |
+| `storage` | The vault has less storage quota left than `storageAlert` | Buy quota for the vault. Anyone can |
+| `paused` | Settlement takes no calls | Nothing helps but waiting. Make sure that the relayer runs when the pause ends |
+| `unsettled` | No batch has held a call for long | The domain's executor is down or late. The relayer sends the blocks again after `lost` Momentums |
+| `refused` | The contract has turned down a call | Read the reason. The relayer reads the client again and goes on. If the alert comes back each time, `rules` are not the module's, or the vault has no storage quota left |
+| `failed` | A round failed, with the reason | The relayer tries again after its interval. If it stays, read the reason |
+| `unit-failed` | systemd has given up on the service | Exit status 78 means its configuration, key or budget file. The relayer does nothing until somebody starts it again |
 
 ## A deposit and its refund
 
