@@ -20,9 +20,9 @@ import json
 from pathlib import Path
 import sys
 
-from regtest import BitcoinRPC, RegtestError, require
+from regtest import BitcoinRPC, RegtestError
 from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED, Vault, vault_key
-from vault_evidence.light_relayer import HEAD, Client, Missing, Node, shared
+from vault_evidence.light_relayer import Client, Missing, Node, shared
 from vault_evidence.spv_owner import hash_of, known
 
 STATES = {REGISTERED: "registered", AUTHORIZED: "authorized", REFUNDED: "refunded"}
@@ -61,7 +61,6 @@ def main():
     values = {bytes.fromhex(key): known(value, bytes.fromhex) for key, value in asked["values"].items()}
     txid, state = known(asked.get("txid"), lambda shown: hash_of(shown)[::-1]), None
     try:
-        require(values.get(HEAD, b"") is not None, "The vault holds no light client yet")
         client = Client(values)
         if txid is not None:
             record = client.value(vault_key(txid, 0))

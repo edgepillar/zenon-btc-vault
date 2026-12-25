@@ -44,6 +44,7 @@ class StatusTests(unittest.TestCase):
 
     def test_it_names_a_client_that_lags_or_that_nobody_calls(self):
         chain = grow(GENESIS, 30)
+        self.assertEqual(look(held_by(chain), grow(chain, 3), momentum=60)[1], {})
         seen, findings = look(held_by(chain), grow(chain, 4), momentum=61)
         self.assertEqual((seen["missing"], list(findings)), (4, ["silent", "behind"]))
         self.assertIn("for 61 Momentums", findings["silent"])
