@@ -236,10 +236,17 @@ async function runCommand(kind: "alert" | "heartbeat", command: string[], input:
 export class Heartbeat {
   private last = Number.NEGATIVE_INFINITY
   private running = false
-  constructor(
-    private readonly command: string[], private readonly everyMs: number, private readonly now: () => number = Date.now,
-    private readonly timeoutMs = ALERT_TIMEOUT_MS,
-  ) {}
+  private readonly command: string[]
+  private readonly everyMs: number
+  private readonly now: () => number
+  private readonly timeoutMs: number
+
+  constructor(command: string[], everyMs: number, now: () => number = Date.now, timeoutMs = ALERT_TIMEOUT_MS) {
+    this.command = command
+    this.everyMs = everyMs
+    this.now = now
+    this.timeoutMs = timeoutMs
+  }
 
   // Returns why the command failed, if it did.
   async beat(): Promise<string | undefined> {
@@ -265,7 +272,13 @@ export class Heartbeat {
 export class AlertOutbox {
   readonly pending: Alert[] = []
   dropped = 0
-  constructor(private readonly send: (alert: Alert) => Promise<void>, private readonly backlog = ALERT_BACKLOG) {}
+  private readonly send: (alert: Alert) => Promise<void>
+  private readonly backlog: number
+
+  constructor(send: (alert: Alert) => Promise<void>, backlog = ALERT_BACKLOG) {
+    this.send = send
+    this.backlog = backlog
+  }
 
   add(alert: Alert): void {
     this.pending.push(alert)

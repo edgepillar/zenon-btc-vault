@@ -267,6 +267,7 @@ export interface Attached {
 
 export class VaultClient {
   readonly zenon = Zenon.getInstance()
+  readonly options: ClientOptions
   // Whether the operator runs an executor beside this program.
   readonly beside: boolean
   private readonly contractId: Hash
@@ -274,7 +275,8 @@ export class VaultClient {
   private readonly account: AccountNode
   private readonly publisher: AccountPublisher
 
-  private constructor(readonly options: ClientOptions) {
+  private constructor(options: ClientOptions) {
+    this.options = options
     this.contractId = Hash.parse(options.contract)
     this.beside = options.zenon.executor !== undefined
     this.account = accountNode(this.zenon, options.key)

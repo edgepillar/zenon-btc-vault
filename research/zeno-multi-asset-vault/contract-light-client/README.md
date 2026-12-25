@@ -79,13 +79,13 @@ The fixture has [regtest's rules](src/regtest.rs). The feature `mainnet` has
      `every_cut_reads_the_same_coinbase`, `only_a_whole_coinbase_counts`,
      `a_witness_is_proven_under_the_coinbase_of_its_block`.
 
-In [random worlds](../../../tests/light_vault_world.py) a relayer's and an
-owner's decisions run against the contract, with a miner who forges a refund,
-pauses, a node that lags, a proven state that lies minutes behind, and now and
-then a second relayer. The forger is paid only where, during the contract's
-whole delay, the public chain never led for longer than the relayer needs to
-answer. The owner's calls go out when the decision says so, and the contract has
-to take them then.
+In [random worlds](../../../tests/light_vault_world.py) the loops and the
+decisions of a relayer and of an owner run against the contract, with a miner
+who forges a refund, pauses, a node that lags, a proven state that lies minutes
+behind, and now and then a second relayer. The forger is paid only where, during
+the contract's whole delay, the public chain never led for longer than the
+relayer needs to answer. The owner's calls go out when the decision says so, and
+the contract has to take them then.
 
 ## Before a deployment
 
