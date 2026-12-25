@@ -181,6 +181,12 @@ class NodeTests(unittest.TestCase):
         proofs = [node.prove(refunding.txid, 108, 100, *how) for how in ((False,), (True,), (True, True))]
         self.assertEqual([proof.count(coinbase) for proof in proofs], [1, 1, 0])
 
+    def test_an_output_that_the_mempool_spends_is_spent(self):
+        asked = []
+        node = light_owner.Node(SimpleNamespace(call=lambda *call: asked.append(call)))
+        self.assertFalse(node.unspent(FUNDING_TX, 1))
+        self.assertEqual(asked[-1], ("gettxout", FUNDING_TX[::-1].hex(), 1, True))
+
 
 class RecordTests(unittest.TestCase):
     def test_a_record_reads_as_the_contract_writes_it(self):

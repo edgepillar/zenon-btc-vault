@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { parseDepositConfig, type LightDepositConfig } from "./light-deposit.js"
 import { decided, recordKey } from "./light-owner.js"
 import { parseRefundConfig, type LightRefundConfig } from "./light-refund.js"
+import { parseReleaseConfig, type LightReleaseConfig } from "./light-release.js"
 import { ConfigError } from "./spv-client.js"
 
 const COMMON = {
@@ -54,9 +55,10 @@ test("both programs take a whole configuration and refuse a wrong one", () => {
 test("the contract's page shows a configuration of each program", async () => {
   // check-relayer.sh copies the page here.
   const page = await readFile(new URL("light-relayer.md", import.meta.url), "utf8")
-  const [, deposit, refund] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
+  const [, deposit, refund, release] = [...page.matchAll(/```json\n(.*?)```/gs)].map(([, shown]) => shown ?? "")
   assert.equal(parseDepositConfig(deposit ?? "").vault.rules?.csvDelay, 1_008)
   assert.equal(parseRefundConfig(refund ?? "").deposit.refunds.length, 1)
+  assert.equal(parseReleaseConfig(release ?? "").vault.rules?.csvDelay, 1_008)
 })
 
 test("a deposit names its module, network and terms", () => {
@@ -72,6 +74,26 @@ test("a deposit names its module, network and terms", () => {
     ].map((part) => ({ deposit: { ...deposit, ...part } })),
   ]) {
     assert.throws(() => parseDepositConfig(JSON.stringify({ ...DEPOSIT, ...change })), ConfigError, JSON.stringify(change))
+  }
+})
+
+test("a release names what the parties have agreed on, and needs no key", () => {
+  const { key: _, vault, ...rest } = DEPOSIT
+  const { contract, codeHash } = vault
+  const config: LightReleaseConfig = {
+    zenon: rest.zenon, network: rest.network, repository: rest.repository, bitcoin: rest.bitcoin, from: 979_000, intervalMs: 60_000,
+    vault: { contract, codeHash, interface: vault.interface, rules: { depth: 144, csvDelay: 1_008 } },
+    deposit: { ...DEPOSIT.deposit, owner: COMMON.key.address, txid: "cc".repeat(32) }, blocks: 144,
+  }
+  assert.deepEqual(parseReleaseConfig(JSON.stringify(config)), config)
+  for (const change of [
+    { zenon: undefined }, { bitcoin: undefined }, { network: "" }, { repository: "" }, { blocks: 0 }, { from: -1 }, { intervalMs: 0 },
+    ...[{ codeHash: "01" }, { rules: { depth: 0, csvDelay: 1_008 } }, { rules: { depth: 144, csvDelay: 65_536 } }]
+      .map((part) => ({ vault: { ...config.vault, ...part } })),
+    ...[{ owner: "z1" }, { asset: "BTC" }, { amount: 329 }, { recipient: "42" }, { txid: undefined }]
+      .map((part) => ({ deposit: { ...config.deposit, ...part } })),
+  ]) {
+    assert.throws(() => parseReleaseConfig(JSON.stringify({ ...config, ...change })), ConfigError, JSON.stringify(change))
   }
 })
 

@@ -176,18 +176,27 @@ export interface Openable {
   plasmaLimit: string
 }
 
-// Reads the configuration, the vault's interface and the key, and connects.
-export async function open<Config extends Openable>(path: string, parse: (text: string) => Config) {
-  const start = async () => {
-    try {
-      const config = parse(await readFile(path, "utf8"))
-      const iface = parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8")))
-      return { config, iface, key: await loadKey(config.key) }
-    } catch (error) {
-      throw error instanceof ConfigError ? error : new ConfigError(message(error))
-    }
+// What a program starts with. Any failure here is a ConfigError.
+async function start<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    throw error instanceof ConfigError ? error : new ConfigError(message(error))
   }
-  const { config, iface, key } = await start()
+}
+
+// Reads the configuration and the vault's interface.
+export async function prepare<Config extends Pick<Openable, "vault">>(path: string, parse: (text: string) => Config) {
+  return await start(async () => {
+    const config = parse(await readFile(path, "utf8"))
+    return { config, iface: parseInterface(JSON.parse(await readFile(config.vault.interface, "utf8"))) }
+  })
+}
+
+// The same with the key, and connects.
+export async function open<Config extends Openable>(path: string, parse: (text: string) => Config) {
+  const { config, iface } = await prepare(path, parse)
+  const key = await start(async () => await loadKey(config.key))
   const client = await VaultClient.connect({
     zenon: config.zenon, contract: config.vault.contract, iface, key, plasmaLimit: BigInt(config.plasmaLimit),
   })

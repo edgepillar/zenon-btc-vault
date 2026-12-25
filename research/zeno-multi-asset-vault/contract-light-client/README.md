@@ -10,7 +10,8 @@ It is a prototype that nobody has audited. The
 [design note](../registrar-spv.md#a-vault-that-holds-a-light-client) has the
 costs and compares it with the vault in [`contract-spv`](../contract-spv). It
 has [run on the devnet](../spv-devnet-runs.md#the-vault-on-a-light-client) with
-the relayer below.
+the programs below, and its client has followed the
+[public Signet](../spv-devnet-runs.md#on-the-public-signet).
 
 ## Its calls
 
@@ -19,7 +20,7 @@ the relayer below.
 | `relay` | Anyone | Hands over a few headers on top of any block that the client knows |
 | `tick` | Anyone | Keeps the client's clock running while no block comes |
 | `register` | Depositor | Takes the attached deposit, with the proof of the Bitcoin output |
-| `authorize` | Depositor | Issues the vault's one authorization |
+| `authorize` | Depositor | Issues the vault's one authorization, for a [payout](#a-payout) of the bitcoin |
 | `coinbase` | Depositor | Takes the coinbase of the refund's block in pieces, before a `refund` whose proof leaves it out |
 | `refund` | Depositor | Pays the deposit back, with the proof of the output's refund and its witness |
 
@@ -287,6 +288,48 @@ of the payment or the refund until the vault has taken its proof. No bitcoin and
 no deposit goes out once the client has had no input for `quiet` Momentums, 720
 by default. Both programs have [run on the
 devnet](../spv-devnet-runs.md#the-vault-on-a-light-client).
+
+## A payout
+
+The bitcoin can go to the agreed recipient while the depositor cannot take it
+back yet. Whoever holds the key of that cooperative release cannot take a payout
+back, so the holder has to look before signing.
+[`light-release.ts`](../light-release.ts) does that and signs nothing itself. It
+waits until the depositor has called `authorize` and Settlement has finalized
+the batch with that call. The holder's own Bitcoin node has to show the payment,
+as deep as the module asks and unspent. Then the program prints the output, the
+recipient and the first block that could hold a refund instead. It has no key
+and needs none:
+
+```json
+{
+  "zenon": { "node": "ws://127.0.0.1:35998", "gateway": "https://gateway.example", "chainId": 1, "domainId": 1 },
+  "vault": {
+    "contract": "abababababababababababababababababababababababababababababababab",
+    "codeHash": "0101010101010101010101010101010101010101010101010101010101010101",
+    "interface": "btc_vault_light_mainnet.interface.json",
+    "rules": { "depth": 144, "csvDelay": 1008 }
+  },
+  "network": "example",
+  "repository": "/opt/zenon-btc-vault",
+  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+  "deposit": {
+    "owner": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", "asset": "ZNN", "amount": 1250000,
+    "recipient": "4242424242424242424242424242424242424242424242424242424242424242",
+    "refundKey": "1111111111111111111111111111111111111111111111111111111111111111",
+    "cooperativeKey": "2222222222222222222222222222222222222222222222222222222222222222",
+    "txid": "3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  "blocks": 144, "from": 979000, "intervalMs": 60000
+}
+```
+
+`blocks` says how many of the coming blocks the payout has to have for itself,
+here a day of them. With fewer left the program ends with status 1, and the
+depositor takes the bitcoin back. The answer holds for the moment, so sign and
+send at once, or ask again. A payout that waits for its block after the CSV
+delay can still lose to a refund, so raise its fee in time.
+[`light_release.py`](../../../vault_evidence/light_release.py) decides.
 
 ## Known limits
 

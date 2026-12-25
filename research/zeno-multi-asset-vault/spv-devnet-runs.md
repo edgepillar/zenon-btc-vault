@@ -15,26 +15,37 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run at `e13d931` passed on 25 December 2026 in 58 minutes once the
+The latest run, at `b75dd24`, passed on 25 December 2026 in 77 minutes once the
+devnet was up. It was the first to end with a payout. After the depositor had
+got the first deposit back, Core mined another payment to the vault.
+[`light-release.ts`](light-release.ts), the program of whoever holds the
+cooperative key, watched from then on without a key of its own. It waited for
+the deposit and then for the depositor's authorization, and believed neither
+before Settlement had finalized its batch, which took some five minutes. Then it
+let the payout out: the payment lay in block 121, so a refund could not come
+before block 127. The cooperative key signed, and Core took the payout in block
+123. The second deposit took 746,414 gas. The relayer made 56 calls with
+41,817,000 gas and 1,179,580 for the dearest, as before.
+[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51820121090/job/160204883026)
+
+The run before, at `e13d931`, passed on the same day in 58 minutes once the
 devnet was up. After Core had mined the heavier branch, Settlement's
 administrator paused the domain, and only then did the flow start the relayer
 again. The relayer told its operator with the alert `paused` until which
 Momentum the pause could last, and kept its answer to the branch back for three
 rounds. The administrator lifted the pause early, and the relayer sent the
 answer in the next round, in two pieces. All calls took the same gas as in the
-run before, whose receipt is still the one kept here. This run's own names no
-answers, since the flow counted them wrongly, which is corrected. Its log shows
-both.
+run before.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51756228323/job/160000528161)
 
-The run before, at `ab7bcc4`, passed on the same day in 58 minutes once the
+Another one, at `ab7bcc4`, passed on the same day in 58 minutes once the
 devnet was up. The first of the relayer's two Bitcoin nodes did not answer. It
 followed the second one, and each of its two processes told its operator with
 the alert `node-1-failed`. It raised no other alert. Its loop had changed for
 calls that need more gas than an input has, but every call took the same gas as
 in the run before: 45 calls of the relayer with 36,549,041 gas and 1,179,580 for
 the dearest, 745,643 for the deposit and 749,131 for the refund.
-[`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51741091262/job/159951939382)
 
 An earlier run, at `4403570`, passed on the same day in 58 minutes once the
@@ -93,6 +104,41 @@ longer for a batch. Two more failed before the one at `dc0c3dd`. In one the
 depositor's programs did their work, but the flow then followed the refund's
 receipt with a tool that has to see it from the start. In the other the devnet's
 own start stood still.
+
+### On the public Signet
+
+[`light-signet.ts`](light-signet.ts) runs the same vault on the devnet, while
+its client follows the public Signet through two Bitcoin nodes. The module has
+[short rules](contract-light-client/src/signet.rs) for that, and the relayer the
+configuration that the contract's page shows for mainnet.
+
+The first run, at `02e614e`, passed on 25 December 2026. It pinned block 336,713
+as the root, twelve below the tip, and built the module with it. The relayer put
+the client into the contract, and two minutes later it was level with the
+network. The depositor's program said what to pay, and the coins of the
+[Lane A pilots](../../docs/lane-a-signet-pilot.md) paid
+[422 sats](https://mempool.space/signet/tx/366be30105b7efa959669bee08a774ca9637444571fd7010fbd8834181b6a051)
+into the vault's output. Signet confirmed that in block 336,732 some 40 minutes
+later. Once the client had held the block two deep for 30 Momentums, the program
+registered the deposit with 1,048,660 gas. The depositor authorized a payout,
+but none came. In block 336,738, the first that the CSV delay of six blocks
+allows, the refund key took
+[the bitcoin back](https://mempool.space/signet/tx/2bfaf2ee59f74e467403e27893453ed7c2ff3fd427028bb72701c5aa1c3225f9).
+That block had to be four deep for 60 Momentums. Then the depositor's other
+program got the deposit back with 966,983 gas, and it was received on L1.
+
+While the run went on 13 blocks came. In the median Settlement held one in the
+client nine minutes after the node had it, and 15 minutes at most: the relayer
+lets blocks wait for each other until the client's clock would stand. It made 13
+calls with 9,476,494 gas and raised no alert.
+[`light-signet-receipt.json`](light-signet-receipt.json) has every call. An
+attempt before this one looked for the module in the wrong directory and stopped
+before it paid anything.
+[Run on Signet](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51816666212/job/160193861874)
+
+The run shows that the programs work with blocks that come when they come. It
+says nothing about the price of an attack, since Signet's blocks take so little
+work that anybody can forge them.
 
 ## On the newer sources
 

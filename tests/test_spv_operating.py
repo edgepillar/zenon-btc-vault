@@ -15,19 +15,20 @@ ROOT = Path(__file__).resolve().parents[1]
 VAULT = ROOT / "research/zeno-multi-asset-vault"
 PAGE, LIGHT_PAGE = ((VAULT / name).read_text(encoding="utf-8")
                     for name in ("spv-operating.md", "contract-light-client/README.md"))
-RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND = (
+RELAYER, DEPOSIT, REFUND, LIGHT_RELAYER, LIGHT_DEPOSIT, LIGHT_REFUND, LIGHT_RELEASE = (
     json.loads(block) for page in (PAGE, LIGHT_PAGE) for block in re.findall(r"```json\n(.*?)```", page, re.S))
 CODE = {name: (VAULT / name).read_text(encoding="utf-8")
         for name in ("spv-client.ts", "spv-relayer.ts", "spv-relayer-service.ts", "spv-owner.ts", "spv-deposit.ts",
                      "spv-refund.ts", "light-relayer-service.ts", "light-owner.ts", "light-deposit.ts",
-                     "light-refund.ts")}
+                     "light-refund.ts", "light-release.ts")}
 # Each configuration, its program with the function that checks it, its interface, and that of the vault's parameters.
 SHOWN = ((RELAYER, "spv-relayer-service", "parseConfig", "ServiceConfig", ("parameters", "VaultParameters")),
          (DEPOSIT, "spv-deposit", "parseConfig", "DepositConfig", ("parameters", "DepositParameters")),
          (REFUND, "spv-refund", "parseConfig", "RefundConfig", ("parameters", "RefundParameters")),
          (LIGHT_RELAYER, "light-relayer-service", "parseLightConfig", "LightServiceConfig", ("rules", "ClientRules")),
          (LIGHT_DEPOSIT, "light-deposit", "parseDepositConfig", "LightDepositConfig", ("rules", "LightRules")),
-         (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")))
+         (LIGHT_REFUND, "light-refund", "parseRefundConfig", "LightRefundConfig", ("rules", "LightRules")),
+         (LIGHT_RELEASE, "light-release", "parseReleaseConfig", "LightReleaseConfig", ("rules", "ReleaseRules")))
 
 
 def fields(interface):
@@ -70,9 +71,12 @@ class OperatingTests(unittest.TestCase):
         for config, _, _, interface, (parameters, of_vault) in SHOWN:
             self.fits(config, interface)
             self.fits(config["zenon"], "ZenonConfig")
-            self.fits(config["key"], "KeyConfig")
+            if config is LIGHT_RELEASE:
+                self.assertRegex(config["deposit"]["owner"], r"^z1[0-9a-z]{38}$")
+            else:
+                self.fits(config["key"], "KeyConfig")
+                self.assertRegex(config["key"]["address"], r"^z1[0-9a-z]{38}$")
             self.fits(config["vault"][parameters], of_vault)
-            self.assertRegex(config["key"]["address"], r"^z1[0-9a-z]{38}$")
             self.assertRegex(config["vault"]["contract"], r"^[0-9a-f]{64}$")
             nodes = config["bitcoin"]
             for node in nodes if isinstance(nodes, list) else [nodes]:
@@ -104,6 +108,10 @@ class OperatingTests(unittest.TestCase):
         settled = {"kept": rules["kept"], "settled": funding}
         self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"], {**settled, "csvDelay": int(csv_delay)})
         self.assertEqual(LIGHT_REFUND["vault"]["rules"], settled)
+        self.assertEqual(LIGHT_RELEASE["vault"]["rules"], {"depth": funding["depth"], "csvDelay": int(csv_delay)})
+        # The one who releases the bitcoin has agreed on what the depositor names.
+        self.assertEqual({**LIGHT_DEPOSIT["deposit"], "owner": LIGHT_DEPOSIT["key"]["address"],
+                          "txid": LIGHT_REFUND["deposit"]["txid"]}, LIGHT_RELEASE["deposit"])
 
     def test_the_signet_run_has_the_rules_of_its_module(self):
         source = (VAULT / "contract-light-client/src/signet.rs").read_text(encoding="utf-8")
@@ -117,7 +125,8 @@ class OperatingTests(unittest.TestCase):
         for line in (
                 f"relayer: {{ {shown({name: rules[name] for name in ('depth', 'patience', 'steps')})} }},",
                 f"deposit: {{ kept: KEPT, settled: {{ {shown(funding)} }}, csvDelay: {csv_delay} }},",
-                f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},"):
+                f"refund: {{ kept: KEPT, settled: {{ {shown(refund)} }} }},",
+                f"release: {{ depth: {funding['depth']}, csvDelay: {csv_delay} }},"):
             self.assertIn(line, run)
         self.assertIn(f"export const KEPT = {rules['kept']}\n", (VAULT / "light-flow.ts").read_text(encoding="utf-8"))
         self.assertEqual(int(csv_delay), signet_light_vault.CSV_DELAY)

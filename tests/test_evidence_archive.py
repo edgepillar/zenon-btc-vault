@@ -208,6 +208,12 @@ SUPPLEMENTS = {
     ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-25-light-vault-pause.json":
         ("d102d742ccd518a1e212e71cbd0051a06b9d9077836ccef82c3be1f7832966f7",
          "manifest-2026-12-25-light-vault-pause.json", "SHA256SUMS-2026-12-25-light-vault-pause"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-25-light-vault-payout.json":
+        ("1aa82a333e2a99739de03dd1b3ef6e6a8ea2667e2de08f337d5f100f6e8d15db",
+         "manifest-2026-12-25-light-vault-payout.json", "SHA256SUMS-2026-12-25-light-vault-payout"),
+    ROOT / "docs" / "manifests" / "evidence-archive-manifest-2026-12-25-light-vault-signet.json":
+        ("f8587b0172940771a770d134b7149a021c199e44928ce9bda6bd2f3dc67f5928",
+         "manifest-2026-12-25-light-vault-signet.json", "SHA256SUMS-2026-12-25-light-vault-signet"),
 }
 
 
