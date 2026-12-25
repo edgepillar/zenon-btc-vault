@@ -208,13 +208,18 @@ class Node:
         transaction = next(transaction for transaction in block.transactions if transaction.txid == txid)
         return txid, height, transaction, block.transactions[0].stripped
 
+    def unspent(self, txid, vout):
+        """Whether nothing has spent an output, in the chain or in the mempool."""
+        return bool(self.rpc.call("gettxout", txid[::-1].hex(), vout, True))
+
     def prove(self, txid, height, root, witness, apart=False):
         """The evidence for a transaction in the block at `height`, as the contract takes it while the client's root is
         at `root`."""
         return prove(self.rpc, txid, root, self.kept, witness, apart, height)[1]
 
 
-def _terms(named, csv_delay):
+def agreed(named, csv_delay):
+    """The terms of a deposit from a program's JSON."""
     terms = Terms(
         *(hash_of(named[key]) for key in ("chain", "contract")), bytes.fromhex(named["owner"]), hash_of(named["asset"]),
         named["amount"], *(hash_of(named[key]) for key in ("recipient", "refundKey", "cooperativeKey")), csv_delay)
@@ -249,7 +254,7 @@ def main():
         node = Node(BitcoinRPC(args.rpc_port, args.cookie), asked.get("from", 0), rules.get("kept", 8))
         momentum = asked["momentum"]
         if args.way == "deposit":
-            terms = _terms(asked["terms"], rules.get("csvDelay", CSV_DELAY))
+            terms = agreed(asked["terms"], rules.get("csvDelay", CSV_DELAY))
             step = deposit(client, record, node, terms, txid, momentum, asked.get("quiet", QUIET), settled)
             answer = {**step.to_json(), "outputKey": terms.output_key.hex(),
                       "payment": payment(node.rpc, terms) if step.step == "pay" else None}

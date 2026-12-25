@@ -5,12 +5,14 @@
 //
 // The relayer runs with the configuration that the contract's page shows for mainnet, but for the module's rules. The
 // depositor's program says what to pay, tests.signet_light_vault pays it with the pilot's coins, and the program
-// registers the deposit. The depositor takes the one authorization, but no payout comes. So the bitcoin goes back once
-// the CSV delay lets it, and the depositor's other program gets the deposit back.
+// registers the deposit. The depositor takes the one authorization. With LIGHT_SIGNET_WAY=payout light-release.ts, the
+// program of whoever holds the cooperative key, then says that the payout may go out, and that key sends it. Otherwise no
+// payout comes. So the bitcoin goes back once the CSV delay lets it, and the depositor's other program gets the deposit
+// back.
 //
 //   tsx light-signet.ts <module without its ending> <directory> <repository> <rpc port> <cookie> [<rpc port> <cookie>]
 //
-// The first node is the depositor's, and the relayer follows them all. LANE_A_SIGNET_FUNDING holds the coins' key, which
+// The first node is that of the two parties, and the relayer follows them all. LANE_A_SIGNET_FUNDING holds the coins' key, which
 // only the payments get.
 import assert from "node:assert/strict"
 import { writeFile } from "node:fs/promises"
@@ -26,12 +28,16 @@ const nodes: NodeConfig[] = []
 for (let at = 0; at < places.length; at += 2) nodes.push({ rpcPort: Number(places[at]), cookie: places[at + 1] })
 const { LANE_A_SIGNET_FUNDING: funding, ...environment } = process.env
 delete process.env.LANE_A_SIGNET_FUNDING
+const pays = process.env.LIGHT_SIGNET_WAY === "payout"
 
 const RULES = {
   relayer: { depth: 9, patience: 120, steps: 4 },
-  deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 6 },
+  deposit: { kept: KEPT, settled: { depth: 2, delay: 30 }, csvDelay: 12 },
   refund: { kept: KEPT, settled: { depth: 4, delay: 60 } },
+  release: { depth: 2, csvDelay: 12 },
 }
+// How many blocks the payout has to have for itself.
+const PAYOUT_BLOCKS = 3
 const RELAYER = { intervalMs: 60_000, lagAlert: 3, margin: 30, lost: 180, storageAlert: 16_384, gasPerDay: 500_000_000 }
 const STORAGE = 131_072n
 const LOOK_MS = 15_000
@@ -46,7 +52,7 @@ async function lightSignet(ctx: Ctx) {
     artifact, work, repo, storage: STORAGE, rules: RULES, relayer: { ...RELAYER, bitcoin: nodes },
     owner: { intervalMs: 30_000, from, bitcoin: node },
   })
-  const { contract, call, peek, startRelayer, runDeposit, paidBack } = vault
+  const { contract, call, peek, startRelayer, runDeposit, runRelease, paidBack } = vault
   const bitcoin = async <T>(command: string, ...args: string[]) => await python<T>(repo, [
     "tests.signet_light_vault", command, "--rpc-port", String(node.rpcPort), "--cookie", node.cookie, "--contract", contract, ...args,
   ], { ...environment, LANE_A_SIGNET_FUNDING: funding })
@@ -54,7 +60,9 @@ async function lightSignet(ctx: Ctx) {
   // The height of the block that holds an output which nobody has spent.
   const heightOf = async (txid: string) => {
     const tip = await bitcoinRpc<number>(node, "getblockcount")
-    return tip + 1 - (await bitcoinRpc<{ confirmations: number }>(node, "gettxout", txid, 0)).confirmations
+    const held = await bitcoinRpc<{ confirmations: number } | null>(node, "gettxout", txid, 0, false)
+    if (held === null) throw new Error(`No block holds an unspent output of ${txid}`)
+    return tip + 1 - held.confirmations
   }
 
   // When the node had each block, and when Settlement held the batch in which the client took it.
@@ -103,15 +111,29 @@ async function lightSignet(ctx: Ctx) {
     const reversed = Buffer.from(txid, "hex").reverse()
     await call(user, "authorize", [reversed, 0n, ZNN_ASSET.getBytes(), amount, Buffer.from(terms.recipient, "hex")])
 
-    // The payout does not come, so the refund key takes the bitcoin back as soon as it can.
-    let refund: { txid: string; sent: boolean; amount: number }
-    for (;;) {
-      refund = await bitcoin("refund", txid, String(terms.amount))
-      if (refund.sent) break
-      await sleep(60_000)
+    // The refund key takes the bitcoin back as soon as it can.
+    const refunded = async () => {
+      let refund: { txid: string; sent: boolean; amount: number }
+      for (;;) {
+        refund = await bitcoin("refund", txid, String(terms.amount))
+        if (refund.sent) break
+        await sleep(60_000)
+      }
+      console.log("LIGHT_SIGNET_REFUND", JSON.stringify(refund))
+      const back = await paidBack({ txid, refunds: [refund.txid] }, amount)
+      return { refund: { txid: refund.txid, sats: refund.amount, height: await heightOf(refund.txid), ...back } }
     }
-    console.log("LIGHT_SIGNET_REFUND", JSON.stringify(refund))
-    const back = await paidBack({ txid, refunds: [refund.txid] }, amount)
+    // The recipient is the pilot's own address, to which the cooperative key can pay at any time.
+    const paidOut = async () => {
+      const released = await runRelease("release.json", { ...deposit, txid }, PAYOUT_BLOCKS)
+      assert.deepEqual([released.ended, released.steps.at(-1)], [0, "release"])
+      const payout = await bitcoin<{ txid: string }>("sweep", txid)
+      console.log("LIGHT_SIGNET_PAYOUT", JSON.stringify({ ...payout, ...released.payout }))
+      const height = await waitFor("the payout's block", 90 * 60_000, async () => await heightOf(payout.txid))
+      assert.ok(height < (released.payout?.before ?? 0), "A refund could have come first")
+      return { payout: { txid: payout.txid, height, refundFrom: released.payout?.before } }
+    }
+    const end = pays ? await paidOut() : await refunded()
 
     done = true
     await watching
@@ -123,7 +145,7 @@ async function lightSignet(ctx: Ctx) {
     await saveReceipt(join(work, "light-vault-signet.json"), "LIGHT_VAULT_SIGNET", {
       schema: "zenon-btc-vault/light-vault-signet/v1", bitcoinCore: await bitcoinVersion(node), firstRoot: began.root,
       funding: { txid, sats: terms.amount, height: funded },
-      refund: { txid: refund.txid, sats: refund.amount, height: await heightOf(refund.txid), ...back },
+      ...end,
       // The blocks that came while the relayer ran, and how many seconds after the node the client had them.
       blocks: { count: waits.length, medianSeconds: waits[waits.length >> 1], mostSeconds: waits.at(-1) },
       alerts, ...receipt,

@@ -86,14 +86,15 @@ export const isText = (value: unknown): value is string => typeof value === "str
 export const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 
+// Where a program finds the vault, and what decides its steps.
+export interface PlaceConfig {
+  zenon: ZenonConfig
+  vault: { contract: string; interface: string; firstCheckpoint?: number }
+  repository: string
+}
+
 // Checks the parts of a configuration that every program has.
-export function checkCommon(
-  config: {
-    zenon: ZenonConfig; vault: { contract: string; interface: string; firstCheckpoint?: number }; key: KeyConfig; repository: string
-  },
-  fail: (message: string) => never,
-): void {
-  const { zenon, vault, key } = config
+export function checkPlace({ zenon, vault, repository }: PlaceConfig, fail: (message: string) => never): void {
   if (!zenon || !isText(zenon.node) || !isText(zenon.gateway)) fail("needs the Zenon node and gateway URLs")
   if (zenon.executor !== undefined && !isText(zenon.executor)) fail("needs the URL of the gateway beside its own executor")
   if (!isInteger(zenon.chainId, 1) || !isInteger(zenon.domainId, 0)) fail("needs a chain ID and a domain ID")
@@ -103,6 +104,13 @@ export function checkCommon(
   if (vault.firstCheckpoint !== undefined && !(isInteger(vault.firstCheckpoint, 0) && vault.firstCheckpoint <= 0xffff_ffff)) {
     fail("needs the height of the vault's first checkpoint as a whole number of blocks")
   }
+  if (!isText(repository)) fail("needs the repository")
+}
+
+// The same with the key of a program that calls the vault.
+export function checkCommon(config: PlaceConfig & { key: KeyConfig }, fail: (message: string) => never): void {
+  checkPlace(config, fail)
+  const { key } = config
   if (!key || !isText(key.file) || !isInteger(key.index, 0) || !/^z1[0-9a-z]{38}$/.test(key.address)) {
     fail("needs the key file, an account index and its address")
   }
@@ -114,7 +122,6 @@ export function checkCommon(
     /^[A-Za-z0-9_.@-]{1,255}$/.test(key.passwordCredential) && !/^\.\.?$/.test(key.passwordCredential))) {
     fail("needs a password credential's name, which cannot hold a slash")
   }
-  if (!isText(config.repository)) fail("needs the repository")
 }
 
 export function checkNode(node: NodeConfig, fail: (message: string) => never): void {
@@ -253,8 +260,9 @@ export interface ClientOptions {
   zenon: ZenonConfig
   contract: string
   iface: Interface
-  key: KeyPair
-  plasmaLimit: bigint
+  // A program without a key and a limit for its calls only reads.
+  key?: KeyPair
+  plasmaLimit?: bigint
   // Whether the caller cannot do without the domain's storage quotas.
   needsQuota?: boolean
 }
@@ -272,15 +280,22 @@ export class VaultClient {
   readonly beside: boolean
   private readonly contractId: Hash
   private readonly sources = new Map<Source["tag"], Source>()
-  private readonly account: AccountNode
-  private readonly publisher: AccountPublisher
+  private readonly signer?: { key: KeyPair; plasmaLimit: bigint; account: AccountNode; publisher: AccountPublisher }
 
   private constructor(options: ClientOptions) {
     this.options = options
     this.contractId = Hash.parse(options.contract)
     this.beside = options.zenon.executor !== undefined
-    this.account = accountNode(this.zenon, options.key)
-    this.publisher = new AccountPublisher(this.account, options.key, (what, poll) => this.settle(what, poll))
+    const { key, plasmaLimit } = options
+    if (key !== undefined && plasmaLimit !== undefined) {
+      const account = accountNode(this.zenon, key)
+      this.signer = { key, plasmaLimit, account, publisher: new AccountPublisher(account, key, (what, poll) => this.settle(what, poll)) }
+    }
+  }
+
+  private get caller() {
+    if (this.signer === undefined) throw new Error("This program has no key to call the vault with")
+    return this.signer
   }
 
   // Connects to the node and to one gateway at least. A program with an
@@ -335,11 +350,12 @@ export class VaultClient {
   // Opens the vault's storage at the newest batch of a source, which the first
   // leaf fixes. Every other read comes from that batch, so a call that the
   // executor includes between the reads cannot mix two states. A leaf is
-  // proven against the batch's root.
-  async snapshot(tag: Source["tag"], first: string): Promise<Snapshot> {
+  // proven against the batch's root. With `finalized` it is the newest batch that
+  // Settlement has finalized, from which it also pays withdrawals.
+  async snapshot(tag: Source["tag"] | "finalized", first: string): Promise<Snapshot> {
     const { contract, iface, zenon: { domainId } } = this.options
-    const { gateway, contracts } = await this.source(tag)
     const own = tag === "pending"
+    const { gateway, contracts } = await this.source(own ? tag : "latest")
     const read = async (name: string, keys: Args, at: Tag) => {
       const key = name.startsWith("0x") ? name.slice(2) : hex(zenoSelectorV1.storageKey(iface, name, keys))
       const { result, ...where } = proven(await retried(() => contracts.storage(contract, key, at)), 1, name, own)
@@ -403,13 +419,13 @@ export class VaultClient {
   // Publishes a block of the program's account and returns its hash once a
   // Momentum holds it.
   async publish(tx: AccountBlockTemplate): Promise<Hash> {
-    return await this.publisher.publish(tx)
+    return await this.caller.publisher.publish(tx)
   }
 
   // What the node asks for plasma at the moment, as a multiple of the lowest
   // price.
   async price(): Promise<number> {
-    const { asked, base } = await this.account.quote(this.template(new Uint8Array()))
+    const { asked, base } = await this.caller.account.quote(this.template(new Uint8Array()))
     return asked / base
   }
 
@@ -419,7 +435,8 @@ export class VaultClient {
   // chunks that it holds are the first ones, and a try after one that failed
   // sends only the rest. The finalize pays the payload's fee in ZNN.
   private async publishCall(data: Uint8Array, attached?: Attached): Promise<Hash> {
-    const { zenon: { domainId }, plasmaLimit, key } = this.options
+    const { domainId } = this.options.zenon
+    const { plasmaLimit, key } = this.caller
     const api = this.zenon.embedded.settlement
     if (data.length <= settlement.MaxCallPayload) {
       return await this.publish(api.callL2(domainId, this.contractId, plasmaLimit, data, attached?.token, attached?.amount))
@@ -441,7 +458,8 @@ export class VaultClient {
 
   // The template of a call that carries `data` in one send.
   template(data: Uint8Array): AccountBlockTemplate {
-    const { zenon: { domainId }, plasmaLimit } = this.options
+    const { domainId } = this.options.zenon
+    const { plasmaLimit } = this.caller
     return this.zenon.embedded.settlement.callL2(domainId, this.contractId, plasmaLimit, data)
   }
 
@@ -480,7 +498,8 @@ export class VaultClient {
   private async record(
     method: string, evidence: number, payload: number, hash: Hash, log: (record: CallRecord) => void,
   ): Promise<CallRecord> {
-    const { contract, key } = this.options
+    const { contract } = this.options
+    const { key } = this.caller
     const receipt = await this.receipt(hash)
     if (receipt.receipt.contractId !== contract) throw new Error(`The receipt of ${hash} is another contract's`)
     const record: CallRecord = {

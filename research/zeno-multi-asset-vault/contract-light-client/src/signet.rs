@@ -25,8 +25,9 @@ pub const REFUND: Settled = Settled {
     depth: 4,
     delay: 60,
 };
-/// How many blocks after the funding its depositor can take the bitcoin back.
-pub const CSV_DELAY: u16 = 6;
+/// How many blocks after the funding its depositor can take the bitcoin back. The
+/// deposit, its authorization and the end of the batch's delay take some six.
+pub const CSV_DELAY: u16 = 12;
 /// Block 336,700. The headers prove no work below it, so it counts from one.
 pub const ROOT: [u8; 80] = [
     0xfe, 0x79, 0xe9, 0xab, 0xb4, 0x09, 0x4f, 0x37, 0x86, 0x43, 0x19, 0x17, 0xec, 0x68, 0x4e, 0xc2,

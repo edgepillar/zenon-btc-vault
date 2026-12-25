@@ -21,6 +21,7 @@ import {
 import type { LightDepositConfig } from "./light-deposit.js"
 import { HEAD_KEY, type LightOwnerConfig, type LightRules } from "./light-owner.js"
 import type { LightRefundConfig } from "./light-refund.js"
+import type { LightReleaseConfig, ReleaseRules } from "./light-release.js"
 import type { LightRound } from "./light-relayer.js"
 import type { ClientRules, LightServiceConfig } from "./light-relayer-service.js"
 import { retried, type CallRecord as ProgramCall, type NodeConfig } from "./spv-client.js"
@@ -45,7 +46,7 @@ export interface FlowConfig {
   relayer: Pick<LightServiceConfig, "bitcoin" | "intervalMs" | "lagAlert" | "margin" | "lost" | "storageAlert"> & { gasPerDay: number }
   owner: Pick<LightOwnerConfig, "bitcoin" | "intervalMs" | "from">
   // The module's rules, if they are not regtest's.
-  rules?: { relayer: ClientRules; deposit: LightRules; refund: LightRules }
+  rules?: { relayer: ClientRules; deposit: LightRules; refund: LightRules; release: ReleaseRules }
 }
 
 interface CallRecord {
@@ -229,9 +230,11 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const alerts = async () =>
     (await readFile(raised, "utf8")).split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Alert)
 
-  // Runs one of the depositor's programs until it ends.
+  // Runs one of the depositor's programs, or that of whoever releases the bitcoin, until it ends.
   const owned: ProgramCall[] = []
-  const runOwner = async (program: "deposit" | "refund", name: string, own: LightDepositConfig | LightRefundConfig) => {
+  const runOwner = async (
+    program: "deposit" | "refund" | "release", name: string, own: LightDepositConfig | LightRefundConfig | LightReleaseConfig,
+  ) => {
     const child = spawn(process.execPath, ["--import", "tsx", `flows/light-${program}.ts`, await file(name, JSON.stringify(own))], {
       stdio: ["ignore", "pipe", "inherit"],
     })
@@ -242,16 +245,18 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
     const made: ProgramCall[] = []
     const steps: string[] = []
     let payment: { outputs: Record<string, string>[] } | undefined
+    let payout: { txid: string; vout: number; sats: number; script: string; address: string; before: number } | undefined
     for await (const line of createInterface({ input: child.stdout })) {
       console.log(line)
-      const { groups } = /^LIGHT_(?:DEPOSIT|REFUND)_(?<kind>CALL|STEP|PAYMENT) (?<body>.*)$/.exec(line) ?? {}
+      const { groups } = /^LIGHT_(?:DEPOSIT|REFUND|RELEASE)_(?<kind>CALL|STEP|PAYMENT|PAYOUT) (?<body>.*)$/.exec(line) ?? {}
       if (groups?.kind === "CALL") made.push(JSON.parse(groups.body) as ProgramCall)
       if (groups?.kind === "STEP") steps.push((JSON.parse(groups.body) as { step: string }).step)
       if (groups?.kind === "PAYMENT") payment = JSON.parse(groups.body) as typeof payment
+      if (groups?.kind === "PAYOUT") payout = JSON.parse(groups.body) as typeof payout
     }
     owned.push(...made)
     // It says why it waits, and then what it does.
-    return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment }
+    return { ended: await ended, made, steps: steps.filter((step) => step !== "wait"), payment, payout }
   }
   const own = { ...common, key: { ...keys, index: ACCOUNTS.user, address: user.address.toString() }, ...owner }
   const codeHash = hex(sha3(wasm))
@@ -261,6 +266,13 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
   const runRefund = async (name: string, deposit: LightRefundConfig["deposit"]) => await runOwner("refund", name, {
     ...own, vault: { ...own.vault, ...ruled(rules?.refund) }, deposit,
   })
+  // The one who releases the bitcoin has a node and no key of the vault's.
+  const runRelease = async (name: string, deposit: Omit<LightReleaseConfig["deposit"], "owner">, blocks: number) =>
+    await runOwner("release", name, {
+      zenon: common.zenon, vault: { ...common.vault, codeHash, ...ruled(rules?.release) }, network: "devnet", repository: repo,
+      bitcoin: owner.bitcoin, from: owner.from ?? 0, intervalMs: owner.intervalMs,
+      deposit: { ...deposit, owner: user.address.toString() }, blocks,
+    })
 
   // Lets the depositor's program get the deposit back, and follows it to the depositor's account on L1.
   const paidBack = async (deposit: LightRefundConfig["deposit"], amount: bigint) => {
@@ -307,7 +319,7 @@ export async function openVault(ctx: Ctx, { artifact, work, repo, storage, relay
       root, tip, clock: clock.toString(), calls, owned, relayed,
     }
   }
-  return { contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, paidBack, receipt }
+  return { contract, chainId, call, open, peek, head, startRelayer, alerts, relayed, rounds, runDeposit, runRelease, paidBack, receipt }
 }
 
 type Receipt = Awaited<ReturnType<Vault["receipt"]>>

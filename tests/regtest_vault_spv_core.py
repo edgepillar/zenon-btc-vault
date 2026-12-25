@@ -16,7 +16,9 @@ vault mines them between its contract calls, and `extend` mines further
 blocks on the fork. With another depositor they also mine a second output of
 the vault, one block after the first, and its refund, which only the fork
 confirms. `private` stands in for a miner's private branch above a height,
-and `public` makes the public chain active and heavier again.
+and `public` makes the public chain active and heavier again. `fund` mines
+another funding of the first vault on the fork, and `payout` the payment to its
+recipient, which the cooperative key signs.
 """
 
 import argparse
@@ -208,26 +210,39 @@ class Vault:
             ],
         )
 
+    def digest(self, spend, leaf=b""):
+        """The BIP 341 signature hash of a transaction that spends the vault's
+        output alone: epoch, SIGHASH_DEFAULT, version, lock time, the input and
+        output digests, and input 0. For the script path the leaf hash, key
+        version 0 and no OP_CODESEPARATOR follow."""
+        sha = lambda data: hashlib.sha256(data).digest()  # noqa: E731
+        (txid, vout, sequence, _), = spend.inputs
+        return tagged("TapSighash", (
+            b"\x00\x00" + (2).to_bytes(4, "little") + bytes(4)
+            + sha(txid + vout.to_bytes(4, "little")) + sha(VAULT_SATS.to_bytes(8, "little"))
+            + sha(var_bytes(self.script)) + sha(sequence.to_bytes(4, "little")) + sha(spend.outputs_bytes())
+            + (b"\x02" if leaf else b"\x00") + bytes(4) + leaf
+        ))
+
     def refund(self, funding):
         refund_output = taproot_output(lift_x(int.from_bytes(self.refund_key, "big")))
         refund = Transaction(
             [(funding.txid(), 0, CSV_DELAY, [])],
             [(VAULT_SATS - REFUND_FEE_SATS, b"\x51\x20" + xonly(refund_output))],
         )
-        sha = lambda data: hashlib.sha256(data).digest()  # noqa: E731
-        txid, vout, sequence, _ = refund.inputs[0]
-        # BIP 341 signature message: epoch, SIGHASH_DEFAULT, version, lock
-        # time, the input and output digests, a script-path spend of input 0,
-        # then the leaf hash, key version 0 and no OP_CODESEPARATOR.
-        message = (
-            b"\x00\x00" + (2).to_bytes(4, "little") + bytes(4)
-            + sha(txid + vout.to_bytes(4, "little")) + sha(VAULT_SATS.to_bytes(8, "little"))
-            + sha(var_bytes(self.script)) + sha(sequence.to_bytes(4, "little")) + sha(refund.outputs_bytes())
-            + b"\x02" + bytes(4) + self.leaf_hash + b"\x00" + b"\xff" * 4
-        )
-        signature = sign_schnorr(REFUND_SECRET, tagged("TapSighash", message))
-        refund.inputs[0] = (txid, vout, sequence, [signature, self.leaf, self.control])
+        signature = sign_schnorr(REFUND_SECRET, self.digest(refund, self.leaf_hash + b"\x00" + b"\xff" * 4))
+        refund.inputs[0] = (*refund.inputs[0][:3], [signature, self.leaf, self.control])
         return refund
+
+    def payout(self, funding_txid):
+        """Pays the recipient through the output's key path."""
+        payout = Transaction([(funding_txid, 0, 0xFFFFFFFD, [])],
+                             [(VAULT_SATS - REFUND_FEE_SATS, b"\x51\x20" + RECIPIENT)])
+        secret = COOPERATIVE_SECRET if self.internal[1] % 2 == 0 else CURVE_ORDER - COOPERATIVE_SECRET
+        tweak = int.from_bytes(tagged("TapTweak", xonly(self.internal) + self.leaf_hash), "big")
+        payout.inputs[0] = (*payout.inputs[0][:3], [
+            sign_schnorr((secret + tweak) % CURVE_ORDER, self.digest(payout))])
+        return payout
 
 
 def mine(rpc, address, height, transactions=(), branch=0):
@@ -374,6 +389,31 @@ def extend(rpc, blocks):
     return {"tip": rpc.call("getblockcount"), "block": contract_hash(block)}
 
 
+def mine_funding(rpc, vault):
+    """Mines another funding of the vault on the fork, and a block on it. The
+    vault takes a deposit for a block with one descendant."""
+    tip = rpc.call("getblockcount")
+    require(tip >= FORK_TIP, "Expected the fork's tip")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    # Its coinbase pays for nothing else here.
+    funding = vault.funding(coinbase_txid(rpc, rpc.call("getblockhash", 3)))
+    block = mine(rpc, address, tip + 1, [funding], branch=1)
+    require(contains(rpc, block, funding), "Expected the funding on the fork")
+    mine(rpc, address, tip + 2, branch=1)
+    return {"fundingTxidRpc": funding.txid()[::-1].hex(), "fundingHeight": tip + 1, "tip": tip + 2}
+
+
+def mine_payout(rpc, vault, funding_txid):
+    """Mines the payment to the vault's recipient."""
+    payout, tip = vault.payout(funding_txid), rpc.call("getblockcount")
+    checked, = rpc.call("testmempoolaccept", [payout.serialize().hex()])
+    require(checked["allowed"], f"Bitcoin Core refuses the payout: {checked.get('reject-reason')}")
+    address = rpc.call("decodescript", MINER_SCRIPT.hex())["address"]
+    block = mine(rpc, address, tip + 1, [payout], branch=1)
+    require(contains(rpc, block, payout), "Expected the payout in its block")
+    return {"payoutTxidRpc": payout.txid()[::-1].hex(), "payoutHeight": tip + 1, "tip": tip + 1}
+
+
 def mine_private(rpc, base, blocks):
     """Mines `blocks` blocks from `base` on a third branch, two seconds later
     than the main chain's at each height, after invalidating the active
@@ -410,14 +450,20 @@ def main():
     fixture.add_argument("datadir", type=Path)
     fixture.add_argument("bitcoind", type=Path)
     fixture.add_argument("output", type=Path)
-    for stage in ("main", "fork"):
-        live = commands.add_parser(stage, help=f"mine the {stage} branch on a running node")
+    for stage, about in (("main", "the main branch"), ("fork", "the fork branch"), ("fund", "another funding"),
+                         ("payout", "the payment to the recipient")):
+        live = commands.add_parser(stage, help=f"mine {about} on a running node")
         live.add_argument("--rpc-port", type=int, required=True)
         live.add_argument("--cookie", type=Path, required=True)
         live.add_argument("--chain-id", type=bytes.fromhex, required=True)
         live.add_argument("--depositor", type=bytes.fromhex, required=True)
         live.add_argument("--contract-id", type=bytes.fromhex, required=True)
-        live.add_argument("--other-depositor", type=bytes.fromhex, help="also mine this account's funding and refund")
+        if stage == "payout":
+            live.add_argument("--funding", type=bytes.fromhex, required=True,
+                              help="the funding's txid, as Core shows it")
+        elif stage != "fund":
+            live.add_argument("--other-depositor", type=bytes.fromhex,
+                              help="also mine this account's funding and refund")
     more = commands.add_parser("extend", help="mine more blocks on the fork on a running node")
     more.add_argument("--rpc-port", type=int, required=True)
     more.add_argument("--cookie", type=Path, required=True)
@@ -450,6 +496,12 @@ def main():
         print(json.dumps(restore_public(rpc, args.public, args.private, args.blocks)), flush=True)
         return
     vault = Vault(args.chain_id, args.depositor, args.contract_id)
+    if args.command == "fund":
+        print(json.dumps(mine_funding(rpc, vault)), flush=True)
+        return
+    if args.command == "payout":
+        print(json.dumps(mine_payout(rpc, vault, args.funding[::-1])), flush=True)
+        return
     other = None if args.other_depositor is None else Vault(args.chain_id, args.other_depositor, args.contract_id)
     print(json.dumps(mine_live(rpc, vault, args.command, other)), flush=True)
 

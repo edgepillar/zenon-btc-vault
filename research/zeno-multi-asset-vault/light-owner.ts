@@ -4,9 +4,11 @@
 // next step from them and the owner's Bitcoin node. A decision may ask for more values of the same batch, as the
 // relayer's does. spv-owner.ts takes the steps.
 import { createHash } from "node:crypto"
+import { chainId } from "zeno-client"
 import { LIGHT_PLASMA_LIMIT, python } from "./light-relayer-service.js"
 import {
-  checkCommon, checkNode, isInteger, retried, type KeyConfig, type NodeConfig, type Snapshot, type VaultClient, type ZenonConfig,
+  checkCommon, checkNode, ConfigError, isInteger, retried, type KeyConfig, type NodeConfig, type Snapshot, type VaultClient,
+  type ZenonConfig,
 } from "./spv-client.js"
 import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 
@@ -72,6 +74,18 @@ export function checkLightOwner(config: LightOwnerConfig, fail: (message: string
   }
   if (config.from !== undefined && !isInteger(config.from, 0)) fail("needs the height from which to look as a whole number")
   if (config.quiet !== undefined && !isInteger(config.quiet, 1)) fail("needs a number of Momentums without an input")
+}
+
+// The chain ID of the domain's network. The module has to be the one that the caller has reviewed, and nobody may be able
+// to change it.
+export async function checkModule(client: VaultClient, network: string, contract: string, codeHash: string): Promise<string> {
+  const chain = chainId(network).toString()
+  if (await client.chain() !== chain) throw new ConfigError(`The gateway's domain is not on the network ${network}`)
+  const module = await client.module()
+  if (module.codeHash !== codeHash || !module.immutable) {
+    throw new ConfigError(`The contract ${contract} has another module, or one that its owner can change`)
+  }
+  return chain
 }
 
 // Asks a decision until it has every value that it needs, which `read` fetches by key.

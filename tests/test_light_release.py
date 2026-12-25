@@ -1,0 +1,112 @@
+"""Checks when a payout from the vault on a light client may go out."""
+
+from contextlib import redirect_stdout
+from dataclasses import replace
+import io
+import json
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from regtest import RegtestError
+from tests.test_light_owner import FUNDING_TX, KEYS, PAID, TERMS, record
+from vault_evidence import light_release
+from vault_evidence.light_owner import AUTHORIZED, REFUNDED, REGISTERED
+from vault_evidence.light_release import decide
+
+# The payment lies in block 100, so a refund fits block 106.
+HEIGHT = 100
+
+
+class Node:
+    """A node at a height, with the payment in block 100 unless it is not `there`."""
+
+    def __init__(self, height, transaction=PAID, there=True, unspent=True):
+        self.height, self.transaction, self.there, self.left = height, transaction, there, unspent
+        self.rpc = SimpleNamespace(call=lambda method, script: {"address": f"address of {script}"})
+
+    def find(self, txids):
+        assert txids == [FUNDING_TX]
+        return (FUNDING_TX, HEIGHT, self.transaction, b"") if self.there else None
+
+    def unspent(self, txid, vout):
+        assert (txid, vout) == (FUNDING_TX, 0)
+        return self.left
+
+
+def step(node, held=record(AUTHORIZED), blocks=2, depth=2, terms=TERMS):
+    return decide(held, node, terms, FUNDING_TX, depth, blocks)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_releases_an_authorized_payout_while_only_it_fits_the_next_blocks(self):
+        found = step(Node(101))
+        self.assertEqual((found.step, found.before), ("release", 106))
+        self.assertIn("the next 4 blocks", found.reason)
+        # The next block is 104, and 104 and 105 are left.
+        self.assertEqual(step(Node(103)).step, "release")
+        for height, left in ((104, 1), (105, 0), (300, 0)):
+            late = step(Node(height))
+            self.assertEqual((late.step, late.before), ("late", 106))
+            self.assertIn(f"so {left} blocks are left", late.reason)
+
+    def test_waits_for_the_payment_the_deposit_and_its_authorization(self):
+        for found, reason in ((step(Node(101, there=False)), "does not hold the payment"),
+                              (step(Node(100)), "1 of 2 blocks deep"),
+                              (step(Node(101), None), "does not hold the deposit"),
+                              (step(Node(101), record(REGISTERED)), "has not authorized")):
+            self.assertEqual(found.step, "wait")
+            self.assertIn(reason, found.reason)
+        # No authorization that comes so late can help any more.
+        self.assertEqual(step(Node(104), None).step, "late")
+
+    def test_refuses_what_the_parties_have_not_agreed_on(self):
+        wrong = SimpleNamespace(outputs=[TERMS.outputs[0]])
+        self.assertEqual(step(Node(101, wrong)).step, "refused")
+        held = record(AUTHORIZED)
+        for change in ({"depositor": b"\x99" * 20}, {"payout": 49_999}, {"recipient": b"\x34" * 32},
+                       {"refund_key": KEYS[1]}):
+            self.assertEqual(step(Node(101), replace(held, **change)).step, "refused", change)
+
+    def test_ends_once_the_output_is_spent_or_the_deposit_is_back(self):
+        self.assertEqual(step(Node(101, unspent=False)).step, "over")
+        self.assertEqual(step(Node(101), record(REFUNDED)).step, "over")
+
+    def test_reads_what_it_is_asked_from_json(self):
+        held = record(AUTHORIZED)
+        kept = (held.depositor + held.asset + held.payout.to_bytes(8, "big") + held.recipient + held.refund_key
+                + bytes([held.state]) + (9).to_bytes(8, "big"))
+        asked = {
+            "record": kept.hex(), "txid": FUNDING_TX[::-1].hex(), "from": 90, "blocks": 2,
+            "terms": {
+                "chain": TERMS.chain.hex(), "contract": TERMS.contract.hex(), "owner": TERMS.owner.hex(),
+                "asset": TERMS.asset.hex(), "amount": TERMS.amount, "recipient": TERMS.recipient.hex(),
+                "refundKey": KEYS[0].hex(), "cooperativeKey": KEYS[1].hex()}}
+
+        def answer(node, **more):
+            argv = ["light_release", "--rpc-port", "8332", "--cookie", ".cookie"]
+            with mock.patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output, \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({**asked, **more}))), \
+                    mock.patch.object(light_release, "Node", lambda rpc, low: node):
+                light_release.main()
+            return json.loads(output.getvalue())
+
+        found = answer(Node(101))
+        self.assertEqual((found["step"], found["method"], found["before"]), ("release", None, 106))
+        script = f"5120{TERMS.recipient.hex()}"
+        self.assertEqual(found["payout"], {
+            "txid": FUNDING_TX[::-1].hex(), "vout": 0, "sats": TERMS.amount, "script": script,
+            "address": f"address of {script}"})
+        self.assertEqual((answer(Node(101), record=None)["step"], answer(Node(104))["payout"]), ("wait", None))
+        # With mainnet's rules the refund's output is another one, and so are the terms that the payment commits to.
+        mainnet = {"depth": 144, "csvDelay": 1_008}
+        self.assertEqual(answer(Node(300), rules=mainnet, blocks=144)["step"], "refused")
+        paid = SimpleNamespace(outputs=list(replace(TERMS, csv_delay=1_008).outputs))
+        self.assertEqual(answer(Node(300, paid), rules=mainnet, blocks=144)["before"], 1_108)
+        with self.assertRaisesRegex(RegtestError, "no time"):
+            answer(Node(101), blocks=4)
+
+
+if __name__ == "__main__":
+    unittest.main()

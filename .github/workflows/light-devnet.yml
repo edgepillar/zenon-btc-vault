@@ -14,6 +14,11 @@ on:
         type: choice
         options: [regtest, signet]
         default: regtest
+      way:
+        description: How the deposit on Signet ends. On regtest one ends either way
+        type: choice
+        options: [refund, payout]
+        default: refund
 
 permissions:
   contents: read
@@ -118,6 +123,7 @@ jobs:
         env:
           # The descriptor of the pilot's Signet coins, with their key.
           LANE_A_SIGNET_FUNDING: ${{ secrets.LANE_A_SIGNET_FUNDING }}
+          LIGHT_SIGNET_WAY: ${{ inputs.way }}
         run: |
           bash research/zeno-multi-asset-vault/run-spv-devnet.sh "$LIGHT_WORK" signet \
             38332 "$SIGNET_DATA/signet/.cookie" 38432 "$SIGNET_SECOND/signet/.cookie"

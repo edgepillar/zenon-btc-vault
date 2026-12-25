@@ -11,9 +11,8 @@
 // It ends with 0 once the vault holds the deposit, or before the transaction is there, once it has said what to pay.
 //
 //   tsx light-deposit.ts deposit.json
-import { chainId } from "zeno-client"
 import { QSR_ZTS, settlement, ZNN_ZTS } from "znn-typescript-sdk"
-import { checkLightOwner, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
+import { checkLightOwner, checkModule, lightIO, recordKey, type LightOwnerConfig, type LightState, type LightStep } from "./light-owner.js"
 import { ConfigError, isInteger, isText } from "./spv-client.js"
 import { follow, isHash, open, runProgram } from "./spv-owner.js"
 
@@ -74,12 +73,7 @@ const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex")
 async function main(configPath: string): Promise<void> {
   const { config, key, client } = await open(configPath, parseDepositConfig)
   const { vault: { contract, codeHash }, deposit } = config
-  const chain = chainId(config.network).toString()
-  if (await client.chain() !== chain) throw new ConfigError(`The gateway's domain is not on the network ${config.network}`)
-  const module = await client.module()
-  if (module.codeHash !== codeHash || !module.immutable) {
-    throw new ConfigError(`The contract ${contract} has another module, or one that its owner can change`)
-  }
+  const chain = await checkModule(client, config.network, contract, codeHash)
   const token = TOKENS[deposit.asset]
   const terms = {
     chain, contract, owner: hex(key.address.getBytes()), asset: settlement.assetIdFromZts(token).toString(),

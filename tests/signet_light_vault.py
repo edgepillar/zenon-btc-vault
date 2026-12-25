@@ -36,7 +36,7 @@ RULES, HEADERS = VAULT / "contract-light-client/src/signet.rs", VAULT / "vault-s
 # How far below the tip the root lies. The contract is ready some four blocks later.
 DEEP = 12
 # In signet.rs.
-CSV_DELAY = 6
+CSV_DELAY = 12
 # Sats for a virtual byte. Signet's blocks take a tenth, the least that nodes relay.
 FEERATE = 0.15
 # The most that a run locks, so that a rich purse keeps its change.

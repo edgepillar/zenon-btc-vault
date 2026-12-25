@@ -236,7 +236,7 @@ class Owner(Program):
             yield 1
             return self.ask(light_owner, ["light_owner", "--rpc-port", 0, "--cookie", "-", self.way],
                             {**asked, **self.held}, BitcoinRPC=lambda *_: None, Node=lambda *_: self.node(),
-                            _terms=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32)))
+                            agreed=lambda *_: SimpleNamespace(paid_by=lambda _: True, output_key=bytes(32)))
         if op == "wait":
             until = self.time + asked["ms"] / 1_000
             while self.time < until and (asked["at"] is None or world.now < asked["at"]):

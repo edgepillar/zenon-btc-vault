@@ -10,6 +10,10 @@
 // sends nothing. Once the pause is over it answers with the branch, and the refund's old proof stops working. The
 // depositor's other program, light-refund.ts, waits until the new branch has led for the contract's delay and gets the
 // deposit back. The withdrawal is relayed, released and received on L1.
+//
+// The depositor then hands a second deposit over for another payment, and this one is paid out. light-release.ts, the
+// program of whoever holds the cooperative key, waits until Settlement has finalized the depositor's authorization and
+// says that the payout may go out. The key signs it, and Core takes it before a refund could come.
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { mkdir } from "node:fs/promises"
@@ -27,6 +31,9 @@ const TOO_EARLY = 7
 const REGISTERED = 10
 const CLOSED = 13
 const BLOCK_NOT_IN_CHAIN = "06"
+// How many blocks after the funding the depositor can take the bitcoin back, and how many the payout has for itself.
+const CSV_DELAY = 6
+const PAYOUT_BLOCKS = 2
 // The storage of some 120 blocks with their proofs' heights, and the vault's record.
 const STORAGE = 131_072n
 // The relayer looks at its node every ten seconds and gives a call half an hour to show in the state. The devnet settles
@@ -92,16 +99,16 @@ async function lightVault(ctx: Ctx) {
     bitcoin.stop()
     throw error
   })
-  const { contract, chainId, call, open, peek, head, startRelayer, rounds, runDeposit, paidBack } = vault
+  const { contract, chainId, call, open, peek, head, startRelayer, rounds, runDeposit, runRelease, paidBack } = vault
   const level = (height: number) => {
     const key = Buffer.from("level/0000")
     key.writeUInt32BE(height, 6)
     return hex(key)
   }
   const node = ["--rpc-port", String(rpcPort), "--cookie", cookie]
-  const mine = async <T>(stage: "main" | "fork") => await python<T>(repo, [
+  const mine = async <T>(stage: "main" | "fork" | "fund" | "payout", ...more: string[]) => await python<T>(repo, [
     "tests.regtest_vault_spv_core", stage, ...node, "--chain-id", chainId, "--depositor", hex(user.address.getBytes()),
-    "--contract-id", contract,
+    "--contract-id", contract, ...more,
   ])
   const prove = async (txid: string, ...flags: string[]) => {
     const { root } = await head()
@@ -178,6 +185,24 @@ async function lightVault(ctx: Ctx) {
     const { evidence } = await prove(main.refundTxidRpc, "--witness")
     await call(user, "refund", refund(evidence), { abortCode: CLOSED })
 
+    const second = await mine<{ fundingTxidRpc: string; fundingHeight: number }>("fund")
+    const agreed = { ...terms, txid: second.fundingTxidRpc }
+    // The one who releases the bitcoin watches from the start, and lets nothing out before the authorization.
+    const releasing = runRelease("release.json", agreed, PAYOUT_BLOCKS)
+    const handedOverToo = await runDeposit("second.json", agreed)
+    assert.deepEqual([handedOverToo.ended, handedOverToo.steps], [0, ["register", "registered"]])
+    await call(user, "authorize", [
+      Buffer.from(second.fundingTxidRpc, "hex").reverse(), 0n, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex"),
+    ])
+    const released = await releasing
+    assert.deepEqual([released.ended, released.steps.at(-1), released.made], [0, "release", []])
+    const { before, ...allowed } = released.payout ?? {}
+    assert.deepEqual([before, allowed.txid, allowed.sats, allowed.script],
+      [second.fundingHeight + CSV_DELAY, second.fundingTxidRpc, main.payoutSats, `5120${main.recipient}`])
+    const paid = await mine<{ payoutTxidRpc: string; payoutHeight: number }>("payout", "--funding", second.fundingTxidRpc)
+    assert.ok(paid.payoutHeight + PAYOUT_BLOCKS <= second.fundingHeight + CSV_DELAY)
+    await waitForTip(paid.payoutHeight)
+
     assert.deepEqual(await running.end("SIGTERM"), [0, null])
     running = undefined
     // A read can fail for a moment while the gateway and the node are some batches apart. Nothing else went wrong.
@@ -196,10 +221,12 @@ async function lightVault(ctx: Ctx) {
     assert.equal((await read(level(kept)))?.length, 64)
     assert.equal(await read(level(kept - 1)), null)
     await saveReceipt(join(work, "light-vault-devnet.json"), "LIGHT_VAULT_DEVNET", {
-      schema: "zenon-btc-vault/light-vault-devnet/v2", bitcoinCore: bitcoin.version,
+      schema: "zenon-btc-vault/light-vault-devnet/v3", bitcoinCore: bitcoin.version,
       // A piece that waited for the end of the pause counts once.
       answers: new Set(answers().map(({ blocks }) => blocks?.[0])).size,
-      refund: { height: refunding.height, ...back }, ...await vault.receipt(),
+      refund: { height: refunding.height, ...back },
+      payout: { height: paid.payoutHeight, txid: paid.payoutTxidRpc, refundFrom: second.fundingHeight + CSV_DELAY },
+      ...await vault.receipt(),
     })
   } finally {
     await running?.end("SIGKILL")
