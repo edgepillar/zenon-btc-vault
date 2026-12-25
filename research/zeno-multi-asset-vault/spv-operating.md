@@ -32,7 +32,9 @@ is faster, a relayer's call may revert, and it goes on without an alert.
    [Mainnet parameters](registrar-spv.md#mainnet-parameters) says what each has
    to cover. The repository plays mainnet's own blocks against a vault that
    takes 1,700 headers in a call, with a checkpoint 576 blocks deep, a
-   checkpoint delay of 360 Momentums and a proposal life of 720.
+   checkpoint delay of 360 Momentums and a proposal life of 720. The fixture's
+   `CSV_DELAY` of six blocks is too short for a payout on mainnet. The
+   configurations below take a week, 1,008 blocks.
 2. Pin a recent block as the first checkpoint.
    [`checkpoint_pin.rs`](vault-spv/examples/checkpoint_pin.rs) derives the
    constants from the real headers. Take the height and the chain work from a

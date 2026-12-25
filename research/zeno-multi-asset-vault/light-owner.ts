@@ -13,7 +13,8 @@ import { waiter, type OwnerIO, type OwnerStep } from "./spv-owner.js"
 export interface LightOwnerConfig {
   zenon: ZenonConfig
   // rules are those of the contract's module that shape the owner's calls, the regtest fixture's by default: how many
-  // final blocks share a kept hash, and how deep and for how long a block has to have been.
+  // final blocks share a kept hash, how deep and for how long a block has to have been, and for a deposit how many blocks
+  // after its funding the owner alone can take the bitcoin back.
   vault: { contract: string; interface: string; rules?: LightRules }
   // The key of the account that the deposit belongs to.
   key: KeyConfig
@@ -33,6 +34,7 @@ export interface LightOwnerConfig {
 export interface LightRules {
   kept: number
   settled: { depth: number; delay: number }
+  csvDelay?: number
 }
 
 export interface LightStep extends OwnerStep {

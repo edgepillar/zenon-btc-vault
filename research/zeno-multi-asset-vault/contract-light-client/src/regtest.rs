@@ -24,6 +24,8 @@ pub const REFUND: Settled = Settled {
     depth: 7,
     delay: 60,
 };
+/// How many blocks after the funding its depositor can take the bitcoin back.
+pub const CSV_DELAY: u16 = 6;
 /// Regtest's genesis block, as `ChainPoint::to_bytes` writes it. A test checks it.
 pub const ROOT: [u8; 80] = [
     0x06, 0x22, 0x6e, 0x46, 0x11, 0x1a, 0x0b, 0x59, 0xca, 0xaf, 0x12, 0x60, 0x43, 0xeb, 0x5b, 0xbf,

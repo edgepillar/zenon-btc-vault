@@ -22,6 +22,9 @@ pub const FUNDING: Settled = Settled {
     delay: 2_160,
 };
 pub const REFUND: Settled = FUNDING;
+/// The depositor can take the bitcoin back a week after its funding. The deposit
+/// takes about 180 of these blocks, and the payout has to confirm in the others.
+pub const CSV_DELAY: u16 = 1_008;
 /// Block 689,300, 172 blocks before the difficulty fell by 27.9 percent. The
 /// headers prove no work below them, so it counts from one.
 pub const ROOT: [u8; 80] = [

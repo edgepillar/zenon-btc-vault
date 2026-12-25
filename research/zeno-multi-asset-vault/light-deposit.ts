@@ -53,8 +53,11 @@ export function parseDepositConfig(text: string): LightDepositConfig {
   const config = JSON.parse(text) as LightDepositConfig
   if (typeof config !== "object" || config === null) fail("is not an object")
   checkLightOwner(config, fail)
-  const { vault: { codeHash }, deposit } = config
+  const { vault: { codeHash, rules }, deposit } = config
   if (!isHash(codeHash)) fail("needs the hash of the vault's module")
+  if (rules !== undefined && !(isInteger(rules.csvDelay, 1) && rules.csvDelay <= 0xffff)) {
+    fail("needs the module's CSV delay beside its other rules, from 1 to 65,535 blocks")
+  }
   if (!isText(config.network)) fail("needs the name of the domain's network")
   if (!deposit || !Object.hasOwn(TOKENS, deposit.asset) || !isInteger(deposit.amount, 330)) {
     fail("needs the deposit's asset, ZNN or QSR, and its amount, at least 330 satoshis")

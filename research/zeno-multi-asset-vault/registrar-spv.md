@@ -502,6 +502,7 @@ seven blocks, as [Racing the delays](#racing-the-delays) shows.
 | Best-tip refresh | None | Relayers must present the public chain within the checkpoint delay of a proposal that it does not hold, and within the delivery delay once it is heavier than a best tip that it does not hold. The standing relayer does both. |
 | Refund depth | 7 | About 3.14 BTC per block against the value of a vault. At 144 blocks with a day's delay a forged refund takes a 45 percent pool about 64 days or 3,400 BTC. |
 | Funding depth | 2 | The reorganization depth, as Phase A notes. |
+| CSV delay | 6 blocks | The time from the funding's block to the confirmed payout: the deposit, its authorization, the payout's release and a time of high fees. After it the depositor can take the bitcoin back even if the payout is on its way. The examples take 1,008 blocks, a week. |
 | Delivery delay | 60 Momentums | At least one relayer refresh, so the public chain reaches the contract before delivery. A recent delivery also waits as long after each reorganization of the best tip, so a branch that a relayer overtook must hold the best tip for a whole delay again. It must also exceed the fallback delay, as the checkpoint delay must. A longer delay slows only refunds: at 24 hours a forged refund takes a 40 percent pool about 85 days or 10,000 BTC. |
 | Claim life | 120 Momentums | The delivery delay and the time in which an owner surely delivers. A recent delivery also waits after each move of the checkpoint and each reorganization, so the time must leave room between moves. An owner who comes later claims again. |
 | Most headers in a call | 370 | The depth, a full move, the blocks of a delay and the time for which the checkpoint may stand still, longer than the seven days of a submit pause. An input may use 100 million gas, enough for about 1,900 headers; 1,700 leave a tenth of it. |
@@ -904,8 +905,8 @@ One of the tests lets a module with mainnet's rules follow 22,300 of mainnet's
 blocks from height 689,300 on, some 145 days with eleven changes of the
 difficulty, among them the fall by 27.9 percent. The root waits for a depth of
 576 blocks and for six hours. The relayer sends an input for every four blocks
-and at least one an hour. With the new table the dearest of them takes 1,840,996
-gas, and all of them together 59 million a day. A relayer that starts four days
+and at least one an hour. With the new table the dearest of them takes 1,842,034
+gas, and all of them together 60 million a day. A relayer that starts four days
 behind needs 47 inputs. With today's table it is 41 million a day, where the
 checkpoint of `contract-spv` takes about 200 million at that depth.
 
@@ -916,6 +917,11 @@ the new table, and a day 58 million.
 ([Run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51713924342/job/159864333092))
 
 With mainnet's rules a deposit and its refund wait for 144 blocks and six hours.
+The depositor can take the bitcoin back alone 1,008 blocks after its funding, a
+week, of which the deposit takes about 180. Until 25 December 2026 these rules
+had the fixture's six blocks, so the bitcoin could go back before the vault even
+took the deposit. Now the module does not build unless the payout has at least
+as long as the deposit takes.
 The model of [Racing the delays](#racing-the-delays) prices what a miner
 captures with a private branch:
 

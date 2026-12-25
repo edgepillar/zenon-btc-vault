@@ -98,8 +98,10 @@ class OperatingTests(unittest.TestCase):
         self.assertIn("pub const REFUND: Settled = FUNDING;", source)
         self.assertEqual(LIGHT_RELAYER["vault"]["rules"],
                          {name: rules[name] for name in ("depth", "patience", "steps")})
-        for config in (LIGHT_DEPOSIT, LIGHT_REFUND):
-            self.assertEqual(config["vault"]["rules"], {"kept": rules["kept"], "settled": funding})
+        csv_delay, = re.findall(r"^pub const CSV_DELAY: u16 = ([\d_]+);$", source, re.M)
+        settled = {"kept": rules["kept"], "settled": funding}
+        self.assertEqual(LIGHT_DEPOSIT["vault"]["rules"], {**settled, "csvDelay": int(csv_delay)})
+        self.assertEqual(LIGHT_REFUND["vault"]["rules"], settled)
 
     def test_its_plasma_limits_are_the_least_that_the_programs_take(self):
         for config, name in ((RELAYER, "spv-relayer-service.ts"), (DEPOSIT, "spv-owner.ts"), (REFUND, "spv-owner.ts")):
