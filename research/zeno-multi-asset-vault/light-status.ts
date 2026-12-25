@@ -28,7 +28,7 @@ interface Survey {
   root: number
   tip: number
   node: number
-  missing: number | null
+  lacks: number | null
   lastInput: number
   deposit: "none" | "registered" | "authorized" | "refunded" | null
   findings: Record<string, string>

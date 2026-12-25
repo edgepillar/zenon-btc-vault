@@ -38,7 +38,7 @@ class StatusTests(unittest.TestCase):
         for more in range(4):
             seen, findings = look(held_by(chain), grow(chain, more))
             self.assertEqual((seen, findings), (
-                {"root": 0, "tip": 30, "node": 30 + more, "missing": more, "lastInput": 0}, {}))
+                {"root": 0, "tip": 30, "node": 30 + more, "lacks": more, "lastInput": 0}, {}))
         # A node that is not up to date yet says nothing against the client.
         self.assertEqual(look(held_by(chain), grow(GENESIS, 28))[1], {})
 
@@ -46,7 +46,7 @@ class StatusTests(unittest.TestCase):
         chain = grow(GENESIS, 30)
         self.assertEqual(look(held_by(chain), grow(chain, 3), momentum=60)[1], {})
         seen, findings = look(held_by(chain), grow(chain, 4), momentum=61)
-        self.assertEqual((seen["missing"], list(findings)), (4, ["silent", "behind"]))
+        self.assertEqual((seen["lacks"], list(findings)), (4, ["silent", "behind"]))
         self.assertIn("for 61 Momentums", findings["silent"])
         self.assertIn("lacks 4", findings["behind"])
 
@@ -58,7 +58,7 @@ class StatusTests(unittest.TestCase):
         # It has not seen the node's branch, or it has and prefers its own, which has more work.
         for values, missing in ((held_by(own), 2), (learned(own, node, 28, 400), 0)):
             seen, findings = look(values, node)
-            self.assertEqual((seen["missing"], list(findings)), (missing, ["branch"]), findings)
+            self.assertEqual((seen["lacks"], list(findings)), (missing, ["branch"]), findings)
             self.assertIn("another block 30", findings["branch"])
         # A node on another chain altogether, or below the root.
         values = held_by(chain)
@@ -89,6 +89,8 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(answer({**values, key: None})["deposit"], "none")
         whole = answer(values, txid=None)
         self.assertEqual((whole["deposit"], whole["tip"], whole["findings"]), (None, 30, {}))
+        # That name asks the caller for a value, so a whole answer may not have it.
+        self.assertNotIn("missing", whole)
         with self.assertRaisesRegex(RegtestError, "no light client yet"):
             answer({b"head": None})
 

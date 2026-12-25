@@ -31,7 +31,7 @@ STATES = {REGISTERED: "registered", AUTHORIZED: "authorized", REFUNDED: "refunde
 def survey(client, node, momentum, behind, silent):
     """What the client shows beside the node's chain, and the findings by key."""
     root, tip = client.root, client.tip
-    seen = {"root": root.height, "tip": tip.height, "node": node.height, "missing": None, "lastInput": client.last}
+    seen = {"root": root.height, "tip": tip.height, "node": node.height, "lacks": None, "lastInput": client.last}
     findings = {}
     if momentum - client.last > silent:
         findings["silent"] = f"No input has reached the client for {momentum - client.last} Momentums"
@@ -40,13 +40,13 @@ def survey(client, node, momentum, behind, silent):
     if node.hash(root.height) != root.hash:
         return seen, {"disconnected": f"The node's chain does not hold the client's root {root.height}", **findings}
     # The highest block that both have, on whichever branch the client has it.
-    seen["missing"] = node.height - shared(client, node).height
+    seen["lacks"] = node.height - shared(client, node).height
     # A node that lies behind says nothing about the blocks above its tip.
     height = min(node.height, tip.height)
     if (tip.hash if height == tip.height else client.hash_at(height)) != node.hash(height):
         findings["branch"] = f"The client follows a branch that has another block {height} than the node's chain"
-    if seen["missing"] > behind:
-        findings["behind"] = f"The client lacks {seen['missing']} of the node's blocks"
+    if seen["lacks"] > behind:
+        findings["behind"] = f"The client lacks {seen['lacks']} of the node's blocks"
     return seen, findings
 
 
