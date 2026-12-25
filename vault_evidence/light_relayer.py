@@ -10,7 +10,8 @@ when it last ran its clock. `decide` compares that with the relayer's Bitcoin no
   input, once there are so many. Fewer go once the client's clock would otherwise stand;
 - `tick`: no block came for so long that the client's clock would stand;
 - `wait`: nothing needs a call before the Momentum `wake_at`, unless a block comes;
-- `behind`: the client's best chain is not the node's, and the node's has no more work;
+- `behind`: the client's best chain is not the node's, and the node's has no more work. A tick keeps the clock running
+  meanwhile;
 - `disconnected`: the node's chain does not hold the client's root.
 
 `behind` and `disconnected` need the operator: the node lags, or the client's root is on a branch that the node does not
@@ -195,13 +196,15 @@ class Action:
     parent: bytes | None = None
     headers: tuple[bytes, ...] = ()
     wake_at: int | None = None
+    # Whether a tick goes out although the kind says something else: before a block that did not fit, or while the client
+    # follows another chain.
+    ticks: bool = False
 
     @property
     def method(self):
-        """A piece without blocks is the tick that goes before one."""
-        if self.kind in ("answer", "follow"):
-            return "relay" if self.headers else "tick"
-        return {"tick": "tick"}.get(self.kind)
+        if self.ticks or self.kind == "tick":
+            return "tick"
+        return "relay" if self.kind in ("answer", "follow") else None
 
     @property
     def arguments(self):
@@ -243,7 +246,8 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
     """The next call. `node` has the `height` of its tip, and `hash(height)` and `header(height)` of its best chain.
     `sent` is the height and the hash of the last block in calls that the client does not show yet, and `last` the
     Momentum of the last call. `cap` bounds the blocks of a piece after one has needed more gas than an input has. At 0
-    a tick goes first, since the root's steps in an input come before its blocks."""
+    a tick goes first, since the root's steps in an input come before its blocks. With a cap no block waits for others,
+    so that the root has few steps to make in its input."""
     root, tip = client.root, client.tip
     if node.height < root.height:
         return Action("behind", f"The node is at block {node.height}, below the client's root {root.height}")
@@ -261,7 +265,7 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
 
     def piece(kind, most, reason):
         if cap == 0:
-            return Action(kind, f"{reason}, and a tick moves the root before one block")
+            return Action(kind, f"{reason}, and a tick moves the root before one block", ticks=True)
         heights = range(known.height + 1, known.height + 1 + min(most, waiting, cap or most))
         return Action(kind, reason, known.height, known.hash, tuple(map(node.header, heights)))
 
@@ -270,11 +274,9 @@ def decide(client, node, rules, momentum, sent=None, last=0, cap=None):
     if known.hash != tip.hash and known.work <= tip.work:
         if known.work + work(known.height, node.height) > tip.work:
             return piece("answer", most, f"The client follows a chain without the node's block {known.height + 1}")
-        if momentum >= due:
-            return Action("tick", "The client's clock would stand")
         return Action("behind", f"The client's tip {tip.height} is not on the node's chain, which has no more work",
-                      wake_at=due)
-    if waiting >= (rules.least or rules.steps):
+                      wake_at=due, ticks=momentum >= due)
+    if waiting >= (rules.least or rules.steps) or cap is not None and waiting:
         return piece("follow", most, f"{waiting} blocks wait")
     if momentum >= due:
         if waiting:

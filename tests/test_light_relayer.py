@@ -199,7 +199,7 @@ class DecisionTests(unittest.TestCase):
                            (Node(client.blocks[:5]), "behind"), (grow(GENESIS, 40, salt=1), "disconnected")):
             self.assertEqual(asked(storage(client, root=10), node)[0].kind, kind)
         lagging, _ = asked(storage(client, last=100), Node(client.blocks[:29]), momentum=110)
-        self.assertEqual(lagging.kind, "tick")
+        self.assertEqual((lagging.kind, lagging.method), ("behind", "tick"))
 
     def test_a_shorter_chain_with_more_work_is_an_answer(self):
         client = grow(GENESIS, 30)

@@ -25,7 +25,9 @@ function piece(kind: "answer" | "follow", from: number, to: number): LightDecisi
 // `outcomes` holds for it.
 async function rounds(
   decisions: (LightDecision | Error)[],
-  options: { limit?: number; lost?: number; outcomes?: (number | Error)[]; storage?: number[] } = {},
+  options: {
+    limit?: number; lost?: number; outcomes?: (number | Error | Promise<number>)[]; storage?: number[]; during?(round: number): void
+  } = {},
 ) {
   const events: string[] = []
   const known: { last: bigint; sent: Sent | undefined; cap: number | undefined }[] = []
@@ -39,6 +41,7 @@ async function rounds(
     },
     decide: async (_values, _momentum, last, sent, cap) => {
       known.push({ last, sent, cap })
+      options.during?.(known.length)
       const next = decisions.shift()
       assert.ok(next !== undefined)
       if (next instanceof Error) throw next
@@ -108,25 +111,49 @@ test("a call that no batch holds raises an alert until one is settled", async ()
 test("after a piece that needed too much gas it sends less, and a tick before one block", async () => {
   const { events, known } = await rounds([
     piece("answer", 20, 24), piece("answer", 20, 22), piece("answer", 20, 21), decision("answer", { method: "tick" }),
-    piece("answer", 20, 21),
-    piece("answer", 21, 23), piece("answer", 23, 27), piece("answer", 27, 31),
+    piece("answer", 20, 21), ...Array.from({ length: 8 }, (_, at) => piece("answer", 21 + at, 22 + at)), piece("answer", 29, 31),
   ], {
     outcomes: [
       new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000),
-      new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), 100, 100, 100, 100, 100,
+      new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000),
     ],
   })
-  assert.deepEqual(known.map(({ cap }) => cap), [undefined, 2, 1, 0, 1, 2, 4, undefined])
+  // It sends twice as many again once eight pieces have fitted.
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, 2, 1, 0, ...Array(8).fill(1), 2, 2])
   // None of that is a reason for an alert, and a spent budget does not hold back the tick of an answer.
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep") && !event.startsWith("answer")), ["tick"])
 })
 
-test("a block that needs too much gas after a tick raises an alert", async () => {
-  const ticked = decision("answer", { method: "tick" })
-  const { events } = await rounds([piece("answer", 20, 21), ticked, piece("answer", 20, 21), decision("wait")], {
-    outcomes: [new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000), 100, new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000)],
+test("what went out before it heard of a failure goes again without an alert", async () => {
+  // Both calls are settled in the third round: the first needed too much gas, and the second rests on it.
+  let settle: (() => void)[] = []
+  const later = (error: Error) => new Promise<number>((_, reject) => settle.push(() => reject(error)))
+  const outcomes = [later(new RevertedCall("relay", "OUT_OF_GAS", 0, 9)), later(new RevertedCall("relay", "REVERT", 2, 5)), 7]
+  const { events, known, budget } = await rounds([
+    piece("answer", 20, 24), piece("answer", 24, 28), decision("wait"), piece("answer", 20, 22), decision("wait"), decision("wait"),
+  ], { outcomes, during: (round) => { if (round === 3) for (const reject of settle.splice(0)) reject() } })
+  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 24, 28, undefined, 22, 22])
+  assert.deepEqual(known.map(({ cap }) => cap), [undefined, undefined, undefined, 2, 2, 2])
+  assert.ok(!events.includes("raised refused"))
+  assert.deepEqual(budget.spent.map(({ gas }) => gas), [9, 5, 7])
+})
+
+test("a block that does not fit gets more ticks before it, and in the end an alert", async () => {
+  const [one, ticked] = [piece("answer", 20, 21), decision("answer", { method: "tick" })]
+  const dear = () => new RevertedCall("relay", "OUT_OF_GAS", 0, 2_000_000)
+  const tries = [1, 2, 4, 8].flatMap((ticks) => [...Array<LightDecision>(ticks).fill(ticked), one])
+  const { events, known } = await rounds([one, ...tries, decision("wait")], {
+    outcomes: [dear(), ...[1, 2, 4, 8].flatMap((ticks) => [...Array<number>(ticks).fill(100), dear()])],
   })
-  assert.ok(events.includes("raised refused"))
+  // The cap is at 0 for each tick.
+  assert.deepEqual(known.map(({ cap }) => cap ?? "none"), ["none", ...[1, 2, 4, 8].flatMap((ticks) => [...Array(ticks).fill(0), 1]), 0])
+  assert.deepEqual(events.filter((event) => event.includes("refused")), ["raised refused"])
+})
+
+test("being behind is one alert, whatever keeps the clock running", async () => {
+  const behind = [decision("behind"), decision("behind", { method: "tick" }), decision("behind"), decision("wait")]
+  const { events } = await rounds(behind)
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")), ["raised behind", "tick", "cleared behind"])
 })
 
 test("a spent budget withholds all but an answer", async () => {
@@ -186,7 +213,8 @@ test("the service takes the configuration that its page shows, and refuses a wro
   const config = parseLightConfig(shown)
   assert.deepEqual([config.vault.rules?.steps, config.margin], [4, 30])
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
-    { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { budget: { gasPerDay: 0, state: "budget.json" } },
+    { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { plasmaLimit: "1999999" },
+    { budget: { gasPerDay: 0, state: "budget.json" } },
     { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
     { bitcoin: config.bitcoin[0] }, { lagAlert: 0 }, { storageAlert: 0 },
     { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9 } } },

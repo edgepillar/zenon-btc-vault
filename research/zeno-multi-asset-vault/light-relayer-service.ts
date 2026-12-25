@@ -21,6 +21,8 @@ import type { GasBudget } from "./spv-relayer.js"
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DECISION_TIMEOUT_MS = 4 * 60 * 1000
+// The least gas that every call of the vault fits, with the starting values of Zeno's next gas table.
+export const LIGHT_PLASMA_LIMIT = 2_000_000n
 
 // What the contract's module fixes of its client, in blocks and Momentums.
 export interface ClientRules {
@@ -77,7 +79,9 @@ export function parseLightConfig(text: string): LightServiceConfig {
   if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
   if (!isInteger(config.lost, 1)) fail("needs a number of Momentums after which a block counts as lost")
-  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
+  if (!/^[1-9][0-9]*$/.test(config.plasmaLimit) || BigInt(config.plasmaLimit) < LIGHT_PLASMA_LIMIT) {
+    fail(`needs a plasma limit of at least ${LIGHT_PLASMA_LIMIT}, which every call of the vault fits`)
+  }
   if (!isInteger(config.storageAlert, 1)) fail("needs the storage quota left, in bytes, that is worth an alert")
   if (!config.budget || !isInteger(config.budget.gasPerDay, 1) || !isText(config.budget.state)) {
     fail("needs a daily gas budget and its state file")
