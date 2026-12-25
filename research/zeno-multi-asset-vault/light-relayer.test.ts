@@ -143,6 +143,16 @@ test("it tells the operator when the node is no help, and goes on after a failed
   ])
 })
 
+test("it names a node that needs a look until that is over", async () => {
+  const lags = { alerts: [{ key: "node-2-lagging", message: "Node 2 is 4 blocks behind node 1" }] }
+  const { events } = await rounds([
+    piece("follow", 30, 34), decision("wait", lags), decision("wait", lags),
+    decision("wait", { alerts: [{ key: "node-2-failed", message: "Node 2's RPC failed" }] }), decision("wait"),
+  ])
+  assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
+    ["follow from 30", "raised node-2-lagging", "cleared node-2-lagging", "raised node-2-failed", "cleared node-2-failed"])
+})
+
 test("it reads the values that the decision asks for", async () => {
   const read: string[] = []
   let decided = false
@@ -168,7 +178,8 @@ test("the service takes the configuration that its page shows, and refuses a wro
   assert.deepEqual([config.vault.rules?.steps, config.margin], [4, 30])
   const wrong: Partial<Record<keyof LightServiceConfig, unknown>>[] = [
     { margin: 360 }, { lost: 0 }, { intervalMs: 0.5 }, { plasmaLimit: "0" }, { budget: { gasPerDay: 0, state: "budget.json" } },
-    { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: { rpcPort: 0, cookie: ".cookie" } },
+    { alert: [] }, { heartbeat: { command: ["true"], everyMs: 0 } }, { bitcoin: [{ rpcPort: 0, cookie: ".cookie" }] }, { bitcoin: [] },
+    { bitcoin: config.bitcoin[0] }, { lagAlert: 0 },
     { vault: { ...config.vault, rules: { depth: 576, patience: 360, steps: 9 } } },
   ]
   for (const change of wrong) {

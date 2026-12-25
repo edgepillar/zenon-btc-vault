@@ -11,7 +11,7 @@ import { spawn } from "node:child_process"
 import { readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { parseInterface } from "zeno-client"
-import { relayLight, type LightDecision, type LightIO } from "./light-relayer.js"
+import { relayLight, type LightDecision, type LightIO, type NodeAlert } from "./light-relayer.js"
 import {
   checkCommon, checkNode, ConfigError, EXIT_CONFIG, isInteger, isText, loadKey, message, retried, VaultClient, type KeyConfig,
   type NodeConfig, type ZenonConfig,
@@ -39,7 +39,10 @@ export interface LightServiceConfig {
   key: KeyConfig
   // The checkout whose `vault_evidence` decides each round.
   repository: string
-  bitcoin: NodeConfig
+  // One or more nodes. The relayer follows the heaviest chain that holds the client's root.
+  bitcoin: NodeConfig[]
+  // After how many blocks behind the followed node another one is worth an alert.
+  lagAlert: number
   // How often it looks at its node.
   intervalMs: number
   // How many Momentums before the client's clock would stand an input goes out.
@@ -67,8 +70,9 @@ export function parseLightConfig(text: string): LightServiceConfig {
     !isInteger(rules.steps, 1) || rules.steps > 8) {
     fail("needs the client's depth, its patience of at least 2 Momentums and its steps, at most 8")
   }
-  checkNode(config.bitcoin, fail)
-  if (!isInteger(config.intervalMs, 1)) fail("needs an interval")
+  if (!Array.isArray(config.bitcoin) || config.bitcoin.length === 0) fail("needs one or more Bitcoin nodes")
+  for (const node of config.bitcoin) checkNode(node, fail)
+  if (!isInteger(config.intervalMs, 1) || !isInteger(config.lagAlert, 1)) fail("needs an interval and a lag alert")
   if (!isInteger(config.margin, 0) || config.margin >= rules.patience) fail("needs a margin below the client's patience")
   if (!isInteger(config.lost, 1)) fail("needs a number of Momentums after which a block counts as lost")
   if (!/^[1-9][0-9]*$/.test(config.plasmaLimit)) fail("needs a plasma limit")
@@ -160,8 +164,11 @@ async function service(configPath: string): Promise<void> {
   }
   const { heartbeat } = config
   const heart = heartbeat === undefined ? undefined : new Heartbeat(heartbeat.command, heartbeat.everyMs)
+  // The node that a round's first decision has chosen, and what was wrong with the others.
+  let chosen: { node: NodeConfig; alerts: NodeAlert[] } | undefined
   const io: LightIO = {
     open: async () => {
+      chosen = undefined
       if (outbox.pending.length > 0) await deliver()
       // The own executor shows a call before Settlement holds its batch.
       const tag = client.beside ? "pending" : "latest"
@@ -172,13 +179,19 @@ async function service(configPath: string): Promise<void> {
       })
       return { momentum, read: async (raw) => await leaf(`0x${raw}`) }
     },
-    decide: async (values, momentum, last, sent, cap) => await python<LightDecision | { missing: string }>(config.repository, [
-      "vault_evidence.light_relayer", "--rpc-port", String(config.bitcoin.rpcPort), "--cookie", config.bitcoin.cookie, "decide",
-      "--depth", String(rules.depth), "--patience", String(rules.patience), "--steps", String(rules.steps),
-      "--margin", String(config.margin), "--last", String(last),
-      ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
-      ...(cap === undefined ? [] : ["--cap", String(cap)]),
-    ], JSON.stringify({ momentum: Number(momentum), values })),
+    decide: async (values, momentum, last, sent, cap) => {
+      const nodes = chosen === undefined ? config.bitcoin : [chosen.node]
+      const answer = await python<(LightDecision | { missing: string }) & { node: number | null; alerts: NodeAlert[] }>(
+        config.repository, [
+          "vault_evidence.light_relayer", ...nodes.flatMap(({ rpcPort, cookie }) => ["--rpc-port", String(rpcPort), "--cookie", cookie]),
+          "decide", "--depth", String(rules.depth), "--patience", String(rules.patience), "--steps", String(rules.steps),
+          "--margin", String(config.margin), "--last", String(last), "--lag-alert", String(config.lagAlert),
+          ...(sent === undefined ? [] : ["--sent", String(sent.height), sent.hash]),
+          ...(cap === undefined ? [] : ["--cap", String(cap)]),
+        ], JSON.stringify({ momentum: Number(momentum), values }))
+      if (chosen === undefined && answer.node !== null) chosen = { node: nodes[answer.node - 1], alerts: answer.alerts }
+      return "missing" in answer ? { missing: answer.missing } : { ...answer, alerts: chosen?.alerts ?? [] }
+    },
     submit: async ({ method, height, parent, records }) => {
       if (method === null) throw new Error("No call to send")
       const headers = Buffer.from(records, "hex")

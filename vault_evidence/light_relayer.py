@@ -21,6 +21,11 @@ block of the node's chain that the client has. Whatever it has of a chain it has
 Each look may need another value of the vault's storage. `decide` raises `Missing` for one that it was not given, so
 that a caller who reads proven values one by one can fetch it and ask again.
 
+A relayer can read several nodes. `choose` takes the one with the most work whose chain holds the client's root, the
+first of equals, and names what the operator has to know of the others: a node that failed, whose tip is below the root,
+whose chain does not hold it, that follows a lighter branch, or that lags. A caller who asks again for a missing value
+passes the chosen node alone, so that the others cannot delay an answer.
+
 `Client.deep_for` reads how deep a block lies in the client's best chain, and for how many Momentums, as the contract's
 `deep_for` does, so a depositor knows when a call will be paid.
 
@@ -31,13 +36,14 @@ wait for that: it says which block it has sent last and at which Momentum, and t
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import json
 from pathlib import Path
 from struct import unpack_from
 import sys
 
-from regtest import BitcoinRPC, require
+from regtest import BitcoinRPC, RegtestError, require
 from vault_evidence.spv_evidence import (
     Chain, compact, final_evidence, find_transaction, hash256, tx_proof, witness_proof)
 from vault_evidence.spv_relayer import block_work
@@ -300,6 +306,62 @@ class Node:
         return bytes.fromhex(self.rpc.call("getblockheader", self.hash(height)[::-1].hex(), False))
 
 
+@dataclass(frozen=True)
+class View:
+    """What one node shows: `connected` if its best chain holds the client's root, or `below`, `disconnected` or
+    `failed`."""
+    status: str
+    node: Node | None = None
+    work: int = 0
+
+
+def look(rpc, root):
+    try:
+        node = Node(rpc)
+        if node.height < root.height:
+            return View("below", node)
+        if node.hash(root.height) != root.hash:
+            return View("disconnected", node)
+        work = int(rpc.call("getblockheader", node.hash(node.height)[::-1].hex())["chainwork"], 16)
+    except (RegtestError, OSError, ValueError, KeyError, TypeError):
+        return View("failed")
+    return View("connected", node, work)
+
+
+def look_all(rpcs, root):
+    """Every node's view. They are read at once, so that a node that hangs costs its timeout only once."""
+    with ThreadPoolExecutor(len(rpcs)) as pool:
+        return list(pool.map(lambda rpc: look(rpc, root), rpcs))
+
+
+def choose(views, lag_alert=3):
+    """The number of the node that the relayer follows, from 1 on, and what the operator has to know of the others, by
+    key."""
+    require(lag_alert >= 1, "The lag alert must be at least 1 block")
+    numbered = list(enumerate(views, 1))
+    rank = {"connected": 3, "disconnected": 2, "below": 1, "failed": 0}
+    chosen, best = max(numbered, key=lambda item: (rank[item[1].status], item[1].work, -item[0]))
+    if best.status == "failed":
+        raise RegtestError("No node answered")
+    alerts = {}
+    for number, view in numbered:
+        if number == chosen:
+            continue
+        if view.status == "failed":
+            alerts[f"node-{number}-failed"] = f"Node {number}'s RPC failed"
+        elif view.status == "below":
+            alerts[f"node-{number}-below"] = f"Node {number}'s tip is below the client's root"
+        elif view.status == "disconnected":
+            alerts[f"node-{number}-disconnected"] = f"Node {number}'s chain does not hold the client's root"
+        elif (view.node.height > best.node.height or
+              best.node.hash(view.node.height) != view.node.hash(view.node.height)):
+            alerts[f"node-{number}-branch"] = f"Node {number} follows a branch no heavier than node {chosen}'s"
+        elif best.node.height - view.node.height >= lag_alert:
+            alerts[f"node-{number}-lagging"] = (f"Node {number} is {best.node.height - view.node.height} blocks behind "
+                                                f"node {chosen}")
+    return chosen, alerts
+
+
 def prove(rpc, txid, root, kept, witness, apart=False):
     """The height of the block that holds a transaction, and the evidence for it that the contract takes while the
     client's root is at `root`: the block's header, or below the root the headers up to one whose hash the client
@@ -325,8 +387,9 @@ def coinbase_of(rpc, height):
 
 def main():
     parser = argparse.ArgumentParser(description="Decide or prove what the vault that holds a light client is sent.")
-    parser.add_argument("--rpc-port", type=int, required=True)
-    parser.add_argument("--cookie", type=Path, required=True)
+    parser.add_argument("--rpc-port", type=int, action="append", required=True,
+                        help="a Bitcoin node's RPC port; for more nodes repeat it with their cookies")
+    parser.add_argument("--cookie", type=Path, action="append", required=True)
     commands = parser.add_subparsers(dest="command", required=True)
     deciding = commands.add_parser("decide", help="the next call, or the key of a value that it depends on; standard "
                                    "input holds the Momentum and the values by key, in hex")
@@ -340,7 +403,9 @@ def main():
     deciding.add_argument("--last", type=int, default=0, help="the Momentum of the last call")
     deciding.add_argument("--cap", type=int,
                           help="the most blocks of a piece after one needed too much gas, 0 for a tick first")
-    proving = commands.add_parser("prove", help="the evidence for a transaction")
+    deciding.add_argument("--lag-alert", type=int, default=3, help="how many blocks behind the followed node are worth "
+                          "an alert")
+    proving = commands.add_parser("prove", help="the evidence for a transaction, from the first node")
     proving.add_argument("--txid", required=True, help="the transaction, in Bitcoin Core's byte order")
     proving.add_argument("--root", type=int, required=True, help="the height of the client's root")
     proving.add_argument("--kept", type=int, required=True, help="how many blocks share a kept hash")
@@ -348,8 +413,10 @@ def main():
     proving.add_argument("--apart", action="store_true",
                          help="leave the coinbase out of a witness proof, and print it for the contract's `coinbase`")
     args = parser.parse_args()
-    rpc = BitcoinRPC(args.rpc_port, args.cookie)
+    require(len(args.rpc_port) == len(args.cookie), "Expected a cookie for each node")
+    rpcs = [BitcoinRPC(port, cookie) for port, cookie in zip(args.rpc_port, args.cookie)]
     if args.command == "prove":
+        rpc = rpcs[0]
         height, evidence = prove(rpc, bytes.fromhex(args.txid)[::-1], args.root, args.kept, args.witness, args.apart)
         coinbase = coinbase_of(rpc, height).hex() if args.apart else None
         print(json.dumps({"height": height, "evidence": evidence.hex(), "coinbase": coinbase}))
@@ -359,15 +426,22 @@ def main():
               for key, value in asked["values"].items()}
     rules = Rules(args.depth, args.patience, args.steps, args.most, args.margin, args.least)
     sent = None if args.sent is None else (int(args.sent[0]), bytes.fromhex(args.sent[1]))
+    # Which node the decision follows, and what is wrong with the others.
+    chosen = {"node": None, "alerts": []}
     try:
         if values.get(HEAD, b"") is None:
             action = begin(rules, asked["momentum"], args.last)
         else:
-            action = decide(Client(values), Node(rpc), rules, asked["momentum"], sent, args.last, args.cap)
+            client = Client(values)
+            views = look_all(rpcs, client.root)
+            number, alerts = choose(views, args.lag_alert)
+            chosen = {"node": number, "alerts": [{"key": key, "message": text} for key, text in alerts.items()]}
+            action = decide(client, views[number - 1].node, rules, asked["momentum"], sent, args.last, args.cap)
     except Missing as missing:
-        print(json.dumps({"missing": missing.key.hex()}))
+        print(json.dumps({"missing": missing.key.hex(), **chosen}))
         return
     print(json.dumps({
+        **chosen,
         "kind": action.kind, "method": action.method, "reason": action.reason, "height": action.height,
         "parent": None if action.parent is None else action.parent.hex(),
         "records": b"".join(map(compact, action.headers)).hex(), "wakeAt": action.wake_at,

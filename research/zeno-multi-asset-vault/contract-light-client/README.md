@@ -88,8 +88,10 @@ contract has to take them then.
 ## Running a relayer
 
 [`light-relayer-service.ts`](../light-relayer-service.ts) is a program that
-keeps the client up to date, with an account of its own and one Bitcoin node.
-For the module with mainnet's rules a configuration looks like this:
+keeps the client up to date, with an account of its own and one or more Bitcoin
+nodes. It follows the node with the most work whose chain holds the client's
+root, and raises an alert when another one fails, lags, or follows another
+branch. For the module with mainnet's rules a configuration looks like this:
 
 ```json
 {
@@ -104,8 +106,11 @@ For the module with mainnet's rules a configuration looks like this:
     "address": "z1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
   },
   "repository": "/opt/zenon-btc-vault",
-  "bitcoin": { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
-  "intervalMs": 60000, "margin": 30, "lost": 180, "plasmaLimit": "2000000",
+  "bitcoin": [
+    { "rpcPort": 8332, "cookie": "/var/lib/bitcoind/.cookie" },
+    { "rpcPort": 18332, "cookie": "/var/lib/bitcoind-second/.cookie" }
+  ],
+  "intervalMs": 60000, "lagAlert": 3, "margin": 30, "lost": 180, "plasmaLimit": "2000000",
   "budget": { "gasPerDay": 120000000, "state": "budget.json" },
   "alert": ["/usr/bin/python3", "-I", "-B", "/opt/zenon-btc-vault/vault_evidence/spv_alert.py", "webhook.json"]
 }
