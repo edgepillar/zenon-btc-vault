@@ -5,7 +5,11 @@ real checkpoint, `spv-relayer.ts` shows it the blocks that followed, each when i
 to follow through every change of the difficulty. What it stores is compared with the headers.
 
     python3 -B -m tests.spv_vault_history --start <height> [--depth <blocks>] [--delay <Momentums>] \
-        [--life <Momentums>] [--second <Momentums>] <work> <headers> <first height> <refresh>:<blocks>[:<pause>]...
+        [--life <Momentums>] [--page] [--second <Momentums>] <work> <headers> <first height> \
+        <refresh>:<blocks>[:<pause>]...
+
+With `--page` the vault has the parameters, and the relayer the budget, that `spv-operating.md` gives for mainnet. The
+budget then has to last for all of the relayer's calls, and the checkpoint has to be in step two days after a pause.
 
 In a run with a pause Settlement takes no calls for that many blocks, from the 100th after the first move on. A week
 has about 1,008, which is more than the regtest fixture's vault takes in one call but less than this deployment's.
@@ -17,6 +21,7 @@ the checkpoint that the deployment pins.
 
 import argparse
 from itertools import accumulate, count
+import json
 from pathlib import Path
 import re
 from struct import pack
@@ -71,6 +76,12 @@ class Recorded:
                 if self.bits(height) != self.bits(height - 1)]
 
 
+def shown_configuration():
+    """The relayer's configuration on the page for operators, the first one there."""
+    page = (VAULT / "spv-operating.md").read_text(encoding="utf-8")
+    return json.loads(re.search(r"```json\n(.*?)```", page, re.S)[1])
+
+
 def deploy(work, chain, parameters):
     """Builds the contract with mainnet's rules, the deployment's parameters and the chain's checkpoint, which the
     verifier derives from headers."""
@@ -98,14 +109,19 @@ def deploy(work, chain, parameters):
 
 
 class History(Relayed):
-    def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0, standby=None):
+    def __init__(self, seed, program, directory, chain, parameters, interval, refresh, pause=0, standby=None,
+                 budget=None):
         vault = Vault(program, directory, chain.start, chain.time(chain.start), parameters.most)
         super().__init__(seed, vault, chain, chain.start, parameters)
         accounts = [RELAYER] if standby is None else [RELAYER, SECOND]
         self.relayers = [Relayer(self, account, [Node(self), Node(self)], interval, refresh, storage_alert=2_000)
                          for account in accounts]
         self.relayers[-1].standby = standby or None
-        self.moves, self.checked, self.presented = 0, chain.start, []
+        if budget is not None:
+            for relayer in self.relayers:
+                relayer.budget = {"limit": budget, "windowMs": 86_400_000, "spent": []}
+        # The checkpoint's moves, the successful calls, and when each call went out with how much gas.
+        self.moves, self.checked, self.presented, self.spent = 0, chain.start, [], []
         # When a pause ended, and how long the checkpoint then took to lie as close to the tip as a full move allows.
         self.pause, self.ended, self.recovered = pause, None, None
         self.at(0, self.next_block)
@@ -136,6 +152,7 @@ class History(Relayed):
         receipt = super().call(sender, method, arguments, proof)
         if receipt is None:
             return None
+        self.spent.append((self.now, receipt["gasUsed"]))
         blocks = int.from_bytes(proof[:2], "big")
         assert len(proof) == 2 + blocks * COMPACT_HEADER_SIZE
         crosses = bool(self.public.changes(base + 1, base + blocks))
@@ -174,6 +191,11 @@ class History(Relayed):
             self.end()
 
 
+def busiest_day(spent):
+    """The most gas in any 24 hours."""
+    return max(sum(gas for when, gas in spent[at:] if when < start + 86_400) for at, (start, _) in enumerate(spent))
+
+
 def report(history):
     chain, end = history.public, history.read["checkpoint"]
     calls = [call for relayer in history.relayers for call in history.calls[relayer.account]]
@@ -183,7 +205,8 @@ def report(history):
     print(f"MAINNET blocks {chain.start} to {chain.last} in {days:.1f} days, depth {history.parameters.depth}, "
           f"delay {history.parameters.delay}, refresh {history.relayers[0].refresh}, a pause of {history.pause} "
           f"blocks: checkpoint {end} after {history.moves} moves, {len(calls)} calls with "
-          f"{sum(gas for *_, gas in calls) / 1e6 / days:.0f} M gas a day, up to "
+          f"{sum(gas for *_, gas in calls) / 1e6 / days:.0f} M gas a day and "
+          f"{busiest_day(history.spent) / 1e6:.0f} M on the busiest, up to "
           f"{max(blocks for _, blocks, _, _ in history.presented)} headers and "
           f"{max(gas for *_, gas in history.presented) / 1e6:.0f} M gas in one, changes {changes}")
     if history.pause:
@@ -213,6 +236,8 @@ def main():
     parser.add_argument("--interval", type=int, default=600, help="the relayer's interval in seconds")
     for name in ("depth", "delay", "life"):
         parser.add_argument(f"--{name}", type=int, default=getattr(REGTEST, name), help=f"the deployment's {name}")
+    parser.add_argument("--page", action="store_true",
+                        help="take the parameters and the relayer's budget from the page for operators")
     parser.add_argument("--second", type=int, metavar="STANDBY",
                         help="a second relayer runs too, and leaves its calls to the first for so many Momentums")
     parser.add_argument("runs", nargs="+", metavar="refresh:blocks[:pause]",
@@ -221,16 +246,26 @@ def main():
     args = parser.parse_args()
     runs = [tuple(map(int, run.split(":"))) for run in args.runs]
     data, work = args.headers.read_bytes(), args.work.resolve()
-    parameters = Parameters(1_700, args.depth, args.delay, args.life)
+    parameters, budget = Parameters(1_700, args.depth, args.delay, args.life), None
+    if args.page:
+        config = shown_configuration()
+        named, budget = config["vault"]["parameters"], config["budget"]["gasPerDay"]
+        parameters = Parameters(named["maxHeaders"], named["depth"], named["delay"], named["life"])
+        assert all(refresh == config["refresh"] for refresh, *_ in runs), "The page has another refresh interval"
     directory = deploy(work, Recorded(data, args.first, args.start, 0), parameters)
     for refresh, blocks, *pause in runs:
         history = History(1, work / "zeno-exec", directory, Recorded(data, args.first, args.start, blocks),
-                          parameters, args.interval, refresh, *pause or [0], args.second)
+                          parameters, args.interval, refresh, *pause or [0], args.second, budget)
         try:
             history.play()
         except AssertionError as error:
             print("\n".join(history.story[-30:]))
             raise SystemExit(f"refresh {refresh}, block {history.public.tip}: {error}")
+        if args.page:
+            short = [alert for relayer in history.relayers for alert in relayer.alerts if alert[2] == "budget"]
+            assert not short, f"The page's budget does not last: {short[:4]}"
+            assert not history.pause or history.recovered is not None and history.recovered <= 2 * 86_400, \
+                "The checkpoint is not in step two days after the pause"
         report(history)
 
 
