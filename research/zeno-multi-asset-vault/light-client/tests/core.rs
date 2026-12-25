@@ -30,8 +30,8 @@ fn bytes<const N: usize>(hex: &str) -> [u8; N] {
 /// What the client must say where Bitcoin Core gives this answer.
 fn expected(answer: &str) -> Result<(), Refusal> {
     match answer {
-        "accepted" | "inconclusive" => Ok(()),
-        "duplicate" | "duplicate-inconclusive" => Err(Refusal::NothingNew),
+        // The client takes a block that it has already as well.
+        "accepted" | "inconclusive" | "duplicate" | "duplicate-inconclusive" => Ok(()),
         "prev-blk-not-found" => Err(Refusal::UnknownParent),
         "high-hash" => Err(Refusal::Headers(Error::InsufficientProofOfWork)),
         "time-too-old" => Err(Refusal::TimeTooOld),
@@ -134,7 +134,11 @@ fn the_client_agrees_with_bitcoin_core() {
                 }
                 dropped += usize::from(core.follow(bytes(best)));
                 core.agree(&client);
-                *seen.entry(format!("{said:?}")).or_default() += 1;
+                let kind = match answer.starts_with("duplicate") {
+                    true => "Known".into(),
+                    false => format!("{said:?}"),
+                };
+                *seen.entry(kind).or_default() += 1;
                 if random.below(12) == 0 && late.tip().hash != client.tip().hash {
                     core.catch_up(&mut late, now);
                     core.agree(&late);
@@ -164,7 +168,8 @@ fn the_client_agrees_with_bitcoin_core() {
     let root = client.root().height;
     println!("{seen:?}\nroot {root}, tip {}", client.tip().height);
     println!("{dropped} reorganizations, {caught_up} times late, {asked:?} questions");
-    // The node took blocks and refused some for each of the client's reasons.
+    // The node took blocks, had some already and refused some for each of the
+    // client's reasons.
     assert_eq!(seen.len(), 7);
     assert!(dropped > 20 && caught_up > 50);
     assert!(root > 0 && asked[0] > 100 && asked[1] > 100);

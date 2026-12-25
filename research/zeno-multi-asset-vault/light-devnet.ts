@@ -342,6 +342,11 @@ async function lightVault(ctx: Ctx) {
     // Another account cannot use the funding, and neither can the depositor again. Both get their deposits back.
     await call(stranger, "register", register, { deposit, abortCode: 8, outbox: 1 })
     await call(user, "register", register, { deposit, abortCode: REGISTERED, outbox: 1 })
+    // Blocks that the client has already only keep its clock running, so a second relayer does no harm. The evidence starts
+    // with a height, a count and the funding's header.
+    const header = Buffer.from(funding.evidence, "hex").subarray(6, 86)
+    const record = Buffer.concat([header.subarray(0, 4), header.subarray(36, 72), header.subarray(76)])
+    await call(stranger, "relay", [BigInt(funding.height - 1), header.subarray(4, 36), record])
     const outpoint: Args = [Buffer.from(main.fundingTxid, "hex"), BigInt(main.fundingVout)]
     const authorize: Args = [...outpoint, ZNN_ASSET.getBytes(), deposit, Buffer.from(main.recipient, "hex")]
     await call(user, "authorize", authorize)

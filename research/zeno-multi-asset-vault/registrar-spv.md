@@ -979,11 +979,14 @@ relayer sends. It hands the node's chain over, answers a branch that the node
 does not follow as soon as the node's chain has more work, and keeps the clock
 running. A [test](../../tests/light_vault_world.py) runs it against the contract
 in random worlds with a miner who forges a refund, pauses of Settlement, a node
-that lags and calls by strangers. The forger was paid only where, during the
-contract's whole delay, the public chain never led for longer than the relayer
-needs to answer. It also reads from the vault's storage how deep a block lies,
-and for how long, as the contract does: in every refund that the worlds ask for,
-the contract pays exactly when that reading says so.
+that lags, calls by strangers and a proven state that lies up to 40 Momentums
+behind. In some of them a second relayer helps, which is down now and then. The
+contract never followed a lighter chain than the node's for longer than the
+relayer needs. The forger was paid only where, during the contract's whole
+delay, the public chain never led for longer than the relayer needs to answer.
+It also reads from the vault's storage how deep a block lies, and for how long,
+as the contract does: in every refund that the worlds ask for, the contract pays
+exactly when that reading says so.
 [`light_owner.py`](../../vault_evidence/light_owner.py) decides with it when an
 owner's deposit and refund go out, and two
 [programs](contract-light-client/README.md#a-deposit-and-its-refund) send them.

@@ -92,8 +92,6 @@ pub enum Refusal {
     TimeTooNew,
     /// A header's version is below 4, the least since BIP 65.
     VersionTooOld,
-    /// The client knows all of the headers.
-    NothingNew,
 }
 
 /// A Bitcoin chain in the state of a domain.
@@ -263,7 +261,8 @@ impl<S: Store> LightClient<S> {
 
     /// Takes the compact records of headers that follow the block `parent` at
     /// `height`, as many as the verifier checks at once. Those that the client
-    /// knows already do no harm.
+    /// knows already do no harm. If it knows all of them, this still keeps the
+    /// clock running, so a relayer that comes second loses nothing by it.
     pub fn relay(
         &mut self,
         height: u32,
@@ -315,7 +314,9 @@ impl<S: Store> LightClient<S> {
     /// Keeps blocks that the verifier checked, a chain on a known parent in
     /// `line`, and lets the last one lead if it has more work than the tip.
     fn accept(&mut self, mut line: Line, new: &[Place]) -> Result<(), Refusal> {
-        let tip = new.last().ok_or(Refusal::NothingNew)?;
+        let Some(tip) = new.last() else {
+            return Ok(());
+        };
         for place in new {
             let start = place.point.height;
             let mut blocks = self.store.level(start);

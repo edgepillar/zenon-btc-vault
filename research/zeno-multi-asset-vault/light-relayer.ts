@@ -18,8 +18,6 @@ import { RevertedCall, spentGas, type Alert, type GasBudget } from "./spv-relaye
 
 // The time between two Momentums.
 export const MOMENTUM_MS = 10_000
-// The contract's error for headers that the client has already: another relayer was first with them.
-export const NOTHING_NEW = 6
 // A receipt's status for a call that needed more gas than it had.
 export const OUT_OF_GAS = "OUT_OF_GAS"
 // The most blocks that a cap holds before it goes.
@@ -184,7 +182,7 @@ export async function relayLight(io: LightIO, options: LightOptions): Promise<vo
               if (blocks === 1 && ticked) refused = text(error)
               cap = Math.floor(blocks / 2)
               ticked = false
-            } else if (error.abortCode !== NOTHING_NEW) refused = text(error)
+            } else refused = text(error)
             sent = undefined
             unsettled = undefined
           },

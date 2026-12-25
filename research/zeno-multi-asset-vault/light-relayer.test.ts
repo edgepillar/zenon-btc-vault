@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { test } from "node:test"
-import { HEAD, NOTHING_NEW, relayLight, type LightDecision, type LightIO, type Sent } from "./light-relayer.js"
+import { HEAD, relayLight, type LightDecision, type LightIO, type Sent } from "./light-relayer.js"
 import { parseLightConfig, type LightServiceConfig } from "./light-relayer-service.js"
 import { ConfigError } from "./spv-client.js"
 import { RevertedCall, type GasBudget } from "./spv-relayer.js"
@@ -83,16 +83,17 @@ test("it forgets a block that the client never shows", async () => {
   assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, 34, 34, undefined])
 })
 
-test("a refused call raises an alert, and one that came second does not", async () => {
+test("a refused call raises an alert", async () => {
   const reverted = (code: number) => new RevertedCall("relay", "REVERT", code, 70)
   const { events, known, budget } = await rounds(
     [piece("follow", 30, 34), decision("wait"), piece("follow", 30, 34), decision("wait"), decision("wait")],
-    { outcomes: [reverted(4), reverted(NOTHING_NEW)] },
+    { outcomes: [reverted(4)] },
   )
   assert.deepEqual(events.filter((event) => !event.startsWith("sleep")),
     ["follow from 30", "raised refused", "cleared refused", "follow from 30"])
-  assert.deepEqual(known.map(({ sent }) => sent), Array(5).fill(undefined))
-  assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 70])
+  // The loop forgets what a refused call has sent.
+  assert.deepEqual(known.map(({ sent }) => sent?.height), [undefined, undefined, undefined, 34, 34])
+  assert.deepEqual(budget.spent.map(({ gas }) => gas), [70, 100])
 })
 
 test("a call that no batch holds raises an alert until one is settled", async () => {
