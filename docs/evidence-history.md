@@ -763,6 +763,16 @@ blocks as a `tick`.
 [2026-12-25 light vault known blocks manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-known.json) ·
 [2026-12-25 light vault known blocks checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-known)
 
+A sixty-second added the log of the devnet run in which one of the relayer's
+Bitcoin nodes does not answer.
+[2026-12-25 light vault node manifest](manifests/evidence-archive-manifest-2026-12-25-light-vault-node.json) ·
+[2026-12-25 light vault node checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-light-vault-node)
+
+A sixty-third added the log of the run that plays mainnet's blocks up to 25
+December 2026 with the relayers' documented configurations.
+[2026-12-25 relayer budgets manifest](manifests/evidence-archive-manifest-2026-12-25-relayer-budgets.json) ·
+[2026-12-25 relayer budgets checksums](https://github.com/edgepillar/zenon-btc-vault/releases/download/vault-evidence-archive-2026-12-09/SHA256SUMS-2026-12-25-relayer-budgets)
+
 ## Multi-asset and payable evidence
 
 | Scope | Revision | Verified result |

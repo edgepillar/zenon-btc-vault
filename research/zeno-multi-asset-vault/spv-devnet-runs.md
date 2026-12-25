@@ -15,18 +15,24 @@ keeps the cited runs' logs and receipts.
 [vault that holds a light client](contract-light-client/README.md) on the same
 devnet, with a [workflow](../../.github/workflows/light-devnet.yml) of its own.
 
-The latest run at `4403570` passed on 25 December 2026 in 58 minutes once the
-devnet was up. It deployed a module of 50,646 bytes with code hash `089a53be…`,
-in which a `relay` of blocks that the client has already is a `tick`. The flow
-handed such a block over from another account, and the contract took it with
-821,955 gas. Everything else went as in the run before. The relayer made 45
-calls, all of them successful, with 36,549,041 gas and 1,179,580 for the
-dearest, and raised no alert. The depositor's programs registered the deposit
-with 745,643 gas and got it back with 749,131.
+The latest run at `ab7bcc4` passed on 25 December 2026 in 58 minutes once the
+devnet was up. The first of the relayer's two Bitcoin nodes did not answer. It
+followed the second one, and each of its two processes told its operator with
+the alert `node-1-failed`. It raised no other alert. Its loop had changed for
+calls that need more gas than an input has, but every call took the same gas as
+in the run before: 45 calls of the relayer with 36,549,041 gas and 1,179,580 for
+the dearest, 745,643 for the deposit and 749,131 for the refund.
 [`light-devnet-receipt.json`](light-devnet-receipt.json) has every call.
+[Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51741091262/job/159951939382)
+
+The run before, at `4403570`, passed on the same day in 58 minutes once the
+devnet was up. It deployed the same module of 50,646 bytes with code hash
+`089a53be…`, in which a `relay` of blocks that the client has already is a
+`tick`. The flow handed such a block over from another account, and the contract
+took it with 821,955 gas. The relayer had one Bitcoin node and raised no alert.
 [Devnet run](https://github.com/edgepillar/zenon-btc-vault/actions/runs/51718895659/job/159880517572)
 
-The run before, at `dc0c3dd`, passed on the same day in 55 minutes once the
+An earlier run, at `dc0c3dd`, passed on the same day in 55 minutes once the
 devnet was up. It deployed a module of 50,638 bytes with code hash `7b2bab8f…`,
 which takes a long coinbase in pieces. The depositor's own programs made the
 calls that move its deposit. [`light-deposit.ts`](light-deposit.ts) said what to
