@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -22,6 +23,20 @@ ABI_ENTRY = '''\t\t{"type":"function","name":"VerifyRecordedBatch","inputs":[
 '''
 DISPATCH_ANCHOR = '\t\t\tcabi.SettlementSubmitBatchMethodName:'
 DISPATCH_ENTRY = '\t\t\t"VerifyRecordedBatch": &implementation.SettlementVerifyRecordedBatchMethod{MethodName: "VerifyRecordedBatch"},\n'
+
+
+def fetch(url, limit, waits=(5, 15, 30)):
+    """Up to `limit` bytes. The server turns requests away at times, so this asks again after each of `waits` seconds.
+    The caller compares the digest."""
+    for wait in (*waits, None):
+        try:
+            with urlopen(url, timeout=20) as response:
+                return response.read(limit)
+        except OSError as error:
+            if wait is None:
+                raise
+            print(f"{url}: {error}, trying again in {wait} seconds", flush=True)
+            time.sleep(wait)
 
 
 def insert(path, anchor, prefix):
@@ -62,8 +77,7 @@ if __name__ == "__main__":
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=node, text=True)
     if commit != ZENON or dirty:
         raise ValueError("Expected a clean checkout at the pinned devnet node revision")
-    with urlopen(VK_URL, timeout=20) as response:
-        circuit_key = response.read(429)
+    circuit_key = fetch(VK_URL, 429)
     if len(circuit_key) != 428 or hashlib.sha256(circuit_key).hexdigest() != VK_SHA:
         raise ValueError("Ziren Groth16 verification key differs")
     embedded = node / "vm/embedded"
